@@ -1,0 +1,546 @@
+# Staging database advisors (2026-11-11 06:30Z, read-only through the Supabase connector)
+
+## security: rls_enabled_no_policy (INFO, 18)
+- Table `private.audit_evidence_removals` has RLS enabled, but no policies exist
+- Table `private.blocked_callers` has RLS enabled, but no policies exist
+- Table `private.google_event_jobs` has RLS enabled, but no policies exist
+- Table `private.number_buy_claims` has RLS enabled, but no policies exist
+- Table `private.oauth_states` has RLS enabled, but no policies exist
+- Table `private.person_google_alerts` has RLS enabled, but no policies exist
+- Table `private.purged_clients` has RLS enabled, but no policies exist
+- Table `private.receptionist_text_consents` has RLS enabled, but no policies exist
+- Table `private.series_holds` has RLS enabled, but no policies exist
+- Table `private.staff_alert_jobs` has RLS enabled, but no policies exist
+- Table `private.staff_cell_codes` has RLS enabled, but no policies exist
+- Table `private.vault_dispose_lease` has RLS enabled, but no policies exist
+- Table `private.vault_removals` has RLS enabled, but no policies exist
+- Table `private.vault_secrets` has RLS enabled, but no policies exist
+- Table `private.voice_leases` has RLS enabled, but no policies exist
+- Table `public.partner_login_links` has RLS enabled, but no policies exist
+- Table `public.partner_sessions` has RLS enabled, but no policies exist
+- Table `public.partner_sign_in_tries` has RLS enabled, but no policies exist
+
+## security: anon_security_definer_function_executable (WARN, 1)
+- Function `public.proposal_view(p_token text, p_record boolean)` can be executed by the `anon` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/proposal_view`
+
+## security: authenticated_security_definer_function_executable (WARN, 257)
+- Function `public.agency_set_alert_client(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/agency_set_alert_client`
+- Function `public.ai_replies_set(p_client_id bigint, p_auto_pilot boolean, p_auto_suggest boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/ai_replies_set`
+- Function `public.ai_replies_unlock(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/ai_replies_unlock`
+- Function `public.ai_status(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/ai_status`
+- Function `public.apply_pack_services(p_client_id bigint, p_pack_key text, p_pack_version integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/apply_pack_services`
+- Function `public.appointment_book(p_calendar bigint, p_starts_at timestamp with time zone, p_contact bigint, p_new jsonb, p_service bigint, p_member uuid, p_booked_via text, p_notes text, p_deal bigint, p_timezone text, p_anyway boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_book`
+- Function `public.appointment_cancel(p_id bigint, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_cancel`
+- Function `public.appointment_move(p_id bigint, p_starts_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_move`
+- Function `public.appointment_notes_set(p_id bigint, p_notes text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_notes_set`
+- Function `public.appointment_reassign(p_id bigint, p_member uuid, p_anyway boolean, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_reassign`
+- Function `public.appointment_record(p_client_id bigint, p_contact bigint, p_title text, p_starts_at timestamp with time zone, p_minutes integer, p_deal bigint, p_notes text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_record`
+- Function `public.appointment_series_book(p_calendar bigint, p_starts_at timestamp with time zone, p_contact bigint, p_new jsonb, p_service bigint, p_member uuid, p_notes text, p_deal bigint, p_timezone text, p_anyway boolean, p_rule jsonb, p_taken text, p_dry_run boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_series_book`
+- Function `public.appointment_series_change(p_id bigint, p_scope text, p_action text, p_starts_at timestamp with time zone, p_reason text, p_taken text, p_dry_run boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_series_change`
+- Function `public.appointment_series_held(p_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_series_held`
+- Function `public.appointment_series_start(p_id bigint, p_rule jsonb, p_taken text, p_dry_run boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_series_start`
+- Function `public.appointment_status_remove(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_status_remove`
+- Function `public.appointment_status_rename(p_client_id bigint, p_status text, p_name text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_status_rename`
+- Function `public.appointment_status_restore(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_status_restore`
+- Function `public.appointment_status_save(p_client_id bigint, p_id bigint, p_name text, p_color text, p_under text, p_sort integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_status_save`
+- Function `public.appointment_status_set(p_id bigint, p_status text, p_custom bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/appointment_status_set`
+- Function `public.approvals_waiting(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/approvals_waiting`
+- Function `public.authorization_revoke(p_authorization_id bigint, p_note text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/authorization_revoke`
+- Function `public.booking_deposit_ask(p_appointment_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/booking_deposit_ask`
+- Function `public.booking_once_make(p_client_id bigint, p_calendar bigint, p_hash bytea, p_contact bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/booking_once_make`
+- Function `public.booking_pay_ready(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/booking_pay_ready`
+- Function `public.business_audit_delete(p_client_id bigint, p_audit_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_delete`
+- Function `public.business_audit_finding_dismiss(p_client_id bigint, p_finding_id bigint, p_reason text, p_dismiss boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_finding_dismiss`
+- Function `public.business_audit_findings_for_company(p_client_id bigint, p_company_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_findings_for_company`
+- Function `public.business_audit_interview_clear(p_client_id bigint, p_audit_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_interview_clear`
+- Function `public.business_audit_interview_save(p_client_id bigint, p_audit_id bigint, p_business_type text, p_answers jsonb, p_how text, p_owner_agreed boolean, p_not_health boolean, p_done boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_interview_save`
+- Function `public.business_audit_observe(p_client_id bigint, p_audit_id bigint, p_check_key text, p_field text, p_value jsonb, p_seen_at timestamp with time zone, p_note text, p_storage_path text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_observe`
+- Function `public.business_audit_optout_set(p_agency_id bigint, p_domain text, p_on boolean, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_optout_set`
+- Function `public.business_audit_start(p_client_id bigint, p_url text, p_company_id bigint, p_company_name text, p_opportunity_id bigint, p_pack_key text, p_place_id text, p_city text, p_not_on_google boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_start`
+- Function `public.business_audit_test_follow_up(p_client_id bigint, p_audit_id bigint, p_test_id bigint, p_reply_at timestamp with time zone, p_checked_until timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_test_follow_up`
+- Function `public.business_audit_test_log(p_client_id bigint, p_audit_id bigint, p_channel text, p_to_number text, p_placed_at timestamp with time zone, p_outside_hours boolean, p_outcome text, p_answer_seconds integer, p_reply_at timestamp with time zone, p_note text, p_storage_path text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_test_log`
+- Function `public.business_audit_usage_add(p_client_id bigint, p_sku text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_audit_usage_add`
+- Function `public.business_hours_set(p_client_id bigint, p_hours jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/business_hours_set`
+- Function `public.calendar_archive(p_id bigint, p_archived boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_archive`
+- Function `public.calendar_delete(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_delete`
+- Function `public.calendar_group_delete(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_group_delete`
+- Function `public.calendar_group_save(p_client_id bigint, p_id bigint, p_group jsonb, p_calendars bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_group_save`
+- Function `public.calendar_members_set(p_calendar bigint, p_members jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_members_set`
+- Function `public.calendar_next_up(p_calendar bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_next_up`
+- Function `public.calendar_people_google(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_people_google`
+- Function `public.calendar_save(p_client_id bigint, p_id bigint, p_calendar jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calendar_save`
+- Function `public.call_outcome_set(p_call_id bigint, p_outcome text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/call_outcome_set`
+- Function `public.call_start(p_client_id bigint, p_contact_id bigint, p_phone_number_id bigint, p_key_sha256 text, p_anyway boolean, p_way text, p_purpose text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/call_start`
+- Function `public.calls_abroad_set(p_client_id bigint, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/calls_abroad_set`
+- Function `public.client_booking_path(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_booking_path`
+- Function `public.client_closed_until(p_client_id bigint, p_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_closed_until`
+- Function `public.client_delete(p_client_id bigint, p_name text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_delete`
+- Function `public.client_entitlements(p_client_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_entitlements`
+- Function `public.client_fee_default_set(p_client_id bigint, p_fee_bp integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_fee_default_set`
+- Function `public.client_internal_set(p_client_id bigint, p_internal boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_internal_set`
+- Function `public.client_message_approve(p_opportunity_id bigint, p_template text, p_values jsonb, p_item_keys text[], p_reminders boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_message_approve`
+- Function `public.client_message_cancel(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_message_cancel`
+- Function `public.client_message_queue(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_template text, p_content_class text, p_values jsonb, p_fallback_title text, p_due_at timestamp with time zone, p_assignee uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_message_queue`
+- Function `public.client_plan_set(p_client_id bigint, p_plan_key text, p_addons text[], p_ai_tier text, p_use_plan_fee boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_plan_set`
+- Function `public.client_powers(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_powers`
+- Function `public.client_restore(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/client_restore`
+- Function `public.commission_clawback(p_commission_id bigint, p_cents bigint, p_on date, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_clawback`
+- Function `public.commission_line_adjust(p_client_id bigint, p_partner_id bigint, p_amount_cents bigint, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_line_adjust`
+- Function `public.commission_line_approve(p_client_id bigint, p_line_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_line_approve`
+- Function `public.commission_line_catch_up(p_client_id bigint, p_referral_id bigint, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_line_catch_up`
+- Function `public.commission_line_void(p_client_id bigint, p_line_id bigint, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_line_void`
+- Function `public.commission_record(p_commission_id bigint, p_received_cents bigint, p_received_on date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_record`
+- Function `public.commission_returned(p_commission_id bigint, p_cents bigint, p_on date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_returned`
+- Function `public.commission_rule_clear(p_client_id bigint, p_partner_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_rule_clear`
+- Function `public.commission_rule_save(p_client_id bigint, p_partner_id bigint, p_kind text, p_rate_bp integer, p_flat_cents bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/commission_rule_save`
+- Function `public.connect_invite_create(p_client_id bigint, p_provider text, p_scopes text[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/connect_invite_create`
+- Function `public.connect_invite_revoke(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/connect_invite_revoke`
+- Function `public.connection_disconnect(p_client_id bigint, p_provider text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/connection_disconnect`
+- Function `public.contact_dnd_set(p_contact_id bigint, p_channels text[], p_on boolean, p_confirmed boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/contact_dnd_set`
+- Function `public.contact_mark_replied(p_contact_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/contact_mark_replied`
+- Function `public.contact_texts_stopped(p_contact_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/contact_texts_stopped`
+- Function `public.conversation_ai_pause(p_id bigint, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_ai_pause`
+- Function `public.conversation_archive(p_id bigint, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_archive`
+- Function `public.conversation_export_audit(p_id bigint, p_rows integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_export_audit`
+- Function `public.conversation_note_add(p_conversation_id bigint, p_body text, p_mentions uuid[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_note_add`
+- Function `public.conversation_note_delete(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_note_delete`
+- Function `public.conversation_note_edit(p_id bigint, p_body text, p_mentions uuid[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_note_edit`
+- Function `public.conversation_read(p_id bigint, p_seen_seq bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_read`
+- Function `public.conversation_search_hits(p_client bigint, p_q text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_search_hits`
+- Function `public.conversation_unread(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversation_unread`
+- Function `public.conversations_bulk(p_client bigint, p_action text, p_ids bigint[], p_seen bigint[], p_owner uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/conversations_bulk`
+- Function `public.coupon_redeem(p_coupon_id bigint, p_contact_id bigint, p_invoice_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/coupon_redeem`
+- Function `public.deal_items_held(p_opportunity_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/deal_items_held`
+- Function `public.deal_mark_funded(p_opportunity_id bigint, p_lender_id bigint, p_funded_on date, p_funded_cents bigint, p_net_disbursed_cents bigint, p_fee_bp integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/deal_mark_funded`
+- Function `public.deleted_clients()` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/deleted_clients`
+- Function `public.dnc_import_add(p_client_id bigint, p_import_id bigint, p_numbers text[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/dnc_import_add`
+- Function `public.dnc_import_check(p_client_id bigint, p_import_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/dnc_import_check`
+- Function `public.dnc_import_finish(p_client_id bigint, p_import_id bigint, p_area_code text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/dnc_import_finish`
+- Function `public.dnc_import_start(p_client_id bigint, p_downloaded_on date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/dnc_import_start`
+- Function `public.dnc_list_status(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/dnc_list_status`
+- Function `public.enrollment_approve(p_enrollment_id bigint, p_node_id text, p_since timestamp with time zone, p_approve boolean, p_edits jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_approve`
+- Function `public.enrollment_job_cancel(p_job_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_job_cancel`
+- Function `public.enrollment_job_create(p_workflow_id bigint, p_selection jsonb, p_selection_label text, p_start_at timestamp with time zone, p_batch_size integer, p_every_minutes integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_job_create`
+- Function `public.enrollment_job_preview(p_workflow_id bigint, p_selection jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_job_preview`
+- Function `public.enrollment_job_status(p_job_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_job_status`
+- Function `public.enrollment_remove(p_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_remove`
+- Function `public.enrollment_retry(p_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_retry`
+- Function `public.enrollment_skip(p_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_skip`
+- Function `public.enrollment_start_manual(p_workflow_id bigint, p_contact_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/enrollment_start_manual`
+- Function `public.fee_invoice(p_fee_id bigint, p_due_on date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/fee_invoice`
+- Function `public.fee_update(p_fee_id bigint, p_rate_bp integer, p_status text, p_invoice_ref text, p_invoiced_on date, p_paid_on date, p_paid_cents bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/fee_update`
+- Function `public.funding_application_send(p_client_id bigint, p_opportunity_id bigint, p_document_id bigint, p_sha256 bytea, p_page_count integer, p_expires_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/funding_application_send`
+- Function `public.funding_hq_money(p_client_id bigint, p_from date, p_to date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/funding_hq_money`
+- Function `public.funding_hq_route(p_client_id bigint, p_owner uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/funding_hq_route`
+- Function `public.funding_scorecard(p_client_id bigint, p_from date, p_to date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/funding_scorecard`
+- Function `public.ghl_a2p_confirm(p_client_id bigint, p_approved boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/ghl_a2p_confirm`
+- Function `public.grant_set(p_client_id bigint, p_user_id uuid, p_grant text, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/grant_set`
+- Function `public.health_problem_done(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/health_problem_done`
+- Function `public.hq_engine_problems()` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/hq_engine_problems`
+- Function `public.invoice_installments_make(p_invoice_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/invoice_installments_make`
+- Function `public.is_platform_owner()` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/is_platform_owner`
+- Function `public.is_trifecta_account(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/is_trifecta_account`
+- Function `public.lead_fact_add(p_client_id bigint, p_lead_id bigint, p_text text, p_seen_on date, p_note text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/lead_fact_add`
+- Function `public.lender_set_status(p_lender_id bigint, p_status text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/lender_set_status`
+- Function `public.linkedin_note_mark(p_client_id bigint, p_note_id bigint, p_kind text, p_reply text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/linkedin_note_mark`
+- Function `public.my_alerts(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/my_alerts`
+- Function `public.my_google_disconnect(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/my_google_disconnect`
+- Function `public.my_google_state_create(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/my_google_state_create`
+- Function `public.number_port_start(p_client_id bigint, p_number text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/number_port_start`
+- Function `public.number_port_step_set(p_client_id bigint, p_number text, p_step text, p_done boolean, p_note text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/number_port_step_set`
+- Function `public.oauth_state_consume(p_state text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/oauth_state_consume`
+- Function `public.oauth_state_create(p_client_id bigint, p_provider text, p_scopes text[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/oauth_state_create`
+- Function `public.offer_publish(p_offer_id bigint, p_disclosure_document_id bigint, p_no_disclosure_reason text, p_expires_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/offer_publish`
+- Function `public.outbound_block_add(p_client_id bigint, p_kind text, p_value text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_block_add`
+- Function `public.outbound_first_email_failed(p_client_id bigint, p_lead_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_first_email_failed`
+- Function `public.outbound_lead_blocked(p_client_id bigint, p_lead_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_lead_blocked`
+- Function `public.outbound_lead_decide(p_client_id bigint, p_lead_id bigint, p_decision text, p_reason text, p_note text, p_licence_board text, p_licence_number text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_lead_decide`
+- Function `public.outbound_lead_erase(p_client_id bigint, p_lead_id bigint, p_remove_crm boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_lead_erase`
+- Function `public.outbound_lead_place_set(p_client_id bigint, p_lead_id bigint, p_place_id text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_lead_place_set`
+- Function `public.outbound_leads_move(p_client_id bigint, p_from bigint, p_to bigint, p_lead_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_leads_move`
+- Function `public.outbound_run_move(p_client_id bigint, p_run_id bigint, p_to text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_run_move`
+- Function `public.outbound_run_save(p_client_id bigint, p_run jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_run_save`
+- Function `public.outbound_run_start_problems(p_client_id bigint, p_run_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_run_start_problems`
+- Function `public.outbound_send_now(p_client bigint, p_message bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_send_now`
+- Function `public.outbound_state_settings(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_state_settings`
+- Function `public.outbound_waiting(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outbound_waiting`
+- Function `public.outreach_answer_link(p_client_id bigint, p_check_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_answer_link`
+- Function `public.outreach_answer_send(p_client_id bigint, p_check_id bigint, p_link_hash bytea)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_answer_send`
+- Function `public.outreach_answer_send_cancel(p_client_id bigint, p_check_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_answer_send_cancel`
+- Function `public.outreach_attention(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_attention`
+- Function `public.outreach_checks_stale(p_client_id bigint, p_check_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_checks_stale`
+- Function `public.outreach_costs_set(p_client_id bigint, p_seats_cents integer, p_domains_cents integer, p_seeds_cents integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_costs_set`
+- Function `public.outreach_domain_keep(p_client_id bigint, p_domain_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_domain_keep`
+- Function `public.outreach_domain_retire(p_client_id bigint, p_domain_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_domain_retire`
+- Function `public.outreach_draft_approve(p_client_id bigint, p_check_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_draft_approve`
+- Function `public.outreach_draft_revise(p_client_id bigint, p_check_id bigint, p_structure jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_draft_revise`
+- Function `public.outreach_gate2_choose(p_client_id bigint, p_domain_id bigint, p_choice text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_gate2_choose`
+- Function `public.outreach_mode_set(p_client_id bigint, p_mode text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_mode_set`
+- Function `public.outreach_postal_set(p_client_id bigint, p_address text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_postal_set`
+- Function `public.outreach_rate_set(p_client_id bigint, p_cents integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_rate_set`
+- Function `public.outreach_reply_relabel(p_client_id bigint, p_message_id bigint, p_label text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_reply_relabel`
+- Function `public.outreach_results(p_client_id bigint, p_run_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_results`
+- Function `public.outreach_review_queue(p_client_id bigint, p_limit integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_review_queue`
+- Function `public.outreach_sending_today(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_sending_today`
+- Function `public.outreach_source_lift(p_client_id bigint, p_source text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_source_lift`
+- Function `public.outreach_stop_blocks(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_stop_blocks`
+- Function `public.outreach_stop_lift(p_client_id bigint, p_message_id bigint, p_label text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_stop_lift`
+- Function `public.outreach_stop_set(p_client_id bigint, p_stopped boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_stop_set`
+- Function `public.outreach_suggestion_decide(p_client_id bigint, p_suggestion_id bigint, p_use boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_suggestion_decide`
+- Function `public.outreach_voice_save(p_client_id bigint, p_voice jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/outreach_voice_save`
+- Function `public.override_delete(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/override_delete`
+- Function `public.override_save(p_schedule_id bigint, p_id bigint, p_override jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/override_save`
+- Function `public.package_check(p_opportunity_id bigint, p_lender_id bigint, p_product text, p_issuer text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/package_check`
+- Function `public.partner_add(p_client_id bigint, p_name text, p_kind text, p_person_name text, p_email text, p_earns_commission boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_add`
+- Function `public.partner_claim_decide(p_client_id bigint, p_referral_id bigint, p_approve boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_claim_decide`
+- Function `public.partner_document_send(p_client_id bigint, p_partner_id bigint, p_kind text, p_expires_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_document_send`
+- Function `public.partner_documents_on_file(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_documents_on_file`
+- Function `public.partner_documents_save(p_client_id bigint, p_agreement_template_id bigint, p_w9_template_id bigint, p_unpaid_agreement_template_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_documents_save`
+- Function `public.partner_program_save(p_client_id bigint, p_name text, p_kind text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_program_save`
+- Function `public.partner_set_commission(p_client_id bigint, p_partner_id bigint, p_earns boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_set_commission`
+- Function `public.partner_set_status(p_client_id bigint, p_partner_id bigint, p_status text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_set_status`
+- Function `public.partner_update(p_client_id bigint, p_partner_id bigint, p_name text, p_kind text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_update`
+- Function `public.partner_user_update(p_client_id bigint, p_user_id bigint, p_name text, p_email text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/partner_user_update`
+- Function `public.payment_record_manual(p_invoice_id bigint, p_amount_cents bigint, p_method text, p_note text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/payment_record_manual`
+- Function `public.payment_void_manual(p_payment_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/payment_void_manual`
+- Function `public.payout_record(p_client_id bigint, p_partner_id bigint, p_line_ids bigint[], p_total_cents bigint, p_paid_on date, p_method text, p_reference text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/payout_record`
+- Function `public.payout_void(p_client_id bigint, p_payout_id bigint, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/payout_void`
+- Function `public.phone_number_default_set(p_phone_number_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/phone_number_default_set`
+- Function `public.phone_number_label_set(p_phone_number_id bigint, p_label text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/phone_number_label_set`
+- Function `public.place_records_for_area(p_client_id bigint, p_area text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/place_records_for_area`
+- Function `public.postmaster_entry_save(p_client_id bigint, p_domain_id bigint, p_week_start date, p_rate numeric)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/postmaster_entry_save`
+- Function `public.postmaster_weeks(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/postmaster_weeks`
+- Function `public.program_mark_submitted(p_program_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/program_mark_submitted`
+- Function `public.receptionist_gap_answer(p_client_id bigint, p_id bigint, p_question text, p_answer text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/receptionist_gap_answer`
+- Function `public.receptionist_gap_dismiss(p_client_id bigint, p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/receptionist_gap_dismiss`
+- Function `public.receptionist_knowledge_remove(p_client_id bigint, p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/receptionist_knowledge_remove`
+- Function `public.receptionist_knowledge_save(p_client_id bigint, p_id bigint, p_kind text, p_title text, p_question text, p_body text, p_source_url text, p_refresh text, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/receptionist_knowledge_save`
+- Function `public.receptionist_knowledge_set(p_client_id bigint, p_id bigint, p_on boolean, p_refresh text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/receptionist_knowledge_set`
+- Function `public.remove_member(p_member_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/remove_member`
+- Function `public.reply_suggest_take(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/reply_suggest_take`
+- Function `public.results_email_set(p_client_id bigint, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/results_email_set`
+- Function `public.results_email_status(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/results_email_status`
+- Function `public.results_month(p_client_id bigint, p_month date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/results_month`
+- Function `public.review_auto_reply_set(p_client_id bigint, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/review_auto_reply_set`
+- Function `public.schedule_delete(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/schedule_delete`
+- Function `public.schedule_save(p_client_id bigint, p_id bigint, p_schedule jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/schedule_save`
+- Function `public.scheduled_message_add(p_contact_id bigint, p_channel text, p_from_number text, p_subject text, p_body text, p_cc text[], p_bcc text[], p_send_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/scheduled_message_add`
+- Function `public.scheduled_message_cancel(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/scheduled_message_cancel`
+- Function `public.scheduled_message_edit(p_id bigint, p_subject text, p_body text, p_cc text[], p_bcc text[], p_send_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/scheduled_message_edit`
+- Function `public.seed_test_record(p_client_id bigint, p_mailbox_id bigint, p_sent_at timestamp with time zone, p_results jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/seed_test_record`
+- Function `public.send_gate_preview(p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint, p_content_class text, p_send_anyway boolean, p_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/send_gate_preview`
+- Function `public.sender_domain_add(p_client_id bigint, p_domain text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/sender_domain_add`
+- Function `public.sender_domain_remove(p_client_id bigint, p_domain_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/sender_domain_remove`
+- Function `public.sender_mailbox_add(p_client_id bigint, p_domain_id bigint, p_person_id uuid, p_first_name text, p_last_name text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/sender_mailbox_add`
+- Function `public.sender_mailbox_remove(p_client_id bigint, p_mailbox_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/sender_mailbox_remove`
+- Function `public.sender_mailbox_resume(p_client_id bigint, p_mailbox_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/sender_mailbox_resume`
+- Function `public.service_delete(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/service_delete`
+- Function `public.service_save(p_client_id bigint, p_id bigint, p_service jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/service_save`
+- Function `public.set_client_assignments(p_member_id bigint, p_client_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/set_client_assignments`
+- Function `public.set_member_role(p_member_id bigint, p_role text, p_client_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/set_member_role`
+- Function `public.signing_bulk_create(p_client_id bigint, p_template_id bigint, p_selection jsonb, p_selection_label text, p_send_window jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_bulk_create`
+- Function `public.signing_bulk_pause(p_client_id bigint, p_bulk_id bigint, p_paused boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_bulk_pause`
+- Function `public.signing_bulk_preview(p_client_id bigint, p_template_id bigint, p_selection jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_bulk_preview`
+- Function `public.signing_create(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_title text, p_source text, p_document_id bigint, p_original_sha256 bytea, p_page_count integer, p_expires_at timestamp with time zone, p_remind_every_days integer, p_not_excluded boolean, p_signers jsonb, p_fields jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_create`
+- Function `public.signing_create_from_template(p_client_id bigint, p_template_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_expires_at timestamp with time zone, p_remind_every_days integer, p_not_excluded boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_create_from_template`
+- Function `public.signing_in_person_start(p_client_id bigint, p_signer_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_in_person_start`
+- Function `public.signing_renew(p_client_id bigint, p_request_id bigint, p_expires_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_renew`
+- Function `public.signing_replace_signer(p_client_id bigint, p_signer_id bigint, p_name text, p_email text, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_replace_signer`
+- Function `public.signing_void(p_client_id bigint, p_request_id bigint, p_reason text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/signing_void`
+- Function `public.staff_cell_verify(p_code text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/staff_cell_verify`
+- Function `public.state_deadline_done(p_client_id bigint, p_state text, p_kind text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/state_deadline_done`
+- Function `public.state_deadline_skip(p_client_id bigint, p_state text, p_kind text, p_skip boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/state_deadline_skip`
+- Function `public.state_deadlines_due(p_client_id bigint, p_today date)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/state_deadlines_due`
+- Function `public.state_deadlines_skipped(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/state_deadlines_skipped`
+- Function `public.state_setting_save(p_client_id bigint, p_setting text, p_on boolean, p_document_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/state_setting_save`
+- Function `public.statement_figure_confirm(p_opportunity_id bigint, p_key text, p_value bigint, p_proposed bigint, p_corrected boolean, p_note text, p_seen_at timestamp with time zone)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/statement_figure_confirm`
+- Function `public.statement_read_discard(p_read_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/statement_read_discard`
+- Function `public.statement_read_request(p_opportunity_id bigint, p_document_ids bigint[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/statement_read_request`
+- Function `public.submission_mark_sent(p_submission_id bigint, p_document_ids bigint[], p_field_keys text[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/submission_mark_sent`
+- Function `public.submission_package(p_opportunity_id bigint, p_lender_id bigint, p_product text, p_issuer text, p_channel text, p_stacking_ack boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/submission_package`
+- Function `public.submission_set_status(p_submission_id bigint, p_status text, p_decline_code text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/submission_set_status`
+- Function `public.subscription_cancel_begin(p_subscription_id bigint, p_at_period_end boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/subscription_cancel_begin`
+- Function `public.trifecta_client_ids()` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/trifecta_client_ids`
+- Function `public.vault_document_begin(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_class text, p_mime text, p_size integer, p_wrapped_key bytea, p_kek_version text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/vault_document_begin`
+- Function `public.vault_document_complete(p_document_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/vault_document_complete`
+- Function `public.vault_legal_hold_set(p_kind text, p_id bigint, p_on boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/vault_legal_hold_set`
+- Function `public.vault_open(p_kind text, p_id bigint, p_reason text, p_reason_text text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/vault_open`
+- Function `public.vault_value_review_decide(p_review_id bigint, p_use_new boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/vault_value_review_decide`
+- Function `public.vault_value_set(p_client_id bigint, p_contact_id bigint, p_kind text, p_last4 text, p_ciphertext bytea, p_wrapped_key bytea, p_kek_version text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/vault_value_set`
+- Function `public.webhook_endpoint_create(p_client_id bigint, p_direction text, p_name text, p_url text, p_preset text, p_lead_source boolean, p_field_list text[], p_auth_mode text, p_header_name text, p_payload_key_path text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/webhook_endpoint_create`
+- Function `public.webhook_endpoint_rotate(p_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/webhook_endpoint_rotate`
+- Function `public.webhook_endpoint_urls(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/webhook_endpoint_urls`
+- Function `public.winback_preview(p_client_id bigint, p_filter jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/winback_preview`
+- Function `public.winback_running(p_client_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/winback_running`
+- Function `public.workflow_delete(p_workflow_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_delete`
+- Function `public.workflow_folder_delete(p_folder_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_folder_delete`
+- Function `public.workflow_move_runs(p_workflow_id bigint, p_apply boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_move_runs`
+- Function `public.workflow_publish(p_workflow_id bigint, p_expected_updated_at timestamp with time zone, p_needs text[])` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_publish`
+- Function `public.workflow_restore(p_workflow_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_restore`
+- Function `public.workflow_restore_version(p_workflow_id bigint, p_version integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_restore_version`
+- Function `public.workflow_set_aside_events(p_workflow_id bigint)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_set_aside_events`
+- Function `public.workflow_set_enabled(p_workflow_id bigint, p_enabled boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_set_enabled`
+- Function `public.workflow_test_log(p_workflow_id bigint, p_contact_id bigint, p_steps jsonb)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/workflow_test_log`
+
+## security: auth_leaked_password_protection (WARN, 1)
+- Supabase Auth prevents the use of compromised passwords by checking against HaveIBeenPwned.org. Enable this feature to enhance security.
+
+## performance: unindexed_foreign_keys (INFO, 7)
+- Table `private.ai_reply_queue` has a foreign key `ai_reply_queue_client_id_fkey` without a covering index.
+- Table `private.invoice_send_queue` has a foreign key `invoice_send_queue_client_id_fkey` without a covering index.
+- Table `private.invoice_send_queue` has a foreign key `invoice_send_queue_client_id_invoice_id_fkey` without a covering index.
+- Table `private.state_deadline_skips` has a foreign key `state_deadline_skips_state_kind_fkey` without a covering index.
+- Table `private.vault_secrets` has a foreign key `vault_secrets_client_id_document_id_fkey` without a covering index.
+- Table `private.vault_secrets` has a foreign key `vault_secrets_client_id_value_id_fkey` without a covering index.
+- Table `public.clients` has a foreign key `clients_calendar_default_fkey` without a covering index.
+
+## performance: auth_rls_initplan (WARN, 8)
+- Table `public.user_call_settings` has a row level security policy `user_call_settings_select` that re-evaluates current_setting() or auth.<function>() for each row.
+- Table `public.user_call_settings` has a row level security policy `user_call_settings_insert` that re-evaluates current_setting() or auth.<function>() for each row.
+- Table `public.user_call_settings` has a row level security policy `user_call_settings_update` that re-evaluates current_setting() or auth.<function>() for each row.
+- Table `public.user_call_settings` has a row level security policy `user_call_settings_delete` that re-evaluates current_setting() or auth.<function>() for each row.
+- Table `public.user_alert_settings` has a row level security policy `user_alert_settings_select` that re-evaluates current_setting() or auth.<function>() for each row.
+- Table `public.user_alert_settings` has a row level security policy `user_alert_settings_insert` that re-evaluates current_setting() or auth.<function>() for each row.
+- Table `public.user_alert_settings` has a row level security policy `user_alert_settings_update` that re-evaluates current_setting() or auth.<function>() for each row.
+- Table `public.user_alert_settings` has a row level security policy `user_alert_settings_delete` that re-evaluates current_setting() or auth.<function>() for each row.
+
+## performance: no_primary_key (INFO, 1)
+- Table `private.outreach_blocks` does not have a primary key
+
+## performance: unused_index (INFO, 236)
+- Index `agency_offer_updated_by_idx` on table `public.agency_offer` has not been used
+- Index `proposals_created_by_idx` on table `public.proposals` has not been used
+- Index `proposal_versions_sent_by_idx` on table `public.proposal_versions` has not been used
+- Index `audit_log_actor_idx` on table `public.audit_log` has not been used
+- Index `audit_log_object_idx` on table `public.audit_log` has not been used
+- Index `client_grants_created_by_idx` on table `public.client_grants` has not been used
+- Index `vault_documents_contact_idx` on table `public.vault_documents` has not been used
+- Index `authorizations_contact_kind_idx` on table `public.authorizations` has not been used
+- Index `authorizations_opportunity_idx` on table `public.authorizations` has not been used
+- Index `document_links_contact_idx` on table `public.document_links` has not been used
+- Index `document_requests_text_idx` on table `public.document_requests` has not been used
+- Index `document_requests_vault_document_idx` on table `public.document_requests` has not been used
+- Index `document_requests_authorization_idx` on table `public.document_requests` has not been used
+- Index `contacts_phone_idx` on table `public.contacts` has not been used
+- Index `contacts_location_idx` on table `public.contacts` has not been used
+- Index `contacts_owner_user_id_idx` on table `public.contacts` has not been used
+- Index `contacts_custom_idx` on table `public.contacts` has not been used
+- Index `contacts_tags_idx` on table `public.contacts` has not been used
+- Index `tradelines_opportunity_idx` on table `public.tradelines` has not been used
+- Index `opportunities_pipeline_idx` on table `public.opportunities` has not been used
+- Index `opportunities_stage_idx` on table `public.opportunities` has not been used
+- Index `opportunities_contact_idx` on table `public.opportunities` has not been used
+- Index `opportunities_company_idx` on table `public.opportunities` has not been used
+- Index `opportunities_owner_user_id_idx` on table `public.opportunities` has not been used
+- Index `tasks_contact_idx` on table `public.tasks` has not been used
+- Index `tradeline_reports_tradeline_idx` on table `public.tradeline_reports` has not been used
+- Index `activities_actor_user_id_idx` on table `public.activities` has not been used
+- Index `sync_jobs_created_by_idx` on table `public.sync_jobs` has not been used
+- Index `lenders_manager_contact_idx` on table `public.lenders` has not been used
+- Index `lender_agreements_lender_program_idx` on table `public.lender_agreements` has not been used
+- Index `lender_commission_rules_agreement_idx` on table `public.lender_commission_rules` has not been used
+- Index `submissions_lender_idx` on table `public.submissions` has not been used
+- Index `offers_submission_idx` on table `public.offers` has not been used
+- Index `commissions_lender_idx` on table `public.commissions` has not been used
+- Index `commissions_rule_idx` on table `public.commissions` has not been used
+- Index `document_requests_stip_idx` on table `public.document_requests` has not been used
+- Index `commissions_late_task_idx` on table `public.commissions` has not been used
+- Index `workflows_created_by_idx` on table `public.workflows` has not been used
+- Index `enrollments_client_id_contact_id_idx` on table `public.enrollments` has not been used
+- Index `enrollments_subject_idx` on table `public.enrollments` has not been used
+- Index `enrollments_pause_pending` on table `public.enrollments` has not been used
+- Index `invoices_contact_idx` on table `public.invoices` has not been used
+- Index `invoices_opportunity_idx` on table `public.invoices` has not been used
+- Index `messaging_settings_twilio_account_sid_idx` on table `public.messaging_settings` has not been used
+- Index `connections_connected_by_idx` on table `public.connections` has not been used
+- Index `enrollment_events_2026_10_actor_user_id_idx` on table `private.enrollment_events_2026_10` has not been used
+- Index `enrollment_events_2026_11_actor_user_id_idx` on table `private.enrollment_events_2026_11` has not been used
+- Index `enrollment_events_2026_12_actor_user_id_idx` on table `private.enrollment_events_2026_12` has not been used
+- Index `enrollment_events_default_actor_user_id_idx` on table `private.enrollment_events_default` has not been used
+- Index `enrollments_started_by_idx` on table `public.enrollments` has not been used
+- Index `clients_deleted_at_idx` on table `public.clients` has not been used
+- Index `enrollment_jobs_created_by_idx` on table `public.enrollment_jobs` has not been used
+- Index `enrollments_job_idx` on table `public.enrollments` has not been used
+- Index `agencies_alert_client_id_idx` on table `public.agencies` has not been used
+- Index `oauth_states_user_id_idx` on table `private.oauth_states` has not been used
+- Index `oauth_states_expires_at_idx` on table `private.oauth_states` has not been used
+- Index `contact_dnd_set_by_idx` on table `public.contact_dnd` has not been used
+- Index `a2p_registrations_status_set_by_idx` on table `public.a2p_registrations` has not been used
+- Index `a2p_registrations_fees_accepted_by_idx` on table `public.a2p_registrations` has not been used
+- Index `client_billing_onboarding_opportunity_id_idx` on table `public.client_billing` has not been used
+- Index `calls_client_id_contact_id_idx` on table `public.calls` has not been used
+- Index `signing_signers_request_idx` on table `public.signing_signers` has not been used
+- Index `document_link_tokens_link_idx` on table `private.document_link_tokens` has not been used
+- Index `signing_requests_contact_idx` on table `public.signing_requests` has not been used
+- Index `signing_requests_opportunity_idx` on table `public.signing_requests` has not been used
+- Index `signing_requests_original_idx` on table `public.signing_requests` has not been used
+- Index `signing_requests_signed_idx` on table `public.signing_requests` has not been used
+- Index `signing_messages_signer_idx` on table `private.signing_messages` has not been used
+- Index `signing_requests_template_idx` on table `public.signing_requests` has not been used
+- Index `signing_fields_request_idx` on table `public.signing_fields` has not been used
+- Index `vault_value_reviews_link_idx` on table `public.vault_value_reviews` has not been used
+- Index `payments_invoice_idx` on table `public.payments` has not been used
+- Index `payments_contact_idx` on table `public.payments` has not been used
+- Index `funding_intake_hits_idx` on table `private.funding_intake_hits` has not been used
+- Index `client_billing_billing_contact_id_idx` on table `public.client_billing` has not been used
+- Index `funding_intake_hits_at_idx` on table `private.funding_intake_hits` has not been used
+- Index `stripe_events_received_at_idx` on table `private.stripe_events` has not been used
+- Index `reviews_location_idx` on table `public.reviews` has not been used
+- Index `link_details_hits_idx` on table `private.link_details_hits` has not been used
+- Index `messages_sent_by_idx` on table `public.messages` has not been used
+- Index `funding_intake_held_consents_link_idx` on table `private.funding_intake_held_consents` has not been used
+- Index `client_messages_link_idx` on table `public.client_messages` has not been used
+- Index `client_messages_client_id_contact_id_idx` on table `public.client_messages` has not been used
+- Index `client_messages_assignee_user_id_idx` on table `public.client_messages` has not been used
+- Index `funding_intake_held_consents_contact_idx` on table `private.funding_intake_held_consents` has not been used
+- Index `client_messages_approved_by_idx` on table `public.client_messages` has not been used
+- Index `provider_events_received_at_idx` on table `private.provider_events` has not been used
+- Index `registrations_updated_by_idx` on table `public.registrations` has not been used
+- Index `workflow_folders_created_by_idx` on table `public.workflow_folders` has not been used
+- Index `state_deadline_skips_skipped_by_idx` on table `private.state_deadline_skips` has not been used
+- Index `enrollments_approval_idx` on table `public.enrollments` has not been used
+- Index `commission_lines_open_idx` on table `public.commission_lines` has not been used
+- Index `statement_reads_document_idx` on table `public.statement_reads` has not been used
+- Index `partner_login_links_user_idx` on table `public.partner_login_links` has not been used
+- Index `partner_sessions_user_idx` on table `public.partner_sessions` has not been used
+- Index `partner_sign_in_tries_ip_idx` on table `public.partner_sign_in_tries` has not been used
+- Index `partner_sign_in_tries_at_idx` on table `public.partner_sign_in_tries` has not been used
+- Index `statement_periods_deal_idx` on table `public.statement_periods` has not been used
+- Index `referrals_partner_idx` on table `public.referrals` has not been used
+- Index `referrals_partner_user_idx` on table `public.referrals` has not been used
+- Index `referrals_decided_by_idx` on table `public.referrals` has not been used
+- Index `partner_programs_agreement_template_idx` on table `public.partner_programs` has not been used
+- Index `partner_programs_w9_template_idx` on table `public.partner_programs` has not been used
+- Index `partners_contact_idx` on table `public.partners` has not been used
+- Index `partners_agreement_request_idx` on table `public.partners` has not been used
+- Index `commission_lines_partner_idx` on table `public.commission_lines` has not been used
+- Index `commission_lines_opportunity_idx` on table `public.commission_lines` has not been used
+- Index `commission_lines_rule_idx` on table `public.commission_lines` has not been used
+- Index `signing_bulk_sends_created_by_idx` on table `public.signing_bulk_sends` has not been used
+- Index `signing_template_contents_client_idx` on table `public.signing_template_contents` has not been used
+- Index `submission_stips_shared_request_idx` on table `public.submission_stips` has not been used
+- Index `signing_bulk_items_bulk_idx` on table `public.signing_bulk_items` has not been used
+- Index `signing_bulk_items_contact_idx` on table `public.signing_bulk_items` has not been used
+- Index `oauth_states_invite_id_idx` on table `private.oauth_states` has not been used
+- Index `connect_invites_created_by_idx` on table `public.connect_invites` has not been used
+- Index `invoices_parent_idx` on table `public.invoices` has not been used
+- Index `recurring_invoices_due_idx` on table `public.recurring_invoices` has not been used
+- Index `invoices_coupon_idx` on table `public.invoices` has not been used
+- Index `recurring_invoices_contact_idx` on table `public.recurring_invoices` has not been used
+- Index `coupon_redemptions_invoice_idx` on table `public.coupon_redemptions` has not been used
+- Index `coupon_redemptions_coupon_idx` on table `public.coupon_redemptions` has not been used
+- Index `recurring_invoices_coupon_idx` on table `public.recurring_invoices` has not been used
+- Index `registrations_done_by_idx` on table `public.registrations` has not been used
+- Index `results_emails_user_idx` on table `private.results_emails` has not been used
+- Index `referrals_link_submit_ip_idx` on table `public.referrals` has not been used
+- Index `conversation_stars_conversation_id_idx` on table `public.conversation_stars` has not been used
+- Index `scheduled_messages_conversation_idx` on table `public.scheduled_messages` has not been used
+- Index `scheduled_messages_sent_message_idx` on table `public.scheduled_messages` has not been used
+- Index `conversation_notes_conversation_id_created_at_idx` on table `public.conversation_notes` has not been used
+- Index `conversation_notes_body_search_idx` on table `public.conversation_notes` has not been used
+- Index `messages_body_search_idx` on table `public.messages` has not been used
+- Index `call_transcripts_client_id_call_id_idx` on table `public.call_transcripts` has not been used
+- Index `enrollment_events_2027_01_workflow_id_created_at_idx` on table `private.enrollment_events_2027_01` has not been used
+- Index `messages_ai_assist_idx` on table `public.messages` has not been used
+- Index `availability_schedules_owner_idx` on table `public.availability_schedules` has not been used
+- Index `availability_rules_schedule_idx` on table `public.availability_rules` has not been used
+- Index `availability_overrides_schedule_idx` on table `public.availability_overrides` has not been used
+- Index `calendars_owner_idx` on table `public.calendars` has not been used
+- Index `calendars_service_idx` on table `public.calendars` has not been used
+- Index `calendar_members_user_idx` on table `public.calendar_members` has not been used
+- Index `appointments_calendar_idx` on table `public.appointments` has not been used
+- Index `appointments_assigned_user_id_idx` on table `public.appointments` has not been used
+- Index `business_audits_company_idx` on table `public.business_audits` has not been used
+- Index `business_audits_requested_by_idx` on table `public.business_audits` has not been used
+- Index `business_audits_reviewed_by_idx` on table `public.business_audits` has not been used
+- Index `business_audit_evidence_recorded_by_idx` on table `public.business_audit_evidence` has not been used
+- Index `business_audit_findings_company_idx` on table `public.business_audit_findings` has not been used
+- Index `business_audit_findings_dismissed_by_idx` on table `public.business_audit_findings` has not been used
+- Index `business_audit_tests_audit_idx` on table `public.business_audit_tests` has not been used
+- Index `business_audit_tests_evidence_idx` on table `public.business_audit_tests` has not been used
+- Index `business_audit_tests_placed_by_idx` on table `public.business_audit_tests` has not been used
+- Index `business_audit_observations_audit_idx` on table `public.business_audit_observations` has not been used
+- Index `business_audit_observations_seen_by_idx` on table `public.business_audit_observations` has not been used
+- Index `business_audit_optouts_created_by_idx` on table `public.business_audit_optouts` has not been used
+- Index `booking_hits_ip_idx` on table `private.booking_hits` has not been used
+- Index `calendar_busy_user_id_idx` on table `public.calendar_busy` has not been used
+- Index `booking_leads_contact_id_idx` on table `private.booking_leads` has not been used
+- Index `booking_once_contact_id_idx` on table `private.booking_once` has not been used
+- Index `booking_once_created_by_idx` on table `private.booking_once` has not been used
+- Index `booking_once_appointment_id_idx` on table `private.booking_once` has not been used
+- Index `audit_evidence_removals_client_idx` on table `private.audit_evidence_removals` has not been used
+- Index `clients_calendar_default_idx` on table `public.clients` has not been used
+- Index `google_event_jobs_client_idx` on table `private.google_event_jobs` has not been used
+- Index `booking_once_calendar_id_idx` on table `private.booking_once` has not been used
+- Index `place_records_area_idx` on table `private.place_records` has not been used
+- Index `place_records_state_idx` on table `private.place_records` has not been used
+- Index `place_records_phone_idx` on table `private.place_records` has not been used
+- Index `place_records_domain_idx` on table `private.place_records` has not been used
+- Index `licence_records_area_idx` on table `private.licence_records` has not been used
+- Index `licence_records_phone_idx` on table `private.licence_records` has not been used
+- Index `outbound_runs_workflow_idx` on table `public.outbound_runs` has not been used
+- Index `outbound_runs_created_by_idx` on table `public.outbound_runs` has not been used
+- Index `outbound_leads_run_idx` on table `public.outbound_leads` has not been used
+- Index `outbound_leads_contact_idx` on table `public.outbound_leads` has not been used
+- Index `outbound_leads_company_idx` on table `public.outbound_leads` has not been used
+- Index `outbound_leads_opportunity_idx` on table `public.outbound_leads` has not been used
+- Index `outbound_leads_audit_idx` on table `public.outbound_leads` has not been used
+- Index `outbound_leads_decided_by_idx` on table `public.outbound_leads` has not been used
+- Index `lead_facts_recorded_by_idx` on table `public.lead_facts` has not been used
+- Index `lead_signals_lead_idx` on table `public.lead_signals` has not been used
+- Index `lead_signals_finding_idx` on table `public.lead_signals` has not been used
+- Index `lead_signals_call_idx` on table `public.lead_signals` has not been used
+- Index `lead_facts_test_call_idx` on table `public.lead_facts` has not been used
+- Index `dnc_numbers_import_idx` on table `private.dnc_numbers` has not been used
+- Index `dnc_lists_import_idx` on table `private.dnc_lists` has not been used
+- Index `outreach_checks_lead_idx` on table `public.outreach_checks` has not been used
+- Index `outreach_checks_superseded_idx` on table `public.outreach_checks` has not been used
+- Index `outreach_checks_approved_by_idx` on table `public.outreach_checks` has not been used
+- Index `outreach_checks_sent_by_idx` on table `public.outreach_checks` has not been used
+- Index `outreach_checks_sender_idx` on table `public.outreach_checks` has not been used
+- Index `outreach_draft_calls_lead_idx` on table `private.outreach_draft_calls` has not been used
+- Index `outbound_leads_expires_idx` on table `public.outbound_leads` has not been used
+- Index `licence_records_name_key_idx` on table `private.licence_records` has not been used
+- Index `sender_domains_added_by_idx` on table `public.sender_domains` has not been used
+- Index `messages_check_idx` on table `public.messages` has not been used
+- Index `messages_outreach_mailbox_idx` on table `public.messages` has not been used
+- Index `sender_mailboxes_person_id_idx` on table `public.sender_mailboxes` has not been used
+- Index `sender_mailboxes_connected_by_idx` on table `public.sender_mailboxes` has not been used
+- Index `outbound_leads_released_idx` on table `public.outbound_leads` has not been used
+- Index `outreach_links_message_idx` on table `private.outreach_links` has not been used
+- Index `seed_tests_recorded_by_idx` on table `public.seed_tests` has not been used
+- Index `postmaster_entries_recorded_by_idx` on table `public.postmaster_entries` has not been used
+- Index `outreach_source_stops_lifted_by_idx` on table `public.outreach_source_stops` has not been used
+- Index `outreach_checks_edited_by_idx` on table `public.outreach_checks` has not been used
+- Index `linkedin_notes_saved_by_idx` on table `public.linkedin_notes` has not been used
+- Index `linkedin_notes_sent_by_idx` on table `public.linkedin_notes` has not been used
+- Index `linkedin_notes_reply_by_idx` on table `public.linkedin_notes` has not been used
+- Index `outreach_links_thread_idx` on table `private.outreach_links` has not been used
+- Index `messages_outreach_replies_idx` on table `public.messages` has not been used
+- Index `outreach_suggestions_decided_by_idx` on table `public.outreach_suggestions` has not been used
+- Index `outreach_gates_chosen_by_idx` on table `public.outreach_gates` has not been used
+- Index `messages_answered_idx` on table `public.messages` has not been used
+- Index `outreach_checks_send_at_idx` on table `public.outreach_checks` has not been used
+- Index `staff_alert_jobs_appointment_id_idx` on table `private.staff_alert_jobs` has not been used
+- Index `staff_alert_jobs_user_id_idx` on table `private.staff_alert_jobs` has not been used
+- Index `staff_alert_jobs_message_id_idx` on table `private.staff_alert_jobs` has not been used
+- Index `person_google_user_id_idx` on table `public.person_google` has not been used
+- Index `booking_payments_balance_idx` on table `public.booking_payments` has not been used
+- Index `appointments_google_event_user_idx` on table `public.appointments` has not been used
+- Index `person_google_alerts_user_id_idx` on table `private.person_google_alerts` has not been used
+- Index `invoices_booking_appointment_idx` on table `public.invoices` has not been used
+- Index `receptionist_sessions_client_id_call_id_idx` on table `public.receptionist_sessions` has not been used
+- Index `receptionist_sessions_client_id_contact_id_idx` on table `public.receptionist_sessions` has not been used
+- Index `receptionist_sessions_client_id_started_at_idx` on table `public.receptionist_sessions` has not been used
+- Index `receptionist_sessions_caller_idx` on table `public.receptionist_sessions` has not been used
+- Index `appointment_series_calendar_idx` on table `public.appointment_series` has not been used
+- Index `appointment_series_service_idx` on table `public.appointment_series` has not been used
+- Index `appointment_series_deal_idx` on table `public.appointment_series` has not been used
+- Index `appointment_series_person_idx` on table `public.appointment_series` has not been used
+- Index `appointment_series_created_by_idx` on table `public.appointment_series` has not been used
+- Index `appointments_custom_status_idx` on table `public.appointments` has not been used
+- Index `series_holds_series_idx` on table `private.series_holds` has not been used
+- Index `receptionist_gaps_client_id_session_id_idx` on table `public.receptionist_gaps` has not been used
+- Index `receptionist_gaps_client_id_message_id_idx` on table `public.receptionist_gaps` has not been used
+- Index `receptionist_gaps_client_id_knowledge_id_idx` on table `public.receptionist_gaps` has not been used
+- Index `receptionist_text_consents_client_id_contact_id_idx` on table `private.receptionist_text_consents` has not been used
