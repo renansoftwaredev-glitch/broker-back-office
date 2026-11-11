@@ -186,6 +186,7 @@ test.describe.serial("clients and contacts", () => {
   test("edits a contact and shows the new values", async ({ page }) => {
     await open(page, contactsUrl);
     await page.getByRole("link", { name: contactName }).click();
+    await expect(page).toHaveURL(/\/contacts\/\d+$/); // QF-4 (P2): a row's page is fetched at the click, not before it
     await hydrated(page);
     // QF-2 review I3: a stored word tag whose words match an option ("New Lead", the pack's new_lead), as the lead webhook writes it, comes back
     // as stored on a save: no tag event but the one for the tag added
