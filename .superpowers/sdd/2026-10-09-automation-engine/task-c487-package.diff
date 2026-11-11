@@ -1,0 +1,385 @@
+diff --git a/src/lib/ai/statement.ts b/src/lib/ai/statement.ts
+index 2f5bc046..1dd4346f 100644
+--- a/src/lib/ai/statement.ts
++++ b/src/lib/ai/statement.ts
+@@ -280,7 +280,7 @@ export async function readStatement(p: { pdf: Uint8Array; pageCount: number; cli
+     const failed = apiFailure(error);
+     // F1-6b C456: only a call that may have reached the provider (a timeout, an abort, a reset or a dropped stream) can be billed
+     if (failed.code === "AI_NO_ANSWER") throw new AiError("AI_NO_ANSWER", null, null, neverOpened(error) ? null : timeoutUsage(p.pageCount, model));
+-    throw failed;
++    throw Object.assign(failed, { cause: error }); // C487: the API's own error, for the worker's log line (statement-server.ts callFailure)
+   }
+   const served = typeof message.model === "string" && message.model ? message.model : model;
+   const usage = usageOf(served, message.usage as Parameters<typeof usageOf>[1]);
+diff --git a/src/lib/funding/statement-scan.ts b/src/lib/funding/statement-scan.ts
+index f9db2f7e..29c47e8a 100644
+--- a/src/lib/funding/statement-scan.ts
++++ b/src/lib/funding/statement-scan.ts
+@@ -6,7 +6,8 @@ import "server-only";
+ // the PDF is opened in a worker thread with heap limits, no environment (no keys), and terminated at the deadline (20 s [A]) or when its
+ // memory outside the heap (inflated streams, fix round 2 I-1) passes 256 MB [A]: the file is then refused with the plain "could not be
+ // read" words, before any call. The worker sends back only the page count, the metadata strings, and per page its
+-// text items (string, position, height) and its notes' text, capped per page; everything is matched here (statements.ts scanPage).
++// text items (string, position, height) and its notes' text, capped per page; everything is matched here (statements.ts scanPage). C487: a
++// failed check also says why (ScanFailure: the step, the error's name and message), for the worker's log line (statement-server.ts).
+ import { createHash } from "node:crypto";
+ import { Worker } from "node:worker_threads";
+ import { DAY_MS } from "@/lib/time";
+@@ -30,35 +31,51 @@ const EDITING_TOOLS = [
+   "inkscape", "libreoffice draw",
+ ];
+ 
++/** C487: why a check failed, for the worker's log line only (never shown, never stored): the step, the error's name and its message, one line. */
++export type ScanFailure = { step: string; name: string; message: string };
++
+ export type PdfCheck =
+   | { ok: true; pageCount: number; sha256: string; changed: Changed[]; scan: PageScan[]; meta_instructions: boolean }
+-  | { ok: false; refusal: ReadRefusal; words: string };
++  | { ok: false; refusal: ReadRefusal; words: string; failed?: ScanFailure };
+ 
+ type WorkerAnswer =
+-  | { refusal: ReadRefusal }
++  | { refusal: ReadRefusal; failed?: ScanFailure }
+   | { numPages: number; created: number | null; modified: number | null; tool: string; linearized: boolean; signed: boolean; strings: string[]; pages: { items: TextItem[]; notes: string[] }[] };
+ 
++// C487: an error as the log may hold it: its name and message on one line, capped (pdfjs-dist's messages name structure, never page text).
++// The worker's code below holds the same function as text.
++const failureOf = `(step, error) => ({ step, name: String((error && error.name) || "Error").slice(0, 80), message: String((error && error.message) || "").replace(/[\\u0000-\\u001f\\u007f]+/g, " ").slice(0, 200) })`;
++const failure = (step: string, error: unknown): ScanFailure => {
++  const e = error as { name?: unknown; message?: unknown } | null;
++  return { step, name: String(e?.name || "Error").slice(0, 80), message: String(e?.message || "").replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200) };
++};
++
+ // The worker's code, plain JavaScript run in a worker thread (its own heap, LIMITS): it opens the copy of the PDF it is given and posts back
+-// one answer. pdfjs-dist is loaded here only.
++// one answer, and for a failure the step it was on (C487). pdfjs-dist is loaded here only.
+ const WORKER = `
+ const { parentPort, workerData } = require("node:worker_threads");
+ const post = (answer) => parentPort.postMessage(answer);
++const failure = ${failureOf};
++let step = "load";
+ (async () => {
+   let pdfjs;
+   try {
+     pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+-  } catch {
+-    return post({ refusal: "scanner" }); // F1-6b C457: the checker did not load, told apart from a file that cannot be read
++  } catch (error) {
++    return post({ refusal: "scanner", failed: failure("load", error) }); // F1-6b C457: the checker did not load, told apart from a file that cannot be read
+   }
++  step = "open";
+   const task = pdfjs.getDocument({ data: workerData.bytes, isEvalSupported: false, enableXfa: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
+   let doc;
+   try {
+     doc = await task.promise;
+   } catch (error) {
+-    return post({ refusal: error && error.name === "PasswordException" ? "locked" : "unreadable" });
++    if (error && error.name === "PasswordException") return post({ refusal: "locked" });
++    return post({ refusal: "unreadable", failed: failure("open", error) });
+   }
+-  if (!(doc.numPages >= 1)) return post({ refusal: "unreadable" });
++  if (!(doc.numPages >= 1)) return post({ refusal: "unreadable", failed: failure("open", { name: "NoPages", message: "the file has no page" }) });
+   if (doc.numPages > workerData.maxPages) return post({ refusal: "pages" });
++  step = "metadata";
+   const info = (await doc.getMetadata()).info || {};
+   const when = (value) => {
+     const date = typeof value === "string" ? pdfjs.PDFDateString.toDateObject(value) : null;
+@@ -67,6 +84,7 @@ const post = (answer) => parentPort.postMessage(answer);
+   const text = (value) => (typeof value === "string" ? value : "");
+   const pages = [];
+   for (let n = 1; n <= doc.numPages; n += 1) {
++    step = "page " + n;
+     const page = await doc.getPage(n);
+     const items = [];
+     let chars = 0;
+@@ -78,8 +96,9 @@ const post = (answer) => parentPort.postMessage(answer);
+         if (typeof item.str !== "string" || !Array.isArray(item.transform)) continue;
+         chars += item.str.length;
+         if (items.length >= workerData.maxItems || chars > workerData.maxChars) {
+-          await reader.cancel();
+-          return post({ refusal: "unreadable" });
++          // C487: no reader.cancel() (pdfjs-dist threw "cancel must have a valid reason", so this cap answered from the outer catch); the
++          // worker is terminated on its answer
++          return post({ refusal: "unreadable", failed: failure(step, { name: "TooMuchText", message: "more text than a statement page prints" }) });
+         }
+         const t = item.transform;
+         items.push({ str: item.str, x: t[4] || 0, y: t[5] || 0, height: Math.hypot(t[2] || 0, t[3] || 0) });
+@@ -98,11 +117,13 @@ const post = (answer) => parentPort.postMessage(answer);
+     strings: [info.Title, info.Subject, info.Keywords, info.Author, info.Creator, info.Producer].map(text),
+     pages,
+   });
+-})().catch(() => post({ refusal: "unreadable" }));
++})().catch((error) => post({ refusal: "unreadable", failed: failure(step, error) }));
+ `;
+ 
+-/** The PDF opened in a worker thread: its one answer, or null when it ran past the deadline or its memory, or failed. */
+-function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnswer | null> {
++const unreadable = (step: string, name: string, message: string): WorkerAnswer => ({ refusal: "unreadable", failed: { step, name, message } });
++
++/** The PDF opened in a worker thread: its one answer, or "unreadable" with why when it ran past the deadline or its memory, or failed. */
++function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnswer> {
+   return new Promise((resolve) => {
+     const startRss = process.memoryUsage.rss();
+     const worker = new Worker(WORKER, {
+@@ -112,7 +133,7 @@ function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnsw
+       resourceLimits: LIMITS,
+     });
+     let ended = false;
+-    const end = (answer: WorkerAnswer | null) => {
++    const end = (answer: WorkerAnswer) => {
+       if (ended) return;
+       ended = true;
+       clearTimeout(timer);
+@@ -120,22 +141,22 @@ function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnsw
+       void worker.terminate();
+       resolve(answer);
+     };
+-    const timer = setTimeout(() => end(null), deadlineMs);
++    const timer = setTimeout(() => end(unreadable("deadline", "Timeout", `no answer in ${deadlineMs} ms`)), deadlineMs);
+     const memory = setInterval(() => {
+       if (typeof worker.getHeapStatistics !== "function") {
+-        if (process.memoryUsage.rss() - startRss > RSS_RISE_MAX) end(null);
++        if (process.memoryUsage.rss() - startRss > RSS_RISE_MAX) end(unreadable("memory", "MemoryLimit", `the process grew past ${RSS_RISE_MAX / 1_048_576} MB`));
+         return;
+       }
+       worker.getHeapStatistics().then(
+         (stats) => {
+-          if (stats.external_memory > EXTERNAL_MAX) end(null);
++          if (stats.external_memory > EXTERNAL_MAX) end(unreadable("memory", "MemoryLimit", `the worker's memory outside its heap passed ${EXTERNAL_MAX / 1_048_576} MB`));
+         },
+         () => {},
+       );
+     }, MEMORY_EVERY_MS);
+     worker.once("message", (answer: WorkerAnswer) => end(answer));
+-    worker.once("error", () => end(null));
+-    worker.once("exit", () => end(null));
++    worker.once("error", (error) => end({ refusal: "unreadable", failed: failure("worker", error) })); // its heap limit, or a throw outside the script
++    worker.once("exit", (code) => end(unreadable("worker", "Exit", `the worker stopped (exit code ${code}) before it answered`)));
+   });
+ }
+ 
+@@ -146,11 +167,10 @@ function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnsw
+  * tool [A]), its SHA-256, the text-layer scan per page, and instruction-like text in the file's properties (M1).
+  */
+ export async function checkPdf(bytes: Uint8Array, opts: { deadlineMs?: number } = {}): Promise<PdfCheck> {
+-  const refuse = (refusal: ReadRefusal): PdfCheck => ({ ok: false, refusal, words: READ_WORDS[refusal] });
++  const refuse = (refusal: ReadRefusal, failed?: ScanFailure): PdfCheck => ({ ok: false, refusal, words: READ_WORDS[refusal], ...(failed && { failed }) });
+   if (!new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-")) return refuse("photo");
+   const read = await openInWorker(bytes, opts.deadlineMs ?? SCAN_DEADLINE_MS);
+-  if (!read) return refuse("unreadable");
+-  if ("refusal" in read) return refuse(read.refusal);
++  if ("refusal" in read) return refuse(read.refusal, read.failed);
+   const markers = new TextDecoder("latin1").decode(bytes).split("%%EOF").length - 1;
+   const changed: Changed[] = [];
+   if (read.created !== null && read.modified !== null && read.modified - read.created > DAY_MS) changed.push("modified_later");
+diff --git a/src/lib/funding/statement-server.ts b/src/lib/funding/statement-server.ts
+index 2e505d4f..dc2fd80d 100644
+--- a/src/lib/funding/statement-server.ts
++++ b/src/lib/funding/statement-server.ts
+@@ -11,8 +11,10 @@ import "server-only";
+ //     before anything else (C404); a timed-out call adds its billed estimate (M8);
+ //  6. the summary (summarizeRead) saved through statement_read_save, or the read failed through statement_read_fail with its code, its cost
+ //     and the retry rule: only a retryable error, tried again 1, 5 and 15 minutes later (§16.3).
+-// Logs carry codes and ids only: never a file, page text, number or key (§16.3, §19).
++// Logs carry codes and ids only: never a file, page text, number or key (§16.3, §19). C487: a failed scan or call also logs one line with the
++// read's id, the step that failed and the error's name and message (statement-scan.ts ScanFailure, callFailure below).
+ import type Anthropic from "@anthropic-ai/sdk";
++import { APIError } from "@anthropic-ai/sdk";
+ import type { SupabaseClient } from "@supabase/supabase-js";
+ import { readStatement, statementReaderBlocked } from "@/lib/ai/statement";
+ import { AiError, type AiUsage } from "@/lib/ai/step";
+@@ -65,6 +67,16 @@ function scanOne(bytes: Uint8Array, deadlineMs: number): Promise<PdfCheck> {
+ // the code only, in the form the route's log reads (sync/worker.ts failureCode): a database message can quote a row
+ const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "UNKNOWN"})`);
+ 
++// C487: a failed call as the log line holds it: the API's error type, and its code, request id and the API's own message (it names the
++// request's fault, never the file), on one line, capped. A refusal or a bad answer has no API error: its code only.
++function callFailure(error: AiError): { name: string; message: string } {
++  const api = error.cause instanceof APIError ? error.cause : null;
++  const body = api?.error as { error?: { message?: unknown } } | undefined;
++  const said = typeof body?.error?.message === "string" ? body.error.message : "";
++  const message = [error.code, api?.requestID && `request ${api.requestID}`, said].filter(Boolean).join(": ");
++  return { name: api?.type ?? error.name, message: message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200) };
++}
++
+ /** One run: claims one due read and reads it. `started`: when the route began (the run's time is counted from it). */
+ export async function runStatementWorker(p: { admin: Admin; client?: Anthropic; started?: number }): Promise<WorkerResult> {
+   const { data, error } = await p.admin.rpc("statement_read_claim");
+@@ -106,7 +118,10 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
+ 
+   // the checks before the call: no spend when they fail
+   const check = await scanOne(bytes, Math.max(0, Math.min(SCAN_DEADLINE_MS, deadline - Date.now() - SAVE_MARGIN_MS)));
+-  if (!check.ok) return fail(check.refusal === "pages" ? "FN006" : check.refusal, null, null);
++  if (!check.ok) {
++    if (check.failed) console.error("statement read failed", { read: read.id, ...check.failed }); // C487: the step, never the file
++    return fail(check.refusal === "pages" ? "FN006" : check.refusal, null, null);
++  }
+   const scanned = check.scan.filter((page) => page.text).map((page) => page.page);
+   const file = { sha256: check.sha256, pageCount: check.pageCount, pagesScanned: scanned };
+   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
+@@ -120,6 +135,7 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
+     result = await readStatement({ pdf: bytes, pageCount: check.pageCount, client, timeoutMs: deadline - Date.now() - SAVE_MARGIN_MS });
+   } catch (caught) {
+     if (!(caught instanceof AiError)) throw caught;
++    console.error("statement read failed", { read: read.id, step: "call", ...callFailure(caught) }); // C487
+     await spend(caught.usage);
+     const estimated = caught.code === "AI_NO_ANSWER" && caught.usage !== null;
+     return fail(failureCode(caught), record(caught.usage, estimated, file), caught.retryable ? retryAt(read.attempts) : null);
+diff --git a/tests/unit/funding/statement-scan.test.ts b/tests/unit/funding/statement-scan.test.ts
+index 52bed6f5..b056e3f1 100644
+--- a/tests/unit/funding/statement-scan.test.ts
++++ b/tests/unit/funding/statement-scan.test.ts
+@@ -103,7 +103,8 @@ describe("checkPdf: the checks before the call (§16.5)", { timeout: LOADED_MS }
+     const good = await pdfOf([{ lines: ["Page 1"] }]);
+     watch.breakImport = true;
+     try {
+-      expect(await checkPdf(good)).toEqual({ ok: false, refusal: "scanner", words: READ_WORDS.scanner });
++      // C487: and it says which step failed, with the error's name and message
++      expect(await checkPdf(good)).toEqual({ ok: false, refusal: "scanner", words: READ_WORDS.scanner, failed: { step: "load", name: "Error", message: expect.stringContaining("not-there.mjs") } });
+     } finally {
+       watch.breakImport = false;
+     }
+@@ -117,9 +118,26 @@ describe("checkPdf: the checks before the call (§16.5)", { timeout: LOADED_MS }
+       ok: false,
+       refusal: "unreadable",
+       words: "This file could not be read as it is. Ask for the bank's own PDF download, or upload each month on its own.",
++      failed: { step: "open", name: "InvalidPDFException", message: "Invalid PDF structure." }, // C487: the step and pdfjs-dist's own error
+     });
+   });
+ 
++  // C487: the failure says only the step, the error's name and its message, on one line and capped: never the file's bytes or its text
++  it("a failure's message is one line of at most 200 characters; a photo, a locked file and over 60 pages carry none", async () => {
++    watch.breakImport = true;
++    let checked;
++    try {
++      checked = await checkPdf(await pdfOf([{ lines: ["Page 1"] }]));
++    } finally {
++      watch.breakImport = false;
++    }
++    const { message } = (checked as { failed: { message: string } }).failed; // Node's import error names two full paths
++    expect(message.length).toBeGreaterThan(0);
++    expect(message.length).toBeLessThanOrEqual(200);
++    expect(message).not.toMatch(/[\r\n]/);
++    for (const bytes of [fixture("photo.png"), fixture("locked.pdf"), fixture("over-60.pdf")]) expect(await checkPdf(bytes)).not.toHaveProperty("failed");
++  });
++
+   it("gives the page count and the plain file's SHA-256", async () => {
+     const bytes = fixture("basic-table.pdf");
+     const checked = await ok(bytes);
+@@ -222,6 +240,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
+       ok: false,
+       refusal: "unreadable",
+       words: "This file could not be read as it is. Ask for the bank's own PDF download, or upload each month on its own.",
++      failed: { step: "deadline", name: "Timeout", message: "no answer in 1500 ms" }, // C487
+     });
+     expect(Date.now() - started).toBeLessThan(4_000);
+     expect(watch.terminated).toBe(terminated + 1); // fix round 2 M-9: the worker is stopped, not left parsing
+@@ -232,7 +251,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
+     const font = await doc.embedFont(StandardFonts.Courier);
+     const page = doc.addPage([612, 792]);
+     for (let i = 0; i < 1_200; i++) page.drawText("x".repeat(100), { x: 10, y: 780 - i * 0.6, size: 0.5, font });
+-    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable" });
++    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "page 1", name: "TooMuchText" } });
+   });
+ 
+   it("fix round 2 M-9: a page with more text items than any statement prints is refused as unreadable", async () => {
+@@ -240,7 +259,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
+     const font = await doc.embedFont(StandardFonts.Courier);
+     const page = doc.addPage([612, 792]);
+     for (let i = 0; i < 20_001; i++) page.drawText("x", { x: 10 + (i % 100) * 5, y: 780 - Math.floor(i / 100) * 3.8, size: 1, font });
+-    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable" });
++    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "page 1", name: "TooMuchText" } });
+   }, 20_000);
+ 
+   it("M5: a PDF with no page is refused as unreadable", async () => {
+@@ -248,7 +267,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
+     const body = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n";
+     const offset = (n: number) => String(n).padStart(10, "0");
+     const empty = `${body}xref\n0 3\n0000000000 65535 f \n${offset(9)} 00000 n \n${offset(body.indexOf("2 0 obj"))} 00000 n \ntrailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`;
+-    expect(await checkPdf(new TextEncoder().encode(empty))).toMatchObject({ ok: false, refusal: "unreadable" });
++    expect(await checkPdf(new TextEncoder().encode(empty))).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "open", name: "NoPages" } });
+   });
+ 
+   it("I2: NSF and lender lines are counted per page", async () => {
+@@ -318,7 +337,7 @@ describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)",
+     const bytes = await inflatingPdf(512);
+     expect(bytes.length).toBeLessThan(1_000_000);
+     const terminated = watch.terminated;
+-    expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
++    expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "memory", name: "MemoryLimit" } });
+     expect(watch.terminated).toBe(terminated + 1);
+   }, LOADED_MS);
+ 
+@@ -327,7 +346,7 @@ describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)",
+     watch.noHeapStatistics = true;
+     try {
+       const terminated = watch.terminated;
+-      expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
++      expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "memory", name: "MemoryLimit" } });
+       expect(watch.terminated).toBe(terminated + 1);
+     } finally {
+       watch.noHeapStatistics = false;
+diff --git a/tests/unit/funding/statement-server.test.ts b/tests/unit/funding/statement-server.test.ts
+index 19906262..2b8d5cf4 100644
+--- a/tests/unit/funding/statement-server.test.ts
++++ b/tests/unit/funding/statement-server.test.ts
+@@ -268,6 +268,59 @@ describe("runStatementWorker", () => {
+     expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "unreadable", p_retry_at: null, p_usage: null });
+   });
+ 
++  // C487: Release 8's read on staging (2026-11-11 04:11Z) failed this way. The scan passed (the worker asked ai_step_facts, which comes after
++  // it), then the API answered 400 within a second: the read failed "unreadable" with no usage (page count and SHA-256 null, 0 tokens),
++  // the same row as a scan refusal, and nothing was logged. The read keeps its words; one line now names the call and the API's own error.
++  it("C487: a 400 from the API fails the read as staging's did, and logs one line: the read, the call, the API's error type and message", async () => {
++    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
++    const db = await fakeAdmin();
++    const said = "Your credit balance is too low to access the Anthropic API.";
++    const result = await runStatementWorker({
++      admin: db.admin,
++      client: fakeModel(() => {
++        throw APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: said } }, undefined, new Headers({ "request-id": "req_011" }));
++      }).client,
++    });
++    expect(result).toEqual({ read: 7, outcome: "failed" });
++    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "statement_read_fail"]);
++    expect(db.arg("statement_read_fail")).toEqual({ p_read_id: 7, p_code: "unreadable", p_usage: null, p_retry_at: null });
++    expect(errors).toHaveBeenCalledTimes(1);
++    expect(errors).toHaveBeenCalledWith("statement read failed", { read: 7, step: "call", name: "invalid_request_error", message: `AI_HTTP_400: request req_011: ${said}` });
++  });
++
++  it("C487: the API's message is logged on one line of at most 200 characters", async () => {
++    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
++    const said = `first line\nsecond line ${"x".repeat(300)}`;
++    await runStatementWorker({
++      admin: (await fakeAdmin()).admin,
++      client: fakeModel(() => {
++        throw APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: said } }, undefined, new Headers());
++      }).client,
++    });
++    const { message } = errors.mock.calls[0]![1] as { message: string };
++    expect(message.startsWith("AI_HTTP_400: first line second line x")).toBe(true);
++    expect(message).toHaveLength(200);
++  });
++
++  it("C487: a scan that fails logs one line with the read, the step and the error's name and message, never the file", async () => {
++    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
++    const file = new TextEncoder().encode("%PDF-1.7\nACCOUNT 1234567890 not really a pdf");
++    const db = await fakeAdmin({ file });
++    const model = fakeModel(() => answered(truth("basic-table").answer));
++    expect(await runStatementWorker({ admin: db.admin, client: model.client })).toEqual({ read: 7, outcome: "failed" });
++    expect(model.sent).toHaveLength(0);
++    expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "unreadable", p_retry_at: null });
++    expect(errors).toHaveBeenCalledTimes(1);
++    expect(errors).toHaveBeenCalledWith("statement read failed", { read: 7, step: "open", name: "InvalidPDFException", message: "Invalid PDF structure." });
++    expect(JSON.stringify(errors.mock.calls)).not.toContain("1234567890");
++  });
++
++  it("C487: a refusal the file earns (a photo, a locked file) logs nothing", async () => {
++    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
++    for (const name of ["photo.png", "locked.pdf"]) await runStatementWorker({ admin: (await fakeAdmin({ file: fixture(name) })).admin, client: fakeModel(() => ({})).client });
++    expect(errors).not.toHaveBeenCalled();
++  });
++
+   it.each([
+     ["a photo", { file: fixture("photo.png") }, "photo"],
+     ["a locked PDF", { file: fixture("locked.pdf") }, "locked"],
