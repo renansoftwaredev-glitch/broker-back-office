@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 -- pgrowlocks shows which row locks this transaction holds (rolled back with it).
 create extension if not exists pgrowlocks with schema extensions;
 select plan(28);
@@ -58,7 +63,7 @@ insert into business_audit_interviews (client_id, audit_id, answers, created_at,
 set local session_replication_role = origin;
 
 create function pg_temp.as_m() returns void language sql as $$
-  select set_config('request.jwt.claims', '{"sub":"a4a00000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}', true);
+  select set_config('request.jwt.claims', '{"sub":"a4a00000-0000-0000-0000-000000000001","session_id":"a4a00000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}', true);
   select set_config('role', 'authenticated', true);
 $$;
 -- a draft save of the same answers, as the AR-2 form sends one

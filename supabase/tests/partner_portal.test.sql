@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(66);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -47,15 +52,15 @@ grant execute on function pg_temp.h(text) to authenticated, service_role;
 
 -- ---------------------------------------------------------------- staff: the program
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.partner_program_save((select a from fx), 'Trifecta Funding', 'funding')$$, 'CR007', null, 'staff cannot start the program');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select public.partner_program_save((select a from fx), 'Trifecta Funding', 'funding')$$, '42501', null, 'not without MFA');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.partner_program_save((select h from fx), 'Northside partners', 'funding')$$, 'PD005', null, 'only a funding client runs a program (EN182)');
 select throws_ok($$select public.partner_add((select a from fx), 'Lakeshore', 'iso', 'Dana', 'dana@example.com')$$, 'PD001', null, 'partners need the program first');
@@ -70,7 +75,7 @@ insert into partner_programs (client_id, name) select c, 'Other program' from fx
 
 -- ---------------------------------------------------------------- staff: partners
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select public.partner_add((select a from fx), ' Lakeshore Capital ', 'iso', 'Dana Whitfield', ' Dana@Example.com ')$$, 'an admin adds a partner');
 select lives_ok($$select public.partner_add((select a from fx), 'Meridian Books', 'accountant', 'Priya Raman', 'priya@example.com')$$, 'and another');
@@ -94,7 +99,7 @@ select (select id from partners where name = 'Lakeshore Capital') as p1, (select
 grant select on px to authenticated, service_role;
 
 -- who reads what
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from partners) + (select count(*) from partner_users) + (select count(*) from partner_programs), 5::bigint,
   'assigned staff read the client''s program, partners and people');
@@ -105,7 +110,7 @@ select throws_ok($$select count(*) from partner_sessions$$, '42501', null, 'nor 
 select throws_ok($$select count(*) from partner_sign_in_tries$$, '42501', null, 'nor on the sign-in tries');
 select throws_ok($$select public.partner_session_read((select code from px), '\x00')$$, '42501', null, 'nor run the partner side''s functions');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from partners where client_id = (select a from fx)) + (select count(*) from partner_users where client_id = (select a from fx))
           + (select count(*) from partner_programs where client_id = (select a from fx)), 0::bigint, 'another agency''s owner reads none of them');
@@ -117,7 +122,7 @@ select throws_ok($$select public.partner_sign_in_request((select code from px), 
 reset role;
 
 -- edits
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select public.partner_update((select a from fx), (select p1 from px), 'Lakeshore Capital Advisors', 'agency')$$, 'the owner renames a partner');
 reset role;
@@ -192,7 +197,7 @@ select is((select array[action, object_id, actor_user_id::text] from audit_log o
 
 -- ---------------------------------------------------------------- pause and email change end sessions and links
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select public.partner_set_status((select a from fx), (select p1 from px), 'paused')$$, 'the owner pauses a partner');
 reset role;
@@ -211,7 +216,7 @@ select ok(public.partner_sign_in_confirm((select code from px), pg_temp.h('p2'),
 select is(array[public.partner_session_read((select code from px), pg_temp.h('sp')) is null, public.partner_session_read((select code from px), pg_temp.h('sp2')) is null],
   array[true, false], 'signing in again ends the older session (one live session per person)');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select public.partner_user_update((select a from fx), (select u2 from px), 'Priya Raman', 'priya@meridian.example.com')$$, 'the owner changes her email');
 reset role;

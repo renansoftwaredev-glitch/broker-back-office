@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(9);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -44,7 +49,7 @@ select is(connection_secret_read((select a from fx), 'conn_hook_' || (select id 
 select throws_ok($$select connection_secret_drop((select a from fx), 'conn_twilio_' || (select a from fx))$$, '22023', null,
   'so is another provider''s secret');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select connection_secret_drop((select a from fx), 'conn_calendly_' || (select a from fx))$$, '42501', null, 'members cannot call it');
 reset role;

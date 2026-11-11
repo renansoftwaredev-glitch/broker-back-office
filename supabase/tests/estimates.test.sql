@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -88,7 +93,7 @@ select throws_ok($$update invoices set expires_on = current_date where kind = 'i
 
 -- ---------------------------------------------------------------- the link: issued by the server only
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select estimate_issue_token((select a from fx), (select id from e1), sha256('x'))$$, '42501', null, 'a member cannot issue an estimate token');
 select throws_ok($$select estimate_view(repeat('a', 43))$$, '42501', null, 'a member cannot read an estimate by token');
@@ -246,7 +251,7 @@ update coupons set max_redemptions = 2;
 insert into invoices (client_id, contact_id, provider, status, total_cents, description) select a, ana, 'manual', 'draft', 1000, 'Draft' from fx;
 create temp table d1 as select max(id) as id from invoices where description = 'Draft';
 grant select on d1, e9, e10 to authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is(coupon_redeem((select id from coupons), (select ana from fx), (select id from d1)), true,
   'a declined estimate''s use no longer counts toward the coupon''s limit');

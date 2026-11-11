@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(53);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -110,7 +115,7 @@ grant select on fx to authenticated;
 insert into workflow_folders (client_id, name) select a, v.n from fx, (values ('Sales'), ('Elsewhere')) v (n);
 
 -- ---------------------------------------------------------------- staff S (assigned to A, MFA done)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_delete((select woff from fx))$$, 'CR007', null, 'staff cannot delete a workflow');
 select throws_ok($$select workflow_restore((select wold from fx))$$, 'CR007', null, 'nor restore one');
@@ -122,13 +127,13 @@ select is((select row(updated_at = (select woff_stamp from fx), draft = (select 
 
 -- ---------------------------------------------------------------- an owner without MFA
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select workflow_delete((select woff from fx))$$, '42501', null, 'an owner without MFA cannot delete');
 
 -- ---------------------------------------------------------------- admin D: delete and restore
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_delete((select won from fx))$$, 'WF009', null, 'a workflow that is on cannot be deleted');
 select lives_ok($$select workflow_delete((select woff from fx))$$, 'an admin deletes a workflow that is off');
@@ -138,7 +143,7 @@ select is((select action || ':' || object_id || ':' || actor_user_id from audit_
   'workflow.deleted:' || (select woff from fx) || ':55555555-5555-5555-5555-555555555555', 'deleting is audited');
 
 -- members still see it (the Deleted list) but cannot change it through the API (workflows_update, Task 3 m3)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from workflows where id = (select woff from fx) and deleted_at is not null), 1::bigint, 'members see a deleted workflow');
 select is_empty($$update workflows set name = 'edited', draft = draft, folder_id = (select id from workflow_folders where name = 'Elsewhere') where id = (select woff from fx) returning id$$,
@@ -146,7 +151,7 @@ select is_empty($$update workflows set name = 'edited', draft = draft, folder_id
 -- fix round 1 (I1): nor through the other definers; what comes back on restore is what was deleted
 select throws_ok($$select workflow_restore_version((select woff from fx), 1)$$, 'WF007', null, 'nor restore a version into its draft');
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_publish((select woff from fx), (select updated_at from workflows where id = (select woff from fx)), '{}')$$, 'WF007', null,
   'an admin cannot publish a workflow in the trash');
@@ -157,7 +162,7 @@ select is((select row(draft = (select definition from workflow_versions v where 
            from workflows w where id = (select woff from fx)),
   '(t,2,t)', 'its draft, its versions and its stamp are as they were when it was deleted');
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select workflow_restore((select woff from fx))$$, 'and restores it');
 reset role;
@@ -166,7 +171,7 @@ select is((select row(deleted_at is null, enabled, (select count(*) from workflo
 select is((select row(name, (select f.name from workflow_folders f where f.id = folder_id))::text from workflows where id = (select woff from fx)), '(woff,Sales)', 'its name and folder as they were');
 
 -- ---------------------------------------------------------------- EN78: deleting ends the live runs that are not paused
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select isnt_empty($$select 1 from workflow_problems((select a from fx)) where workflow_id = (select wrun from fx)$$, 'wrun''s failed and looping runs are workflow problems');
 select lives_ok($$select workflow_delete((select wrun from fx))$$, 'an admin deletes a workflow that still has runs');
@@ -194,7 +199,7 @@ select is((select m.status || ':' || m.provider_id || ':' || pg_temp.state(e.id)
 update enrollments set status = 'active', error_code = null, next_run_at = now() - interval '1 minute' where id = (select rpause from fx);
 select is_empty($$select 1 from engine_claim(25) c where c.workflow_id = (select wrun from fx)$$, 'the engine never claims a run of a deleted workflow');
 update enrollments set status = 'paused', error_code = 'WORKFLOW_OFF', locked_until = null where id = (select rpause from fx);
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is(enrollment_retry(array[(select rloop from fx)]), 0, 'a paused run cannot be retried while its workflow is deleted');
 select is(enrollment_skip(array[(select rloop from fx)]), 0, 'nor skipped');
@@ -207,7 +212,7 @@ select is((select row((select enabled from workflows where id = wrun), pg_temp.s
   '(f,exited:WORKFLOW_DELETED,paused:WORKFLOW_OFF,t)', 'it is back off, its ended runs stay ended, its paused runs wait for it, its history is there');
 
 -- ---------------------------------------------------------------- a bulk add's waiting contacts start nothing once the workflow is deleted
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select enrollment_job_create((select wbulk from fx), jsonb_build_object('ids', jsonb_build_array(pg_temp.k(7), pg_temp.k(8))),
                                                'Two contacts', null, null, null)$$, 'a bulk add of two contacts');
@@ -216,14 +221,14 @@ select lives_ok($$select workflow_delete((select wbulk from fx))$$, 'its workflo
 reset role;
 update fx set job = (select id from enrollment_jobs where selection_label = 'Two contacts');
 select is((select count(*)::int from engine_match_events(100)), 0, 'its waiting contacts start nothing');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select workflow_restore((select wbulk from fx));
 select workflow_set_enabled((select wbulk from fx), true);
 reset role;
 select is((select count(*)::int from engine_match_events(100)) + (select count(*)::int from enrollments where workflow_id = (select wbulk from fx)), 0,
   'nor after it is restored and turned on again (EN75)');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is((select row(pending, started, skipped)::text from enrollment_job_status((select job from fx))), '(0,0,2)', 'and the bulk add counts them as skipped');
 
@@ -245,7 +250,7 @@ select is((select count(*) from pg_proc p where p.proname = 'purge_deleted_workf
 -- fix round 1 (M4): a workflow that is gone (the purge took it) is never reported deleted or restored. These two tests check the refusal
 -- for a workflow already purged. The other branch, "the purge took the row while we waited for its lock", needs a second session holding
 -- the lock, which one pgTAP session cannot reach: only the two-session probe in task-78-report.md proves it.
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_restore((select wold from fx))$$, '42501', null, 'a purged workflow cannot be restored');
 select throws_ok($$select workflow_delete((select wold from fx))$$, '42501', null, 'nor deleted again');

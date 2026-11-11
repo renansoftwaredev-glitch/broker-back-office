@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(51);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -82,12 +87,12 @@ grant select, update on fx to authenticated, service_role, anon;
 
 -- ---------------------------------------------------------------- numbering with a prefix (#6, EN169)
 select is((select number from invoices where id = (select inv from fx)), 'INV-0001', 'numbers start at INV-0001 with the default prefix');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 update payment_settings set invoice_prefix = 'S-' where client_id = (select a from fx);
 reset role;
 select is((select invoice_prefix from payment_settings where client_id = (select a from fx)), 'INV-', 'staff cannot change the prefix');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$update payment_settings set invoice_prefix = 'inv 1' where client_id = (select a from fx)$$, '23514', null, 'a prefix is capitals, digits and dashes');
 select lives_ok($$update payment_settings set invoice_prefix = 'ACME-', invoice_due_days = 14, invoice_title = 'Bill', invoice_terms = 'Pay by check.',
@@ -99,7 +104,7 @@ select is((select number from invoices where description = 'Next'), 'ACME-0003',
 select is((select number from invoices where id = (select inv from fx)), 'INV-0001', 'an earlier number keeps its prefix');
 
 -- ---------------------------------------------------------------- the /i/ token (EN153/EN154 pattern)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select invoice_issue_token((select a from fx), (select inv from fx), sha256('x'))$$, '42501', null, 'a member cannot issue an invoice token');
 reset role;
@@ -139,7 +144,7 @@ select is((select array_agg(has_function_privilege(r, 'public.invoice_view(text,
   array[false, false, true], 'only the service role opens the page (the /i/ page has no user; a member reads invoices through the app)');
 
 -- ---------------------------------------------------------------- void and remove (service role, after the app's checks)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select invoice_void((select a from fx), (select inv from fx), null)$$, '42501', null, 'a member cannot void through the database (the app voids at the provider first)');
 reset role;
@@ -161,11 +166,11 @@ select is((select count(*) from invoices where id = (select dr from fx)), 0::big
 select is((select count(*) from audit_log where action = 'invoice.remove' and object_id = (select dr from fx)::text), 1::bigint, 'the removal is audited');
 
 -- ---------------------------------------------------------------- the funding fee to an invoice (#2, EN10)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select fee_invoice((select fee from fx), null)$$, '42501', null, 'staff without the money grant cannot invoice a fee');
 reset role;
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 update fx set fee_inv = fee_invoice((select fee from fx), '2030-01-15');
 select is((select row(i.status, i.kind, i.total_cents, i.provider, i.due_on, i.opportunity_id = f.opportunity_id, i.contact_id is not null)::text
@@ -179,14 +184,14 @@ reset role;
 set local role service_role;
 select invoice_void((select fd from fx), (select fee_inv from fx), null);
 reset role;
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 update fx set fee_inv = fee_invoice((select fee from fx), null);
 select is((select row(f.status, f.invoice_id = (select fee_inv from fx), f.invoice_ref = i.number)::text from deal_fees f join invoices i on i.id = f.invoice_id),
   '(invoiced,t,t)', 'a fee whose invoice was voided is invoiced again');
 reset role;
 update invoices set status = 'open' where id = (select fee_inv from fx);
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select payment_record_manual((select fee_inv from fx), 100000, 'check', null)$$, 'the fee invoice is paid');
 reset role;
@@ -199,7 +204,7 @@ insert into invoices (client_id, provider, status, total_cents, amount_paid_cent
   select a, 'manual', v.s, v.t, v.p, 'T', v.d from fx
   cross join (values ('draft', 100, 0, null::date), ('open', 200, 50, (now() at time zone 'America/Chicago')::date + 3),
                      ('partially_paid', 300, 100, (now() at time zone 'America/Chicago')::date - 3), ('paid', 400, 400, null)) v (s, t, p, d);
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select array_agg(t.status || ':' || t.invoices || ':' || t.cents order by t.status) from invoice_totals((select a from fx), null, null) t),
   array['draft:2:200', 'due:1:150', 'overdue:1:200', 'received:3:550'],
@@ -209,7 +214,7 @@ select is((select count(*) from invoice_totals((select fd from fx), null, null) 
 reset role;
 
 -- ---------------------------------------------------------------- the contact's address (#11)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$update contacts set address_street = '9 Elm St', address_city = 'Austin', address_state = 'TX', address_zip = '78701',
                   date_of_birth = '1980-02-03', website = 'https://ana.example.test' where client_id = (select a from fx)$$, 'a member saves the address');

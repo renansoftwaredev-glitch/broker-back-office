@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(10);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -51,7 +56,7 @@ grant select on fx to authenticated, service_role;
 
 -- ---------------------------------------------------------------- I-1: since, set by the server
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 update payment_settings set late_fee = '{"kind": "flat", "cents": 2500, "grace_days": 0, "since": "2000-01-01T00:00:00Z"}' where client_id = (select a from fx);
 reset role;
@@ -90,7 +95,7 @@ select is((select count(*) from notifications), 1::bigint, 'and nobody is told a
 
 -- ---------------------------------------------------------------- I-4: no tax on a fee invoice
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select fee_invoice((select fee from fx), null);
 reset role;

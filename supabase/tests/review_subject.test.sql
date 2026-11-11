@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(16);
 
 do $$ begin
@@ -43,7 +48,7 @@ $$;
 
 insert into workflows (client_id, name, draft) select a, 'Each review', pg_temp.def('review') from fx;
 insert into workflows (client_id, name, draft) select a, 'Odd subject', pg_temp.def('thing') from fx;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is(workflow_publish((select id from workflows where name = 'Each review'), (select updated_at from workflows where name = 'Each review'), '{}'), 1,
   'a workflow for reviews publishes');
@@ -91,7 +96,7 @@ select is((select array_agg(e.status order by e.id) from enrollments e where e.w
 
 -- ---------------------------------------------------------------- a Google disconnect (M1)
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select connection_disconnect((select a from fx), 'resend');
 reset role;

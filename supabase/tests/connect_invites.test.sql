@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(73);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -48,17 +53,17 @@ grant select, update on fx to authenticated, service_role;
 -- ---------------------------------------------------------------- connect_invite_create: owners and admins, after MFA, never a demo client
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select connect_invite_create((select a from fx), 'google', '{gmail}')$$, 'CR007', null, 'staff cannot create an invite');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select throws_ok($$select connect_invite_create((select a from fx), 'google', '{gmail}')$$, '42501', null,
   'a member who cannot reach the client cannot create one');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 select throws_ok($$select connect_invite_create((select z from fx), 'google', '{gmail}')$$, 'EN004', null,
   'a demo client never connects to an outside account');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select throws_ok($$select connect_invite_create((select a from fx), 'google', '{gmail}')$$, '42501', null, 'an owner without MFA cannot create one');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$select connect_invite_create((select a from fx), 'Google!', '{gmail}')$$, '22023', null, 'the provider is a key');
 select throws_ok($$select connect_invite_create((select a from fx), 'google', '{}')$$, '22023', null, 'at least one scope is asked for');
 select throws_ok($$select connect_invite_create((select a from fx), 'google', '{"https://www.googleapis.com/auth/gmail.send"}')$$, '22023', null,
@@ -67,7 +72,7 @@ reset role;
 select is((select count(*) from connect_invites), 0::bigint, 'nothing is stored for a refused invite');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update fx set i1 = connect_invite_create(fx.a, 'google', '{gmail,calendar}');
 select ok((select i1 from fx) is not null, 'an admin creates one');
 reset role;
@@ -83,7 +88,7 @@ select is((select array[action, object_type, object_id, coalesce(after::text, ''
   'creating one is audited with ids and the provider only');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 update fx set i2 = connect_invite_create(fx.a, 'google', '{gmail}');
 select is((select count(*) from connect_invites where used_at is null and revoked_at is null), 1::bigint,
   'a second invite for the same provider revokes the first');
@@ -103,11 +108,11 @@ select throws_ok($$insert into connect_invites (client_id, provider, scopes, tok
 -- ---------------------------------------------------------------- who reads invites: owners and admins of the client only
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select count(*) from connect_invites), 3::bigint, 'the owner reads the client''s invites');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select count(*) from connect_invites), 0::bigint, 'assigned staff read no invites');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from connect_invites), 0::bigint, 'another agency sees no invites');
 reset role;
 
@@ -174,7 +179,7 @@ select is(connect_invite_state((select i1 from fx)), null, 'a revoked invite get
 -- ---------------------------------------------------------------- a signed-in member cannot use an invite's state
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select is((select count(*) from oauth_state_consume((select st2 from fx))), 0::bigint, 'a signed-in user cannot consume an invite state');
 reset role;
 select is((select count(*) from private.oauth_states where invite_id = (select i2 from fx)), 1::bigint, 'and the state is still there');
@@ -231,11 +236,11 @@ select throws_ok($$select connect_invite_connected((select a from fx), (select i
 -- ---------------------------------------------------------------- connect_invite_revoke: owners and admins, audited
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select connect_invite_revoke((select i3 from fx))$$, 'CR007', null, 'staff cannot cancel an invite');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select throws_ok($$select connect_invite_revoke((select i3 from fx))$$, '42501', null, 'another agency cannot cancel one');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select connect_invite_revoke((select i3 from fx))$$, 'the owner cancels the invite');
 reset role;
 select is((select count(*) from audit_log where action = 'connection.invite_revoked' and object_id = (select i3::text from fx)), 1::bigint,
@@ -255,7 +260,7 @@ reset role;
 insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at, used_at)
   values ((select a2 from fx), 'google', '{gmail}', sha256('t5'::bytea), now() + interval '1 day', now());
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select connect_invite_revoke((select id from connect_invites where token_sha256 = sha256('t5'::bytea)))$$,
   'the owner cancels an invite whose try is in flight');
 reset role;

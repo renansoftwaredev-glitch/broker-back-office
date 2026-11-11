@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(52);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -264,14 +269,14 @@ update calendar_members set daily_max = null where calendar_id = (select phx fro
 
 -- ---------------------------------------------------------------- the entries
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from calendar_slots((select cal from fx), (select mon::timestamp at time zone 'America/Chicago' from fx),
                                                (select (mon + 1)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where starts_at is not null),
   12::bigint, 'a member who reaches the client reads the times through calendar_slots');
 select throws_ok($$select * from public.calendar_slots_service((select cal from fx), now(), now() + interval '1 day', 'UTC')$$,
   '42501', null, 'the service-role entry is not the members''');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select * from calendar_slots((select cal from fx), now(), now() + interval '1 day', 'UTC')$$,
   'BK002', null, 'another agency''s member: not found');
 select throws_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '1 day', 'UTC')$$,

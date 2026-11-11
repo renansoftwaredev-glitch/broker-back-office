@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(31);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
@@ -106,7 +111,7 @@ insert into storage.objects (bucket_id, name, created_at)
     ((select storage_path from business_audit_evidence where id = ev_d), interval '14 months')) v (n, ago);
 
 create function pg_temp.as_user(p_user text) returns void language sql as $$
-  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', 'aal2')::text, true);
 $$;
 -- what is listed for removal: path:client, by path
 create function pg_temp.listed() returns text language sql as $$

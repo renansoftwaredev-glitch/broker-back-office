@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(63);
 
 -- Self-contained, as google_busy.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
@@ -84,7 +89,7 @@ grant execute on function pg_temp.at(int), pg_temp.cal(bigint, text), pg_temp.pa
 -- ---------------------------------------------------------------- the enqueue on book
 
 -- M books their own calendar on A, in the app
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into booked select 'own', appointment_book(pg_temp.cal((select a from fx), 'cal'), pg_temp.at(10), pg_temp.pat((select a from fx)));
 reset role;
@@ -109,7 +114,7 @@ select is((select count(*) from private.google_event_jobs j join booked b on b.i
   'none of them is queued');
 
 -- a visit recorded after it happened (appointment_record, status completed) is not a booking: never written
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into booked select 'recorded', appointment_record((select a from fx), pg_temp.pat((select a from fx)), 'Walk-in', now() - interval '3 hours', 60);
 reset role;
@@ -165,7 +170,7 @@ select is(pg_temp.job('own')::text, null, 'and the job is gone');
 
 -- ---------------------------------------------------------------- move, status, cancel
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select appointment_move(pg_temp.id('own'), pg_temp.at(11));
 reset role;
@@ -247,7 +252,7 @@ select is(pg_temp.sync('own'), 'off NO_SCOPE', 'the appointment says write-back 
 select is(pg_temp.job('own')::text, null, 'and its job is gone');
 
 update connections set scopes = array['https://www.googleapis.com/auth/calendar.events'] where client_id = (select a from fx);
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$update clients set calendar_google_invite = true where id = (select a from fx)$$, 'an owner turns the invite on');
 reset role;
@@ -256,7 +261,7 @@ insert into booked select 'invite', appointment_book(pg_temp.cal((select a from 
 select is((select (own, invite, person_email)::text from google_events_claim(10) where appointment_id = pg_temp.id('invite')), '(f,t,s@a.test)',
   'with the invite on, the person booked''s sign-in address goes with their job');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 with x as (update clients set calendar_google_invite = false where id = (select a from fx) returning 1)
 select is((select count(*) from x), 0::bigint, 'staff cannot change the invite');

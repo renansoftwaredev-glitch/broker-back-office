@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(35);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
@@ -151,7 +156,7 @@ create function pg_temp.one(p_field text, p_op text, p_value jsonb default null)
   select pg_temp.whole(jsonb_build_object('all', jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('field', p_field, 'op', p_op, 'value', p_value)))));
 $$;
 create function pg_temp.as_user(p_user text, p_aal text default 'aal2') returns void language sql as $$
-  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', p_aal)::text, true);
 $$;
 -- whether contacts_in_segment takes a condition (22023 when it does not)
 create function pg_temp.takes(p_cond jsonb) returns boolean language plpgsql as $$

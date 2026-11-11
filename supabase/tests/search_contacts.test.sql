@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(27);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -51,7 +56,7 @@ create function pg_temp.names(p_q text, p_tag text default '', p_page int defaul
 $$;
 
 -- ---------------------------------------------------------------- member M (agency 1, MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select is(pg_temp.names('rivera'), 'Pat', 'last name, ignoring case');
@@ -94,7 +99,7 @@ insert into contacts (client_id, first_name, source, tags, imported_at, created_
           ('Lead4', 'Google Ads', array[]::text[], '2025-06-05 15:00Z', '2025-06-05 15:00Z'), ('Lead5', 'Google Ads', array['test_lead'], null, '2025-06-06 15:00Z'),
           ('Lead6', 'Google Ads', array[]::text[], null, '2025-06-01 04:00Z')) v (f, s, t, imp, at)
   where c.name = 'A';
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is((select string_agg(first_name, ',' order by id) from search_contacts((select a from fx), '', '', 0, null, false, '2025-06-01 05:00Z', '2025-07-01 05:00Z')),
   'Lead1,Lead2,Lead3', 'the leads of the month: not an import, a test lead or one from May 31 in Chicago');
@@ -105,7 +110,7 @@ select is((select string_agg(first_name, ',' order by id) from search_contacts((
 
 -- no MFA
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select is((select count(*) from search_contacts((select a from fx), '', '', 0)), 0::bigint, 'a session without MFA finds nothing');
 

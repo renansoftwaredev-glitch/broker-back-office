@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(38);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -339,7 +344,7 @@ grant select on fx to authenticated;
 -- as(user, aal): the user's JWT claims, and role authenticated (`reset role` afterwards keeps the claims for superuser calls).
 create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
 begin
-  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', p_aal)::text, true);
   perform set_config('role', 'authenticated', true);
 end $$;
 
@@ -402,7 +407,7 @@ declare
   v_n bigint;
 begin
   for r in select u, l from fx, unnest(array[fx.m, fx.m2, fx.o, fx.sa, fx.d, fx.s2, fx.s0]) u, unnest(array['aal1', 'aal2']) l loop
-    perform set_config('request.jwt.claims', json_build_object('sub', r.u, 'aal', r.l)::text, true);
+    perform set_config('request.jwt.claims', json_build_object('sub', r.u, 'session_id', r.u, 'aal', r.l)::text, true);
     select count(*) into v_n from public.clients c
     where private.has_client_access(c.id) is distinct from (c.id in (select private.accessible_client_ids()));
     v_bad := v_bad + v_n;

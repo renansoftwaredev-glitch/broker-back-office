@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -135,7 +140,7 @@ create temp table created (id bigint);
 grant select, insert on created to authenticated;
 
 -- ---------------------------------------------------------------- member M (owner, MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select is(
@@ -290,7 +295,7 @@ select lives_ok($$select workflow_set_enabled((select id from workflows where cl
   'an owner switches the installed Speed to lead on');
 reset role;
 insert into connections (client_id, provider, status) select tw, 'google', 'invalid' from fx;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is((select array_agg(reason || ':' || provider) from workflow_problems((select tw from fx)) where reason = 'connection'), array['connection:google'],
   'Google stopped working and the template that is on needs it: the workflow list and HQ name it');
@@ -301,7 +306,7 @@ select is(
   (select next_fire_at from workflows where client_id = (select tw from fx) and key = 'daily_check'),
   (select private.next_fire('{"daily_at": "07:00"}', c.timezone, now()) from clients c where c.id = (select tw from fx)),
   'the schedule''s next fire is its next 07:00 in the client''s zone');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 -- ---------------------------------------------------------------- create_client_with_pack
@@ -343,7 +348,7 @@ select throws_ok(
 
 -- ---------------------------------------------------------------- staff S (assigned to B, MFA done)
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 -- apply_pack locks the client row first (select ... for update), which needs the clients update policy (owner/admin-only), so
@@ -354,7 +359,7 @@ select throws_ok(
 
 -- without MFA nothing works
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 
 select throws_ok(
@@ -370,7 +375,7 @@ insert into packs (key, version, archetype, name, definition) values
    '{"pipelines": [], "services": [{"name": "Diagnostic visit", "duration_min": 60}, {"name": "Install estimate", "duration_min": 45}]}'),
   ('servicepack', 2, 'job-estimate', 'Service pack',
    '{"pipelines": [], "services": [{"name": "Diagnostic visit", "duration_min": 90}, {"name": "Tune-up", "duration_min": 90}]}');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$insert into created select create_client_with_pack((select agency1 from fx), 'Serviced', 'America/Chicago', '{"name": "Shop"}', 'servicepack', 1)$$,
   'a new client takes a pack with services');
@@ -387,7 +392,7 @@ select lives_ok($$select apply_pack_services((select id from clients where name 
   'a direct call for a pack that is not the client''s');
 select is((select count(*) from services where client_id = (select a from fx)), 0::bigint, 'adds nothing');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select apply_pack_services((select b from fx), 'servicepack', 1)$$, 'CR007', null, 'staff cannot seed services');
 

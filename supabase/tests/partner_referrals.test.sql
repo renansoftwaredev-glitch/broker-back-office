@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(78);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -242,7 +247,7 @@ select pg_temp.move('renewed');
 select is((select funded_at from referrals where id = (select referral from m)), null, 'a won stage outside the program pipelines does not fund the referral');
 select pg_temp.move('in_review');
 -- a member marks it funded: the trigger is a definer (members write no referral)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 update opportunities set stage_id = (select id from pipeline_stages where key = 'funded'), value_cents = 98765432 where id = (select deal from m);
 reset role;
@@ -284,7 +289,7 @@ select is((select count(*) from consents c join referrals x on x.contact_id = c.
 
 -- ---------------------------------------------------------------- staff: read, and the claims queue
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select ok((select count(*) from referrals) > 0, 'assigned staff read the client''s referrals');
 select throws_ok($$select public.partner_claim_decide((select a from fx), (select min(id) from referrals where outcome = 'existing_contact'), true)$$, 'CR007', null,
@@ -292,11 +297,11 @@ select throws_ok($$select public.partner_claim_decide((select a from fx), (selec
 select throws_ok($$insert into referrals (client_id, partner_id, source, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
   values ((select a from fx), (select p1 from fx), 'form', 'X', 'Y', 'Z', 'Other', 'created', 'v2', repeat('a', 64))$$, '42501', null, 'nor write a referral');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from referrals), 0::bigint, 'another agency''s owner reads none');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select public.partner_claim_decide((select a from fx), (select min(id) from referrals where outcome = 'existing_contact'), true)$$, 'the owner gives credit');
 select lives_ok($$select public.partner_claim_decide((select a from fx), (select min(id) from referrals where outcome = 'existing_contact'), false)$$, 'and declines the other');
@@ -318,7 +323,7 @@ create temp table rv as select public.partner_referral_submit((select code from 
   pg_temp.r('Ruth', 'Lee', 'Lee Bakery', 'ruth@example.com', '+13125550177'), pg_temp.k('203.0.113.50'), pg_temp.h('rv')) as r;
 reset role;
 grant select on rv to authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select public.partner_claim_decide((select a from fx), (select (r ->> 'referral_id')::bigint from rv), true)$$,
   'the owner gives credit for a link referral of a contact who unsubscribed');
@@ -334,7 +339,7 @@ select is((select array_agg(channel || ' ' || status order by id) from consents 
 set local role anon;
 select throws_ok($$select count(*) from referrals$$, '42501', null, 'anon reads no referral');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.partner_referral_submit((select code from fx), pg_temp.h('s1'), null, '{}', '{}', null)$$, '42501', null,
   'members cannot run the partner side');

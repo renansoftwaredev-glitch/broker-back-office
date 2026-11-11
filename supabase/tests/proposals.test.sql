@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(56);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -62,7 +67,7 @@ select
 grant select on fx to authenticated;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select is((select count(*) from agency_offer), 1::bigint, 'an owner reads their agency''s plans and prices only');
@@ -96,7 +101,7 @@ select throws_ok($$update proposals set created_by = '11111111-1111-1111-1111-11
 
 -- ---------------------------------------------------------------- admin D (MFA done)
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 
 select is((select count(*) from agency_offer), 1::bigint, 'an admin reads plans and prices');
@@ -109,7 +114,7 @@ select throws_ok($$insert into proposal_versions (proposal_id, client_id, versio
 
 -- ---------------------------------------------------------------- staff S (MFA done)
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 select is((select count(*) from agency_offer) + (select count(*) from proposals) + (select count(*) from proposal_versions), 0::bigint, 'staff reads no price, proposal or version');
@@ -119,7 +124,7 @@ select throws_ok($$delete from opportunities where id = (select da from fx)$$, '
 
 -- ---------------------------------------------------------------- owner M2 of the other agency
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 
 select is((select array_agg(agency_id) from agency_offer), array[(select agency2 from fx)], 'another agency sees only its own plans and prices');
@@ -128,7 +133,7 @@ select throws_ok($$insert into proposals (client_id, opportunity_id, created_by)
 
 -- ---------------------------------------------------------------- owner M again: a deal with only a draft proposal can be deleted
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select lives_ok($$insert into proposals (client_id, opportunity_id, created_by) select a, da2, '11111111-1111-1111-1111-111111111111' from fx$$, 'an owner adds a draft proposal');
@@ -137,7 +142,7 @@ select is((select count(*) from proposals where opportunity_id = (select da2 fro
 
 -- ---------------------------------------------------------------- owner M without MFA, then outsider O
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 
 select is((select count(*) from proposals) + (select count(*) from agency_offer), 0::bigint, 'an owner without MFA reads nothing');
@@ -147,7 +152,7 @@ select throws_ok($$insert into proposals (client_id, opportunity_id, created_by)
 select throws_ok($$insert into proposal_versions (proposal_id, client_id, version, content, valid_until, sent_by) select pa, a, 3, '{"v":1}', current_date, '11111111-1111-1111-1111-111111111111' from fx$$, '42501', null, 'an owner without MFA cannot add a version');
 
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 
 select is((select count(*) from proposals) + (select count(*) from agency_offer), 0::bigint, 'an outsider reads nothing');

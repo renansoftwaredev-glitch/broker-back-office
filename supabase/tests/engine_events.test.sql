@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(95);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -162,7 +167,7 @@ update contacts set tags = '{self}' where id = (select j from fx);
 set local engine.enrollment_id = '';
 update fx set caused = (select external_id from private.automation_events where contact_id = fx.j and kind = 'contact.tag_added');
 select is((select caused_by_enrollment_id from private.automation_events where external_id = (select caused from fx)), (select r from fx), 'a write made inside a run carries caused_by_enrollment_id');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 insert into contacts (client_id, first_name) select a, 'member1' from fx;
 reset role;  -- superuser read
@@ -197,7 +202,7 @@ select is((select array_agg(trigger_id order by contact_id) from enrollments whe
 select is((select count(*) from enrollments where workflow_id = (select w2 from fx) and contact_id = (select c2 from fx)), 1::bigint, 'when two triggers of one workflow match one event, the first in order starts one run');
 
 -- ---------------------------------------------------------------- manual starts
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select enrollment_start_manual((select m1 from fx), (select k from fx));
 select enrollment_start_manual((select m3 from fx), (select k from fx));
@@ -339,7 +344,7 @@ select is((select next_fire_at > now() from workflows where id = (select wd from
 update workflows set updated_at = '2000-01-01', next_fire_at = now() - interval '1 minute' where id = (select wd from fx);
 select engine_fire_schedules(10);
 select is((select updated_at from workflows where id = (select wd from fx)), '2000-01-01'::timestamptz, 'a schedule fire keeps the workflow''s updated_at');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select workflow_set_enabled((select wd from fx), false);
 reset role;

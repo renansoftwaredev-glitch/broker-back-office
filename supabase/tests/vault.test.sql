@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(117);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -84,7 +89,7 @@ grant select on fx to authenticated;
 -- authenticated. `reset role` afterwards keeps the claims for superuser checks.
 create function pg_temp.as(p_user uuid, p_mfa_age int) returns void language plpgsql as $$
 begin
-  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2', 'amr', json_build_array(
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', 'aal2', 'amr', json_build_array(
     json_build_object('method', 'totp', 'timestamp', extract(epoch from now())::bigint - p_mfa_age),
     json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
   perform set_config('role', 'authenticated', true);
@@ -134,11 +139,11 @@ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 301); end
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'STEP_UP', 'MFA verified 301 seconds ago is not');
 -- a fresh TOTP entry in an aal1 token, and an aal2 token with no TOTP entry
 reset role;
-set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "aal": "aal1"}';
+set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "session_id": "11111111-1111-1111-1111-111111111111", "aal": "aal1"}';
 set local role authenticated;
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'a session without MFA (aal1) has no vault power');
 reset role;
-set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1}]}';
+set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "session_id": "11111111-1111-1111-1111-111111111111", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1}]}';
 set local role authenticated;
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'STEP_UP', 'an aal2 token with no TOTP entry is STEP_UP');
 

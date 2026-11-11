@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(45);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -163,7 +168,7 @@ select is(
 insert into notifications (client_id, user_id, text, engine_key) select a, s0, 'Hidden', 'fx:s0' from fx;
 update clients set deleted_at = null, deleted_from_status = null, status = 'active' where name = 'C';
 insert into notifications (client_id, user_id, text, engine_key) select c, m2, 'Theirs', 'fx:m2' from fx;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from notifications), 4::bigint, 'a member reads only their own alerts');
 select is((select count(*) from notifications where read_at is null), 4::bigint, 'all unread');
@@ -174,16 +179,16 @@ select throws_ok($$insert into notifications (client_id, user_id, text, engine_k
 select throws_ok($$delete from notifications$$, '42501', null, 'members delete no alerts');
 reset role;
 select is((select count(*) from notifications where user_id = (select m from fx) and read_at is not null), 0::bigint, 'nobody marks another member''s alerts read');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 set local role authenticated;
 select is((select count(*) from notifications), 0::bigint, 'without MFA a member reads no alerts');
 reset role;
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from notifications), 0::bigint, 'an alert of a client the member no longer reaches is hidden');
 reset role;
 update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where name = 'A';
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from notifications), 0::bigint, 'alerts of a client in Deleted are hidden');
 reset role;

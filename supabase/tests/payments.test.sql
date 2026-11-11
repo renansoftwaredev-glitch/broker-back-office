@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(70);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -80,7 +85,7 @@ select (select id from clients where name = 'A') as a, (select id from clients w
 grant select on fx to authenticated, service_role;
 
 -- ---------------------------------------------------------------- an outsider
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from payments), 0::bigint, 'an outsider reads no payment');
 select is((select count(*) from invoices), 0::bigint, 'an outsider reads no invoice');
@@ -88,7 +93,7 @@ select throws_ok($$select payment_record_manual((select inv from fx), 100, 'cash
 
 -- ---------------------------------------------------------------- the owner M records a check on A
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is((select array_agg(number order by c.name, i.id) from invoices i join clients c on c.id = i.client_id where c.name in ('A', 'FD')), array['INV-0001', 'INV-0001', 'INV-0002'],
   'invoice numbers count per client from INV-0001 (EN158)');
@@ -131,7 +136,7 @@ select is((select array_agg(kind order by id) from private.automation_events whe
   null::text[], 'a payment with no invoice and no contact starts nothing');
 
 -- ---------------------------------------------------------------- the default provider (admin D)
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$update payment_settings set default_provider = 'stripe' where client_id = (select cr from fx)$$, 'PY001', null, 'a credit-repair client cannot make Stripe its default (PY001)');
 select lives_ok($$update payment_settings set default_provider = 'authorize_net' where client_id = (select cr from fx)$$, 'a credit-repair client can use Authorize.net');
@@ -145,7 +150,7 @@ set local role service_role;
 select throws_ok($$insert into invoices (client_id, provider, status, total_cents) select cr, 'manual', 'open', 9900 from fx$$, 'PY002', null, 'a credit-repair client''s invoice is refused (PY002)');   -- EN7: the payable-charge tests return with credit repair
 reset role;
 select is((select count(*) from private.invoice_counters where client_id = (select cr from fx)), 0::bigint, 'a refused credit-repair invoice took no number');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select payment_record_manual((select inv_f from fx), 50000, 'check', null)$$, 'a payment on a funding deal is recorded');
 select is((select row(stage_id, value_cents)::text from opportunities where id = (select fd_deal from fx)), (select fd_before from fx), 'a payment on a funding deal records the payment and leaves the deal''s stage and value alone');   -- EF5
@@ -158,7 +163,7 @@ select is((select body ->> 'text' from activities where opportunity_id = (select
 
 -- ---------------------------------------------------------------- staff without the money grant (EN10)
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from invoices where client_id = (select fd from fx)), 0::bigint, 'staff without the money grant read no invoice of a funding client');   -- EN10
 select is((select collected_month_cents from agency_hq_summary() where name = 'FD'), null::bigint, 'nor its collections on HQ');
@@ -171,13 +176,13 @@ select throws_ok($$select payment_void_manual((select id from payments where inv
 
 -- G holds the money grant on FD
 reset role;
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from payments where client_id = (select fd from fx)), 2::bigint, 'staff with the money grant read a funding client''s payments');
 
 -- ---------------------------------------------------------------- a payment recorded by mistake (owner M)
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select payment_void_manual((select id from payments where invoice_id = (select inv from fx)))$$, 'an owner removes a manual payment');
 select is((select row(status, amount_paid_cents, paid_at)::text from invoices where id = (select inv from fx)), '(open,0,)', 'its invoice is open again');

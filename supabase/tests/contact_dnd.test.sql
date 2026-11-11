@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(65);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -73,7 +78,7 @@ select is((select count(*) from pg_indexes where schemaname = 'public' and table
 -- ---------------------------------------------------------------- members: read only, write through contact_dnd_set
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select lives_ok($$select contact_dnd_set((select ka from fx), array['sms', 'email'], true)$$, 'staff with access turn texts and email on');
 select is(pg_temp.dnd((select ka from fx)), 'email:manual,sms:manual', 'as the staff member''s own (manual)');
 select is((select count(*) from contact_dnd where set_by = '44444444-4444-4444-4444-444444444444'), 2::bigint, 'naming who did it');
@@ -86,15 +91,15 @@ select lives_ok($$select contact_dnd_set((select ka from fx), array['sms'], true
 select throws_ok($$select contact_dnd_set((select ka from fx), array['fax'], true)$$, '22023', null, 'an unknown channel is refused');
 select throws_ok($$select contact_dnd_set((select ka from fx), array[]::text[], true)$$, '22023', null, 'so is no channel');
 select throws_ok($$select contact_dnd_set((select kc from fx), array['sms'], true)$$, '42501', null, 'staff cannot reach another agency''s contact');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 select throws_ok($$select contact_dnd_set((select ka from fx), array['voice'], true)$$, '42501', null, 'without MFA nothing changes');
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 select is((select count(*) from contact_dnd), 0::bigint, 'an outsider reads no row');
 select throws_ok($$select contact_dnd_set((select ka from fx), array['voice'], true)$$, '42501', null, 'and turns nothing on');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select string_agg(channel, ',') from contact_dnd), 'voice', 'the other agency''s owner reads only its own client''s rows');
 select throws_ok($$select contact_dnd_set((select ka from fx), array['voice'], false)$$, '42501', null, 'and changes nothing of client A');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select contact_dnd_set((select ka from fx), array['email'], false)$$, 'the owner turns email off');
 reset role;
 
@@ -127,14 +132,14 @@ select ok(sms_opt_out((select a from fx), '+13125550122', '21610'), 'a carrier o
 select is(pg_temp.dnd((select ke from fx)), 'email:ghl,sms:carrier_opt_out', 'turns texts on as the carrier''s');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select row(source, stopped_at > now() - interval '1 minute')::text from contact_texts_stopped((select ka from fx))), '(sms_stop,t)',
   'staff read that the contact''s number texted STOP, and when (the card''s note)');
 select is((select source from contact_texts_stopped((select ke from fx))), 'carrier_opt_out', 'or that their carrier reported an opt-out');
 select lives_ok($$select contact_dnd_set((select kb from fx), array['sms', 'email', 'voice'], true)$$, 'staff turn all channels on for kB');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 select throws_ok($$select * from contact_texts_stopped((select ka from fx))$$, '42501', null, 'not without MFA');
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 select throws_ok($$select * from contact_texts_stopped((select ka from fx))$$, '42501', null, 'nor for an outsider');
 reset role;
 select is(pg_temp.dnd((select kb from fx)), 'email:manual,sms:sms_stop,voice:manual', 'the STOP''s row keeps its source');
@@ -146,7 +151,7 @@ select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from
   'turns off the texts rows the STOP set; the member''s switch from before the STOP is still on, as theirs (EN130)');
 select is(pg_temp.dnd((select id from contacts where first_name = 'kN')), 'sms:manual', 'never a row a person set');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select count(*) from contact_texts_stopped((select ka from fx))), 0::bigint, 'after START no STOP is in force');
 reset role;
 
@@ -158,7 +163,7 @@ select ok((select stopped_at > now() - interval '1 minute' from private.sms_supp
            where client_id = (select a from fx) and phone_sha256 = private.phone_hash('+13125550111')), 'a STOP after a START is dated now');
 select is(pg_temp.dnd((select kb from fx)), 'email:manual,sms:sms_stop,voice:manual', 'kB''s texts are on again as theirs');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select contact_dnd_set((select kb from fx), array['sms'], false)$$, 'CR037', null,
   'turning off a STOP''s row needs the confirm (a STOP that came after the page loaded too)');
 select throws_ok($$select contact_dnd_set((select kb from fx), array['sms', 'email', 'voice'], false)$$, 'CR037', null, 'so does all channels');

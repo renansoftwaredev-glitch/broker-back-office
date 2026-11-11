@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(90);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -75,7 +80,7 @@ select
 grant select on fx to authenticated;
 
 -- ---------------------------------------------------------------- staff S (assigned to A, MFA done)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 select throws_ok($$select workflow_publish((select w from fx), (select updated_at from workflows where id = (select w from fx)), '{}')$$, 'CR007', null, 'staff cannot publish');
@@ -84,7 +89,7 @@ select throws_ok($$select workflow_move_runs((select w from fx), false)$$, 'CR00
 
 -- ---------------------------------------------------------------- staff S0 (no assignment, MFA done)
 reset role;
-set local request.jwt.claims = '{"sub":"77777777-7777-7777-7777-777777777777","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"77777777-7777-7777-7777-777777777777","session_id":"77777777-7777-7777-7777-777777777777","aal":"aal2"}';
 set local role authenticated;
 
 select throws_ok($$select workflow_restore_version((select w from fx), 1)$$, '42501', null, 'staff not assigned to the client reach nothing');
@@ -92,7 +97,7 @@ select throws_ok($$select enrollment_start_manual((select wm from fx), (select k
 
 -- ---------------------------------------------------------------- admin D, then M without MFA
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 
 select throws_ok($$select workflow_set_enabled((select w from fx), true)$$, 'WF003', null, 'a workflow with no version cannot be switched on');
@@ -107,7 +112,7 @@ select is((select row(trigger_kinds, next_fire_at is null, enabled, current_vers
 select throws_ok($$update workflow_versions set definition = '{}'$$, '42501', null, 'versions are immutable');
 
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select workflow_set_enabled((select w from fx), true)$$, '42501', null, 'an owner without MFA reaches nothing');
 
@@ -129,14 +134,14 @@ update fx set r1 = (select e.id from enrollments e where e.contact_id = fx.k),
               r3 = (select e.id from enrollments e where e.contact_id = fx.k3);
 
 -- ---------------------------------------------------------------- staff S (assigned; EF26)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 select lives_ok($$select workflow_restore_version((select w from fx), 1)$$, 'staff can restore a version into the draft');
 
 -- ---------------------------------------------------------------- admin D: on and off
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 
 select lives_ok($$select workflow_set_enabled((select w from fx), true)$$, 'an admin switches it on');
@@ -187,18 +192,18 @@ select throws_ok($$select workflow_restore_version((select w from fx), 9)$$, '23
 -- ---------------------------------------------------------------- retry, skip and remove
 reset role;
 update enrollments set status = 'failed', error_code = 'WEBHOOK_HTTP_500', visit_no = 4, attempt = 3, first_failed_at = now() where id = (select r1 from fx);
-set local request.jwt.claims = '{"sub":"77777777-7777-7777-7777-777777777777","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"77777777-7777-7777-7777-777777777777","session_id":"77777777-7777-7777-7777-777777777777","aal":"aal2"}';
 set local role authenticated;
 select is(enrollment_retry(array[(select r1 from fx)]), 0, 'staff retry changes nothing');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is(enrollment_retry(array[(select r1 from fx)]), 0, 'assigned staff cannot retry either');
 select is(enrollment_remove(array[(select r2 from fx)]), 0, 'nor remove');
 
 -- M2, owner of agency 2 (MFA done): client A is out of reach
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is(enrollment_retry(array[(select r1 from fx)]), 0, 'an owner of another agency retries none of A''s runs');
 select is(enrollment_skip(array[(select r1 from fx)]), 0, 'skips none');
@@ -211,14 +216,14 @@ select throws_ok($$select enrollment_start_manual((select wm from fx), (select k
 
 -- M, owner of agency 1, without MFA (aal1)
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select is(enrollment_retry(array[(select r1 from fx)]), 0, 'an owner without MFA retries nothing');
 select is(enrollment_skip(array[(select r1 from fx)]), 0, 'skips nothing');
 select is(enrollment_remove(array[(select r1 from fx), (select r2 from fx)]), 0, 'and removes nothing');
 
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is(enrollment_retry(array[(select r1 from fx)]), 1, 'an admin retries a failed run');
 select is((select row(status, visit_no, error_code, attempt)::text from enrollments where id = (select r1 from fx)), '(active,5,,0)', 'a retry is a new visit with the error cleared');
@@ -249,19 +254,19 @@ select lives_ok($$select workflow_set_enabled((select w from fx), true)$$, 'swit
 
 -- ---------------------------------------------------------------- manual start
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select enrollment_start_manual((select w from fx), (select k from fx))$$, 'WF004', null, 'a manual start needs a workflow that is on with a manual trigger');
 
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select workflow_publish((select wm from fx), (select updated_at from workflows where id = (select wm from fx)), '{}')$$, 'an admin publishes the manual workflow');
 select throws_ok($$select enrollment_start_manual((select wm from fx), (select k from fx))$$, 'WF004', null, 'a manual workflow that is off cannot be started');
 select lives_ok($$select workflow_set_enabled((select wm from fx), true)$$, 'and switches it on');
 
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select enrollment_start_manual((select wm from fx), (select k from fx))$$, 'staff with access start a run by hand');
 select throws_ok($$select enrollment_start_manual((select wm from fx), (select kc from fx))$$, '23503', null, 'a contact of another client is refused');
@@ -273,7 +278,7 @@ select is((select action || ':' || object_id || ':' || after::text from audit_lo
   'runs.started:' || (select wm from fx) || ':{"contact_id": ' || (select k from fx) || '}', 'a manual start is audited');
 
 -- ---------------------------------------------------------------- deleted, unpublishable and scheduled workflows (D)
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_set_enabled((select wdel from fx), true)$$, 'WF007', null, 'a deleted workflow cannot be switched on');
 select throws_ok($$select workflow_publish((select wbad from fx), (select updated_at from workflows where id = (select wbad from fx)), '{}')$$, 'WF002', null,

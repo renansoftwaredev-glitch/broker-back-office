@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(19);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -71,7 +76,7 @@ select is(
   0::bigint, 'PUBLIC has no execute on palette_search');
 
 -- ---------------------------------------------------------------- staff S (assigned to A only, MFA done)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 select is((select count(*) from public.palette_search('mar', (select a from fx)) where kind = 'contact'), 6::bigint,
@@ -97,14 +102,14 @@ select is((select count(*) from public.palette_search('marco', (select c from fx
 reset role;
 
 -- ---------------------------------------------------------------- owner M2 (agency 2)
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is((select array_agg(kind || ':' || coalesce(first_name, deal_name) order by kind) from public.palette_search('mar', null)),
   array['contact:Marco', 'deal:Marco deal'], 'every client of their own agency, contacts and deals, with the client named');
 reset role;
 
 -- ---------------------------------------------------------------- without MFA
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal1"}';
 set local role authenticated;
 select is((select count(*) from public.palette_search('mar', null)), 0::bigint, 'a session without MFA finds nothing');
 reset role;

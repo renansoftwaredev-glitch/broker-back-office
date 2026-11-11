@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(61);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -73,7 +78,7 @@ select ok(
   'claim_sync_job returns a set: no job is an empty result, not a row of nulls');
 
 -- ---------------------------------------------------------------- API roles are refused
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.ghl_token_read(1)$$, '42501', null, 'authenticated cannot read tokens');
 select throws_ok($$select public.ghl_connection_save(1, 'loc', 'x')$$, '42501', null, 'authenticated cannot save a connection');
@@ -149,7 +154,7 @@ select is(
 drop trigger zz_fail_save on public.ghl_connections;
 
 -- ---------------------------------------------------------------- members can only enqueue a clean job
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok(
   $$insert into sync_jobs (client_id, direction, mode, status, created_by, cursor)

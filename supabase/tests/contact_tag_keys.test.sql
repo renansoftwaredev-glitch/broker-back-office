@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(14);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -49,7 +54,7 @@ select is(private.contact_tag_keys_map(), 0, 'a second run finds nothing');
 
 -- ---------------------------------------------------------------- the Tag filter's tags in use
 
-set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1}]}';
+set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "session_id": "11111111-1111-1111-1111-111111111111", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1}]}';
 set local role authenticated;
 select is(client_tags_in_use((select a from fx)), '{do_not_contact,"Hot buyer",new_lead,vip}'::text[], 'the tags A''s contacts carry, A to Z (the database''s collation), once each');
 select is(client_tags_in_use((select c from fx)), '{}'::text[], 'nothing of a client the member does not reach');

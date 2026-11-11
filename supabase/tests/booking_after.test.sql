@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(121);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -84,7 +89,7 @@ select throws_ok($$update clients set booking_slug = 'cancel' where name = 'A'$$
 
 select is((select row(allow_cancel, allow_reschedule, change_hours, change_message)::text from calendars where slug = 'cal'),
           row(true, true, 24, null::text)::text, 'a calendar allows cancel and reschedule until 24 hours before, by default [A]');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select calendar_save((select a from fx), (select cal2 from fx),
                     (select to_jsonb(k) || '{"allow_cancel": false, "change_hours": 48, "change_message": "Call us to change it."}' from calendars k where k.slug = 'cal2'))$$,
@@ -101,7 +106,7 @@ reset role;
 
 -- ---------------------------------------------------------------- 3. the default booking page
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(client_booking_path((select a from fx)), '/b/a/cal', 'none chosen: the oldest calendar the page books');
 update clients set calendar_default_id = (select cal2 from fx) where id = (select a from fx);
@@ -111,7 +116,7 @@ update calendars set active = false where slug = 'cal2';
 set local role authenticated;
 select is(client_booking_path((select a from fx)), '/b/a/cal', 'the chosen one turned off: the first that books');
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(client_booking_path((select a from fx)), null, 'another agency''s member reads nothing of it');
 reset role;
@@ -285,7 +290,7 @@ reset role;
 
 -- ---------------------------------------------------------------- 5. one-time links
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select ok((select m.until between now() + interval '7 days' - interval '1 minute' and now() + interval '7 days'
            from (select booking_once_make((select a from fx), (select cal from fx), sha256('once-1'::bytea), (select pat from fx)) as until) m),
@@ -296,12 +301,12 @@ select throws_ok($$select booking_once_make((select a from fx), (select cal from
                  'a contact of the client only');
 select throws_ok($$select booking_once_make((select a from fx), (select cal from fx), '\x00'::bytea, null)$$, '22023', null, 'a token''s hash only');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select booking_once_make((select a from fx), (select cal from fx), sha256('once-s'::bytea), null)$$, 'CR007', null,
                  'staff not on the calendar may not');
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select booking_once_make((select a from fx), (select cal from fx), sha256('once-o'::bytea), null)$$, '42501', null,
                  'another agency''s owner may not');
@@ -371,7 +376,7 @@ create temp table ap6 on commit drop as
 grant select on ap6 to authenticated;
 reset role;
 select is(pg_temp.events('appointment.booked', (select id from ap6)), 0::bigint, 'waiting');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select appointment_status_set((select id from ap6), 'confirmed')$$, 'the owner sets it confirmed');
 reset role;

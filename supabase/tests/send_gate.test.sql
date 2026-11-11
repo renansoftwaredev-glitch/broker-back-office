@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(124);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -332,7 +337,7 @@ select cmp_ok(pg_temp.quiet_ms(), '<', 250::numeric, '50 quiet-window checks wit
 
 -- ---------------------------------------------------------------- owner M (aal2): the sending rules
 -- owner narrows to 10:00; widening fails the check
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$update messaging_settings set quiet_start = '10:00' where client_id = (select a from fx)$$, 'an owner narrows the quiet window');
 select lives_ok($$update contacts set timezone = 'America/Argentina/Buenos_Aires' where first_name = 'us2'$$, 'a member sets a contact''s zone (the check runs for members)');
@@ -351,27 +356,27 @@ select is(pg_temp.gu('2026-10-14 23:00Z') ->> 'reason', 'ZONE_NEEDED', 'a window
 update messaging_settings set quiet_start = '10:00', sunday_start = '12:00' where client_id = (select a from fx);
 
 -- ---------------------------------------------------------------- S, aal2 / O, aal2
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is_empty($$update messaging_settings set sms_per_day = 1 returning client_id$$, 'staff cannot change the sending rules');
 select is((send_gate_preview((select a from fx), (select k from fx), 'sms', 'transactional', null, null)) ? 'decision', true, 'staff can preview the gate for their client');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select send_gate_preview((select a from fx), (select k from fx), 'sms', 'transactional', null, null)$$, '42501', null, 'not without MFA');
 reset role;
-set local request.jwt.claims = '{"sub":"77777777-7777-7777-7777-777777777777","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"77777777-7777-7777-7777-777777777777","session_id":"77777777-7777-7777-7777-777777777777","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select send_gate_preview((select a from fx), (select k from fx), 'sms', 'transactional', null, null)$$, '42501', null,
   'staff of the agency not assigned to the client cannot preview');
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select send_gate_preview((select a from fx), (select k from fx), 'sms', 'transactional', null, null)$$, '42501', null, 'an outsider cannot');
 reset role;
 
 -- ---------------------------------------------------------------- consents are append-only for members (EN31)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$update consents set status = 'granted' where status = 'revoked'$$, '42501', null, 'a member cannot turn a revoke into a grant');
 select throws_ok($$delete from consents where status = 'revoked'$$, '42501', null, 'a member cannot delete a revoke');

@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(37);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -61,7 +66,7 @@ select throws_ok($$update client_billing set stripe_customer_id = 'cus_A1' where
 -- ---------------------------------------------------------------- members link the customer and the contact; Stripe's columns are Stripe's
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select lives_ok($$update client_billing set stripe_customer_id = 'cus_A1', billing_contact_id = (select pat from fx), billing_status = 'active' where client_id = (select a from fx)$$,
   'an admin links the Stripe customer and the billing contact');
 select throws_ok($$update client_billing set ai_addon = 'unlimited' where client_id = (select a from fx)$$, '42501', 'The subscription and the AI add-on come from Stripe.',
@@ -160,7 +165,7 @@ select is((select array_agg(event_id order by event_id) from private.stripe_even
 
 update client_billing set stripe_subscription_id = 'sub_A1', ai_addon = 'unlimited', billing_status = 'active' where client_id = (select a from fx);
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update client_billing set stripe_customer_id = 'cus_A2' where client_id = (select a from fx);
 reset role;
 select is(pg_temp.billing((select a from fx)), 'active|-|-', 'linking another customer clears the old subscription and AI add-on');
@@ -170,12 +175,12 @@ reset role;
 select is(pg_temp.billing((select a from fx)), 'canceled|-|sub_A2', '... so the new customer''s first event is written, even a canceled one');
 update client_billing set ai_addon = 'growth' where client_id = (select a from fx);
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update client_billing set stripe_customer_id = null where client_id = (select a from fx);
 reset role;
 select is(pg_temp.billing((select a from fx)), 'canceled|-|-', 'clearing the customer clears them too');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select throws_ok($$update client_billing set stripe_customer_id = 'cus_A3', ai_addon = 'unlimited' where client_id = (select a from fx)$$, '42501', null,
   'a member still cannot set the add-on along with a new customer');
 reset role;

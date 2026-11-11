@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(61);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -114,7 +119,7 @@ insert into consents (client_id, contact_id, channel, purpose, status, captured_
                ('k7', 'sms', 'revoked', '1 day'), ('k7', 'sms', 'granted', '1 day'), ('k6', 'email', 'granted', '1 day')) v (k, ch, s, ago);
 
 -- ---------------------------------------------------------------- staff S (assigned to A, MFA done)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select enrollment_job_create((select wm from fx), (select sel from fx), 'Last year', null, null, null)$$, 'CR007', null, 'staff cannot start a bulk add');
 select is((select row(total, already_in, no_marketing_sms)::text from enrollment_job_preview((select wm from fx), (select sel from fx))), '(5,1,4)',
@@ -140,7 +145,7 @@ select is((select total from enrollment_job_preview((select wm from fx), (select
 select throws_ok($$select enrollment_job_preview((select wm from fx), '{"segment_id": 1, "ids": [1]}')$$, '22023', null, 'a selection is one of a saved list, a filter or ids');
 
 -- ---------------------------------------------------------------- admin D
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select throws_ok($$select enrollment_job_create((select wx from fx), (select sel from fx), 'Last year', null, null, null)$$, 'WF004', null,
   'a bulk add needs a workflow that is on with a manual trigger');
 select throws_ok($$select enrollment_job_create((select wd from fx), (select sel from fx), 'Last year', null, null, null)$$, 'WF004', null,
@@ -184,7 +189,7 @@ select is((select row(contact_id = pg_temp.k('k2'), started_by, job_id = (select
   '(t,55555555-5555-5555-5555-555555555555,t)', 'the run started for k2, by the admin, from this job');
 
 -- ---------------------------------------------------------------- staff S sees the job and its progress, and cannot cancel it
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from enrollment_jobs), 1::bigint, 'staff assigned to the client see its bulk adds');
 select is((select row(pending, started, skipped, next_at = now() + interval '60 minutes')::text from enrollment_job_status((select j from fx))), '(3,1,1,t)',
@@ -192,7 +197,7 @@ select is((select row(pending, started, skipped, next_at = now() + interval '60 
 select throws_ok($$select enrollment_job_cancel((select j from fx))$$, 'CR007', null, 'staff cannot cancel a bulk add');
 
 -- ---------------------------------------------------------------- admin D cancels the rest
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select is(enrollment_job_cancel((select j from fx)), 3, 'cancel removes the waiting events');
 select is((select count(*) from enrollments where job_id = (select j from fx)), 1::bigint, 'and keeps the run already started');
 select is((select row(pending, started, skipped, next_at)::text from enrollment_job_status((select j from fx))), '(0,1,1,)', 'nothing is left waiting');
@@ -203,7 +208,7 @@ select is((select action || ' ' || after::text from audit_log order by id desc l
   'cancelling is audited');
 
 -- ---------------------------------------------------------------- ids: only this client's contacts that exist (carry 5)
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is((select total from enrollment_job_preview((select wm from fx),
            jsonb_build_object('ids', jsonb_build_array(pg_temp.k('k10'), pg_temp.k('k11'), (select kc from fx), 999999999, pg_temp.k('k10'))))),
@@ -217,7 +222,7 @@ select is((select array_agg(contact_id order by id) from private.automation_even
 -- k11 is deleted after the add was made, before the matcher reaches it
 delete from contacts where id = pg_temp.k('k11');
 select is(pg_temp.match(), 1, 'a contact deleted after the add was made starts no run');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is((select row(pending, started, skipped)::text from enrollment_job_status((select j3 from fx))), '(0,1,1)', 'and is counted as skipped');
 
@@ -227,7 +232,7 @@ select lives_ok($$select enrollment_job_create((select wm from fx), jsonb_build_
 reset role;
 update fx set j2 = (select id from enrollment_jobs where selection_label = 'Drip');
 select is(pg_temp.match(), 2, 'its first batch starts');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select workflow_set_enabled((select wm from fx), false);
 select workflow_set_enabled((select wm from fx), true);
@@ -236,7 +241,7 @@ reset role;
 update workflows set enabled_at = clock_timestamp() where id = (select wm from fx);
 update private.automation_events set not_before = now() where source = 'job:' || (select j2 from fx) and processed_at is null;
 select is(pg_temp.match(), 0, 'after an off and on, the remaining batch starts nothing (EN75)');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is((select row(pending, started, skipped, next_at)::text from enrollment_job_status((select j2 from fx))), '(0,2,2,)',
   'and the status adds up: 2 started + 2 skipped + 0 waiting = 4');
@@ -248,14 +253,14 @@ select is(pg_temp.match(), 2, 'it starts exactly the preview''s 5 - 1 already in
 set local role authenticated;
 
 -- ---------------------------------------------------------------- an owner without MFA (aal1) is refused by all four (M7)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select throws_ok($$select enrollment_job_preview((select wm from fx), (select sel from fx))$$, '42501', null, 'aal1: no preview');
 select throws_ok($$select enrollment_job_create((select wm from fx), (select sel from fx), 'Last year', null, null, null)$$, '42501', null, 'aal1: no add');
 select throws_ok($$select enrollment_job_cancel((select j2 from fx))$$, '42501', null, 'aal1: no cancel');
 select throws_ok($$select enrollment_job_status((select j2 from fx))$$, '42501', null, 'aal1: no status');
 
 -- ---------------------------------------------------------------- another agency, and the API
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from enrollment_jobs), 0::bigint, 'another agency sees no job');
 select throws_ok($$select enrollment_job_preview((select wm from fx), (select sel from fx))$$, '42501', null, 'nor previews another agency''s workflow');
 select throws_ok($$select enrollment_job_status((select j from fx))$$, '42501', null, 'nor reads another agency''s job');

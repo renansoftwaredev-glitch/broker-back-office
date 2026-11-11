@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(7);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -49,18 +54,18 @@ select ok(not (select prosecdef from pg_proc where oid = 'public.coupon_uses(big
 select ok(not has_function_privilege('anon', 'public.coupon_uses(bigint)', 'execute'), 'anon cannot call coupon_uses');
 select ok(has_function_privilege('authenticated', 'public.coupon_uses(bigint)', 'execute'), 'members call coupon_uses');
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select results_eq($$select k.code, u.used from coupon_uses((select a from fx)) u join coupons k on k.id = u.coupon_id$$,
   $$values ('SAVE5', 2)$$, 'uses on an open or draft invoice count; on a void invoice or a declined or expired estimate they do not');
 reset role;
 
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from coupon_uses((select a from fx))), 0::bigint, 'another agency''s owner counts nothing');
 reset role;
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select is((select count(*) from coupon_uses((select a from fx))), 0::bigint, 'a session without MFA counts nothing');
 reset role;

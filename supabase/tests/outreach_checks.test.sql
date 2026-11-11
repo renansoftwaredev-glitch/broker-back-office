@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(48);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
@@ -68,7 +73,7 @@ select
   (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Maria' and m.status = 'failed') as failed;
 grant select on fx to authenticated, service_role;
 create function pg_temp.as_user(p_user text) returns void language sql as $$
-  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', 'aal2')::text, true);
 $$;
 -- a check through the service role's save: an engine step (p_enrollment), a first email (p_step) or an answer (p_reply). Task R6b-2: with
 -- the text it checked, whose hash it keeps

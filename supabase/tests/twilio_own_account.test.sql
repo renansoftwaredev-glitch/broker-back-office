@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(36);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -85,11 +90,11 @@ select throws_ok($$insert into phone_numbers (client_id, provider, e164, provide
 select is((select bought_in_app from phone_numbers where provider_ref = 'PN' || repeat('1', 32)), false, 'a number is not bought in the app unless said');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select count(*) from phone_numbers), 1::bigint, 'staff read their client''s numbers');
 select throws_ok($$insert into phone_numbers (client_id, provider, e164, provider_ref) select a, 'twilio', '+13125550199', 'PN' || repeat('1', 32) from fx$$,
   '42501', null, 'members cannot add a number');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from phone_numbers), 0::bigint, 'another agency reads none');
 reset role;
 
@@ -115,17 +120,17 @@ select is((select row(twilio_account_sid, messaging_service_sid, a2p_status)::te
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A2';
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select connection_disconnect((select a2 from fx), 'twilio')$$, 'CR007', null, 'staff cannot disconnect');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select throws_ok($$select connection_disconnect((select a2 from fx), 'twilio')$$, '42501', null, 'another agency cannot disconnect');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
 select throws_ok($$select connection_disconnect((select a2 from fx), 'twilio')$$, '42501', null, 'an admin without MFA cannot disconnect');
 reset role;
 select is((select count(*) from connections where client_id = (select a2 from fx)), 1::bigint, 'a refused disconnect deletes nothing');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select ok(connection_disconnect((select a2 from fx), 'twilio'), 'an admin disconnects');
 reset role;
 select is((select count(*) from vault.secrets where name = 'conn_twilio_' || (select a2 from fx)), 0::bigint, 'the Vault secret is deleted in the same transaction');
@@ -134,7 +139,7 @@ select is((select array[action, actor_user_id::text, object_type, after::text, c
   array['connection.disconnected', '55555555-5555-5555-5555-555555555555', 'connection', '{"provider": "twilio"}', (select a2 from fx)::text],
   'the disconnect is audited, with the provider only');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select ok(not connection_disconnect((select a2 from fx), 'twilio'), 'a second disconnect changes nothing');
 reset role;
 
@@ -149,7 +154,7 @@ select is((select array[action, actor_user_id::text, object_type, object_id, coa
   array['messaging.number_bought', '11111111-1111-1111-1111-111111111111', 'phone_number', (select bought from fx)::text, ''],
   'buying a number is audited, with ids only');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$select twilio_number_bought((select a from fx), '+13125550178', 'PN' || repeat('8', 32), '11111111-1111-1111-1111-111111111111')$$,
   '42501', null, 'members cannot record a bought number');
 reset role;

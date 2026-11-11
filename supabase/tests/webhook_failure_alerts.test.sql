@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(35);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -91,33 +96,33 @@ set local role service_role;
 select throws_ok($$select public.webhook_failure_record('paypal', null, 'x', 'DB_23505', 'payment')$$, '22023', null, 'an unknown provider is refused');
 select throws_ok($$select public.webhook_failure_record('stripe', null, 'evt 1', 'DB_23505', 'payment')$$, '22023', null, 'an event id with spaces is refused');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.webhook_failure_record('stripe', null, 'evt_x', 'DB_23505', 'payment')$$, '42501', null, 'members cannot record one');
 reset role;
 
 -- ---------------------------------------------------------------- Mark done: an owner or admin, with MFA
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.health_problem_done((select min(id) from public.health_problems))$$, 'CR007', null, 'staff cannot mark one done');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select public.health_problem_done(1)$$, 'CR007', null, 'nor an owner without MFA');
 reset role;
 create temp table done_ids as select id from health_problems where key like 'payment\_unrecorded:%' order by id limit 2;
 grant select on done_ids to authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is(public.health_problem_done((select min(id) from done_ids)), true, 'an owner marks a payment problem done');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is(public.health_problem_done((select max(id) from done_ids)), true, 'so does an admin');
 reset role;
 select is(pg_temp.open_count('payment_unrecorded'), 1::bigint, 'both are closed');
 insert into health_problems (key, words, todo) values ('engine_behind', 'The automation engine is behind.', 'Check the engine.');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is(public.health_problem_done((select id from public.health_problems where key = 'engine_behind')), false,
   'a problem the health check owns is not closed by hand (it clears by itself)');

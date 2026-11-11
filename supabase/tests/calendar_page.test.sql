@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -82,7 +87,7 @@ select ok(not has_table_privilege('authenticated', 'public.appointments', 'INSER
 
 -- ---------------------------------------------------------------- booking: staff on their own calendars, Book anyway (EN373)
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 update fx set b1 = appointment_book((select visit from fx), pg_temp.at((select mon from fx), '10:00'), p_contact => (select ka from fx),
                                     p_deal => (select deal from fx));
@@ -129,18 +134,18 @@ select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((s
   'BK001', 'SLOT_TAKEN', 'and books only the free starts, with no reasons (unchanged)');
 reset role;
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '12:00'), p_contact => (select ka from fx))$$,
   'CR007', null, 'staff book only on calendars they are on');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 update fx set b2 = appointment_book((select visit from fx), pg_temp.at((select mon from fx), '12:00'), p_contact => (select ka from fx));
 reset role;
 select isnt((select b2 from fx), null, 'staff book on their own calendar');
 
 -- ---------------------------------------------------------------- status changes (C181)
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$update appointments set status = 'cancelled' where id = (select b1 from fx)$$, '42501', null, 'a member cannot set a status directly');
 select throws_ok($$delete from appointments where id = (select b1 from fx)$$, '42501', null, 'nor delete an appointment, owner or not (review I1)');
@@ -149,10 +154,10 @@ select throws_ok($$insert into appointments (client_id, contact_id, title, start
 select lives_ok($$select appointment_status_set((select b1 from fx), 'confirmed')$$, 'through the function they can');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'cancelled')$$, '22023', null, 'cancelling is appointment_cancel''s (it takes a reason)');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'done')$$, '22023', null, 'only the known statuses');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1","role":"authenticated"}';
 select throws_ok($$select appointment_status_set((select b1 from fx), 'completed')$$, 'BK006', null, 'an owner without MFA changes no status (fix round 1, M7)');
 select throws_ok($$select appointment_notes_set((select b1 from fx), 'x')$$, 'BK006', null, 'nor a note');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 reset role;
 select is((select status from appointments where id = (select b1 from fx)), 'confirmed', 'it is confirmed');
 select is(pg_temp.events('appointment.confirmed', (select b1 from fx)), 1::bigint, 'and appointment.confirmed is emitted once, as before');
@@ -198,31 +203,31 @@ select is((select array_agg(body ->> 'text' order by id) from activities
 -- staff: their own calendar's appointments, and those with no calendar and no person (made before calendars)
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Old', pg_temp.at(mon, '09:00'), pg_temp.at(mon, '09:30') from fx;
 update fx set old = (select id from appointments where title = 'Old');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select appointment_status_set((select b2 from fx), 'completed')$$, 'staff change their own calendar''s appointment');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_status_set((select b2 from fx), 'no_show')$$, 'BK022', null, 'staff on no calendar cannot change another person''s (BK022, fix round 1 M6)');
 select throws_ok($$select appointment_move((select b1 from fx), pg_temp.at((select mon from fx), '13:00'))$$, 'BK022', null, 'nor move one');
 select throws_ok($$select appointment_cancel((select b1 from fx))$$, 'BK022', null, 'nor cancel one');
 select throws_ok($$delete from appointments where id = (select b1 from fx)$$, '42501', null, 'nor delete one directly (review I1)');
 select lives_ok($$select appointment_status_set((select old from fx), 'completed')$$, 'an appointment with no calendar and no person is anyone''s on the client');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_status_set((select b2 from fx), 'no_show')$$, 'BK006', null, 'another agency''s member: not found (no oracle)');
 
 -- ---------------------------------------------------------------- notes
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 select lives_ok($$select appointment_notes_set((select b2 from fx), '  Side gate; dog in the yard.  ')$$, 'staff note their own calendar''s appointment');
 select throws_ok($$select appointment_notes_set((select b2 from fx), 'card 4111 1111 1111 1111')$$, 'CR020', null, 'notes pass the sensitive-number guard');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_notes_set((select b2 from fx), 'x')$$, 'BK022', null, 'not another person''s');
 reset role;
 select is((select notes from appointments where id = (select b2 from fx)), 'Side gate; dog in the yard.', 'the note is saved, trimmed');
 
 -- ---------------------------------------------------------------- recording a past visit (fix round 1, Ruling EN386 (1))
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 update fx set rec = appointment_record((select a from fx), (select ka from fx), '  Furnace   check ', now() - interval '3 days', 45,
                                        p_deal => (select deal from fx), p_notes => ' Filter changed ');
@@ -245,7 +250,7 @@ select throws_ok($$select appointment_record((select a from fx), (select ka from
   '22023', null, 'a length of 5 to 720 minutes');
 select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Card 4111 1111 1111 1111', now() - interval '1 day', 30)$$,
   'CR020', null, 'the title passes the sensitive-number guard');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Visit', now() - interval '1 day', 30)$$,
   '42501', null, 'another agency''s member cannot record one');
 reset role;

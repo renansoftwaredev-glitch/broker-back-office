@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(85);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -92,16 +97,16 @@ grant execute on function pg_temp.slots(bigint, date), pg_temp.reason(bigint, da
 -- ---------------------------------------------------------------- the table: members read, nobody but the service role writes
 
 select pg_temp.busy(pg_temp.at((select mon from fx), '11:00'), pg_temp.at((select mon from fx), '12:00'));
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from calendar_busy), 1::bigint, 'a member reads their client''s busy ranges');
 select throws_ok($$insert into calendar_busy (client_id, user_id) select a, '44444444-4444-4444-4444-444444444444' from fx$$, '42501', null,
   'a member cannot add busy ranges');
 select throws_ok($$update calendar_busy set busy = '{}'$$, '42501', null, 'a member cannot change them');
 select throws_ok($$delete from calendar_busy$$, '42501', null, 'a member cannot delete them');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1","role":"authenticated"}';
 select is((select count(*) from calendar_busy), 0::bigint, 'without MFA, none');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select is((select count(*) from calendar_busy), 0::bigint, 'another agency''s owner reads none');
 reset role;
 select ok(not has_function_privilege('authenticated', 'public.engine_busy_save(bigint, timestamptz, timestamptz, jsonb)', 'execute')
@@ -162,7 +167,7 @@ delete from calendar_busy;
 select pg_temp.busy(pg_temp.at((select mon from fx), '00:00'), pg_temp.at((select mon + 1 from fx), '00:00'));
 select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 0::bigint, 'a day busy all day has no starts');
 select is(pg_temp.reason((select cal from fx), (select mon from fx)), 'Fully booked', 'as superuser (no member) it reads "Fully booked"');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select string_agg(reason, '; ') from calendar_slots((select cal from fx), (select mon::timestamp at time zone 'America/Chicago' from fx),
                                                                (select (mon + 1)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago')
@@ -204,7 +209,7 @@ delete from calendar_busy;
 -- ---------------------------------------------------------------- booking and moving
 
 select pg_temp.busy(pg_temp.at((select mon from fx), '11:00'), pg_temp.at((select mon from fx), '12:00'));
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_book((select cal from fx), pg_temp.at((select mon from fx), '11:00'), (select ka from fx))$$, 'BK023', null,
   'a member booking a time busy in Google is refused (BK023)');
@@ -377,7 +382,7 @@ select private.health_check();
 select is((select count(*) from health_problems where key like 'google_busy:%' and resolved_at is null), 0::bigint, 'off: a stopped connection raises no problem');
 select is((select count(*) from engine_busy_alerts_due()), 0::bigint, 'off: and no email');
 -- an owner turns it on again (clients' update policy)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$update clients set calendar_google_busy = true where id = (select a from fx)$$, 'an owner turns it on');
 reset role;

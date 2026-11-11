@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(47);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -173,27 +178,27 @@ select throws_ok($$update reviews set reply_text = repeat('é', 2049) where revi
 -- ---------------------------------------------------------------- the switch (EN171)
 
 select is((select count(*) from review_settings), 0::bigint, 'workflows may not post replies until the owner says so');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select public.review_auto_reply_set((select a from fx), true)$$, 'the owner turns it on');
 select is((select array[auto_reply::text, changed_by::text, (changed_at is not null)::text] from review_settings), array['true', (select m from fx)::text, 'true'],
   'members read it, with who changed it and when');
 reset role;
 select is((select array[action, actor_user_id::text] from audit_log order by id desc limit 1), array['review.auto_reply_on', (select m from fx)::text], 'the change is audited');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.review_auto_reply_set((select a from fx), false)$$, 'CR007', 'Only the owner can change this.', 'an admin cannot');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.review_auto_reply_set((select a from fx), false)$$, 'CR007', null, 'nor staff');
 select is((select count(*) from reviews), 1::bigint, 'staff of the client read its reviews');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select public.review_auto_reply_set((select a from fx), false)$$, '42501', null, 'not without MFA');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.review_auto_reply_set((select a from fx), false)$$, '42501', null, 'another agency''s owner cannot reach it');
 select is((select count(*) from reviews) + (select count(*) from review_settings) + (select count(*) from review_locations where client_id = (select a from fx)), 0::bigint,

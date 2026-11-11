@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(190);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs,
@@ -80,7 +85,7 @@ returns jsonb language sql as $$
                                  null, null, null, false, p_rule, p_taken, p_dry)
 $$;
 create function pg_temp.as_m() returns void language sql as $$
-  select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}', true);
+  select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}', true);
   select set_config('role', 'authenticated', true);
 $$;
 
@@ -212,7 +217,7 @@ select throws_ok($$select pg_temp.book('{"freq":"weekly","every":1,"weekdays":[1
                  'what happens to a taken time is skip or nearest');
 reset role;
 select is((select count(*) from appointments a where a.calendar_id = (select paid from fx)), 0::bigint, 'the refused series booked nothing, its first visit neither');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select pg_temp.book('{"freq":"weekly","every":1,"weekdays":[1],"count":3}', pg_temp.at((select mon from fx), '16:00'))$$, 'BK002', null,
                  'another agency''s owner reaches no calendar of A');
@@ -575,7 +580,7 @@ select is((select count(*) from notifications n where n.text like 'Bea New did n
 
 -- ---------------------------------------------------------------- 9. who reads and writes
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select ok((select count(*) from appointment_series) > 0, 'staff on A read A''s series');
 select throws_ok($$insert into appointment_series (client_id, contact_id, title, minutes, timezone, anchor_local, freq, every)
@@ -583,11 +588,11 @@ select throws_ok($$insert into appointment_series (client_id, contact_id, title,
 select throws_ok($$update appointment_series set every = 2$$, '42501', null, 'nor change one');
 select throws_ok($$update appointments set series_id = null$$, '42501', null, 'nor a visit''s series');
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from appointment_series), 0::bigint, 'another agency''s owner reads none');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from appointment_series), 0::bigint, 'without MFA, none');
 reset role;
@@ -614,7 +619,7 @@ select ok(has_function_privilege('authenticated', 'public.appointment_series_hel
           and not has_function_privilege('anon', 'public.appointment_series_held(bigint[])', 'execute')
           and not has_function_privilege('service_role', 'public.appointment_series_held(bigint[])', 'execute'),
           'fix 2 (Rm5): members read which series wait; anon and the service role do not');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from appointment_series_held(array(select id from public.appointment_series))), 0::bigint,
           'fix 2 (Rm5): another agency''s owner learns nothing of A''s series');

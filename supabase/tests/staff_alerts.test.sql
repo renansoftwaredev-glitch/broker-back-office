@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(114);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -73,7 +78,7 @@ grant select, update on fx to authenticated, service_role;
 create function pg_temp.book(p_calendar bigint, p_user uuid, p_at timestamptz, p_actor uuid) returns bigint language plpgsql as $$
 declare v bigint;
 begin
-  perform set_config('request.jwt.claims', coalesce(json_build_object('sub', p_actor, 'role', 'authenticated')::text, ''), true);
+  perform set_config('request.jwt.claims', coalesce(json_build_object('sub', p_actor, 'session_id', p_actor, 'role', 'authenticated')::text, ''), true);
   insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id)
   values ((select a from fx), (select ka from fx), 'Diagnostic visit', p_at, p_at + interval '1 hour', p_calendar, p_user) returning id into v;
   perform set_config('request.jwt.claims', '', true);
@@ -81,7 +86,7 @@ begin
 end $$;
 create function pg_temp.change(p_id bigint, p_status text, p_at timestamptz, p_actor uuid) returns void language plpgsql as $$
 begin
-  perform set_config('request.jwt.claims', coalesce(json_build_object('sub', p_actor, 'role', 'authenticated')::text, ''), true);
+  perform set_config('request.jwt.claims', coalesce(json_build_object('sub', p_actor, 'session_id', p_actor, 'role', 'authenticated')::text, ''), true);
   update appointments set status = coalesce(p_status, status), starts_at = coalesce(p_at, starts_at), ends_at = coalesce(p_at, starts_at) + interval '1 hour'
   where id = p_id;
   perform set_config('request.jwt.claims', '', true);
@@ -108,7 +113,7 @@ select is((select row(column_default)::text from information_schema.columns
 select is(private.alert_kinds('44444444-4444-4444-4444-444444444444', 'email'), '{booked,cancelled}'::text[], 'a person with no row gets the default by email');
 select is(private.alert_kinds('44444444-4444-4444-4444-444444444444', 'sms'), '{}'::text[], 'and no texts');
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$insert into user_alert_settings (user_id, email_kinds, sms_kinds) values ('44444444-4444-4444-4444-444444444444', '{booked}', '{booked,moved}')$$,
   'a person saves their own row');
@@ -117,11 +122,11 @@ select throws_ok($$update user_alert_settings set sms_kinds = '{booked,reminder}
 select throws_ok($$insert into user_alert_settings (user_id) values ('55555555-5555-5555-5555-555555555555')$$, '42501', null, 'nobody else''s row');
 reset role;
 select is((select count(*) from user_alert_settings), 1::bigint, 'the other person''s row was refused');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1","role":"authenticated"}';
 set local role authenticated;
 select is_empty($$select 1 from user_alert_settings$$, 'nothing before MFA');
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is_empty($$select 1 from user_alert_settings$$, 'another person reads nothing of it');
 reset role;
@@ -139,7 +144,7 @@ select is((select row(j.client_id, j.appointment_id, j.assignee, j.starts_at, j.
 -- a person who books for themselves hears nothing; nor does anyone by email or text of a visit recorded after it happened
 update fx set b2 = pg_temp.book((select visit from fx), '44444444-4444-4444-4444-444444444444', (select at from fx) + interval '1 day', '44444444-4444-4444-4444-444444444444');
 select is(pg_temp.jobs('44444444-4444-4444-4444-444444444444'), 'email:booked', 'their own booking: nothing new');
-select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","role":"authenticated"}', true);
 insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id, status)
   select a, ka, 'Diagnostic visit', at - interval '5 days', at - interval '5 days' + interval '1 hour', visit, '44444444-4444-4444-4444-444444444444', 'completed' from fx;
 select set_config('request.jwt.claims', '', true);
@@ -425,11 +430,11 @@ set local role service_role;
 reset role;
 select is((select row(m.contact_id, m.channel, m.purpose, m.kind, m.status, m.body)::text from messages m where m.id = (select m1 from fx)),
   row(null, 'sms', 'internal', 'staff_code', 'sending', 'Your code: [code]')::text, 'the code''s text is recorded without the code');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal1","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select staff_cell_verify('424242')$$, '42501', null, 'never before MFA');
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(staff_cell_verify('000000'), false, 'a wrong code');
 select is((select (my_alerts((select a from fx)) ->> 'verified')::boolean), false, 'not checked yet');
@@ -457,7 +462,7 @@ update private.staff_cell_codes set sent_at = now() - interval '2 minutes';
 set local role service_role;
 select staff_cell_code_make((select a from fx), '44444444-4444-4444-4444-444444444444', '515151', 'Your code: [code]');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(array[staff_cell_verify('1'), staff_cell_verify('2'), staff_cell_verify('3'), staff_cell_verify('4'), staff_cell_verify('5'), staff_cell_verify('515151')],
   array[false, false, false, false, false, false], 'after 5 wrong tries [A] even the right code fails');

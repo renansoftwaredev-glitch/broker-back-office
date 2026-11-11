@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(37);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -101,16 +106,16 @@ select is(public.subscription_invoice_keep((select a from fx), 'stripe', 'sub_on
 insert into subscriptions (client_id, contact_id, provider, provider_subscription_id, status, amount_cents, interval)
   select fd, null, 'stripe', 'sub_fd', 'active', 100, 'month' from fx;
 
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select * from public.subscription_cancel_begin((select id from one), true)$$, '42501', 'client not found', 'another agency''s owner: not found');
 select is((select count(*) from subscriptions), 0::bigint, 'and reads none of it');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select array_agg(distinct client_id) from subscriptions), array[(select a from fx)], 'staff without the money grant read none of a funding client''s (EN10)');
 select throws_ok($$select * from public.subscription_cancel_begin((select id from one), true)$$, 'CR007', null, 'staff cannot cancel');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select throws_ok($$select * from public.subscription_cancel_begin((select id from one), true)$$, '42501', 'client not found', 'aal2 is required');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select format('%s %s', provider, provider_subscription_id) from public.subscription_cancel_begin((select id from one), true)), 'stripe sub_one',
   'the owner''s cancel answers the provider''s ids');
 reset role;

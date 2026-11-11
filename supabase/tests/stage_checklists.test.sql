@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(17);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -48,7 +53,7 @@ create temp table fx as select (select id from clients where name = 'A') as a;
 grant select on fx to authenticated;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select is(
@@ -69,7 +74,7 @@ alter table fx add column d bigint, add column d2 bigint, add column s bigint;
 update fx set d = (select id from opportunities where name = 'd'),
               d2 = (select id from opportunities where name = 'd2'),
               s = (select id from pipeline_stages where key = 'quoted');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select lives_ok($$insert into tasks (client_id, opportunity_id, title, checklist_stage_id, checklist_item) select a, d, 'Send quote', s, 0 from fx$$, 'a checklist task is added');

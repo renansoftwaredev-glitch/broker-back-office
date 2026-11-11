@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(39);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -70,7 +75,7 @@ alter table fx add column bfolder bigint, add column asales bigint;
 update fx set bfolder = (select folder_id from workflows where id = fx.wx), asales = pg_temp.folder(fx.a, 'Sales');
 
 -- ---------------------------------------------------------------- staff S: reads folders, moves workflows, manages no folder
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select string_agg(name, ',' order by name) from workflow_folders), 'Leads,Sales', 'staff see their client''s folders only');
 select throws_ok($$insert into workflow_folders (client_id, name) values ((select a from fx), 'Mine')$$, '42501', null, 'staff cannot create a folder');
@@ -92,13 +97,13 @@ select throws_ok($$update workflows set folder_id = (select bfolder from fx) whe
 
 -- ---------------------------------------------------------------- an owner without MFA
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$insert into workflow_folders (client_id, name) values ((select a from fx), 'NoMfa')$$, '42501', null, 'an owner without MFA cannot create a folder');
 
 -- ---------------------------------------------------------------- admin D: create, rename, nest, move
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$insert into workflow_folders (client_id, name) values ((select a from fx), 'Empty')$$, 'an admin creates an empty folder');
 select throws_ok($$insert into workflow_folders (client_id, name) values ((select a from fx), 'leads')$$, '23505', null,
@@ -150,7 +155,7 @@ select is((select action || ':' || (after ->> 'workflows') || ':' || (after ->> 
 select is((select count(*) from workflows), 5::bigint, 'every workflow is still there');
 
 -- ---------------------------------------------------------------- the owner of another agency
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_folder_delete((select asales from fx))$$, '42501', null, 'cannot delete another agency''s folder');
 reset role;

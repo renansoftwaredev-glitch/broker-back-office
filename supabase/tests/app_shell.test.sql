@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(18);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -59,7 +64,7 @@ $$;
 grant execute on function pg_temp.names(jsonb), pg_temp.entitled(jsonb) to authenticated;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select is(pg_temp.names(app_shell()), 'A,B', 'the clients the owner reaches, by name');
@@ -75,21 +80,21 @@ select is(pg_temp.with_contacts(), 'A', 'has_contact: the owner''s clients that 
 
 -- ---------------------------------------------------------------- staff S (assigned to A), owner M2 of another agency, M without MFA
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is(pg_temp.names(app_shell()) || ':' || pg_temp.entitled(app_shell()) || ':' || (app_shell() ->> 'open_tasks'), 'A:A:1',
   'staff get the client they are assigned to, its plan and their own task');
 select is(pg_temp.with_contacts(), 'A', 'has_contact: staff learn only about the client they are assigned to');
 
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is(pg_temp.names(app_shell()) || ':' || (app_shell() ->> 'open_tasks'), 'C:0', 'another agency gets only its own client');
 select is(app_shell() #> '{clients,0,agencies}', '{"is_demo": false}'::jsonb, 'and a real agency is not a demo');
 select is(pg_temp.with_contacts(), 'C', 'has_contact: another agency learns only about its own client');
 
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select is(pg_temp.names(app_shell()) || ':' || pg_temp.entitled(app_shell()), ':', 'an owner without MFA gets no client and no plan');
 select is(pg_temp.with_contacts(), '', 'has_contact: and learns about no client''s contacts');

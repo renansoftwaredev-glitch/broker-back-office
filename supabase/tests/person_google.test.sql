@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(126);
 
 -- Self-contained, as google_write_back.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
@@ -114,7 +119,7 @@ select ok(not has_table_privilege('anon', 'public.person_google', 'select'), 'an
 
 -- ---------------------------------------------------------------- 2. the connect is the member's own
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into states select 's', my_google_state_create((select a from fx));
 reset role;
@@ -123,14 +128,14 @@ select is((select provider || ' ' || array_to_string(scopes, ',') || ' ' || user
   'my_google calendar 44444444-4444-4444-4444-444444444444', 'bound to them, asking for calendar events');
 set local role authenticated;
 select throws_ok($$select my_google_state_create((select z from fx))$$, '42501', null, 'not for a client they do not reach');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1","role":"authenticated"}';
 select throws_ok($$select my_google_state_create((select a from fx))$$, '42501', null, 'never without MFA');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select my_google_state_create((select z from fx))$$, 'EN004', null, 'never a demo client');
 -- another member cannot take S's state; S takes it once
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 select is((select count(*) from oauth_state_consume((select v from states where k = 's'))), 0::bigint, 'another member gets nothing for it');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 select is((select provider || ' ' || client_id from oauth_state_consume((select v from states where k = 's'))), 'my_google ' || (select a from fx),
   'staff take their own my_google state back (it is their calendar; no owner needed)');
 select is((select count(*) from oauth_state_consume((select v from states where k = 's'))), 0::bigint, 'and only once');
@@ -192,11 +197,11 @@ reset role;
 -- who reads what: S their own row only; nobody else anything of it
 set local role authenticated;
 select is((select count(*) from person_google), 2::bigint, 'S reads their own rows');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 select is((select count(*) from person_google), 0::bigint, 'the owner reads nothing of S''s Google');
 select is((select string_agg(user_id || ' ' || state, ',') from calendar_people_google((select a from fx))), '44444444-4444-4444-4444-444444444444 on',
   'only on or broken, per person, for the people screens');
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select * from calendar_people_google((select a from fx))$$, '42501', null, 'not for a client one does not reach');
 reset role;
 
@@ -228,7 +233,7 @@ select is((select assigned_user_id::text from appointments where id = pg_temp.id
 select is((select assigned_user_id::text from appointments where id = pg_temp.id('rr16')), '44444444-4444-4444-4444-444444444444', 'and S, first in line, takes 16:00');
 
 -- C209: S's own booking at 10:00, and Google's copy of it in S's busy times, never blocks a move onto an overlapping time or counts twice
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into booked select 's10', appointment_book(pg_temp.cal((select a from fx), 'scal'), pg_temp.at(10), pg_temp.pat((select a from fx)));
 reset role;
@@ -266,7 +271,7 @@ select is(pg_temp.offered(pg_temp.cal((select a from fx), 'scal'), null), '9,10,
 set local role service_role;
 select is(pg_temp.busy((select a from fx), '44444444-4444-4444-4444-444444444444', true, array[9, 10]), 0, 'an answer from a broken own Google is not saved');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into booked select 's13', appointment_book(pg_temp.cal((select a from fx), 'scal'), pg_temp.at(13), pg_temp.pat((select a from fx)));
 reset role;
@@ -274,7 +279,7 @@ update appointments set google_event_id = 'trb7a13', google_event_user = '444444
 update appointments set status = 'cancelled' where id = pg_temp.id('s13');
 select is(pg_temp.sync('s13'), 'off NO_GOOGLE', 'cancelled while S''s own Google is broken: its event cannot be reached, so nothing is queued');
 -- EN497 I2: one deleted (with its contact) meanwhile keeps its delete for S's calendar, a day later [A], until S connects again or leaves
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into booked select 'g15', appointment_book(pg_temp.cal((select a from fx), 'scal'), pg_temp.at(15), pg_temp.pat((select a from fx)));
 reset role;
@@ -288,7 +293,7 @@ select ok((select gone and gone_event_user = '44444444-4444-4444-4444-4444444444
 set local role service_role;
 select is((select string_agg(email, ',' order by email) from engine_busy_people((select a from fx))), 'm@a.test,t@a.test', 'nobody reads S on A while it is broken');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select state from calendar_people_google((select a from fx)) where user_id = '44444444-4444-4444-4444-444444444444'), 'broken', 'the people screens read broken');
 reset role;
@@ -302,7 +307,7 @@ update clients set calendar_google_busy = true where id = (select b from fx);
 set local role service_role;
 select is(pg_temp.busy((select b from fx), '44444444-4444-4444-4444-444444444444', true, array[11, 12]), 1, 'S''s own Google on B saves S''s busy hour');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_book(pg_temp.cal((select b from fx), 'sb'), pg_temp.at(11), pg_temp.pat((select b from fx)))$$, 'BK023', null,
   'S cannot book their own calendar over their own Google''s busy hour, on a client with no Google of its own');
@@ -311,7 +316,7 @@ with x as (
   insert into appointments (client_id, contact_id, title, starts_at, ends_at, assigned_user_id)
   values ((select b from fx), pg_temp.pat((select b from fx)), 'Walk-in', pg_temp.at(11), pg_temp.at(12), '11111111-1111-1111-1111-111111111111') returning id)
 insert into booked select 'walkin', id from x;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_reassign(pg_temp.id('walkin'), '44444444-4444-4444-4444-444444444444')$$, 'BK026', null,
   'a visit with no calendar is not given to S at a time busy in their own Google');
@@ -351,7 +356,7 @@ reset role;
 -- ---------------------------------------------------------------- 5. write-back to the person's own calendar, and Meet links
 
 -- S's booking on B (no client Google) goes to S's own calendar; T's on A to the client's; S's on A waits while S's own is broken (off)
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into booked select 'sb', appointment_book(pg_temp.cal((select b from fx), 'sb'), pg_temp.at(9), pg_temp.pat((select b from fx)));
 insert into booked select 'sa', appointment_book(pg_temp.cal((select a from fx), 'scal'), pg_temp.at(9), pg_temp.pat((select a from fx)));
@@ -382,7 +387,7 @@ reset role;
 select is((select concat_ws(' ', google_sync, google_event_user, meeting_url) from appointments where id = pg_temp.id('sb')),
   'synced 44444444-4444-4444-4444-444444444444 https://meet.google.com/abc-defg-hij', 'kept on the appointment: whose calendar, and the link');
 -- a move keeps the link: the job comes back, and a done without a link keeps the one made
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select appointment_move(pg_temp.id('sb'), pg_temp.at(10));
 reset role;
@@ -402,7 +407,7 @@ reset role;
 
 -- EN497 M2: a video calendar that holds its own meeting link gets no Meet
 update calendars set location_text = ' https://zoom.example.test/j/123 ' where id = pg_temp.cal((select b from fx), 'sb');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select appointment_move(pg_temp.id('sb'), pg_temp.at(12));
 reset role;
@@ -411,7 +416,7 @@ select is((select video::text from google_events_claim(10, pg_temp.id('sb'))), '
 select google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('sb'), 1, 'synced', 'trb1a2', p_event_user => '44444444-4444-4444-4444-444444444444');
 reset role;
 update calendars set location_text = 'Join from the link we send' where id = pg_temp.cal((select b from fx), 'sb');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select appointment_move(pg_temp.id('sb'), pg_temp.at(10));
 reset role;
@@ -428,7 +433,7 @@ select is(private.meeting_link('HTTPS://Zoom.Example.test/j/1'), 'HTTPS://Zoom.E
 select is(private.meeting_link('https://1.2.3.999/x'), null, 'EN499: a link the URL parser refuses is no link');
 select is(private.meeting_link('https://zoom example.test/j'), null, 'EN499: nor one with a space');
 update calendars set location_text = E'HTTPS://zoom.example.test/j/1\n' where id = pg_temp.cal((select b from fx), 'sb');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select appointment_move(pg_temp.id('sb'), pg_temp.at(12));
 reset role;
@@ -437,7 +442,7 @@ select is((select video::text from google_events_claim(10, pg_temp.id('sb'))), '
 select google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('sb'), 1, 'synced', 'trb1a2', p_event_user => '44444444-4444-4444-4444-444444444444');
 reset role;
 update calendars set location_text = 'https://1.2.3.999/x' where id = pg_temp.cal((select b from fx), 'sb');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select appointment_move(pg_temp.id('sb'), pg_temp.at(10));
 reset role;
@@ -493,7 +498,7 @@ reset role;
 -- S's booking at 9:00 on A, written to S's own calendar meanwhile (its job done)
 delete from private.google_event_jobs where appointment_id = pg_temp.id('sa');
 update appointments set google_sync = 'synced', google_event_id = 'trb5a5', google_event_user = '44444444-4444-4444-4444-444444444444' where id = pg_temp.id('sa');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select ok(my_google_disconnect((select a from fx)), 'S disconnects their own Google on A');
 select ok(not my_google_disconnect((select a from fx)), 'once');

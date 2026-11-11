@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(14);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -88,7 +93,7 @@ $$;
 grant execute on function pg_temp.counts(bigint, text) to authenticated;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select is(pg_temp.counts((select w1 from fx), 'n_split'), '(p_firstpath,2),(p_secondpath,1)',
@@ -100,7 +105,7 @@ select is(pg_temp.counts((select wb from fx), 'n_split'), '(p_bpathone1,1)', 'th
 
 -- ---------------------------------------------------------------- staff S (assigned to A only)
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 select is(pg_temp.counts((select w1 from fx), 'n_split'), '(p_firstpath,2),(p_secondpath,1)', 'staff assigned to the client see the same counts');
@@ -109,14 +114,14 @@ select is(pg_temp.counts((select wc from fx), 'n_split'), '', 'nor of another ag
 
 -- ---------------------------------------------------------------- owner M2 of another agency, then M without MFA
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 
 select is(pg_temp.counts((select w1 from fx), 'n_split'), '', 'another agency sees no counts');
 select is(pg_temp.counts((select wc from fx), 'n_split'), '(p_firstpath,1)', 'and its own');
 
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select is(pg_temp.counts((select w1 from fx), 'n_split'), '', 'an owner without MFA sees no counts');
 

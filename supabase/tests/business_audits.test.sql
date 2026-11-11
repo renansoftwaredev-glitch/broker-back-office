@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(27);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
@@ -92,7 +97,7 @@ select throws_ok($$insert into business_audits (client_id, company_id, url) sele
   '23505', null, 'one running audit per company');
 
 -- staff T, assigned to Trifecta's account A
-select set_config('request.jwt.claims', '{"sub":"77777777-7777-7777-7777-777777777777","aal":"aal2"}', true);
+select set_config('request.jwt.claims', '{"sub":"77777777-7777-7777-7777-777777777777","session_id":"77777777-7777-7777-7777-777777777777","aal":"aal2"}', true);
 set local role authenticated;
 select is((select count(*) from business_audits), 3::bigint, 'staff assigned to the Trifecta account read its audits');
 select is((select array[(select count(*) from business_audit_checks), (select count(*) from business_audit_evidence), (select count(*) from business_audit_findings)]),
@@ -102,7 +107,7 @@ select throws_ok($$insert into business_audits (client_id, company_id, url) sele
 reset role;
 
 -- owner M: reads everything of the agency, still writes nothing directly
-select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}', true);
+select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}', true);
 set local role authenticated;
 select is((select count(*) from business_audit_optouts), 1::bigint, 'an owner reads the agency''s opt-out list');
 select throws_ok($$update business_audit_findings set sentence = 'x'$$, '42501', null, 'not even an owner updates a finding directly');
@@ -112,11 +117,11 @@ select throws_ok($$insert into business_audit_optouts (agency_id, domain) select
 reset role;
 
 -- staff S (assigned to B only), the other agency's owner, an outsider
-select set_config('request.jwt.claims', '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}', true);
+select set_config('request.jwt.claims', '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}', true);
 set local role authenticated;
 select is((select count(*) from business_audits) + (select count(*) from business_audit_checks), 0::bigint, 'staff not assigned to the Trifecta account read no audit row');
 reset role;
-select set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}', true);
+select set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}', true);
 set local role authenticated;
 select is((select count(*) from business_audit_evidence) + (select count(*) from business_audit_findings) + (select count(*) from business_audit_optouts), 0::bigint,
   'another agency reads nothing');

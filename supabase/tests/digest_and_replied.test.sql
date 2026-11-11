@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(32);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -54,7 +59,7 @@ select is(has_function_privilege('anon', 'public.contact_mark_replied(bigint)', 
 select is(has_function_privilege('service_role', 'public.contact_mark_replied(bigint)', 'execute'), false, 'the service role may not (a person presses it)');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select contact_mark_replied((select ka from fx))$$, 'the owner marks a reply');
 select lives_ok($$select contact_mark_replied((select ka from fx))$$, 'and presses again');
 reset role;
@@ -70,14 +75,14 @@ select is((select count(*) from audit_log where action = 'contact.marked_replied
   'each press is audited with ids only');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select lives_ok($$select contact_mark_replied((select ka from fx))$$, 'staff assigned to the client may press it');
 select throws_ok($$select contact_mark_replied((select ka2 from fx))$$, '42501', null, 'staff not assigned to the client may not');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select throws_ok($$select contact_mark_replied((select ka from fx))$$, '42501', null, 'not after MFA: refused');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select throws_ok($$select contact_mark_replied((select ka from fx))$$, '42501', null, 'the owner of another agency cannot reach the contact');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$select contact_mark_replied((select kx from fx))$$, '42501', null, 'a client in Deleted is out of reach (EN100)');
 select throws_ok($$select contact_mark_replied(-1)$$, '42501', null, 'a contact that does not exist is out of reach');
 reset role;

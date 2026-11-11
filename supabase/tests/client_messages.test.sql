@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(29);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -76,7 +81,7 @@ select throws_ok($$insert into client_messages (client_id, contact_id, template,
 
 -- ---------------------------------------------------------------- queue
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select ok(client_message_queue((select f from fx), (select fk from fx), (select fd from fx), 'status_update', 'status', '{}',
                                'Send the client: An update on your file', now(), '44444444-4444-4444-4444-444444444444') is not null,
@@ -91,17 +96,17 @@ select throws_ok($$insert into client_messages (client_id, contact_id, template,
                    select f, fk, 'status_update', 'status', 't', now() from fx$$, '42501', null, 'members write no rows directly');
 select throws_ok($$select engine_claim_client_messages(10)$$, '42501', null, 'members cannot claim');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select client_message_queue((select a from fx), (select ak from fx), null, 'status_update', 'status', '{}', 't', now(), null)$$,
                  '22023', null, 'only a funding or credit-repair client has client messages');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select client_message_queue((select f from fx), (select fk from fx), null, 'status_update', 'status', '{}', 't', now(), null)$$,
                  '42501', null, 'queueing needs MFA');
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select client_message_queue((select f from fx), (select fk from fx), null, 'status_update', 'status', '{}', 't', now(), null)$$,
                  '42501', null, 'an outsider cannot');

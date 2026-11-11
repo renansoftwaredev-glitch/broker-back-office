@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(47);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -91,7 +96,7 @@ with x as (insert into appointments (client_id, contact_id, opportunity_id, titl
            select a, ka, deal, 'Estimate', pg_temp.at(24), pg_temp.at(25) from fx returning id)
 update fx set ap = (select id from x);
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok(
   $$insert into appointments (client_id, contact_id, opportunity_id, title, starts_at, ends_at) select a, ka, deal, 'Estimate', pg_temp.at(24), pg_temp.at(25) from fx$$,
   '42501', null, 'staff of A do not insert an appointment directly (R5a-3 fix round 1, EN386 (4))');
@@ -100,16 +105,16 @@ select lives_ok($$select appointment_status_set((select ap from fx), 'confirmed'
 select throws_ok(
   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select b, kb, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,
   '42501', null, 'staff cannot book on a client they are not assigned');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 select is((select count(*) from appointments), 0::bigint, 'an outsider sees none');
 select throws_ok($$update appointments set status = 'cancelled'$$, '42501', null, 'an outsider changes none'); -- no member updates a row directly (R5a-3, C181)
 select throws_ok($$delete from appointments$$, '42501', null, 'an outsider deletes none'); -- no member deletes directly (R5a-3 fix round 1, I1)
 select throws_ok(
   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,
   '42501', null, 'an outsider cannot book on A');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select is((select count(*) from appointments), 0::bigint, 'an owner without MFA sees none');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select count(*) from appointments), 2::bigint, 'the owner sees A''s appointments');
 select throws_ok($$delete from appointments where external_id = 'ev-1'$$, '42501', null, 'nor the owner: an appointment is cancelled, never deleted (R5a-3 fix round 1, I1)');
 reset role;

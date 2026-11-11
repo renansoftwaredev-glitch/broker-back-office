@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(57);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -48,16 +53,16 @@ grant select, update on fx to authenticated, service_role;
 -- ---------------------------------------------------------------- oauth_state_create: owners and admins, after MFA, never a demo client
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select oauth_state_create((select a from fx), 'google', '{gmail}')$$, 'CR007', null, 'staff cannot start a connection');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select throws_ok($$select oauth_state_create((select a from fx), 'google', '{gmail}')$$, '42501', null,
   'a member who cannot reach the client cannot start one');
 select throws_ok($$select oauth_state_create((select c from fx), 'google', '{gmail}')$$, 'EN004', null,
   'a demo client never connects to an outside account');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select throws_ok($$select oauth_state_create((select a from fx), 'google', '{gmail}')$$, '42501', null, 'an owner without MFA cannot start one');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$select oauth_state_create((select a from fx), 'Google!', '{gmail}')$$, '22023', null, 'the provider is a key');
 select throws_ok($$select oauth_state_create((select a from fx), 'google', '{}')$$, '22023', null, 'at least one scope is asked for');
 select throws_ok($$select oauth_state_create((select a from fx), 'google', '{"https://www.googleapis.com/auth/gmail.send"}')$$, '22023', null,
@@ -66,7 +71,7 @@ reset role;
 select is((select count(*) from private.oauth_states), 0::bigint, 'nothing is stored for a refused start');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 update fx set st = oauth_state_create(fx.a, 'google', '{gmail,calendar}');
 select ok((select st ~ '^[A-Za-z0-9_-]{43}$' from fx), 'the state is 32 random bytes in base64url, no padding');
 reset role;
@@ -80,7 +85,7 @@ select is((select count(*) from information_schema.columns where table_schema = 
 
 -- an admin makes one too; a second start keeps the first state
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update fx set st5 = oauth_state_create(fx.a, 'google', '{gmail}');
 reset role;
 select is((select count(*) from private.oauth_states), 2::bigint, 'an admin starts one as well, and each start has its own state');
@@ -88,11 +93,11 @@ select is((select count(*) from private.oauth_states), 2::bigint, 'an admin star
 -- ---------------------------------------------------------------- oauth_state_consume: bound to the member, single use, 10 minutes
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select is((select count(*) from oauth_state_consume((select st from fx))), 0::bigint, 'another user cannot consume a state');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select count(*) from oauth_state_consume((select st from fx))), 0::bigint, 'nor can staff of the same client');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select array[client_id::text, provider, scopes::text] from oauth_state_consume((select st from fx))),
   array[(select a from fx)::text, 'google', '{gmail,calendar}'], 'its owner can, once, and learns the client, the provider and the scopes');
 select is((select count(*) from oauth_state_consume((select st from fx))), 0::bigint, 'a state is single use');
@@ -102,12 +107,12 @@ select is((select count(*) from private.oauth_states where state_sha256 = sha256
 
 -- a foreign attempt does not spend the state; an expired one is refused and spent; a malformed one is simply refused
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 update fx set st2 = oauth_state_create(fx.a, 'google', '{gmail}'), st3 = oauth_state_create(fx.a, 'google', '{gmail}'),
               st4 = oauth_state_create(fx.a, 'google', '{gmail}');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from oauth_state_consume((select st2 from fx))), 0::bigint, 'another agency''s owner cannot consume it either');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select count(*) from oauth_state_consume((select st2 from fx))), 1::bigint, 'a refused attempt by someone else does not spend it');
 reset role;
 update private.oauth_states set expires_at = now() - interval '1 second' where state_sha256 = sha256(convert_to((select st3 from fx), 'UTF8'));
@@ -117,9 +122,9 @@ reset role;
 select is((select count(*) from private.oauth_states where state_sha256 = sha256(convert_to((select st3 from fx), 'UTF8'))), 0::bigint,
   'and spent');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select is((select count(*) from oauth_state_consume((select st4 from fx))), 0::bigint, 'its owner without MFA cannot use it');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select count(*) from oauth_state_consume((select st4 from fx))), 0::bigint, 'and that attempt spent it');
 select is((select count(*) from oauth_state_consume('not a state')), 0::bigint, 'a malformed state is refused without an error');
 select is((select count(*) from oauth_state_consume(null)), 0::bigint, 'so is none');
@@ -127,7 +132,7 @@ select is((select count(*) from oauth_state_consume(null)), 0::bigint, 'so is no
 reset role;
 update agency_members set role = 'staff' where user_id = '55555555-5555-5555-5555-555555555555';
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select is((select count(*) from oauth_state_consume((select st5 from fx))), 0::bigint,
   'a member who is no longer an owner or admin of the client cannot finish the connection');
 reset role;
@@ -136,7 +141,7 @@ update agency_members set role = 'admin' where user_id = '55555555-5555-5555-555
 -- a new start clears expired states
 update private.oauth_states set expires_at = now() - interval '1 minute';
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select oauth_state_create((select a from fx), 'google', '{gmail}')$$, 'a new start');
 reset role;
 select is((select count(*) from private.oauth_states), 1::bigint, 'clears the expired states');
@@ -245,7 +250,7 @@ rollback to savepoint batch;
 
 -- members never claim or finish polls
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$select * from engine_claim_polls(10)$$, '42501', null, 'a member cannot claim polls');
 reset role;
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)

@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(46);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -46,14 +51,14 @@ grant select on fx to authenticated, service_role;
 -- ---------------------------------------------------------------- create (owners and admins, after MFA)
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select * from webhook_endpoint_create((select a from fx), 'in', 'Site form', null, 'generic')$$, 'CR007', null, 'staff cannot create an endpoint');
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
 select throws_ok($$select * from webhook_endpoint_create((select a from fx), 'in', 'Site form', null, 'generic')$$, '42501', null,
   'an admin without MFA cannot create one');
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select ok((select secret like 'whsec_%' from webhook_endpoint_create((select a from fx), 'in', 'Site form', null, 'generic')), 'an admin creates one and sees the secret once');
 
 reset role;
@@ -72,7 +77,7 @@ select is((select length(decode(substr(decrypted_secret, 7), 'base64')) from vau
   'the secret is whsec_ and 32 random bytes in base64 (Standard Webhooks)');
 
 -- the value the function returns is the one Vault keeps (made as the superuser with D's claims, so Vault can be read next)
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update fx set (made_id, made_secret) = (select m.id, m.secret from webhook_endpoint_create(fx.a, 'in', 'Form 2', null, null) m);
 select is((select made_secret from fx), (select d.decrypted_secret from vault.decrypted_secrets d where d.name = 'conn_hook_' || (select made_id from fx)),
   'the secret shown once is the one kept in Vault');
@@ -90,13 +95,13 @@ select is((select array_agg(direction || ':' || (public_id is null) || ':' || (v
 -- ---------------------------------------------------------------- another agency, staff
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from webhook_endpoints), 0::bigint, 'another agency''s admin sees none');
 select throws_ok($$select webhook_endpoint_rotate((select e from fx))$$, '42501', null, 'and cannot rotate it');
 update webhook_endpoints set enabled = false;
 delete from webhook_endpoints;
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select count(*) from webhook_endpoints where client_id = (select a from fx)), 3::bigint, 'assigned staff see the client''s endpoints');
 select throws_ok($$select webhook_endpoint_rotate((select e from fx))$$, 'CR007', null, 'staff cannot rotate a secret');
 update webhook_endpoints set enabled = false;
@@ -108,7 +113,7 @@ select is((select count(*) || ' ' || count(*) filter (where enabled) from webhoo
 
 reset role;
 update fx set old_secret = (select decrypted_secret from vault.decrypted_secrets where name = 'conn_hook_' || fx.e);
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update fx set rotated = webhook_endpoint_rotate(fx.e);
 select ok((select rotated like 'whsec_%' and rotated <> old_secret
                   and rotated = (select decrypted_secret from vault.decrypted_secrets where name = 'conn_hook_' || fx.e) from fx),
@@ -143,7 +148,7 @@ select is((select connection_secret_read((select a from fx), 'conn_hook_' || (se
   'the service role reads the endpoint''s secret for its client');
 reset role;
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select lives_ok($$select * from webhook_endpoint_create((select c from fx), 'in', 'C form', null, null)$$, 'another agency makes its own endpoint');
 reset role;
 update fx set ec = (select id from webhook_endpoints where client_id = fx.c);
@@ -162,7 +167,7 @@ select is((select count(*) from audit_log where action = 'webhook.deleted' and c
 create temp table gone as select id from webhook_endpoints;
 select is((select count(*) from gone), 3::bigint, 'client A has three endpoints left');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 delete from webhook_endpoints;
 reset role;
 select is((select count(*) from webhook_endpoints), 0::bigint, 'an admin deletes the client''s endpoints');
@@ -190,7 +195,7 @@ select is((select array_agg(p.proname || ':' || p.prosecdef || ':' || pg_get_use
 -- ---------------------------------------------------------------- a preset's sender check at creation (Tasks 45, 47)
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select lives_ok($$select * from webhook_endpoint_create((select a from fx), 'in', 'Zapier leads', null, 'zapier', true, null, 'header_key', 'x-trifecta-key')$$,
   'a Zapier endpoint is made with its header key');
 select throws_ok($$select * from webhook_endpoint_create((select a from fx), 'in', 'No header', null, 'zapier', true, null, 'header_key')$$, '23514', null,

@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(55);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -54,7 +59,7 @@ select has_table('public', t, t || ' exists') from unnest(array['calendars', 'ca
 
 -- ---------------------------------------------------------------- owners and admins
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 update fx set svc = service_save((select a from fx), null, '{"name": "Diagnostic visit", "duration_min": 60}');
 select is((select row(name, duration_min, price_cents, active)::text from services where id = (select svc from fx)),
@@ -95,7 +100,7 @@ reset role;
 
 -- ---------------------------------------------------------------- staff: their own only
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from calendars), 1::bigint, 'assigned staff read the client''s calendars');
 select is((select count(*) from calendar_members), 2::bigint, 'and their members');
@@ -128,7 +133,7 @@ select throws_ok($$select override_save((select sched_biz from fx), null, '{"sta
 select throws_ok($$select schedule_delete((select sched_s from fx))$$, 'BK011', null, 'a schedule a calendar books on is kept');
 reset role;
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select override_delete((select ov from fx))$$, 'CR007', null, 'another staff member cannot remove it');
 select throws_ok($$select calendar_archive((select cal_s from fx), true)$$, 'CR007', null, 'nor turn off their calendar');
@@ -136,7 +141,7 @@ reset role;
 
 -- ---------------------------------------------------------------- no oracle
 
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from calendars) + (select count(*) from services) + (select count(*) from availability_schedules)
           + (select count(*) from availability_rules) + (select count(*) from availability_overrides) + (select count(*) from calendar_members),
@@ -159,7 +164,7 @@ insert into appointments (client_id, contact_id, title, starts_at, ends_at) sele
 set local engine.bulk = off;
 select is((select array_agg(booked_via order by title) from appointments where client_id = (select a from fx)), array['staff', 'google'],
   'booked_via follows the provider; one made by hand is staff');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 -- review m4: members write only the form's columns and the status; a calendar booking goes through the functions
 select throws_ok($$update appointments set assigned_user_id = '44444444-4444-4444-4444-444444444444', calendar_id = (select cal_s from fx) where title = 'By hand'$$,
@@ -178,7 +183,7 @@ select throws_ok($$update appointments set notes = 'card 4111 1111 1111 1111' wh
 
 select ok(private.client_has_module((select b from fx), 'calendar'), 'every client has the calendar module, plan or no plan');
 select ok((select 'calendar' = any (modules) from client_entitlements(array[(select b from fx)])), 'its entitlements list it');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select client_plan_set((select b from fx), 'growth', array['calendar'], null, false)$$, '22023', null, 'it is never an add-on');
 reset role;

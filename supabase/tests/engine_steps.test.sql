@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(114);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -333,7 +338,7 @@ select is((select engine_begin(e.client_id, e.id, pg_temp.lease(e.id), 'n_sms01'
            from enrollments e where e.id = (select sx2 from fx)), 'CAP_SMS', 'while the text now sending does');
 -- a step finished after its workflow was switched off: the outcome is kept, the run is not moved (EN37)
 select pg_temp.keep('sw', engine_begin((select a from fx), (select sw from fx), pg_temp.lease((select sw from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}'));
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select workflow_set_enabled((select wsw from fx), false);
 reset role;

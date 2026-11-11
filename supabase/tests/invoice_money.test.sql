@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(50);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -79,12 +84,12 @@ select throws_ok($$update invoices set lines = '[{"description": "SSN 123-45-678
 
 -- ---------------------------------------------------------------- coupons
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$insert into coupons (client_id, code, kind, value) select a, 'STAFF5', 'fixed', 500 from fx$$, '42501', null, 'staff cannot create a coupon');
 select throws_ok($$insert into invoice_items (client_id, name, unit_cents) select a, 'Tune-up', 15000 from fx$$, '42501', null, 'staff cannot save an item');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$insert into coupons (client_id, code, kind, value, max_redemptions, limit_per_contact) select a, 'SAVE5', 'fixed', 500, 2, 1 from fx$$, 'an owner creates a coupon');
 select throws_ok($$insert into coupons (client_id, code, kind, value) select a, 'save5', 'percent', 1000 from fx$$, '23505', null, 'a code is used once per client, in any case');
@@ -93,7 +98,7 @@ select lives_ok($$insert into invoice_items (client_id, name, unit_cents, taxabl
 reset role;
 update fx set coupon = (select id from coupons where code = 'SAVE5');
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from invoice_items), 1::bigint, 'staff read the saved items to pick them');
 select is(coupon_redeem((select coupon from fx), (select ana from fx), (select d1 from fx)), true, 'a member uses the coupon on a draft');
@@ -105,13 +110,13 @@ select is((select count(*) from coupon_redemptions), 2::bigint, 'two uses record
 select throws_ok($$select coupon_redeem((select coupon from fx), (select bo from fx), (select d1 from fx))$$, '22023', null, 'only on a draft of that contact');
 reset role;
 update invoices set status = 'void' where id = (select d3 from fx);
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select (count(*) filter (where r.coupon_id = (select coupon from fx)))::int from coupon_redemptions r), 2, 'a void invoice''s use stays recorded');
 reset role;
 -- d4 to Bo, then the void invoice's use no longer counts
 update invoices set contact_id = (select bo from fx) where id = (select d4 from fx);
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is(coupon_redeem((select coupon from fx), (select bo from fx), (select d4 from fx)), true, 'a use on a void invoice no longer counts');
 reset role;
@@ -119,12 +124,12 @@ update coupons set active = false where id = (select coupon from fx);
 update invoices set status = 'draft', contact_id = (select bo from fx) where id = (select d3 from fx);
 delete from coupon_redemptions where invoice_id = (select d3 from fx);
 update coupons set max_redemptions = null, limit_per_contact = null where id = (select coupon from fx);
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is(coupon_redeem((select coupon from fx), (select bo from fx), (select d3 from fx)), false, 'a coupon switched off does not apply');
 reset role;
 update coupons set active = true, ends_on = (now() at time zone 'America/Chicago')::date - 1 where id = (select coupon from fx);
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is(coupon_redeem((select coupon from fx), (select bo from fx), (select d3 from fx)), false, 'nor one past its end date');
 reset role;
@@ -132,7 +137,7 @@ reset role;
 insert into coupons (client_id, code, kind, value) select fd, 'FD10', 'percent', 1000 from fx;
 insert into invoices (client_id, contact_id, provider, status, total_cents, description)
   select fd, (select id from contacts where first_name = 'Fay'), 'manual', 'draft', 1000, 'Fee' from fx;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select coupon_redeem((select id from coupons where code = 'FD10'), (select id from contacts where first_name = 'Fay'),
                                         (select id from invoices where description = 'Fee'))$$, '42501', 'client not found', 'staff without the money grant: client not found');
@@ -143,7 +148,7 @@ select is((select array_agg(has_function_privilege(r, 'public.coupon_redeem(bigi
 
 -- ---------------------------------------------------------------- tax rates and the late-fee policy
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$update payment_settings set tax_rates = '[{"label": "State", "rate_ppm": 88750}, {"label": "City", "rate_ppm": 10000}]',
                   late_fee = '{"kind": "flat", "cents": 2500, "grace_days": 5, "every_days": 30, "max_count": 2, "cap_cents": 4000}' where client_id = (select a from fx)$$,
@@ -181,7 +186,7 @@ select ok(exists (select 1 from audit_log where action = 'money.invoices.insert'
 
 -- ---------------------------------------------------------------- carries
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select fee_invoice((select fee from fx), null)$$, '22023', 'This fee was invoiced in another tool.', 'a line invoiced in another tool says so');
 reset role;

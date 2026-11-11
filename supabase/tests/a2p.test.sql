@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(48);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -81,24 +86,24 @@ select is((select array_agg(column_name::text order by column_name) from informa
 -- ---------------------------------------------------------------- owners and admins write the form; staff do not
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$insert into a2p_registrations (client_id, form, brand_type) select a, '{"legal_name": "Acme LLC"}', 'standard' from fx$$,
   'an owner saves the form');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select lives_ok($$update a2p_registrations set form = '{"legal_name": "Acme Heating LLC"}', brand_type = 'low_volume_standard' where client_id = (select a from fx)$$,
   'an admin edits it');
 select throws_ok($$update a2p_registrations set brand_status = 'APPROVED' where client_id = (select a from fx)$$, '42501', null,
   'an admin cannot write the status');
 select throws_ok($$update a2p_registrations set fees_accepted_at = now() where client_id = (select a from fx)$$, '42501', null,
   'nor the fee tick (the service role records it after the admin check)');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
 select is((select count(*) from a2p_registrations), 0::bigint, 'an admin without MFA reads nothing');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select count(*) from a2p_registrations), 0::bigint, 'staff cannot read the form (it holds the EIN and the representative)');
 select throws_ok($$insert into a2p_registrations (client_id, form, brand_type) select b, '{}', 'standard' from fx$$, '42501', null,
   'staff cannot write the form');
 update a2p_registrations set form = '{"legal_name": "Staff wrote this"}' where client_id = (select a from fx);
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from a2p_registrations), 0::bigint, 'another agency reads nothing');
 reset role;
 select is((select form ->> 'legal_name' from a2p_registrations where client_id = (select a from fx)), 'Acme Heating LLC', 'the staff update changed nothing');

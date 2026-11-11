@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(60);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -266,7 +271,7 @@ create function pg_temp.disagree() returns bigint language sql as $$
 $$;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'owner gets one row per active client of the agency, none archived, none of another agency');
@@ -314,7 +319,7 @@ select is((select jsonb_array_length(connections) from agency_hq_summary() where
 
 -- ---------------------------------------------------------------- staff S (MFA done)
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'staff gets the clients RLS shows them');
@@ -329,7 +334,7 @@ select is(pg_temp.reasons('T'), array['refused:t-on:1', 'stalled:t-on:1'], 'staf
 
 -- ---------------------------------------------------------------- owner M2 of the other agency
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['C'], 'another agency sees only its own client');
@@ -346,14 +351,14 @@ select is(pg_temp.disagree(), 0::bigint, 'every HQ count is the sum of the reaso
 
 -- ---------------------------------------------------------------- outsider O
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 
 select is_empty($$select 1 from agency_hq_summary()$$, 'an outsider gets no rows');
 
 -- ---------------------------------------------------------------- owner M without MFA
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 
 select is_empty($$select 1 from agency_hq_summary()$$, 'a member without MFA gets no rows');

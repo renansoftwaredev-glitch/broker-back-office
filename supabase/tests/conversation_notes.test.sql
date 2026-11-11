@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(118);
 
 -- Self-contained (as conversations.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
@@ -59,7 +64,7 @@ select (select id from clients where name = 'A') as a, (select id from clients w
 grant select on fx to authenticated, service_role;
 
 create function pg_temp.as_user(p_user uuid, p_aal text default 'aal2') returns void language sql as $$
-  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', p_aal)::text, true);
 $$;
 grant execute on function pg_temp.as_user(uuid, text) to authenticated, service_role;
 create temp table before_note as select id, preview, unread, last_at, last_direction, last_inbound_at, inbound_seq, archived_at, updated_at from conversations;

@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(104);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -109,7 +114,7 @@ create function pg_temp.book(p_slug text, p_day date, p_time time) returns text 
 declare
   v bigint;
 begin
-  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}', true);
+  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}', true);
   set local role authenticated;
   v := appointment_book(pg_temp.cal(p_slug), pg_temp.at(p_day, p_time), p_contact => (select ka from fx));
   reset role;
@@ -190,7 +195,7 @@ select throws_ok($$select pg_temp.page_book('rr', (select mon from fx), '11:00')
   '11:00 again: Mia is busy in Google and Tia at her max, so nobody takes it');
 reset role;
 select is(pg_temp.starts('rr', (select mon from fx)), 0::bigint, 'Monday has no free start left');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is((select string_agg(f.reason, '; ') from calendar_slots(pg_temp.cal('rr'), (select mon from fx)::timestamp at time zone 'America/Chicago',
                                                                     ((select mon from fx) + 1)::timestamp at time zone 'America/Chicago', 'America/Chicago') f),
@@ -213,7 +218,7 @@ select is(pg_temp.book('eq', pg_temp.day(1), '11:00'), 'Mia', 'a tie (2 and 2) t
 reset role;
 create temp table kept as select id, user_id from calendar_members where calendar_id = pg_temp.cal('eq');
 grant select on kept to authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select calendar_members_set(pg_temp.cal('eq'), jsonb_build_array(
     jsonb_build_object('user_id', '11111111-1111-1111-1111-111111111111', 'schedule_id', pg_temp.hours('11111111-1111-1111-1111-111111111111'), 'priority', 1),
@@ -229,7 +234,7 @@ select is((select joined_count_base from calendar_members where calendar_id = pg
   'Tia starts at the lowest count (Sam''s 2), so she does not take every booking until she catches up');
 select is(pg_temp.order_of('eq'), 'Sam, Tia, Mia', 'Sam and Tia tie at 2 (Sam was added first), Mia has 3');
 -- the team's cancel counts, the customer's does not
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select appointment_cancel((select id from appointments where calendar_id = pg_temp.cal('eq') and starts_at = pg_temp.at(pg_temp.day(1), '09:00')))$$,
   'an owner cancels Sam''s 9:00');
@@ -248,7 +253,7 @@ select is((select string_agg(p.prosrc, '') ~ 'round_robin_order' from pg_proc p 
   'appointment_book chooses by the calendar''s order');
 
 -- people put on in one save are added in the list's order (the e2e found a save's new rows in another order: the "added first" tie-break)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select calendar_members_set(pg_temp.cal('fresh'), jsonb_build_array(
     jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', pg_temp.hours('55555555-5555-5555-5555-555555555555')),
@@ -263,10 +268,10 @@ select is(pg_temp.order_of('fresh'), 'Tia, Sam', 'nobody has a booking: the firs
 create temp table two as select pg_temp.book('rr', pg_temp.day(2), '09:00') as who;
 insert into two select pg_temp.book('rr', pg_temp.day(2), '09:00');
 select is((select count(distinct who) from two), 2::bigint, 'two bookings of one start go to two different people');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(cardinality(calendar_next_up(pg_temp.cal('rr'))), 3, 'an owner reads who gets the next booking, in order');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select calendar_next_up(pg_temp.cal('rr'))$$, 'BK002', null, 'another agency''s owner cannot (the same as an unknown calendar)');
 reset role;
 
@@ -275,11 +280,11 @@ reset role;
 update fx set b1 = (select id from appointments where calendar_id = pg_temp.cal('rr') and starts_at = pg_temp.at(mon, '10:00')
                       and assigned_user_id = '44444444-4444-4444-4444-444444444444'),
               b2 = (select id from appointments where calendar_id = pg_temp.cal('rr') and starts_at = pg_temp.at(pg_temp.day(2), '09:00') order by id limit 1);
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_reassign((select b1 from fx), '55555555-5555-5555-5555-555555555555')$$, 'CR007', null,
   'staff cannot reassign, even their own booking');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_reassign((select b1 from fx), '11111111-1111-1111-1111-111111111111')$$, 'BK026', null,
   'the slot is checked again for the new person: Mia has a booking at 10:00 Monday');
 select throws_ok($$select appointment_reassign((select b1 from fx), '55555555-5555-5555-5555-555555555555')$$, 'BK018', null,
@@ -313,7 +318,7 @@ create temp table moving as select (select assigned_user_id from appointments wh
 alter table moving add column told bigint;
 update moving set told = (select count(*) from notifications n where n.user_id = moving.to_whom);
 grant select on moving to authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select appointment_reassign((select b2 from fx), (select to_whom from moving))$$, 'an owner gives Wednesday''s booking to the person free then');
 reset role;
@@ -331,7 +336,7 @@ select is((select count(*) from notifications n where n.user_id = '11111111-1111
 update calendars set min_notice_min = 43200 where slug = 'rr';
 insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id)
   select a, ka, 'rr', pg_temp.at(pg_temp.day(1), '13:00'), pg_temp.at(pg_temp.day(1), '14:00'), pg_temp.cal('rr'), '44444444-4444-4444-4444-444444444444' from fx;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_reassign((select id from appointments where calendar_id = pg_temp.cal('rr') and starts_at = pg_temp.at((select mon from fx), '11:00')),
                                                '55555555-5555-5555-5555-555555555555')$$, 'BK018', null,
@@ -347,12 +352,12 @@ update calendars set min_notice_min = 0 where slug = 'rr';
 
 -- ---------------------------------------------------------------- 7. calendar_groups: members read, owners and admins manage
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select calendar_group_save((select a from fx), null, '{"name": "Visits", "slug": "visits"}', array[pg_temp.cal('rr')])$$, 'CR007', null,
   'staff cannot make a group');
 select throws_ok($$insert into calendar_groups (client_id, name, slug) select a, 'x', 'x' from fx$$, '42501', null, 'nor write the table');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 update fx set g = calendar_group_save((select a from fx), null, '{"name": "Visits", "slug": "visits", "description": "Pick a visit"}',
                                       array[pg_temp.cal('rr'), pg_temp.cal('pers'), pg_temp.cal('off'), pg_temp.cal('nobody')]);
 select is((select array_agg(slug order by slug) from calendars where group_id = (select g from fx)), array['nobody', 'off', 'pers', 'rr'],
@@ -362,9 +367,9 @@ select throws_ok($$select calendar_group_save((select a from fx), null, '{"name"
 select throws_ok($$select calendar_group_save((select a from fx), (select g from fx), '{"name": "Visits", "slug": "visits"}',
                                                array[(select theirs from fx)])$$, 'BK002', null,
   'another client''s calendar is not found');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 select is((select count(*) from calendar_groups), 1::bigint, 'staff of the client read its groups');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select is((select count(*) from calendar_groups), 0::bigint, 'another agency''s owner reads none');
 reset role;
 insert into calendar_groups (client_id, name, slug) select id, 'Theirs', 'theirs' from clients where name = 'C';
@@ -395,7 +400,7 @@ select ok(not has_function_privilege('authenticated', 'public.booking_group_view
           and not has_function_privilege('anon', 'public.booking_group_view(text, text)', 'execute')
           and has_function_privilege('service_role', 'public.booking_group_view(text, text)', 'execute'),
   'the group page''s read is the service role''s only');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select calendar_group_delete((select g from fx))$$, 'an owner deletes the group');
 reset role;
@@ -407,7 +412,7 @@ create temp table s_visits as select count(*) as n from appointments where assig
 create temp table places as select user_id, count(*) as n from calendar_members group by user_id;
 grant select on places to authenticated;
 -- fix round 1 (I2): narrowed, not gone. Sam taken off client B only keeps every place on A; Tia made an admin keeps hers
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select set_client_assignments((select m.id from agency_members m where m.user_id = '44444444-4444-4444-4444-444444444444'), array[(select a from fx)])$$,
   'an owner takes Sam off client B only');
@@ -428,7 +433,7 @@ reset role;
 set constraints all immediate;
 select is((select count(*) from calendar_members where user_id = '55555555-5555-5555-5555-555555555555'), (select n from places where user_id = '55555555-5555-5555-5555-555555555555'),
   'she keeps her places: her assignment to A is read too (a role change looks at every client of the agency)');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select set_client_assignments((select m.id from agency_members m where m.user_id = '44444444-4444-4444-4444-444444444444'), '{}')$$,
   'an owner takes Sam off client A (the trigger works from a member''s session)');
@@ -443,7 +448,7 @@ select is((select a from fx) in (select private.client_ids_of('44444444-4444-444
   'and are flagged: their person no longer reaches the client');
 select is((select count(*) from audit_log l where l.action = 'calendar.turned_off' and l.object_id = pg_temp.cal('pers')::text), 1::bigint,
   'the audit log says the calendar was turned off');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select set_member_role((select m.id from agency_members m where m.user_id = '66666666-6666-6666-6666-666666666666'), 'staff', '{}')$$,
   'an admin made staff with no clients');
@@ -451,7 +456,7 @@ reset role;
 set constraints all immediate;
 select is((select count(*) from calendar_members where user_id = '66666666-6666-6666-6666-666666666666'), 0::bigint,
   'leaves the calendars too (checked at the end of the change, once their new clients are given)');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select remove_member((select m.id from agency_members m where m.user_id = '55555555-5555-5555-5555-555555555555'))$$, 'an owner removes Tia');
 reset role;
@@ -465,7 +470,7 @@ select is((select count(*) from calendar_members where user_id = '11111111-1111-
 update fx set b1 = (select id from appointments where title = 'Friday on pers'), b2 = (select id from appointments where title = 'Friday, no calendar');
 insert into appointments (client_id, contact_id, title, starts_at, ends_at, assigned_user_id)
   select a, ka, 'Mia busy', pg_temp.at(pg_temp.day(4), '10:00'), pg_temp.at(pg_temp.day(4), '11:00'), '11111111-1111-1111-1111-111111111111' from fx;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_reassign((select b1 from fx), '11111111-1111-1111-1111-111111111111')$$, 'BK026', null,
   'a calendar that is off: not to Mia, who has a visit then');

@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(52);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -114,7 +119,7 @@ update clients set deleted_at = null, deleted_from_status = null, status = 'acti
 
 -- ---------------------------------------------------------------- who reads calls
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from calls), 4::bigint, 'staff read their client''s calls');
 select throws_ok($$update phone_numbers set forward_to = '{+13125550100}'$$, '42501', null, 'members cannot change call settings');
@@ -122,11 +127,11 @@ select throws_ok($$insert into calls (client_id, provider, provider_call_id, dir
 select throws_ok($$select public.call_record((select a from fx), '{"provider": "twilio", "provider_call_id": "CAy", "direction": "in"}')$$, '42501', null,
   'members cannot call call_record');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 set local role authenticated;
 select is((select count(*) from calls), 0::bigint, 'without MFA a member reads no calls');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from calls), 0::bigint, 'another agency reads none of them');
 reset role;
@@ -159,7 +164,7 @@ select throws_ok($$select public.number_calls_set((select c from fx), (select n 
   'another client''s number is not changed');
 select is(public.number_voice_before((select c from fx), (select n from fx)), null, '... nor read');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select public.number_calls_set((select a from fx), (select n from fx), true, '{}', 20, null, null, (select m from fx))$$, '42501', null,
   'members change call settings only through the app (the owner''s or admin''s check first)');

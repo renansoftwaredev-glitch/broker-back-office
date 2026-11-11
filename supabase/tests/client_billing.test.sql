@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(25);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -49,14 +54,14 @@ select
 grant select on fx to authenticated;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 49700::bigint, 'owner reads the billing row');
 
 -- ---------------------------------------------------------------- admin D
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 
 select isnt_empty($$update client_billing set billing_status = 'past_due' where client_id = (select a from fx) returning client_id$$, 'admin updates billing');
@@ -64,7 +69,7 @@ select lives_ok($$insert into client_billing (client_id, monthly_fee_cents) sele
 
 -- ---------------------------------------------------------------- staff S
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
 select is((select count(*) from client_billing), 0::bigint, 'staff reads no billing row');
@@ -73,7 +78,7 @@ select is_empty($$update client_billing set monthly_fee_cents = 1 returning clie
 
 -- ---------------------------------------------------------------- owner M2 of the other agency
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 
 select is((select array_agg(client_id) from client_billing), array[(select c from fx)], 'another agency''s owner sees only their own billing');
@@ -84,21 +89,21 @@ select throws_ok($$delete from client_billing where client_id = (select a from f
 
 -- ---------------------------------------------------------------- owner M without MFA, outsider O
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 
 select is((select count(*) from client_billing), 0::bigint, 'owner without MFA reads nothing');
 select is_empty($$update client_billing set monthly_fee_cents = 2 where client_id = (select a from fx) returning client_id$$, 'owner without MFA cannot update billing');
 
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 
 select is((select count(*) from client_billing), 0::bigint, 'outsider reads nothing');
 
 -- ---------------------------------------------------------------- owner M: the API never deletes, the checks hold, staff's update changed nothing
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 select throws_ok($$delete from client_billing$$, '42501', null, 'no one deletes billing through the API');

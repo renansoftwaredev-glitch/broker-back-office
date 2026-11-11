@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(127);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -123,7 +128,7 @@ create function pg_temp.qe(p_field text, p_op text, p_value jsonb default null) 
 $$;
 
 -- ---------------------------------------------------------------- member M (staff of agency 1, MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 -- number and money: compared as numbers, not text (text order would put 9 above 10, and 5 above 20)
@@ -288,7 +293,7 @@ select throws_ok($$select * from contacts_in_segment(null, '{"all":[]}')$$, '425
 
 -- ---------------------------------------------------------------- M3 sees both agencies: only the asked client's contacts come back
 reset role;
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 select is(pg_temp.q('tags', 'contains', '"vip"'), 'age10,age15', 'client A''s segment leaves out client C''s vip contact');
 select is((select string_agg(first_name, ',') from contacts_in_segment((select c from fx), '{"all":[]}')), 'other',
@@ -298,7 +303,7 @@ select is((select string_agg(first_name, ',') from contacts_in_segment((select c
 
 -- ---------------------------------------------------------------- M2 (agency 2)
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is((select string_agg(first_name, ',') from contacts_in_segment((select c from fx), '{"all":[{"field":"tags","op":"contains","value":"vip"}]}')),
   'other', 'a member of agency 2 queries client C');
@@ -307,7 +312,7 @@ select throws_ok($$select * from contacts_in_segment((select a from fx), '{"all"
 
 -- ---------------------------------------------------------------- no MFA, no login
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select * from contacts_in_segment((select a from fx), '{"all":[]}')$$, '42501', 'client not found',
   'a session without MFA sees no client');

@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(28);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -89,7 +94,7 @@ create temp table logged (who text, run bigint);
 grant select, insert on logged to authenticated;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
 insert into logged select 'M', workflow_test_log((select w1 from fx), (select ka from fx), pg_temp.steps());
@@ -155,7 +160,7 @@ select is((select string_agg(x.kind || ':' || x.error_code, ',') from workflow_s
 
 -- ---------------------------------------------------------------- staff S (assigned to A)
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 insert into logged select 'S', workflow_test_log((select w1 from fx), (select ka from fx), '[]');
 select is((select count(*) from enrollment_events where enrollment_id = (select run from logged where who = 'S')), 1::bigint,
@@ -164,7 +169,7 @@ select is((select count(*) from workflow_set_aside_events((select w1 from fx))),
 
 -- ---------------------------------------------------------------- owner M2 of another agency, then M without MFA
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_test_log((select w1 from fx), (select ka from fx), '[]')$$, '42501', null, 'another agency cannot log a test run');
 select throws_ok($$select send_gate_preview((select a from fx), (select ka from fx), 'email', 'transactional', null, null, false, now())$$, '42501', null,
@@ -173,7 +178,7 @@ select throws_ok($$select client_closed_until((select a from fx), now())$$, '425
 select throws_ok($$select * from workflow_set_aside_events((select w1 from fx))$$, '42501', null, 'nor the events set aside');
 
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok($$select workflow_test_log((select w1 from fx), (select ka from fx), '[]')$$, '42501', null, 'not without MFA');
 select throws_ok($$select client_closed_until((select a from fx), now())$$, '42501', null, 'nor the closed days without MFA');

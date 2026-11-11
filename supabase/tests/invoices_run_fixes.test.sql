@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(14);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -56,7 +61,7 @@ select (select id from clients) as fd,
        null::bigint as first_inv, null::bigint as second_inv;
 grant select, update on fx to authenticated, service_role;
 
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 update fx set first_inv = fee_invoice((select f1 from fx), null);
 select is((select deal_fee_id from invoices where id = (select first_inv from fx)), (select f1 from fx), 'a fee invoice names its fee line');
@@ -71,7 +76,7 @@ select throws_ok($$select invoice_remove_draft((select fd from fx), (select firs
 select is(invoice_void((select fd from fx), (select first_inv from fx), null), true, 'the fee''s invoice is voided');
 reset role;
 
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 update fx set second_inv = fee_invoice((select f1 from fx), null);
 select is((select row(f.status, f.invoice_id = (select second_inv from fx), f.invoice_ref = i.number, i.deal_fee_id = f.id)::text
@@ -80,7 +85,7 @@ select is((select row(f.status, f.invoice_id = (select second_inv from fx), f.in
 select throws_ok($$select fee_invoice((select f1 from fx), null)$$, '22023', 'This fee is already invoiced.', 'and only once');
 reset role;
 update invoices set status = 'open' where id = (select second_inv from fx);
-set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","session_id":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select payment_record_manual((select second_inv from fx), 100000, 'check', null)$$, 'the new invoice is paid');
 reset role;

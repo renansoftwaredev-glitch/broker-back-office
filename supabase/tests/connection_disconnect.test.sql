@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(18);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -50,18 +55,18 @@ select connection_secret_store(a, 'conn_resend_' || a, 're_key_a') from fx;
 -- ---------------------------------------------------------------- the brief's six
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select connection_disconnect((select a from fx), 'google')$$, 'CR007', null, 'staff cannot disconnect');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select throws_ok($$select connection_disconnect((select a from fx), 'google')$$, '42501', null, 'another agency cannot disconnect');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select ok(connection_disconnect((select a from fx), 'google'), 'an admin disconnects');
 reset role;
 select is((select count(*) from vault.secrets where name = 'conn_google_' || (select a from fx)), 0::bigint, 'the Vault secret is deleted in the same transaction');
 select is((select action from audit_log order by id desc limit 1), 'connection.disconnected', 'the disconnect is audited');
 select is((select after from audit_log order by id desc limit 1), '{"provider": "google"}'::jsonb, 'with the provider only');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select ok(not connection_disconnect((select a from fx), 'google'), 'a second disconnect changes nothing');
 
 -- ---------------------------------------------------------------- a connect that never finished (Task 20's carry)
@@ -75,7 +80,7 @@ select is((select count(*) from vault.secrets where name = 'conn_resend_' || (se
 -- A connected Stripe account is deauthorized at Stripe before its row goes (disconnectProvider); a member calling this function directly
 -- cannot skip that: the row must first have been marked by the server after its deauthorize call (status invalid).
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$select connection_disconnect((select a from fx), 'stripe')$$, 'PY003', null,
   'a connected Stripe account cannot be disconnected without telling Stripe first');
 reset role;
@@ -84,7 +89,7 @@ set local role service_role;
 update connections set status = 'invalid', last_error_code = 'STRIPE_DISCONNECTING' where client_id = (select a from fx) and provider = 'stripe';
 reset role;
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select ok(connection_disconnect((select a from fx), 'stripe'), 'once the server has told Stripe, the owner disconnects it');
 reset role;
 select is((select count(*) from connections where client_id = (select a from fx)), 0::bigint, 'no connection is left');
@@ -104,7 +109,7 @@ select throws_ok($$update connections set status = 'connected', last_error_code 
   'but cannot connect it again');
 reset role;
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select ok(connection_disconnect((select id from clients where name = 'A2'), 'stripe'), 'and the owner disconnects it');
 reset role;
 select is((select count(*) from connections where account_ref = 'acct_A2'), 0::bigint, 'nothing is left of it');

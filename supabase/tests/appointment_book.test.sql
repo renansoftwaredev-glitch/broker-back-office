@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -75,7 +80,7 @@ $$;
 
 -- ---------------------------------------------------------------- booking as a member
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 update fx set b1 = appointment_book((select visit from fx), pg_temp.at((select mon from fx), '10:00'), p_contact => (select ka from fx),
                                     p_notes => '  Side gate  ', p_deal => (select deal from fx), p_timezone => 'America/New_York');
@@ -91,7 +96,7 @@ select is((select count(*) from notifications n where n.user_id = '44444444-4444
              and n.text like 'New booking: Diagnostic visit, Kim Avery, %' and n.link = '/clients/' || (select a from fx) || '/contacts/' || (select ka from fx)),
   1::bigint, 'the assigned person is told in the app (EN368 #3)');
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '10:00'), p_contact => (select ka from fx))$$,
   'BK001', 'SLOT_TAKEN', 'the same time again: SLOT_TAKEN');
@@ -123,7 +128,7 @@ select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((s
 select throws_ok($$select appointment_book((select menu from fx), pg_temp.at((select mon from fx), '12:00'), p_contact => (select ka from fx),
                                            p_service => (select svc from fx) + 1000)$$,
   'BK008', null, 'a service the calendar does not offer');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '12:00'), p_contact => (select ka from fx))$$,
   'BK002', null, 'another agency''s member: not found');
 reset role;
@@ -175,7 +180,7 @@ select is((select k.client_id from appointments a join contacts k on k.id = a.co
 
 -- ---------------------------------------------------------------- moving and cancelling
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_move((select b1 from fx), pg_temp.at((select mon from fx), '11:00'))$$,
   'BK001', 'SLOT_TAKEN', 'a move onto another appointment: SLOT_TAKEN');
@@ -201,7 +206,7 @@ select throws_ok($$select appointment_cancel((select b1 from fx))$$, 'BK006', nu
 select throws_ok($$select appointment_move((select b1 from fx), pg_temp.at((select mon from fx), '16:00'))$$, 'BK006', null, 'nor moved');
 select lives_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '10:00'), p_contact => (select ka from fx))$$,
   'its old time is free again');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_cancel((select b2 from fx))$$, 'BK006', null, 'another agency''s member: not found (no oracle)');
 select throws_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '16:00'))$$, 'BK006', null, 'the same for a move');
 reset role;
@@ -210,7 +215,7 @@ reset role;
 -- after the service is shortened to 30 minutes; then the calendar's service is switched and B2 still moves, with its own hour.
 update services set duration_min = 30 where id = (select svc from fx);
 update calendars set slot_interval_min = 30 where slug = 'visit'; -- so 11:30 is a start
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '11:30'))$$,
   'BK001', 'SLOT_TAKEN', 'a move is checked with its own 60 minutes after the service became 30: it would overlap 12:00');
@@ -232,7 +237,7 @@ reset role;
 
 -- an appointment made before calendars (no calendar, no person) still moves, unchecked
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Old', pg_temp.at(mon, '09:00'), pg_temp.at(mon, '09:30') from fx;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select appointment_move((select id from appointments where title = 'Old'), pg_temp.at((select mon from fx), '09:15'))$$,
   'an appointment with no calendar moves as before');

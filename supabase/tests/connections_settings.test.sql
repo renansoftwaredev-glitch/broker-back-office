@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(27);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -28,7 +33,7 @@ grant select on fx to authenticated, service_role;
 
 -- ---------------------------------------------------------------- create takes the lead flag and an outbound endpoint's values (carry 3)
 
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update fx set e_in = (select m.id from webhook_endpoint_create(fx.a, 'in', 'Orders', null, 'generic', false) m);
 update fx set e_out = (select m.id from webhook_endpoint_create(fx.a, 'out', 'Zap', 'https://hooks.example.com/catch/1/abc', null, true,
                                                                 array['contact.email', 'contact.first_name']) m);
@@ -43,7 +48,7 @@ select lives_ok($$update webhook_endpoints set lead_source = true, auth_mode = '
   'an admin sets the lead flag and the auth mode');
 select throws_ok($$update webhook_endpoints set auth_mode = 'header_key', header_name = null where id = (select e_in from fx)$$, '23514', null,
   'a header-key endpoint names its header');
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 update webhook_endpoints set lead_source = false, auth_mode = 'standard' where id = (select e_in from fx);
 reset role;
 select is((select lead_source || ' ' || auth_mode from webhook_endpoints where id = (select e_in from fx)), 'true payload_key', 'staff change neither');
@@ -54,7 +59,7 @@ select is((select array[object_id, after::text, actor_user_id::text] from audit_
   array[(select e_in from fx)::text, '{"changed": ["auth_mode", "lead_source", "payload_key_path"]}', '55555555-5555-5555-5555-555555555555'],
   'an edit is audited with the endpoint id, the names of the columns that changed and the admin');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 update webhook_endpoints set url = 'https://evil.example.net/steal?token=s3cret' where id = (select e_out from fx);
 reset role;
 select is((select array[object_id, coalesce(before::text, 'none'), after::text] from audit_log where action = 'webhook.updated' order by id desc limit 1),
@@ -65,13 +70,13 @@ select ok(not exists (select 1 from audit_log where coalesce(before::text, '') |
 -- ---------------------------------------------------------------- the outbound URL is for owners and admins (EN59)
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select url from webhook_endpoints$$, '42501', null, 'staff cannot read an outbound URL');
 select is((select url_domain from webhook_endpoints where id = (select e_out from fx)), 'example.net', '... they read its domain only (EN60)');
 select throws_ok($$select * from webhook_endpoint_urls((select a from fx))$$, 'CR007', null, '... and cannot read the URLs through the owners'' function');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
 select throws_ok($$select * from webhook_endpoint_urls((select a from fx))$$, '42501', null, 'an admin without MFA cannot either');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select throws_ok($$select url from webhook_endpoints$$, '42501', null, 'no member reads the column itself');
 select is((select array_agg(id || ' ' || url) from webhook_endpoint_urls((select a from fx))),
   array[(select e_out from fx) || ' https://evil.example.net/steal?token=s3cret'], 'an admin with MFA reads the outbound URLs through webhook_endpoint_urls');

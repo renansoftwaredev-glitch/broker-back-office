@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(81);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -59,7 +64,7 @@ create function pg_temp.h(p text) returns bytea language sql immutable as $$ sel
 -- a member's session (aal2, as signing_create needs)
 create function pg_temp.as(p_user uuid) returns void language plpgsql as $$
 begin
-  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', 'aal2')::text, true);
   perform set_config('role', 'authenticated', true);
 end $$;
 -- the portal's steps as the sign route takes them, for the link with own hash 'own-<file>'
@@ -237,7 +242,7 @@ select throws_ok($$select public.funding_application_send((select f from fx), (s
   'SG002', null, 'a document that is not the member''s own fresh upload is refused, as signing_create refuses it');
 select throws_ok($$select public.funding_application_send((select f from fx), (select dee_deal from fx), (select id from vault_documents where file_name = 'contract-7.pdf'), sha256('x'::bytea), 2, now() + interval '30 days 1 minute')$$,
   'SG002', null, '... nor another person''s upload that no request uses');
-select set_config('request.jwt.claims', json_build_object('sub', (select m from fx), 'aal', 'aal1')::text, true);
+select set_config('request.jwt.claims', json_build_object('sub', (select m from fx), 'session_id', (select m from fx), 'aal', 'aal1')::text, true);
 select throws_ok($$select public.funding_application_send((select f from fx), (select dee_deal from fx), pg_temp.upload(), sha256('x'::bytea), 2, now() + interval '30 days 1 minute')$$,
   '42501', null, 'MFA first, as signing_create');
 reset role;

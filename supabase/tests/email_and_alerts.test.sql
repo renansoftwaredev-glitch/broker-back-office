@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -72,15 +77,15 @@ select is((select indexdef ~ '\(alert_client_id\)' from pg_indexes where scheman
 -- ---------------------------------------------------------------- agency_set_alert_client: an owner of that client's agency, after MFA
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select agency_set_alert_client((select a from fx))$$, 'CR007', null, 'staff cannot choose the alert client');
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select throws_ok($$select agency_set_alert_client((select a from fx))$$, 'CR007', null, 'an admin cannot either: owners only');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select throws_ok($$select agency_set_alert_client((select a from fx))$$, '42501', null, 'the owner of another agency cannot reach the client');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select throws_ok($$select agency_set_alert_client((select a from fx))$$, '42501', null, 'an owner without MFA cannot');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select agency_set_alert_client((select a2 from fx))$$, 'the owner chooses A2');
 select lives_ok($$select agency_set_alert_client((select a from fx))$$, 'then A');
 reset role;
@@ -163,12 +168,12 @@ select is(has_function_privilege('authenticated', 'private.engine_problems()', '
 -- ---------------------------------------------------------------- hq_engine_problems still answers per caller
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select array_agg(array[workflow_id::text, reason, problems::text]) from hq_engine_problems()),
   array[array[(select wa from fx)::text, 'set_aside', '1']], 'the owner sees the set-aside event of the client they reach');
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from hq_engine_problems()), 0::bigint, 'another agency''s owner sees none of it');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select is((select count(*) from hq_engine_problems()), 0::bigint, 'nor does an owner without MFA');
 reset role;
 
@@ -190,7 +195,7 @@ insert into consents (client_id, contact_id, channel, purpose, status, source, c
   values ((select a from fx), (select ka from fx), 'email', 'marketing', 'granted', 'form', now() - interval '2 days'),
          ((select a from fx), (select ka from fx), 'email', 'marketing', 'revoked', 'unsubscribe_link', now() - interval '1 day');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$insert into consents (client_id, contact_id, channel, purpose, status, source)
                    values ((select a from fx), (select ka from fx), 'email', 'marketing', 'granted', 'manual')$$, 'EN005', null,
   'a member cannot undo a contact''s link unsubscribe');
@@ -210,7 +215,7 @@ select lives_ok($$insert into consents (client_id, contact_id, channel, purpose,
                   values ((select a from fx), (select ka from fx), 'email', 'marketing', 'granted', 'webhook')$$, 'the contact''s own sign-up counts');
 reset role;
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$insert into consents (client_id, contact_id, channel, purpose, status, source)
                   values ((select a from fx), (select ka from fx), 'email', 'marketing', 'revoked', 'manual')$$, 'a member revokes again');
 select lives_ok($$insert into consents (client_id, contact_id, channel, purpose, status, source)

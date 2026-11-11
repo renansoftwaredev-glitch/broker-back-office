@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(20);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -56,7 +61,7 @@ reset role;
 -- ---------------------------------------------------------------- a client in Deleted: no alert about its workflows
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select client_delete((select b from fx), 'B')$$, 'the owner moves B to Deleted');
 select throws_ok($$select agency_set_alert_client((select b from fx))$$, '42501', null, 'agency_set_alert_client refuses a client in Deleted');
 reset role;
@@ -70,7 +75,7 @@ reset role;
 select is((select alerted_on from workflows where id = (select wb from fx)), null::date, 'its workflow is not marked');
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select client_restore((select b from fx))$$, 'the owner restores B');
 reset role;
 set local role service_role;
@@ -81,7 +86,7 @@ reset role;
 -- ---------------------------------------------------------------- the alert client in Deleted: its agency's alerts send nothing
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select client_delete((select a from fx), 'A')$$, 'the owner moves the alert client A to Deleted');
 reset role;
 set local role service_role;
@@ -90,7 +95,7 @@ select is((select array_agg(workflow_name order by workflow_name) from engine_du
 select is((select count(*) from engine_owners_and_admins((select a from fx))), 0::bigint, 'the alert client in Deleted has no one to send to');
 reset role;
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select throws_ok($$select agency_set_alert_client((select a from fx))$$, '42501', null, 'nor can it be chosen again while in Deleted');
 select lives_ok($$select agency_set_alert_client((select b from fx))$$, 'the owner may choose B, a client not in Deleted');
 reset role;
@@ -103,7 +108,7 @@ select is((select array_agg(array[workflow_name, alert_client_id::text] order by
 reset role;
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select lives_ok($$select client_restore((select a from fx))$$, 'the owner restores A');
 select lives_ok($$select agency_set_alert_client((select a from fx))$$, 'and chooses A again');
 reset role;

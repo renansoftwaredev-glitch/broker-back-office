@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(78);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -169,7 +174,7 @@ select is(array(select (pg_temp.conv(k)).unread from fx, unnest(array[ann, bo, c
 
 -- ---------------------------------------------------------------- who reads, who writes
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from conversations), 3::bigint, 'the agency owner reads client A''s conversations');
 select throws_ok($$update conversations set unread = 0$$, '42501', null, 'members never update conversations directly');
@@ -178,21 +183,21 @@ select throws_ok($$insert into conversations (client_id, contact_id, last_at, la
 select throws_ok($$delete from conversations$$, '42501', null, 'nor delete them');
 select throws_ok($$select private.conversation_touch(1, 1, now(), 'in', 'sms', 'x', true)$$, '42501', null, 'nor reach the trigger''s upsert');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from conversations), 3::bigint, 'staff assigned to A read its conversations');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 set local role authenticated;
 select is((select count(*) from conversations), 0::bigint, 'without MFA, none');
 reset role;
-set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","session_id":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from conversations), 0::bigint, 'staff not assigned to A read none');
 select throws_ok($$select conversation_read((select id from conversations where contact_id = (select ann from fx)), 0)$$, 'CV001', null,
   'and cannot mark one read');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from conversations), 2::bigint, 'another agency reads only its own client''s');
 reset role;
@@ -204,7 +209,7 @@ create temp table ids as select (select id from conversations where contact_id =
   (select id from conversations where contact_id = (select dee from fx)) as dee_c, (select max(id) + 1000 from conversations) as none;
 grant select on ids to authenticated;
 
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select conversation_read((select ann_c from ids), 0)$$, 'CV001', 'conversation not found', 'another client''s conversation: CV001');
 select throws_ok($$select conversation_read((select none from ids), 0)$$, 'CV001', 'conversation not found', 'an id that does not exist: the same CV001');
@@ -215,7 +220,7 @@ select throws_ok($$select conversation_archive((select none from ids), true)$$, 
 reset role;
 select is((select unread from conversations where id = (select ann_c from ids)), 2, 'and nothing changed');
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 -- Ruling EN261: a read clears only what the page showed; an inbound event counted after the page stays unread
 select is(conversation_read((select ann_c from ids), (select inbound_seq - 1 from conversations where id = (select ann_c from ids))), 1,
@@ -247,7 +252,7 @@ select throws_ok($$insert into conversation_stars (user_id, conversation_id) sel
 select throws_ok($$insert into conversation_stars (conversation_id) select dee_c from ids$$, '42501', null,
   'never on a conversation they cannot see');
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$insert into conversation_stars (conversation_id) select cy_c from ids$$, 'the owner stars another');
 select is((select array_agg(conversation_id) from conversation_stars), array[(select cy_c from ids)], 'each person reads only their own stars');
@@ -258,7 +263,7 @@ select is((select count(*) from conversation_stars where conversation_id = (sele
 
 -- ---------------------------------------------------------------- the list
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is(array(select first_name from conversation_list((select a from fx)))::text[], array['Cy', 'Bo', 'Ann'], 'all: newest first');
 select is(array(select first_name from conversation_list((select a from fx), 'mine'))::text[], array['Bo'], 'mine: the contacts I own');
@@ -291,7 +296,7 @@ reset role;
 set local role service_role;
 insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body) select a, ann, 'sms', 'in', 'received', 'twilio', 'SM9', 'Hello?' from fx;
 reset role;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is(conversation_counts((select a from fx)), '{"mine": 1, "unassigned": 0, "all": 2}'::jsonb, 'an inbound text unarchives it and it counts again');
 reset role;
@@ -308,7 +313,7 @@ grant select on page_gus to authenticated;
 set local role service_role;
 select public.call_record(c, '{"provider": "twilio", "provider_call_id": "CAgus", "answered": false}') from fx;
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is(conversation_read((select id from page_gus), (select inbound_seq from page_gus)), 1,
   'a missed call whose callback lands after the page (dated at its ring, before the text) stays unread');
@@ -326,7 +331,7 @@ set local role service_role;
 insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body, created_at)
   select c, hal, 'sms', 'in', 'received', 'twilio', 'SMhalA', 'First text', now() - interval '1 minute' from fx;
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is(conversation_read((select id from page_hal), (select inbound_seq from page_hal)), 1,
   'a text that commits after the page, dated before the one it showed, stays unread');

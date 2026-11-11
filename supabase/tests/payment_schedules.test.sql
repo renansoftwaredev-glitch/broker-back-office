@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(57);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -92,12 +97,12 @@ select throws_ok($$update invoices set split_plan = null, repeat_plan = '{"frequ
 
 -- ---------------------------------------------------------------- making the installments (the money rule)
 
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select invoice_installments_make((select id from parent))$$, '42501', 'client not found', 'another agency''s owner cannot split it');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 select throws_ok($$select invoice_installments_make((select id from parent))$$, '42501', 'client not found', 'nor the owner without MFA');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is(invoice_installments_make((select id from parent)), 3, 'the owner splits it into a deposit and two payments');
 select is(invoice_installments_make((select id from parent)), 3, 'a second call answers the same three');
 reset role;
@@ -120,7 +125,7 @@ update invoices set status = 'open', sent_at = now() - interval '1 hour' where i
 
 -- ---------------------------------------------------------------- payments: the parent is paid only when every installment is
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select payment_record_manual((select id from parent), 300000, 'check', null)$$, '22023',
   'This invoice is paid in parts. Record the payment on one of its payments.', 'the parent takes no payment of its own');
@@ -149,7 +154,7 @@ select is((select cents from invoice_totals((select a from fx), null, null) wher
 
 -- ---------------------------------------------------------------- a split fee pays commission once, on the full fee (Task 94d)
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select fee_invoice((select fee from fx), null);
 reset role;
@@ -253,7 +258,7 @@ insert into invoices (client_id, contact_id, provider, status, total_cents, subt
   select a, ana, 'manual', 'draft', 30000, 30000, '[{"description": "Waived", "quantity": 1, "unit_cents": 30000, "taxable": false}]', v.d,
          jsonb_build_object('count', 3, 'every_days', 7, 'first_due', (now() at time zone 'America/Chicago')::date)
   from fx cross join (values ('All void'), ('One waived')) v (d);
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select invoice_installments_make(x.id) from invoices x where x.description in ('All void', 'One waived');
 reset role;

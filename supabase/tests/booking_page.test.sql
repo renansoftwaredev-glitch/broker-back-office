@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(99);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -77,7 +82,7 @@ insert into clients (agency_id, name) select id, 'T' from agencies where name = 
 select matches((select booking_slug from clients where name = 'T'), '^t-[0-9]+$', 't is kept for one-time links: it takes its id');
 select throws_ok($$update clients set booking_slug = 'confirm' where name = 'A'$$, '23514', null, 'confirm is kept too');
 -- another agency's owner, through row-level security, makes a client with a name agency 1 already uses: the slug is still free
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into clients (agency_id, name) select id, 'A' from agencies where name = 'agency-2';
 reset role;
@@ -444,7 +449,7 @@ select is((select c.status from consents c join contacts k on k.id = c.contact_i
   'n1: a ticked reminders box after a marketing-only revoke grants appointment texts (its own purpose was never revoked)');
 
 -- m6: a member's own link part is never used, on insert or on update
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into clients (agency_id, name, booking_slug) select id, 'Chosen Name', 'taken-by-me' from agencies where name = 'agency-2';
 update clients set booking_slug = 'a' where name = 'Chosen Name';
@@ -481,7 +486,7 @@ select is((select count(*) from private.automation_events e join contacts k on k
 
 -- ---------------------------------------------------------------- 2b. Settings saves the switches and questions
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select calendar_save((select a from fx), (select cal from fx),
   (select to_jsonb(k) || '{"search_listed": true, "confirm_new_bookers": false, "started_leads": false, "questions": []}' from calendars k where k.slug = 'cal'))$$,

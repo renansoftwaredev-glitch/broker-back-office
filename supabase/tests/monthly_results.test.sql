@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(75);
 
 do $$ begin
@@ -145,7 +150,7 @@ insert into appointments (client_id, contact_id, title, starts_at, ends_at, sour
   where k.first_name = 'k1';
 
 create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns void language sql as $$
-  select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'aal', p_aal, 'role', 'authenticated')::text, true);
+  select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', p_aal, 'role', 'authenticated')::text, true);
 $$;
 grant execute on function pg_temp.as_user(text, text) to authenticated;
 create function pg_temp.r(p_client bigint) returns jsonb language sql as $$ select public.results_month(p_client, '2025-06-01'); $$;

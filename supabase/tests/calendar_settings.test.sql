@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(48);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -56,7 +61,7 @@ select throws_ok($$update clients set calendar_week_start = 3 where id = (select
 select throws_ok($$update clients set calendar_slot_interval_min = 2 where id = (select a from fx)$$, '23514', null, 'a step is 5 to 720 minutes');
 select throws_ok($$update clients set calendar_timezone = '' where id = (select a from fx)$$, '23514', null, 'a zone has a name');
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 update clients set calendar_timezone = 'America/Denver', calendar_week_start = 1, calendar_slot_interval_min = 15 where id = (select a from fx);
 reset role;
@@ -64,7 +69,7 @@ select is((select row(calendar_timezone, calendar_week_start, calendar_slot_inte
   row('America/Denver', 1, 15)::text, 'an owner changes the calendar preferences');
 select is((select count(*) from log where action = 'client.updated' and after ->> 'calendar_week_start' = '1'), 1::bigint, 'and the audit log has it');
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 update clients set calendar_slot_interval_min = 60 where id = (select a from fx);
 reset role;
@@ -72,7 +77,7 @@ select is((select calendar_slot_interval_min from clients where id = (select a f
 
 -- ---------------------------------------------------------------- the audit log: services, calendars, schedules, dates, people
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 update fx set svc = service_save((select a from fx), null, '{"name": "Diagnostic visit", "duration_min": 60}');
 select is((select row(action, object_type, after ->> 'name', actor_user_id)::text from log where action like 'settings.services.%'),
@@ -133,7 +138,7 @@ insert into appointments (client_id, contact_id, title, starts_at, ends_at) sele
 update appointments set calendar_id = (select cal from fx) where title = 'Visit';
 set local engine.bulk = off;
 
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select calendar_delete((select cal from fx))$$, 'CR007', null, 'staff do not delete a team calendar');
 update fx set sched_s = schedule_save((select a from fx), null,
@@ -143,12 +148,12 @@ update fx set cal_s = calendar_save((select a from fx), null,
 select lives_ok($$select calendar_delete((select cal_s from fx))$$, 'but delete their own personal calendar');
 reset role;
 
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$select calendar_delete((select cal from fx))$$, 'BK002', null, 'another agency''s calendar reads as not found');
 reset role;
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select calendar_delete((select cal from fx))$$, 'an owner deletes a calendar');
 select is((select count(*) from calendars where id = (select cal from fx)), 0::bigint, 'it is gone');
@@ -159,7 +164,7 @@ select is((select calendar_id from appointments where title = 'Visit'), null::bi
 select is((select row(action, before ->> 'name', actor_user_id)::text from log where action = 'settings.calendars.delete' and object_id = (select cal from fx)::text),
   row('settings.calendars.delete', 'Diagnostic visit', '11111111-1111-1111-1111-111111111111'::uuid)::text, 'deleting it is in the audit log');
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select service_delete((select svc from fx))$$, 'deleting a service');
 select lives_ok($$select schedule_delete((select sched from fx))$$, 'and a schedule');
@@ -169,7 +174,7 @@ select is((select array_agg(action order by action) from log where action in ('s
 
 -- ---------------------------------------------------------------- fix round 1 (review m1, I1)
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 -- m1: a calendar's address, phone number or meeting link is a contact value, never in the audit log
 update fx set cal = calendar_save((select a from fx), null,

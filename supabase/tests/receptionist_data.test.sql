@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(140);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -124,7 +129,7 @@ select is((select array_agg(has_table_privilege('service_role', t, v) order by t
 select pg_temp.begin((select a from fx), 'CAR1', '+13125550111', (select k from fx));
 select pg_temp.begin((select c from fx), 'CAR2');
 select pg_temp.begin((select i from fx), 'CAR3');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is(array[(select count(*) from receptionist_settings where client_id = (select a from fx)), (select count(*) from receptionist_sessions where client_id = (select a from fx)),
                 (select count(*) from receptionist_settings where client_id in ((select c from fx), (select i from fx))),
@@ -134,15 +139,15 @@ select throws_ok($$select key_sha256 from receptionist_sessions$$, '42501', null
 select throws_ok($$update receptionist_settings set status = 'live'$$, '42501', null, 'an owner changes no setting directly');
 select throws_ok($$insert into receptionist_sessions (client_id, kind) select a, 'test_text' from fx$$, '42501', null, 'nor writes a session');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from receptionist_sessions), 1::bigint, 'staff assigned to A read A''s sessions');
 reset role;
-set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","session_id":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
 set local role authenticated;
 select is((select count(*) from receptionist_sessions) + (select count(*) from receptionist_settings), 0::bigint, 'without MFA nothing');
 reset role;
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 select is(array[(select count(*) from receptionist_settings), (select count(*) from receptionist_sessions)], array[2, 1]::bigint[],
   'agency 2''s owner reads C''s and I''s settings, and only the session I began (C was refused)');

@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(10);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
@@ -41,7 +46,7 @@ select throws_ok($$insert into clients (agency_id, name, pack_key, pack_version)
 select lives_ok($$insert into clients (agency_id, name) select a1, 'No pack' from fx$$, 'a client with no pack is unaffected');
 
 -- The API paths an owner has: a direct insert (clients_insert) and the New client RPC (apply_pack sets the pack last).
-select set_config('request.jwt.claims', json_build_object('sub', (select m from fx), 'aal', 'aal2')::text, true);
+select set_config('request.jwt.claims', json_build_object('sub', (select m from fx), 'session_id', (select m from fx), 'aal', 'aal2')::text, true);
 set local role authenticated;
 select throws_ok($$insert into clients (agency_id, name, pack_key, pack_version) select a1, 'Spa 2', 'ba006-med', 1 from fx$$,
   'BA006', null, 'an owner cannot insert a client on a hipaa pack through the API');

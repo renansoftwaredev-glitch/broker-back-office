@@ -1,5 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(186);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
@@ -112,7 +117,7 @@ select throws_ok($$insert into services (client_id, name, duration_min, deposit_
 
 -- ---------------------------------------------------------------- 2. Settings: a deposit only with a provider that takes it
 
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(public.booking_pay_ready((select a from fx)), true, 'Stripe connected and chosen: the client can take deposits');
 select lives_ok($$select public.service_save((select a from fx), null, '{"name": "Tune-up", "duration_min": 30, "price_cents": 8000, "deposit_cents": 2000}')$$,
@@ -158,7 +163,7 @@ insert into payment_settings (client_id, default_provider) select id, 'authorize
 insert into connections (client_id, provider, status) select id, 'authorize_net', 'connected' from clients where name = 'F';
 select is(private.booking_pay_provider((select id from clients where name = 'F')), null, 'a status-only (funding) client takes no paid bookings');
 select is(private.booking_pay_provider((select a from fx)), 'stripe', 'otherwise the client''s chosen, connected provider');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(public.booking_pay_ready((select a from fx)), false, 'another agency''s owner reads false (no oracle)');
 reset role;
@@ -395,7 +400,7 @@ create temp table r12 as select (pg_temp.book((select paid from fx), now() + int
 grant select on r12 to service_role, authenticated;
 select pg_temp.keep((select id from r12), 'plink_pia');
 select pg_temp.pay((select id from r12), 'pi_pia');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select appointment_cancel((select id from r12), 'We are closed today');
 set local role service_role;
@@ -452,7 +457,7 @@ set local request.jwt.claims = '{}'; -- a change nobody signed in made (a sync),
 select appointment_status_set((select id from r13), 'booked');
 select is(pg_temp.events('appointment.booked', (select id from r13)), 1::bigint, 'booked again by the team: appointment.booked fires (its confirmation and reminders)');
 select is((select count(*) from notifications where text like 'Appointment booked again: Repair%'), 1::bigint, 'and its person is told');
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select lives_ok($$select booking_deposit_ask((select id from r13))$$, 'the team asks for its deposit afresh');
 reset role;
@@ -588,7 +593,7 @@ update calendars set balance_invoice = true where id = (select paid from fx);
 -- ---------------------------------------------------------------- 10. the team's deposit link (Book from the record)
 
 update calendars set service_id = (select rep from fx) where id = (select free from fx);
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 create temp table st as select appointment_book((select free from fx), pg_temp.at(10, 1), null,
                                                 '{"name": "Jo Le", "phone": "+13125550110", "email": "jo@example.test"}', null, null, 'staff') as id;
@@ -638,11 +643,11 @@ reset role;
 
 -- ---------------------------------------------------------------- 11. who reads and runs what
 
-set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","session_id":"22222222-2222-2222-2222-222222222222","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select ok((select count(*) from booking_payments) > 0, 'staff on the client read its bookings'' payments (the Calendar shows them)');
 select throws_ok($$update booking_payments set state = 'paid'$$, '42501', null, 'no member writes them');
-set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select is((select count(*) from booking_payments), 0::bigint, 'another agency reads none');
 select throws_ok($$select booking_deposit_ask((select id from st))$$, 'BK006', null, 'nor asks for one');
 reset role;
