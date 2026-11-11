@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
@@ -45,6 +45,9 @@ export function VaultUpload({
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
+  // QF-2 review M4: ids of their own, so two uploads on one page (the deal's Documents and its Mark funded panel) never share one
+  const uid = useId();
+  const ids: Record<string, string> = { vault_class: `${uid}class`, vault_file: `${uid}file` };
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -56,13 +59,13 @@ export function VaultUpload({
     setStatus("");
     setBusy(false);
     const first = Object.keys(fields)[0];
-    if (first) formRef.current?.querySelector<HTMLElement>(`#${first}`)?.focus();
+    if (first && ids[first]) document.getElementById(ids[first])?.focus();
   }
 
   async function upload(form: HTMLFormElement) {
     const data = new FormData(form);
-    const cls = String(data.get("vault_class") ?? "");
-    const file = data.get("vault_file");
+    const cls = String(data.get(ids.vault_class!) ?? "");
+    const file = data.get(ids.vault_file!);
     if (!cls) return stop(null, { vault_class: "Choose what kind of document this is" });
     if (!(file instanceof File) || file.name === "") return stop(null, { vault_file: "Choose a file" });
     if (file.size === 0) return stop(null, { vault_file: "This file is empty" });
@@ -114,7 +117,7 @@ export function VaultUpload({
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-      <SelectField label="Document type" id="vault_class" defaultValue={classes.length === 1 ? classes[0] : ""} error={fieldErrors.vault_class}>
+      <SelectField label="Document type" id={ids.vault_class!} defaultValue={classes.length === 1 ? classes[0] : ""} error={fieldErrors.vault_class}>
         <option value="" disabled>
           Choose a type
         </option>
@@ -126,13 +129,14 @@ export function VaultUpload({
       </SelectField>
       <TextField
         label="File"
-        id="vault_file"
+        id={ids.vault_file!}
         type="file"
         accept=".pdf,.jpg,.jpeg,.png,.heic,.txt,application/pdf,image/jpeg,image/png,image/heic,text/plain"
-        hint={`PDF, JPEG, PNG or HEIC, up to ${MB} MB. Dispute letters may also be plain text. The file is encrypted before it leaves this browser.`}
+        // QF-2 review M3: the plain-text sentence only where dispute letters are offered
+        hint={`PDF, JPEG, PNG or HEIC, up to ${MB} MB.${classes.includes("dispute_letter") ? " Dispute letters may also be plain text." : ""} The file is encrypted before it leaves this browser.`}
         error={fieldErrors.vault_file}
       />
-      <FormError id="vault-upload-error" message={error} />
+      <FormError id={`${uid}error`} message={error} />
       <p role="status" className="meta min-h-5">
         {status}
       </p>

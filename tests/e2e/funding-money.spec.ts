@@ -131,6 +131,9 @@ test.describe.serial("money on the deal", () => {
     // Task QF-2 (QA-1 F5): the panel said first that the confirmation is needed, and holds its upload (the deal's vault, one type)
     const confirmation = form.getByRole("region", { name: MONEY_WORDS.confirmation });
     await expect(confirmation).toContainText(MONEY_WORDS.confirmNeeded);
+    // QF-2 review M4: with the panel open, its upload and the Documents phase's are both on the page; no element id is used twice
+    const ids = await page.evaluate(() => [...document.querySelectorAll("[id]")].map((element) => element.id));
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
     await expect(confirmation.getByLabel("Document type")).toHaveValue("funding_confirmation");
     await confirmation.getByLabel("File", { exact: true }).setInputFiles({ name: "wire.pdf", mimeType: "application/pdf", buffer: PDF });
     await confirmation.getByRole("button", { name: "Upload" }).click();

@@ -9,6 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
 import { MarkFundedForm } from "@/components/funding/mark-funded-form";
+import { VaultUpload } from "@/components/funding/vault-upload";
 import { type CommissionEvent, type CommissionLine, type FeeLine, MoneySection } from "@/components/funding/money-section";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
@@ -384,6 +385,23 @@ describe("MarkFundedForm", () => {
     expect(html).toContain('<option value="funding_confirmation" selected="">Funding confirmation</option>');
     expect(html.match(/<option value="[a-z_]+"/g)?.filter((o) => !/"(5|6)"/.test(o))).toEqual(['<option value="funding_confirmation"']);
     expect(claimProblems(text)).toEqual([]);
+  });
+
+  // QF-2 review M3: the plain-text sentence belongs only to an upload that offers dispute letters
+  test("the confirmation's upload says nothing of dispute letters; an upload that offers them says it", () => {
+    expect(textOf(form({}))).not.toContain("Dispute letters");
+    expect(textOf(renderToStaticMarkup(createElement(VaultUpload, { clientId: 4, contactId: 3, opportunityId: 21 })))).toContain("Dispute letters may also be plain text.");
+  });
+
+  // QF-2 review M4: the Mark funded panel's upload and the Documents phase's are on one page; their ids never meet
+  test("two uploads on one page share no element id", () => {
+    const panel = createElement(MarkFundedForm, {
+      clientId: 4, contactId: 3, opportunityId: 21, state: "form", lenders, preselected: null, today: "2026-10-10", confirmation: null, prefill: null,
+    });
+    const html = renderToStaticMarkup(createElement("div", null, panel, createElement(VaultUpload, { clientId: 4, contactId: 3, opportunityId: 21 })));
+    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(10);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
   });
 
   test("with the confirmation on file, the panel names it and offers no second upload; the amounts are prefilled", () => {
