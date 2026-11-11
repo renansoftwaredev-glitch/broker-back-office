@@ -11,8 +11,10 @@ import "server-only";
 //     before anything else (C404); a timed-out call adds its billed estimate (M8);
 //  6. the summary (summarizeRead) saved through statement_read_save, or the read failed through statement_read_fail with its code, its cost
 //     and the retry rule: only a retryable error, tried again 1, 5 and 15 minutes later (§16.3).
-// Logs carry codes and ids only: never a file, page text, number or key (§16.3, §19).
+// Logs carry codes and ids only: never a file, page text, number or key (§16.3, §19). C487: a failed scan or call also logs one line with the
+// read's id, the step that failed and the error's name and message (statement-scan.ts ScanFailure, callFailure below).
 import type Anthropic from "@anthropic-ai/sdk";
+import { APIError } from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readStatement, statementReaderBlocked } from "@/lib/ai/statement";
 import { AiError, type AiUsage } from "@/lib/ai/step";
@@ -65,6 +67,16 @@ function scanOne(bytes: Uint8Array, deadlineMs: number): Promise<PdfCheck> {
 // the code only, in the form the route's log reads (sync/worker.ts failureCode): a database message can quote a row
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "UNKNOWN"})`);
 
+// C487: a failed call as the log line holds it: the API's error type, and its code, request id and the API's own message (it names the
+// request's fault, never the file), on one line, capped. A refusal or a bad answer has no API error: its code only.
+function callFailure(error: AiError): { name: string; message: string } {
+  const api = error.cause instanceof APIError ? error.cause : null;
+  const body = api?.error as { error?: { message?: unknown } } | undefined;
+  const said = typeof body?.error?.message === "string" ? body.error.message : "";
+  const message = [error.code, api?.requestID && `request ${api.requestID}`, said].filter(Boolean).join(": ");
+  return { name: api?.type ?? error.name, message: message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200) };
+}
+
 /** One run: claims one due read and reads it. `started`: when the route began (the run's time is counted from it). */
 export async function runStatementWorker(p: { admin: Admin; client?: Anthropic; started?: number }): Promise<WorkerResult> {
   const { data, error } = await p.admin.rpc("statement_read_claim");
@@ -106,7 +118,10 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
 
   // the checks before the call: no spend when they fail
   const check = await scanOne(bytes, Math.max(0, Math.min(SCAN_DEADLINE_MS, deadline - Date.now() - SAVE_MARGIN_MS)));
-  if (!check.ok) return fail(check.refusal === "pages" ? "FN006" : check.refusal, null, null);
+  if (!check.ok) {
+    if (check.failed) console.error("statement read failed", { read: read.id, ...check.failed }); // C487: the step, never the file
+    return fail(check.refusal === "pages" ? "FN006" : check.refusal, null, null);
+  }
   const scanned = check.scan.filter((page) => page.text).map((page) => page.page);
   const file = { sha256: check.sha256, pageCount: check.pageCount, pagesScanned: scanned };
   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
@@ -120,6 +135,7 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
     result = await readStatement({ pdf: bytes, pageCount: check.pageCount, client, timeoutMs: deadline - Date.now() - SAVE_MARGIN_MS });
   } catch (caught) {
     if (!(caught instanceof AiError)) throw caught;
+    console.error("statement read failed", { read: read.id, step: "call", ...callFailure(caught) }); // C487
     await spend(caught.usage);
     const estimated = caught.code === "AI_NO_ANSWER" && caught.usage !== null;
     return fail(failureCode(caught), record(caught.usage, estimated, file), caught.retryable ? retryAt(read.attempts) : null);

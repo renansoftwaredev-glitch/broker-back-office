@@ -280,7 +280,7 @@ export async function readStatement(p: { pdf: Uint8Array; pageCount: number; cli
     const failed = apiFailure(error);
     // F1-6b C456: only a call that may have reached the provider (a timeout, an abort, a reset or a dropped stream) can be billed
     if (failed.code === "AI_NO_ANSWER") throw new AiError("AI_NO_ANSWER", null, null, neverOpened(error) ? null : timeoutUsage(p.pageCount, model));
-    throw failed;
+    throw Object.assign(failed, { cause: error }); // C487: the API's own error, for the worker's log line (statement-server.ts callFailure)
   }
   const served = typeof message.model === "string" && message.model ? message.model : model;
   const usage = usageOf(served, message.usage as Parameters<typeof usageOf>[1]);

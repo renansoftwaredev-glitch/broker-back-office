@@ -6,7 +6,8 @@ import "server-only";
 // the PDF is opened in a worker thread with heap limits, no environment (no keys), and terminated at the deadline (20 s [A]) or when its
 // memory outside the heap (inflated streams, fix round 2 I-1) passes 256 MB [A]: the file is then refused with the plain "could not be
 // read" words, before any call. The worker sends back only the page count, the metadata strings, and per page its
-// text items (string, position, height) and its notes' text, capped per page; everything is matched here (statements.ts scanPage).
+// text items (string, position, height) and its notes' text, capped per page; everything is matched here (statements.ts scanPage). C487: a
+// failed check also says why (ScanFailure: the step, the error's name and message), for the worker's log line (statement-server.ts).
 import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { DAY_MS } from "@/lib/time";
@@ -30,35 +31,51 @@ const EDITING_TOOLS = [
   "inkscape", "libreoffice draw",
 ];
 
+/** C487: why a check failed, for the worker's log line only (never shown, never stored): the step, the error's name and its message, one line. */
+export type ScanFailure = { step: string; name: string; message: string };
+
 export type PdfCheck =
   | { ok: true; pageCount: number; sha256: string; changed: Changed[]; scan: PageScan[]; meta_instructions: boolean }
-  | { ok: false; refusal: ReadRefusal; words: string };
+  | { ok: false; refusal: ReadRefusal; words: string; failed?: ScanFailure };
 
 type WorkerAnswer =
-  | { refusal: ReadRefusal }
+  | { refusal: ReadRefusal; failed?: ScanFailure }
   | { numPages: number; created: number | null; modified: number | null; tool: string; linearized: boolean; signed: boolean; strings: string[]; pages: { items: TextItem[]; notes: string[] }[] };
 
+// C487: an error as the log may hold it: its name and message on one line, capped (pdfjs-dist's messages name structure, never page text).
+// The worker's code below holds the same function as text.
+const failureOf = `(step, error) => ({ step, name: String((error && error.name) || "Error").slice(0, 80), message: String((error && error.message) || "").replace(/[\\u0000-\\u001f\\u007f]+/g, " ").slice(0, 200) })`;
+const failure = (step: string, error: unknown): ScanFailure => {
+  const e = error as { name?: unknown; message?: unknown } | null;
+  return { step, name: String(e?.name || "Error").slice(0, 80), message: String(e?.message || "").replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200) };
+};
+
 // The worker's code, plain JavaScript run in a worker thread (its own heap, LIMITS): it opens the copy of the PDF it is given and posts back
-// one answer. pdfjs-dist is loaded here only.
+// one answer, and for a failure the step it was on (C487). pdfjs-dist is loaded here only.
 const WORKER = `
 const { parentPort, workerData } = require("node:worker_threads");
 const post = (answer) => parentPort.postMessage(answer);
+const failure = ${failureOf};
+let step = "load";
 (async () => {
   let pdfjs;
   try {
     pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  } catch {
-    return post({ refusal: "scanner" }); // F1-6b C457: the checker did not load, told apart from a file that cannot be read
+  } catch (error) {
+    return post({ refusal: "scanner", failed: failure("load", error) }); // F1-6b C457: the checker did not load, told apart from a file that cannot be read
   }
+  step = "open";
   const task = pdfjs.getDocument({ data: workerData.bytes, isEvalSupported: false, enableXfa: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
   let doc;
   try {
     doc = await task.promise;
   } catch (error) {
-    return post({ refusal: error && error.name === "PasswordException" ? "locked" : "unreadable" });
+    if (error && error.name === "PasswordException") return post({ refusal: "locked" });
+    return post({ refusal: "unreadable", failed: failure("open", error) });
   }
-  if (!(doc.numPages >= 1)) return post({ refusal: "unreadable" });
+  if (!(doc.numPages >= 1)) return post({ refusal: "unreadable", failed: failure("open", { name: "NoPages", message: "the file has no page" }) });
   if (doc.numPages > workerData.maxPages) return post({ refusal: "pages" });
+  step = "metadata";
   const info = (await doc.getMetadata()).info || {};
   const when = (value) => {
     const date = typeof value === "string" ? pdfjs.PDFDateString.toDateObject(value) : null;
@@ -67,6 +84,7 @@ const post = (answer) => parentPort.postMessage(answer);
   const text = (value) => (typeof value === "string" ? value : "");
   const pages = [];
   for (let n = 1; n <= doc.numPages; n += 1) {
+    step = "page " + n;
     const page = await doc.getPage(n);
     const items = [];
     let chars = 0;
@@ -78,8 +96,9 @@ const post = (answer) => parentPort.postMessage(answer);
         if (typeof item.str !== "string" || !Array.isArray(item.transform)) continue;
         chars += item.str.length;
         if (items.length >= workerData.maxItems || chars > workerData.maxChars) {
-          await reader.cancel();
-          return post({ refusal: "unreadable" });
+          // C487: no reader.cancel() (pdfjs-dist threw "cancel must have a valid reason", so this cap answered from the outer catch); the
+          // worker is terminated on its answer
+          return post({ refusal: "unreadable", failed: failure(step, { name: "TooMuchText", message: "more text than a statement page prints" }) });
         }
         const t = item.transform;
         items.push({ str: item.str, x: t[4] || 0, y: t[5] || 0, height: Math.hypot(t[2] || 0, t[3] || 0) });
@@ -98,11 +117,13 @@ const post = (answer) => parentPort.postMessage(answer);
     strings: [info.Title, info.Subject, info.Keywords, info.Author, info.Creator, info.Producer].map(text),
     pages,
   });
-})().catch(() => post({ refusal: "unreadable" }));
+})().catch((error) => post({ refusal: "unreadable", failed: failure(step, error) }));
 `;
 
-/** The PDF opened in a worker thread: its one answer, or null when it ran past the deadline or its memory, or failed. */
-function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnswer | null> {
+const unreadable = (step: string, name: string, message: string): WorkerAnswer => ({ refusal: "unreadable", failed: { step, name, message } });
+
+/** The PDF opened in a worker thread: its one answer, or "unreadable" with why when it ran past the deadline or its memory, or failed. */
+function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnswer> {
   return new Promise((resolve) => {
     const startRss = process.memoryUsage.rss();
     const worker = new Worker(WORKER, {
@@ -112,7 +133,7 @@ function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnsw
       resourceLimits: LIMITS,
     });
     let ended = false;
-    const end = (answer: WorkerAnswer | null) => {
+    const end = (answer: WorkerAnswer) => {
       if (ended) return;
       ended = true;
       clearTimeout(timer);
@@ -120,22 +141,22 @@ function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnsw
       void worker.terminate();
       resolve(answer);
     };
-    const timer = setTimeout(() => end(null), deadlineMs);
+    const timer = setTimeout(() => end(unreadable("deadline", "Timeout", `no answer in ${deadlineMs} ms`)), deadlineMs);
     const memory = setInterval(() => {
       if (typeof worker.getHeapStatistics !== "function") {
-        if (process.memoryUsage.rss() - startRss > RSS_RISE_MAX) end(null);
+        if (process.memoryUsage.rss() - startRss > RSS_RISE_MAX) end(unreadable("memory", "MemoryLimit", `the process grew past ${RSS_RISE_MAX / 1_048_576} MB`));
         return;
       }
       worker.getHeapStatistics().then(
         (stats) => {
-          if (stats.external_memory > EXTERNAL_MAX) end(null);
+          if (stats.external_memory > EXTERNAL_MAX) end(unreadable("memory", "MemoryLimit", `the worker's memory outside its heap passed ${EXTERNAL_MAX / 1_048_576} MB`));
         },
         () => {},
       );
     }, MEMORY_EVERY_MS);
     worker.once("message", (answer: WorkerAnswer) => end(answer));
-    worker.once("error", () => end(null));
-    worker.once("exit", () => end(null));
+    worker.once("error", (error) => end({ refusal: "unreadable", failed: failure("worker", error) })); // its heap limit, or a throw outside the script
+    worker.once("exit", (code) => end(unreadable("worker", "Exit", `the worker stopped (exit code ${code}) before it answered`)));
   });
 }
 
@@ -149,8 +170,7 @@ export async function checkPdf(bytes: Uint8Array, opts: { deadlineMs?: number } 
   const refuse = (refusal: ReadRefusal): PdfCheck => ({ ok: false, refusal, words: READ_WORDS[refusal] });
   if (!new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-")) return refuse("photo");
   const read = await openInWorker(bytes, opts.deadlineMs ?? SCAN_DEADLINE_MS);
-  if (!read) return refuse("unreadable");
-  if ("refusal" in read) return refuse(read.refusal);
+  if ("refusal" in read) return read.failed ? { ...refuse(read.refusal), failed: read.failed } : refuse(read.refusal);
   const markers = new TextDecoder("latin1").decode(bytes).split("%%EOF").length - 1;
   const changed: Changed[] = [];
   if (read.created !== null && read.modified !== null && read.modified - read.created > DAY_MS) changed.push("modified_later");
