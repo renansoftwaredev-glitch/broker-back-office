@@ -2,7 +2,7 @@
 // person), a request body, a header or a query value: only a route (a pattern, numbers and tokens replaced), the error's class name, a
 // plain code, Next's digest and stack frames with their origins, queries, numbers in paths, link tokens and email addresses taken out.
 // Pure and browser-safe: the browser scrubs before it sends, the server scrubs what it receives again, and app_error_record a third time.
-import { z } from "zod";
+// No zod here (Task QF-4, QA-2 P7): this file loads on every page; the browser report's schema is in browser-report.ts, server-only.
 
 export type ErrorReport = {
   source: "server" | "browser";
@@ -14,9 +14,9 @@ export type ErrorReport = {
   stack: string | null;
 };
 
-const NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
-const DIGEST = /^[A-Za-z0-9_-]{1,64}$/;
+export const NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+export const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+export const DIGEST = /^[A-Za-z0-9_-]{1,64}$/;
 const KIND = /^[a-z_]{1,30}$/;
 const MAX_FRAMES = 20;
 const MAX_FRAME = 300;
@@ -52,7 +52,7 @@ export function scrubStack(stack: unknown): string | null {
 }
 
 const field = (value: unknown, key: string): unknown => (typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined);
-const plain = (value: unknown, pattern: RegExp): string | null => (typeof value === "string" && pattern.test(value) ? value : null);
+export const plain = (value: unknown, pattern: RegExp): string | null => (typeof value === "string" && pattern.test(value) ? value : null);
 
 /** What onRequestError (instrumentation.ts) records: Next's route pattern and route type, never the request. */
 export function serverReport(error: unknown, context: { routePath: string; routeType: string }): ErrorReport {
@@ -64,30 +64,6 @@ export function serverReport(error: unknown, context: { routePath: string; route
     code: plain(field(error, "code"), CODE),
     digest: plain(field(error, "digest"), DIGEST),
     stack: error instanceof Error ? scrubStack(error.stack) : null,
-  };
-}
-
-const browserSchema = z.object({
-  route: z.string().max(2000),
-  name: z.string().max(200).optional(),
-  code: z.string().max(200).optional(),
-  digest: z.string().max(200).optional(),
-  stack: z.string().max(8000).optional(),
-});
-
-/** What POST /api/errors records from a browser's report (anything else it sent is dropped); null when it is not a report. */
-export function browserReport(body: unknown): ErrorReport | null {
-  const parsed = browserSchema.safeParse(body);
-  if (!parsed.success) return null;
-  const { route, name, code, digest, stack } = parsed.data;
-  return {
-    source: "browser",
-    kind: "browser",
-    route: scrubRoute(route),
-    name: plain(name, NAME) ?? "Error",
-    code: plain(code, CODE),
-    digest: plain(digest, DIGEST),
-    stack: scrubStack(stack),
   };
 }
 

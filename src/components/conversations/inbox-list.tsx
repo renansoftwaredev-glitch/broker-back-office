@@ -10,6 +10,7 @@ import { cn } from "cn";
 import { changedSince, liveClient, type LiveRow, useLiveConversations } from "@/components/conversations/live";
 import { takeCameFrom, THREAD_CLOSED } from "@/components/conversations/thread-focus";
 import { EmptyState } from "@/components/empty-state";
+import { RowLink } from "@/components/row-link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -579,7 +580,7 @@ function InboxRowLink({ row, href, current, q }: { row: InboxRow; href: string; 
   const Icon = row.channel === "call" && row.preview === "Missed call" ? PhoneMissed : row.channel === "call" && row.preview.startsWith("Voicemail") ? Voicemail : CHANNEL_ICON[row.channel];
   const name = [row.name, unread ? "unread" : null, row.starred ? "starred" : null, `${CHANNEL_WORDS[row.channel]}, ${row.when}`].filter(Boolean).join(", ");
   return (
-    <Link
+    <RowLink
       href={href}
       scroll={false}
       aria-current={current ? "page" : undefined}
@@ -620,6 +621,6 @@ function InboxRowLink({ row, href, current, q }: { row: InboxRow; href: string; 
           )}
         </span>
       )}
-    </Link>
+    </RowLink>
   );
 }

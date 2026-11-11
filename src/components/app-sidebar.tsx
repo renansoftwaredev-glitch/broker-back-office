@@ -39,8 +39,10 @@ type Item = { href: string; label: string; icon: NavItem["icon"]; current: Curre
 
 // Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id and list, however many
 // sidebars (the rail and the sheet) are on the page and however often they render; a new list empties it, so a later visit after another
-// refresh asks again (fix round 1, M3(b)).
+// refresh asks again (fix round 1, M3(b)). `refreshedList` is the list the set was emptied for: the first sidebar to see a new list empties
+// it, the others find it already emptied (QF-1 re-review m1: each emptied it, so two sidebars asked twice).
 const refreshedFor = new Set<number>();
+let refreshedList: SidebarClient[] | null | undefined;
 
 // A count the sidebar asks the shell for (POST /api/shell, so it never holds up a save), read once per client and page for both sidebars (the
 // rail and the sheet are both mounted): the workflows needing attention (the list's "Needs attention" rule counted without building the list,
@@ -96,8 +98,11 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
   // brings the list, and with it the name in the switcher. A list already read for this address needs none, unless it could not be read.
-  useEffect(() => refreshedFor.clear(), [clients]);
   useEffect(() => {
+    if (clients !== refreshedList) {
+      refreshedFor.clear();
+      refreshedList = clients;
+    }
     if (named === undefined || client || (clients !== null && readFor.id === named) || refreshedFor.has(named)) return;
     refreshedFor.add(named);
     router.refresh();

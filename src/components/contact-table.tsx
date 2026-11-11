@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { RowLink } from "@/components/row-link";
 import { DataList } from "@/components/ui/data-list";
 import { Chip } from "@/components/ui/chip";
 import type { ContactListRow } from "@/lib/contacts/search";
@@ -50,9 +50,9 @@ export function ContactTable({ base, contacts, owners }: { base: string; contact
           phone: "title",
           className: `${WRAP} xl:min-w-44`,
           cell: (c) => (
-            <Link href={`${base}/${c.id}`} className="row-link">
+            <RowLink href={`${base}/${c.id}`} className="row-link">
               {c.name}
-            </Link>
+            </RowLink>
           ),
         },
         // widths that keep an address up to about 32 characters on one line beside long tag lists (xl: the 1024 px card must still fit)

@@ -1,9 +1,10 @@
 import { ListChecks } from "lucide-react";
-import { AppLink } from "@/components/app-link";
+import { APP_LINK, AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { DoneButton, TaskEditForm } from "@/components/contact-forms";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { RowLink } from "@/components/row-link";
 import { StatusBadge } from "@/components/status-badge";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -84,11 +85,11 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                     {task.due_at ? `Due ${formatDateTime(task.due_at, client?.timezone ?? "UTC")}` : "No due date"}
                   </p>
                   <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                    {client && <AppLink href={`/clients/${task.client_id}`} className="break-words">{client.name}</AppLink>}
-                    {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`} className="break-words">{contactName(contact)}</AppLink>}
-                    {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`} className="break-words">{deal.name}</AppLink>}
-                    {reply && <AppLink href={reply} className="break-words">Write it on Replies</AppLink>}
-                    {gaps && <AppLink href={gaps} className="break-words">Answer them on Knowledge</AppLink>}
+                    {client && <RowLink href={`/clients/${task.client_id}`} className={`${APP_LINK} break-words`}>{client.name}</RowLink>}
+                    {contact && task.contact_id && <RowLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`} className={`${APP_LINK} break-words`}>{contactName(contact)}</RowLink>}
+                    {deal && task.opportunity_id && <RowLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`} className={`${APP_LINK} break-words`}>{deal.name}</RowLink>}
+                    {reply && <RowLink href={reply} className={`${APP_LINK} break-words`}>Write it on Replies</RowLink>}
+                    {gaps && <RowLink href={gaps} className={`${APP_LINK} break-words`}>Answer them on Knowledge</RowLink>}
                   </p>
                   <Collapsible flat title="Edit" label={`Edit ${task.title}`}>
                     <TaskEditForm clientId={task.client_id} task={task} timeZone={client?.timezone ?? "UTC"} team={teams.get(task.client_id) ?? []} />

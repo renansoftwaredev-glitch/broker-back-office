@@ -1,8 +1,8 @@
 "use client";
 
 import { EllipsisVertical } from "lucide-react";
-import Link from "next/link";
 import type { DragEvent } from "react";
+import { RowLink } from "@/components/row-link";
 import { StatusBadge } from "@/components/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -35,9 +35,9 @@ export function DealCard({ clientId, card, stages, pending, onMove, onDragStart,
       onDragEnd={onDragEnd}
       className={`relative flex flex-col gap-0.5 rounded-md border bg-card px-3 py-2.5 shadow-xs transition-shadow hover:shadow-sm ${pending ? "opacity-70" : "cursor-grab"}`}
     >
-      <Link href={`/clients/${clientId}/opportunities/${card.id}`} draggable={false} className="row-link w-fit text-[0.84375rem] leading-5 [overflow-wrap:anywhere] after:rounded-md">
+      <RowLink href={`/clients/${clientId}/opportunities/${card.id}`} draggable={false} className="row-link w-fit text-[0.84375rem] leading-5 [overflow-wrap:anywhere] after:rounded-md">
         {card.name}
-      </Link>
+      </RowLink>
       {card.contact && <span className="text-[0.78125rem] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{card.contact}</span>}
       <div className="mt-0.5 flex items-center justify-between gap-2">
         <span className="min-w-0 text-[0.78125rem] leading-5 text-muted-foreground">

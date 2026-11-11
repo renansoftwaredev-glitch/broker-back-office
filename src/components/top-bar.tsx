@@ -2,7 +2,7 @@
 
 import { Check, ChevronDown, ListChecks, Menu, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SidebarContent } from "@/components/app-sidebar";
 import { CommandPalette } from "@/components/command-palette";
@@ -201,7 +201,6 @@ function MobileNav({
 }
 
 function UserMenu({ email, container }: { email: string; container?: React.RefObject<HTMLElement | null> }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(false);
   const [pending, setPending] = useState(false);
@@ -224,7 +223,7 @@ function UserMenu({ email, container }: { email: string; container?: React.RefOb
       setPending(false);
     }
     setOpen(false);
-    router.refresh(); // the root layout reads the cookie, so the page re-renders with the other theme
+    document.documentElement.classList.toggle("dark", theme === "dark"); // the cookie is read by the theme script on the next page load (QF-4)
   }
 
   return (

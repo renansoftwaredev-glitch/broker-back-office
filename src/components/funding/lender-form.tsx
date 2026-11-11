@@ -1,11 +1,11 @@
 "use client";
 
 import { Archive, ArrowRight, CircleCheck, CircleDashed, CirclePause, Download, Hourglass, type LucideIcon, Plus } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { RecordHeader } from "@/components/record-header";
+import { RowLink } from "@/components/row-link";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { type ChipTone, chipClass } from "@/components/ui/chip";
@@ -64,9 +64,9 @@ export function LendersTable({ clientId, lenders, notApplied = false }: { client
           phone: "title",
           className: "md:min-w-44",
           cell: (l) => (
-            <Link href={`/clients/${clientId}/funding/lenders/${l.id}`} className="row-link [overflow-wrap:anywhere]">
+            <RowLink href={`/clients/${clientId}/funding/lenders/${l.id}`} className="row-link [overflow-wrap:anywhere]">
               {l.name}
-            </Link>
+            </RowLink>
           ),
         },
         { header: "Kind of lender", phone: "meta", cell: (l) => words(l).kind },

@@ -1,6 +1,6 @@
 import { isAppRoute } from "@/lib/monitoring/app-routes";
 import { recordAppError } from "@/lib/monitoring/record";
-import { browserReport } from "@/lib/monitoring/scrub";
+import { browserReport } from "@/lib/monitoring/browser-report";
 import { readCapped } from "@/lib/read-capped";
 
 // A browser's error report (engine Task 89, EN178), sent by reportBrowserError. Outside the proxy's session check (src/proxy.ts), so an
