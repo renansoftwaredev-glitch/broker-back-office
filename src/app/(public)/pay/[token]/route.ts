@@ -20,8 +20,9 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 //         Authorize.net with the client's keys, so a link takes at most PAY_LIMIT clicks a minute (Task 92-2, C04); more get 429 words.
 // An invoice that is not open (a draft, void, a client in Deleted) or a token that does not read gets the same 404 words; a paid one says
 // so. Every answer is no-store, noindex, never framed and sends no referrer; logs carry a code and the client's id only, never the token.
-// Task QF-4 (QA-2 SL1, SL6): its own policy, with a nonce made for each answer: only its own style and one-line script run, and forms go only
-// to this page and to the payment page's host (anetFormUrl: Authorize.net's, or the sandbox's).
+// Task QF-4 (QA-2 SL1, SL6): its own policy, with a nonce made for each answer: only its own style and one-line script run, images come from
+// the app only (Firefox fetches the tab's icon under the page's policy), and forms go only to this page and to the payment page's host
+// (anetFormUrl: Authorize.net's, or the sandbox's).
 
 const HEADERS = {
   "Cache-Control": "no-store",
@@ -41,7 +42,7 @@ const formHost = () => {
 };
 const page = (status: number, title: string, main: string, script = "") => {
   const nonce = randomBytes(16).toString("base64");
-  const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; form-action 'self'${formHost()}; base-uri 'none'; frame-ancestors 'none'`;
+  const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self'; form-action 'self'${formHost()}; base-uri 'none'; frame-ancestors 'none'`;
   return new Response(
     `<!doctype html>
 <html lang="en">

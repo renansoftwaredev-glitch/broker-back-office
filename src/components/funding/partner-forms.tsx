@@ -27,7 +27,7 @@ import {
 import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
 import type { DocumentKind } from "@/lib/partners/documents";
 import { plural } from "@/lib/format";
-import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
+import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/kinds";
 
 // The partner portal's staff forms (Task 94a; mockups mock-partners-list and mock-partner-detail). Each says what happened in a status
 // line; the page refreshes from the server after a change.

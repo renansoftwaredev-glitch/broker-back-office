@@ -47,18 +47,8 @@ export const SIGN_IN_ERRORS: Record<string, string> = {
   retry: "Something went wrong. Please try again.",
 };
 
-export const PARTNER_KINDS = [
-  ["iso", "ISO or broker"],
-  ["accountant", "Accountant or bookkeeper"],
-  ["agency", "Agency or consultant"],
-  ["past_client", "Past client"],
-  ["other", "Other"],
-] as const;
-export type PartnerKind = (typeof PARTNER_KINDS)[number][0];
-export const kindWord = (kind: string) => PARTNER_KINDS.find(([k]) => k === kind)?.[1] ?? kind;
-
-// Program types (EN182: funding only while credit repair is on hold; a setting so it can come back)
-export const PROGRAM_KINDS = [["funding", "Business funding"]] as const;
+// The kinds live in kinds.ts, which the browser's forms import: this file needs node:crypto (Task QF-4).
+export { kindWord, PARTNER_KINDS, type PartnerKind, PROGRAM_KINDS } from "./kinds";
 
 /** The caller's address as the rate limit counts it: the first x-forwarded-for entry (the platform's own), or null. */
 export const callerIp = (request: Request): string | null => request.headers.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 100) || null;
