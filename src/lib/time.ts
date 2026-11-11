@@ -109,6 +109,18 @@ export function zoneWords(timeZone: string): string {
   return words && !words.startsWith("GMT") ? `${cityOf(timeZone)} (${words})` : cityOf(timeZone);
 }
 
+// The New client form's time zones (QA-1 G5): the US zones first, east to west, then every other zone of `zones`, each by its words
+// ("Chicago (Central)", as the Clients list shows it) and the others in alphabetical order of those words.
+const US_ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"];
+type ZoneChoice = { value: string; label: string };
+export function zoneChoices(zones: readonly string[]): { us: ZoneChoice[]; other: ZoneChoice[] } {
+  const choice = (value: string) => ({ value, label: zoneWords(value) });
+  return {
+    us: US_ZONES.filter((zone) => zones.includes(zone)).map(choice),
+    other: zones.filter((zone) => !US_ZONES.includes(zone)).map(choice).sort((a, b) => a.label.localeCompare(b.label)),
+  };
+}
+
 // The zones a contact may have: Intl's Area/Location names in the shape the database's private.is_zone_name takes (engine Task 5): no
 // UTC, no Etc/ offsets, no abbreviations, which keep no daylight saving and would open the quiet window at the wrong hour. A client's own
 // zone may still be UTC (timeZone in actions/common.ts).

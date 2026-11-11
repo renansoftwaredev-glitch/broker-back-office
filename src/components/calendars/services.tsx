@@ -81,7 +81,7 @@ export function Services({ clientId, services, calendars, deposits }: { clientId
       header: "Service",
       phone: "title",
       cell: (s) => (
-        <button type="button" className="row-link text-left [overflow-wrap:anywhere]" onClick={() => edit(s)}>
+        <button type="button" className="row-link min-h-6 text-left [overflow-wrap:anywhere]" onClick={() => edit(s)}>
           {s.name}
         </button>
       ),

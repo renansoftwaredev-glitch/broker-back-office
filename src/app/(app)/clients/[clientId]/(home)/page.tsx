@@ -40,9 +40,10 @@ export default async function ClientHomePage({ params }: PageProps<"/clients/[cl
 
   return (
     <div className="flex flex-col gap-6">
+      {/* the client's name is the page's h1, so each Home names its client; the greeting goes under it (QA-1 G25) */}
       <PageHeader
-        title={greeting(hour)}
-        intro={`${client.name} · ${show({ weekday: "long", month: "long", day: "numeric" })} · ${show({ hour: "numeric", minute: "2-digit" })} in ${cityOf(timeZone)}`}
+        title={client.name}
+        intro={`${greeting(hour)} · ${show({ weekday: "long", month: "long", day: "numeric" })} · ${show({ hour: "numeric", minute: "2-digit" })} in ${cityOf(timeZone)}`}
         actions={
           <>
             {/* a hidden checklist that is not done yet can come back (review M8) */}

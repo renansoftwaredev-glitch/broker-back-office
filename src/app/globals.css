@@ -418,12 +418,6 @@
       outline-offset: -2px;
     }
   }
-  /* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). */
-  @media (width < 48rem) {
-    main:has([data-pinned-bar]) {
-      padding-bottom: 6rem;
-    }
-  }
   /* Task 98-4 fix round 1 (I1): a bar that stays at the bottom at every width (Plans and prices' save bar, about 60 px on a wide screen; on a
      phone up to an error line, the status and a 44 px button): focus scrolls clear of it, and the page's last line too. A margin on each
      control of its form, not padding on the page, so it holds in whatever area scrolls (C142 r). */

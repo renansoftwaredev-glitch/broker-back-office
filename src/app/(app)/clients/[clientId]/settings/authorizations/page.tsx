@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { FundingOnly } from "@/components/funding-only";
 import { Collapsible } from "@/components/collapsible";
 import { AuthorizationTextForm, type LatestText } from "@/components/funding/authorization-text-form";
+import { SettingsHead } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { dayWords, formatDateTime } from "@/lib/format";
 import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, isFundingPack } from "@/lib/funding/authorizations";
@@ -40,10 +41,10 @@ export default async function AuthorizationSettingsPage({ params }: PageProps<"/
 
   return (
     <div className="flex flex-col gap-6">
-      <p className="meta max-w-prose">
-        The exact words a client agrees to on their document link. Each publish adds a new version; a published version never changes.
-        {owner ? "" : " Only owners publish."}
-      </p>
+      <SettingsHead
+        slug="authorizations"
+        intro={`The exact words a client agrees to on their document link. Each publish adds a new version; a published version never changes.${owner ? "" : " Only owners publish."}`}
+      />
       {owner && <AuthorizationTextForm clientId={client.id} latest={latest} />}
       {AUTH_KINDS.map((kind) => {
         const list = versions(kind);

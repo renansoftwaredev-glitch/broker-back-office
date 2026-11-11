@@ -6,8 +6,13 @@ import { HELD_PACKS } from "@/lib/packs/schema";
 import { loadOffer } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, PLAN_KEYS } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { zoneChoices } from "@/lib/time";
 
 export const metadata = { title: "New client" };
+
+// The same list the create action accepts (see timeZone in lib/actions/common.ts), US zones first, in words (QA-1 G5). Built once: the words
+// do not change between requests.
+const TIME_ZONES = zoneChoices([...Intl.supportedValuesOf("timeZone"), "UTC"]);
 
 export default async function NewClientPage({ searchParams }: PageProps<"/clients/new">) {
   // Only owners and admins create clients (the database refuses anyone else); staff get a 404, as the link is not shown to them.
@@ -38,8 +43,6 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
   const askedPlan = (await searchParams).plan;
   const plan = PLAN_KEYS.find((key) => key === askedPlan);
 
-  // The same list the create action accepts (see timeZone in lib/actions/common.ts).
-  const timeZones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
   return (
     <div className="flex max-w-xl flex-col gap-6">
       <PageHeader
@@ -48,7 +51,7 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
         intro="A new business to run. It starts with its industry pack's pipelines, fields and ready-made workflows."
       />
       <div className="card p-6">
-        <NewClientForm packs={packs} plans={plans} timeZones={timeZones} pack={preset ? `${preset.key}@${preset.version}` : ""} plan={plan} />
+        <NewClientForm packs={packs} plans={plans} timeZones={TIME_ZONES} pack={preset ? `${preset.key}@${preset.version}` : ""} plan={plan} />
       </div>
     </div>
   );

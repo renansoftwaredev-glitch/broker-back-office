@@ -9,7 +9,7 @@ import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, type NavItem } from "@/lib/nav";
-import { clientIdIn, clientNav, currentClient, monogram, type SidebarClient } from "@/lib/shell";
+import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
 
@@ -80,19 +80,24 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const pathname = usePathname();
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
-  const id = clientIdIn(pathname);
+  const named = clientIdIn(pathname);
+  // The client the address named when this list came: the layout renders it with the page, and the refresh below brings it again. A list
+  // read there that lacks the client means the user cannot see it: the agency menu then, not that client's menu of 404s (QA-1 G1).
+  const [readFor, setReadFor] = useState({ clients, id: named });
+  if (readFor.clients !== clients) setReadFor({ clients, id: named });
+  const id = menuClientId(pathname, clients, readFor.id);
   const client = currentClient(pathname, clients);
   const attentionCount = useShellCount("attention", id, pathname);
   const unreadCount = useShellCount("unread", id, pathname);
   const prospectingCount = useShellCount("prospecting", id, pathname, client?.trifecta === true);
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
-  // brings the list, and with it the name in the switcher.
+  // brings the list, and with it the name in the switcher. A list already read for this address needs none.
   useEffect(() => {
-    if (id === undefined || client || refreshedFor.has(id)) return;
-    refreshedFor.add(id);
+    if (named === undefined || client || readFor.id === named || refreshedFor.has(named)) return;
+    refreshedFor.add(named);
     router.refresh();
-  }, [id, client, router]);
+  }, [named, client, readFor.id, router]);
   const draw = (item: NavItem): Item => ({
     href: item.href,
     label: item.label,
@@ -114,14 +119,18 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
       <Logo rail={rail} />
       {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
       <ClientSwitcher clients={clients} current={client} rail={rail} menuContainer={rail ? undefined : root} />
-      <nav aria-label="Main" className="-m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1">
-        {groups.map((group) => (
-          // the top group has no heading on screen; screen readers still hear a name for its list
-          <NavGroupList key={group.label ?? "top"} label={group.label ?? (id === undefined ? "Agency" : "Start")} quiet={group.label === null} items={group.items} rail={rail} />
-        ))}
-        {/* Pinned at the bottom of a client's menu: its Settings, and Agency HQ, which leaves the client. */}
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-3">
+        {/* Only the groups scroll. `relative`: the labels kept for screen readers (sr-only, absolutely placed) stay inside this box, so they
+            neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours. */}
+        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-border)_transparent] [scrollbar-width:thin]">
+          {groups.map((group) => (
+            // the top group has no heading on screen; screen readers still hear a name for its list
+            <NavGroupList key={group.label ?? "top"} label={group.label ?? (id === undefined ? "Agency" : "Start")} quiet={group.label === null} items={group.items} rail={rail} />
+          ))}
+        </div>
+        {/* Pinned at the bottom of a client's menu, outside the scroll (QA-1 G3): its Settings, and Agency HQ, which leaves the client. */}
         {id !== undefined && (
-          <div className={cn("mt-auto border-t border-sidebar-border pt-3", rail && "max-xl:border-t-0 max-xl:pt-0")}>
+          <div className={cn("relative shrink-0 border-t border-sidebar-border pt-3", rail && "max-xl:pt-4")}>
             <NavGroupList label="Settings and agency" quiet items={clientFooter(id).map(draw)} rail={rail} />
           </div>
         )}

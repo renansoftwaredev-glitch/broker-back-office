@@ -1,5 +1,6 @@
 import { FundingOnly } from "@/components/funding-only";
 import { RegistrationsPanel } from "@/components/funding/rules-forms";
+import { SettingsHead } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { dayWords } from "@/lib/format";
@@ -39,7 +40,7 @@ export default async function RegistrationsPage({ params }: PageProps<"/clients/
 
   return (
     <div className="flex flex-col gap-6">
-      <p className="meta max-w-prose">The states where this business is registered, with each registration&apos;s number, renewal date and bond.</p>
+      <SettingsHead slug="registrations" intro="The states where this business is registered, with each registration's number, renewal date and bond." />
       <RegistrationsPanel clientId={client.id} registrations={registrations} admin={admin} />
     </div>
   );

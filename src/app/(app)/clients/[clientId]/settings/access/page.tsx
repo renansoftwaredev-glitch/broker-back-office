@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { GrantsForm } from "@/components/funding/grants-form";
+import { SettingsHead } from "@/components/page-header";
 import { getClientPowers, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -15,5 +16,10 @@ export default async function AccessSettingsPage({ params }: PageProps<"/clients
   const [team, grants] = await Promise.all([getClientTeam(clientId), supabase.from("client_grants").select("user_id, kind").eq("client_id", clientId)]);
   const held = new Set(rows(grants, "load the access grants").map((g) => `${g.user_id}:${g.kind}`));
   const members = team.map((m) => ({ ...m, money: held.has(`${m.userId}:money`), vault: held.has(`${m.userId}:vault`) }));
-  return <GrantsForm clientId={clientId} members={members} />;
+  return (
+    <div className="flex flex-col gap-6">
+      <SettingsHead slug="access" />
+      <GrantsForm clientId={clientId} members={members} />
+    </div>
+  );
 }

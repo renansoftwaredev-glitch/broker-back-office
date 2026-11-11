@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { BillingForm } from "@/components/billing-form";
+import { SettingsHead } from "@/components/page-header";
 import { AiUse } from "@/components/usage-notice";
 import { canManageBilling, getClient, getMemberRoles, parseId, row, rows } from "@/lib/data/load";
 import { isAiAddon } from "@/lib/connectors/stripe/spec";
@@ -64,6 +65,7 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
   };
   return (
     <div className="flex flex-col gap-6">
+      <SettingsHead slug="billing" />
       {unreadable && <p className="card max-w-xl p-4 text-sm font-medium">{UNREADABLE_OFFER}</p>}
       {!planned?.internal && (
         <div className="flex max-w-xl flex-col gap-1">

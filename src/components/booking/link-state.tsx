@@ -1,5 +1,6 @@
 import { CalendarClock, CalendarX, Phone } from "lucide-react";
 import type { ReactNode } from "react";
+import { cn } from "cn";
 import { buttonVariants } from "@/components/ui/button";
 import { BOOKING_WORDS } from "@/lib/booking/words";
 import { formatPhone } from "@/lib/contacts/phone";
@@ -16,9 +17,10 @@ export function LinkCard({ children }: { children: ReactNode }) {
   );
 }
 
+// The business's name can be long: the button's words wrap inside the card on a phone, never past it (QA-1 C22).
 export function CallButton({ business, phone }: { business: string; phone: string }) {
   return (
-    <a href={`tel:${phone}`} className={buttonVariants({ variant: "outline" })}>
+    <a href={`tel:${phone}`} className={cn(buttonVariants({ variant: "outline" }), "h-auto min-h-9 max-w-full justify-start py-2 text-left whitespace-normal")}>
       <Phone aria-hidden="true" className="size-4" />
       {`Call ${business}, ${formatPhone(phone)}`}
     </a>

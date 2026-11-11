@@ -128,7 +128,7 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
         <div className="flex min-w-0 flex-col">
           <span className="flex min-w-0 items-center gap-2">
             <Swatch color={c.color} />
-            <button type="button" className="row-link text-left [overflow-wrap:anywhere]" onClick={() => start(c, 2)}>
+            <button type="button" className="row-link min-h-6 text-left [overflow-wrap:anywhere]" onClick={() => start(c, 2)}>
               {c.name}
             </button>
           </span>

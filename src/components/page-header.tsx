@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { SETTINGS_GROUPS } from "@/lib/nav";
 
 // Every page's header (Task 96e, direction §3.3): a back link to the parent page ("← Contacts", always the parent's own name), the one h1,
 // one sentence on what the page is for, and the page's primary action on the right (below the title on a phone). `meta`: a line of facts
@@ -42,6 +43,18 @@ export function PageHeader({
         )}
       </div>
     </header>
+  );
+}
+
+/** A settings page's own heading (QA-1 A12), under Settings' h1: the page's name in Settings' menu, then one line on what it is for (the
+ *  menu's own line unless the page gives a fuller `intro`). `title`: a name other than the menu's (Payment providers is "Payment settings"). */
+export function SettingsHead({ slug, title, intro }: { slug: string; title?: string; intro?: ReactNode }) {
+  const page = SETTINGS_GROUPS.flatMap((group) => group.pages).find((p) => p.slug === slug);
+  return (
+    <div className="flex flex-col gap-1">
+      <h2 className="font-heading text-[1.375rem] leading-[1.875rem] font-semibold tracking-[-0.008em] text-balance">{title ?? page?.label}</h2>
+      <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-pretty text-muted-foreground">{intro ?? page?.does}</p>
+    </div>
   );
 }
 

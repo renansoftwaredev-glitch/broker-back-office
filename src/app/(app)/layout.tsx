@@ -58,7 +58,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <AppSidebar clients={sidebarClients} offer={offer} owner={owner} />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} />
-          <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none md:px-8">
+          {/* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). A utility, so it wins
+              over pb-10 (as a component rule it never applied: QA-1 G20). */}
+          <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none max-md:has-[[data-pinned-bar]]:pb-24 md:px-8">
             {children}
           </main>
         </div>

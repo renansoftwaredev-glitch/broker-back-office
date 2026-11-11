@@ -48,7 +48,7 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
 }
 
 // Below 768 px (Task 98-2f, audit S11): the page's own title (its PageHeader h1) on the first line and the client's whole name under it,
-// so a phone says both where you are and which client the page acts on. On a client's Home (its h1 is a greeting) and on agency pages the
+// so a phone says both where you are and which client the page acts on. On a client's Home (its h1 is the client's name) and on agency pages the
 // client line alone shows, as before. The title is read from the page after each navigation and kept in step when the page changes it
 // (a renamed deal); it is hidden from screen readers, which reach the h1 itself.
 function BarTitle({ pathname, client, wide }: { pathname: string; client: string | undefined; wide: boolean }) {

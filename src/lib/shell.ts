@@ -2,7 +2,8 @@ import { type ModuleAccess, visibleNav } from "@/lib/plans/setup";
 import type { ModuleKey } from "@/lib/proposals/modules";
 import { cityOf } from "@/lib/time";
 
-// What the app shell (sidebar, top bar) needs to know about a client. `pack` reads "HVAC pack v1"; `packKey` is the pack's key
+// What the app shell (sidebar, top bar) needs to know about a client. `pack` is the industry, "HVAC" (QA-1 G24: never the pack's version, as
+// the Clients list); `packKey` is the pack's key
 // ("funding" shows the Lenders link). `demo`: the client's agency is the demo workspace (agencies.is_demo). `entitlements`: the
 // modules the client's plan turns on (never its usage counts: these props reach the browser), filled by the (app) layout; absent when it
 // could not be read, which leaves the core items only. `approvals`: the approvals waiting for this user in the client (engine Task 32).
@@ -40,7 +41,7 @@ export function toSidebarClients(clients: ClientRow[], packs: { key: string; nam
     id: client.id,
     name: client.name,
     city: cityOf(client.timezone),
-    pack: client.pack_key ? `${names.get(client.pack_key) ?? client.pack_key} pack${client.pack_version ? ` v${client.pack_version}` : ""}` : null,
+    pack: client.pack_key ? (names.get(client.pack_key) ?? client.pack_key) : null,
     packKey: client.pack_key,
     demo: [client.agencies ?? []].flat().some((agency) => agency.is_demo),
   }));
@@ -59,6 +60,14 @@ export function currentClient(pathname: string, clients: SidebarClient[]): Sideb
   return id === undefined ? undefined : clients.find((client) => client.id === id);
 }
 
+// The client whose menu the sidebar draws (QA-1 G1): the one in the address, unless the client list, read while the address named that client
+// (`readFor`: with the page itself, or by the sidebar's one refresh), does not hold it. The user cannot see that client then, so the agency
+// menu is drawn, not a menu of links that each answer 404. Before such a read the client may simply be new (made in another tab).
+export function menuClientId(pathname: string, clients: SidebarClient[], readFor: number | undefined): number | undefined {
+  const id = clientIdIn(pathname);
+  return id !== undefined && id === readFor && !clients.some((client) => client.id === id) ? undefined : id;
+}
+
 // A client's menu: only the items with no module, or whose module the client's plan holds (spec §8). A client the list does not hold yet
 // has no entitlements, so it gets the core items only.
 export const clientNav = <T extends { module?: ModuleKey }>(items: T[], client: SidebarClient | undefined): T[] => visibleNav(items, client?.entitlements);
@@ -73,11 +82,13 @@ export function showDemoBadge(pathname: string, clients: SidebarClient[]): boole
   return clients.length > 0 && clients.every((client) => client.demo);
 }
 
-// The initials of the first two words of a name.
+// The initials of the first two words of a name: each word's first letter, past any punctuation ("TD" for "Trifecta (Demo)", QA-1 G24); a
+// word with no letter ("&", "123") is skipped.
 export const monogram = (name: string): string =>
   name
     .split(/\s+/)
-    .filter(Boolean)
+    .map((word) => /\p{L}/u.exec(word)?.[0])
+    .filter((letter) => letter !== undefined)
     .slice(0, 2)
-    .map((word) => Array.from(word)[0]!.toUpperCase())
+    .map((letter) => letter.toUpperCase())
     .join("");

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { CouponsCard, LateFeeCard, SavedItemsCard, TaxRatesCard } from "@/components/invoice-money-settings";
 import { InvoiceSettingsForm } from "@/components/invoice-settings-form";
+import { SettingsHead } from "@/components/page-header";
 import { PaymentSettingsForm } from "@/components/payment-settings-form";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { isPaymentProvider, PROVIDER_NAMES } from "@/lib/payments/capabilities";
@@ -44,6 +45,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
   const options = paymentProvidersFor(client.pack_key, rows(live, "load the connections").map((c) => c.provider));
   return (
     <div className="flex flex-col gap-6">
+      <SettingsHead slug="payments" title="Payment settings" />
       <PaymentSettingsForm
         clientId={clientId}
         current={isPaymentProvider(saved) && options.includes(saved) ? saved : "manual"}

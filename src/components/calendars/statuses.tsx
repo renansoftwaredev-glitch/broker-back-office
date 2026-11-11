@@ -70,7 +70,7 @@ export function Statuses({ clientId, statuses }: { clientId: number; statuses: S
       cell: (s) => (
         <span className="inline-flex min-w-0 items-center gap-2">
           <Swatch color={s.color} />
-          <button type="button" className="row-link text-left [overflow-wrap:anywhere]" onClick={() => edit(s)}>
+          <button type="button" className="row-link min-h-6 text-left [overflow-wrap:anywhere]" onClick={() => edit(s)}>
             {s.name}
           </button>
         </span>
