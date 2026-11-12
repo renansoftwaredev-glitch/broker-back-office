@@ -4,7 +4,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { ageMfa, axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { ageMfa, axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS, refreshed } from "./helpers";
 import { closeClientToday, createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Documents & Contracts, the staff side (engine Task 84b): an owner sends a PDF from a deal in one form and one click, the contact signs on
@@ -144,8 +144,10 @@ test.describe.serial("signing for staff", () => {
     await form.getByLabel("Write the text").check();
     await form.getByLabel("Text", { exact: true }).fill("1. The work.\n2. The price.");
     await form.getByLabel(/This document is none of the kinds listed below/).check();
+    const sent = refreshed(page); // C504: the deal page refreshes after the send; a goto before that ends is interrupted (Firefox, WebKit)
     await form.getByRole("button", { name: "Send for signature" }).click();
     await expect(form.getByRole("status")).toHaveText("Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour.");
+    await sent;
 
     await page.goto(`/clients/${clientId}/documents`);
     await hydrated(page);

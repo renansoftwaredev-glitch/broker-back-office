@@ -2,7 +2,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, expand, hydrated, loginWithMfa, refreshed } from "./helpers";
 import { createMember, createPackClient, dealContact, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Documents & Contracts, fields and templates (engine Task 85b): an owner places fields on a PDF with the keyboard alone and saves a
@@ -126,8 +126,10 @@ test.describe.serial("fields and templates", () => {
     await page.goto(`/clients/${clientId}/workflows`);
     await hydrated(page);
     await page.getByRole("switch", { name: "Contract signed: deal won is off" }).click();
+    const turnedOn = refreshed(page); // C504: the list refreshes after Turn on; a goto before that ends is interrupted (Firefox, WebKit)
     await page.getByRole("button", { name: "Turn on" }).click();
     await expect(page.getByRole("switch", { name: "Contract signed: deal won is on" })).toBeChecked();
+    await turnedOn;
 
     // one choice and one click from the deal
     await page.goto(`/clients/${clientId}/opportunities/${dealId}`);

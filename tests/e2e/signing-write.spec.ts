@@ -85,23 +85,16 @@ test.describe.serial("write your own document", () => {
     await page.getByRole("button", { name: "Insert a value" }).click();
     await page.getByRole("group", { name: "Insert a value" }).getByRole("button", { name: "First name" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Inserted Contact first name." })).toBeAttached();
-    // Task 92-11 (C75): a chip copied gives its label only, never its hidden words; the caret goes back after it
-    const copied = await page.evaluate(() => {
-      const chip = document.querySelector<HTMLElement>("[data-merge='contact.first_name']")!;
-      const selection = document.getSelection()!;
-      const range = document.createRange();
-      range.selectNode(chip);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const data = new DataTransfer();
-      chip.parentElement!.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
-      range.setStartAfter(chip);
-      range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      return data.getData("text/plain");
+    // Task 92-11 (C75): a chip copied gives its label only, never its hidden words; the caret goes back after it. C504: a real copy with the
+    // keys (Firefox takes no data from a synthetic ClipboardEvent), read where the writer's copy handler leaves it, after it has run
+    await page.evaluate(() => {
+      const copied = window as unknown as { copied?: string };
+      window.addEventListener("copy", (event) => void (copied.copied = event.clipboardData?.getData("text/plain")), { once: true });
     });
-    expect(copied).toBe("Contact first name");
+    await page.keyboard.press("Shift+ArrowLeft"); // the chip just inserted, as one
+    await page.keyboard.press("ControlOrMeta+c");
+    expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toBe("Contact first name");
+    await page.keyboard.press("ArrowRight"); // the caret back after it
     await page.keyboard.type(". ");
     await page.keyboard.press("Control+b");
     await page.keyboard.type("Payment is due on signing.");
@@ -194,16 +187,15 @@ test.describe.serial("write your own document", () => {
     await expect(page.getByRole("status").filter({ hasText: "These print as ? in the PDF: Ł ź" })).toBeVisible(); // short: it is read whole (C142 m)
     // C142 (m): the chip's hidden words typed by hand are copied as typed
     await page.keyboard.type(" Rate (filled in from the record).");
-    const copied = await page.evaluate(() => {
-      const box = document.activeElement!;
-      const selection = document.getSelection()!;
-      selection.selectAllChildren(box);
-      const data = new DataTransfer();
-      box.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
-      selection.collapseToEnd();
-      return data.getData("text/plain");
+    // C504: a real copy with the keys, read after the writer's copy handler has run (Firefox takes no data from a synthetic ClipboardEvent)
+    await page.evaluate(() => {
+      const copied = window as unknown as { copied?: string };
+      window.addEventListener("copy", (event) => void (copied.copied = event.clipboardData?.getData("text/plain")), { once: true });
     });
-    expect(copied).toContain("Rate (filled in from the record).");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.press("ControlOrMeta+End");
+    expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toContain("Rate (filled in from the record).");
     await page.getByLabel("Upload a PDF or photos").check();
     await expect(text).toBeHidden();
     await expect(page.getByLabel("Or photos or scans of the pages")).toBeVisible();
