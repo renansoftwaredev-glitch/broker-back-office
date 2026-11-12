@@ -35,7 +35,7 @@ let owner: Credentials;
 let clientId = 0;
 let otherId = 0;
 let runId = 0;
-let before: number | null = null;
+let before: number | null | undefined; // C506: undefined until makePlatformOwner has run; then the owner it replaced (null: none)
 let claude: AnthropicMock;
 let twilio: TwilioMock;
 let account: MockAccount;
@@ -117,7 +117,7 @@ test.describe.serial("Prospecting", () => {
     await setCallMode(ownerEmail, "phone", CELL);
   });
   test.afterAll(async () => {
-    await restorePlatformOwner(before, ownerEmail);
+    if (before !== undefined) await restorePlatformOwner(before, ownerEmail); // C506: a beforeAll that failed earlier changed no owner
     removePlaceRecords(TAG);
     await deleteClientsNamed(OWN);
     await deleteClientsNamed(OTHER);
