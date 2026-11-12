@@ -14,6 +14,7 @@
     "test:db": "supabase test db",
     "test:e2e": "playwright test",
     "test:e2e:writer": "playwright test -c playwright.writer.config.ts",
+    "test:e2e:editors": "playwright test -c playwright.editors.config.ts",
     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
     "seed:packs": "tsx scripts/seed-packs.ts",
     "add-member": "tsx scripts/add-member.ts",
