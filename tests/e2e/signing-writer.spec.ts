@@ -54,7 +54,7 @@ async function written(page: Page) {
   return page.locator("#writer-page").evaluate((sheet) => {
     const inline = (node: Node): string =>
       Array.from(node.childNodes, (child) => {
-        if (child.nodeType === Node.TEXT_NODE) return child.textContent!.replace(/ /g, " ");
+        if (child.nodeType === Node.TEXT_NODE) return child.textContent!.replaceAll(String.fromCharCode(0xa0), " ");
         if (!(child instanceof HTMLElement)) return "";
         if (child.dataset.merge) return `[${child.dataset.merge}]`;
         if (child.tagName === "BR") return "/";
@@ -319,6 +319,88 @@ test("a list can be undone with Ctrl+Z and keeps a selection of two lines", asyn
   expect(await page.evaluate(() => document.getSelection()!.toString())).toMatch(/Intro[\s\S]*Some text/);
   await page.keyboard.press("Control+z");
   await expect.poll(() => written(page)).toEqual(["Intro", "Some text"]);
+});
+
+// Fix round 3 (N1): on lines that end with a value, Chromium's list commands delete the values and WebKit's can delete a line. Such a
+// change is undone at once and a note says what works; every value and word stays. Firefox makes the list.
+test("a list never takes a value away: lines that end with a value keep it, and a note says what to do", async ({ page, browserName }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginWithMfa(page);
+  const sheet = page.locator("#writer-page");
+  const values = sheet.locator("[data-merge]");
+  const note = page.getByRole("status").filter({ hasText: "That would remove a value. Type a word or a full stop after the value, then try again." });
+  const guarded = browserName !== "firefox";
+  async function fresh() {
+    await page.goto(`/clients/${clientId}/documents/templates/new`);
+    await hydrated(page);
+    await page.getByLabel("Write it here").click();
+    await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    const box = (await sheet.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  const words = async () => (await written(page)).join(" | ");
+
+  // one line, a click in its words
+  await fresh();
+  await page.keyboard.type("Dear ");
+  await value(page, "First name");
+  await clickLetter(page, sheet, "Dear", 1);
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  await expect(values).toHaveCount(1);
+  expect(await words()).toContain("Dear"); // WebKit moves the value out of the new bullet (carried, C508), but keeps it
+  if (browserName === "chromium") await expect(note).toBeVisible();
+
+  // three lines that each end with a value, all selected
+  await fresh();
+  await page.keyboard.type("Client: ");
+  await value(page, "First name");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Business: ");
+  await value(page, "Business name");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Phone: ");
+  await value(page, "Business phone");
+  await page.keyboard.press("Control+a");
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  await expect(values).toHaveCount(3);
+  const lines = ["Client: [contact.first_name]", "Business: [business.name]", "Phone: [business.phone]"];
+  if (guarded) {
+    await expect(note).toBeVisible();
+    expect(await written(page)).toEqual(lines);
+  } else expect(await written(page)).toEqual(lines.map((line) => `- ${line}`));
+
+  // the note's advice: a full stop after the value, and the line becomes a bullet with its value
+  await fresh();
+  await page.keyboard.type("Phone: ");
+  await value(page, "Business phone");
+  await page.keyboard.type(".");
+  await clickLetter(page, sheet, "Phone", 2);
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  await expect(values).toHaveCount(1);
+  expect(await written(page)).toEqual(["- Phone: [business.phone]."]);
+  await expect(note).toBeHidden();
+
+  // a list turned off on lines that end with values
+  await fresh();
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  await page.keyboard.type("Client: ");
+  await value(page, "First name");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Phone: ");
+  await value(page, "Business phone");
+  expect(await written(page)).toEqual(["- Client: [contact.first_name]", "- Phone: [business.phone]"]);
+  await page.keyboard.press("Control+a");
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  await expect(values).toHaveCount(2);
+  // the words and values in order, whatever blocks the browser left them in (Firefox leaves them loose in the section)
+  const all = () =>
+    sheet.evaluate((element) => {
+      const copy = element.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll<HTMLElement>("[data-merge]").forEach((v) => v.replaceWith(`[${v.dataset.merge}]`));
+      return copy.textContent!.replaceAll(String.fromCharCode(0xa0), " ");
+    });
+  expect(await all()).toMatch(/Client: \[contact\.first_name\][\s\S]*Phone: \[business\.phone\]/);
 });
 
 test("on a phone the page keeps a page's shape, values stay inside it, the caret after them types, and a missing box is said plainly", async ({ page }) => {

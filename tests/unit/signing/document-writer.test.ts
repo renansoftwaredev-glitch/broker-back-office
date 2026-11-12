@@ -156,6 +156,61 @@ test("a page break and a box land after the paragraph or list the caret is in wh
   });
 });
 
+// Fix round 3 (N2): the split after a list nested as the paragraph's last child copies that paragraph empty; an empty block is no line
+test("a box after a bulleted middle line leaves no empty line under it", () => {
+  const api = open(null);
+  const b = document.createTextNode("B");
+  section(1).replaceChildren(el("p", ["A"]), el("p", [el("ul", [el("li", [b])])]), el("p", ["C"]));
+  act(() => document.getSelection()!.collapse(b, 1));
+  click("Add a signing box");
+  click("Add it after this paragraph", document.querySelector('[role="group"][aria-label="Add a signing box"]')!);
+  expect(api.current!.read()).toEqual({
+    content: {
+      blocks: [
+        { type: "paragraph", lines: [[{ text: "A" }]] },
+        { type: "bullets", lines: [[{ text: "B" }]] },
+        { type: "field", kind: "signature", signer: 1, label: null, required: true },
+        { type: "paragraph", lines: [[{ text: "C" }]] },
+      ],
+    },
+    logo: null,
+  });
+});
+
+// Fix round 3 (N1): a list command that takes a value away (Chromium deletes it, WebKit can delete its line) is undone at once, with a
+// note; one that keeps every value is left as it is. The browsers' commands are stood in for here; the e2e runs the real ones.
+test("a list command that would take a value away is undone and says what works; one that keeps them is kept", () => {
+  const written = writtenSchema.parse({ blocks: [{ type: "paragraph", lines: [[{ text: "Dear " }, { merge: "contact.first_name" }]] }] });
+  open(written);
+  const p = section(1).querySelector("p")!;
+  const calls: string[] = [];
+  let taken: Element | null = null;
+  let drop = true;
+  Object.assign(document, {
+    execCommand: (name: string) => {
+      calls.push(name);
+      if (name === "insertUnorderedList" && drop) {
+        taken = p.querySelector("[data-merge]");
+        taken?.remove();
+      }
+      if (name === "undo" && taken) p.append(taken);
+      return true;
+    },
+  });
+  act(() => document.getSelection()!.collapse(p.firstChild!, 2));
+  click("Bulleted list");
+  expect(calls).toEqual(["defaultParagraphSeparator", "insertUnorderedList", "undo"]);
+  expect(p.querySelectorAll("[data-merge]")).toHaveLength(1);
+  const note = () => Array.from(document.querySelectorAll('[role="status"]'), (n) => n.textContent).find((t) => t?.includes("would remove a value"));
+  expect(note()).toBe("That would remove a value. Type a word or a full stop after the value, then try again.");
+  drop = false;
+  calls.length = 0;
+  click("Bulleted list");
+  expect(calls).toEqual(["defaultParagraphSeparator", "insertUnorderedList"]);
+  expect(note()).toBeUndefined();
+  Object.assign(document, { execCommand: () => false });
+});
+
 test("the style menu shows the style of the line the caret is in, inside a paragraph the browser nested", () => {
   open(null);
   const head = document.createTextNode("Payment");
