@@ -282,8 +282,19 @@ function copyWords(event: ClipboardEvent<HTMLDivElement>) {
   if (event.type === "cut") document.execCommand("delete");
 }
 
-// QF-5: before a key acts, a caret left inside a value (a click on it, Home, End or an arrow put it there) moves out of it, so the key
-// types beside it: the selectionchange that moves it too can come after the first key
+// QF-5: a click on a value puts the caret beside it, on the side clicked, before any key: browsers put it inside the value, where keys are
+// lost, and the selectionchange that moves it out can come after the first key
+function besideValue(event: MouseEvent<HTMLDivElement>) {
+  const value = event.target instanceof Element ? event.target.closest("[data-merge]") : null;
+  if (!value) return;
+  event.preventDefault();
+  event.currentTarget.focus({ preventScroll: true });
+  const box = value.getBoundingClientRect();
+  const at = outOfValue(value, event.clientX < box.left + box.width / 2 ? 0 : value.childNodes.length);
+  if (at) document.getSelection()?.collapse(at[0], at[1]);
+}
+
+// QF-5: before a key acts, a caret left inside a value (Home, End or an arrow put it there) moves out of it, so the key types beside it
 function leaveValue() {
   const selection = document.getSelection();
   const out = selection?.isCollapsed && selection.anchorNode ? outOfValue(selection.anchorNode, selection.anchorOffset) : null;
@@ -329,6 +340,7 @@ function Section({
       aria-multiline="true"
       aria-label={label}
       onFocus={onFocus}
+      onMouseDown={besideValue}
       onKeyDown={leaveValue}
       onPaste={onPaste}
       onCopy={copyWords}

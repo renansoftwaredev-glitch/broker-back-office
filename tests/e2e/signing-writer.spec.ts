@@ -231,9 +231,9 @@ test("on a phone the page keeps a page's shape, values stay inside it, the caret
   await page.mouse.click(top.x + top.width / 2, top.y + 6);
   await page.keyboard.type("Hi ");
   expect(await lineOf(page, "Dear ")).toBe("Hi Dear [contact.first_name] [business.phone] X");
-  // a click on a value's left half types before it
+  // a click on a value's left half (on its words, not its edge) types before it
   const phone = (await text.locator("[data-merge='business.phone']").boundingBox())!;
-  await page.mouse.click(phone.x + 4, phone.y + phone.height / 2);
+  await page.mouse.click(phone.x + phone.width * 0.35, phone.y + phone.height / 2);
   await page.keyboard.type("+");
   expect(await lineOf(page, "Dear ")).toBe("Hi Dear [contact.first_name] +[business.phone] X");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
