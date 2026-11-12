@@ -6,7 +6,7 @@ import { createPackClient, deleteClientsNamed } from "./users";
 // click anywhere on the page puts the caret there; values go into words and in a row and never touch; the caret never stays inside a value;
 // Backspace removes a value whole; bold, italic and both lists; a signing box, a page break and a logo; the preview; and a saved template
 // opens again exactly as written. The page has the preview's width and a Letter page's shape, at 1440 and at 390. It passes in Chromium,
-// Firefox and WebKit (run it with a config that has the three as projects).
+// Firefox and WebKit: `npm run test:e2e:writer` (playwright.writer.config.ts) runs it in the three.
 const CLIENT = "E2E Signing Writer";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
 let clientId = 0;

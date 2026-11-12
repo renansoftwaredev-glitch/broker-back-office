@@ -102,6 +102,7 @@ export function SigningFieldEditor({
   const [status, setStatus] = useState("");
   const [announce, setAnnounce] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [toBoxes, setToBoxes] = useState(false); // fix round 1 (M4): the error is a missing signing box: a button goes to Add a signing box
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const position = (key: number) => signers.findIndex((s) => s.key === key) + 1;
@@ -277,7 +278,9 @@ export function SigningFieldEditor({
     const missing = signers.filter((s, i) =>
       blocks ? !blocks.some((b) => b.type === "field" && b.kind === "signature" && b.signer === i + 1) : !boxes.some((b) => b.signer === s.key && b.kind === "signature"),
     );
-    if (missing.length > 0) return stop(`Add a ${blocks ? "signature box" : "signature field"} for ${missing.map((s) => signerWords(s.key)).join(" and ")}.`);
+    const who = missing.map((s) => signerWords(s.key)).join(" and ");
+    setToBoxes(missing.length > 0 && !!blocks);
+    if (missing.length > 0) return stop(blocks ? `Add a signing box of the kind Signature for ${who}.` : `Add a signature field for ${who}.`);
     setStatus(written ? "Making the PDF and saving…" : "Saving…");
     const result = await saveSigningTemplate({
       client_id: clientId,
@@ -324,6 +327,7 @@ export function SigningFieldEditor({
     event.preventDefault();
     setBusy(true);
     setError(null);
+    setToBoxes(false);
     setFieldErrors({});
     try {
       await save(event.currentTarget);
@@ -336,6 +340,13 @@ export function SigningFieldEditor({
   const footer = (
     <>
       <FormError id="template-error" message={error} />
+      {error && toBoxes && way === "write" && (
+        <div>
+          <Button type="button" variant="outline" size="sm" onClick={() => writer.current?.goToBoxes()}>
+            Go to Add a signing box
+          </Button>
+        </div>
+      )}
       <p role="status" className="meta min-h-5">
         {status}
       </p>

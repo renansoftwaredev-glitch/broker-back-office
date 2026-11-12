@@ -24,7 +24,7 @@ type Item =
   | { key: number; type: "text"; blocks: WrittenBlock[] }
   | { key: number; type: "field"; kind: FieldKind; signer: number; label: string; required: boolean }
   | { key: number; type: "break" };
-export type WriterApi = { read: () => { content: WrittenDocument; logo: string | null } | { error: string } };
+export type WriterApi = { read: () => { content: WrittenDocument; logo: string | null } | { error: string }; goToBoxes: () => void };
 
 const COLOURS = ["#2563eb", "#b45309", "#047857", "#7c3aed", "#be123c", "#0e7490", "#4d7c0f", "#a21caf", "#c2410c", "#334155"]; // as the field editor
 const KIND_WORDS: Record<FieldKind, string> = { signature: "Signature", initials: "Initials", date_signed: "Date signed", text: "Text they fill in" };
@@ -48,7 +48,8 @@ const SHORT: Record<PrefillKey, string> = {
   "business.address": "Business address",
   "business.phone": "Business phone",
 };
-const CHIP = "mx-px inline-block rounded border border-brand/40 bg-brand-soft px-1 text-[0.8125rem] font-medium leading-5 text-brand-strong";
+// fix round 1 (I2): inline, not inline-block, whose own line box stopped End right after a value at a line's start
+const CHIP = "mx-px inline whitespace-nowrap rounded border border-brand/40 bg-brand-soft px-1 text-[0.8125rem] font-medium leading-5 text-brand-strong";
 const LOGO_EDGE: [number, number] = [1200, 400];
 
 // ---------------------------------------------------------------- reading and drawing a section
@@ -80,13 +81,15 @@ function chip(key: PrefillKey): HTMLElement {
 function draw(root: HTMLElement, blocks: WrittenBlock[]) {
   root.replaceChildren();
   const runs = (parent: HTMLElement, line: Run[]) => {
-    for (const r of line) {
+    for (const [i, r] of line.entries()) {
       if ("merge" in r) {
         parent.append(chip(r.merge));
         continue;
       }
-      let node: Node = document.createTextNode(r.text);
-      if (r.italic) node = Object.assign(document.createElement("em"), { textContent: r.text });
+      // fix round 1 (M1): spaces after a value at the line's end, no-break: a plain one collapses there, and Firefox's Home stops working
+      const text = i === line.length - 1 && i > 0 && "merge" in line[i - 1]! && !r.text.trim() ? r.text.replace(/ /g, "\u00a0") : r.text;
+      let node: Node = document.createTextNode(text);
+      if (r.italic) node = Object.assign(document.createElement("em"), { textContent: text });
       if (r.bold) {
         const strong = document.createElement("strong");
         strong.append(node);
@@ -215,6 +218,35 @@ function walk(root: Node): WrittenBlock[] {
   return blocks;
 }
 
+/** Chromium and WebKit's list commands leave the list inside the paragraph it was made in, and every line typed after it lands in there
+ *  too (<p><ul>…</ul><p>…</p></p>): a box, a page break or the style menu then acted on all of it (QF-5 fix round 1, I1). Each block that
+ *  holds blocks is replaced by its parts, loose words and values in a block of its own kind. The caret stays where it was. */
+export function flatten(root: HTMLElement) {
+  const selection = document.getSelection();
+  const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+  const [node, offset] = range ? [range.startContainer, range.startOffset] : [null, 0];
+  const child = node && !(node instanceof Text) ? (node.childNodes[offset] ?? null) : null; // the caret as "before this node"
+  const holder = () => Array.from(root.children).find((c) => c.tagName !== "UL" && c.tagName !== "OL" && BLOCK_TAGS.has(c.tagName) && Array.from(c.children).some((k) => BLOCK_TAGS.has(k.tagName)));
+  for (let block = holder(); block; block = holder()) {
+    const parts: Node[] = [];
+    let loose: HTMLElement | null = null;
+    for (const part of Array.from(block.childNodes)) {
+      if (part instanceof HTMLElement && BLOCK_TAGS.has(part.tagName)) {
+        loose = null;
+        parts.push(part);
+      } else if (loose || part.nodeType !== Node.TEXT_NODE || part.textContent!.trim()) {
+        if (!loose) parts.push((loose = document.createElement(block.tagName)));
+        loose.append(part);
+      }
+    }
+    block.replaceWith(...parts);
+  }
+  if (!selection || !node) return;
+  if (node instanceof Text && node.isConnected) selection.collapse(node, offset);
+  else if (child?.isConnected && child.parentNode) selection.collapse(child.parentNode, Array.prototype.indexOf.call(child.parentNode.childNodes, child));
+  else if (node.isConnected) selection.collapse(node, Math.min(offset, node.childNodes.length));
+}
+
 /** The first or last place in a part where a caret can type (QF-5): inside its first or last line, before the line's closing <br>. */
 export function edgeOf(root: Node, start: boolean): [Node, number] {
   let node = root;
@@ -286,12 +318,17 @@ function copyWords(event: ClipboardEvent<HTMLDivElement>) {
 // lost, and the selectionchange that moves it out can come after the first key
 function besideValue(event: MouseEvent<HTMLDivElement>) {
   const value = event.target instanceof Element ? event.target.closest("[data-merge]") : null;
-  if (!value) return;
+  // fix round 1 (I3): a left click only: a right-click keeps the selection, so Copy has something to copy
+  if (!value || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey) return;
   event.preventDefault();
   event.currentTarget.focus({ preventScroll: true });
   const box = value.getBoundingClientRect();
   const at = outOfValue(value, event.clientX < box.left + box.width / 2 ? 0 : value.childNodes.length);
-  if (at) document.getSelection()?.collapse(at[0], at[1]);
+  const selection = document.getSelection();
+  if (!at || !selection) return;
+  // and Shift+click grows the selection to the side of the value clicked (each browser did its own thing, or nothing)
+  if (event.shiftKey && selection.rangeCount > 0) selection.extend(at[0], at[1]);
+  else selection.collapse(at[0], at[1]);
 }
 
 // QF-5: before a key acts, a caret left inside a value (Home, End or an arrow put it there) moves out of it, so the key types beside it
@@ -467,7 +504,14 @@ export function DocumentWriter({
 
   // back into the section where the cursor was (or the first), with its selection, to run a command there
   function restore(): HTMLElement | null {
-    const at = saved.current;
+    let at = saved.current;
+    // fix round 1 (I1): a caret placed just before a toolbar control was used, whose selectionchange has not come yet, counts too (the
+    // section's focus had cleared the place kept from another section, so the command went to the first section)
+    const live = document.getSelection();
+    if (!at && live && live.rangeCount > 0) {
+      const now = live.getRangeAt(0);
+      for (const [section, root] of roots.current) if (root.contains(now.startContainer)) at = { section, range: now.cloneRange() };
+    }
     const root = (at && roots.current.get(at.section)) ?? roots.current.values().next().value ?? null;
     if (!root) return null;
     root.focus();
@@ -479,9 +523,11 @@ export function DocumentWriter({
     return root;
   }
   function command(name: string, value?: string) {
-    if (!restore()) return;
+    const root = restore();
+    if (!root) return;
     document.execCommand("defaultParagraphSeparator", false, "p");
     document.execCommand(name, false, value);
+    if (name === "insertUnorderedList" || name === "insertOrderedList") flatten(root);
     setMarks(currentMarks());
   }
 
@@ -515,15 +561,15 @@ export function DocumentWriter({
     range.deleteContents();
     const node = chip(merge);
     range.insertNode(node);
-    // QF-5: a value never touches another one, and has text after it for the caret: with none, browsers put the caret in the value
-    const beside = (n: Node | null, side: "previousSibling" | "nextSibling") => {
+    // QF-5: a value never touches another one: a space between them. Nothing else is added (fix round 1, M2: a no-break space after it
+    // showed as a stray space before what was typed there later); the caret lands right after it
+    const value = (n: Node | null, side: "previousSibling" | "nextSibling") => {
       while (n instanceof Text && !n.data) n = n[side];
-      return n;
+      return !!(n as HTMLElement | null)?.dataset?.merge;
     };
-    if ((beside(node.previousSibling, "previousSibling") as HTMLElement | null)?.dataset?.merge) node.before(" ");
-    let after = beside(node.nextSibling, "nextSibling");
-    if (!(after instanceof Text)) node.after((after = document.createTextNode("\u00a0"))); // a space the line's end keeps (read as " ")
-    range.setStart(after, 0);
+    if (value(node.previousSibling, "previousSibling")) node.before(" ");
+    if (value(node.nextSibling, "nextSibling")) node.after(" ");
+    range.setStartAfter(node);
     range.collapse(true);
     selection?.removeAllRanges();
     selection?.addRange(range);
@@ -596,7 +642,6 @@ export function DocumentWriter({
     if (!checked.success) return { error: checked.error.issues[0]?.message ?? "Check the document" };
     return { content: checked.data, logo };
   }
-  useImperativeHandle(api, () => ({ read: content }));
 
   async function showPreview() {
     setTab("preview");
@@ -640,6 +685,15 @@ export function DocumentWriter({
     to.focus();
   }
   const tool = (first = false) => ({ "data-tool": true, tabIndex: first ? 0 : -1, onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() });
+
+  // fix round 1 (M4): the missing-box message's button takes the person to Add a signing box
+  useImperativeHandle(api, () => ({
+    read: content,
+    goToBoxes: () => {
+      const button = document.getElementById(`${menuId}-box-button`);
+      if (button) rove(button);
+    },
+  }));
 
   // QF-5: a click on the page but not on its text (above it, below it, between boxes) puts the caret in the nearest part, at its start when
   // the click is above it, else at its end
@@ -785,7 +839,7 @@ export function DocumentWriter({
           </div>
 
           {menu === "value" && (
-            <div id={`${menuId}-value`} role="group" aria-label="Insert a value" className="mx-auto mb-4 flex max-w-[51rem] flex-col gap-2 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
+            <div id={`${menuId}-value`} role="group" aria-label="Insert a value" className="mx-auto mb-4 flex max-w-[44rem] flex-col gap-2 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {GROUPS.map(([group, keys]) => (
                   <div key={group} role="group" aria-label={group} className="flex flex-col gap-1">
@@ -802,7 +856,7 @@ export function DocumentWriter({
             </div>
           )}
           {menu === "box" && (
-            <div id={`${menuId}-box`} role="group" aria-label="Add a signing box" className="mx-auto mb-4 flex max-w-[51rem] flex-col gap-3 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
+            <div id={`${menuId}-box`} role="group" aria-label="Add a signing box" className="mx-auto mb-4 flex max-w-[44rem] flex-col gap-3 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
               <fieldset className="flex flex-col gap-1.5">
                 <legend className="mb-1 text-sm font-medium">Kind of box</legend>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
