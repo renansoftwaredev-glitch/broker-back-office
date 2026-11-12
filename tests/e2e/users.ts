@@ -230,6 +230,17 @@ async function addMembership(agencyId: number, userId: string, role: Role, clien
   if (error) throw error;
 }
 
+// A second agency's membership for an account that already belongs to one. QF-3 SA1: add_agency_member (the invite path) refuses that
+// (CR041), but the state exists: the demo owner is in their own agency and the demo one (scripts/seed-demo.ts writes it straight in). So
+// it is written straight in here too, with the service role, and the staff member's clients with it.
+async function addSecondMembership(agencyId: number, userId: string, role: Role, clientIds: number[] = []) {
+  const admin = adminClient();
+  must(await admin.from("agency_members").insert({ agency_id: agencyId, user_id: userId, role }).select("id"), "add the second membership");
+  if (clientIds.length) {
+    must(await admin.from("client_assignments").insert(clientIds.map((c) => ({ agency_id: agencyId, client_id: c, user_id: userId }))).select("client_id"), "assign the clients");
+  }
+}
+
 // Assigns an existing staff member to clients created after their membership (each client's own agency), as the Team page's "Assign
 // clients" would. Clients already assigned stay as they are. Never assign e2e staff to an ai-agency client of shared data (ruling TR3);
 // a spec may assign its own staff to an ai-agency client it created itself (ruling TR6).
@@ -401,7 +412,7 @@ export async function addToSingleAgency(email: string, clientIds: number[]) {
   const { data: agencies, error } = await admin.from("agencies").select("id").eq("is_demo", false).limit(2);
   if (error) throw error;
   if (agencies.length !== 1) throw new Error("The e2e suite expects a single agency.");
-  await addMembership(agencies[0]!.id, user.id, "staff", clientIds);
+  await addSecondMembership(agencies[0]!.id, user.id, "staff", clientIds);
 }
 
 // A client made straight in the database, as if another person had created it in another session. Goes into the single agency
@@ -448,7 +459,7 @@ export async function seedAgencyWhereStaff(email: string): Promise<{ agencyId: n
   if (error) throw error;
   const { data: client, error: clientError } = await admin.from("clients").insert({ agency_id: agency.id, name: "HQ Delta", timezone: "UTC" }).select("id").single();
   if (clientError) throw clientError;
-  await addMembership(agency.id, user.id, "staff", [client.id]);
+  await addSecondMembership(agency.id, user.id, "staff", [client.id]);
   const today = localDate(new Date(), "UTC");
   const { error: billingError } = await admin
     .from("client_billing")
