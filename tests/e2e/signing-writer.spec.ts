@@ -131,6 +131,21 @@ test("a person writes a document by hand, previews it and saves it, and it opens
   await page.keyboard.type("!");
   expect(await lineOf(page, "Call ")).toBe("Call [contact.first_name] [business.phone]! is the line");
 
+  // fix round 1 (I2): End from a line that starts with a value reaches the line's end, not the value's
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await value(page, "First name");
+  await page.keyboard.type(", welcome back.");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("End");
+  await page.keyboard.type("X");
+  expect(await lineOf(page, ", welcome back")).toBe("[contact.first_name], welcome back.X");
+  // a line that ends with a value and a typed space (fix round 1, M1: once reopened, Home still works on it in Firefox)
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Signed by ");
+  await value(page, "First name");
+  await page.keyboard.type(" ");
+
   // 5. both lists, then bold and italic (the buttons say when they are on)
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
@@ -174,6 +189,8 @@ test("a person writes a document by hand, previews it and saves it, and it opens
     "Dear [contact.first_name], welcome.",
     "Page break",
     "Call [contact.first_name] [business.phone]! is the line",
+    "[contact.first_name], welcome back.X",
+    "Signed by [contact.first_name]",
     "- First bullet",
     "- Second bullet",
     "1. Step one",
@@ -197,6 +214,79 @@ test("a person writes a document by hand, previews it and saves it, and it opens
   await hydrated(page);
   await expect(page.getByLabel("Write it here")).toBeChecked();
   expect(await written(page)).toEqual(before);
+
+  // fix round 1 (I2, M1), on the reopened page: End from a line that starts with a value; Home from the end of one that ends with a value
+  await clickLetter(page, sheet, "back", 1);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("End");
+  await page.keyboard.type("Y");
+  expect(await lineOf(page, ", welcome back")).toBe("[contact.first_name], welcome back.XY");
+  const signed = sheet.locator("p", { hasText: "Signed by" });
+  await signed.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  const end = (await signed.boundingBox())!;
+  await page.mouse.click(end.x + end.width - 2, end.y + end.height / 2);
+  await page.keyboard.press("Home");
+  await page.keyboard.type("Z");
+  expect(await lineOf(page, "Signed by")).toBe("ZSigned by [contact.first_name]");
+});
+
+// Fix round 1 (I1, M5): Chromium and WebKit's list commands nested the list and everything after it in one paragraph, so a box or a break
+// went after all of it, and the style menu read the wrong line. Each lands after the paragraph or list the caret is in.
+test("a box and a page break land after the list or paragraph the caret is in, and the style menu shows a heading after a list", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginWithMfa(page);
+  await page.goto(`/clients/${clientId}/documents/templates/new`);
+  await hydrated(page);
+  await page.getByLabel("Write it here").click();
+  const sheet = page.locator("#writer-page");
+  await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  const box = (await sheet.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.type("Intro");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  await page.keyboard.type("First bullet");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Second bullet");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Terms apply.");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Payment is due.");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Last words.");
+  expect(await written(page)).toEqual(["Intro", "- First bullet", "- Second bullet", "Terms apply.", "Payment is due.", "Last words."]);
+
+  // M5: the panels are as wide as the page
+  await page.getByRole("button", { name: "Insert a value" }).click();
+  expect(Math.round((await page.getByRole("group", { name: "Insert a value" }).boundingBox())!.width)).toBe(Math.round(box.width));
+  await page.keyboard.press("Escape");
+
+  await clickLetter(page, sheet, "Second bullet", 3);
+  await page.getByRole("button", { name: "Add a signing box" }).click();
+  const panel = page.getByRole("group", { name: "Add a signing box" });
+  expect(Math.round((await panel.boundingBox())!.width)).toBe(Math.round(box.width));
+  await panel.getByRole("button", { name: "Add it after this paragraph" }).click();
+  await expect(page.getByRole("group", { name: "Signature box for signer 1 (Client)" })).toBeFocused();
+  expect(await written(page)).toEqual(["Intro", "- First bullet", "- Second bullet", "Signature box for signer 1 (Client)", "Terms apply.", "Payment is due.", "Last words."]);
+
+  await clickLetter(page, sheet, "Terms", 2);
+  await page.getByRole("button", { name: "Page break" }).click();
+  await expect(page.getByRole("group", { name: "Page break" })).toBeFocused();
+  expect(await written(page)).toEqual(["Intro", "- First bullet", "- Second bullet", "Signature box for signer 1 (Client)", "Terms apply.", "Page break", "Payment is due.", "Last words."]);
+
+  // a heading on the line after the list: the style menu, by keyboard, then it shows Heading whenever the caret is back on that line
+  await clickLetter(page, sheet, "Payment", 2);
+  const style = page.getByLabel("Text style");
+  await expect(style).toHaveValue("paragraph");
+  await style.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(sheet.locator("h3")).toHaveText("Payment is due.");
+  await clickLetter(page, sheet, "Last", 2);
+  await expect(style).toHaveValue("paragraph");
+  await clickLetter(page, sheet, "Payment", 2);
+  await expect(style).toHaveValue("heading");
 });
 
 test("on a phone the page keeps a page's shape, values stay inside it, the caret after them types, and a missing box is said plainly", async ({ page }) => {
@@ -224,18 +314,34 @@ test("on a phone the page keeps a page's shape, values stay inside it, the caret
   }
   await page.keyboard.press("Control+End");
   await page.keyboard.type("X");
-  expect(await lineOf(page, "Dear ")).toBe("Dear [contact.first_name] [business.phone] X");
+  // fix round 1 (M2): typed later at the line's end, right after the value, with no stray space
+  expect(await lineOf(page, "Dear ")).toBe("Dear [contact.first_name] [business.phone]X");
   // a click in the page's top margin types at the start of the text
   await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const top = (await sheet.boundingBox())!;
   await page.mouse.click(top.x + top.width / 2, top.y + 6);
   await page.keyboard.type("Hi ");
-  expect(await lineOf(page, "Dear ")).toBe("Hi Dear [contact.first_name] [business.phone] X");
+  expect(await lineOf(page, "Dear ")).toBe("Hi Dear [contact.first_name] [business.phone]X");
   // a click on a value's left half (on its words, not its edge) types before it
   const phone = (await text.locator("[data-merge='business.phone']").boundingBox())!;
   await page.mouse.click(phone.x + phone.width * 0.35, phone.y + phone.height / 2);
   await page.keyboard.type("+");
-  expect(await lineOf(page, "Dear ")).toBe("Hi Dear [contact.first_name] +[business.phone] X");
+  expect(await lineOf(page, "Dear ")).toBe("Hi Dear [contact.first_name] +[business.phone]X");
+  // fix round 1 (I3): Shift+click on a value extends the selection; a right-click on a value keeps it (Copy has something to copy)
+  const selected = () => page.evaluate(() => document.getSelection()!.toString());
+  await page.keyboard.press("Home");
+  const later = (await text.locator("[data-merge='business.phone']").boundingBox())!;
+  await page.keyboard.down("Shift");
+  await page.mouse.click(later.x + later.width * 0.8, later.y + later.height / 2);
+  await page.keyboard.up("Shift");
+  expect(await selected()).toContain("Business phone");
+  await page.keyboard.press("Control+a");
+  const all = await selected();
+  expect(all).toContain("Contact first name");
+  const first = (await text.locator("[data-merge='contact.first_name']").boundingBox())!;
+  await page.mouse.click(first.x + first.width / 2, first.y + first.height / 2, { button: "right" });
+  expect(await selected()).toBe(all);
+  await page.keyboard.press("Escape");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   await page.getByRole("tab", { name: "Preview pages" }).click();
@@ -243,5 +349,8 @@ test("on a phone the page keeps a page's shape, values stay inside it, the caret
   await page.getByRole("tab", { name: "Write" }).click();
   await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").click();
   await page.getByRole("button", { name: "Save template" }).click();
-  await expect(page.locator("#template-error")).toHaveText("Add a signature box for signer 1 (Client).");
+  // fix round 1 (M4): the words of the button, and a way to it
+  await expect(page.locator("#template-error")).toHaveText("Add a signing box of the kind Signature for signer 1 (Client).");
+  await page.getByRole("button", { name: "Go to Add a signing box" }).click();
+  await expect(page.getByRole("button", { name: "Add a signing box", exact: true })).toBeFocused();
 });

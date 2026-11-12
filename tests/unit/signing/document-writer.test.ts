@@ -2,7 +2,7 @@
 import { act, createElement, type RefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
-import { DocumentWriter, edgeOf, outOfValue, type WriterApi } from "@/components/document-writer";
+import { DocumentWriter, edgeOf, flatten, outOfValue, type WriterApi } from "@/components/document-writer";
 import { type WrittenDocument, writtenSchema } from "@/lib/signing/document";
 
 // Task QF-5: the writer's read and draw, through the real component in a DOM: what it is given comes back exactly (every block kind, the
@@ -95,15 +95,52 @@ test("a value inserted at the end of a line, then another, never touch, and the 
     click(name, document.querySelector('[role="group"][aria-label="Insert a value"]')!);
   }
   const p = section(1).querySelector("p")!;
-  const tokens = Array.from(p.childNodes, (n) => (n instanceof HTMLElement && n.dataset.merge ? `[${n.dataset.merge}]` : n.nodeName === "BR" ? "<br>" : n.textContent));
-  expect(tokens.filter((t) => t !== "").join("|")).toBe("[contact.first_name]| |[business.phone]| |<br>");
+  const tokens = () => Array.from(p.childNodes, (n) => (n instanceof HTMLElement && n.dataset.merge ? `[${n.dataset.merge}]` : n.nodeName === "BR" ? "<br>" : n.textContent)).filter((t) => t !== "");
+  // fix round 1 (M2): nothing after the last value, so what is typed later at the line's end follows it with no stray space
+  expect(tokens().join("|")).toBe("[contact.first_name]| |[business.phone]|<br>");
   const selection = document.getSelection()!;
-  expect(selection.anchorNode?.previousSibling).toBe(p.querySelector("[data-merge='business.phone']"));
-  expect(selection.anchorOffset).toBe(0);
+  const phone = p.querySelector("[data-merge='business.phone']")!;
+  expect(selection.anchorNode).toBe(p);
+  expect(p.childNodes[selection.anchorOffset - 1]).toBe(phone);
   expect(api.current!.read()).toEqual({
-    content: { blocks: [{ type: "paragraph", lines: [[{ merge: "contact.first_name" }, { text: " " }, { merge: "business.phone" }, { text: " " }]] }] },
+    content: { blocks: [{ type: "paragraph", lines: [[{ merge: "contact.first_name" }, { text: " " }, { merge: "business.phone" }]] }] },
     logo: null,
   });
+  // a value inserted right before another one gets a space after it too
+  selection.collapse(p, 0);
+  click("Insert a value");
+  click("Email", document.querySelector('[role="group"][aria-label="Insert a value"]')!);
+  expect(tokens().join("|")).toBe("[contact.email]| |[contact.first_name]| |[business.phone]|<br>");
+});
+
+test("a space typed after a value at a line's end opens again as a no-break space, so it does not collapse (fix round 1, M1)", () => {
+  const written = writtenSchema.parse({ blocks: [{ type: "paragraph", lines: [[{ text: "Hi " }, { merge: "contact.first_name" }, { text: " " }], [{ merge: "contact.first_name" }, { text: " " }, { merge: "business.phone" }]] }] });
+  const api = open(written);
+  const p = section(1).querySelector("p")!;
+  const texts = Array.from(p.childNodes).filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent);
+  // the line's end: no-break; between two values: a plain space, so the line may still break there
+  expect(texts).toEqual(["Hi ", String.fromCharCode(0xa0), " "]);
+  expect(api.current!.read()).toEqual({ content: written, logo: null });
+});
+
+test("flatten takes the lists Chromium and WebKit nest in a paragraph out to the top, keeps the caret, and keeps other blocks (fix round 1, I1)", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  const el = (tag: string, children: (Node | string)[]) => {
+    const e = document.createElement(tag);
+    e.append(...children);
+    return e;
+  };
+  const after = document.createTextNode("After the lists");
+  root.append(
+    el("p", ["Intro"]),
+    el("p", [el("ul", [el("li", ["First"]), el("li", ["Second"])]), el("p", [el("ol", [el("li", ["Step"])]), el("p", [after])]), "Tail ", el("b", ["bold"])]),
+    el("h3", ["Title"]),
+  );
+  document.getSelection()!.collapse(after, 5);
+  flatten(root);
+  expect(root.innerHTML).toBe("<p>Intro</p><ul><li>First</li><li>Second</li></ul><ol><li>Step</li></ol><p>After the lists</p><p>Tail <b>bold</b></p><h3>Title</h3>");
+  expect(document.getSelection()!.anchorNode).toBe(after);
+  expect(document.getSelection()!.anchorOffset).toBe(5);
 });
 
 test("a caret inside a value's own text is moved out of it: before the value from its start, else after it", () => {
