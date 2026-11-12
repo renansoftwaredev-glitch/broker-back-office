@@ -751,7 +751,7 @@ export function DocumentWriter({
             </div>
           )}
 
-          <div className="mx-auto max-w-[51rem] rounded-sm bg-white px-4 py-6 text-[0.9375rem] leading-relaxed text-neutral-900 shadow-md sm:px-[4.5rem] sm:py-16">
+          <div id="writer-page" className="mx-auto max-w-[51rem] rounded-sm bg-white px-4 py-6 text-[0.9375rem] leading-relaxed text-neutral-900 shadow-md sm:px-[4.5rem] sm:py-16">
             {logo && (
               <div className="mb-6 flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element -- a PNG made in this browser, as a data address */}

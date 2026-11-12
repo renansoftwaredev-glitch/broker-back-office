@@ -1,0 +1,136 @@
+// @vitest-environment happy-dom
+import { act, createElement, type RefObject } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, test, vi } from "vitest";
+import { DocumentWriter, edgeOf, outOfValue, type WriterApi } from "@/components/document-writer";
+import { type WrittenDocument, writtenSchema } from "@/lib/signing/document";
+
+// Task QF-5: the writer's read and draw, through the real component in a DOM: what it is given comes back exactly (every block kind, the
+// logo), lists a browser nests inside a paragraph are read as lists, values never touch, and a caret inside a value is moved out of it.
+vi.mock("@/lib/actions/signing", () => ({ previewWrittenDocument: vi.fn() }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// happy-dom has no editing commands (the browsers' own); the writer asks them for the toolbar's pressed states only here
+Object.assign(document, { queryCommandState: () => false, execCommand: () => false });
+
+const LOGO = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+const SIGNERS = [
+  { key: 0, role: "Client" },
+  { key: 1, role: "Owner" },
+];
+let root: Root | null = null;
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.replaceChildren();
+});
+
+function open(initial: WrittenDocument | null, logo: string | null = null): RefObject<WriterApi | null> {
+  const api: RefObject<WriterApi | null> = { current: null };
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  act(() => root!.render(createElement(DocumentWriter, { clientId: 1, initial, initialLogo: logo, signers: SIGNERS, title: () => "Agreement", api })));
+  return api;
+}
+const section = (n: number) => document.querySelector<HTMLElement>(`[role="textbox"][aria-label="Document text, part ${n}"]`)!;
+const click = (name: string, within: ParentNode = document) =>
+  act(() => [...within.querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name)!.click());
+
+test("a written document comes back from the writer exactly as it went in: every block kind, values, a signing box, a page break, the logo", () => {
+  const written = writtenSchema.parse({
+    blocks: [
+      { type: "heading", lines: [[{ text: "Service agreement" }]] },
+      { type: "subheading", lines: [[{ text: "The parties" }]] },
+      {
+        type: "paragraph",
+        lines: [
+          [{ text: "Plain, " }, { text: "bold", bold: true }, { text: ", " }, { text: "italic", italic: true }, { text: " and " }, { text: "both", bold: true, italic: true }],
+          [{ text: "Dear " }, { merge: "contact.first_name" }, { text: ", from " }, { merge: "business.name" }, { text: "." }],
+        ],
+      },
+      { type: "bullets", lines: [[{ text: "First" }], [{ text: "Call " }, { merge: "business.phone" }, { text: " today" }]] },
+      { type: "numbers", lines: [[{ text: "Step one" }], [{ text: "Step two", bold: true }]] },
+      { type: "field", kind: "signature", signer: 1, label: "Your signature", required: true },
+      { type: "page_break" },
+      { type: "paragraph", lines: [[{ text: "Page two." }]] },
+      { type: "field", kind: "text", signer: 2, label: null, required: false },
+      { type: "field", kind: "date_signed", signer: 2, label: null, required: true },
+    ],
+  });
+  const api = open(written, LOGO);
+  expect(api.current!.read()).toEqual({ content: written, logo: LOGO });
+});
+
+test("lists that Chromium and WebKit nest inside a paragraph are read as lists (their list commands make <p><ul>…</ul></p>)", () => {
+  const api = open(null);
+  const root = section(1);
+  // as the browsers' insertUnorderedList and insertOrderedList leave it, which an HTML parser never makes: built node by node
+  const el = (tag: string, children: (Node | string)[]) => {
+    const e = document.createElement(tag);
+    e.append(...children);
+    return e;
+  };
+  root.replaceChildren(
+    el("p", ["Intro"]),
+    el("p", [el("ul", [el("li", [el("i", ["First bullet"])]), el("li", ["Second bullet"])]), el("p", [el("ol", [el("li", ["Step one"])])])]),
+    el("p", ["After"]),
+  );
+  expect(api.current!.read()).toEqual({
+    content: {
+      blocks: [
+        { type: "paragraph", lines: [[{ text: "Intro" }]] },
+        { type: "bullets", lines: [[{ text: "First bullet", italic: true }], [{ text: "Second bullet" }]] },
+        { type: "numbers", lines: [[{ text: "Step one" }]] },
+        { type: "paragraph", lines: [[{ text: "After" }]] },
+      ],
+    },
+    logo: null,
+  });
+});
+
+test("a value inserted at the end of a line, then another, never touch, and the caret lands right after the last one", () => {
+  const api = open(null);
+  document.getSelection()!.collapse(section(1).querySelector("p"), 0); // as a click in the empty page leaves it
+  for (const name of ["First name", "Business phone"]) {
+    click("Insert a value");
+    click(name, document.querySelector('[role="group"][aria-label="Insert a value"]')!);
+  }
+  const p = section(1).querySelector("p")!;
+  const tokens = Array.from(p.childNodes, (n) => (n instanceof HTMLElement && n.dataset.merge ? `[${n.dataset.merge}]` : n.nodeName === "BR" ? "<br>" : n.textContent));
+  expect(tokens.filter((t) => t !== "").join("|")).toBe("[contact.first_name]| |[business.phone]| |<br>");
+  const selection = document.getSelection()!;
+  expect(selection.anchorNode?.previousSibling).toBe(p.querySelector("[data-merge='business.phone']"));
+  expect(selection.anchorOffset).toBe(0);
+  expect(api.current!.read()).toEqual({
+    content: { blocks: [{ type: "paragraph", lines: [[{ merge: "contact.first_name" }, { text: " " }, { merge: "business.phone" }, { text: " " }]] }] },
+    logo: null,
+  });
+});
+
+test("a caret inside a value's own text is moved out of it: before the value from its start, else after it", () => {
+  const p = document.body.appendChild(document.createElement("p"));
+  p.innerHTML = 'Dear <span contenteditable="false" data-merge="contact.first_name">Contact first name<span class="sr-only"> (filled in from the record)</span></span>, hi';
+  const value = p.querySelector<HTMLElement>("[data-merge]")!;
+  const words = value.firstChild!;
+  expect(outOfValue(words, 0)).toEqual([p.firstChild, 5]);
+  expect(outOfValue(words, 7)).toEqual([p.lastChild, 0]);
+  expect(outOfValue(value.lastChild!.firstChild!, 3)).toEqual([p.lastChild, 0]);
+  expect(outOfValue(value, 0)).toEqual([p.firstChild, 5]);
+  // no text next to it: the paragraph's own place before or after the value
+  p.replaceChildren(value, document.createElement("br"));
+  expect(outOfValue(words, 0)).toEqual([p, 0]);
+  expect(outOfValue(words, 18)).toEqual([p, 1]);
+  // outside any value: nothing to move
+  expect(outOfValue(p, 1)).toBeNull();
+});
+
+test("a click on the page's margin types at the first or last place of the nearest part: inside its line, before the line's closing <br>", () => {
+  const part = document.body.appendChild(document.createElement("div"));
+  part.innerHTML = "<h3>Title</h3><p>Words <b>bold</b></p>";
+  expect(edgeOf(part, true)).toEqual([part.querySelector("h3")!.firstChild, 0]);
+  expect(edgeOf(part, false)).toEqual([part.querySelector("b")!.firstChild, 4]);
+  part.innerHTML = "<p><br></p>";
+  expect(edgeOf(part, true)).toEqual([part.firstChild, 0]);
+  expect(edgeOf(part, false)).toEqual([part.firstChild, 0]);
+  part.innerHTML = "<ul><li>One</li><li>Two</li></ul>";
+  expect(edgeOf(part, false)).toEqual([part.querySelectorAll("li")[1]!.firstChild, 3]);
+});
