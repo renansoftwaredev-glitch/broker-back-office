@@ -1,7 +1,7 @@
 // Documents & Contracts, fields and templates (engine Task 85b), end to end against the local Supabase and its Storage: an owner (signed in,
 // TOTP verified) saves a template on a contract PDF with its signers and fields; a workflow step sends it when a deal enters Contract out
 // (the service role through signing_send_from_template, review C2); two signers fill their own fields and sign, and the signed copy draws
-// every field; the template's PDF opens only through vault_open with a fresh code. Email goes to a fake sender.
+// every field; the template's PDF opens only through vault_open with a code in this sign-in (C490). Email goes to a fake sender.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -288,7 +288,7 @@ test("two signers fill their own fields and the final PDF draws every field", as
   expect(events).toHaveLength(2);
 });
 
-test("the template PDF opens only through vault_open with fresh MFA", async () => {
+test("the template PDF opens only through vault_open with MFA in this sign-in", async () => {
   const templateId = await saveTemplate("Opening", [{ position: 1, role: "Client", signer: "contact" }], [field(1, "signature", 1, 0.8)]);
   // vault_open's own rows (a reason, or a refusal); signing_document_key's reads have neither
   const opens = async () =>
@@ -310,14 +310,14 @@ test("the template PDF opens only through vault_open with fresh MFA", async () =
   expect((await pdfGet(templateId)).status).toBe(403);
   expect((await opens()).length).toBe(before + 2);
 
-  // the owner's code is older than 5 minutes: vault_open asks for a fresh one (401), and nothing is read
+  // C490 (EN779): the code is asked once per sign-in, not every 5 minutes. A code verified 10 minutes ago, in a refreshed token of the
+  // same live session, still opens the file, and the open is logged
   superuserExec(`update auth.mfa_amr_claims set updated_at = now() - interval '10 minutes', created_at = now() - interval '10 minutes'
                  where session_id in (select id from auth.sessions where user_id = '${owner.id}')`);
   const refreshed = await (owner.client as { auth: { refreshSession(): Promise<{ error: unknown }> } }).auth.refreshSession();
   expect(refreshed.error).toBeNull();
   session.client = owner.client;
-  const stale = await pdfGet(templateId);
-  expect(stale.status).toBe(401);
-  expect(await stale.text()).toBe("Enter a code from your authenticator app to open the document.");
-  expect((await opens()).at(-1)).toMatchObject({ action: "failed_attempt", refusal: "STEP_UP" });
+  const later = await pdfGet(templateId);
+  expect(later.status).toBe(200);
+  expect((await opens()).at(-1)).toEqual({ action: "download", reason: "review", refusal: null });
 });
