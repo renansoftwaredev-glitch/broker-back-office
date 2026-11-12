@@ -127,7 +127,7 @@ set local engine.bulk = on;
 insert into contacts (client_id, first_name, created_at)
   select c.id, 'Old' || g, timestamptz '2020-01-01' + g * interval '1 second' from clients c, generate_series(1, 10000) g where c.name = 'A';
 set local engine.bulk = off;
-set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select is(count_contacts((select a from fx), ''), 10001::bigint, 'past 10,000 the count stops at 10,001 (the page says "more than 10,000")');
 select is((select string_agg(first_name, ',') from search_contacts((select a from fx), '', '', p_after => (select id from contacts where first_name = 'Old2'))), 'Old1',
