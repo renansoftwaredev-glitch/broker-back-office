@@ -1,5 +1,9 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- C503: the session keeps A's zone. A time made as now() minus N days then lands on the local day N days back, even across a DST change.
+-- In UTC it did not: run in the last hour before midnight in New York after the November change, a submission 109 days back fell on
+-- the scorecard's first day (today - 108) and test 47 counted it.
+set local time zone 'America/New_York';
 -- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
 -- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
