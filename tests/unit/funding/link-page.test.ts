@@ -57,6 +57,24 @@ test("QF-6: an unnamed offer reads Offer {n} from a lender, on its heading and i
   expect(textOf(html)).not.toMatch(/A lender|Offer 2 from a lender/);
 });
 
+// Task QF-6 fix round 1 (ruling EN804, §13.5): a lender's attached disclosure waits for the client's consent: on a card with no lender name
+// there is no way to it, only the words saying when it opens; the choice is there all the same (EN661). A named card keeps its button.
+test("EN804: a card with no lender name shows no disclosure to view, only when it opens; the choice stays", () => {
+  const html = page({
+    offers: [
+      offerView({ ...MCA, id: 9, lender: null, disclosure_document_id: 31, client_choice: null, expired: false }),
+      offerView({ ...MCA, id: 10, lender: "Sample Funding", disclosure_document_id: 32, client_choice: null, expired: false }),
+    ],
+  });
+  const unnamed = textOf(article(html, "Offer 1 from a lender"));
+  expect(unnamed).not.toContain(LINK_COPY.openDisclosure);
+  expect(unnamed).toContain("The lender's disclosure opens once you agree to share with this lender.");
+  for (const words of [LINK_COPY.chooseOffer, LINK_COPY.declineOffer]) expect(unnamed, words).toContain(words);
+  const named = textOf(article(html, "Sample Funding"));
+  expect(named).toContain(LINK_COPY.openDisclosure);
+  expect(named).not.toContain("opens once you agree");
+});
+
 describe("C416: an offer shows its figures and the choice at once; the disclosure is there to view, never first", () => {
   const html = page({
     offers: [

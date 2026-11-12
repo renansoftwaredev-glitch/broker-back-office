@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { globSync } from "node:fs";
 import { POST as offersRoute } from "@/app/(public)/d/[token]/offers/route";
 import { SubmissionsPanel, type SubmissionRow } from "@/components/funding/submissions-panel";
-import { openDataKey } from "@/lib/vault/server";
+import { openDataKey, signedDownload } from "@/lib/vault/server";
 import { LinkPage } from "@/components/funding/link-page";
 import { askClientForStip, askClientForStips, deleteStip, publishOffer, saveOffer, saveStip, setSubmissionStatus } from "@/lib/actions/offers";
 import { CODE_MESSAGES } from "@/lib/actions/common";
@@ -817,6 +817,8 @@ describe("POST /d/[token]/offers", () => {
   beforeEach(() => {
     adminFake.reset();
     admin.client = adminFake.client();
+    // QF-6 fix round 1 (EN804): the client agreed to share with offer 9's lender, so its disclosure may open
+    adminFake.ok("rpc.link_offer_lenders", [{ offer_id: 9, lender: "Example Capital (Demo)" }]);
   });
 
   const OPENED = { document_id: 31, class: "lender_disclosure", storage_path: "7/0b0c0d0e-0000-4000-8000-000000000000", wrapped_key: "d3JhcHBlZA==", kek_version: "v1" };
@@ -839,7 +841,37 @@ describe("POST /d/[token]/offers", () => {
     for (const fn of ["rpc.link_disclosure_key", "rpc.link_disclosure_open"]) expect(adminFake.one(fn).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
     expect(adminFake.one("offers.select").filters).toEqual(expect.arrayContaining([["eq", "submissions.opportunities.contact_id", 11]])); // M1: the link's contact
     // fix round 2, N1: the figures are read before the open is logged, so the log is the last step before the answer
-    expect(adminFake.calls.map((c) => c.key)).toEqual(["rpc.document_link_resolve", "rpc.link_disclosure_key", "rpc.client_module_on", "offers.select", "rpc.link_disclosure_open"]);
+    expect(adminFake.calls.map((c) => c.key)).toEqual([
+      "rpc.document_link_resolve", "rpc.link_offer_lenders", "rpc.link_disclosure_key", "rpc.client_module_on", "offers.select", "rpc.link_disclosure_open",
+    ]);
+    expect(adminFake.one("rpc.link_offer_lenders").payload).toEqual({ p_client_id: 7, p_link_id: 3 }); // EN804: the consent rule first
+  });
+
+  // QF-6 fix round 1 (ruling EN804; §13.5): a lender's disclosure opens only once the client agreed to share with that lender, by the rule
+  // that names the lender on the card (link_offer_lenders). Asked for anyway (a guessed request), the route answers Not found and reads,
+  // signs and logs nothing; an offer the read does not list at all is refused the same way. A failed read is the usual retry message.
+  test("EN804: a disclosure whose lender the client has not agreed to share with is Not found, and nothing is read, signed or logged", async () => {
+    adminFake.ok("rpc.document_link_resolve", [LIVE]);
+    adminFake.ok("rpc.link_disclosure_key", OPENED);
+    adminFake.ok("rpc.link_disclosure_open", OPENED);
+    const signed = vi.mocked(signedDownload).mock.calls.length;
+    for (const names of [[{ offer_id: 9, lender: null }], [{ offer_id: 10, lender: "Example Capital (Demo)" }], []]) {
+      adminFake.ok("rpc.link_offer_lenders", names);
+      const refused = await posted({ offerId: 9, action: "disclosure" });
+      expect([refused.status, await refused.json()], JSON.stringify(names)).toEqual([404, { error: "Not found" }]);
+    }
+    expect(adminFake.all("rpc.link_disclosure_key")).toEqual([]);
+    expect(adminFake.all("rpc.link_disclosure_open")).toEqual([]);
+    expect(vi.mocked(signedDownload).mock.calls.length).toBe(signed);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    adminFake.fail("rpc.link_offer_lenders", failure("57014", "canceling statement due to statement timeout"));
+    const failed = await posted({ offerId: 9, action: "disclosure" });
+    expect([failed.status, await failed.json()]).toEqual([500, { error: "Try again" }]);
+    expect(adminFake.all("rpc.link_disclosure_key")).toEqual([]);
+    // choosing never waits on a disclosure or on the sharing (EN661): the choice goes through with the lender still unnamed
+    adminFake.ok("rpc.link_offer_lenders", [{ offer_id: 9, lender: null }]);
+    adminFake.ok("rpc.link_offer_choice", null);
+    expect(await (await posted({ offerId: 9, action: "choose", choice: "accepted" })).json()).toEqual({ ok: true });
   });
 
   test("fix round 1, M1: when the key does not open or the URL cannot be signed, nothing is logged as opened and the client is told to try again", async () => {

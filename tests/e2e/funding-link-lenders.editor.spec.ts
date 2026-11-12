@@ -14,7 +14,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, LINK_TEXTS, se
 // name. Real input only: clicks and page.keyboard. Screenshots for the design record.
 // Fix round 1: the numbered titles (review M2); the names without a reload on the file view and on the older link page, a deal outside the
 // funding route (review M3); and Enter in the revocation's note and in "Why replace" records nothing (review concern c), each checked after
-// a reload, before the button records it.
+// a reload, before the button records it. Ruling EN804: the lender's disclosure waits for the same consent: a card with no lender name says
+// when it opens and has no way to it, and the route refuses it to a request made anyway; once the client agrees, it is there.
 const ownerEmail = "e2e-qf6-lenders-owner@example.com";
 const CLIENT = "E2E QF6 Lenders";
 const LANTERN = "Lantern Term Capital (Demo)";
@@ -41,6 +42,15 @@ async function expectCards(page: Page, titles: string[], named: string[]) {
   expect([LANTERN, QUARRY].filter((n) => html.includes(n))).toEqual(named);
 }
 const UNNAMED = ["Offer 1 from a lender", "Offer 2 from a lender"];
+const DISCLOSURE_WAITS = "The lender's disclosure opens once you agree to share with this lender.";
+// EN804: the first card says when its disclosure opens and has no button for it, and the route refuses it to a request made anyway
+async function expectDisclosureWaits(page: Page, token: string, offerId: number) {
+  const first = page.getByRole("region", { name: LINK_COPY.offers }).getByRole("article").first();
+  await expect(first).toContainText(DISCLOSURE_WAITS);
+  await expect(page.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toHaveCount(0);
+  const asked = await page.request.post(`/d/${token}/offers`, { data: { offerId, action: "disclosure" } });
+  expect([asked.status(), await asked.json()]).toEqual([404, { error: "Not found" }]);
+}
 // the client ticks the data-sharing box and confirms, on the page as it is (no reload)
 async function agree(page: Page) {
   await page.getByRole("checkbox", { name: new RegExp(LINK_TEXTS.data_sharing.title) }).click();
@@ -50,7 +60,8 @@ async function agree(page: Page) {
 
 // the file: Decisions In, two published offers (submissions and offers come from the lender side, so by SQL), and the link's data-sharing
 // box replaced by one covering term loan lenders (what a client is asked never changes, so the seeded box is swapped before anything); the
-// bank statements already accepted. `older`: the deal is on the Renewals pipeline, outside the funding route, so the link shows the older page
+// bank statements already accepted; the first offer with the lender's disclosure attached. `older`: the deal is on the Renewals pipeline,
+// outside the funding route, so the link shows the older page
 async function offersFile(older = false) {
   const link = await seedDocumentLink(clientId);
   const deal = link.dealId;
@@ -63,15 +74,24 @@ async function offersFile(older = false) {
      insert into public.document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope) select client_id, link_id, 'authorization', 2, title, authorization_kind, text_id, '${scope}' from gone returning id`,
   );
   const lenders = localQuery<{ id: number }>(`select id from public.lenders where client_id = ${clientId} and name in ('${LANTERN}', '${QUARRY}') order by id`);
+  const offers: number[] = [];
   for (const [i, lender] of lenders.entries()) {
     const [submission] = localQuery<{ id: number }>(
       `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lender.id}, 'Term loan', '{}', 'offer', now() - interval '3 days') returning id`,
     );
-    localQuery(
+    const [offer] = localQuery<{ id: number }>(
       `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at)
        values (${clientId}, ${deal}, ${submission!.id}, ${6_000_000 - i * 1_000_000}, ${5_880_000 - i * 1_000_000}, 7200000, 120000, 'each week', 12, '1.2 factor', current_date + 6, now() - interval '1 day') returning id`,
     );
+    offers.push(offer!.id);
   }
+  // fix round 1 (EN804): the first offer has the lender's disclosure attached, as staff attach it (a vault row of the class; its file is not read here)
+  localQuery(
+    `with d as (insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+                select o.client_id, o.contact_id, o.id, 'lender_disclosure', 'lender-disclosure.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-qf6-disclosure'
+                from public.opportunities o where o.id = ${deal} returning id)
+     update public.offers set disclosure_document_id = (select id from d) where id = ${offers[0]} returning id`,
+  );
   localQuery(`update public.document_requests set status = 'accepted' where id = ${statements} returning id`);
   localQuery(
     older
@@ -81,7 +101,7 @@ async function offersFile(older = false) {
       : `update public.opportunities o set stage_id = s.id from public.pipeline_stages s join public.pipelines p on p.id = s.pipeline_id
          where o.id = ${deal} and p.client_id = o.client_id and p.key = 'business_funding' and s.key = 'decisions_in' returning o.id`,
   );
-  return link;
+  return { ...link, offers };
 }
 
 test.beforeAll(async () => {
@@ -114,10 +134,13 @@ test("an offer card names its lender only while the client's data sharing covers
   await expectCards(client, UNNAMED, []);
   await expectCards(phone, UNNAMED, []);
   await expect(client.getByRole("button", { name: "I choose this offer: Offer 2 from a lender" })).toHaveCount(1); // the hidden words too
+  await expectDisclosureWaits(client, link.token, link.offers[0]!);
 
   // the client ticks the data-sharing box and confirms: both lenders are named, without a reload
   await agree(client);
   await expectCards(client, [LANTERN, QUARRY], [LANTERN, QUARRY]);
+  await expect(client.getByRole("button", { name: `${LINK_COPY.openDisclosure}: ${LANTERN}` })).toBeVisible(); // EN804: now there, no reload
+  await expect(client.getByText(DISCLOSURE_WAITS)).toHaveCount(0);
   await shot(client, "offer-card-shared-1440");
 
   // staff, on the deal page: Enter in the revocation's note records nothing, also after a reload
@@ -159,6 +182,7 @@ test("an offer card names its lender only while the client's data sharing covers
     await hydrated(view);
     await expectCards(view, UNNAMED, []);
   }
+  await expectDisclosureWaits(client, link.token, link.offers[0]!);
   await shot(client, "offer-card-after-revoke-1440");
   await shot(phone, "offer-card-after-revoke-390");
 
