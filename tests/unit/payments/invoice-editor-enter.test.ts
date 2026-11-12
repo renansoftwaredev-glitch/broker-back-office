@@ -3,11 +3,14 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { InvoiceEditor } from "@/components/invoice-editor";
+import { pressEnter } from "../forms/enter";
 
 // Task QF-6 (QA-3 row 1, GETPAID-F01): Enter in a field of the invoice editor never sends. The browser's Enter in a field is its implicit
 // submission: a click on the form's default button, "Save and send", whose submit event names that button as the submitter too (checked in
-// Chromium, Firefox and WebKit), so the editor cancels the key itself. The real editor in a DOM; the browsers' own Enter is the e2e's
-// (invoice-enter.editor.spec.ts).
+// Chromium, Firefox and WebKit), so the editor cancels the key itself. The real editor in a DOM, with the browsers' Enter played by
+// pressEnter (tests/unit/forms/enter.ts): an Enter the editor does not cancel clicks Save and send, so the action mocks see a send. The
+// browsers' own Enter is the e2e's (invoice-enter.editor.spec.ts). Fix round 1: the two dropdowns too (review I1), and the "nothing was sent"
+// checks can fail (review M4).
 const actions = vi.hoisted(() => ({
   invoiceEditorOptions: vi.fn(),
   saveInvoiceDraft: vi.fn(),
@@ -31,7 +34,7 @@ afterEach(() => {
 async function open(startAs: "invoice" | "estimate" = "invoice") {
   actions.invoiceEditorOptions.mockResolvedValue({
     ok: true,
-    data: { taxRates: [], items: [], dueDays: 14, title: "Invoice", terms: null, lateFee: null, timezone: "America/Chicago", estimateDays: 30 },
+    data: { taxRates: [], items: [{ id: 7, name: "Filter", unit_cents: 2500, taxable: true }], dueDays: 14, title: "Invoice", terms: null, lateFee: null, timezone: "America/Chicago", estimateDays: 30 },
   });
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -47,17 +50,41 @@ function press(target: Element, key: string, composing = false) {
 }
 const field = (host: Element, label: string) => (label.startsWith("#") ? host.querySelector(label) : host.querySelector(`[aria-label="${label}"]`))!;
 
-test("Enter in any field of a new invoice or estimate is cancelled, so the browser never clicks Save and send for it", async () => {
+test("Enter in any field or dropdown of a new invoice or estimate is cancelled, so the browser never clicks Save and send for it", async () => {
   for (const startAs of ["invoice", "estimate"] as const) {
     const host = await open(startAs);
-    for (const label of ["Line 1: what it is", "Line 1: quantity", "Line 1: price", "Line 1: taxed", "#invoice-title"]) {
-      expect(press(field(host, label), "Enter"), `${startAs}: ${label}`).toBe(true);
+    const saved = [...host.querySelectorAll("select")].find((s) => s.options[0]?.text === "Add a saved item")!;
+    for (const [label, target] of [
+      ...["Line 1: what it is", "Line 1: quantity", "Line 1: price", "Line 1: taxed", "#invoice-title"].map((l) => [l, field(host, l)] as const),
+      ["Add a saved item", saved] as const,
+    ]) {
+      expect(pressEnter(target), `${startAs}: ${label}`).toBe(true);
     }
     act(() => root?.unmount());
   }
+  // a repeating invoice's "How often"
+  const host = await open();
+  const repeat = host.querySelector<HTMLInputElement>('input[name="plan-kind"][value="repeat"]')!;
+  act(() => repeat.click());
+  expect(pressEnter(host.querySelector("#plan-frequency")!), "How often").toBe(true);
+  expect(pressEnter(host.querySelector("#plan-interval")!), "Every").toBe(true);
   expect(actions.saveInvoiceDraft).not.toHaveBeenCalled();
   expect(actions.sendInvoice).not.toHaveBeenCalled();
   expect(actions.sendEstimate).not.toHaveBeenCalled();
+});
+
+test("pressEnter plays the browsers' Enter: in a field of a form that does not cancel it, it clicks the first submit button", () => {
+  const sent = vi.fn((event: SubmitEvent) => event.preventDefault());
+  const form = document.body.appendChild(document.createElement("form"));
+  form.innerHTML = '<input id="a"><input id="b"><select id="c"><option>One</option></select><button type="button">Draft</button><button type="submit">Send</button>';
+  form.addEventListener("submit", sent);
+  expect(pressEnter(form.querySelector("#a")!)).toBe(false);
+  expect(sent).toHaveBeenCalledTimes(1);
+  expect(pressEnter(form.querySelector("#c")!)).toBe(false); // a dropdown's Enter submits nothing
+  expect(sent).toHaveBeenCalledTimes(1);
+  form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled = true;
+  expect(pressEnter(form.querySelector("#b")!)).toBe(false); // a busy Send takes no Enter
+  expect(sent).toHaveBeenCalledTimes(1);
 });
 
 test("only Enter in a field is cancelled: other keys, Enter while a word is being composed, and a press of a button itself go on", async () => {

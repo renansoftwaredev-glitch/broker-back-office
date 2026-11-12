@@ -8,10 +8,13 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, LINK_TEXTS, se
 // Task QF-6 (QA-3 row 2, PUBLIC-F04; funding spec §13.5): a lender's name reaches the client only once the client agreed to share with that
 // lender. Before, the offer cards on the client's link named each lender from the start, and still after staff recorded the client's
 // revocation. Here a file at Decisions In with two published offers from two term lenders, on a link whose data-sharing box covers term
-// loan lenders by kind (so the box itself names no lender): before the client agrees each card reads "A lender" and the page holds neither
-// name; once the client ticks the box and confirms, both cards are named; once staff record the revocation on the deal page (the FUN-061
-// path), both read "A lender" again and the page holds neither name. Real input only: clicks and page.keyboard. Screenshots for the design
-// record.
+// loan lenders by kind (so the box itself names no lender): before the client agrees the cards read "Offer 1 from a lender" and "Offer 2
+// from a lender" and the page holds neither name; once the client ticks the box and confirms, both cards are named without a reload; once
+// staff record the revocation on the deal page (the FUN-061 path), they read "Offer {n} from a lender" again and the page holds neither
+// name. Real input only: clicks and page.keyboard. Screenshots for the design record.
+// Fix round 1: the numbered titles (review M2); the names without a reload on the file view and on the older link page, a deal outside the
+// funding route (review M3); and Enter in the revocation's note and in "Why replace" records nothing (review concern c), each checked after
+// a reload, before the button records it.
 const ownerEmail = "e2e-qf6-lenders-owner@example.com";
 const CLIENT = "E2E QF6 Lenders";
 const LANTERN = "Lantern Term Capital (Demo)";
@@ -30,20 +33,28 @@ async function open(browser: Browser, token: string, width: number) {
   await hydrated(page);
   return page;
 }
-// the offer cards' titles, and whether the page (its HTML, the hidden words and the page's data included) holds either lender's name
-async function cards(page: Page) {
+// the offer cards' titles (waiting for them), and the lender names the page holds (its HTML, the hidden words and the page's data included)
+async function expectCards(page: Page, titles: string[], named: string[]) {
   const offers = page.getByRole("region", { name: LINK_COPY.offers });
-  await expect(offers.getByRole("article")).toHaveCount(2);
+  await expect(offers.getByRole("article").getByRole("heading", { level: 3 })).toHaveText(titles, { timeout: PAGE_LOAD_MS });
   const html = await page.content();
-  return { titles: await offers.getByRole("article").getByRole("heading", { level: 3 }).allInnerTexts(), named: [LANTERN, QUARRY].filter((n) => html.includes(n)) };
+  expect([LANTERN, QUARRY].filter((n) => html.includes(n))).toEqual(named);
+}
+const UNNAMED = ["Offer 1 from a lender", "Offer 2 from a lender"];
+// the client ticks the data-sharing box and confirms, on the page as it is (no reload)
+async function agree(page: Page) {
+  await page.getByRole("checkbox", { name: new RegExp(LINK_TEXTS.data_sharing.title) }).click();
+  await page.getByRole("button", { name: LINK_COPY.confirm }).click();
+  await expect(page.getByText(LINK_COPY.choicesSaved)).toBeVisible({ timeout: PAGE_LOAD_MS });
 }
 
 // the file: Decisions In, two published offers (submissions and offers come from the lender side, so by SQL), and the link's data-sharing
-// box replaced by one covering term loan lenders (what a client is asked never changes, so the seeded box is swapped before anything)
-async function offersFile() {
+// box replaced by one covering term loan lenders (what a client is asked never changes, so the seeded box is swapped before anything); the
+// bank statements already accepted. `older`: the deal is on the Renewals pipeline, outside the funding route, so the link shows the older page
+async function offersFile(older = false) {
   const link = await seedDocumentLink(clientId);
   const deal = link.dealId;
-  const [, sharing] = localQuery<{ id: number }>(
+  const [statements, sharing] = localQuery<{ id: number }>(
     `select r.id from public.document_requests r join public.document_links k on k.id = r.link_id where k.opportunity_id = ${deal} order by r.position`,
   ).map((r) => r.id);
   const scope = JSON.stringify({ lender_classes: ["Term loan lenders"], data_classes: ["Bank statements", "Application"] });
@@ -61,9 +72,14 @@ async function offersFile() {
        values (${clientId}, ${deal}, ${submission!.id}, ${6_000_000 - i * 1_000_000}, ${5_880_000 - i * 1_000_000}, 7200000, 120000, 'each week', 12, '1.2 factor', current_date + 6, now() - interval '1 day') returning id`,
     );
   }
+  localQuery(`update public.document_requests set status = 'accepted' where id = ${statements} returning id`);
   localQuery(
-    `update public.opportunities o set stage_id = s.id from public.pipeline_stages s join public.pipelines p on p.id = s.pipeline_id
-     where o.id = ${deal} and p.client_id = o.client_id and p.key = 'business_funding' and s.key = 'decisions_in' returning o.id`,
+    older
+      ? `update public.opportunities o set pipeline_id = s.pipeline_id, stage_id = s.id
+         from (select s.id, s.pipeline_id from public.pipeline_stages s join public.pipelines p on p.id = s.pipeline_id
+               where p.client_id = ${clientId} and p.key = 'renewals' order by s.position limit 1) s where o.id = ${deal} returning o.id`
+      : `update public.opportunities o set stage_id = s.id from public.pipeline_stages s join public.pipelines p on p.id = s.pipeline_id
+         where o.id = ${deal} and p.client_id = o.client_id and p.key = 'business_funding' and s.key = 'decisions_in' returning o.id`,
   );
   return link;
 }
@@ -85,48 +101,111 @@ test.afterAll(async () => {
   await deleteUserByEmail(ownerEmail);
 });
 
-test("an offer card names its lender only while the client's data sharing covers it: A lender before, the name after, A lender after a revocation", async ({ browser, page }) => {
-  test.setTimeout(180_000);
+test("an offer card names its lender only while the client's data sharing covers it: Offer n from a lender before, the name after, again after a revocation", async ({ browser, page }) => {
+  test.setTimeout(240_000);
   const link = await offersFile();
+  const revoked = () => localQuery<{ n: number }>(`select count(*)::int as n from public.authorizations where client_id = ${clientId} and kind = 'data_sharing' and status = 'revoked'`)[0]!.n;
 
   // before the client agrees to share: no lender named, at 1440 and 390
   const client = await open(browser, link.token, 1440);
   const phone = await open(browser, link.token, 390);
   await shot(client, "offer-card-before-agree-1440");
   await shot(phone, "offer-card-before-agree-390");
-  expect(await cards(client)).toEqual({ titles: ["A lender", "A lender"], named: [] });
-  expect(await cards(phone)).toEqual({ titles: ["A lender", "A lender"], named: [] });
+  await expectCards(client, UNNAMED, []);
+  await expectCards(phone, UNNAMED, []);
+  await expect(client.getByRole("button", { name: "I choose this offer: Offer 2 from a lender" })).toHaveCount(1); // the hidden words too
 
-  // the client ticks the data-sharing box and confirms: both lenders are named
-  await client.getByRole("checkbox", { name: new RegExp(LINK_TEXTS.data_sharing.title) }).click();
-  await client.getByRole("button", { name: LINK_COPY.confirm }).click();
-  await expect(client.getByText(LINK_COPY.choicesSaved)).toBeVisible({ timeout: PAGE_LOAD_MS });
-  await client.reload();
-  await hydrated(client);
-  expect(await cards(client)).toEqual({ titles: [LANTERN, QUARRY], named: [LANTERN, QUARRY] });
+  // the client ticks the data-sharing box and confirms: both lenders are named, without a reload
+  await agree(client);
+  await expectCards(client, [LANTERN, QUARRY], [LANTERN, QUARRY]);
   await shot(client, "offer-card-shared-1440");
 
-  // staff record the client's revocation on the deal page (FUN-061's path)
+  // staff, on the deal page: Enter in the revocation's note records nothing, also after a reload
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginWithMfa(page, owner);
   await page.goto(`/clients/${clientId}/opportunities/${link.dealId}`);
   await hydrated(page);
-  const given = (await openPhase(page, "Apply")).getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.data_sharing });
-  await expect(given).toContainText("In force");
-  await given.locator("summary", { hasText: "Revoke" }).click();
-  await given.getByLabel(`Note on revoking ${AUTH_KIND_LABELS.data_sharing} (optional)`).click();
+  const given = () => page.getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.data_sharing });
+  await openPhase(page, "Apply");
+  await expect(given()).toContainText("In force");
+  await given().locator("summary", { hasText: "Revoke" }).click();
+  await given().getByLabel(`Note on revoking ${AUTH_KIND_LABELS.data_sharing} (optional)`).click();
   await page.keyboard.type("The client asked by phone");
-  await given.getByRole("button", { name: "Record the revocation" }).click();
-  await expect(given).toContainText("No longer in force");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(3_000); // a revocation set off by the Enter answers inside this
+  await shot(page, "revocation-after-enter-1440");
+  expect(revoked()).toBe(0);
+  await page.reload();
+  await hydrated(page);
+  await openPhase(page, "Apply");
+  await expect(given()).toContainText("In force");
+  await client.reload();
+  await hydrated(client);
+  await expectCards(client, [LANTERN, QUARRY], [LANTERN, QUARRY]);
 
-  // the client's page: A lender again, and neither name anywhere in it
+  // then the button records it (FUN-061's path): after a reload the link panel says so, and the client's page names no lender again
+  await given().locator("summary", { hasText: "Revoke" }).click();
+  await given().getByLabel(`Note on revoking ${AUTH_KIND_LABELS.data_sharing} (optional)`).click();
+  await page.keyboard.type("The client asked by phone");
+  await given().getByRole("button", { name: "Record the revocation" }).click();
+  await expect(given()).toContainText("No longer in force");
+  expect(revoked()).toBe(1);
+  await page.reload();
+  await hydrated(page);
+  await openPhase(page, "Apply");
+  await expect(given()).toContainText("No longer in force");
   for (const view of [client, phone]) {
     await view.reload();
     await hydrated(view);
-    expect(await cards(view)).toEqual({ titles: ["A lender", "A lender"], named: [] });
+    await expectCards(view, UNNAMED, []);
   }
   await shot(client, "offer-card-after-revoke-1440");
   await shot(phone, "offer-card-after-revoke-390");
+
+  // Send back to the client: Enter in Why replace sends nothing back, also after a reload; the button does, and the client reads the reason
+  const statementsRow = () =>
+    localQuery<{ status: string; reason: string | null }>(
+      `select r.status, r.reason from public.document_requests r join public.document_links l on l.id = r.link_id where l.opportunity_id = ${link.dealId} and r.title = 'Bank statements'`,
+    );
+  const statements = () => page.getByRole("list", { name: "Documents asked for" }).getByRole("listitem").filter({ has: page.getByText("Bank statements", { exact: true }) });
+  await openPhase(page, "Documents");
+  await expect(statements()).toContainText("Accepted");
+  await statements().locator("summary", { hasText: "Please replace" }).click();
+  await statements().getByLabel("Why replace Bank statements").click();
+  await page.keyboard.type("Page 2 is missing");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(3_000);
+  await shot(page, "send-back-after-enter-1440");
+  expect(statementsRow()).toEqual([{ status: "accepted", reason: null }]);
+  await page.reload();
+  await hydrated(page);
+  await openPhase(page, "Documents");
+  await expect(statements()).toContainText("Accepted");
+  await statements().locator("summary", { hasText: "Please replace" }).click();
+  await statements().getByLabel("Why replace Bank statements").click();
+  await page.keyboard.type("Page 2 is missing");
+  await statements().getByRole("button", { name: "Send back to the client" }).click();
+  await expect(statements()).toContainText("Reason given: Page 2 is missing");
+  expect(statementsRow()).toEqual([{ status: "replace", reason: "Page 2 is missing" }]);
+  await page.reload();
+  await hydrated(page);
+  await openPhase(page, "Documents");
+  await expect(statements()).toContainText("Asked to replace");
+  await client.reload();
+  await hydrated(client);
+  await expect(client.locator("main")).toContainText("Page 2 is missing");
   await client.context().close();
   await phone.context().close();
+});
+
+test("on the older link page (a deal outside the funding route) the names show once the client agrees, without a reload", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const link = await offersFile(true);
+  const client = await open(browser, link.token, 1440);
+  await expect(client.getByRole("heading", { level: 1 })).toHaveText(`${LINK_COPY.heading} ${CLIENT}`); // the older page, not the file view
+  await expectCards(client, UNNAMED, []);
+  await agree(client);
+  await expectCards(client, [LANTERN, QUARRY], [LANTERN, QUARRY]);
+  await shot(client, "offer-card-older-page-shared-1440");
+  await client.context().close();
 });

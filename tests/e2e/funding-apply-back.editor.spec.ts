@@ -9,7 +9,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDocumentLi
 // the money is for were empty again after Back then Continue, and the Save and finish later notice stayed on the steps after it. Here the
 // client, on a link whose step 2 is already answered (the page opens on step 3), types step 3, presses Save and finish later, Back, then
 // Continue: what was typed is kept and the notice is gone; then on to steps 4 and 5, where it is gone too. At 1440 by mouse and at 390 by
-// touch; typing through page.keyboard only. Screenshots for the design record.
+// touch; typing through page.keyboard only. Screenshots for the design record. Fix round 1 (review M5): the saved answers are checked
+// again after a reload.
 const ownerEmail = "e2e-qf6-apply-owner@example.com";
 const CLIENT = "E2E QF6 Apply Back";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/qf-6"; // the ledger's design record: never staged
@@ -92,6 +93,17 @@ for (const [width, touch] of [[1440, false], [390, true]] as const) {
     await press(next);
     await expect(title).toHaveText(LINK_COPY.signTitle, { timeout: PAGE_LOAD_MS });
     await expect(notice).toHaveCount(0);
+
+    // fix round 1 (review M5): what step 3 saved, from the server: after a reload the page opens on step 4, and Back shows the saved answers
+    await page.reload();
+    await hydrated(page);
+    await expect(title).toHaveText(LINK_COPY.applyStepStatements);
+    await press(page.getByRole("button", { name: LINK_COPY.back, exact: true }));
+    await expect(title).toHaveText(LINK_COPY.applyStepNeed);
+    await expect(card.getByLabel(LINK_COPY.amount, { exact: true })).toHaveValue("60,000");
+    await expect(card.getByLabel(LINK_COPY.useOfFunds)).toHaveValue("A second van");
+    await expect(card.getByLabel(LINK_COPY.kind)).toHaveValue("Term loan");
+    await expect(card.getByLabel(INTAKE_WORDS.businessPurpose)).toBeChecked();
     await context.close();
   });
 }
