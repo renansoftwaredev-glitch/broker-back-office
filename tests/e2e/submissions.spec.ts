@@ -215,8 +215,8 @@ test.describe.serial("matching, packaging and submit", () => {
     const logged = localQuery<{ action: string; reason: string; reason_text: string; refusal: string | null; file_name: string }>(
       `select l.action, l.reason, l.reason_text, l.refusal, d.file_name from public.vault_access_log l join public.vault_documents d on d.id = l.item_id where l.client_id = ${clientId} and l.item_kind = 'document' and l.action in ('download', 'failed_attempt') order by l.id`,
     );
+    // C490 (EN779): the code is asked once per sign-in, so there is no STEP_UP refusal before the download any more
     expect(logged).toEqual([
-      { action: "failed_attempt", reason: "submission", reason_text: `Submission to ${EXAMPLE}`, refusal: "STEP_UP", file_name: "bank-statement-1.pdf" },
       { action: "download", reason: "submission", reason_text: `Submission to ${EXAMPLE}`, refusal: null, file_name: "bank-statement-1.pdf" },
     ]);
 
