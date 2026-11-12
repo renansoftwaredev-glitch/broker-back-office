@@ -1,7 +1,7 @@
 "use client";
 
 import { FileText, Package, Plus, Send, Tag, X } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { dayWords, initialPlan, PlanFields, planInput, planSummary, type PlanState } from "@/components/invoice-plan";
 import { Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payment";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
@@ -215,6 +215,12 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
     event.preventDefault();
     void save(true);
   }
+  // QF-6 (QA-3 row 1, GETPAID-F01): Enter in a field is the browser's implicit submission, a click on the form's default button, Save and
+  // send, whose submit names that button as its submitter too (Chromium, Firefox and WebKit), so only the key itself can be told apart:
+  // it is cancelled. A press of a button still works, Enter in the terms still makes a new line, the coupon field's Enter still applies it.
+  function onKeyDown(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) event.preventDefault();
+  }
   function close(words?: string) {
     dialog.current?.close();
     onClose(words);
@@ -232,7 +238,7 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
       // the due date's hint), and a click on "How it is paid" while they arrived could land on something else
       className="mx-auto mt-[5dvh] mb-auto max-h-[90dvh] w-[min(64rem,calc(100%-2rem))] max-w-none overflow-y-auto overscroll-contain max-lg:[scroll-padding-bottom:4.5rem] rounded-xl border bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] max-sm:mt-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:rounded-none max-sm:border-0"
     >
-      <form ref={formRef} method="post" onSubmit={onSubmit} noValidate>
+      <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={onKeyDown} noValidate>
         <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
           <div className="min-w-0">
             <h2 id="invoice-editor-title" className="section-title">

@@ -12,7 +12,7 @@ import { Closed, DocumentItem } from "../link-page";
 import { post } from "../link-post";
 import { type OnRecordChoices, PortalFooter } from "../portal-footer";
 import { ApplyFrame, CARD, StepCard } from "./apply-frame";
-import { BusinessFields, focusFirstInvalid, issuesToErrors, NeedFields, OwnerFields } from "./fields";
+import { BusinessFields, focusFirstInvalid, issuesToErrors, type NeedDefaults, NeedFields, OwnerFields } from "./fields";
 import { HeldBoxes } from "./held-boxes";
 import { SecureDetails } from "./secure-details";
 import { SignStep } from "./sign-step";
@@ -113,6 +113,9 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
   const [reloading, reload] = useTransition();
   const [failed, setFailed] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  // QF-6 (QA-3 row 8, PUBLIC-F03): step 3 as typed when Back left it (its form goes with the step), shown again when the client comes back
+  // to it; null once step 3 is saved, so it shows what was saved
+  const [needTyped, setNeedTyped] = useState<NeedDefaults | null>(null);
   const [closed, setClosed] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -126,7 +129,17 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     moved.current = true;
     setErrors({});
     setFailed(null);
+    setNotice(null); // QF-6 (QA-3 row 54, PUBLIC-F07): Save and finish later's answer was about the step left
     setStep(to);
+  };
+  const back = (to: Step) => {
+    const form = step === 3 ? formRef.current : null;
+    if (form) {
+      const data = new FormData(form);
+      const t = (name: string) => String(data.get(name) ?? "");
+      setNeedTyped({ amount: t("amount"), use_of_funds: t("use_of_funds"), needed_by: t("needed_by"), kind: t("kind"), business_purpose: data.has("business_purpose") });
+    }
+    go(to);
   };
   const refused = (message: string, status?: number) => setFailed(status === 409 ? LINK_COPY.answersClosed : message);
   const invalidNow = (found: Record<string, string>) => {
@@ -212,17 +225,18 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     const d = checked.data;
     setAnswers((was) => ({ ...was, amount_cents: d.amount_cents, use_of_funds: d.use_of_funds, needed_by: d.needed_by, product: FUNDING_KINDS[d.kind] }));
     setKind(d.kind);
+    setNeedTyped(null);
     go(4);
   }
 
-  const nav = (back: Step | null) => (
+  const nav = (to: Step | null) => (
     <>
       <p role="status" className="text-sm font-medium text-destructive empty:hidden">
         {failed}
       </p>
       <div className="flex items-center justify-between gap-3 max-sm:flex-col-reverse max-sm:items-stretch">
-        {back ? (
-          <Button type="button" variant="ghost" onClick={() => go(back)} className="max-sm:h-11">
+        {to ? (
+          <Button type="button" variant="ghost" onClick={() => back(to)} className="max-sm:h-11">
             <ArrowLeft aria-hidden="true" />
             {LINK_COPY.back}
           </Button>
@@ -304,13 +318,15 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
           <StepCard current={3} title={LINK_COPY.applyStepNeed} lead={LINK_COPY.needLead} titleRef={titleRef}>
             <NeedFields
               prefix="n"
-              values={{
-                amount: cents(answers.amount_cents),
-                use_of_funds: text(answers.use_of_funds),
-                needed_by: text(answers.needed_by),
-                kind,
-                business_purpose: typeof answers.amount_cents === "number",
-              }}
+              values={
+                needTyped ?? {
+                  amount: cents(answers.amount_cents),
+                  use_of_funds: text(answers.use_of_funds),
+                  needed_by: text(answers.needed_by),
+                  kind,
+                  business_purpose: typeof answers.amount_cents === "number",
+                }
+              }
               errors={errors}
               todayIso={p.todayIso}
             />

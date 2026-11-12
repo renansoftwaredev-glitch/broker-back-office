@@ -5749,6 +5749,11 @@ isOneToOne: false
 "link_offer_choice":
 { Args: { "p_choice": string,"p_client_id": number,"p_offer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
                            },
+"link_offer_lenders":
+{ Args: { "p_client_id": number,"p_link_id": number }; Returns: {
+              "lender": string,"offer_id": number
+            }[]
+                           },
 "link_portal_view":
 { Args: { "p_client_id": number,"p_token_hash": string }; Returns: Json
                            },

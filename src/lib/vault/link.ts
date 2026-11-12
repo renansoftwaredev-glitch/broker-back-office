@@ -6,6 +6,7 @@ import type { AuthKind } from "@/lib/funding/authorizations";
 import type { HoursRange } from "@/lib/conversations/hours";
 import { loadFundingFooter } from "@/lib/funding/footer";
 import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { submissionEnded } from "@/lib/funding/missing";
 import { type NoFeeReason, noFeeReason } from "@/lib/funding/money";
 import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView, STATED_COLUMNS } from "@/lib/funding/offers";
@@ -142,20 +143,22 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
         scope: describeScope(r.scope, r.authorization_kind),
         done: r.status === "done",
       })),
-    offers: link.opportunityId === null ? [] : await linkOffers(db, link.opportunityId, link.contactId, link.timeZone),
+    offers: link.opportunityId === null ? [] : await linkOffers(db, link.linkId, link.opportunityId, link.contactId, link.timeZone),
   };
 }
 
 // C445 (Task F1-2f): with F1-2b's figures as the lender states them (STATED_COLUMNS); never basis_amount_cents or a commission (money grant)
-const OFFER_COLUMNS = `id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, ${STATED_COLUMNS.join(", ")}, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name), opportunities!inner(contact_id))`;
-type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { status: string; lenders: { name: string } } };
+const OFFER_COLUMNS = `id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, ${STATED_COLUMNS.join(", ")}, disclosure_document_id, client_choice, submissions!inner(status, opportunities!inner(contact_id))`;
+type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { status: string } };
 
 // The published offers of the deal that are still the client's to see, oldest first, in full: only while the deal is still the link's
 // contact's (final review M1, as link_disclosure_key and link_offer_choice check); an offer of a declined or withdrawn submission has left
 // the link (fix round 1, I1, the rule of those two functions), and one past its expiry date in the client's time zone is marked expired (M8).
 // Offers are the lender hub's (ruling PL17): without it on the client's plan none is read. The service role is not limited by the
-// restrictive policies, so the plan is asked here.
-async function offerViews(db: ScopedDb, opportunityId: number, contactId: number, timeZone: string, offerId?: number): Promise<OfferView[]> {
+// restrictive policies, so the plan is asked here. QF-6 (QA-3 row 2, PUBLIC-F04; §13.5): each offer's lender is named only where the link's
+// contact agreed to share with that lender (link_offer_lenders, private.link_lender_name's rule, as the portal's items); otherwise "A lender".
+// The lender's own name is never read here. `linkId` null: one offer's figures only (the disclosure route), so no name is read at all.
+async function offerViews(db: ScopedDb, linkId: number | null, opportunityId: number, contactId: number, timeZone: string, offerId?: number): Promise<OfferView[]> {
   const { data: hub, error: hubError } = await db.rpc("client_module_on", { p_module: "lender_hub" });
   if (hubError) throw failure("read a document link's plan", hubError.code);
   if (hub !== true) return [];
@@ -168,21 +171,26 @@ async function offerViews(db: ScopedDb, opportunityId: number, contactId: number
   const { data, error } = await query.order("id");
   if (error) throw failure("read a document link's offers", error.code);
   const today = localDate(new Date(), timeZone);
-  return ((data ?? []) as OfferRow[])
-    .filter((o) => !OFF_LINK_STATUSES.includes(o.submissions.status))
-    .map(({ submissions, ...o }) => offerView({ ...o, lender: submissions.lenders.name, expired: o.expires_on !== null && o.expires_on < today }));
+  const rows = ((data ?? []) as OfferRow[]).filter((o) => !OFF_LINK_STATUSES.includes(o.submissions.status));
+  const lender = new Map<number, string | null>();
+  if (linkId !== null && rows.length > 0) {
+    const names = await db.rpc("link_offer_lenders", { p_link_id: linkId });
+    if (names.error) throw failure("read a document link's lenders", names.error.code);
+    for (const n of names.data ?? []) lender.set(n.offer_id, n.lender);
+  }
+  return rows.map((o) => offerView({ ...o, lender: lender.get(o.id) ?? LINK_COPY.anyLender, expired: o.expires_on !== null && o.expires_on < today }));
 }
 
 // What the page gets: every offer with its figures. Choosing never waits on an attached disclosure (EN661 m-7, revision 1.5, EN642), so
 // the figures no longer wait for it either (fix round 1's M10 is undone).
-async function linkOffers(db: ScopedDb, opportunityId: number, contactId: number, timeZone: string): Promise<OfferView[]> {
-  return offerViews(db, opportunityId, contactId, timeZone);
+async function linkOffers(db: ScopedDb, linkId: number, opportunityId: number, contactId: number, timeZone: string): Promise<OfferView[]> {
+  return offerViews(db, linkId, opportunityId, contactId, timeZone);
 }
 
 // One offer's figures, for the disclosure route to send once the open is logged; [] when the link no longer shows it.
 export async function linkOfferFigures(db: ScopedDb, link: Pick<DocumentLink, "contactId" | "opportunityId" | "timeZone">, offerId: number) {
   if (link.opportunityId === null) return [];
-  return (await offerViews(db, link.opportunityId, link.contactId, link.timeZone, offerId))[0]?.figures ?? [];
+  return (await offerViews(db, null, link.opportunityId, link.contactId, link.timeZone, offerId))[0]?.figures ?? [];
 }
 
 // ---------------------------------------------------------------- the routes
