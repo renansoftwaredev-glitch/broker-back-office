@@ -327,13 +327,16 @@ const dncAddSchema = z.object({
 });
 const dncImportSchema = z.object({ clientId: recordId(), importId: recordId() });
 const dncAreaSchema = z.object({ clientId: recordId(), importId: recordId(), areaCode: z.string().regex(/^[2-9][0-9]{2}$/) });
+// QF-3 SA4 (fix round 1): the upload is for owners only, so the database's CR007 reads as the owner-only words
+const dncFailure = (error: { code?: string }, what: string) =>
+  error.code === "CR007" ? fail("Only an owner can upload the do-not-call lists.") : dbFailure(error, what);
 
 /** Starts an upload of the lists downloaded on `downloadedOn` (no later than today, no more than 31 days ago). */
 export async function startDncImport(input: z.input<typeof dncStartSchema>): Promise<ActionResult<{ importId: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(dncStartSchema, input);
     const { data: importId, error } = await supabase.rpc("dnc_import_start", { p_client_id: data.clientId, p_downloaded_on: data.downloadedOn });
-    if (error) throw dbFailure(error, "start the upload");
+    if (error) throw dncFailure(error, "start the upload");
     return { ok: true, data: { importId: importId as number } };
   });
 }
@@ -343,7 +346,7 @@ export async function addDncNumbers(input: z.input<typeof dncAddSchema>): Promis
   return attempt(async () => {
     const { data, supabase } = await begin(dncAddSchema, input);
     const { data: added, error } = await supabase.rpc("dnc_import_add", { p_client_id: data.clientId, p_import_id: data.importId, p_numbers: data.numbers });
-    if (error) throw dbFailure(error, "upload the numbers");
+    if (error) throw dncFailure(error, "upload the numbers");
     return { ok: true, data: { added: added as number } };
   });
 }
@@ -353,7 +356,7 @@ export async function checkDncImport(input: z.input<typeof dncImportSchema>): Pr
   return attempt(async () => {
     const { data, supabase } = await begin(dncImportSchema, input);
     const { data: checked, error } = await supabase.rpc("dnc_import_check", { p_client_id: data.clientId, p_import_id: data.importId });
-    if (error) throw dbFailure(error, "check the upload");
+    if (error) throw dncFailure(error, "check the upload");
     const result = checked as { ok: boolean; areas: DncArea[] };
     if (!result.ok) throw fail(dncShortWords(result.areas));
     return { ok: true, data: { areas: result.areas } };
@@ -365,7 +368,7 @@ export async function finishDncArea(input: z.input<typeof dncAreaSchema>): Promi
   return attempt(async () => {
     const { data, supabase } = await begin(dncAreaSchema, input);
     const { data: done, error } = await supabase.rpc("dnc_import_finish", { p_client_id: data.clientId, p_import_id: data.importId, p_area_code: data.areaCode });
-    if (error) throw dbFailure(error, `save the list of area code ${data.areaCode}`);
+    if (error) throw dncFailure(error, `save the list of area code ${data.areaCode}`);
     const result = done as { area_code: string; numbers: number };
     refresh();
     return { ok: true, data: { areaCode: result.area_code, numbers: result.numbers } };

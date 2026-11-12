@@ -155,7 +155,7 @@ const REFUSALS: Record<string, string> = {
   NO_ACCESS: "You cannot open this item.",
   DISPOSED: "This item was disposed of under the retention schedule.",
   PENDING: "This file has not finished uploading.",
-  TOO_MANY: "Too many tries did not open. Try again in an hour.", // QF-3 SA3: past 20 refused opens in an hour, none is logged
+  TOO_MANY: "Too many opens were refused this hour. Try again later.", // QF-3 SA3: past 20 refused opens in an hour, none is logged
 };
 
 type OpenResult = { url: string; key: string; file_name: string; class: VaultClass } | { value: string } | { stepUp: true };

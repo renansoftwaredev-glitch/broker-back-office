@@ -2,15 +2,14 @@ import { isAppRoute } from "@/lib/monitoring/app-routes";
 import { recordAppError } from "@/lib/monitoring/record";
 import { browserReport } from "@/lib/monitoring/scrub";
 import { readCapped } from "@/lib/read-capped";
-import { createServerSupabase } from "@/lib/supabase/server";
 
 // A browser's error report (engine Task 89, EN178), sent by reportBrowserError. Outside the proxy's session check (src/proxy.ts), so an
 // error on a public link page (/p/, /d/, /s/) is captured too. Anyone can post here, so: the same origin only (a page on another site
 // cannot post from a visitor's browser; a script can set any Origin, so this is a CSRF defence only), 8 KB at most, only the fields
 // browserReport keeps (scrubbed again), and app_error_record keeps one row per error with a count, at most 60 new rows a minute and 1,000 in
-// all. QF-3 SL7 (= SI3): before the database, at most PER_MINUTE reports a minute per caller (the signed-in session when there is one,
-// else the client's address), and only reports whose route is one of the app's pages. Answers 204 whatever it kept, so it tells a
-// sender nothing.
+// all. QF-3 SL7 (= SI3): before the database, at most PER_MINUTE reports a minute per caller's address (Vercel overwrites x-forwarded-for
+// with it, so it cannot be made up there; fix round 1), and only reports whose route is one of the app's pages. Answers 204 whatever it
+// kept, so it tells a sender nothing.
 export const maxDuration = 10;
 
 const MAX_BODY = 8_192;
@@ -32,18 +31,9 @@ function allowed(key: string): boolean {
   return seen.n <= PER_MINUTE;
 }
 
-// The caller: their session when the cookie holds a valid one (getClaims checks the token's signature), else the first x-forwarded-for
-// entry, which the host sets.
-async function callerKey(request: Request): Promise<string> {
-  try {
-    const { data } = await (await createServerSupabase()).auth.getClaims();
-    const session = data?.claims.session_id;
-    if (typeof session === "string" && session) return `s:${session}`;
-  } catch {
-    // no session to read: the address decides
-  }
-  return `a:${request.headers.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 100) || "unknown"}`;
-}
+// The caller's address: the first x-forwarded-for entry, which the host sets (never a session: reading one could call Auth from outside the
+// proxy, fix round 1)
+const callerKey = (request: Request): string => request.headers.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 100) || "unknown";
 
 export async function POST(request: Request) {
   const origin = request.headers.get("origin");
@@ -57,6 +47,6 @@ export async function POST(request: Request) {
     return answer();
   }
   const report = browserReport(body);
-  if (report && isAppRoute(report.route) && allowed(await callerKey(request))) await recordAppError(report);
+  if (report && isAppRoute(report.route) && allowed(callerKey(request))) await recordAppError(report);
   return answer();
 }

@@ -16,7 +16,8 @@ const WORD = /[a-z0-9_]/;
 // Each <name …>…</name> block of `names` (any case; <header> is not <head>) replaced by `gap`, in one forward pass: every search starts
 // where the last one ended. An unclosed block drops the rest, as a browser hides it.
 function dropBlocks(html: string, names: readonly string[], gap: string): string {
-  const lower = html.toLowerCase();
+  // ASCII only (fix round 1, I3): a full toLowerCase turns U+0130 into two code units and shifts every later index; tag names are ASCII
+  const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase());
   const next = new Map<string, number>(); // the next opening tag of each name at or after `at`, or -1
   const find = (name: string, from: number) => {
     let i = lower.indexOf(`<${name}`, from);

@@ -23,7 +23,7 @@ const REFUSED: Record<string, [number, string]> = {
   STEP_UP: [401, "Enter a code from your authenticator app to open the signed copy."],
   DISPOSED: [410, "This file was disposed of under the retention schedule."],
   PENDING: [409, "This file has not finished saving."],
-  TOO_MANY: [429, "Too many tries did not open. Try again in an hour."], // QF-3 SA3
+  TOO_MANY: [429, "Too many opens were refused this hour. Try again later."], // QF-3 SA3
 };
 type Opened = { ok: false; code: string } | { ok: true; storage_path: string; wrapped_key: string; kek_version: string };
 

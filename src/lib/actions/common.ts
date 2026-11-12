@@ -436,8 +436,9 @@ export async function begin<S extends z.ZodType>(schema: S, input: unknown) {
 export const recordId = (message = "Invalid id") => z.int({ error: message }).positive(message);
 export const idOnly = z.object({ id: recordId() });
 
+// QF-3 SI2 (fix round 1): direction controls out first, as blankText does
 export const requiredText = (message: string, max = 200) =>
-  z.string().trim().min(1, message).max(max, `Use ${max} characters or fewer`);
+  z.string().overwrite(stripBidi).trim().min(1, message).max(max, `Use ${max} characters or fewer`);
 
 // Blank becomes null, so a form can clear a column. QF-3 SI2: direction controls are taken out first, so a name can never draw as another.
 export const blankText = (max: number) =>
