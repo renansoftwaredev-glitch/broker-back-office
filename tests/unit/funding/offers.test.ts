@@ -643,6 +643,8 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
     { id: 9, ...MCA, disclosure_document_id: 31, client_choice: null, submissions: { status: "offer", lenders: { name: "Example Capital (Demo)" } } },
     { id: 10, ...NONE, disclosure_document_id: null, client_choice: "accepted", submissions: { status: "accepted", lenders: { name: "Sample Funding (Demo)" } } },
   ]);
+  // QF-6: the client agreed to share with both (link_offer_lenders names each)
+  adminFake.ok("rpc.link_offer_lenders", [{ offer_id: 9, lender: "Example Capital (Demo)" }, { offer_id: 10, lender: "Sample Funding (Demo)" }]);
   const view = await linkView(scopedDb(asAdmin(), 7), LINK);
   expect(view.offers.map((o) => [o.id, o.lender, o.hasDisclosure, o.choice])).toEqual([[9, "Example Capital (Demo)", true, null], [10, "Sample Funding (Demo)", false, "accepted"]]);
   const { filters } = adminFake.one("offers.select");
@@ -658,6 +660,31 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
   adminFake.ok("document_requests.select", []);
   expect((await linkView(scopedDb(asAdmin(), 7), { ...LINK, opportunityId: null })).offers).toEqual([]);
   expect(adminFake.all("offers.select")).toEqual([]); // a link with no deal has no offers
+});
+
+// Task QF-6 (QA-3 row 2, PUBLIC-F04; funding spec §13.5): an offer card names its lender only where the link's contact agreed to share with
+// that lender (link_offer_lenders, by private.link_lender_name's rule); otherwise it says "A lender". The lender's own name in the offers'
+// rows is never what the page shows.
+test("QF-6: an offer names its lender only once the client agreed to share with it; otherwise A lender", async () => {
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("rpc.client_module_on", true);
+  adminFake.ok("offers.select", [row(9, MCA), row(10, MCA)]); // each row as the database could give it, its lender's name beside it
+  adminFake.ok("rpc.link_offer_lenders", [{ offer_id: 9, lender: "Lender 9 (Demo)" }, { offer_id: 10, lender: null }]);
+  const view = await linkView(scopedDb(asAdmin(), 7), LINK);
+  expect(view.offers.map((o) => [o.id, o.lender])).toEqual([[9, "Lender 9 (Demo)"], [10, "A lender"]]);
+  expect(JSON.stringify(view)).not.toContain("Lender 10");
+  expect(adminFake.one("rpc.link_offer_lenders").payload).toEqual({ p_client_id: 7, p_link_id: 3 });
+  // no answer for an offer (its deal changed in between): no name either
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("rpc.client_module_on", true);
+  adminFake.ok("offers.select", [row(9, MCA), row(10, MCA)]);
+  adminFake.ok("rpc.link_offer_lenders", []);
+  expect((await linkView(scopedDb(asAdmin(), 7), LINK)).offers.map((o) => o.lender)).toEqual(["A lender", "A lender"]);
+  // a failed read fails the page; it never falls back to a name
+  adminFake.fail("rpc.link_offer_lenders", failure("57014", "canceling statement due to statement timeout"));
+  await expect(linkView(scopedDb(asAdmin(), 7), LINK)).rejects.toMatchObject({ code: "57014" });
 });
 
 test("C445: linkView.offers carry the lender's stated figures, and nothing of the commission or the basis amount", async () => {
