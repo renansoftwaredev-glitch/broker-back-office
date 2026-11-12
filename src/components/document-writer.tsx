@@ -188,7 +188,10 @@ function walk(root: Node): WrittenBlock[] {
     const tag = child instanceof HTMLElement ? child.tagName : "";
     // fix round 3 (N2): a block with nothing in it is no line. A split after a list the browser nested as its paragraph's last child copies
     // that paragraph empty; a line the person left empty holds a <br>, and draw never makes an empty block.
-    if (BLOCK_TAGS.has(tag) && !child.hasChildNodes()) continue;
+    if (BLOCK_TAGS.has(tag) && !child.hasChildNodes()) {
+      close(); // fix round 4 (T3): it still ends the loose words before it
+      continue;
+    }
     if (tag === "UL" || tag === "OL") {
       close();
       const lines: Run[][] = [];
@@ -769,12 +772,15 @@ export function DocumentWriter({
           signature box.
         </p>
         <div className="rounded-lg border bg-surface-2 px-2 pb-4 sm:px-6 sm:pb-8">
+          {/* fix round 4 (T1): the toolbar, the note and both panels stick together, so a note or a panel opens in sight however far down
+              the caret is (in the page's flow under the sticking toolbar they opened far above the screen). The order is unchanged. */}
+          <div className="sticky top-14 z-10 -mx-2 mb-4 rounded-t-lg bg-surface-2/95 backdrop-blur sm:-mx-6 md:top-16">
           <div
             ref={toolbar}
             role="toolbar"
             aria-label="Writing tools"
             onKeyDown={onToolbarKey}
-            className="sticky top-14 z-10 -mx-2 mb-4 flex flex-wrap items-center gap-1 rounded-t-lg border-b bg-surface-2/95 p-1.5 backdrop-blur sm:-mx-6 md:top-16"
+            className="flex flex-wrap items-center gap-1 rounded-t-lg border-b p-1.5"
           >
             <label className="sr-only" htmlFor="writer-style">
               Text style
@@ -828,13 +834,14 @@ export function DocumentWriter({
             </button>
             <input ref={logoInput} type="file" accept="image/png,image/jpeg" className="sr-only" tabIndex={-1} aria-label="Choose a logo" onChange={(event) => void onLogo(event.target.files?.[0])} />
           </div>
+          <div className="px-2 sm:px-6">
           {/* fix round 3 (N1): under the toolbar, where the list button was pressed; always there, so it is read when it appears */}
-          <p role="status" aria-live="polite" className={listNote ? "mx-auto mb-4 max-w-[44rem] rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning" : "sr-only"}>
+          <p role="status" aria-live="polite" className={listNote ? "mx-auto mt-3 max-w-[44rem] rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning" : "sr-only"}>
             {listNote}
           </p>
 
           {menu === "value" && (
-            <div id={`${menuId}-value`} role="group" aria-label="Insert a value" className="mx-auto mb-4 flex max-w-[44rem] flex-col gap-2 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
+            <div id={`${menuId}-value`} role="group" aria-label="Insert a value" className="mx-auto mt-3 flex max-h-[60dvh] max-w-[44rem] flex-col overflow-y-auto gap-2 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {GROUPS.map(([group, keys]) => (
                   <div key={group} role="group" aria-label={group} className="flex flex-col gap-1">
@@ -851,7 +858,7 @@ export function DocumentWriter({
             </div>
           )}
           {menu === "box" && (
-            <div id={`${menuId}-box`} role="group" aria-label="Add a signing box" className="mx-auto mb-4 flex max-w-[44rem] flex-col gap-3 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
+            <div id={`${menuId}-box`} role="group" aria-label="Add a signing box" className="mx-auto mt-3 flex max-h-[60dvh] max-w-[44rem] flex-col overflow-y-auto gap-3 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
               <fieldset className="flex flex-col gap-1.5">
                 <legend className="mb-1 text-sm font-medium">Kind of box</legend>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -886,6 +893,8 @@ export function DocumentWriter({
               </div>
             </div>
           )}
+          </div>
+          </div>
 
           {/* QF-5: the preview's page (44rem, 72 of 612 points of margin), at least a Letter page tall; its margins are part of the text */}
           <div id="writer-page" className="@container mx-auto w-full max-w-[44rem] rounded-sm bg-white text-[0.9375rem] leading-relaxed text-neutral-900 shadow-md">
