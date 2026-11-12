@@ -31,6 +31,9 @@ test("the contacts list at 1440 px prefetches no row's page until it is hovered;
     if (request.headers()["next-router-prefetch"]) prefetched.push(new URL(request.url()).pathname);
   };
   page.on("request", onRequest);
+  // the pointer away from the list: sign-in's last click leaves it where a row is drawn, and Firefox reports a hover on the row that
+  // appears under a still pointer (a real hover, so a prefetch), which is not what this counts
+  await page.mouse.move(1, 1);
   await page.goto(`/clients/${clientId}/contacts`);
   await page.waitForTimeout(8_000); // as QA-2 counted: 8 s after load
   const row = new RegExp(`^/clients/${clientId}/contacts/\\d+$`);
