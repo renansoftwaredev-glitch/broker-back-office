@@ -403,6 +403,41 @@ test("a list never takes a value away: lines that end with a value keep it, and 
   expect(await all()).toMatch(/Client: \[contact\.first_name\][\s\S]*Phone: \[business\.phone\]/);
 });
 
+// Fix round 4 (T1): the guard's note and the two panels stick with the toolbar, so they open in sight however far down the page the caret
+// is (they sat in the page's flow under the sticking toolbar, far above the screen: the buttons seemed to do nothing).
+for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+  test(`the note and the panels open in sight with the caret low on a long page, at ${width}`, async ({ page, browserName }) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize({ width, height });
+    await loginWithMfa(page);
+    await page.goto(`/clients/${clientId}/documents/templates/new`);
+    await hydrated(page);
+    await page.getByLabel("Write it here").click();
+    const sheet = page.locator("#writer-page");
+    await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    const box = (await sheet.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    for (let line = 1; line <= 24; line++) {
+      await page.keyboard.type(`Line ${line} of the terms.`);
+      await page.keyboard.press("Enter");
+    }
+    await page.keyboard.type("Client: ");
+    // each panel, opened from the toolbar with the caret down here, is in sight (the toolbar button closes it again)
+    for (const name of ["Insert a value", "Add a signing box"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(page.getByRole("group", { name })).toBeInViewport({ ratio: 0.95 });
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(page.getByRole("group", { name })).toHaveCount(0);
+    }
+    // the guard's note: the line ends with a value, a click in its words, Bulleted list (Chromium's command would delete the value)
+    await value(page, "First name");
+    await clickLetter(page, sheet, "Client", 2);
+    await page.getByRole("button", { name: "Bulleted list" }).click();
+    await expect(sheet.locator("[data-merge]")).toHaveCount(1);
+    if (browserName === "chromium") await expect(page.getByRole("status").filter({ hasText: "That would remove a value. Type a word or a full stop after the value, then try again." })).toBeInViewport({ ratio: 0.95 });
+  });
+}
+
 test("on a phone the page keeps a page's shape, values stay inside it, the caret after them types, and a missing box is said plainly", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });

@@ -177,6 +177,16 @@ test("a box after a bulleted middle line leaves no empty line under it", () => {
   });
 });
 
+// Fix round 4 (T3): an empty block between words typed straight into the section still ends the line before it
+test("words, an empty block, then words read as two lines", () => {
+  const api = open(null);
+  section(1).replaceChildren("Loose one", document.createElement("p"), "Loose two");
+  expect(api.current!.read()).toEqual({
+    content: { blocks: [{ type: "paragraph", lines: [[{ text: "Loose one" }]] }, { type: "paragraph", lines: [[{ text: "Loose two" }]] }] },
+    logo: null,
+  });
+});
+
 // Fix round 3 (N1): a list command that takes a value away (Chromium deletes it, WebKit can delete its line) is undone at once, with a
 // note; one that keeps every value is left as it is. The browsers' commands are stood in for here; the e2e runs the real ones.
 test("a list command that would take a value away is undone and says what works; one that keeps them is kept", () => {
