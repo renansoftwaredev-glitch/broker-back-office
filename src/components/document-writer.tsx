@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Bold, Braces, Eye, Image as ImageIcon, Italic, List, ListOrdered, PenLine, SeparatorHorizontal, Signature, Trash } from "lucide-react";
-import { type ClipboardEvent, type KeyboardEvent, type RefObject, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type KeyboardEvent, type MouseEvent, type RefObject, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { PdfPages } from "@/components/pdf-pages";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -169,6 +169,12 @@ function tidy(lines: Run[][]): Run[][] {
 
 /** A section read back into blocks. A section with no words and no values gives none. */
 function read(root: HTMLElement): WrittenBlock[] {
+  const blocks = walk(root);
+  const said = blocks.some((b) => "lines" in b && b.lines.some((line) => line.some((r) => "merge" in r || r.text.trim())));
+  return said ? blocks : [];
+}
+
+function walk(root: Node): WrittenBlock[] {
   const blocks: WrittenBlock[] = [];
   let loose: Run[][] | null = null; // text typed straight into the section, outside any paragraph
   const close = () => {
@@ -186,6 +192,10 @@ function read(root: HTMLElement): WrittenBlock[] {
         lines.push(own.flat());
       }
       if (lines.length > 0) blocks.push({ type: tag === "UL" ? "bullets" : "numbers", lines });
+    } else if (BLOCK_TAGS.has(tag) && Array.from((child as HTMLElement).children).some((c) => BLOCK_TAGS.has(c.tagName))) {
+      // QF-5: Chromium and WebKit's list commands leave the list inside the paragraph (<p><ul>…</ul></p>); read as its parts, the lists stay lists
+      close();
+      blocks.push(...walk(child));
     } else if (BLOCK_TAGS.has(tag)) {
       close();
       const lines: Run[][] = [[]];
@@ -202,8 +212,31 @@ function read(root: HTMLElement): WrittenBlock[] {
     }
   }
   close();
-  const said = blocks.some((b) => "lines" in b && b.lines.some((line) => line.some((r) => "merge" in r || r.text.trim())));
-  return said ? blocks : [];
+  return blocks;
+}
+
+/** The first or last place in a part where a caret can type (QF-5): inside its first or last line, before the line's closing <br>. */
+export function edgeOf(root: Node, start: boolean): [Node, number] {
+  let node = root;
+  for (let next = start ? node.firstChild : node.lastChild; next && next.nodeName !== "BR" && !(next instanceof HTMLElement && next.dataset.merge); next = start ? node.firstChild : node.lastChild) node = next;
+  if (node instanceof Text) return [node, start ? 0 : node.length];
+  return [node, start ? 0 : node.childNodes.length - (node.lastChild?.nodeName === "BR" ? 1 : 0)];
+}
+
+/** Where a caret inside a value goes instead (QF-5): before the value from its very start, else after it; null outside any value. Browsers
+ *  put it in the value's own text (a click on the value, Home or End beside it), where the value refuses every key. */
+export function outOfValue(node: Node, offset: number): [Node, number] | null {
+  const value = (node instanceof Element ? node : node.parentElement)?.closest("[data-merge]");
+  const parent = value?.parentNode;
+  if (!value || !parent) return null;
+  const head = document.createRange();
+  head.setStart(value, 0);
+  head.setEnd(node, offset);
+  const before = head.toString() === "";
+  const near = before ? value.previousSibling : value.nextSibling;
+  if (near instanceof Text) return [near, before ? near.length : 0];
+  const at = Array.prototype.indexOf.call(parent.childNodes, value);
+  return [parent, before ? at : at + 1];
 }
 
 // ---------------------------------------------------------------- the logo
@@ -249,6 +282,25 @@ function copyWords(event: ClipboardEvent<HTMLDivElement>) {
   if (event.type === "cut") document.execCommand("delete");
 }
 
+// QF-5: a click on a value puts the caret beside it, on the side clicked, before any key: browsers put it inside the value, where keys are
+// lost, and the selectionchange that moves it out can come after the first key
+function besideValue(event: MouseEvent<HTMLDivElement>) {
+  const value = event.target instanceof Element ? event.target.closest("[data-merge]") : null;
+  if (!value) return;
+  event.preventDefault();
+  event.currentTarget.focus({ preventScroll: true });
+  const box = value.getBoundingClientRect();
+  const at = outOfValue(value, event.clientX < box.left + box.width / 2 ? 0 : value.childNodes.length);
+  if (at) document.getSelection()?.collapse(at[0], at[1]);
+}
+
+// QF-5: before a key acts, a caret left inside a value (Home, End or an arrow put it there) moves out of it, so the key types beside it
+function leaveValue() {
+  const selection = document.getSelection();
+  const out = selection?.isCollapsed && selection.anchorNode ? outOfValue(selection.anchorNode, selection.anchorOffset) : null;
+  if (out) selection!.collapse(out[0], out[1]);
+}
+
 // One section of text: drawn from its blocks once, when it mounts; from then on the browser edits it and React never touches its children.
 function Section({
   id,
@@ -258,7 +310,9 @@ function Section({
   onFocus,
   onPaste,
   onInput,
+  last,
 }: {
+  last: boolean;
   id: number;
   blocks: WrittenBlock[];
   roots: RefObject<Map<number, HTMLElement>>;
@@ -286,12 +340,14 @@ function Section({
       aria-multiline="true"
       aria-label={label}
       onFocus={onFocus}
+      onMouseDown={besideValue}
+      onKeyDown={leaveValue}
       onPaste={onPaste}
       onCopy={copyWords}
       onCut={copyWords}
       onInput={onInput}
       onDrop={(event) => event.preventDefault()}
-      className="min-h-8 outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring/60 [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-2xl [&_h3]:leading-8 [&_h3]:font-bold [&_h4]:mt-3 [&_h4]:mb-1.5 [&_h4]:text-lg [&_h4]:font-bold [&_li]:mb-1 [&_ol]:mb-3 [&_ol]:ml-6 [&_ol]:list-decimal [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:ml-6 [&_ul]:list-disc"
+      className={`${last ? "flex-1 " : ""}-mx-[11.7647cqw] min-h-8 px-[11.7647cqw] outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring/60 [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-2xl [&_h3]:leading-8 [&_h3]:font-bold [&_h4]:mt-3 [&_h4]:mb-1.5 [&_h4]:text-lg [&_h4]:font-bold [&_li]:mb-1 [&_ol]:mb-3 [&_ol]:ml-6 [&_ol]:list-decimal [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:ml-6 [&_ul]:list-disc`}
     />
   );
 }
@@ -386,12 +442,17 @@ export function DocumentWriter({
 
   // where the cursor is, kept while the toolbar has focus
   useEffect(() => {
+    let moved: [Node, number] | null = null; // the last place a caret was moved to out of a value (never twice in a row: no loop)
     const onSelection = () => {
       const selection = document.getSelection();
       if (!selection || selection.rangeCount === 0) return;
       const range = selection.getRangeAt(0);
       for (const [section, root] of roots.current) {
         if (!root.contains(range.startContainer)) continue;
+        const out = selection.isCollapsed ? outOfValue(range.startContainer, range.startOffset) : null;
+        const again = out && moved && out[0] === moved[0] && out[1] === moved[1];
+        moved = out;
+        if (out && !again) return selection.collapse(out[0], out[1]); // selectionchange comes again, from there
         saved.current = { section, range: range.cloneRange() };
         let node: Node | null = range.startContainer;
         while (node && node.parentNode !== root) node = node.parentNode;
@@ -454,7 +515,15 @@ export function DocumentWriter({
     range.deleteContents();
     const node = chip(merge);
     range.insertNode(node);
-    range.setStartAfter(node);
+    // QF-5: a value never touches another one, and has text after it for the caret: with none, browsers put the caret in the value
+    const beside = (n: Node | null, side: "previousSibling" | "nextSibling") => {
+      while (n instanceof Text && !n.data) n = n[side];
+      return n;
+    };
+    if ((beside(node.previousSibling, "previousSibling") as HTMLElement | null)?.dataset?.merge) node.before(" ");
+    let after = beside(node.nextSibling, "nextSibling");
+    if (!(after instanceof Text)) node.after((after = document.createTextNode("\u00a0"))); // a space the line's end keeps (read as " ")
+    range.setStart(after, 0);
     range.collapse(true);
     selection?.removeAllRanges();
     selection?.addRange(range);
@@ -571,6 +640,24 @@ export function DocumentWriter({
     to.focus();
   }
   const tool = (first = false) => ({ "data-tool": true, tabIndex: first ? 0 : -1, onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() });
+
+  // QF-5: a click on the page but not on its text (above it, below it, between boxes) puts the caret in the nearest part, at its start when
+  // the click is above it, else at its end
+  function onPage(event: MouseEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
+    let nearest: [HTMLElement, number, boolean] | null = null;
+    for (const item of items) {
+      const root = item.type === "text" ? roots.current.get(item.key) : undefined;
+      if (!root) continue;
+      const box = root.getBoundingClientRect();
+      const away = event.clientY < box.top ? box.top - event.clientY : Math.max(0, event.clientY - box.bottom);
+      if (!nearest || away < nearest[1]) nearest = [root, away, event.clientY < box.top];
+    }
+    if (!nearest) return;
+    event.preventDefault();
+    nearest[0].focus();
+    document.getSelection()?.collapse(...edgeOf(nearest[0], nearest[2]));
+  }
 
   function onPaste(event: ClipboardEvent<HTMLDivElement>) {
     event.preventDefault(); // plain text only: pasted styles, links and scripts never reach the page
@@ -751,7 +838,9 @@ export function DocumentWriter({
             </div>
           )}
 
-          <div id="writer-page" className="mx-auto max-w-[51rem] rounded-sm bg-white px-4 py-6 text-[0.9375rem] leading-relaxed text-neutral-900 shadow-md sm:px-[4.5rem] sm:py-16">
+          {/* QF-5: the preview's page (44rem, 72 of 612 points of margin), at least a Letter page tall; its margins are part of the text */}
+          <div id="writer-page" className="@container mx-auto w-full max-w-[44rem] rounded-sm bg-white text-[0.9375rem] leading-relaxed text-neutral-900 shadow-md">
+            <div onMouseDown={onPage} className="flex min-h-[129.4118cqw] flex-col p-[11.7647cqw]">
             {logo && (
               <div className="mb-6 flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element -- a PNG made in this browser, as a data address */}
@@ -776,6 +865,7 @@ export function DocumentWriter({
                     }}
                     onPaste={onPaste}
                     onInput={checkCharacters}
+                    last={index === items.length - 1}
                   />
                 );
               }
@@ -859,6 +949,7 @@ export function DocumentWriter({
                 </div>
               );
             })}
+            </div>
           </div>
         </div>
       </div>

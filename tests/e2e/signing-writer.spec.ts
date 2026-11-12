@@ -35,6 +35,7 @@ async function clickLetter(page: Page, box: Locator, word: string, at: number) {
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const found = node.textContent!.indexOf(w as string);
         if (found < 0 || node.parentElement!.closest("[data-merge]")) continue;
+        node.parentElement!.scrollIntoView({ block: "center" }); // in sight, as a person scrolls to it (never under the sticky toolbar)
         const range = document.createRange();
         range.setStart(node, found + (i as number));
         range.setEnd(node, found + (i as number) + 1);
@@ -87,6 +88,7 @@ test("a person writes a document by hand, previews it and saves it, and it opens
 
   // the page: as wide as the preview's pages, at least as tall as a Letter page of that width
   const sheet = page.locator("#writer-page");
+  await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const box = (await sheet.boundingBox())!;
   expect(Math.round(box.width)).toBe(704);
   expect(box.height).toBeGreaterThanOrEqual((box.width * 792) / 612 - 1);
@@ -100,7 +102,7 @@ test("a person writes a document by hand, previews it and saves it, and it opens
   await page.keyboard.type("This agreement is between us.");
 
   // 2. and 3. a value in the middle of a word, typing after it, then Backspace takes the letter and the value whole
-  await clickLetter(page, text, "agreement", 5);
+  await clickLetter(page, text, "agreement is", 5);
   await value(page, "First name");
   await page.keyboard.type("X");
   expect(await lineOf(page, "This agree")).toBe("This agree[contact.first_name]Xment is between us.");
@@ -123,6 +125,7 @@ test("a person writes a document by hand, previews it and saves it, and it opens
   await page.keyboard.press("Home");
   await page.keyboard.type("Call ");
   expect(await lineOf(page, "Call ")).toBe("Call [contact.first_name] [business.phone] is the line");
+  await text.locator("[data-merge='business.phone']").evaluate((element) => element.scrollIntoView({ block: "center" })); // in sight, as a person sees it
   const phone = (await text.locator("[data-merge='business.phone']").boundingBox())!;
   await page.mouse.click(phone.x + phone.width - 4, phone.y + phone.height / 2);
   await page.keyboard.type("!");
@@ -206,7 +209,7 @@ test("on a phone the page keeps a page's shape, values stay inside it, the caret
   await typeInto(page, page.getByLabel("Document title"), "Agreement");
   await page.getByLabel("Write it here").click();
   const sheet = page.locator("#writer-page");
-  await sheet.scrollIntoViewIfNeeded();
+  await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const box = (await sheet.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual((box.width * 792) / 612 - 1);
 
@@ -223,6 +226,7 @@ test("on a phone the page keeps a page's shape, values stay inside it, the caret
   await page.keyboard.type("X");
   expect(await lineOf(page, "Dear ")).toBe("Dear [contact.first_name] [business.phone] X");
   // a click in the page's top margin types at the start of the text
+  await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const top = (await sheet.boundingBox())!;
   await page.mouse.click(top.x + top.width / 2, top.y + 6);
   await page.keyboard.type("Hi ");
