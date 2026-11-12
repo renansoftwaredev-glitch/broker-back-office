@@ -186,6 +186,9 @@ function walk(root: Node): WrittenBlock[] {
   };
   for (const child of Array.from(root.childNodes)) {
     const tag = child instanceof HTMLElement ? child.tagName : "";
+    // fix round 3 (N2): a block with nothing in it is no line. A split after a list the browser nested as its paragraph's last child copies
+    // that paragraph empty; a line the person left empty holds a <br>, and draw never makes an empty block.
+    if (BLOCK_TAGS.has(tag) && !child.hasChildNodes()) continue;
     if (tag === "UL" || tag === "OL") {
       close();
       const lines: Run[][] = [];
@@ -430,6 +433,7 @@ export function DocumentWriter({
   const [style, setStyle] = useState("paragraph");
   const [marks, setMarks] = useState({ bold: false, italic: false, bullets: false, numbers: false });
   const [odd, setOdd] = useState<string[]>([]); // characters the PDF cannot print (fix round 1, Minor 1)
+  const [listNote, setListNote] = useState(""); // fix round 3 (N1): why a list command was undone
   const [tab, setTab] = useState<"write" | "preview">("write");
   const [preview, setPreview] = useState<{ pdf: Uint8Array; fields: { signer_position: number; kind: string; page: number; x: number; y: number; w: number; h: number; prefill: string | null; label: string | null }[] } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -503,9 +507,17 @@ export function DocumentWriter({
     return root;
   }
   function command(name: string, value?: string) {
-    if (!restore()) return;
+    const root = restore();
+    if (!root) return;
+    const values = root.querySelectorAll("[data-merge]").length;
     document.execCommand("defaultParagraphSeparator", false, "p");
     document.execCommand(name, false, value);
+    // fix round 3 (N1): on lines that end with a value, Chromium's list commands delete the value and WebKit's can delete the line (on
+    // and off); such a change is undone at once, and the note says what works (with words after the value the value is kept)
+    const list = name === "insertUnorderedList" || name === "insertOrderedList";
+    const lost = list && root.querySelectorAll("[data-merge]").length < values;
+    if (lost) document.execCommand("undo");
+    setListNote(lost ? "That would remove a value. Type a word or a full stop after the value, then try again." : "");
     setMarks(currentMarks());
   }
 
@@ -816,6 +828,10 @@ export function DocumentWriter({
             </button>
             <input ref={logoInput} type="file" accept="image/png,image/jpeg" className="sr-only" tabIndex={-1} aria-label="Choose a logo" onChange={(event) => void onLogo(event.target.files?.[0])} />
           </div>
+          {/* fix round 3 (N1): under the toolbar, where the list button was pressed; always there, so it is read when it appears */}
+          <p role="status" aria-live="polite" className={listNote ? "mx-auto mb-4 max-w-[44rem] rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning" : "sr-only"}>
+            {listNote}
+          </p>
 
           {menu === "value" && (
             <div id={`${menuId}-value`} role="group" aria-label="Insert a value" className="mx-auto mb-4 flex max-w-[44rem] flex-col gap-2 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
@@ -897,7 +913,10 @@ export function DocumentWriter({
                       if (!saved.current || saved.current.section !== item.key) saved.current = null;
                     }}
                     onPaste={onPaste}
-                    onInput={checkCharacters}
+                    onInput={() => {
+                      checkCharacters();
+                      setListNote("");
+                    }}
                     last={index === items.length - 1}
                   />
                 );
