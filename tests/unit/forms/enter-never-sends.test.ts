@@ -10,7 +10,8 @@ import { pressEnter } from "./enter";
 // good never send on Enter in a field, as the invoice editor: Request a payment and Send a message (the contact page), Record the revocation
 // and Send back to the client (the deal page's link panel). Each real form in a DOM, with the browsers' Enter played by pressEnter: an Enter
 // the form does not cancel clicks its Send button, so the action mocks see the send. A press of the button itself still sends; Enter in a
-// message still makes a new line. The browsers' own Enter is the e2e's (contact-forms-enter.editor.spec.ts, funding-link-lenders.editor.spec.ts).
+// message still makes a new line. Each cancel check is soft, so a form that does not cancel Enter fails on what it sent too (review M4).
+// The browsers' own Enter is the e2e's (contact-forms-enter.editor.spec.ts, funding-link-lenders.editor.spec.ts).
 const actions = vi.hoisted(() => ({
   requestPayment: vi.fn(),
   sendContactMessage: vi.fn(),
@@ -59,7 +60,7 @@ test("Request a payment: Enter in the amount, what it is for, the deposit box or
   type(host.querySelector<HTMLInputElement>("#pay-amount")!, "75");
   type(host.querySelector<HTMLInputElement>("#pay-description")!, "Duct sealing");
   for (const target of ["#pay-amount", "#pay-description", 'input[name="pay-deposit"]', 'input[name="pay-channel"][value="email"]']) {
-    expect(pressEnter(host.querySelector(target)!), target).toBe(true);
+    expect.soft(pressEnter(host.querySelector(target)!), target).toBe(true);
   }
   expect(actions.requestPayment).not.toHaveBeenCalled();
   await act(async () => button(host, "Send").click());
@@ -71,8 +72,8 @@ test("Send a message: Enter in the subject or on the channel sends nothing, Ente
   const host = render(createElement(SendMessageForm, { contactId: 2, hasPhone: false, statusOnly: false }));
   type(host.querySelector<HTMLInputElement>("#msg-subject")!, "Booked");
   type(host.querySelector<HTMLTextAreaElement>("#msg-body")!, "Your visit is on Friday.");
-  expect(pressEnter(host.querySelector("#msg-subject")!)).toBe(true);
-  expect(pressEnter(host.querySelector('input[name="msg-channel"][value="email"]')!)).toBe(true);
+  expect.soft(pressEnter(host.querySelector("#msg-subject")!)).toBe(true);
+  expect.soft(pressEnter(host.querySelector('input[name="msg-channel"][value="email"]')!)).toBe(true);
   expect(pressEnter(host.querySelector("#msg-body")!)).toBe(false); // a new line: the textarea keeps its Enter
   expect(actions.sendContactMessage).not.toHaveBeenCalled();
   await act(async () => button(host, "Send").click());
@@ -91,10 +92,10 @@ test("the link panel: Enter in Why replace or in the revocation's note records n
   );
   const why = host.querySelector<HTMLInputElement>("#replace_reason_5")!;
   type(why, "Page 2 is missing");
-  expect(pressEnter(why)).toBe(true);
+  expect.soft(pressEnter(why)).toBe(true);
   const note = host.querySelector<HTMLInputElement>("#revoke_note_9")!;
   type(note, "The client asked by phone");
-  expect(pressEnter(note)).toBe(true);
+  expect.soft(pressEnter(note)).toBe(true);
   expect(actions.reviewDocumentRequest).not.toHaveBeenCalled();
   expect(actions.revokeAuthorization).not.toHaveBeenCalled();
   await act(async () => button(host, "Send back to the client").click());

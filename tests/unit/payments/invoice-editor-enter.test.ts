@@ -58,7 +58,7 @@ test("Enter in any field or dropdown of a new invoice or estimate is cancelled, 
       ...["Line 1: what it is", "Line 1: quantity", "Line 1: price", "Line 1: taxed", "#invoice-title"].map((l) => [l, field(host, l)] as const),
       ["Add a saved item", saved] as const,
     ]) {
-      expect(pressEnter(target), `${startAs}: ${label}`).toBe(true);
+      expect.soft(pressEnter(target), `${startAs}: ${label}`).toBe(true);
     }
     act(() => root?.unmount());
   }
@@ -66,8 +66,8 @@ test("Enter in any field or dropdown of a new invoice or estimate is cancelled, 
   const host = await open();
   const repeat = host.querySelector<HTMLInputElement>('input[name="plan-kind"][value="repeat"]')!;
   act(() => repeat.click());
-  expect(pressEnter(host.querySelector("#plan-frequency")!), "How often").toBe(true);
-  expect(pressEnter(host.querySelector("#plan-interval")!), "Every").toBe(true);
+  expect.soft(pressEnter(host.querySelector("#plan-frequency")!), "How often").toBe(true);
+  expect.soft(pressEnter(host.querySelector("#plan-interval")!), "Every").toBe(true);
   expect(actions.saveInvoiceDraft).not.toHaveBeenCalled();
   expect(actions.sendInvoice).not.toHaveBeenCalled();
   expect(actions.sendEstimate).not.toHaveBeenCalled();
