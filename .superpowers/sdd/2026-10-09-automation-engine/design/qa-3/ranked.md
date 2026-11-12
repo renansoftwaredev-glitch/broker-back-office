@@ -172,6 +172,8 @@ lines in one or two files, M is a round's worth.
 
 Each changes what the product does or says beyond the bug. The round named waits for the answer; the rest of that round goes ahead.
 
+**Answered 2026-11-12 (EN801): Renan approved all six as recommended.**
+
 1. **Delete a deal (row 19, QF-16).** Add "Delete deal" to a deal's ⋮ menu, asking first, with deals that have submissions, offers or money
    refused by the existing guard (CR034, "Move it to a closed stage instead")? Recommended: yes.
 2. **Lost reason (row 17, QF-16).** Ask for the lost reason when a deal moves to Lost, and take the "Lost reason" box off New deal?
