@@ -65,7 +65,7 @@ test.describe.serial("write your own document", () => {
     await resend.close();
   });
 
-  test("an owner writes a document with a value from the record and a signing box, previews it and saves it", async ({ page }) => {
+  test("an owner writes a document with a value from the record and a signing box, previews it and saves it", async ({ page, browserName }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/documents/templates/new`);
@@ -96,18 +96,31 @@ test.describe.serial("write your own document", () => {
     expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toBe("Contact first name");
     await page.keyboard.press("ArrowRight"); // the caret back after it
     await page.keyboard.type(". ");
-    await page.keyboard.press("Control+b");
+    // C504: Playwright's Firefox applies no Ctrl+B in an editable box (a plain contenteditable does the same), so there the toolbar's Bold
+    const bold = () => (browserName === "firefox" ? page.getByRole("button", { name: "Bold" }).click() : page.keyboard.press("Control+b"));
+    await bold();
     await page.keyboard.type("Payment is due on signing.");
-    await page.keyboard.press("Control+b");
+    await bold();
     await expect(text.locator("strong, b").first()).toHaveText("Payment is due on signing.");
     // pasted HTML keeps its words only
-    await page.evaluate(() => {
-      const data = new DataTransfer();
-      data.setData("text/html", '<img src=x onerror="window.pwned=1"><b>Pasted</b>');
-      data.setData("text/plain", " Pasted");
-      document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    });
-    await expect(text).toContainText("Pasted");
+    if (browserName === "firefox") {
+      // C504: Firefox takes no data from a synthetic ClipboardEvent, so there the bold words are copied for real (the clipboard holds them as
+      // HTML too) and pasted at the start of the line: they come in plain
+      for (let i = 0; i < "Payment is due on signing.".length; i += 1) await page.keyboard.press("Shift+ArrowLeft");
+      await page.keyboard.press("ControlOrMeta+c");
+      await page.keyboard.press("Home");
+      await page.keyboard.press("ControlOrMeta+v");
+      await expect(text).toContainText("Payment is due on signing.This agreement is with");
+      await expect(text.locator("strong, b")).toHaveText(["Payment is due on signing."]);
+    } else {
+      await page.evaluate(() => {
+        const data = new DataTransfer();
+        data.setData("text/html", '<img src=x onerror="window.pwned=1"><b>Pasted</b>');
+        data.setData("text/plain", " Pasted");
+        document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      await expect(text).toContainText("Pasted");
+    }
     expect(await text.locator("img").count()).toBe(0);
 
     await page.getByRole("button", { name: "Add a signing box" }).click();
@@ -215,6 +228,7 @@ test.describe.serial("write your own document", () => {
     const context = await browser.newContext();
     const sign = await context.newPage();
     await sign.goto(`/s/${tokenTo(SIGNER)}`);
+    await hydrated(sign); // C504: a click while the page is still loading can miss the box (seen in WebKit, and in Chromium too)
     await expect(sign.getByText("Filled in from the record: Contact first name, page 1: Casey")).toBeVisible();
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Casey Write");

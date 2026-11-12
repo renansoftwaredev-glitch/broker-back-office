@@ -143,6 +143,7 @@ test.describe.serial("fields and templates", () => {
     const client = await browser.newContext();
     const sign = await client.newPage();
     await sign.goto(`/s/${tokenTo(SIGNER)}`);
+    await hydrated(sign); // C504: a click while the page is still loading can miss the box (seen in WebKit, and in Chromium too)
     await expect(sign.getByText("Signature, page 1: your signature goes here when you sign")).toBeVisible();
     await expect(sign.getByText(/Countersigner|signer 2/)).toHaveCount(0); // only their own fields
     await sign.getByLabel(/I agree to use electronic records/).check();
@@ -156,6 +157,7 @@ test.describe.serial("fields and templates", () => {
     const own = await browser.newContext();
     const counter = await own.newPage();
     await counter.goto(`/s/${tokenTo(ownerEmail)}`);
+    await hydrated(counter);
     // fix round 1 (I1): what the client typed is shown before the countersigner signs
     await expect(counter.getByText("Filled by signer 1 (Client): Company name, page 1: Casey Co LLC")).toBeVisible();
     await counter.getByLabel(/I agree to use electronic records/).check();
