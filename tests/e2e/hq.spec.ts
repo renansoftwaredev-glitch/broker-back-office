@@ -81,7 +81,10 @@ test.describe.serial("agency hq", () => {
 
   test("owner: Health says what to do, Errors lists a browser error with no personal data (Task 89)", async ({ page }) => {
     const key = "webhook_failing:e2e-hq";
-    const route = "/e2e-hq-errors";
+    // QF-3 SL7: /api/errors keeps a browser's report only on one of the app's pages. A bulk send's page, its ids made up, is one that no
+    // other spec reports on; `route` is how it is stored (the ids scrubbed) and `path` the address the reports come from
+    const path = "/clients/9999001/documents/bulk";
+    const route = "/clients/[id]/documents/bulk";
     await seedHealthProblem(key, "E2E webhooks failed 5 times in a row (last answer 403).", "Copy the signing secret again and redeploy.");
     const before = await makePlatformOwner(seeded.alpha); // Task R6f-3 (P1): Health is the platform's own agency's
     try {
@@ -92,7 +95,7 @@ test.describe.serial("agency hq", () => {
       const status = await page.evaluate(async (path) => {
         const body = JSON.stringify({ route: `${path}/77?email=pat@example.com`, name: "TypeError", message: "pat@example.com", stack: "TypeError: pat@example.com\n    at load (/x.js:1:2)\n    at pat@example.com" });
         return (await fetch("/api/errors", { method: "POST", headers: { "content-type": "application/json" }, body })).status;
-      }, route);
+      }, path);
       expect(status).toBe(204);
       // Task C158 (C153): an error thrown in the page goes through the browser's own report with a code (the address is changed first, so
       // this test's row is its own). Task C174 (C173): this one is a script the test injects, with no frame of the app, so it is "foreign":
@@ -101,7 +104,7 @@ test.describe.serial("agency hq", () => {
       await page.evaluate((path) => {
         history.replaceState(null, "", `${path}/live`);
         setTimeout(() => (null as unknown as HTMLElement).focus());
-      }, route);
+      }, path);
       await sent;
       await page.goto("/hq");
       await hydrated(page);
