@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, refreshed } from "./helpers";
+import { type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { addContact, contactTags, createPackClient, deleteClientsNamed, deleteUserByEmail, seedComposer, seedOpenDeal, seedTeamInbox, signedUp } from "./users";
 
 // Task QF-7: QA-3 phase B's CRM editor items that passed, ported as editor specs (Chromium, Firefox and WebKit, playwright.editors.config.ts),
@@ -28,6 +28,15 @@ async function open(page: Page, path: string) {
   await page.goto(path);
   await hydrated(page);
 }
+// The page loaded again, in a new tab of the same session. After an action these pages refresh their data, and that refresh can keep
+// streaming for a long time on next dev: a reload of the same tab cuts it short and Next then loads the page again itself, which aborts the
+// reload (Firefox: NS_BINDING_ABORTED). A new tab is not touched by the old one's refresh.
+async function loadAgain(page: Page): Promise<Page> {
+  const again = await page.context().newPage();
+  await again.setViewportSize({ width: 1440, height: 900 });
+  await open(again, page.url());
+  return again;
+}
 // a click into the field, then real key presses
 async function typeInto(page: Page, field: Locator, text: string) {
   await field.click();
@@ -40,6 +49,8 @@ async function tabTo(page: Page, target: Locator) {
 }
 
 test.describe("CRM editors", () => {
+  // each test signs in and loads a page or two on next dev; under a full three-browser run's load one passed the default 30 s
+  test.describe.configure({ timeout: 60_000 });
   test.beforeAll(async () => {
     test.setTimeout(120_000);
     await deleteClientsNamed(CLIENT); // left by an interrupted run
@@ -124,14 +135,11 @@ test.describe("CRM editors", () => {
     await page.keyboard.press("Enter");
     await expect(box).toHaveValue(`${words} @${staffEmail} `);
     await page.keyboard.type("about the rattle");
-    const added = refreshed(page); // the thread refreshes after the note is added; a reload before that ends is cut short (Firefox)
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(ann.getByRole("status")).toHaveText("Note added.");
     await expect(box).toHaveValue("");
-    await added;
-    await page.reload();
-    await hydrated(page);
-    const note = page.getByRole("region", { name: /^Messages and calls with Ann Rattle/ }).getByRole("listitem").filter({ hasText: words });
+    const again = await loadAgain(page);
+    const note = again.getByRole("region", { name: /^Messages and calls with Ann Rattle/ }).getByRole("listitem").filter({ hasText: words });
     await expect(note).toContainText("Internal note");
     await expect(note).toContainText(`${words} @${staffEmail} about the rattle`);
   });
@@ -182,15 +190,12 @@ test.describe("CRM editors", () => {
     await page.keyboard.press("ArrowDown");
     await expect(menu.locator(":focus")).toHaveCount(1); // an item
     const to = (await menu.locator(":focus").textContent())!.trim();
-    const moved = refreshed(page); // the board refreshes after the move; a reload before that ends is cut short (Firefox)
     await page.keyboard.press("Enter");
     await expect(page.getByRole("status").last()).toHaveText(`Moved ${deal} to ${to}.`);
     await expect(trigger).toBeFocused(); // back on the card's menu, in its new column
-    await moved;
-    await page.reload();
-    await hydrated(page);
-    await expect(card(page, to, deal)).toBeVisible();
-    await expect(card(page, from, deal)).toHaveCount(0);
+    const again = await loadAgain(page);
+    await expect(card(again, to, deal)).toBeVisible();
+    await expect(card(again, from, deal)).toHaveCount(0);
   });
 
   // CRM-082: the week grid by keys (up and down by time, left and right by day, Home and End), Enter on a free time opens Book at it, Escape

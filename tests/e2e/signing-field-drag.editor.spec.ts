@@ -68,8 +68,19 @@ test.describe("the signing field editor", () => {
       await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 3 }); // a native drag starts after a little move
       // the page is below the list of kinds: the wheel scrolls it up mid-drag, as a person does, until the drop point is on screen
       const inView = (b: { y: number; height: number } | null) => b !== null && b.y >= 0 && b.y + b.height * 0.4 <= 860;
-      for (let i = 0; i < 12 && !inView(await firstPage.boundingBox()); i++) await page.mouse.wheel(0, 150);
-      const onto = (await firstPage.boundingBox())!;
+      const settled = async () => {
+        // a wheel scroll can still be moving the page: read its place until two reads agree
+        let box = (await firstPage.boundingBox())!;
+        for (let i = 0; i < 20; i++) {
+          await page.waitForTimeout(100);
+          const now = (await firstPage.boundingBox())!;
+          if (now.y === box.y) break;
+          box = now;
+        }
+        return box;
+      };
+      for (let i = 0; i < 12 && !inView(await settled()); i++) await page.mouse.wheel(0, 150);
+      const onto = await settled();
       await page.mouse.move(onto.x + onto.width * 0.3, onto.y + onto.height * 0.4, { steps: 15 });
       await page.mouse.up();
       await expect(field).toBeVisible();
