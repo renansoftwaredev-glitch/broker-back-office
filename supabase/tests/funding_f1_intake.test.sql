@@ -516,7 +516,8 @@ select throws_ok($$select vault_value_review_decide(current_setting('fx.review')
 reset role;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","amr":[{"method":"password","timestamp":1}]}';
 set local role authenticated;
-select throws_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, '42501', null, 'nor an owner whose session has no authenticator code');
+select throws_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, '42501', 'Enter a code from your authenticator app first.',
+  'nor an owner whose session has no authenticator code, in words that fit C490 (no 5-minute code)');
 -- C490 (EN779): the code is needed once per sign-in, so 15 minutes after it is fine
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 900); end $$;
 select lives_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, 'Use the new number, 15 minutes after the code (C490)');

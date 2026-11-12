@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(127);
+select plan(130);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -143,6 +143,14 @@ set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", 
 set local role authenticated;
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'a session without MFA (aal1) has no vault power');
 reset role;
+-- QF-3 fix round 1 (Minor 3): "inside" is membership, whatever the token, so a member's password-only or signed-out try is in their own
+-- agency's log (a stolen password shows); someone outside the client's agency still leaves nothing (below)
+select is(pg_temp.last_log(), '11111111-1111-1111-1111-111111111111:document:failed_attempt::NO_ACCESS', '... and the member''s password-only try is in their agency''s log');
+set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "session_id": "a0000000-0000-4000-8000-0000000000dd", "aal": "aal2", "amr": [{"method": "totp", "timestamp": 1}]}';
+set local role authenticated;
+select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'a signed-out token has no vault power');
+reset role;
+select is(pg_temp.last_log(), '11111111-1111-1111-1111-111111111111:document:failed_attempt::NO_ACCESS', '... and the member''s try with it is logged too');
 set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "session_id": "11111111-1111-1111-1111-111111111111", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1}]}';
 set local role authenticated;
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'STEP_UP', 'an aal2 token with no TOTP entry is STEP_UP');

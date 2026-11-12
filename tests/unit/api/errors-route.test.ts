@@ -3,12 +3,14 @@ import { join, relative, sep } from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
 
 // POST /api/errors (QF-3 SL7 = SI3, QA-2 findings-leaks.md): anyone can post here, and the Origin check is only a defence against other
-// sites (a script sets any Origin). So, before the database: at most 10 browser reports a minute per caller (the signed-in session when
-// there is one, else the client's address), and only reports whose route is one of the app's pages.
-const record = vi.hoisted(() => ({ fn: vi.fn(), claims: null as null | { sub: string; session_id: string } }));
+// sites (a script sets any Origin). So, before the database: at most 10 browser reports a minute per caller's address, and only reports
+// whose route is one of the app's pages.
+const record = vi.hoisted(() => ({ fn: vi.fn(), getClaims: vi.fn(), claims: null as null | { sub: string; session_id: string } }));
 vi.mock("@/lib/monitoring/record", () => ({ recordAppError: record.fn }));
 vi.mock("@/lib/supabase/server", () => ({
-  createServerSupabase: async () => ({ auth: { getClaims: async () => ({ data: record.claims ? { claims: record.claims } : null, error: null }) } }),
+  createServerSupabase: async () => ({
+    auth: { getClaims: record.getClaims.mockImplementation(async () => ({ data: record.claims ? { claims: record.claims } : null, error: null })) },
+  }),
 }));
 const { POST } = await import("@/app/api/errors/route");
 const { APP_ROUTES, isAppRoute } = await import("@/lib/monitoring/app-routes");
@@ -26,6 +28,7 @@ const report = (route = "/clients/12/contacts") => ({ route, name: "TypeError", 
 
 beforeEach(() => {
   record.fn.mockReset();
+  record.getClaims.mockClear();
   record.claims = null;
   vi.useFakeTimers();
   vi.setSystemTime(Date.UTC(2026, 10, 11, 12, (minute += 2))); // a new minute for every test: no budget carries over
@@ -43,12 +46,15 @@ test("past 10 reports a minute from one address, the rest are dropped before the
   expect(record.fn).toHaveBeenCalledTimes(12);
 });
 
-test("a signed-in browser is counted by its session, so people behind one address each keep their own budget", async () => {
+// fix round 1 (Minor 5): Vercel overwrites x-forwarded-for with the caller's address, so the address is the key; the route never asks Auth
+// (getClaims could call Auth or refresh a session from outside the proxy), whatever session the browser carries
+test("the caller's address is the key: sessions behind one address share its budget, and Auth is never asked", async () => {
   record.claims = { sub: "u1", session_id: "s1" };
-  for (let i = 0; i < 12; i++) await post(report());
+  for (let i = 0; i < 8; i++) await post(report());
   record.claims = { sub: "u2", session_id: "s2" };
-  for (let i = 0; i < 3; i++) await post(report());
-  expect(record.fn).toHaveBeenCalledTimes(13);
+  for (let i = 0; i < 8; i++) await post(report());
+  expect(record.fn).toHaveBeenCalledTimes(10);
+  expect(record.getClaims).not.toHaveBeenCalled();
 });
 
 test("only the app's own pages are recorded: a made-up route is dropped", async () => {

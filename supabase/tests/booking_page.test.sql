@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(101);
+select plan(102);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -462,7 +462,9 @@ select is((select c.status from consents c join contacts k on k.id = c.contact_i
 -- m6: a member's own link part is never used, on insert or on update
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
-insert into clients (agency_id, name, booking_slug) select id, 'Chosen Name', 'taken-by-me' from agencies where name = 'agency-2';
+select throws_ok($$insert into clients (agency_id, name, booking_slug) select id, 'Chosen Name', 'taken-by-me' from agencies where name = 'agency-2'$$,
+  '42501', null, 'QF-3 fix round 1 (I2): a member cannot choose a client''s link part on insert either');
+insert into clients (agency_id, name) select id, 'Chosen Name' from agencies where name = 'agency-2';
 select throws_ok($$update clients set booking_slug = 'a' where name = 'Chosen Name'$$, '42501', null, 'QF-3 SA5: a member cannot change a client''s link part at all');
 reset role;
 select is((select booking_slug from clients where name = 'Chosen Name'), 'chosen-name', 'm6: the server makes a member''s client''s link part, and keeps it');

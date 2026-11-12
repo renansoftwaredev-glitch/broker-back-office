@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { blankText, optionalText } from "@/lib/actions/common";
+import { readFileSync } from "node:fs";
+import { blankText, optionalText, requiredText } from "@/lib/actions/common";
 import { stripBidi } from "@/lib/bidi";
 import { bookSchema, leadSchema } from "@/lib/booking/server";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
@@ -8,14 +9,19 @@ import { step1Schema, step2Schema } from "@/lib/funding/intake";
 // QF-3 SI2 (QA-2 findings-input.md): the hidden characters that flip the direction text is drawn in (U+202A to U+202E, U+2066 to
 // U+2069, U+200E, U+200F and U+061C) are taken out where untrusted text comes in, so "qa2" + RLO + "fdp.exe" can never be shown as
 // "qa2exe.pdf" in a contact, a thread, an export or an email.
-const RLO = "‮";
-const ALL = "‪‫‬‭‮⁦⁧⁨⁩‎‏؜";
+const RLO = "\u202E";
+const ALL = "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u200E\u200F\u061C";
 const SPOOF = `qa2${RLO}fdp.exe`;
 
 test("stripBidi takes out every direction control and nothing else", () => {
   expect(stripBidi(`a${ALL}b`)).toBe("ab");
   expect(stripBidi(SPOOF)).toBe("qa2fdp.exe");
   expect(stripBidi("שלום مرحبا Zoë – ok")).toBe("שלום مرحبا Zoë – ok"); // right-to-left letters and other characters stay
+});
+
+// fix round 1 (Minor 8): the controls are written as escapes, so a reader and a formatter see them
+test("src/lib/bidi.ts holds no direction control as a literal character", () => {
+  expect(readFileSync("src/lib/bidi.ts", "utf8")).not.toMatch(/[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/);
 });
 
 test("the CSV import, webhooks and the GHL import (clean in prepare-import)", () => {
@@ -27,6 +33,9 @@ test("the app's forms (blankText and optionalText in common.ts)", () => {
   expect(blankText(100).parse(SPOOF)).toBe("qa2fdp.exe");
   expect(optionalText(100).parse(` ${ALL} `)).toBeNull(); // only controls: blank, so the column clears
   expect(blankText(5).safeParse(`ab${ALL}cde`).success).toBe(true); // counted after they are taken out
+  // fix round 1 (Minor 8): requiredText too (deal, company and partner names), and only controls is blank
+  expect(requiredText("Enter a name").parse(SPOOF)).toBe("qa2fdp.exe");
+  expect(requiredText("Enter a name").safeParse(ALL).success).toBe(false);
 });
 
 test("the booking page: the booking and the partial lead", () => {

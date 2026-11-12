@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(30);
+select plan(39);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -97,6 +97,17 @@ with u as (update clients set tag_options = '{vip}', booking_url = 'https://book
             where id = (select a from fx) returning id)
 select is((select count(*) from u), 1::bigint, 'the columns the screens edit still save');
 reset role;
+-- fix round 1, I2: the insert side of SA5. Members insert only the columns create_client_with_pack writes; defaults and triggers fill the rest
+select is(
+  (select string_agg(column_name, ',' order by column_name) from information_schema.column_privileges
+   where table_schema = 'public' and table_name = 'clients' and grantee = 'authenticated' and privilege_type = 'INSERT'),
+  'agency_id,name,timezone', 'authenticated inserts only agency_id, name and timezone');
+set local role authenticated;
+select throws_ok($$insert into clients (agency_id, name, timezone, pack_key, pack_version) select ag1, 'probe', 'UTC', 'qf3pack', 1 from fx$$, '42501', null,
+  'an admin cannot create a client on a pack through the API (none of its content would come with it)');
+select throws_ok($$insert into clients (agency_id, name, booking_slug) select ag1, 'probe', 'chosen' from fx$$, '42501', null, '... nor choose any other column');
+select lives_ok($$insert into clients (agency_id, name, timezone) select ag1, 'Plain', 'UTC' from fx$$, '... while agency, name and time zone still insert');
+reset role;
 -- a new client still gets its pack (create_client_with_pack, then apply_pack, as the New client form calls them)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
@@ -108,7 +119,20 @@ set local role authenticated;
 select throws_ok($$select apply_pack((select a from fx), 'qf3pack', 1)$$, 'P0001', 'client already uses pack hvac', 'apply_pack still refuses another pack on a client that has one');
 select throws_ok($$select client_pack_mark((select a from fx), 'qf3pack', 1)$$, 'CR035', null, '... and so does the pack mark it calls, called directly');
 select throws_ok($$select client_pack_mark((select c from fx), 'qf3pack', 1)$$, '42501', null, '... which also checks the caller (another agency''s client)');
+-- fix round 1, Minor 7: called directly, client_pack_mark changes nothing; only apply_pack, installing that very pack and version, may
 reset role;
+insert into packs (key, version, archetype, name, definition) values ('qf3pack', 2, 'job-estimate', 'QF3 pack', '{}');
+set local role authenticated;
+select throws_ok($$select client_pack_mark((select id from made), 'qf3pack', 2)$$, 'CR035', 'A pack is set only by applying it.',
+  'a direct call cannot raise the version of a client''s own pack without installing it');
+select lives_ok($$select apply_pack((select id from made), 'qf3pack', 2)$$, 'apply_pack still raises it, installing that version');
+reset role;
+select is((select pack_version from clients where id = (select id from made)), 2, '... to 2');
+select is(current_setting('trifecta.applying_pack', true), '', '... and leaves no mark behind for a later statement');
+
+-- fix round 1, Minor 2: two invites of one new person at the same instant run in turn (a lock on the person), so one agency each
+select ok(pg_get_functiondef('public.add_agency_member(bigint,uuid,text,bigint[],uuid)'::regprocedure) ~ 'pg_advisory_xact_lock\(hashtextextended\(''agency_member:''',
+  'add_agency_member locks the invited person before its one-agency check');
 
 select * from finish();
 rollback;

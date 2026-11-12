@@ -45,11 +45,11 @@ select throws_ok($$insert into clients (agency_id, name, pack_key, pack_version)
   'BA006', null, 'a version without the flag is refused when another version of the pack carries it');
 select lives_ok($$insert into clients (agency_id, name) select a1, 'No pack' from fx$$, 'a client with no pack is unaffected');
 
--- The API paths an owner has: a direct insert (clients_insert) and the New client RPC (apply_pack sets the pack last).
+-- The API paths an owner has: a direct insert (clients_insert; since QF-3 never with a pack) and the New client RPC (apply_pack sets the pack last).
 select set_config('request.jwt.claims', json_build_object('sub', (select m from fx), 'session_id', (select m from fx), 'aal', 'aal2')::text, true);
 set local role authenticated;
 select throws_ok($$insert into clients (agency_id, name, pack_key, pack_version) select a1, 'Spa 2', 'ba006-med', 1 from fx$$,
-  'BA006', null, 'an owner cannot insert a client on a hipaa pack through the API');
+  '42501', null, 'an owner cannot insert a client on a hipaa pack through the API (QF-3 fix round 1: no pack on insert at all)');
 select throws_ok($$select public.create_client_with_pack((select a1 from fx), 'Spa 3', 'UTC', '{"name": "Main"}', 'med-spa', 1)$$,
   'BA006', null, 'nor create one through create_client_with_pack');
 select throws_ok($$select public.apply_pack((select id from clients where name = 'No pack'), 'ba006-med', 1)$$, 'BA006', null,

@@ -286,7 +286,11 @@ test("m1: two overlapping bookings either side of midnight UTC, at once: one boo
 // calendar_members_set holds each schedule it names (for share) from before its BK012 check to its end; schedule_save holds the schedule
 // (for update) from before its BK013 check. Whichever runs second waits, then sees the other's change: a person never ends up booking on
 // someone else's hours. The held-open call runs as the owner (its claims), as a member's call would.
-const asOwner = () => `perform set_config('request.jwt.claims', '{"sub":"${owner.id}","aal":"aal2","role":"authenticated"}', true)`;
+// QF-3 SA2: a member's token carries the live session their real sign-in made (the newest one not past its time-box)
+const liveSession = (user: string) =>
+  `(select s.id from auth.sessions s where s.user_id = '${user}' and (s.not_after is null or s.not_after > now()) order by s.created_at desc limit 1)`;
+const asOwner = () =>
+  `perform set_config('request.jwt.claims', json_build_object('sub', '${owner.id}', 'session_id', ${liveSession(owner.id)}, 'aal', 'aal2', 'role', 'authenticated')::text, true)`;
 async function teamOnBusinessHours(slug: string): Promise<{ scheduleId: number; calendarId: number }> {
   return as(owner, async () => {
     const schedule = must(await saveSchedule({ clientId, name: `Team ${slug}`, timeZone: ZONE, rules: ALL_WEEK("09:00", "17:00") }));

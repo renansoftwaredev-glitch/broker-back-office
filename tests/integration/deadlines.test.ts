@@ -190,12 +190,15 @@ test("a job that waits for a skip's lock makes nothing for the skipped line; one
   expect(superuserQuery(`select engine_key from public.notifications where client_id = ${Number(client)} and engine_key like 'deadline:CA:%'`)).toEqual([]);
 });
 
+// QF-3 SA2: a member's token carries the live session their real sign-in made (the newest one not past its time-box)
+const liveSession = (user: string) =>
+  `(select s.id from auth.sessions s where s.user_id = '${user}' and (s.not_after is null or s.not_after > now()) order by s.created_at desc limit 1)`;
 test("two owners marking the same deadline at once: the second finds it done, and one audit row is written (fix rounds 2 and 3, R-2)", { timeout: RACE_TIMEOUT }, async () => {
   const client = await newFundingClient("Deadlines twice");
-  // the first owner's mark, in a transaction held open (the superuser with the first owner's session)
-  const claims = JSON.stringify({ sub: first.id, aal: "aal2", role: "authenticated" });
+  // the first owner's mark, in a transaction held open (the superuser with the first owner's session: QF-3 SA2, their live session id)
+  const claims = `json_build_object('sub', '${first.id}', 'session_id', ${liveSession(first.id)}, 'aal', 'aal2', 'role', 'authenticated')::text`;
   const mark = heldOpen(
-    `perform set_config('request.jwt.claims', '${claims}', true); perform public.state_deadline_done(${Number(client)}, 'TX', 'sales_based_broker')`,
+    `perform set_config('request.jwt.claims', ${claims}, true); perform public.state_deadline_done(${Number(client)}, 'TX', 'sales_based_broker')`,
     `mark-twice-${stamp}`,
     MEMBER_WAITS_S,
   );

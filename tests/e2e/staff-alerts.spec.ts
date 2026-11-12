@@ -31,6 +31,9 @@ let texts: MockAccount;
 let mail: MockResendAccount;
 
 const sql = <T>(query: string) => localQuery<T>(query);
+// QF-3 SA2: a member's token carries the live session their real sign-in made (the newest one not past its time-box)
+const liveSession = (user: string) =>
+  `(select s.id from auth.sessions s where s.user_id = '${user}' and (s.not_after is null or s.not_after > now()) order by s.created_at desc limit 1)`;
 const hourIn = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
 // whole-hour offsets only (the calendar's slots start on the hour in its zone)
 const dayZone = () =>
@@ -161,8 +164,9 @@ test.describe.serial("staff alerts by email and text", () => {
     const ownerId = sql<{ id: string }>(`select id::text as id from auth.users where email = '${ownerEmail}'`)[0]!.id;
     const kim = sql<{ id: number }>(`select id from contacts where client_id = ${clientId} and first_name = 'Ann'`)[0]!.id;
     const at = new Date(Math.floor((Date.now() + 2 * 86_400_000) / 3_600_000) * 3_600_000).toISOString();
-    // the owner's own booking (their session: membership and MFA), as the Calendar's Book makes it
-    sql(`with claims as materialized (select set_config('request.jwt.claims', '{"sub":"${ownerId}","aal":"aal2","role":"authenticated"}', true) as set)
+    // the owner's own booking (their session: membership, MFA and, QF-3 SA2, the live session their sign-in made), as the Calendar's Book
+    // makes it
+    sql(`with claims as materialized (select set_config('request.jwt.claims', json_build_object('sub', '${ownerId}', 'session_id', ${liveSession(ownerId)}, 'aal', 'aal2', 'role', 'authenticated')::text, true) as set)
          select appointment_book(${calendarId}, '${at}'::timestamptz, p_contact => ${kim}) as id from claims`);
     const sentBefore = mail.emails.length;
     expect((await page.request.post("/api/engine", { headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } })).status()).toBe(200);
