@@ -144,10 +144,10 @@ test.describe.serial("signing for staff", () => {
     await form.getByLabel("Write the text").check();
     await form.getByLabel("Text", { exact: true }).fill("1. The work.\n2. The price.");
     await form.getByLabel(/This document is none of the kinds listed below/).check();
-    const sent = refreshed(page); // C504: the deal page refreshes after the send; a goto before that ends is interrupted (Firefox, WebKit)
+    const saved = refreshed(page); // C504: the deal page refreshes after the send; a goto before that ends is interrupted (Firefox, WebKit)
     await form.getByRole("button", { name: "Send for signature" }).click();
     await expect(form.getByRole("status")).toHaveText("Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour.");
-    await sent;
+    await saved;
 
     await page.goto(`/clients/${clientId}/documents`);
     await hydrated(page);
