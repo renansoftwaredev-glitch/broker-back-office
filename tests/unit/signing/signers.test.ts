@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { MAX_SIGNERS, rolesSchema, signerSchema } from "@/lib/signing/signers";
+import { MAX_SIGNERS, placeToSign, rolesSchema, signerSchema } from "@/lib/signing/signers";
 
 const contact = (position: number, role = "Client") => ({ position, role, signer: "contact" as const });
 const outside = (position: number) => ({ position, role: `Partner ${position}`, signer: { name: `Bo ${position}`, email: `bo${position}@example.com` } });
@@ -39,4 +39,15 @@ test("each person signs once: the same team member or the same address twice is 
   expect(words([outside(1), { position: 2, role: "Partner again", signer: { name: "Bo", email: "BO1@example.com" } }])).toEqual([
     "Each person signs once: remove the second Partner again",
   ]);
+});
+
+// QF-5 fix round 2 (R2): why, then the button's own words and the panel's own choice
+test("the missing signing box message says who needs a place to sign and how to add one", () => {
+  expect(placeToSign(["signer 1 (Client)"])).toBe("Signer 1 (Client) needs a place to sign. Use Add a signing box and choose Signature.");
+  expect(placeToSign(["signer 1 (Client)", "signer 2 (Owner)"])).toBe(
+    "Signer 1 (Client) and signer 2 (Owner) need a place to sign. Use Add a signing box and choose Signature for each.",
+  );
+  expect(placeToSign(["signer 1 (Client)", "signer 2 (Owner)", "signer 3 (no role yet)"])).toBe(
+    "Signer 1 (Client), signer 2 (Owner) and signer 3 (no role yet) need a place to sign. Use Add a signing box and choose Signature for each.",
+  );
 });

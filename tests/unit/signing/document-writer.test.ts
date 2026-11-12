@@ -2,7 +2,7 @@
 import { act, createElement, type RefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
-import { DocumentWriter, edgeOf, flatten, outOfValue, type WriterApi } from "@/components/document-writer";
+import { DocumentWriter, edgeOf, outOfValue, type WriterApi } from "@/components/document-writer";
 import { type WrittenDocument, writtenSchema } from "@/lib/signing/document";
 
 // Task QF-5: the writer's read and draw, through the real component in a DOM: what it is given comes back exactly (every block kind, the
@@ -123,24 +123,49 @@ test("a space typed after a value at a line's end opens again as a no-break spac
   expect(api.current!.read()).toEqual({ content: written, logo: null });
 });
 
-test("flatten takes the lists Chromium and WebKit nest in a paragraph out to the top, keeps the caret, and keeps other blocks (fix round 1, I1)", () => {
-  const root = document.body.appendChild(document.createElement("div"));
-  const el = (tag: string, children: (Node | string)[]) => {
-    const e = document.createElement(tag);
-    e.append(...children);
-    return e;
-  };
-  const after = document.createTextNode("After the lists");
-  root.append(
-    el("p", ["Intro"]),
-    el("p", [el("ul", [el("li", ["First"]), el("li", ["Second"])]), el("p", [el("ol", [el("li", ["Step"])]), el("p", [after])]), "Tail ", el("b", ["bold"])]),
-    el("h3", ["Title"]),
-  );
-  document.getSelection()!.collapse(after, 5);
-  flatten(root);
-  expect(root.innerHTML).toBe("<p>Intro</p><ul><li>First</li><li>Second</li></ul><ol><li>Step</li></ol><p>After the lists</p><p>Tail <b>bold</b></p><h3>Title</h3>");
-  expect(document.getSelection()!.anchorNode).toBe(after);
-  expect(document.getSelection()!.anchorOffset).toBe(5);
+// Fix round 2 (R1): the browsers' own nesting stays (undo understands it); a box, a page break and the style menu use the innermost list
+// or block the caret is in. Built node by node, as Chromium and WebKit's list commands leave it (an HTML parser never nests a list in a <p>).
+const el = (tag: string, children: (Node | string)[]) => {
+  const e = document.createElement(tag);
+  e.append(...children);
+  return e;
+};
+
+test("a page break and a box land after the paragraph or list the caret is in when the browser nested them in one paragraph", () => {
+  const api = open(null);
+  const terms = document.createTextNode("Terms apply.");
+  const second = document.createTextNode("Second");
+  section(1).replaceChildren(el("p", ["Intro"]), el("p", [el("ul", [el("li", ["First"]), el("li", [second])]), el("p", [terms]), el("p", ["Payment is due."])]));
+  act(() => document.getSelection()!.collapse(terms, 2));
+  click("Page break");
+  act(() => document.getSelection()!.collapse(second, 2));
+  click("Add a signing box");
+  click("Add it after this paragraph", document.querySelector('[role="group"][aria-label="Add a signing box"]')!);
+  expect(api.current!.read()).toEqual({
+    content: {
+      blocks: [
+        { type: "paragraph", lines: [[{ text: "Intro" }]] },
+        { type: "bullets", lines: [[{ text: "First" }], [{ text: "Second" }]] },
+        { type: "field", kind: "signature", signer: 1, label: null, required: true },
+        { type: "paragraph", lines: [[{ text: "Terms apply." }]] },
+        { type: "page_break" },
+        { type: "paragraph", lines: [[{ text: "Payment is due." }]] },
+      ],
+    },
+    logo: null,
+  });
+});
+
+test("the style menu shows the style of the line the caret is in, inside a paragraph the browser nested", () => {
+  open(null);
+  const head = document.createTextNode("Payment");
+  const plain = document.createTextNode("Last words");
+  section(1).replaceChildren(el("p", ["Intro"]), el("p", [el("ul", [el("li", ["First"])]), el("h3", [head]), el("p", [plain])]));
+  const style = document.querySelector<HTMLSelectElement>("#writer-style")!;
+  act(() => document.getSelection()!.collapse(head, 2));
+  expect(style.value).toBe("heading");
+  act(() => document.getSelection()!.collapse(plain, 2));
+  expect(style.value).toBe("paragraph");
 });
 
 test("a caret inside a value's own text is moved out of it: before the value from its start, else after it", () => {

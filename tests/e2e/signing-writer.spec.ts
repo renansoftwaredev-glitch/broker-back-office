@@ -289,6 +289,48 @@ test("a box and a page break land after the list or paragraph the caret is in, a
   await expect(style).toHaveValue("heading");
 });
 
+// Fix round 2 (R1, R3, R4): the browsers' own list commands, left as they are, so Ctrl+Z gives the words back; a selection of two lines stays
+// selected; and a line that ends with a value becomes one bullet, not a new empty one.
+test("a list can be undone with Ctrl+Z, keeps a selection of two lines, and takes in a line that ends with a value", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginWithMfa(page);
+  await page.goto(`/clients/${clientId}/documents/templates/new`);
+  await hydrated(page);
+  await page.getByLabel("Write it here").click();
+  const sheet = page.locator("#writer-page");
+  await sheet.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  const box = (await sheet.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.type("Intro");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Some text");
+  for (const [button, mark] of [["Bulleted list", "- "], ["Numbered list", "1. "]] as const) {
+    await page.getByRole("button", { name: button }).click();
+    expect(await written(page)).toEqual(["Intro", `${mark}Some text`]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => written(page)).toEqual(["Intro", "Some text"]);
+  }
+
+  // two lines selected stay selected through a list command, and Ctrl+Z gives both back
+  await page.keyboard.press("Control+a");
+  await page.getByRole("button", { name: "Numbered list" }).click();
+  expect(await written(page)).toEqual(["1. Intro", "1. Some text"]);
+  expect(await page.evaluate(() => document.getSelection()!.toString())).toMatch(/Intro[\s\S]*Some text/);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => written(page)).toEqual(["Intro", "Some text"]);
+
+  // a line that ends with a value becomes one bullet
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Dear ");
+  await value(page, "First name");
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  expect(await written(page)).toEqual(["Intro", "Some text", "- Dear [contact.first_name]"]);
+  await page.keyboard.type(", welcome");
+  expect(await written(page)).toEqual(["Intro", "Some text", "- Dear [contact.first_name], welcome"]);
+});
+
 test("on a phone the page keeps a page's shape, values stay inside it, the caret after them types, and a missing box is said plainly", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -350,7 +392,8 @@ test("on a phone the page keeps a page's shape, values stay inside it, the caret
   await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").click();
   await page.getByRole("button", { name: "Save template" }).click();
   // fix round 1 (M4): the words of the button, and a way to it
-  await expect(page.locator("#template-error")).toHaveText("Add a signing box of the kind Signature for signer 1 (Client).");
+  // fix round 2 (R2): why, then the button's words and the panel's choice
+  await expect(page.locator("#template-error")).toHaveText("Signer 1 (Client) needs a place to sign. Use Add a signing box and choose Signature.");
   await page.getByRole("button", { name: "Go to Add a signing box" }).click();
   await expect(page.getByRole("button", { name: "Add a signing box", exact: true })).toBeFocused();
 });
