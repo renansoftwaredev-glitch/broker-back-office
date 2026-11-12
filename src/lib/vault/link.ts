@@ -181,6 +181,15 @@ async function offerViews(db: ScopedDb, linkId: number | null, opportunityId: nu
   return rows.map((o) => offerView({ ...o, lender: lender.get(o.id) ?? null, expired: o.expires_on !== null && o.expires_on < today }));
 }
 
+// QF-6 fix round 1 (ruling EN804, §13.5): whether the client agreed to share with this offer's lender, by the rule that names it on the card
+// (link_offer_lenders): only then does the disclosure route open the lender's disclosure, which names the lender. An offer the read does not
+// list (not published, not the link's deal) is not shared either.
+export async function offerLenderShared(db: ScopedDb, linkId: number, offerId: number): Promise<boolean> {
+  const { data, error } = await db.rpc("link_offer_lenders", { p_link_id: linkId });
+  if (error) throw failure("read a document link's lenders", error.code);
+  return (data ?? []).some((n) => n.offer_id === offerId && n.lender !== null);
+}
+
 // What the page gets: every offer with its figures. Choosing never waits on an attached disclosure (EN661 m-7, revision 1.5, EN642), so
 // the figures no longer wait for it either (fix round 1's M10 is undone).
 async function linkOffers(db: ScopedDb, linkId: number, opportunityId: number, contactId: number, timeZone: string): Promise<OfferView[]> {

@@ -91,6 +91,7 @@ export const LINK_COPY = {
   // labels suit a merchant cash advance or revenue-based offer as well as a loan: no figure is called interest or an APR, and holdback and
   // rate are the lender's own words (carry 7). An attached disclosure is there to view, never first, and choosing never waits on it (C416).
   openDisclosure: "View the lender's disclosure",
+  disclosureAfterConsent: "The lender's disclosure opens once you agree to share with this lender.", // QF-6 fix round 1 (EN804, §13.5)
   disclosureTab: "Open the disclosure in a new tab",
   disclosureFrame: "The lender's disclosure",
   disclosureFailed: "The disclosure could not be opened. Please try again.",

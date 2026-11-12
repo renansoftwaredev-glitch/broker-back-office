@@ -4,7 +4,7 @@ import { tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { fromBase64, toBase64 } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
-import { linkNotFound, linkOfferFigures, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
+import { linkNotFound, linkOfferFigures, linkReply, linkRoute, offerLenderShared, smallBody } from "@/lib/vault/link";
 import { openDataKey, signedDownload } from "@/lib/vault/server";
 
 const offerId = z.int().positive();
@@ -20,7 +20,8 @@ type Opened = { document_id: number; class: VaultClass; storage_path: string; wr
 // figures (fix round 1: M1; fix round 2, N1: nothing that fails logs an open). "choose": the client's choice once, with the browser's user
 // agent (link_offer_choice), whether or not an attached disclosure was opened (EN661 m-7); acceptance itself happens with the lender. A refusal the client can act on is answered in the page's words (400);
 // every other refusal, a dead link and a body that is not one of these is Not found. PL001 (the client's plan has no lender hub, ruling PL17)
-// is Not found too: the page lists no offer then.
+// is Not found too: the page lists no offer then. QF-6 fix round 1 (ruling EN804): a disclosure opens only once the client agreed to share
+// with the offer's lender (offerLenderShared, the rule that names it on the card); before that it is Not found and nothing is read or logged.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/offers">) {
   if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
   const { token } = await params;
@@ -28,6 +29,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     const input = body.safeParse(await request.json().catch(() => null));
     if (!input.success) return linkNotFound();
     if (input.data.action === "disclosure") {
+      if (!(await offerLenderShared(db, link.linkId, input.data.offerId))) return linkNotFound();
       const args = { p_token_hash: tokenHash(token), p_offer_id: input.data.offerId };
       const { data, error } = await db.rpc("link_disclosure_key", args);
       if (error?.code === "22023" || error?.code === "PL001") return linkNotFound();

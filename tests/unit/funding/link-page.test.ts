@@ -53,7 +53,8 @@ test("QF-6: an unnamed offer reads Offer {n} from a lender, on its heading and i
   });
   expect([...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((m) => m[1])).toEqual(["Offer 1 from a lender", "Sample Funding", "Offer 3 from a lender"]);
   const first = article(html, "Offer 1 from a lender");
-  for (const words of [LINK_COPY.chooseOffer, LINK_COPY.declineOffer, LINK_COPY.openDisclosure]) expect(first, words).toContain(`${words.replaceAll("'", "&#x27;")}<span class="sr-only">: Offer 1 from a lender</span>`);
+  // the disclosure's button is not on an unnamed card (EN804, the test below)
+  for (const words of [LINK_COPY.chooseOffer, LINK_COPY.declineOffer]) expect(first, words).toContain(`${words}<span class="sr-only">: Offer 1 from a lender</span>`);
   expect(textOf(html)).not.toMatch(/A lender|Offer 2 from a lender/);
 });
 

@@ -374,7 +374,10 @@ function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { off
           </div>
         </form>
       )}
-      {!offer.expired && offer.hasDisclosure && (
+      {/* QF-6 fix round 1 (EN804): the lender's disclosure names the lender, so it waits for the same consent as the name; the choice never
+          waits on it (EN661) */}
+      {!offer.expired && offer.hasDisclosure && offer.lender === null && <p className="text-sm">{LINK_COPY.disclosureAfterConsent}</p>}
+      {!offer.expired && offer.hasDisclosure && offer.lender !== null && (
         <div className="flex flex-col gap-2">
           {disclosure ? (
             <>
