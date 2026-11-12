@@ -5,6 +5,14 @@ import { z } from "zod";
 
 export const MAX_SIGNERS = 10; // [A]
 
+/** A written template's missing-box message (QF-5 fix round 2, R2): who needs a place to sign, then the button's own words and the panel's
+ *  own choice. `who` names each signer as the editor does, such as "signer 1 (Client)". */
+export function placeToSign(who: string[]): string {
+  const names = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who.at(-1)}` : (who[0] ?? "");
+  const words = `${names} ${who.length > 1 ? "need" : "needs"} a place to sign. Use Add a signing box and choose Signature${who.length > 1 ? " for each" : ""}.`;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 const NO_CONTROL = "Leave out line breaks and special characters";
 const CONTROL = /\p{Cc}/u;
 

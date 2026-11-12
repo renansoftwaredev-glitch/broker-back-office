@@ -12,7 +12,7 @@ import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { FIELD_KINDS, FIELD_WORDS, type FieldKind, MAX_FIELDS, PREFILL_KEYS } from "@/lib/signing/fields";
 import type { WrittenBlock } from "@/lib/signing/document";
 import { photosToPdf } from "@/lib/signing/photos";
-import { MAX_SIGNERS, type Roles } from "@/lib/signing/signers";
+import { MAX_SIGNERS, placeToSign, type Roles } from "@/lib/signing/signers";
 import { uploadContract } from "@/lib/signing/upload";
 
 // The template editor (engine Task 85b): a saved or uploaded contract PDF, who signs it in order, and the fields each fills, placed on its
@@ -278,9 +278,9 @@ export function SigningFieldEditor({
     const missing = signers.filter((s, i) =>
       blocks ? !blocks.some((b) => b.type === "field" && b.kind === "signature" && b.signer === i + 1) : !boxes.some((b) => b.signer === s.key && b.kind === "signature"),
     );
-    const who = missing.map((s) => signerWords(s.key)).join(" and ");
+    const who = missing.map((s) => signerWords(s.key));
     setToBoxes(missing.length > 0 && !!blocks);
-    if (missing.length > 0) return stop(blocks ? `Add a signing box of the kind Signature for ${who}.` : `Add a signature field for ${who}.`);
+    if (missing.length > 0) return stop(blocks ? placeToSign(who) : `Add a signature field for ${who.join(" and ")}.`);
     setStatus(written ? "Making the PDF and saving…" : "Saving…");
     const result = await saveSigningTemplate({
       client_id: clientId,

@@ -218,33 +218,13 @@ function walk(root: Node): WrittenBlock[] {
   return blocks;
 }
 
-/** Chromium and WebKit's list commands leave the list inside the paragraph it was made in, and every line typed after it lands in there
- *  too (<p><ul>…</ul><p>…</p></p>): a box, a page break or the style menu then acted on all of it (QF-5 fix round 1, I1). Each block that
- *  holds blocks is replaced by its parts, loose words and values in a block of its own kind. The caret stays where it was. */
-export function flatten(root: HTMLElement) {
-  const selection = document.getSelection();
-  const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-  const [node, offset] = range ? [range.startContainer, range.startOffset] : [null, 0];
-  const child = node && !(node instanceof Text) ? (node.childNodes[offset] ?? null) : null; // the caret as "before this node"
-  const holder = () => Array.from(root.children).find((c) => c.tagName !== "UL" && c.tagName !== "OL" && BLOCK_TAGS.has(c.tagName) && Array.from(c.children).some((k) => BLOCK_TAGS.has(k.tagName)));
-  for (let block = holder(); block; block = holder()) {
-    const parts: Node[] = [];
-    let loose: HTMLElement | null = null;
-    for (const part of Array.from(block.childNodes)) {
-      if (part instanceof HTMLElement && BLOCK_TAGS.has(part.tagName)) {
-        loose = null;
-        parts.push(part);
-      } else if (loose || part.nodeType !== Node.TEXT_NODE || part.textContent!.trim()) {
-        if (!loose) parts.push((loose = document.createElement(block.tagName)));
-        loose.append(part);
-      }
-    }
-    block.replaceWith(...parts);
-  }
-  if (!selection || !node) return;
-  if (node instanceof Text && node.isConnected) selection.collapse(node, offset);
-  else if (child?.isConnected && child.parentNode) selection.collapse(child.parentNode, Array.prototype.indexOf.call(child.parentNode.childNodes, child));
-  else if (node.isConnected) selection.collapse(node, Math.min(offset, node.childNodes.length));
+/** The list, else the block, that holds `node` inside `root`, innermost first (QF-5 fix round 2, R1). Chromium and WebKit's list commands
+ *  nest the list, and every line typed after it, in the paragraph it was made in (<p><ul>…</ul><p>…</p></p>), and their undo needs that
+ *  nesting left as it is; so a box, a page break and the style menu look for the caret's own list or line, not the section's top level. */
+function blockAt(node: Node, root: HTMLElement): Element | null {
+  const at = node instanceof Element ? node : node.parentElement;
+  const found = at?.closest("ul, ol") ?? at?.closest("p, h1, h2, h3, h4, h5, h6, div, blockquote, pre");
+  return found && found !== root && root.contains(found) ? found : null;
 }
 
 /** The first or last place in a part where a caret can type (QF-5): inside its first or last line, before the line's closing <br>. */
@@ -491,9 +471,9 @@ export function DocumentWriter({
         moved = out;
         if (out && !again) return selection.collapse(out[0], out[1]); // selectionchange comes again, from there
         saved.current = { section, range: range.cloneRange() };
-        let node: Node | null = range.startContainer;
-        while (node && node.parentNode !== root) node = node.parentNode;
-        const tag = node instanceof HTMLElement ? node.tagName : "P";
+        // fix round 2 (R1): the style of the caret's own line, the innermost block (a line after a list sits inside the list's paragraph)
+        const line = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest("h1, h2, h3, h4, h5, h6, p, li, div");
+        const tag = line && line !== root && root.contains(line) ? line.tagName : "P";
         setStyle(tag === "H3" ? "heading" : tag === "H4" ? "subheading" : "paragraph");
         setMarks(currentMarks());
       }
@@ -523,11 +503,9 @@ export function DocumentWriter({
     return root;
   }
   function command(name: string, value?: string) {
-    const root = restore();
-    if (!root) return;
+    if (!restore()) return;
     document.execCommand("defaultParagraphSeparator", false, "p");
     document.execCommand(name, false, value);
-    if (name === "insertUnorderedList" || name === "insertOrderedList") flatten(root);
     setMarks(currentMarks());
   }
 
@@ -583,9 +561,10 @@ export function DocumentWriter({
     const root = at ? roots.current.get(at.section) : undefined;
     const after: Item = { key: key(), type: "text", blocks: [] };
     if (at && root && root.contains(at.range.startContainer)) {
-      // the paragraphs after the cursor's one move to a new section after the item (done here, once: never inside a state updater)
-      let top: Node | null = at.range.startContainer;
-      while (top && top.parentNode !== root) top = top.parentNode;
+      // the lines after the caret's list or line move to a new section after the item (done here, once: never inside a state updater);
+      // fix round 2 (R1): its own list or line, innermost first, else (words typed straight into the section) its top-level node
+      let top: Node | null = blockAt(at.range.startContainer, root);
+      if (!top) for (top = at.range.startContainer; top && top.parentNode !== root; ) top = top.parentNode;
       const rest = document.createRange();
       if (top) rest.setStartAfter(top);
       else rest.setStart(root, 0);
