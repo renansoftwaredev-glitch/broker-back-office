@@ -41,6 +41,22 @@ test("C477: the fee line on its own card; an expired offer shows none", () => {
   expect(expired).not.toContain("No fee from us");
 });
 
+// Task QF-6 fix round 1 (review M2, §13.5): a card whose lender the client has not agreed to share with is numbered by its place among the
+// offers shown, and its buttons' hidden words repeat that title, so two such cards never read the same; a named card keeps the name
+test("QF-6: an unnamed offer reads Offer {n} from a lender, on its heading and in its buttons' hidden words", () => {
+  const html = page({
+    offers: [
+      offerView({ ...MCA, id: 9, lender: null, disclosure_document_id: 31, client_choice: null, expired: false }),
+      offerView({ ...MCA, id: 10, lender: "Sample Funding", disclosure_document_id: null, client_choice: null, expired: false }),
+      offerView({ ...MCA, id: 11, lender: null, disclosure_document_id: null, client_choice: null, expired: false }),
+    ],
+  });
+  expect([...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((m) => m[1])).toEqual(["Offer 1 from a lender", "Sample Funding", "Offer 3 from a lender"]);
+  const first = article(html, "Offer 1 from a lender");
+  for (const words of [LINK_COPY.chooseOffer, LINK_COPY.declineOffer, LINK_COPY.openDisclosure]) expect(first, words).toContain(`${words.replaceAll("'", "&#x27;")}<span class="sr-only">: Offer 1 from a lender</span>`);
+  expect(textOf(html)).not.toMatch(/A lender|Offer 2 from a lender/);
+});
+
 describe("C416: an offer shows its figures and the choice at once; the disclosure is there to view, never first", () => {
   const html = page({
     offers: [

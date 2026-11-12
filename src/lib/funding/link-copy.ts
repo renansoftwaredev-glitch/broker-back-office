@@ -12,7 +12,9 @@ export const LINK_COPY = {
   needed: "What we need",
   authorizations: "Your authorizations",
   offers: "Your offers",
-  anyLender: "A lender", // QF-6 (§13.5): an offer card's title while the client has not agreed to share with its lender
+  // QF-6 (§13.5): an offer card's title while the client has not agreed to share with its lender; {n}: its place among the offers shown,
+  // from 1, so two such cards (and their buttons' hidden words) never read the same (fix round 1, review M2)
+  anyLender: "Offer {n} from a lender",
   statusNeeded: "Needed",
   statusReceived: "Received",
   statusAccepted: "Accepted",

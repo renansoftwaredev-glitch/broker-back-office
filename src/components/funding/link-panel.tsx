@@ -6,7 +6,7 @@ import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { CLASS_LABELS } from "@/components/funding/vault-upload";
 import { control, FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { useSubmit } from "@/components/use-submit";
+import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
 import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { renderTemplate } from "@/lib/funding/templates";
@@ -643,7 +643,7 @@ function ReplaceForm({
     onDone();
   }
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
+    <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-2">
       <TextField label={`Why replace ${title}`} id={`replace_reason_${id}`} maxLength={300} hint="The client reads this on the link's page." error={fieldError} />
       <div>
         <Button type="submit" variant="outline" disabled={busy}>
@@ -690,7 +690,7 @@ export function RevokeGrant({ id, label, inForce }: { id: number; label: string;
       {/* FR25: only a grant in force is revoked; revoking a withdrawn one would also withdraw any grant given since */}
       {inForce && (
         <Collapsible flat title="Revoke">
-          <form ref={formRef} method="post" onSubmit={onRevoke} noValidate className="flex flex-col gap-2">
+          <form ref={formRef} method="post" onSubmit={onRevoke} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-2">
             <p>Record this when the client withdraws it. To agree again, the client uses a new link.</p>
             <TextField label={`Note on revoking ${label} (optional)`} id={`revoke_note_${id}`} maxLength={300} error={fieldErrors.note} />
             <div>

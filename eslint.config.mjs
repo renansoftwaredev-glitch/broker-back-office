@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // C510: the ledger and its QA scripts, never the app's code (ESLint's flat config does not read .gitignore)
+    ".superpowers/**",
   ]),
 ]);
 

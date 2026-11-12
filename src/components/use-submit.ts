@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { ActionResult } from "@/lib/actions/result";
 
 // State for a form that calls a server action: busy flag, form-level error, per-field errors.
@@ -37,4 +37,13 @@ export function useSubmit() {
   }
 
   return { formRef, busy, error, fieldErrors, submit };
+}
+
+// QF-6 (QA-3 row 1, GETPAID-F01; fix round 1): for a form whose submit button sends something to a contact or records something for good,
+// `onKeyDown={stopEnterSubmit}`. Enter in a field is the browser's implicit submission, a click on the form's first submit button whose
+// submit names that button as its submitter too (Chromium, Firefox and WebKit), so only the key itself can be told apart: Enter in an input
+// or on a dropdown is cancelled. A press of a button, a textarea's new line and an input method's Enter go on.
+export function stopEnterSubmit(event: KeyboardEvent<HTMLFormElement>) {
+  const target = event.target;
+  if (event.key === "Enter" && !event.nativeEvent.isComposing && (target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) event.preventDefault();
 }

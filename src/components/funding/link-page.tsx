@@ -292,7 +292,9 @@ function Authorizations({ boxes, agreed, onAgreed, heading = "section-title" }: 
 // shown in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the
 // lender. Task F1-10: the file view's cheque shows F1-2b's figures, each number over the lender's own words (offerRows, C445, C462). Task
 // F1-11 part B (C477): under them, our fee as the client agreed it, or no fee and why (portal.ts feeLine).
-function OfferItem({ offer, onChosen, cheque = false, fee = null }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean; fee?: string | null }) {
+// `title`: the lender's name, or "Offer {n} from a lender" while the client has not agreed to share with it (QF-6); the buttons' hidden words
+// repeat it, so each is told apart from the same button on another card
+function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { offer: OfferView; title: string; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean; fee?: string | null }) {
   const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
   const [choice, setChoice] = useState(offer.choice);
   const [busy, setBusy] = useState(false);
@@ -340,7 +342,7 @@ function OfferItem({ offer, onChosen, cheque = false, fee = null }: { offer: Off
   return (
     <article aria-labelledby={`${id}-title`} className="card flex min-w-0 flex-col gap-3 p-4">
       <h3 ref={titleRef} id={`${id}-title`} tabIndex={-1} className="font-medium">
-        {offer.lender}
+        {title}
       </h3>
       {/* fix round 1, M8: an expired offer only says so; the link takes no choice on it */}
       {offer.expired && <p className="text-sm">{LINK_COPY.offerExpired}</p>}
@@ -363,11 +365,11 @@ function OfferItem({ offer, onChosen, cheque = false, fee = null }: { offer: Off
           <div className="flex flex-wrap gap-3 max-sm:flex-col">
             <Button type="submit" disabled={busy} onClick={() => (picked.current = "accepted")} className={ACTION}>
               {LINK_COPY.chooseOffer}
-              <span className="sr-only">{`: ${offer.lender}`}</span>
+              <span className="sr-only">{`: ${title}`}</span>
             </Button>
             <Button type="submit" variant="outline" disabled={busy} onClick={() => (picked.current = "declined")} className={ACTION}>
               {LINK_COPY.declineOffer}
-              <span className="sr-only">{`: ${offer.lender}`}</span>
+              <span className="sr-only">{`: ${title}`}</span>
             </Button>
           </div>
         </form>
@@ -390,7 +392,7 @@ function OfferItem({ offer, onChosen, cheque = false, fee = null }: { offer: Off
               <Button type="button" variant="link" disabled={busy} onClick={openDisclosure} className={`px-0 ${ACTION}`}>
                 <FileText aria-hidden="true" />
                 {LINK_COPY.openDisclosure}
-                <span className="sr-only">{`: ${offer.lender}`}</span>
+                <span className="sr-only">{`: ${title}`}</span>
               </Button>
             </div>
           )}
@@ -418,8 +420,9 @@ function Steps({ steps }: { steps: { label: string; done: boolean }[] }) {
   );
 }
 
-// Asks the server to draw the page again once the client changed something (fix round 1, EN696 M1). Its own component, rendered only in
-// the file view: the router exists only in the app, and the older page (and the tests that render it alone) need none.
+// Asks the server to draw the page again once the client changed something (fix round 1, EN696 M1). Its own component: the router exists
+// only in the app. The file view always has it; the older page only once the client changed something (QF-6 fix round 1, review M3: an
+// offer's lender is named on the cards as soon as the client agrees), so the tests that render that page alone need no router.
 function Redraw({ changes }: { changes: number }) {
   const router = useRouter();
   useEffect(() => {
@@ -516,10 +519,11 @@ export function LinkPage({
       <h2 id="link-offers" className={file ? `${FILE_H2} lg:col-span-2` : "section-title"}>
         {LINK_COPY.offers}
       </h2>
-      {offers.map((offer) => (
+      {offers.map((offer, i) => (
         <OfferItem
           key={offer.id}
           offer={offer}
+          title={offer.lender ?? LINK_COPY.anyLender.replace("{n}", String(i + 1))}
           cheque={file !== null}
           fee={fees[offer.id]}
           onChosen={(choice) => {
@@ -569,6 +573,7 @@ export function LinkPage({
         </>
       ) : (
         <>
+          {changes > 0 && <Redraw changes={changes} />}
           <Steps steps={steps} />
           {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={onAgreed} />}
           {documents.length > 0 && (

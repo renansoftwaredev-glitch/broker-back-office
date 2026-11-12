@@ -6,7 +6,6 @@ import type { AuthKind } from "@/lib/funding/authorizations";
 import type { HoursRange } from "@/lib/conversations/hours";
 import { loadFundingFooter } from "@/lib/funding/footer";
 import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
-import { LINK_COPY } from "@/lib/funding/link-copy";
 import { submissionEnded } from "@/lib/funding/missing";
 import { type NoFeeReason, noFeeReason } from "@/lib/funding/money";
 import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView, STATED_COLUMNS } from "@/lib/funding/offers";
@@ -156,7 +155,8 @@ type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | nu
 // the link (fix round 1, I1, the rule of those two functions), and one past its expiry date in the client's time zone is marked expired (M8).
 // Offers are the lender hub's (ruling PL17): without it on the client's plan none is read. The service role is not limited by the
 // restrictive policies, so the plan is asked here. QF-6 (QA-3 row 2, PUBLIC-F04; §13.5): each offer's lender is named only where the link's
-// contact agreed to share with that lender (link_offer_lenders, private.link_lender_name's rule, as the portal's items); otherwise "A lender".
+// contact agreed to share with that lender (link_offer_lenders, private.link_lender_name's rule, as the portal's items); otherwise null, and
+// the card says "Offer {n} from a lender".
 // The lender's own name is never read here. `linkId` null: one offer's figures only (the disclosure route), so no name is read at all.
 async function offerViews(db: ScopedDb, linkId: number | null, opportunityId: number, contactId: number, timeZone: string, offerId?: number): Promise<OfferView[]> {
   const { data: hub, error: hubError } = await db.rpc("client_module_on", { p_module: "lender_hub" });
@@ -178,7 +178,7 @@ async function offerViews(db: ScopedDb, linkId: number | null, opportunityId: nu
     if (names.error) throw failure("read a document link's lenders", names.error.code);
     for (const n of names.data ?? []) lender.set(n.offer_id, n.lender);
   }
-  return rows.map((o) => offerView({ ...o, lender: lender.get(o.id) ?? LINK_COPY.anyLender, expired: o.expires_on !== null && o.expires_on < today }));
+  return rows.map((o) => offerView({ ...o, lender: lender.get(o.id) ?? null, expired: o.expires_on !== null && o.expires_on < today }));
 }
 
 // What the page gets: every offer with its figures. Choosing never waits on an attached disclosure (EN661 m-7, revision 1.5, EN642), so

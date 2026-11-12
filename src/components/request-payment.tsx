@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { useSubmit } from "@/components/use-submit";
+import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { sendContactMessage } from "@/lib/actions/messages";
 import { requestPayment } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
@@ -121,7 +121,7 @@ export function RequestPaymentForm({ contactId, hasPhone, statusOnly, deals = []
     void go(event.currentTarget, channel);
   }
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+    <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-3">
       <TextField label="Amount" id="pay-amount" inputMode="decimal" autoComplete="off" error={fieldErrors.amount} onChange={renew} />
       <TextField label="What it is for" id="pay-description" autoComplete="off" maxLength={200} error={fieldErrors.description} onChange={renew} />
       {deals.length > 0 && (
@@ -182,7 +182,7 @@ export function SendMessageForm({ contactId, hasPhone, statusOnly, channel: star
     void go(event.currentTarget, channel);
   }
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+    <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-3">
       <ChannelChoice name="msg-channel" channel={channel} onChange={setChannel} />
       {statusOnly && <p className="meta">{STATUS_ONLY_HINT}</p>}
       {channel === "email" && <TextField label="Subject" id="msg-subject" autoComplete="off" maxLength={200} error={fieldErrors.subject} />}

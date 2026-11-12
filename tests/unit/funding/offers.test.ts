@@ -663,16 +663,16 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
 });
 
 // Task QF-6 (QA-3 row 2, PUBLIC-F04; funding spec §13.5): an offer card names its lender only where the link's contact agreed to share with
-// that lender (link_offer_lenders, by private.link_lender_name's rule); otherwise it says "A lender". The lender's own name in the offers'
-// rows is never what the page shows.
-test("QF-6: an offer names its lender only once the client agreed to share with it; otherwise A lender", async () => {
+// that lender (link_offer_lenders, by private.link_lender_name's rule); otherwise the view has no name and the card numbers the offer
+// (fix round 1: "Offer {n} from a lender", link-page.test.ts). The lender's own name in the offers' rows is never what the page shows.
+test("QF-6: an offer names its lender only once the client agreed to share with it; otherwise no name", async () => {
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
   adminFake.ok("rpc.client_module_on", true);
   adminFake.ok("offers.select", [row(9, MCA), row(10, MCA)]); // each row as the database could give it, its lender's name beside it
   adminFake.ok("rpc.link_offer_lenders", [{ offer_id: 9, lender: "Lender 9 (Demo)" }, { offer_id: 10, lender: null }]);
   const view = await linkView(scopedDb(asAdmin(), 7), LINK);
-  expect(view.offers.map((o) => [o.id, o.lender])).toEqual([[9, "Lender 9 (Demo)"], [10, "A lender"]]);
+  expect(view.offers.map((o) => [o.id, o.lender])).toEqual([[9, "Lender 9 (Demo)"], [10, null]]);
   expect(JSON.stringify(view)).not.toContain("Lender 10");
   expect(adminFake.one("rpc.link_offer_lenders").payload).toEqual({ p_client_id: 7, p_link_id: 3 });
   // no answer for an offer (its deal changed in between): no name either
@@ -681,7 +681,7 @@ test("QF-6: an offer names its lender only once the client agreed to share with 
   adminFake.ok("rpc.client_module_on", true);
   adminFake.ok("offers.select", [row(9, MCA), row(10, MCA)]);
   adminFake.ok("rpc.link_offer_lenders", []);
-  expect((await linkView(scopedDb(asAdmin(), 7), LINK)).offers.map((o) => o.lender)).toEqual(["A lender", "A lender"]);
+  expect((await linkView(scopedDb(asAdmin(), 7), LINK)).offers.map((o) => o.lender)).toEqual([null, null]);
   // a failed read fails the page; it never falls back to a name
   adminFake.fail("rpc.link_offer_lenders", failure("57014", "canceling statement due to statement timeout"));
   await expect(linkView(scopedDb(asAdmin(), 7), LINK)).rejects.toMatchObject({ code: "57014" });

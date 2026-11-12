@@ -108,7 +108,7 @@ export type OfferStated = {
 // `expired`: past its expiry date in the client's time zone (fix round 1, M8): the page says so, and the link takes no choice on it.
 export type OfferView = {
   id: number;
-  lender: string;
+  lender: string | null; // QF-6: null while the client has not agreed to share with this lender (§13.5); the card then numbers the offer
   hasDisclosure: boolean;
   figures: { label: string; value: string }[];
   stated: OfferStated;
@@ -118,7 +118,7 @@ export type OfferView = {
 
 // A published offer as the link page shows it.
 export function offerView(
-  o: OfferFigures & StatedRow & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null; expired: boolean },
+  o: OfferFigures & StatedRow & { id: number; lender: string | null; disclosure_document_id: number | null; client_choice: string | null; expired: boolean },
 ): OfferView {
   return {
     id: o.id,
