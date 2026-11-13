@@ -32,6 +32,7 @@ import type { ActionResult } from "./result";
 
 const CALENDAR = { name: "Service visits", slug: "service-visits" }; // D-e 2
 const SCHEDULE = "Service visits hours";
+const PACK_CALENDAR = "book-a-visit"; // the service-menu calendar apply_pack_services makes for the hvac, plumbing and roofing packs
 const AREA_NOTE = "Service area";
 const NOT_FOUND = "That prospect is no longer there. Reload the page.";
 const SERVICE_MINUTES = 60; // D-e 2: a new service's length
@@ -313,7 +314,12 @@ export async function saveProspect(input: z.input<typeof saveSchema>): Promise<A
       await supabase.rpc("schedule_save", { p_client_id: clientId, p_id: (schedule?.id ?? null) as number, p_schedule: { name: SCHEDULE, timezone: prospect.timezone, owner_user_id: null, rules: data.hours } }),
       "save the calendar's hours",
     ).data as number;
-    const { data: calendar } = step(await supabase.from("calendars").select("id").eq("client_id", clientId).eq("slug", CALENDAR.slug).maybeSingle(), "read the calendar");
+    // "Service visits" and the pack's own "Book a visit" (hvac, plumbing and roofing make one), read together
+    const { data: calendars } = step(
+      await supabase.from("calendars").select("id, slug, active").eq("client_id", clientId).in("slug", [CALENDAR.slug, PACK_CALENDAR]),
+      "read the calendar",
+    );
+    const calendar = calendars?.find((c) => c.slug === CALENDAR.slug);
     const calendarId = step(
       await supabase.rpc("calendar_save", {
         p_client_id: clientId,
@@ -323,6 +329,10 @@ export async function saveProspect(input: z.input<typeof saveSchema>): Promise<A
       "save the calendar",
     ).data as number;
     step(await supabase.rpc("calendar_members_set", { p_calendar: calendarId, p_members: [{ user_id: userId, schedule_id: scheduleId, priority: 1 }] }), "put you on the calendar");
+    // EN817 (DS-4 review I1): the pack's own "Book a visit" goes off, so the receptionist offers only "Service visits", the one calendar
+    // it may book (as scripts/seed-demo.ts does)
+    const packCalendar = calendars?.find((c) => c.slug === PACK_CALENDAR && c.active);
+    if (packCalendar) step(await supabase.rpc("calendar_archive", { p_id: packCalendar.id, p_archived: true }), "turn off the pack's calendar");
 
     // the service-area note (D-e 2), found again by its title
     const { data: note } = step(

@@ -124,7 +124,11 @@ test("Start makes the demo client, its row and three knowledge pages, and pre-fi
   expect(started.notice).toEqual({ read: true, words: "From the website: check these." });
 
   const form = { ...started.form, services: ["Furnace repair", "AC tune-up", "Diagnostic visit"], feeKind: "diagnostic" as const, fee: "89", urgentWords: ["no heat", "furnace stopped"], onCallPhone: "610-555-0199" };
+  // EN817 (DS-4 review I1): the hvac pack's own "Book a visit" is on until Save, which turns it off
+  const packCalendar = async () => ok(await admin.from("calendars").select("active").eq("client_id", client.id).eq("slug", "book-a-visit").single(), "read Book a visit").active;
+  expect(await packCalendar()).toBe(true);
   must(await as(owner, () => saveProspect(form)));
+  expect(await packCalendar()).toBe(false);
 
   const hours = ok(await admin.from("client_business_hours").select("weekday, opens, closes").eq("client_id", client.id).order("weekday"), "read the hours");
   expect(hours.map((h) => ({ ...h, opens: h.opens.slice(0, 5), closes: h.closes.slice(0, 5) }))).toEqual(HOURS);
@@ -164,6 +168,21 @@ test("a second prospect saved goes live and the first goes off; Make live on the
   expect(await live()).toEqual([second]);
   must(await as(owner, () => makeProspectLive({ prospectId: first })));
   expect(await live()).toEqual([first]);
+});
+
+test("EN817: an electrical prospect, whose pack has no services and no calendar, Starts and Saves", { timeout: 60_000 }, async () => {
+  const started = must(await as(owner, () => startProspect({ ...start(`Spark Electric ${stamp}`, null), trade: "electrical" })));
+  expect(ok(await admin.from("clients").select("pack_key").eq("id", started.clientId).single(), "read the client").pack_key).toBe("job-estimate");
+  expect(started.form).toMatchObject({ trade: "electrical", services: [], hours: [] });
+  expect(ok(await admin.from("calendars").select("slug").eq("client_id", started.clientId), "read the calendars")).toEqual([]);
+  must(await as(owner, () => saveProspect({ ...started.form, hours: HOURS, services: ["Panel upgrade", "Outlet repair"] })));
+  const services = ok(await admin.from("services").select("name, active, duration_min").eq("client_id", started.clientId).order("sort"), "read the services");
+  expect(services).toEqual([{ name: "Panel upgrade", active: true, duration_min: 60 }, { name: "Outlet repair", active: true, duration_min: 60 }]);
+  const calendars = ok(await admin.from("calendars").select("id, slug, active").eq("client_id", started.clientId), "read the calendars");
+  expect(calendars.map((c) => [c.slug, c.active])).toEqual([["service-visits", true]]);
+  const settings = ok(await admin.from("receptionist_settings").select("template_key, allowed_calendars").eq("client_id", started.clientId).single(), "read the settings");
+  expect(settings).toEqual({ template_key: "generic", allowed_calendars: [calendars[0]!.id] });
+  expect(ok(await admin.from("demo_prospects").select("live").eq("id", started.prospectId).single(), "read the prospect").live).toBe(true);
 });
 
 test("a website that can't be read leaves the form to fill in, with the pack's services and the reason", { timeout: 60_000 }, async () => {
