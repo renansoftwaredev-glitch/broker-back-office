@@ -127,7 +127,14 @@ describe("the missed-call text and the screen's words (§2 D-g, §8)", () => {
       expect(claimProblems(text).filter((p) => !(/^"AI"/.test(p) && /AI (?:limit|isn't set up|is off)/.test(text))), text).toEqual([]);
       expect(vendorProblem(text), text).toBe(false);
       for (const word of TOOL_WORDS.filter((w) => w !== "AI" && w !== "A.I.")) expect(text.toLowerCase(), text).not.toContain(word.toLowerCase());
+      expect(text, text).not.toMatch(/a real call|\brings?\b/i); // EN822 I1 (§8): no phone behaviour claimed before voice ships
     }
+    // EN822 I1: the review's words for the two hand-off cards
+    expect([DEMO_WORDS.cards.on_call.body("9876"), DEMO_WORDS.cards.on_call.body(null), DEMO_WORDS.cards.team.body()]).toEqual([
+      "On-call number on file: ending 9876. You got an in-app alert.",
+      "You got an in-app alert.",
+      "No call was placed.",
+    ]);
     expect(DEMO_WORDS.aiCap).toBe("This demo's AI limit for the month is reached.");
     expect(DEMO_WORDS.tooLong).toBe(`Type at most ${LINE_MAX} characters a line.`);
     expect(LINE_MAX).toBe(500);

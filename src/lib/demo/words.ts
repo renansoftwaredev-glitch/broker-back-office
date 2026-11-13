@@ -36,8 +36,9 @@ export const DEMO_WORDS = {
   textBackTo: "As the caller's phone would show it after a missed call.",
   hideMissedCall: "Hide the missed-call text",
   cards: {
-    on_call: { title: "Handed to on-call", tag: "Typed demo: no call placed", body: (last4: string | null) => (last4 ? `A real call rings the on-call number ending ${last4}. You got an in-app alert.` : "A real call rings the on-call team. You got an in-app alert.") },
-    team: { title: "Handed to the team", tag: "Typed demo: no call placed", body: () => "A real call rings the team in open hours." },
+    // EN822 I1 (§8): no phone behaviour is claimed before voice ships; the cards say what happened here
+    on_call: { title: "Handed to on-call", tag: "Typed demo: no call placed", body: (last4: string | null) => (last4 ? `On-call number on file: ending ${last4}. You got an in-app alert.` : "You got an in-app alert.") },
+    team: { title: "Handed to the team", tag: "Typed demo: no call placed", body: () => "No call was placed." },
     gas: { title: "Gas safety alert", tag: "Typed demo: no one was called", body: () => "The caller was told to leave the building and call 911 or the gas company from outside. You got an in-app alert." },
     message: { title: "Message taken", tag: "Typed demo: nothing sent", body: (name: string) => `A task to call back ${name} is on the contact. You got an in-app alert.` },
   },
