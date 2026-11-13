@@ -382,6 +382,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   // RXb-2 fix round 1 (EN556 I1, N5; internal)
   RC029: "Texts on a call go only through the phone account the call came in on.",
   RC030: "A visit at the caller's address needs the address first.",
+  // Task DS-2 (demo-sprint-spec.md §2): the demo line (demo_prospect_save and _live, demo_chat_begin, receptionist_message_take)
+  DM001: "Only an agency owner can set up the demo line.",
+  DM002: "This client has no demo line.",
+  DM003: "This call already took a message.",
+  DM004: "This demo has used its 100 chats. Start a new prospect for more.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

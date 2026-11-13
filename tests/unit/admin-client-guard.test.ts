@@ -177,6 +177,12 @@ const ALLOWED = [
   // keeps each to their own, aal2); only then is that client reached through scopedDb, to read their token for one call and revoke it at
   // Google (person_google_secret_read, service role only); my_google_disconnect then runs with their own session
   "src/lib/actions/my-calendar.ts",
+  // Task DS-2 (demo-sprint-spec.md §2 D-c, §9): the demo line. Every action and page loads the prospect with the member's own session first
+  // (loadProspect: row-level security, owners of its agency only, aal2); only then is that prospect's client reached through scopedDb, for
+  // the typed chat's service-role definers (demo_chat_begin, receptionist_text_save, receptionist_session_end, receptionist_message_take,
+  // the live tools, ai_usage_add) and the setup's knowledge pages (DS-3, DS-4)
+  "src/lib/demo/**",
+  "src/lib/actions/demo-*.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

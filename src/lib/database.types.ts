@@ -1677,6 +1677,32 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"demo_prospects": {
+                  Row: {
+                    "agency_id": number,"area": string | null,"business_name": string,"business_phone": string | null,"client_id": number,"created_at": string,"created_by": string | null,"fee_cents": number | null,"fee_label": string | null,"id": number,"live": boolean,"on_call_phone": string | null,"timezone": string,"trade": string,"updated_at": string,"urgent_words": (string)[],"website": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"area"?: string | null,"business_name": string,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"fee_cents"?: number | null,"fee_label"?: string | null,"id"?: never,"live"?: boolean,"on_call_phone"?: string | null,"timezone"?: string,"trade": string,"updated_at"?: string,"urgent_words"?: (string)[],"website"?: string | null
+                  }
+                  Update: {
+                    "agency_id"?: number,"area"?: string | null,"business_name"?: string,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"fee_cents"?: number | null,"fee_label"?: string | null,"id"?: never,"live"?: boolean,"on_call_phone"?: string | null,"timezone"?: string,"trade"?: string,"updated_at"?: string,"urgent_words"?: (string)[],"website"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "demo_prospects_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "demo_prospects_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"document_links": {
                   Row: {
                     "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"issued_at": string | null,"opportunity_id": number | null,"reminder_task_id": number | null,"revoked_at": string | null,"source": string,"token_hash": string,"updated_at": string,"uploads": number
@@ -3217,14 +3243,14 @@ isOneToOne: false
                   ]
                 },"receptionist_sessions": {
                   Row: {
-                    "actions": NonNullable<Json>,"ai_cost_microcents": number,"appointment_id": number | null,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
+                    "actions": NonNullable<Json>,"ai_cost_microcents": number,"appointment_id": number | null,"brain": Json | null,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind": string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"brain"?: Json | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind": string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind"?: string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"brain"?: Json | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind"?: string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -5251,6 +5277,15 @@ isOneToOne: false
               "deleted_at": string,"id": number,"kept_reason": string,"name": string,"pack": string,"purge_on": string
             }[]
                            },
+"demo_chat_begin":
+{ Args: { "p_client_id": number,"p_first_name": string }; Returns: Json
+                           },
+"demo_prospect_live":
+{ Args: { "p_client_id": number }; Returns: number
+                           },
+"demo_prospect_save":
+{ Args: { "p_area": string,"p_business_name": string,"p_business_phone": string,"p_calendar_id": number,"p_client_id": number,"p_fee_cents": number,"p_fee_label": string,"p_on_call_phone": string,"p_timezone": string,"p_trade": string,"p_urgent_words": (string)[],"p_website": string }; Returns: number
+                           },
 "dnc_check":
 { Args: { "p_today"?: string }; Returns: Json
                            },
@@ -6339,8 +6374,14 @@ isOneToOne: false
 "receptionist_knowledge_set":
 { Args: { "p_client_id": number,"p_id": number,"p_on": boolean,"p_refresh": string }; Returns: undefined
                            },
+"receptionist_message_take":
+{ Args: { "p_client_id": number,"p_gen": number,"p_session": string,"p_value": string }; Returns: number
+                           },
 "receptionist_session_begin":
 { Args: { "p_call_id": number,"p_client_id": number,"p_from": string }; Returns: Json
+                           },
+"receptionist_session_end":
+{ Args: { "p_client_id": number,"p_end": Json,"p_gen": number,"p_session": string }; Returns: number
                            },
 "receptionist_socket_claim":
 { Args: { "p_account_sid": string,"p_call_sid": string,"p_client_id": number,"p_key": string,"p_session": string }; Returns: number
@@ -6353,6 +6394,9 @@ isOneToOne: false
                            },
 "receptionist_text_held":
 { Args: { "p_client_id": number,"p_gen": number,"p_kind": string,"p_service": number,"p_session": string }; Returns: number
+                           },
+"receptionist_text_save":
+{ Args: { "p_brain": Json,"p_client_id": number,"p_gen": number,"p_session": string,"p_turns": Json }; Returns: undefined
                            },
 "receptionist_texts_page":
 { Args: { "p_slug": string }; Returns: Json
