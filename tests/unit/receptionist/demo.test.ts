@@ -6,7 +6,6 @@ import { AI_MODELS, AiError, type AiUsage, type ReceptionistEvent, runAiStructur
 import { type Context, initialState, type State, step } from "@/lib/receptionist/brain";
 import { sentenceProblem } from "@/lib/receptionist/checks";
 import { LINES } from "@/lib/receptionist/lines";
-import { maskVoice } from "@/lib/receptionist/numbers";
 import { runTurn, type TextIO } from "@/lib/receptionist/text-runner";
 import type { Slot, ToolRequest, ToolResult } from "@/lib/receptionist/tools";
 import { at, context, T0 } from "./fixtures";
@@ -360,14 +359,21 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
   // round 2 (EN829): the demo never rests on the prompt alone
   it("pick by time, model searches again: code reads the pick and the address in the line, and a yes books choice 2", async () => {
     const { model, tools, io } = staging(true);
-    const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.", "Yes"], ctx, io, initialState(), NOW);
-    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
+    const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 1405 Orchard Lane in Alburtis.", "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for Diagnostic visit, at 1405 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
     expect(model).toHaveBeenCalledTimes(1); // the water heater line's only: the pick and the yes are code's
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
-    expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "12 Orchard Lane in Alburtis" });
-    expect(tools[2]).toMatchObject({ name: "set_field", input: { key: "contact.service_address", value: "12 Orchard Lane in Alburtis" } });
-    // the stored read-back is masked as an asked one is (§8.7: maskVoice; a short house number is no number run)
-    expect(call.state.turns.find((turn) => turn.text.startsWith("That's Monday"))?.text).toBe(LINES.readBack("Monday at 9 AM", "Diagnostic visit", maskVoice("12 Orchard Lane in Alburtis")));
+    expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "1405 Orchard Lane in Alburtis" });
+    expect(tools[2]).toMatchObject({ name: "set_field", input: { key: "contact.service_address", value: "1405 Orchard Lane in Alburtis" } });
+    // the stored read-back is masked as an asked one is (§8.7: a run of 3 or more digits is "[number]"; EN832 M4: a 4-digit house number)
+    expect(call.state.turns.find((turn) => turn.text.startsWith("That's Monday"))?.text).toBe("That's Monday at 9 AM for Diagnostic visit, at [number] Orchard Lane in Alburtis. Should I book it?");
+  });
+
+  it("EN832 M4: a pick-line address the caller says no to is let go: nothing is booked or written", async () => {
+    const { tools, io } = staging(true);
+    const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.", "No"], ctx, io, initialState(), NOW);
+    expect(tools.some((r) => r.name === "book" || r.name === "set_field")).toBe(false);
+    expect(call.state.address).toBeNull();
   });
 
   it("EN832 M2: the read-back's own time said again keeps the address given with it; a yes then books it there", async () => {

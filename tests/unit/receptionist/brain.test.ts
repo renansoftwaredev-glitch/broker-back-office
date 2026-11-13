@@ -527,7 +527,7 @@ describe("the model's tools: code decides (§8.4)", () => {
   });
 
   it("book: the fee line (never the amount) and the read-back by code, then a clear yes books it", () => {
-    const call = run([...offered(), turn("Tuesday at 9 works", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes please", 4_000),
+    const call = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes please", 4_000),
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(call.said.slice(1)).toEqual([LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?", "You're booked for Tuesday at 9 AM."]);
     expect(tools(call.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 } });
@@ -536,10 +536,10 @@ describe("the model's tools: code decides (§8.4)", () => {
     const third = run([...offered(), turn("Wednesday", 3_000), modelTool("book", { choice: 3 }, 3_500)]);
     expect(third.said.at(-1)).toBe("That's Wednesday at 10 AM for Furnace tune-up. Should I book it?");
     // a no goes back to the model, and nothing is booked
-    const no = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("no, wait", 4_000)]);
+    const no = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("no, wait", 4_000)]);
     expect(no.said.at(-1)).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
     expect(tools(no.commands).map((t) => t.name)).toEqual(["find_times"]);
-    expect(asks(no.commands)).toHaveLength(2); // DS-8 round 2: "Tuesday at 9" is code's pick, with no model asked
+    expect(asks(no.commands)).toHaveLength(3);
   });
 
   it("DS-8 round 2 (EN829): a line naming one time on offer is read back by code with no model asked; never once a booking is made or in flight", () => {
@@ -552,6 +552,15 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(asks(made.commands)).toHaveLength(2);
     expect(tools(made.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(asks(run([...yes, turn("Tuesday at 2 too", 4_500)]).commands)).toHaveLength(2);
+  });
+
+  it("DS-8 round 3 (EN832 M4): code-first lines win over a pick while times are on offer: a price, a person, the robot question and gas", () => {
+    const after = (line: string) => run([...offered(), turn(line, 3_000)]);
+    const price = after("Tuesday at 9, how much is it?");
+    const person = after("Tuesday at 9, can I talk to a person");
+    const robot = after("Are you a robot? Tuesday at 9");
+    const gas = after("Tuesday at 9, I smell gas");
+    expect([price, person, robot, gas].map((call) => call.said.slice(1))).toEqual([[LINES.price(false)], [LINES.transfer], [LINES.ai("Harbor Air")], [LINES.gas, LINES.gas]]);
   });
 
   it("DS-8 round 3 (EN832 I3): the times go to the model only while one can be booked: none once a booking is in flight or made", () => {
@@ -592,20 +601,20 @@ describe("the model's tools: code decides (§8.4)", () => {
     const noTimes = run([turn("Friday then", 0), modelTool("book", { choice: 1 })], context({ open: false }));
     expect(noTimes.said.at(-1)).toBe(LINES.getSomeone);
     expect(tools(noTimes.commands).map((t) => t.name)).toEqual(["take_message"]);
-    const twice = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000),
+    const twice = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000),
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and another at 2", 6_000), modelTool("book", { choice: 2 }, 6_500)],
       context({ open: false }));
     expect(tools(twice.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(twice.said.at(-1)).toBe(LINES.getSomeone);
     // m2: a booking still in flight counts too
-    const inFlight = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), turn("and at 2", 4_500),
+    const inFlight = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), turn("and at 2", 4_500),
       modelTool("book", { choice: 2 }, 4_600)], context({ open: false }));
     expect(tools(inFlight.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(inFlight.said.at(-1)).toBe(LINES.getSomeone);
   });
 
   it("a booking's result counts even when the caller spoke again before it came, so nothing is booked twice", () => {
-    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), turn("thanks so much", 4_500),
+    const call = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), turn("thanks so much", 4_500),
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and Tuesday at 2 too", 6_000), modelTool("book", { choice: 2 }, 6_500)],
       context({ open: false }));
     expect(call.state.booked).toBe(1);
@@ -613,7 +622,7 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(tools(call.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(run([{ type: "tool_result", name: "book", result: { ok: true }, now: at(1_000) }]).state.booked).toBe(0); // a result nothing asked for
     // and when another tool was asked for in between
-    const between = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000),
+    const between = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000),
       turn("do you fix boilers?", 4_500), modelTool("note_gap", { question: "Do you fix boilers?" }, 4_600), { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(between.state.booked).toBe(1);
     expect(between.said.at(-1)).toBe("You're booked for Tuesday at 9 AM.");
@@ -624,7 +633,7 @@ describe("the model's tools: code decides (§8.4)", () => {
       context({ open: false }));
     expect(message.state.outcome).toBe("message_taken");
     expect(message.said).toEqual([]);
-    const booked = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), { type: "hung_up", now: at(4_500) },
+    const booked = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), { type: "hung_up", now: at(4_500) },
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(booked.state.booked).toBe(1);
     expect(booked.state.outcome).toBe("booked");
@@ -632,7 +641,7 @@ describe("the model's tools: code decides (§8.4)", () => {
   });
 
   it("book with no contact yet takes the number by keypad first", () => {
-    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500)], context({ contact: null }));
+    const call = run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500)], context({ contact: null }));
     expect(call.said.at(-1)).toBe(LINES.keypad);
     expect(call.state.collecting).toEqual({ kind: "phone", digits: "", since: null });
   });
