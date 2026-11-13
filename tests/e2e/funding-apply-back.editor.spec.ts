@@ -94,7 +94,10 @@ for (const [width, touch] of [[1440, false], [390, true]] as const) {
     await expect(title).toHaveText(LINK_COPY.signTitle, { timeout: PAGE_LOAD_MS });
     await expect(notice).toHaveCount(0);
 
-    // fix round 1 (review M5): what step 3 saved, from the server: after a reload the page opens on step 4, and Back shows the saved answers
+    // fix round 1 (review M5): what step 3 saved, from the server: after a reload the page opens on step 4, and Back shows the saved answers.
+    // Step 4's Continue reloads the application's words (router.refresh, C460) and Sign and send waits for it; Firefox aborts a page reload
+    // made while that runs (NS_BINDING_ABORTED), so the reload waits for the button
+    await expect(page.getByRole("button", { name: LINK_COPY.signSend })).toBeEnabled({ timeout: PAGE_LOAD_MS });
     await page.reload();
     await hydrated(page);
     await expect(title).toHaveText(LINK_COPY.applyStepStatements);

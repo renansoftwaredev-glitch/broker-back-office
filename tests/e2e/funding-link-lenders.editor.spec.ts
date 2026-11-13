@@ -42,6 +42,9 @@ async function expectCards(page: Page, titles: string[], named: string[]) {
   expect([LANTERN, QUARRY].filter((n) => html.includes(n))).toEqual(named);
 }
 const UNNAMED = ["Offer 1 from a lender", "Offer 2 from a lender"];
+// a button's name with its hidden words (an sr-only span after ": "): Chromium puts a space before the span's words, so " : " matches too
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const withHidden = (words: string, hidden: string) => new RegExp(`^${escaped(words)}\\s?: ${escaped(hidden)}$`);
 const DISCLOSURE_WAITS = "The lender's disclosure opens once you agree to share with this lender.";
 // EN804: the first card says when its disclosure opens and has no button for it, and the route refuses it to a request made anyway
 async function expectDisclosureWaits(page: Page, token: string, offerId: number) {
@@ -74,24 +77,25 @@ async function offersFile(older = false) {
      insert into public.document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope) select client_id, link_id, 'authorization', 2, title, authorization_kind, text_id, '${scope}' from gone returning id`,
   );
   const lenders = localQuery<{ id: number }>(`select id from public.lenders where client_id = ${clientId} and name in ('${LANTERN}', '${QUARRY}') order by id`);
+  // fix round 1 (EN804): the first offer has the lender's disclosure attached, as staff attach it (a vault row of the class; its file is not read here).
+  // The row comes first and the offer is inserted with it, since a published offer never changes (private.offers_guard); its name passes
+  // vault_documents_file_name_check (a number before the extension) and its path is the deal's own (storage_path is unique)
+  const [disclosure] = localQuery<{ id: number }>(
+    `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+     select o.client_id, o.contact_id, o.id, 'lender_disclosure', 'lender-disclosure-1.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-qf6-disclosure-' || o.id
+     from public.opportunities o where o.id = ${deal} returning id`,
+  );
   const offers: number[] = [];
   for (const [i, lender] of lenders.entries()) {
     const [submission] = localQuery<{ id: number }>(
       `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lender.id}, 'Term loan', '{}', 'offer', now() - interval '3 days') returning id`,
     );
     const [offer] = localQuery<{ id: number }>(
-      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at)
-       values (${clientId}, ${deal}, ${submission!.id}, ${6_000_000 - i * 1_000_000}, ${5_880_000 - i * 1_000_000}, 7200000, 120000, 'each week', 12, '1.2 factor', current_date + 6, now() - interval '1 day') returning id`,
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at, disclosure_document_id)
+       values (${clientId}, ${deal}, ${submission!.id}, ${6_000_000 - i * 1_000_000}, ${5_880_000 - i * 1_000_000}, 7200000, 120000, 'each week', 12, '1.2 factor', current_date + 6, now() - interval '1 day', ${i === 0 ? disclosure!.id : "null"}) returning id`,
     );
     offers.push(offer!.id);
   }
-  // fix round 1 (EN804): the first offer has the lender's disclosure attached, as staff attach it (a vault row of the class; its file is not read here)
-  localQuery(
-    `with d as (insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
-                select o.client_id, o.contact_id, o.id, 'lender_disclosure', 'lender-disclosure.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-qf6-disclosure'
-                from public.opportunities o where o.id = ${deal} returning id)
-     update public.offers set disclosure_document_id = (select id from d) where id = ${offers[0]} returning id`,
-  );
   localQuery(`update public.document_requests set status = 'accepted' where id = ${statements} returning id`);
   localQuery(
     older
@@ -133,13 +137,13 @@ test("an offer card names its lender only while the client's data sharing covers
   await shot(phone, "offer-card-before-agree-390");
   await expectCards(client, UNNAMED, []);
   await expectCards(phone, UNNAMED, []);
-  await expect(client.getByRole("button", { name: "I choose this offer: Offer 2 from a lender" })).toHaveCount(1); // the hidden words too
+  await expect(client.getByRole("button", { name: withHidden(LINK_COPY.chooseOffer, "Offer 2 from a lender") })).toHaveCount(1); // the hidden words too
   await expectDisclosureWaits(client, link.token, link.offers[0]!);
 
   // the client ticks the data-sharing box and confirms: both lenders are named, without a reload
   await agree(client);
   await expectCards(client, [LANTERN, QUARRY], [LANTERN, QUARRY]);
-  await expect(client.getByRole("button", { name: `${LINK_COPY.openDisclosure}: ${LANTERN}` })).toBeVisible(); // EN804: now there, no reload
+  await expect(client.getByRole("button", { name: withHidden(LINK_COPY.openDisclosure, LANTERN) })).toBeVisible(); // EN804: now there, no reload
   await expect(client.getByText(DISCLOSURE_WAITS)).toHaveCount(0);
   await shot(client, "offer-card-shared-1440");
 
