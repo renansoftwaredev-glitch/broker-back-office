@@ -265,6 +265,20 @@ describe("the typed demo chat", () => {
     }
   });
 
+  test("EN822 M7: the chat ends itself at 40 caller lines: the 40th gets its answer and the goodbye, the session ends, a 41st is refused", async () => {
+    const demo = await demoProspect("Forty Lines Heating");
+    const chat = await start(demo);
+    const fee = LINES.feeQuote({ cents: 8_900, label: "diagnostic" });
+    for (let n = 1; n < 40; n++) expect(data(await say(demo, chat, "How much to fix a furnace?")), `line ${n}`).toEqual({ said: [fee], cards: [], ended: false });
+    expect(data(await say(demo, chat, "How much to fix a furnace?"))).toEqual({ said: [fee, LINES.goodbye("Forty Lines Heating")], cards: [], ended: true });
+    const row = await sessionOf(chat.session);
+    expect(row).toMatchObject({ outcome: "answered", brain: null, ended_at: expect.any(String) });
+    const body = ok(await admin.from("call_transcripts").select("body").eq("call_id", row.call_id!).single(), "read the transcript").body!;
+    expect(body.split("Caller: How much to fix a furnace?")).toHaveLength(41);
+    expect(body.endsWith(`Receptionist: ${LINES.goodbye("Forty Lines Heating")}`)).toBe(true);
+    await expect(say(demo, chat, "Hello?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.ended });
+  }, 120_000);
+
   test("EN822 M3: the end fails after the receptionist ended the chat; a later End writes the new state (the gas lines, life_safety, emergency)", async () => {
     const demo = await demoProspect("Failing End Heating");
     const chat = await start(demo);
