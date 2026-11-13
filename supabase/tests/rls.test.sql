@@ -207,6 +207,8 @@ insert into business_audit_observations (client_id, audit_id, check_key, field, 
   select client_id, audit_id, 'reviews', 'rating', '4.5', now(), id from business_audit_evidence;
 -- the owner interview (Task AR-1; written by its definers only): one per audit, a draft
 insert into business_audit_interviews (client_id, audit_id) select client_id, id from business_audits;
+-- Task DS-2: a demo prospect per client (written by demo_prospect_save only; owners read it)
+insert into demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Prospect ' || id, 'hvac' from clients;
 insert into business_audit_optouts (agency_id, domain) select id, 'optedout.example' from agencies;
 insert into business_audit_usage (agency_id, month, sku) select id, date_trunc('month', now(), 'UTC')::date, 'places_details_enterprise' from agencies;
 -- internal notes (Task R4a-3; written only through their definer functions): one per conversation, by the client's owner
@@ -658,6 +660,7 @@ select is(
                                  'receptionist_gaps', -- RXc-2: written by its definers only
                                  'number_port_steps', -- RXd-4: written by its definers only
                                  'business_audit_interviews', -- AR-1: written by its definers only
+                                 'demo_prospects', -- DS-2: written by demo_prospect_save and demo_prospect_live only
                                  'vault_value_reviews', -- F1-2a: written by link_vault_value_set and vault_value_review_decide only
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

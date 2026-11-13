@@ -319,6 +319,8 @@ insert into outreach_source_stops (client_id, address_source, reason) select dis
 -- Task R6e-1: a weekly suggestion (written by the grading job and its definers only)
 insert into outreach_suggestions (client_id, run_id, step, phrase, counts, sample_now, sample_suggested, week)
   select client_id, id, 1, 'offer_booking', '{}', 'Now', 'Suggested', '2026-10-26' from outbound_runs;
+-- Task DS-2: a demo prospect per client (written by demo_prospect_save only; owners read it)
+insert into demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Prospect ' || id, 'hvac' from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -392,6 +394,11 @@ create function pg_temp.admin_only() returns text[] language sql as $$
   where to_regclass('public.' || t) is not null
 $$;
 
+-- the client tables only owners read (admins and staff do not): DS-2's demo line, owners only
+create function pg_temp.owner_only() returns text[] language sql as $$
+  select array['demo_prospects']
+$$;
+
 -- as superuser: the client tables missing a fixture row for A, B or C (a new client table must add one per client here)
 create function pg_temp.tables_without_fixture() returns text[] language sql as $$
   select coalesce(array_agg(distinct t order by t), '{}')
@@ -453,7 +460,8 @@ select is(pg_temp.tables_without_fixture(), '{}'::text[], 'every client table ha
 do $$ begin perform pg_temp.as((select sa from fx), 'aal2'); end $$;
 
 select is(pg_temp.leaks((select b from fx)), '{}'::text[], 'staff on A sees nothing of B in any client table');
-select is(pg_temp.hidden((select a from fx)), pg_temp.admin_only(), 'staff on A sees every client table of A except admin-only ones');
+select is(pg_temp.hidden((select a from fx)), (select array_agg(t order by t collate "C") from unnest(pg_temp.admin_only() || pg_temp.owner_only()) t),
+  'staff on A sees every client table of A except admin-only and owner-only ones');
 
 -- ---------------------------------------------------------------- staff S0 (no assignment, MFA done; Review Focus 1)
 do $$ begin perform pg_temp.as((select s0 from fx), 'aal2'); end $$;
@@ -469,7 +477,8 @@ select is(pg_temp.leaks((select c from fx)), '{}'::text[], 'owner of agency 1 se
 
 do $$ begin perform pg_temp.as((select d from fx), 'aal2'); end $$;
 
-select is(pg_temp.hidden((select a from fx)) || pg_temp.hidden((select b from fx)), '{}'::text[], 'owner/admin read both clients without assignments (admin)');
+select is(pg_temp.hidden((select a from fx)) || pg_temp.hidden((select b from fx)), pg_temp.owner_only() || pg_temp.owner_only(),
+  'owner/admin read both clients without assignments (admin), except owner-only tables');
 
 -- ---------------------------------------------------------------- owner M without MFA; outsider O
 do $$ begin perform pg_temp.as((select m from fx), 'aal1'); end $$;

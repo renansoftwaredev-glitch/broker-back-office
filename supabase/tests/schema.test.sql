@@ -159,6 +159,7 @@ select is(
                                  'receptionist_gaps', -- RXc-2: written by its definers only, the service role included
                                  'number_port_steps', -- RXd-4: written by its definers only, the service role included
                                  'business_audit_interviews', -- AR-1: written by its definers only, the service role included
+                                 'demo_prospects', -- DS-2: written by demo_prospect_save and demo_prospect_live only, the service role included
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures') -- F1-3b: written by the reader's definers only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname in ('receptionist_sessions', -- RXa-1 fix m8: members read every column but key_sha256, turns and caller_sha256
