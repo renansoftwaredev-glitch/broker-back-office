@@ -6,7 +6,7 @@ import { DANGER_PHRASES, END_CALL_PHRASES } from "@/lib/receptionist/checks";
 import { LINES } from "@/lib/receptionist/lines";
 import { runTurn, type TextIO } from "@/lib/receptionist/text-runner";
 import { claimProblems, TOOL_WORDS, vendorProblem } from "@/lib/funding/claims";
-import { DEMO_FIELDS, DEMO_WORDS, demoContext, demoFee, demoNotice, demoScript, demoTools, LINE_MAX, textBack } from "@/lib/demo/context";
+import { DEMO_FIELDS, DEMO_WORDS, demoContext, demoFee, demoNotice, demoScript, demoTools, feeFree, LINE_MAX, textBack } from "@/lib/demo/context";
 import type { Prospect } from "@/lib/demo/prospect";
 import { TRADE_FACTS } from "@/lib/demo/trades";
 
@@ -54,7 +54,7 @@ describe("demoContext (§4.6)", () => {
     );
     const tools = demoTools();
     expect(tools.map((t) => t.name)).toEqual(["find_times", "book", "transfer", "take_message", "collect", "set_field", "end_call", "note_gap"]);
-    expect((tools.find((t) => t.name === "set_field")!.input_schema as { properties: { key: { enum: string[] } } }).properties.key.enum).toEqual(["contact.first_name", "contact.last_name"]);
+    expect((tools.find((t) => t.name === "set_field")!.input_schema as unknown as { properties: { key: { enum: string[] } } }).properties.key.enum).toEqual(["contact.first_name", "contact.last_name"]);
     expect(DEMO_FIELDS).toEqual(["contact.first_name", "contact.last_name"]);
   });
 });
@@ -91,6 +91,16 @@ describe("the sales script's lines with the prefilled urgent words", () => {
   });
   it('"No heat, it\'s 15 degrees" gets the urgent offer from code', async () => {
     expect(await say("No heat, it's 15 degrees")).toEqual({ said: [LINES.urgentOffer], asked: 0 });
+  });
+});
+
+describe("EN815: the summary's copy of the transcript", () => {
+  it("swaps the fee line for words with no amount; every other line, and a chat with no fee, stay as they are", () => {
+    const fee = { cents: 8_900, label: "diagnostic" } as const;
+    const body = ["Caller: How much to fix a furnace?", `Receptionist: ${LINES.feeQuote(fee)}`, "Caller: Yes"].join("\n");
+    expect(feeFree(body, fee)).toBe(["Caller: How much to fix a furnace?", "Receptionist: There is a diagnostic fee for the visit.", "Caller: Yes"].join("\n"));
+    expect(feeFree(body, fee)).not.toContain("$");
+    expect(feeFree(body, null)).toBe(body);
   });
 });
 

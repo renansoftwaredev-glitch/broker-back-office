@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import type { EmailState, SigningRow } from "@/lib/signing/state";
-import { type TranscriptView, transcriptView } from "@/lib/calls/words";
+import { notesNoun, type TranscriptView, transcriptView } from "@/lib/calls/words";
 import { contactName } from "@/lib/contacts/phone";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -322,6 +322,7 @@ export async function signingTemplates(supabase: Awaited<ReturnType<typeof creat
 // voicemail gets the address that plays it (the voicemail route, never Twilio's); a recorded call (Task 93) the same route's ?part=recording.
 export type TimelineCall = {
   direction: string; // Task R4b-1: a call out (ring-my-phone) reads as one
+  provider?: string; // Task DS-3: a typed demo chat's call (provider demo, in) reads as "Typed demo"
   status: string | null;
   answered: boolean | null;
   duration_seconds: number | null;
@@ -344,7 +345,7 @@ export async function timelineCalls(
   const found = rows(
     await supabase
       .from("calls")
-      .select("id, direction, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, call_transcripts(status, body, summary, summary_skip, failure, created_at, updated_at)")
+      .select("id, direction, provider, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at)")
       .eq("client_id", clientId)
       .in("id", ids),
     "load the timeline's calls",
@@ -353,8 +354,8 @@ export async function timelineCalls(
   return new Map(
     found.map(({ id, voicemail_ref, recording_ref, call_transcripts, ...call }) => {
       const play = `/clients/${clientId}/calls/${id}/voicemail`;
-      const noun = recording_ref ? ("call" as const) : ("voicemail" as const);
       const transcript = call_transcripts[0];
+      const noun = notesNoun(recording_ref !== null, transcript?.origin);
       const notes = transcript ? { view: transcriptView(transcript, now, noun), noun } : null;
       return [id, { ...call, voicemail: voicemail_ref ? play : null, recording: recording_ref ? `${play}?part=recording` : null, notes }];
     }),

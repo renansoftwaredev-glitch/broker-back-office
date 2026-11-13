@@ -102,7 +102,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     supabase
       .from("calls")
       // Task R4b-3: its transcript and summary, read as the call is (members of the client)
-      .select("id, direction, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, created_at, placed_by, status, outcome, outcome_at, call_transcripts(status, body, summary, summary_skip, failure, created_at, updated_at)")
+      .select("id, direction, provider, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, created_at, placed_by, status, outcome, outcome_at, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at)")
       .match(mine)
       .order("created_at", { ascending: false })
       .limit(THREAD_LIMIT),

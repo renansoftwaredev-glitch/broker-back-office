@@ -144,8 +144,14 @@ export function pickNumber<T extends { e164: string; is_default: boolean }>(numb
   return numbers.find((n) => n.e164 === last) ?? numbers.find((n) => n.is_default) ?? numbers[0] ?? null;
 }
 
-/** Who made a call, in words: "Outgoing call by you", "… by sam@example.com", or "Incoming call". */
-export function placedWords(call: { direction: string; placedBy: string | null }, userId: string, emails: ReadonlyMap<string, string>): string {
+/** Task DS-3 (demo spec §8): a typed demo chat's call reads as one, never as a customer's. Provider demo and in: a demo agency's outgoing
+ *  demo call is provider demo too, but out ("Demo call: not called"). */
+export const TYPED_DEMO = "Typed demo";
+export const typedDemo = (call: { provider?: string | null; direction: string }) => call.provider === "demo" && call.direction === "in";
+
+/** Who made a call, in words: "Outgoing call by you", "… by sam@example.com", "Incoming call", or "Typed demo" (DS-3). */
+export function placedWords(call: { direction: string; placedBy: string | null; provider?: string | null }, userId: string, emails: ReadonlyMap<string, string>): string {
+  if (typedDemo(call)) return TYPED_DEMO;
   if (call.direction !== "out") return "Incoming call";
   if (!call.placedBy) return "Outgoing call";
   return `Outgoing call by ${call.placedBy === userId ? "you" : (emails.get(call.placedBy) ?? "someone no longer on this client")}`;
@@ -239,6 +245,10 @@ export function callRefusal(reason: string, until: string | undefined, timeZone:
 // ---------------------------------------------------------------- Task R4b-3: a call's transcript and summary
 
 export const SUMMARY_LABELS = ["Wanted", "Agreed", "Next step"] as const;
+// who said each transcript line: Twilio's (Contact, Team) and the receptionist's own (Caller, Receptionist; DS-3, EN812 M4)
+export const SPEAKER = /^(Contact|Team|Caller|Receptionist): /;
+/** EN812 M4: a transcript's notes are a call's (not a voicemail's) when the call was recorded or the receptionist wrote them. */
+export const notesNoun = (recorded: boolean, origin: string | null | undefined): "call" | "voicemail" => (recorded || origin === "receptionist" ? "call" : "voicemail");
 export const summaryLines = (summary: string | null): string[] | null => (summary === null ? null : summary.split("\n"));
 const TRANSCRIPT_SLOW_MINUTES = 30; // [A] Twilio's batch transcription takes minutes; past this it is "still being written"
 // EN327: the engine tick's sweep fetches a transcript whose callback never came until 24 h [A] after the request; only then it did not arrive

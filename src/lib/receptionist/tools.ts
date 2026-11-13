@@ -3,7 +3,7 @@
 //   shown, only the tools this client allows (toolDefs).
 // - The guards: pure answers to "may this run now?", read by the turn function (brain.ts) before it asks for a tool.
 // - The executors: what a tool does. Chosen from the session's kind ONLY (I15): a test session (test_text, test_call) gets the dry-run
-//   executors, which touch nothing; a live one gets the live executors. Live executors arrive with their tasks (take_message RXa-4;
+//   executors, which touch nothing; a live one gets the live executors. Live executors arrive with their tasks (take_message DS-3;
 //   set_field and start_workflow are RXb-3's, note_gap RXc-2's, find_times and book RXb-1's, text_link RXb-2's, in texts.ts): until then a
 //   live session's tool is "unavailable" and the receptionist takes a message. transfer and end_call need no executor: they end the call with `next`. collect has
 //   none either (RXb-3): code takes the keypad number and the address itself (brain.ts); the address is saved as code's own set_field and
@@ -285,6 +285,14 @@ const LIVE: Executors = {
   },
   // RXb-2 (§10.8, NI3): the yes recorded, the text sent from the call's number, or the team's task on any hold or block (texts.ts)
   text_link: (request, session) => (request.name === "text_link" ? textLink(request, session) : Promise.resolve({ ok: false, code: "unavailable" })),
+  // Task DS-3 (demo spec §4.4): one message a call, a task for the owner's message_to on the call's contact, with what code carried (the
+  // address, or a call back's own words; masked again by the definer), through the definer with the session and its socket's generation.
+  // RXa-4 adds the team alert queue (email, text, quiet hours); nothing here texts or emails anyone
+  take_message: async (request, session) => {
+    if (request.name !== "take_message") return { ok: false, code: "unavailable" };
+    const taken = await session.db.rpc("receptionist_message_take", { p_session: session.sessionId, p_gen: session.gen, p_value: request.value ?? (null as unknown as string) });
+    return taken.error ? { ok: false, code: codeOf(taken.error) } : { ok: true };
+  },
 };
 const NONE: Executors = {};
 

@@ -6,6 +6,7 @@ import { Collapsible } from "@/components/collapsible";
 import { DoneButton, TaskEditForm } from "@/components/contact-forms";
 import type { TeamOption } from "@/components/owner-form";
 import type { TimelineCall, TimelineMessage } from "@/lib/data/load";
+import { TYPED_DEMO, typedDemo } from "@/lib/calls/words";
 import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue } from "@/lib/contacts/phone";
 import { mayChange, STATUS_WORDS, type Viewer } from "@/lib/calendars/board";
@@ -198,7 +199,10 @@ function callLine(body: Record<string, unknown>, calls: ReadonlyMap<number, Time
   if (call.answered === null) return { text: "Call in progress", audio: null, label, noun: "voicemail" };
   if (!call.answered) return { text: call.voicemail ? `Missed call, voicemail ${clock(seconds)}` : "Missed call", audio: call.voicemail, label, noun: "voicemail" };
   const d = call.duration_seconds;
-  const text = `${call.direction === "out" ? "Outgoing call" : "Call"}${d === null ? "" : `, ${d < 60 ? `${d} sec` : `${Math.ceil(d / 60)} min`}`}, answered`;
+  const length = d === null ? "" : `, ${d < 60 ? `${d} sec` : `${Math.ceil(d / 60)} min`}`;
+  // Task DS-3 (demo spec §8): a typed demo chat says so, never "answered" as a customer's call would
+  if (typedDemo(call)) return { text: `${TYPED_DEMO}${length}`, audio: null, label, noun: "voicemail" };
+  const text = `${call.direction === "out" ? "Outgoing call" : "Call"}${length}, answered`;
   if (!call.recording) return { text, audio: null, label, noun: "voicemail" };
   return { text: `${text}, recorded`, audio: call.recording, label: `Call recording, ${clock(call.recording_seconds ?? 0)}`, noun: "recording" };
 }

@@ -165,8 +165,10 @@ export async function receiveTranscript(db: ScopedDb, auth: TwilioAuth, row: { c
 /** The three-line summary of a stored transcript, under every AI guard (EN217, EN218): a funding or credit client (status-only) gets none
  *  before anything is read; then having AI at all, healthcare and the dollar cap (ai_step_facts); a key; the plan's written replies
  *  (usage_take 'ai_messages', 1, before the call); the call on Claude Haiku 5.5 with the pack's guardrails; its cost added to the month (a
- *  refused or unusable answer too). The summary or the code for none is stored once. Never throws; nothing is logged but codes. */
-export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; ai?: Anthropic }): Promise<void> {
+ *  refused or unusable answer too). The summary or the code for none is stored once. Never throws; nothing is logged but codes.
+ *  `forModel` (Task DS-3, EN815): the copy of the stored text the model reads (the typed demo swaps its fee line for words with no amount);
+ *  the stored transcript is never changed. */
+export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; ai?: Anthropic; forModel?: (body: string) => string }): Promise<void> {
   const skip = (reason: string) => db.update("call_transcripts", { summary_skip: safeCode(reason) }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
   try {
     if (opts.statusOnly) return void (await skip("AI_PACK_EXCLUDED"));
@@ -192,7 +194,7 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
     };
     let summary: string;
     try {
-      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, client: opts.ai });
+      const out = await runAiStep({ kind: "call", input: { "call.transcript": opts.forModel ? opts.forModel(body) : body }, guardrails: ai!.never, facts: ai!.jobs, client: opts.ai });
       await spent(out);
       summary = out.output;
     } catch (failure) {

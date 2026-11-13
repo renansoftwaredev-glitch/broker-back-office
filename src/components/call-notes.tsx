@@ -4,14 +4,13 @@ import { ChevronRight, Copy, LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { refreshWhile, SUMMARY_LABELS, settled, type TranscriptView } from "@/lib/calls/words";
+import { refreshWhile, SPEAKER, SUMMARY_LABELS, settled, type TranscriptView } from "@/lib/calls/words";
 
 // Task R4b-3: under a call with a recording or voicemail, in the thread and on the contact's timeline: "Writing out …" until Twilio's
 // callback, a failure in words, or the AI summary (three labelled lines, or why there is none) and the transcript, collapsed, with Copy.
 // Staff see it as they see the call (calls are not money). The text is shown as text only, never as markup. Fix round 1: while something is
 // still coming the page looks again (I-3; re-review R-2: 20 s, then 5 minutes [A], one timer per page, never while hidden; the inbox's live updates listen to conversations only); each card is named by its
 // call's time (M-5: one landmark name per call); Copy that cannot reach the clipboard says so (M-6).
-const SPEAKER = /^(Contact|Team): /;
 
 export function CallNotes({ view, noun, when, className }: { view: TranscriptView; noun: "call" | "voicemail"; when: string; className?: string }) {
   const [copied, setCopied] = useState("");

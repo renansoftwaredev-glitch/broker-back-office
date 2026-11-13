@@ -11,7 +11,7 @@ import { ThreadActions } from "@/components/conversations/thread-actions";
 import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
 import { type TeamOption } from "@/components/owner-form";
 import type { CallReady } from "@/lib/calls/ready";
-import { callStateWords, outcomeLocked, outcomeOffered, placedWords, transcriptView } from "@/lib/calls/words";
+import { callStateWords, notesNoun, outcomeLocked, outcomeOffered, placedWords, transcriptView } from "@/lib/calls/words";
 import { Chip } from "@/components/ui/chip";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
@@ -139,7 +139,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
                       timeZone={timeZone}
                       now={now}
                       day={dayWords(entry.at, now, timeZone)}
-                      placed={placedWords({ direction: entry.c.direction, placedBy: entry.c.placed_by }, userId, emails)}
+                      placed={placedWords({ direction: entry.c.direction, placedBy: entry.c.placed_by, provider: entry.c.provider }, userId, emails)}
                       calling={calling}
                     />
                   ) : entry.kind === "note" ? (
@@ -249,7 +249,7 @@ function CallEntry({ c, clientId, contactId, phone, timeZone, now, day, placed, 
   const Icon = facts.voicemail && c.answered !== true ? Voicemail : missed ? PhoneMissed : c.direction === "out" ? PhoneOutgoing : c.answered === null ? Phone : PhoneIncoming;
   const play = `/clients/${clientId}/calls/${c.id}/voicemail`;
   const transcript = c.call_transcripts[0] ?? null;
-  const noun = c.recording_ref ? "call" : "voicemail";
+  const noun = notesNoun(c.recording_ref !== null, transcript?.origin);
   const players = [
     ...(c.recording_ref ? [{ src: `${play}?part=recording`, label: `Call recording, ${clock(c.recording_seconds ?? 0)}`, noun: "recording" }] : []),
     ...(c.voicemail_ref ? [{ src: play, label: `Voicemail, ${clock(c.voicemail_seconds ?? 0)}`, noun: "voicemail" }] : []),

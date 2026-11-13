@@ -121,13 +121,13 @@ describe("the typed demo chat", () => {
 
     const after = data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
     const row = await sessionOf(chat.session);
-    expect(after).toMatchObject({ contactPath: `/clients/${demo.clientId}/contacts/${row.contact_id}`, summary: ["A visit for the upstairs AC, which blows warm air.", "A visit on Thursday between 8 and 10 am.", "Text the booking."], why: null, task: null });
+    expect(after).toMatchObject({ contactPath: `/clients/${demo.clientId}/contacts/${row.contact_id}`, summary: ["A visit for the upstairs AC, which blows warm air.", "A visit on Thursday between 8 and 10 am.", "Text the booking."], task: null });
     expect(after.visit).toEqual(expect.any(String));
     const visits = (await admin.from("appointments").select("id, contact_id, calendar_id, booked_via, location_text").eq("client_id", demo.clientId)).data!;
     expect(visits).toEqual([{ id: row.appointment_id, contact_id: row.contact_id, calendar_id: demo.calendarId, booked_via: "ai", location_text: "12 Main Street, Allentown" }]);
     expect(row).toMatchObject({ outcome: "booked", life_safety: false, brain: null, ended_at: expect.any(String) });
     expect(row.ai_cost_microcents).toBeGreaterThan(0);
-    const call = ok(await admin.from("calls").select("provider, direction, outcome, duration_seconds, call_transcripts(origin, body, summary)").eq("id", row.call_id).single(), "read the call");
+    const call = ok(await admin.from("calls").select("provider, direction, outcome, duration_seconds, call_transcripts(origin, body, summary)").eq("id", row.call_id!).single(), "read the call");
     expect(call).toMatchObject({ provider: "demo", direction: "in", outcome: "booked", call_transcripts: [{ origin: "receptionist" }] });
     const transcript = call.call_transcripts[0]!;
     expect(transcript.body).toContain("Caller: Can someone come look at my water heater next week?");
@@ -163,7 +163,7 @@ describe("the typed demo chat", () => {
     ]);
     const tasks = (await admin.from("tasks").select("title, assignee_user_id, contact_id").eq("client_id", demo.clientId)).data!;
     expect(tasks).toEqual([{ title: "Call back Demo caller: left a message with the receptionist", assignee_user_id: owner.id, contact_id: row.contact_id }]);
-    expect(ok(await admin.from("calls").select("outcome").eq("id", row.call_id).single(), "read the call").outcome).toBe("emergency");
+    expect(ok(await admin.from("calls").select("outcome").eq("id", row.call_id!).single(), "read the call").outcome).toBe("emergency");
     // D-g: no text, no email; no model call for these code-first lines (the summary's call is not streamed)
     expect(await sends(demo.clientId)).toBe(0);
     expect(streamedCalls()).toBe(0);
@@ -204,6 +204,35 @@ describe("the typed demo chat", () => {
     await expect(say(demo, chat, "a".repeat(501))).resolves.toMatchObject({ ok: false, fieldErrors: { text: DEMO_WORDS.tooLong } });
   });
 
+  test("EN815: a chat that asked the price is summarized from fee-free lines (the stored transcript keeps the fee); a summary with an amount is never shown", async () => {
+    withModel();
+    const demo = await demoProspect("Priced Heating");
+    const fee = LINES.feeQuote({ cents: 8_900, label: "diagnostic" });
+    const chat = await start(demo);
+    expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([fee]);
+    const after = data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
+    expect(after.summary).toHaveLength(3);
+    const summaryAsks = claude.bodies.filter((raw) => (JSON.parse(raw) as { stream?: boolean }).stream !== true);
+    expect(summaryAsks).toHaveLength(1);
+    expect(summaryAsks[0]).toContain("There is a diagnostic fee for the visit.");
+    expect(summaryAsks[0]).not.toContain("$89");
+    const row = await sessionOf(chat.session);
+    expect(ok(await admin.from("call_transcripts").select("body").eq("call_id", row.call_id!).single(), "read the transcript").body).toContain(`Receptionist: ${fee}`);
+
+    // the model writes an amount anyway: no summary is stored (AI_AMOUNT), and the panel shows none, in plain words
+    const before = claude.answer;
+    claude.answer = { wanted: "A furnace repair.", agreed: "The $89 visit.", next_step: "Book it." };
+    try {
+      const again = await start(demo);
+      data(await say(demo, again, "How much to fix a furnace?"));
+      const shown = data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...again })));
+      expect(shown.summary).toBeNull();
+      expect(JSON.stringify(shown)).not.toMatch(/\$\s?\d/);
+    } finally {
+      claude.answer = before;
+    }
+  });
+
   test("a resumed chat keeps its state (the urgent offer's yes goes through, with the on-call card); an older open chat is ended from its saved turns, counted to its last line (EN812 M2, M3)", async () => {
     const demo = await demoProspect("Resume Heating");
     const old = await start(demo);
@@ -216,8 +245,8 @@ describe("the typed demo chat", () => {
     expect(data(await as(owner, () => openDemoChat({ prospectId: demo.prospectId })))).toBeNull();
     const ended = await sessionOf(old.session);
     expect(ended).toMatchObject({ seconds: 75, brain: null, outcome: "answered" });
-    expect(ok(await admin.from("calls").select("duration_seconds").eq("id", ended.call_id).single(), "read the call").duration_seconds).toBe(75);
-    expect(ok(await admin.from("call_transcripts").select("body").eq("call_id", ended.call_id).single(), "read the transcript").body).toContain("Caller: How much to fix a furnace?");
+    expect(ok(await admin.from("calls").select("duration_seconds").eq("id", ended.call_id!).single(), "read the call").duration_seconds).toBe(75);
+    expect(ok(await admin.from("call_transcripts").select("body").eq("call_id", ended.call_id!).single(), "read the transcript").body).toContain("Caller: How much to fix a furnace?");
 
     const chat = await start(demo);
     expect(data(await say(demo, chat, "No heat, it's 15 degrees")).said).toEqual([LINES.urgentOffer]);
