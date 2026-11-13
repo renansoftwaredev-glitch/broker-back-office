@@ -14,7 +14,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { DEMO_WORDS } from "@/lib/demo/context";
 import { TRADE_FACTS } from "@/lib/demo/trades";
 import { LINES } from "@/lib/receptionist/lines";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 
 const admin = localAdmin();
@@ -90,6 +90,7 @@ beforeAll(async () => {
   owner = await fx.owner();
 });
 afterEach(async () => {
+  dropTestTriggers();
   vi.unstubAllEnvs();
   claude.bodies.length = 0;
   claude.requests.length = 0;
@@ -231,6 +232,27 @@ describe("the typed demo chat", () => {
     } finally {
       claude.answer = before;
     }
+  });
+
+  test("EN822 M3: the end fails after the receptionist ended the chat; a later End writes the new state (the gas lines, life_safety, emergency)", async () => {
+    const demo = await demoProspect("Failing End Heating");
+    const chat = await start(demo);
+    // the session's end fails once (as a dropped connection would), for this client only
+    const fn = `test_demo_end_fail_${demo.clientId}`;
+    trackTestTrigger(fn, "receptionist_sessions");
+    superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '40001'; end $f$`);
+    superuserExec(`create trigger ${fn} before update of ended_at on public.receptionist_sessions for each row when (new.client_id = ${demo.clientId} and new.ended_at is not null) execute function public.${fn}()`);
+    const failed = await say(demo, chat, "I smell gas");
+    expect(failed.ok).toBe(false);
+    expect((await sessionOf(chat.session)).ended_at).toBeNull();
+    dropTestTriggers();
+    data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
+    const row = await sessionOf(chat.session);
+    expect(row).toMatchObject({ outcome: "emergency", life_safety: true, handover_reason: "life_safety", brain: null });
+    const body = ok(await admin.from("call_transcripts").select("body").eq("call_id", row.call_id!).single(), "read the transcript").body!;
+    expect(body).toContain("Caller: I smell gas");
+    expect(body.split(`Receptionist: ${LINES.gas}`)).toHaveLength(3); // the gas line, said twice
+    expect(ok(await admin.from("calls").select("outcome").eq("id", row.call_id!).single(), "read the call").outcome).toBe("emergency");
   });
 
   test("a resumed chat keeps its state (the urgent offer's yes goes through, with the on-call card); an older open chat is ended from its saved turns, counted to its last line (EN812 M2, M3)", async () => {

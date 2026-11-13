@@ -200,7 +200,8 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   }
   const cost = row.brain.cost + out.usage.reduce((sum, usage) => sum + usage.costMicrocents, 0);
   const done = state.phase === "ended";
-  if (!done) await save(db, row, { state, cost });
+  // EN822 M3: saved every time, before any end, so an end that fails leaves the new state (the gas lines, life_safety) for a later End
+  await save(db, row, { state, cost });
   // every model call counted, a cancelled or failed one too (§4.6)
   await spend(db, out.usage);
 
