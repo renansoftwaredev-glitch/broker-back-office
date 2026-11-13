@@ -157,8 +157,9 @@ export function PartScreen({ steps }: { steps: Step[] }) {
               <AreaIcon aria-hidden="true" className="size-4 text-muted-foreground" />
               {step.area}
             </span>
-            <span className="meta min-w-0 flex-1 [overflow-wrap:anywhere] sm:truncate">{step.who}</span>
-            <Chip>Sample data</Chip>
+            {/* on a phone the who line takes its own row under the area and the tag, so a long one stays two lines, not five */}
+            <Chip className="ml-auto sm:order-last">Sample data</Chip>
+            <span className="meta min-w-0 [overflow-wrap:anywhere] max-sm:basis-full sm:flex-1 sm:truncate">{step.who}</span>
           </header>
           <div key={at} className="flex min-h-56 flex-col gap-3.5 p-4 motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 sm:p-5">
             {step.screen.map((block, n) => (
