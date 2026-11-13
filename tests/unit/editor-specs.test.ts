@@ -149,8 +149,44 @@ describe("the check", () => {
     ["new InputEvent", `await page.evaluate(() => document.body.dispatchEvent(new InputEvent("beforeinput")));`],
     ["new ClipboardEvent", `await page.evaluate(() => { const e = new ClipboardEvent("paste"); void e; });`],
     ["new KeyboardEvent", `await page.evaluate(() => { const e = new KeyboardEvent("keydown", { key: "Enter" }); void e; });`],
+    // the review's cheats (fix round 1, I2), each one line
+    ["fill by a string key", `await box["fill"]("Pat");`],
+    ["a kept method", `const put = box.fill;\nawait put("Pat");`],
+    ["a method called by call()", `await box.fill.call(box, "Pat");`],
+    ["a click by a string page script", `await page.evaluate("document.querySelector('#send').click()");`],
+    ["a template page script", "await page.evaluate(`document.body.textContent = '${name}'`);"],
+    ["a page script held in a property", `await box.evaluate(scripts.setHtml);`],
+    ["append in the page", `await box.evaluate((el) => el.append("Pat"));`],
+    ["Text.data in the page", `await page.evaluate(() => { document.body.firstChild!.data = "Pat"; });`],
+    ["Object.assign in the page", `await box.evaluate((el) => Object.assign(el, { value: "Pat" }));`],
+    ["createEvent in the page", `await page.evaluate(() => document.body.dispatchEvent(document.createEvent("Event")));`],
+    ["addScriptTag", `await page.addScriptTag({ content: "document.body.textContent = 'Pat'" });`],
+    ["addInitScript", `await page.addInitScript(() => undefined);`],
+    ["new window.InputEvent", `const e = new window.InputEvent("input");`],
+    ["new UIEvent", `const e = new UIEvent("input");`],
+    ["new DataTransfer", `const data = new DataTransfer();`],
+    ["dispatchEvent by a string key", `await box["dispatchEvent"]("click");`],
+    ["a call by a computed name", `const m = "fill";\nawait box[m]("Pat");`],
+    ["a dynamic import", `const { fillNewClient } = await import("./helpers");`],
+    ["an import that is not on the list", `import { fillNewClient } from "./helpers";\nawait fillNewClient(page, "Pat");`],
+    ["a module that is not on the list", `import { readFileSync } from "node:fs";\nreadFileSync("a");`],
+    ["a function that is not written here", `await eval("page.fill('#name', 'Pat')");`],
   ])("finds %s", (_, source) => {
     expect(scriptedInput(source).length).toBeGreaterThan(0);
+  });
+
+  // an imported helper is read and checked too: a fill in a helper on the list is found, in the helper's file
+  test("finds a fill hidden in an imported helper", () => {
+    const helpers = `import type { Page } from "@playwright/test";\n\nexport async function hydrated(page: Page) {\n  await page.getByLabel("Name").fill("Pat");\n}\n`;
+    const read = (path: string) => (path === "tests/e2e/helpers.ts" ? helpers : undefined);
+    expect(scriptedInput(`import { hydrated } from "./helpers";\nawait hydrated(page);`, "tests/e2e/plant.editor.spec.ts", read)).toEqual([
+      "tests/e2e/helpers.ts line 4: fill() sets the value: click the field and type with page.keyboard",
+    ]);
+  });
+  test("finds a data helper that gets the page", () => {
+    const users = `import type { Page } from "@playwright/test";\n\nexport async function signedUp(page: Page) {\n  await page.goto("/");\n}\n`;
+    const read = (path: string) => (path === "tests/e2e/users.ts" ? users : undefined);
+    expect(scriptedInput(`import { signedUp } from "./users";\nawait signedUp(page);`, "tests/e2e/plant.editor.spec.ts", read).length).toBeGreaterThan(0);
   });
 
   test("names the line of each", () => {
