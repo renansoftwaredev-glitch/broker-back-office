@@ -378,6 +378,20 @@ export function yesTo(text: string, start: string, zone: string, address: string
     (address === null && /\b\d{1,2}\b/.test(rest) && !namesPlace(rest));
   return { change, rest };
 }
+// DS-8 round 3 (EN832 C1): the yes that books a read-back is a plain one: a yes word, no no word, no question, and every word left, once
+// the read-back's own day and time (yesTo's `rest`) and the closings earlier rounds ruled a yes (C392 S5; EN614 R3, EN617 S3: "see you
+// later", "have a nice weekend", "the sooner the better", "earlier than I expected") are set aside, a consent word, a word of the address
+// read back, or one a booking's yes takes ("Yes, book it", "Yes, I'd prefer that", "Yes, I can make it"). "Ok, what else do you have?",
+// "ok so what other options are there" and "Yes, but can you text me the link too?" are no yes: the line goes on as any turn does
+const CLOSINGS = new RegExp(`${GOODBYE.source}|\\bbut\\s+(?:that's\\s+|it's\\s+)?(?:fine|ok|okay|good|great|alright)\\s*[.!]*\\s*$|\\b(?:see\\s+(?:you|ya)|talk\\s+to\\s+you)\\s+later\\b|\\bi'?ll\\s+call\\s+you\\s+later\\s+if\\s+anything\\s+changes\\b|` +
+  `\\bthe\\s+sooner\\s+the\\s+better\\b|\\bhow\\s+about\\s+that\\b|\\bunless\\s+something\\s+comes\\s+up\\b|\\b(?:that's\\s+)?(?:earlier|later|sooner)\\s+${THAN_HOPED}\\b`, "gi");
+const BOOK_YES = new Set("book it me in that thats its is perfect works good i ill id can make work on time thanks prefer rather apartment apt unit suite".split(" "));
+const wordsOf = (text: string) => text.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+export function bookingYes(text: string, rest: string, address: string | null): boolean {
+  const own = new Set(wordsOf(address ?? ""));
+  const words = wordsOf(rest.replace(/[’]/g, "'").replace(CLOSINGS, " "));
+  return saidYes(text) && !text.includes("?") && words.every((word) => CONSENT.has(word) || BOOK_YES.has(word) || own.has(word));
+}
 // DS-8 round 2 (EN829): a place in the order read, with "one" ("the first one", "last option"), or as the whole line ("second", "The
 // second, please"), so "First, how much?", "give me a second" and "my first time calling" name none
 const ORDINAL_ONE = /\b(first|second|third|last)\s+(?:one|option|slot|choice)\b/gi;

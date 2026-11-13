@@ -12,7 +12,7 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, bookingYes, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
 import { localDate } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
@@ -512,7 +512,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       if (pending && pending.name !== "on_call" && pending.name !== "person" && saidYes(event.text) && !yes.change) {
-        if (pending.name === "book") {
+        if (pending.name === "text_link") {
+          request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskTurn(event.text) });
+          break;
+        }
+        // the booking's yes; `break booking` leaves a line that is no plain yes to go on as any turn does (EN832 C1)
+        booking: {
           // fix round 6 (EN571 BL1, N1): only a yes right after a read-back heard to its end books; else the booking is read back again
           if (!pending.heard) {
             bookChoice(pending.choice);
@@ -544,6 +549,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
             }
             break;
           }
+          // DS-8 round 3 (EN832 C1): only a plain yes books; any other line goes on as any turn does
+          if (!bookingYes(event.text, yes.rest, pending.address)) break booking;
           s.booking = pending.slot;
           // C312: a call with no contact books with the number the caller typed (RXb-1 makes or matches the contact from it); C334: the
           // address the caller gave goes into the visit's notes, as take_message carries it into the message (NI5), at the business's own
@@ -555,8 +562,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           // own request: the database fills a blank field, notes a filled one for staff); never before this yes
           if (pending.address && fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null)
             request({ name: "set_field", input: { key: ADDRESS_FIELD, value: pending.address } });
-        } else request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskTurn(event.text) });
-        break;
+          break;
+        }
       }
       // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the
       // next booking asks for it again

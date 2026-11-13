@@ -554,6 +554,18 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(asks(run([...yes, turn("Tuesday at 2 too", 4_500)]).commands)).toHaveLength(2);
   });
 
+  it("DS-8 round 3 (EN832 C1): only a plain yes books a read-back; a question or other words go on as any turn does", () => {
+    // "the 9 one" is no pick code reads, so the model's book starts the read-back
+    const readBack = (line: string) => run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(3_900), turn(line, 4_000)]);
+    for (const line of ["Ok, what else do you have?", "Okay, is there anything else?", "ok so what other options are there", "Yes?", "Sure, how long does it take?", "Yes, but can you text me the link too?"]) {
+      const call = readBack(line);
+      expect(tools(call.commands).filter((t) => t.name === "book"), line).toHaveLength(0);
+      expect(asks(call.commands), line).toHaveLength(3); // the tune-up, "the 9 one" and this line
+    }
+    for (const line of ["Yes", "Yes please", "yes please", "Ok", "Yes, book it", "Sounds good", "Yes, Tuesday at 9 is fine", "Tuesday at 9 sounds good"])
+      expect(tools(readBack(line).commands).filter((t) => t.name === "book"), line).toHaveLength(1);
+  });
+
   it("book refuses a deposit service (its booking page), a time code did not offer, and a second booking", () => {
     const texting = context({ texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
     const deposit = run([turn("new system please", 0), modelTool("find_times", { service: "New system install" })], texting);
@@ -1465,7 +1477,8 @@ describe("C345: the address before the read-back on a customer-address calendar"
   });
 
   it("C357 item 5: 'yes, but' with a request keeps the address; with a unit it joins the address and reads it back", () => {
-    expect(sent(afterYes("12 Main Street", "Yes, but can you text me the link too?"))).toEqual(BOOKED("12 Main Street"));
+    // DS-8 round 3 (EN832 C1): a yes with a question books nothing; the model answers it, and a plain yes after books
+    expect(sent(afterYes("12 Main Street", "Yes, but can you text me the link too?"))).toEqual([]);
     const unit = afterYes("12 Main Street", "Yes, but the apartment is 4B");
     expect(sent(unit)).toEqual([]);
     expect(unit.said.at(-1)).toBe(READ_BACK_AT("12 Main Street, the apartment is 4B"));
@@ -1567,9 +1580,12 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(call.said.at(-1)).toBe(LINES.address);
   });
 
-  it("fix 1 I2: a text, email or send-me request that ends the turn keeps the address", () => {
-    for (const yes of ["Yes, but can you text me the link too?", "Yes, but can you also send me the details?", "Yes, but could you email me the confirmation?"])
-      expect(sent(afterYes("12 Main Street", yes)), yes).toEqual(BOOKED("12 Main Street"));
+  it("fix 1 I2, DS-8 round 3 (EN832 C1): a text, email or send-me request with the yes is a question: nothing is booked, and the model answers it", () => {
+    for (const yes of ["Yes, but can you text me the link too?", "Yes, but can you also send me the details?", "Yes, but could you email me the confirmation?"]) {
+      const call = afterYes("12 Main Street", yes);
+      expect(sent(call), yes).toEqual([]);
+      expect(asks(call.commands).length, yes).toBeGreaterThan(0);
+    }
   });
 
   it.each(["Yes, 14", "Yes, it's 14", "Yes, 1400", "Yep, 21", "Yeah, it's one forty"])("fix 1 I3: %j (a number the address does not hold) books nothing", (yes) => {
