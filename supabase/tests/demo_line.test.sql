@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(90);
+select plan(98);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -340,6 +340,10 @@ reset role;
 select is((select format('%s|%s|%s|%s|%s', s.outcome, s.life_safety, s.handover_reason, c.outcome, t.body = '') from receptionist_sessions s
            join calls c on c.id = s.call_id join call_transcripts t on t.call_id = c.id where s.id = (select pg_temp.sess(b2) from fx)),
   'emergency|t|life_safety|emergency|t', '... with life_safety, the call''s outcome emergency, and its (empty) transcript');
+-- DS-2 review I1 (D-g): nothing sends: begin, text save, message take and end queue no engine event of any kind and no message
+select is((select count(*) from private.automation_events where client_id = (select p from fx)), 0::bigint,
+  'no engine event of any kind for the demo client: begin, text save, message take, end');
+select is((select count(*) from messages where client_id = (select p from fx)), 0::bigint, '... and no message of any channel');
 
 -- ---------------------------------------------------------------- 100 chats (D-f)
 
@@ -356,6 +360,25 @@ update fx set b4 = demo_chat_begin(p, null);
 reset role;
 select is((select k.phone from contacts k where k.id = (select (b4 ->> 'contact')::bigint from fx)), '+16105550150', 'a freed number is taken again');
 reset role;
+
+-- ---------------------------------------------------------------- DS-2 review I2: another client's session, and a client in Deleted
+
+set local role service_role;
+select throws_ok(format('select receptionist_session_end(%s, %L, 1, %L)', (select q from fx), (select pg_temp.sess(b3) from fx), '{}'),
+  'RC023', 'This call has ended.', 'end: another client''s session is refused');
+select throws_ok(format('select receptionist_message_take(%s, %L, 1, null)', (select q from fx), (select pg_temp.sess(b3) from fx)),
+  'RC023', 'This call has ended.', 'message take: another client''s session is refused');
+reset role;
+update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where id = (select p from fx);
+set local role service_role;
+select is(receptionist_session_end((select p from fx), (select pg_temp.sess(b4) from fx), 1, '{}'), null::bigint, 'end: a client in Deleted gets null');
+select throws_ok(format('select receptionist_text_save(%s, %L, 1, %L, null)', (select p from fx), (select pg_temp.sess(b4) from fx), '[]'),
+  'RC023', 'This call has ended.', 'text save: a client in Deleted is refused');
+select throws_ok(format('select receptionist_message_take(%s, %L, 1, null)', (select p from fx), (select pg_temp.sess(b4) from fx)),
+  'RC023', 'This call has ended.', 'message take: a client in Deleted is refused');
+reset role;
+select is((select array[(s.ended_at is null)::text, (select count(*) from call_transcripts t where t.call_id = s.call_id)::text]
+           from receptionist_sessions s where s.id = (select pg_temp.sess(b4) from fx)), array['true', '0'], '... and nothing was written');
 
 select * from finish();
 rollback;
