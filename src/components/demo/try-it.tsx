@@ -72,7 +72,7 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
       focusLine.current = false;
       input.current.focus();
     }
-  }, [entries]);
+  }, [entries, chat]); // chat too: a failed End puts the line box back
   useEffect(() => {
     if (after) afterHeading.current?.focus();
   }, [after]);
@@ -137,6 +137,8 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
       setClosing(null);
       setAfter(panel);
     } else if (!ended) {
+      // EN825 N1: the End button is gone with the panel's try; focus goes back to the line box
+      focusLine.current = true;
       setClosing(null);
       setChat(target);
     }
@@ -208,14 +210,10 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
             <h2 id="closing-title" ref={closingHeading} tabIndex={-1} className="section-title focus:outline-none">
               {W.after.title}
             </h2>
-            {busy === "end" ? (
-              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <LoaderCircle aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
-                {W.after.writing}
-              </p>
-            ) : (
+            {busy !== "end" && (
               <div>
-                <Button type="button" variant="outline" onClick={() => close(closing, true)}>
+                {/* EN825 N1: focus to the heading first, so it never drops to the page when this button goes */}
+                <Button type="button" variant="outline" onClick={() => (closingHeading.current?.focus(), close(closing, true))}>
                   {W.after.retry}
                 </Button>
               </div>
@@ -239,6 +237,15 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
             </div>
           </form>
         )}
+        {/* EN825 N1: one status element always on the page, so "Writing the summary." is read out when it appears */}
+        <div id="chat-status" role="status" className="empty:hidden">
+          {closing && busy === "end" && (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircle aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
+              {W.after.writing}
+            </p>
+          )}
+        </div>
         <FormError id="chat-error" message={error} />
       </section>
 
