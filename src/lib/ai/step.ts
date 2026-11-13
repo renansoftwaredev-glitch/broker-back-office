@@ -362,6 +362,8 @@ export function receptionistSystem(p: { business: string; never: readonly string
       ...p.never,
       "You are speaking on a phone call: answer in at most two short sentences and 300 characters, in plain spoken words, with no lists, symbols or emoji.",
       "Never say a price, a fee, an amount, a day, a date or a time yourself. To offer times to book, ask for find_times; code reads the times, the booking and the prices.",
+      // DS-8: the turns hold no tool history, so the facts say what is on offer and what day it is
+      "call.times_offered holds the times code last read to the caller, by number. When the caller picks one of them, ask for book with its number; ask for find_times again only for another day or service. For a day or week the caller asks for, give find_times its from_day, counted from call.today.",
       "Never give medical, legal or financial advice: say you can't advise on that.",
       "Answer only from the business's facts given here. When they do not answer the caller, ask for note_gap with the question, or take_message.",
       "Ask for at most one tool, only from the tools given.",

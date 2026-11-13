@@ -36,7 +36,8 @@ export function demoScript(p: Pick<Prospect, "business_name" | "trade" | "area">
   const trade = tradeOf(p.trade);
   const kind = trade === "hvac" ? "heating and cooling" : trade === "other" ? "local service" : TRADE_FACTS[trade].label.toLowerCase();
   const area = p.area?.trim() ? ` serving ${p.area.trim()}` : "";
-  return `You answer for ${p.business_name}, ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} company${area}. Find out what's wrong, then offer to book with find_times.`;
+  // DS-8: "offer to book with find_times" read as find_times being how to book; book takes the time the caller picks
+  return `You answer for ${p.business_name}, ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} company${area}. Find out what's wrong, then offer times with find_times.`;
 }
 
 /** §4.6, DS-4 review M3: the receptionist's system prompt for a typed demo. Every prospect field (its name, area, services, website words)

@@ -13,6 +13,7 @@
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
 import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { localDate } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -95,7 +96,8 @@ export type Next = { kind: "hang_up" } | { kind: "voicemail" } | { kind: "transf
 export type Command =
   | { type: "say"; text: string; interruptible: boolean }
   | { type: "stop" } // clear what is playing (barge-in)
-  | { type: "ask"; ask: number; turns: Turn[] } // stream the model's answer to these turns, tagged with this ask's number
+  // stream the model's answer to these turns, tagged with this ask's number; `facts` go into the model's facts beside the driver's own
+  | { type: "ask"; ask: number; turns: Turn[]; facts: Record<string, string> }
   | { type: "cancel" } // cancel the model's answer in flight
   | { type: "tool"; request: ToolRequest }
   | { type: "card" } // a card number was read: stop and hide the recording, delete it, tell the owner (§8.7)
@@ -285,7 +287,18 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     s.phase = "thinking";
     Object.assign(s, { askedAt: now, answered: false, sentences: 0, chars: 0, momentSaid: false, dropped: false });
     // DS-1 fix round 1 (EN813 I2): the model's copy holds no fee amount; s.turns keep the line as said
-    out.push({ type: "ask", ask: s.ask, turns: s.turns.map((turn) => (turn.who === "receptionist" ? { ...turn, text: withoutFee(turn.text) } : turn)) });
+    const turns = s.turns.map((turn) => (turn.who === "receptionist" ? { ...turn, text: withoutFee(turn.text) } : turn));
+    // DS-8: what the spoken turns (no tool history) cannot show the model: today in the business's zone, for find_times' from_day, and the
+    // times code last read, by the number book takes, with their service
+    const day = new Date(now);
+    const today = `${new Intl.DateTimeFormat("en-US", { timeZone: ctx.zone, weekday: "long" }).format(day)} ${localDate(day, ctx.zone)}`;
+    const offered = s.slots.map((slot, i) => `${i + 1} ${spokenTime(slot.start, ctx.zone, day)} (${visitName(slot.serviceId) ?? "your visit"})`).join("; ");
+    out.push({ type: "ask", ask: s.ask, turns, facts: { "call.today": today, ...(offered ? { "call.times_offered": offered } : {}) } });
+  };
+  // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken or given the model)
+  const visitName = (id: number | null) => {
+    const name = serviceName(ctx.services, id);
+    return name !== null && wordProblem(name, ctx.business) === null ? name : null;
   };
   const services = ctx.services.map((service) => service.name);
   // what set_field's guard reads about the call's contact (§8.4, §10.10)
@@ -806,11 +819,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     }
     // EN547 m2: the fee the database read with the time; a dry run's time has none, so the call's services decide
     if (slot.fee ?? feeService(ctx.services, slot.serviceId)) say(LINES.fee);
-    // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken), else "your visit"
-    const name = serviceName(ctx.services, slot.serviceId);
     // fix round 5 (EN569): the read-back holds the address the booking carries, so the caller's yes confirms it (the turns keep it masked)
     const when = spokenTime(slot.start, ctx.zone, new Date(now));
-    const what = name !== null && wordProblem(name, ctx.business) === null ? name : "your visit";
+    const what = visitName(slot.serviceId) ?? "your visit";
     // fix round 6 (EN571 M1): only a visit at the caller's address reads it back (and writes it on the yes); C334's notes still carry it
     const where = slot.address ? s.address : null;
     say(LINES.readBack(when, what, where ?? undefined), true, "read_back", where !== null ? LINES.readBack(when, what, maskVoice(where)) : undefined);

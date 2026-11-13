@@ -160,7 +160,7 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   const tools = demoTools() as Anthropic.Tool[];
   // §4.6: aiBlocked and a key before every model call; the system prompt (the pack's never lines, code's script, the approved knowledge)
   // built once a line
-  async function* model(turns: Turn[]): AsyncGenerator<ReceptionistEvent> {
+  async function* model(turns: Turn[], callFacts: Record<string, string>): AsyncGenerator<ReceptionistEvent> {
     const read = await db.rpc("ai_step_facts", {});
     if (read.error) throw dbFailure(read.error, "read the AI add-on");
     const ai = read.data as AiFacts | null;
@@ -171,7 +171,7 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
     }
     system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone }));
     try {
-      yield* streamReceptionist({ system, facts: ctx.hours ? { "business.hours": ctx.hours } : {}, tools, turns, client: opts.client });
+      yield* streamReceptionist({ system, facts: { ...(ctx.hours ? { "business.hours": ctx.hours } : {}), ...callFacts }, tools, turns, client: opts.client });
     } catch (error) {
       if (!(error instanceof AiError)) console.error("typed demo: model call failed", { session: row!.id, code: failureCode(error) });
       throw error;

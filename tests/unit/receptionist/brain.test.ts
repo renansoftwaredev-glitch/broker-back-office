@@ -26,7 +26,7 @@ describe("the opener and the model's answer", () => {
 
   it("a caller's turn asks the model with the masked turns and only what was played", () => {
     const call = run([START, played(), turn("my number is 415 555 1234, the furnace is loud")]);
-    expect(asks(call.commands)).toEqual([{ type: "ask", ask: 1, turns: [{ who: "receptionist", text: "How can I help?" }, { who: "caller", text: "my number is [number], the furnace is loud" }] }]);
+    expect(asks(call.commands)).toEqual([{ type: "ask", ask: 1, turns: [{ who: "receptionist", text: "How can I help?" }, { who: "caller", text: "my number is [number], the furnace is loud" }], facts: { "call.today": "Monday 2026-11-02" } }]);
     expect(JSON.stringify(call.state.turns)).not.toContain("415");
     // a line not yet played is not in the turns
     expect(run([START, turn("hi")]).state.turns).toEqual([{ who: "caller", text: "hi" }]);

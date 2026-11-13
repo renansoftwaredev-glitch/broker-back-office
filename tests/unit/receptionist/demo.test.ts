@@ -35,11 +35,11 @@ function fake(answers: (ReceptionistEvent[] | AiError)[], tool: (request: ToolRe
 }
 
 /** Typed lines, one runTurn each, the state stored as JSON between them. */
-async function chat(lines: string[], ctx: Context, io: TextIO, from: State = initialState()) {
+async function chat(lines: string[], ctx: Context, io: TextIO, from: State = initialState(), start = T0) {
   let state = from;
   const outs = [];
   for (const [i, text] of lines.entries()) {
-    const out = await runTurn(state, { type: "caller_turn", text, now: at(10_000 * (i + 1)) }, ctx, io);
+    const out = await runTurn(state, { type: "caller_turn", text, now: start + 10_000 * (i + 1) }, ctx, io);
     state = JSON.parse(JSON.stringify(out.state)) as State;
     outs.push(out);
   }
@@ -310,6 +310,44 @@ describe("fix round 2 (EN815)", () => {
     // narrow: other numbers are said (the general bare-amount check is C517), and with no fee set nothing changes
     expect((await chat(["How many vans do you have?"], demo(), fake([says("We have 3 vans.")]).io)).said).toEqual([["We have 3 vans."]]);
     expect((await chat(["So 89 then?"], demo({ fee: null }), fake([says("Yes, 89 to come out.")]).io)).said).toEqual([["Yes, 89 to come out."]]);
+  });
+});
+
+// DS-8 (staging, Release 10): the typed demo never booked. The model reads the spoken turns only, no tool history, so it could not tell that
+// "I have ..." was find_times' answer, for which service, or which number book takes, and it asked find_times again on every pick.
+describe("DS-8: a time the caller picks by its day and hour is booked", () => {
+  const NOW = Date.parse("2026-11-13T19:00:00Z"); // Friday 2 PM in New York, as on staging
+  const OFFER: Slot[] = ["2026-11-13T21:00:00Z", "2026-11-16T14:00:00Z", "2026-11-16T17:00:00Z"].map((start) => ({ start, serviceId: 1, calendarId: 2, fee: false, address: true }));
+  const ctx = demo({ zone: "America/New_York", startedAt: NOW, fee: null, services: [{ id: 1, name: "Diagnostic visit", priceCents: null, deposit: false }] });
+  const OFFERED = "1 Friday at 4 PM (Diagnostic visit); 2 Monday at 9 AM (Diagnostic visit); 3 Monday at 12 PM (Diagnostic visit)";
+
+  it("the model is given today and the times on offer by number; its book of the time named books it with the address", async () => {
+    // the staging model's moves: times for the water heater; then, with no times it can see on offer, a check of the service and find_times
+    // again (what staging showed); given the times by number, book the one the caller named
+    const model = vi.fn<TextIO["model"]>(async function* (turns, facts) {
+      const caller = turns.findLast((turn) => turn.who === "caller")!.text;
+      const choice = facts?.["call.times_offered"]?.match(/(\d) Monday at 9 AM/)?.[1];
+      if (/water heater/.test(caller)) yield* [{ type: "sentence", text: "Sure, I can help set up a visit." }, { type: "tool", name: "find_times", input: {} }] as const;
+      else if (choice) yield { type: "tool", name: "book", input: { choice: Number(choice) } };
+      else yield* [{ type: "sentence", text: "I'd like to be sure I have the right service." }, { type: "sentence", text: "Would you like me to check times for a diagnostic visit to look at the noise?" },
+        { type: "tool", name: "find_times", input: { service: "Diagnostic visit" } }] as const;
+      yield done;
+    });
+    const tools: ToolRequest[] = [];
+    let clock = NOW;
+    const io: TextIO = { model, tool: async (r) => (tools.push(r), r.name === "find_times" ? { ok: true, slots: OFFER } : { ok: true }), now: () => (clock += 100) };
+    const call = await chat(["Hi, can someone come look at my water heater next week? It's making a banging noise.", "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.",
+      "12 Orchard Lane in Alburtis", "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([
+      ["Sure, I can help set up a visit.", "I have Friday at 4 PM, Monday at 9 AM, or Monday at 12 PM."],
+      [LINES.address],
+      [LINES.thanks, "That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"],
+      [LINES.booked("Monday at 9 AM")],
+    ]);
+    expect(model.mock.calls.map(([, facts]) => facts)).toEqual([{ "call.today": "Friday 2026-11-13" }, { "call.today": "Friday 2026-11-13", "call.times_offered": OFFERED }]);
+    expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]); // the fixture allows code's address field
+    expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "12 Orchard Lane in Alburtis" });
+    expect(call.state.outcome).toBe("booked");
   });
 });
 

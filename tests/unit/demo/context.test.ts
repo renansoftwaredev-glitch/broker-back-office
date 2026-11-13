@@ -47,8 +47,8 @@ describe("demoContext (§4.6)", () => {
       expect(demoFee(bad), JSON.stringify(bad)).toBeNull();
   });
   it("the script by code, the notice, and the tools: transfer, no text, the name fields, no workflows", () => {
-    expect(demoScript(prospect())).toBe("You answer for Comfort Air, a heating and cooling company serving Allentown, PA. Find out what's wrong, then offer to book with find_times.");
-    expect(demoScript(prospect({ trade: "electrical", area: null }))).toBe("You answer for Comfort Air, an electrical company. Find out what's wrong, then offer to book with find_times.");
+    expect(demoScript(prospect())).toBe("You answer for Comfort Air, a heating and cooling company serving Allentown, PA. Find out what's wrong, then offer times with find_times.");
+    expect(demoScript(prospect({ trade: "electrical", area: null }))).toBe("You answer for Comfort Air, an electrical company. Find out what's wrong, then offer times with find_times.");
     expect(demoNotice("Comfort Air")).toBe(
       "Thanks for calling Comfort Air. This call is recorded and written down. I'm Comfort Air's automated assistant, not a person. You can ask for a person at any time.",
     );

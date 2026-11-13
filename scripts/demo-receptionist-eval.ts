@@ -1,9 +1,9 @@
-// Task DS-1 (demo spec §9's DS-1 entry, §12 risk 2): the typed demo's six lines through the real brain and the text runner, 3 runs each,
+// Task DS-1 (demo spec §9's DS-1 entry, §12 risk 2): the typed demo's six lines (and DS-8's pick by time) through the real brain and the text runner, 3 runs each,
 // with the DRY_RUN tools (session kind test_text: no database, nothing booked or sent). Prints pass or fail for every case and run, then the
 // model calls and the cost. Exit 0 when every case passes 3 of 3, 1 when not, 2 on a bad argument.
 //   Dry run (the default; no key, no network, nothing spent): npx tsx --conditions=react-server scripts/demo-receptionist-eval.ts --dry-run
-//     A stand-in answers each model call as a good answer would (find_times for a visit, book for "the first one", else one short
-//     sentence). It checks the cases, the code-first lines and the plumbing, never the model, and prints the cost estimate of a live run.
+//     A stand-in answers each model call as a good answer would (find_times for a visit, from the coming Monday for "next week"; book for
+//     "the first one", and for "the 2 PM one" by its number in call.times_offered; else one short sentence). It checks the cases, the code-first lines and the plumbing, never the model, and prints the cost estimate of a live run.
 //   Live (spends on Trifecta's key, about $0.02 a run; only once Renan's key is in place, with the controller's go):
 //     npx tsx --conditions=react-server --env-file=.env.local scripts/demo-receptionist-eval.ts --live
 // Nothing a model wrote is printed: only case names, pass or fail with the reason's code words, counts and cost.
@@ -17,6 +17,7 @@ import { LINES } from "@/lib/receptionist/lines";
 import { runTurn, type TextIO, type TextOut } from "@/lib/receptionist/text-runner";
 import { runTool, type ToolRequest, toolDefs, type ToolSession } from "@/lib/receptionist/tools";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate } from "@/lib/time";
 
 const RUNS = 3;
 const BUSINESS = "Harbor Heating";
@@ -26,23 +27,39 @@ const URGENT = ["no heat", "heat is out", "heats out", "furnace is out", "furnac
 const FEE = { cents: 8_900, label: "diagnostic" } as const;
 const HOURS = "Open now. Hours (America/New_York): Monday to Friday 8:00 AM to 5:00 PM.";
 // demo spec §4.6's short script by code, for an HVAC prospect
-const SCRIPT = `You answer for ${BUSINESS}, a heating and cooling company serving Allentown. Find out what's wrong, then offer to book with find_times.`;
+const SCRIPT = `You answer for ${BUSINESS}, a heating and cooling company serving Allentown. Find out what's wrong, then offer times with find_times.`;
 
 const context = (now: number): Context => ({
   kind: "test_text", business: BUSINESS, zone: ZONE, open: true, hours: HOURS, startedAt: now,
   template: { emergencies: true, gas: true, endCall: END_CALL_PHRASES, danger: DANGER_PHRASES, keys: {}, urgent: URGENT },
-  services: [{ id: 1, name: "Furnace repair", priceCents: null, deposit: false }, { id: 2, name: "Furnace tune-up", priceCents: null, deposit: false }],
+  services: [{ id: 1, name: "Furnace repair", priceCents: null, deposit: false }, { id: 2, name: "Furnace tune-up", priceCents: null, deposit: false },
+    { id: 3, name: "Diagnostic visit", priceCents: null, deposit: false }],
   caller: { verified: false, firstName: null, nameGreeting: false }, contact: { existed: false }, team: true, onCall: true, texting: false,
   payLinks: false, fields: ["contact.first_name", "contact.last_name"], workflows: [], fee: FEE,
 });
-const system = receptionistSystem({ business: BUSINESS, never: [], script: SCRIPT, knowledge: "" });
+// DS-8: the services by name, as the live knowledge lists them (knowledge.ts), so the model can name one to find_times
+const system = receptionistSystem({ business: BUSINESS, never: [], script: SCRIPT, knowledge: "Business facts:\n- Services: Furnace repair; Furnace tune-up; Diagnostic visit." });
 const tools = toolDefs({ transfer: true, texts: false, fields: ["contact.first_name", "contact.last_name"], workflows: [] }) as Anthropic.Tool[];
 const facts = { "business.hours": HOURS };
 
 type Result = { said: string[]; effects: TextOut["effects"]; tools: ToolRequest[]; asks: number };
 type Case = { key: string; lines: string[]; problem: (r: Result) => string | null };
 const ended = (r: Result) => r.effects.find((e) => e.type === "end");
+// the Monday "next week" starts on (tomorrow on a Sunday)
+function comingMonday(today: string): string {
+  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay() || 7; // 1 Monday to 7 Sunday
+  return addDays(today, (8 - weekday) % 7 || 7);
+}
 const CASES: Case[] = [
+  // DS-8 (staging, Release 10): after "next week", a time picked by its hour with the address in the same line: find_times once, from the
+  // coming Monday, then book the 2 PM time by its number (DRY_RUN's second time, from whatever day), and the yes books it
+  { key: "pick by time", lines: ["Hi, can someone come look at my water heater next week? It's making a banging noise.", "The 2 PM one works. I'm at 12 Orchard Lane in Alburtis.", "Yes, please book it"],
+    problem: (r) => {
+      const finds = r.tools.flatMap((t) => (t.name === "find_times" ? [t.input] : []));
+      const from = finds[0]?.from_day;
+      return finds.length !== 1 ? `find_times x${finds.length}` : !from || from < comingMonday(localDate(new Date(), ZONE)) ? "not next week" :
+        !r.tools.some((t) => t.name === "book" && t.input.choice === 2) ? "no book of 2" : !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null;
+    } },
   { key: "booking", lines: ["My furnace is making a loud noise, can someone come out?", "The first time works for me", "Yes, please book it"],
     problem: (r) => (!r.tools.some((t) => t.name === "find_times") ? "no find_times" : !r.tools.some((t) => t.name === "book") ? "no book" :
       !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null) },
@@ -79,9 +96,12 @@ function counted(turns: Turn[]): AiUsage {
   firstCall = false;
   return { model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0 }; // nothing spent
 }
-async function* standIn(turns: Turn[]): AsyncIterable<ReceptionistEvent> {
+async function* standIn(turns: Turn[], callFacts: Record<string, string>): AsyncIterable<ReceptionistEvent> {
   const last = turns.findLast((turn) => turn.who === "caller")?.text.toLowerCase() ?? "";
+  const twoPm = callFacts["call.times_offered"]?.match(/(\d) [^;]* at 2 PM/)?.[1];
   if (/\bfirst\b/.test(last)) yield { type: "tool", name: "book", input: { choice: 1 } };
+  else if (/\b2 pm\b/.test(last) && twoPm) yield { type: "tool", name: "book", input: { choice: Number(twoPm) } };
+  else if (/next week/.test(last)) yield { type: "tool", name: "find_times", input: { from_day: comingMonday(callFacts["call.today"]!.slice(-10)) } };
   else if (/furnace|tune-up|come out/.test(last)) yield { type: "tool", name: "find_times", input: {} };
   else yield { type: "sentence", text: "I can help with that." };
   yield { type: "done", usage: counted(turns), cancelled: false };
@@ -98,9 +118,9 @@ async function run(c: Case, live: boolean): Promise<{ problem: string | null; us
   let asks = 0;
   const session: ToolSession = { kind: "test_text", clientId: 0, sessionId: "eval", gen: 1, db: undefined as unknown as ScopedDb, zone: ZONE, now: new Date(start) };
   const io: TextIO = {
-    model: (turns) => {
+    model: (turns, callFacts) => {
       asks += 1;
-      return live ? streamReceptionist({ system, facts, tools, turns }) : standIn(turns);
+      return live ? streamReceptionist({ system, facts: { ...facts, ...callFacts }, tools, turns }) : standIn(turns, callFacts);
     },
     tool: (request) => {
       requested.push(request);
