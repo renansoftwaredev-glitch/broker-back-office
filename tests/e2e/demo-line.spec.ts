@@ -103,6 +103,7 @@ test.describe.serial("the demo line", () => {
 
     // the full form, pre-filled from the website, at its own address
     await expect(main(page).getByRole("status").filter({ hasText: "From the website: check these." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(main(page).getByRole("status").filter({ hasText: "From the website: check these." })).toBeFocused(); // EN817 (review M1)
     await expect(page).toHaveURL(/\/agency\/demo\/\d+\/edit$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Set up ${VALLEY}`);
     await expect(page.getByLabel("Monday opens")).toHaveValue("08:00");

@@ -7,7 +7,7 @@
 // live, then the list opens. Plain words only: the prospect may see these screens (§8).
 import { CircleAlert, Globe } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { flatWeek, type Week, WeekRanges, weekOf } from "@/components/business-hours-form";
 import { PageHeader } from "@/components/page-header";
@@ -57,7 +57,7 @@ function Choices<K extends string>({ legend, name, choices, value, onChange, err
   );
 }
 
-/** Step 1: the five facts of EN808's first step (and the time zone), then Start. */
+/** Step 1: the facts of EN808's first step (and the time zone), then Start. */
 export function NewProspect({ timeZones }: { timeZones: { value: string; label: string }[] }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [trade, setTrade] = useState<Trade | null>(null);
@@ -79,7 +79,7 @@ export function NewProspect({ timeZones }: { timeZones: { value: string; label: 
   if (started) return <ProspectEditor initial={started.form} notice={started.notice} saved={false} />;
   return (
     <>
-      <PageHeader back={BACK} title="New prospect" intro="Five facts about the business. Start makes its demo account and reads up to 3 pages of its website into the full form." />
+      <PageHeader back={BACK} title="New prospect" intro="A few facts about the business. Start makes its demo account and reads up to 3 pages of its website into the full form." />
       <form ref={formRef} onSubmit={onSubmit} noValidate className="card flex flex-col gap-5 p-6 max-md:p-4">
         <div className="grid gap-4 md:grid-cols-2">
           <TextField label="Business name" id="businessName" autoComplete="off" maxLength={120} required error={fieldErrors.businessName} />
@@ -111,7 +111,7 @@ export function NewProspect({ timeZones }: { timeZones: { value: string; label: 
             Start
           </Button>
           <p role="status" className="meta">
-            {busy ? "Making the demo account and reading the website. This can take up to a minute." : ""}
+            {busy ? "Making the demo account and reading the website. This can take about a minute and a half." : ""}
           </p>
         </div>
       </form>
@@ -138,6 +138,10 @@ export function ProspectEditor({ initial, notice, saved }: { initial: ProspectFo
   const [week, setWeek] = useState<Week>(() => weekOf(initial.hours));
   const [fee, setFee] = useState<FeeKind>(initial.feeKind);
   const trade = TRADE_FACTS[initial.trade];
+  // EN817 (DS-4 review M1): after Start the button that had focus is gone; focus goes to the notice, so the keys go on from here and a
+  // screen reader reads it (a live region inserted with its text is often not announced)
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => noticeRef.current?.focus(), []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -172,7 +176,7 @@ export function ProspectEditor({ initial, notice, saved }: { initial: ProspectFo
         meta={`${trade.label} · ${initial.area}`}
       />
       {notice && (
-        <p role="status" className={cn("flex items-start gap-2 rounded-md px-4 py-3 text-sm", notice.read ? "bg-info-soft text-info" : "bg-warning-soft text-warning")}>
+        <p ref={noticeRef} tabIndex={-1} role="status" className={cn("flex items-start gap-2 rounded-md px-4 py-3 text-sm", notice.read ? "bg-info-soft text-info" : "bg-warning-soft text-warning")}>
           {notice.read ? <Globe aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
           {notice.words}
         </p>
@@ -190,12 +194,12 @@ export function ProspectEditor({ initial, notice, saved }: { initial: ProspectFo
           <WeekRanges week={week} onChange={setWeek} editable fieldErrors={fieldErrors} field="hours" />
           <FormError id="hours-error" message={fieldErrors.hours ?? null} />
         </Section>
-        <Section title="Services" intro="What callers can book, an hour each. No prices here.">
+        <Section title="Services" intro="What callers can book. No prices here.">
           <TextAreaField
             label="Top services, one a line"
             id="services"
             defaultValue={initial.services.join("\n")}
-            hint="Up to 8."
+            hint="Up to 8. New ones take an hour; ones already listed keep their length."
             rows={5}
             error={fieldErrors.services}
           />
