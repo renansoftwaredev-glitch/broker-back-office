@@ -255,11 +255,13 @@ describe("§10.10: \"That's not me\" (RXb-3)", () => {
 describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
   // staging's offer, New York: Friday at 4 PM, Monday at 9 AM, Monday at 12 PM
   const OFFER = ["2026-11-13T21:00:00Z", "2026-11-16T14:00:00Z", "2026-11-16T17:00:00Z"];
-  const pick = (text: string) => pickedSlot(text, OFFER, "America/New_York");
+  const ZONE = "America/New_York";
+  const SERVICES = ["Diagnostic visit"];
+  const pick = (text: string) => pickedSlot(text, OFFER, ZONE, SERVICES);
 
   it("a weekday with its hour, in any order and in words, or its place in the order read, names that one time", () => {
     for (const text of ["Monday at 9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.",
-      "Yes, a diagnostic visit Monday at 9 AM please", "Is Monday at 9 still open?", "second", "The second one, please"]) expect(pick(text), text).toBe(2);
+      "Yes, a diagnostic visit Monday at 9 AM please", "second", "The second one, please", "I'll take Monday at 9"]) expect(pick(text), text).toBe(2);
     for (const text of ["the first one", "Friday at 4 works", "Ok, the first one"]) expect(pick(text), text).toBe(1);
     for (const text of ["the last one", "Monday at noon", "Monday at 12 PM is good"]) expect(pick(text), text).toBe(3);
   });
@@ -271,10 +273,19 @@ describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
       "Not Monday at 9", "Monday at 9 doesn't work", "No, Monday at 9 is too early", "Monday at 9 can't work", // a no
       "Can we move it to Monday at 9 instead?", "Something later than Monday at 9", "Monday at 9 next week", "the weekend", // a change
       "Give me a second", "First, how much is it?", "This is my first time calling", "Hi, my water heater is banging",
+      // EN832 I1: a question is never a pick
+      "Is Monday at 9 still open?", "Monday at 9?", "the first one?",
+      // EN832 C1: the review's table; every word but the time, the place and the address must be a yes or filler word or a service's
+      "Monday at 9 is bad", "Monday at 9 is too early", "Monday at 9 is impossible", "Monday at 9 is a problem", "Monday at 9 sucks", "Monday at 9 sounds terrible",
+      "I cant do Monday at 9", "I cannot do Monday at 9", "Monday at 9 wont work", "Monday at 9 doesnt work", "I'm busy Monday at 9", "I work Monday at 9",
+      "Skip Monday at 9", "Forget Monday at 9", "Hold off on Monday at 9", "Anything before Monday at 9?", "Anything after Monday at 12", "Call me back Monday at 9",
+      "I'll call you back Monday at 9", "Remind me Monday at 9", "Probably Monday at 9 but let me check with my wife", "Monday at 9 maybe",
+      "Hmm, Monday at 9? Let me think about it", "the first one sounds terrible", "the first one is too soon", "Scratch the first one", "I said the first one is bad",
+      "the last one is too late", "Monday at 9 Pacific", "Last Monday at 9 it started banging", "next Monday at 9", "after 9 works", "Monday at 9, he's still bleeding",
     ]) expect(pick(text), text).toBeNull();
-    expect(pickedSlot("Monday at 9", [], "America/New_York")).toBeNull();
+    expect(pickedSlot("Monday at 9", [], ZONE, SERVICES)).toBeNull();
     // two offered times alike (two calendars): "Monday at 9" names both, so neither
-    expect(pickedSlot("Monday at 9", [OFFER[1]!, OFFER[1]!], "America/New_York")).toBeNull();
+    expect(pickedSlot("Monday at 9", [OFFER[1]!, OFFER[1]!], ZONE, SERVICES)).toBeNull();
   });
 
   it("lineAddress: a street address said in the pick line, its times set aside; none without a house number in digits and a road", () => {

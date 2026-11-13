@@ -396,18 +396,28 @@ export function bookingYes(text: string, rest: string, address: string | null): 
 // second, please"), so "First, how much?", "give me a second" and "my first time calling" name none
 const ORDINAL_ONE = /\b(first|second|third|last)\s+(?:one|option|slot|choice)\b/gi;
 const ORDINAL_ALONE = /^\s*(?:(?:yes|yeah|ok|okay|sure)[\s,]+)?(?:the\s+)?(first|second|third|last)(?:\s+(?:time|please))?[\s,]*(?:please)?[\s.!]*$/i;
-// a line weighing another time ("Monday at 9 or 12?") or turning one down ("doesn't", "can't")
-const NOT_A_PICK = /\b(?:or|either|neither|except|besides|unless)\b|n't\b/i;
 const PLACES = ["first", "second", "third"];
-/** DS-8 round 2 (EN829): the one time on offer the caller's line names, by its number (1 to 3), else null: its weekday and hour ("Monday at
- *  9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at noon") or its place in the order read ("the first one", "second", "the last
- *  one"). Never a guess: a line naming none or more than one, a day or time that time is not, a no, another option, or a change (CHANGE,
- *  the weekend and lunch words) names none, and the model answers it. */
-export function pickedSlot(text: string, starts: readonly string[], zone: string): number | null {
+// DS-8 round 3 (EN832 C1): the words a pick line may hold besides its time, its place in the order read and its address: yes and filler
+// words. The call's bookable service names are allowed too ("Yes, a diagnostic visit Monday at 9 AM please")
+const PICK_WORDS = new Set(("yes yeah yep yup sure ok okay please lets let do go with take i ill id like want book it that this one the a an for " +
+  "me us works fine good great perfect then and thanks thank you im at in is time slot option appointment visit").split(" "));
+/** DS-8 round 2 (EN829), round 3 (EN832 C1, I1): the one time on offer the caller's line names, by its number (1 to 3), else null: its
+ *  weekday and hour ("Monday at 9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at noon") or its place in the order read ("the
+ *  first one", "second", "the last one"). Never a guess, and an allow-list, not a blocklist: a line with a "?", a time "after" or "before"
+ *  another, a word that is neither a yes or filler word nor one of `services`' (the bookable services' names) once the time, the place and
+ *  the address are set aside ("Monday at 9 is bad", "I cant do Monday at 9", "call me back Monday at 9", "next Monday at 9"), or naming none
+ *  or more than one, or a day or time that time is not, names none, and the model answers it. */
+export function pickedSlot(text: string, starts: readonly string[], zone: string, services: readonly string[]): number | null {
   const plain = text.replace(/[’]/g, "'");
-  if (NO.test(plain) || NOT_A_PICK.test(plain) || CHANGE.test(plain) || DAY_WORD.test(plain)) return null;
+  if (plain.includes("?")) return null;
   const mentions = (plain.match(MENTION) ?? []).map((mention) => mention.toLowerCase());
+  if (mentions.some((m) => /\b(?:after|before|until|till|by|around)\b/.test(m))) return null;
   const places = new Set([...plain.matchAll(ORDINAL_ONE), ...[ORDINAL_ALONE.exec(plain)].filter((m) => m !== null)].map((m) => m[1]!.toLowerCase()));
+  const address = lineAddress(plain);
+  let rest = (address ? plain.replace(address, " ") : plain).replace(MENTION, " ").replace(ORDINAL_ONE, " ");
+  if (places.size > 0) rest = rest.replace(/\b(?:first|second|third|last)\b/gi, " ");
+  const allowed = new Set([...PICK_WORDS, ...services.flatMap(wordsOf)]);
+  if (!wordsOf(rest).every((word) => allowed.has(word))) return null;
   const timed = mentions.some((m) => DAY_SAID.test(m)) && mentions.some((m) => CLOCK.test(m) || /\b(?:noon|midday|midnight)\b/.test(m));
   if (!timed && places.size === 0) return null;
   const named = starts.flatMap((start, i) => {

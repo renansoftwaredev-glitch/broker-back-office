@@ -554,6 +554,15 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(asks(run([...yes, turn("Tuesday at 2 too", 4_500)]).commands)).toHaveLength(2);
   });
 
+  it("DS-8 round 3 (EN832 M1): no pick on a line naming danger or urgent words, even one whose other words a service's name allows", () => {
+    const repair = context({ onCall: false, template: { ...context().template, urgent: ["no heat"] },
+      services: [...context().services, { id: 4, name: "No heat repair", priceCents: null, deposit: false }] });
+    expect(asks(run([...offered(), turn("No heat repair Tuesday at 9", 3_000)], repair).commands)).toHaveLength(2);
+    const danger = run([...offered(), turn("someone is hurt", 2_500), turn("Tuesday at 9, someone is hurt", 3_000)]);
+    expect(danger.said).not.toContain("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+    expect(asks(danger.commands)).toHaveLength(2);
+  });
+
   it("DS-8 round 3 (EN832 C1): only a plain yes books a read-back; a question or other words go on as any turn does", () => {
     // "the 9 one" is no pick code reads, so the model's book starts the read-back
     const readBack = (line: string) => run([...offered(), turn("the 9 one", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(3_900), turn(line, 4_000)]);

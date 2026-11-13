@@ -590,8 +590,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       const money = moneyQuestion(event.text, services, ctx.business); // fix round 2 (Ruling EN588 R1): the business's own name is no money term
       // DS-8 round 2 (EN829): a line naming exactly one time on offer picks it by code, whatever the model would ask (find_times again, on
       // staging); its read-back and the caller's yes book it. Never once a booking is made or in flight (the model answers a second one)
-      const onOffer = s.slots.length > 0 && s.booked === 0 && !s.waiting.includes("book");
-      const pick = onOffer ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone) : null;
+      // round 3 (EN832 M1): never on a line naming danger or urgent words
+      const onOffer = s.slots.length > 0 && s.booked === 0 && !s.waiting.includes("book") && danger === null && !saysAny(event.text, ctx.template.urgent);
+      const bookable = ctx.services.filter((service) => !service.deposit).map((service) => service.name);
+      const pick = onOffer ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone, bookable) : null;
       // DS-1 (EN808): the fee line only with a fee set, never the model's
       if (money === "price" && fee) say(LINES.feeQuote(fee));
       else if (money === "price") followUp(LINES.price);
