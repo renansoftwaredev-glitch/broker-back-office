@@ -2,7 +2,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, loginWithMfa, refreshed } from "./helpers";
+import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, dealContact, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Documents & Contracts, fields and templates (engine Task 85b): an owner places fields on a PDF with the keyboard alone and saves a
@@ -126,15 +126,16 @@ test.describe.serial("fields and templates", () => {
     await page.goto(`/clients/${clientId}/workflows`);
     await hydrated(page);
     await page.getByRole("switch", { name: "Contract signed: deal won is off" }).click();
-    const turnedOn = refreshed(page); // C504: the list refreshes after Turn on; a goto before that ends is interrupted (Firefox, WebKit)
     await page.getByRole("button", { name: "Turn on" }).click();
     await expect(page.getByRole("switch", { name: "Contract signed: deal won is on" })).toBeChecked();
-    await turnedOn;
 
-    // one choice and one click from the deal
-    await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
-    await hydrated(page);
-    const form = await expand(page, "Send for signature");
+    // one choice and one click from the deal. C504: the list refreshes after Turn on, and the deal page after Send. A goto in that tab while a
+    // refresh runs is interrupted (Firefox, WebKit), and on next dev a refresh can stream past the test's time (Chromium, signing.spec.ts), so
+    // the deal opens in a new tab of the same session, here and at the end
+    const deal = await page.context().newPage();
+    await deal.goto(`/clients/${clientId}/opportunities/${dealId}`);
+    await hydrated(deal);
+    const form = await expand(deal, "Send for signature");
     await form.getByLabel("Template").selectOption({ label: TEMPLATE });
     await form.getByRole("button", { name: "Send for signature" }).click();
     await expect(form.getByRole("status").first()).toHaveText("Sent for signature.");
@@ -169,13 +170,14 @@ test.describe.serial("fields and templates", () => {
     // the workflow moves the deal to Won (an engine tick or two)
     for (let i = 0; i < 4 && (await dealStage(dealId)).stage !== "won"; i += 1) expect((await engineTick(page)).status()).toBe(200);
     expect(await dealStage(dealId)).toEqual({ status: "won", stage: "won" });
-    await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
+    const won = await page.context().newPage();
+    await won.goto(`/clients/${clientId}/opportunities/${dealId}`);
     // the request page lists each signer's fields, filled
-    await page.getByRole("region", { name: "Documents for signature" }).getByRole("link", { name: "Service agreement" }).click();
-    const signers = page.getByRole("region", { name: "Signers" });
+    await won.getByRole("region", { name: "Documents for signature" }).getByRole("link", { name: "Service agreement" }).click();
+    const signers = won.getByRole("region", { name: "Signers" });
     await expect(signers).toContainText("Company name, page 1: Casey Co LLC");
     await expect(signers).toContainText("Signature, page 2: Owner Countersigner");
-    await expect(page.getByRole("region", { name: "Status" })).toContainText(TEMPLATE);
+    await expect(won.getByRole("region", { name: "Status" })).toContainText(TEMPLATE);
   });
 
   test("the field editor and signer page pass axe at 375 px", async ({ page, browser }) => {

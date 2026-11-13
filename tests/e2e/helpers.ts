@@ -72,21 +72,6 @@ export async function hydrated(page: Page) {
   });
 }
 
-// C504: an action that ends in router.refresh() fetches the page's data again (a GET with Next's _rsc). A page.goto made while that fetch
-// is open cuts it short, and Next then loads the old page again in full, which interrupts the goto in Firefox and WebKit. Start this
-// before the click that leads to the refresh, and await it before leaving the page: it settles when the refresh of the page shown (not a
-// link's prefetch) has arrived in full. Some pages' refresh keeps streaming for a long time on next dev (the inbox, the deals board): to
-// see such a page again, load it in a new tab instead (crm.editor.spec.ts).
-export function refreshed(page: Page): Promise<unknown> {
-  const path = new URL(page.url()).pathname;
-  return page
-    .waitForResponse((r) => {
-      const url = new URL(r.url());
-      return r.request().method() === "GET" && url.searchParams.has("_rsc") && url.pathname === path && !r.request().headers()["next-router-prefetch"];
-    })
-    .then((r) => r.finished());
-}
-
 export async function signIn(page: Page, email: string, password: string) {
   // C172 review M3: a request of this page to the Auth or REST API that got no answer (reset, refused, empty) leaves one line in the run's
   // output, the only trace of a request lost before Kong: method, address without its query, the browser's error; never headers or bodies.
