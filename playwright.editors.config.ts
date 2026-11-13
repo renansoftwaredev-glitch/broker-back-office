@@ -7,6 +7,8 @@ import base from "./playwright.config";
 export default defineConfig({
   ...base,
   testMatch: /\.editor\.spec\.ts$/,
+  // a failure keeps its trace (test-results/), so a load flake shows why: AUT-026 once in Firefox (QF-7 review Minor 6)
+  use: { ...base.use, trace: "retain-on-failure" },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
     { name: "firefox", use: { browserName: "firefox" } },
