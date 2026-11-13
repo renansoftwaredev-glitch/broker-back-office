@@ -3,8 +3,9 @@ import { type Credentials, hydrated, localQuery } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 // Task QF-7: QA-3 phase B's PUB-001 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): the
-// public booking page's month grid by the keys (a week down and back, the month's last day as the edge), then a booking made with the
-// keyboard alone, kept after a reload. This spec's own owner and HVAC client in Chicago, with a personal calendar open every day 8 to 6.
+// public booking page's month grid by the keys (a week and back, Home and End, the month's last day as the edge), then a booking made
+// with the keyboard alone, kept after a reload. This spec's own owner and HVAC client in Chicago, with personal calendars open every day
+// 8 to 6.
 const CLIENT = "E2E Booking Editors";
 const ownerEmail = "e2e-booking-editor-owner@example.com";
 const MIN_FILL_MS = 3_000; // the page refuses a booking sent sooner after its load (EN368 #2)
@@ -36,6 +37,10 @@ const lastOfMonth = (day: string) => {
   const [y, m] = day.split("-").map(Number) as [number, number];
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 };
+const inMonthOf = (day: string, other: string) => other.slice(0, 7) === day.slice(0, 7);
+const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay(); // 0 is Sunday
+// where a key that moves n days goes: the grid refuses a move out of the month
+const keyTo = (day: string, n: number) => (inMonthOf(day, plusDays(day, n)) ? plusDays(day, n) : day);
 // The grid calendar's first open day, set by its notice: that day's midnight in Chicago, so its 8 am is the first open time (every day is open
 // 8 to 6). "early": tomorrow, or the next month's 1st when tomorrow is in its month's last 7 days. "late": tomorrow when it is in its month's
 // last 7 days, else the first of them. Both within the calendar's 30 days and the notice's limit of 30 days.
@@ -82,18 +87,25 @@ test.describe("the public booking page", () => {
   // The grid starts on its first open day, pinned (review I1) so the test reads the same on every day of the month: "early" is a day where a
   // week down stays in the month, "late" one of the month's last 7 days, where it leaves it
   for (const start of ["early", "late"] as const) {
-    test(`the month grid by the keys from a day ${start} in its month: a week and back, and the arrow stops on the month's last day`, async ({ page }) => {
+    test(`the month grid by the keys from a day ${start} in its month: a week and back, Home and End, and the arrow stops on the month's last day`, async ({ page }) => {
       const from = pinStart(start);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${gridLink}?month=${from.slice(0, 7)}`);
       await hydrated(page);
       await tabTo(page, (el) => el.day !== null); // the grid's one tab stop
       expect(await focusedDay(page)).toBe(from);
-      await page.keyboard.press("ArrowDown");
-      const week = plusDays(from, 7);
-      expect(await focusedDay(page)).toBe(week.slice(0, 7) === from.slice(0, 7) ? week : from); // a week down, when that day is in the month
-      await page.keyboard.press("ArrowUp");
+      // a week the way that stays in the month, then back: from - 7 is in the month whenever from + 7 is not
+      const [there, back, step] = inMonthOf(from, plusDays(from, 7)) ? (["ArrowDown", "ArrowUp", 7] as const) : (["ArrowUp", "ArrowDown", -7] as const);
+      await page.keyboard.press(there);
+      expect(await focusedDay(page)).toBe(plusDays(from, step));
+      await page.keyboard.press(back);
       expect(await focusedDay(page)).toBe(from);
+      // Home and End: the week's Sunday and Saturday, or no move when that day is in another month
+      const home = keyTo(from, -weekday(from));
+      await page.keyboard.press("Home");
+      expect(await focusedDay(page)).toBe(home);
+      await page.keyboard.press("End");
+      expect(await focusedDay(page)).toBe(keyTo(home, 6 - weekday(home)));
       for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
       expect(await focusedDay(page)).toBe(lastOfMonth(from));
     });
