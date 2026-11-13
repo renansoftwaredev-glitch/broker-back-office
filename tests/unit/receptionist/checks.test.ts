@@ -330,13 +330,21 @@ describe("asksForVisit and visitDay (DS-8 round 3)", () => {
   it("a visit asked for: book, schedule, an appointment, someone to come, a visit, next week or a day", () => {
     for (const text of ["Hi, can someone come look at my water heater next week? It's making a banging noise.", "My furnace is making a loud noise, can someone come out?",
       "I'd like to book a visit", "Can I schedule a tune-up?", "I need an appointment", "Can you send someone Tuesday?", "No, just book a visit", "Is Monday possible?",
-      "Can a tech come by tomorrow?", "How much is it? Can someone come out Monday?"]) expect(asksForVisit(text), text).toBe(true);
+      "Can a tech come by tomorrow?", "How much is it? Can someone come out Monday?",
+      // round 4 (EN835 I2): a day name with possible, available or work(s)
+      "Does Monday work?", "Is Tuesday available?", "Do you have anything available tomorrow?", "My furnace is still making noise, can someone come out?",
+    ]) expect(asksForVisit(text), text).toBe(true);
   });
 
   it("never a question about hours or prices alone, a no, or an appointment the caller already has", () => {
     for (const text of ["What are your hours on Monday?", "Are you open next week?", "Are you closed Friday?", "What's your schedule like?", "How much is a visit?",
       "What does a visit cost on Saturday?", "I don't need an appointment", "I need to cancel my appointment", "Can I reschedule?", "When is my appointment?",
-      "I need a tune-up", "My furnace is making a noise", "Do you fix boilers?"]) expect(asksForVisit(text), text).toBe(false);
+      "I need a tune-up", "My furnace is making a noise", "Do you fix boilers?",
+      // round 4 (EN835 I2): a no without its apostrophe, an appointment the caller has, a cancel, a working-hours question, a day in passing
+      "I dont want an appointment", "Nah I dont need anyone today", "I have a visit booked for Monday", "I have an appointment Monday", "Is my tech still coming Monday?",
+      "Can you confirm my Monday visit?", "I'd like a cancellation for Monday", "Please call off Monday", "Are you guys working Saturday?", "Is anyone working Saturday, is a visit possible?",
+      "My tech came Monday and it's still broken", "Monday it started banging", "I'm busy Monday", "Tomorrow I have a meeting", "Thanks, have a good Friday",
+    ]) expect(asksForVisit(text), text).toBe(false);
   });
 
   it("visitDay: the day asked for, from today (Friday 2026-11-13); next week is the coming Monday; none without a day", () => {

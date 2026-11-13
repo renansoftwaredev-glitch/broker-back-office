@@ -463,9 +463,16 @@ export function lineAddress(text: string): string | null {
 // come ("book", "schedule a", "an appointment", "can someone come out", "come look", "set up a visit"), or a visit, next week or a day
 // named outside a question about hours or prices; never with a no, a cancel or move, or an appointment the caller already has
 const VISIT_ASK = /\b(?:book|booking|appointment|appt|schedule\s+(?:a|an|me|us|someone|somebody|something|it|service)|come\s+(?:out|by|over|look|take\s+a\s+look|check)|send\s+(?:someone|somebody|a\s+tech(?:nician)?)|(?:someone|somebody|a\s+tech(?:nician)?)\s+(?:to\s+)?(?:come|look|check|stop\s+by)|set\s+up\s+a\s+visit)\b/i;
-const VISIT_WORD = /\b(?:visit|next\s+week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)\b/i;
-const NOT_VISIT = /\b(?:not|never|cancel|cancell?ed|cancelling|reschedule|move|change|already)\b|n't\b|\bno\s+(?:need|thanks)\b|\b(?:my|our|the|existing)\s+(?:appointment|appt|booking|visit)\b/i;
-const ASKS_ABOUT = /\b(?:open|opening|close|closed|closing|hours|schedule|how\s+much|price|prices|cost|costs|fee|fees|charge|rates?)\b/i;
+// round 4 (EN835 I2): a day name counts only next to possible, available or work(s) ("Does Monday work?", "Is Tuesday available?"), so "My
+// tech came Monday", "I'm busy Monday" and "Tomorrow I have a meeting" are none; and a no without its apostrophe ("I dont want an
+// appointment"), any cancel word, an appointment the caller has ("I have a visit booked for Monday", "confirm my Monday visit") and a
+// working-hours question ("Are you guys working Saturday?") never count
+const VISIT_DAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow";
+const VISIT_WORD = new RegExp(`\\b(?:visit|next\\s+week)\\b|\\b(?:${VISIT_DAY})\\b.*\\b(?:possible|available|availability|works?)\\b|\\b(?:possible|available|availability)\\b.*\\b(?:${VISIT_DAY})\\b`, "i");
+const NOT_VISIT = new RegExp("\\b(?:not|never|reschedule|move|change|already|dont|didnt|doesnt|wont|cant|cannot|nah|nope|cancel\\w*|call\\s+off|postpone\\w*)\\b|n't\\b|" +
+  "\\bno\\s+(?:need|thanks)\\b|\\b(?:my|our|the|existing)\\s+(?:appointment|appt|booking|visit)\\b|\\b(?:have|had|got)\\s+(?:an?\\s+|my\\s+)?(?:appointment|appt|visit|booking)\\b|" +
+  "\\b(?:appointment|appt|visit|booking)\\s+(?:booked|scheduled|set)\\b|\\bconfirm\\s+(?:my|our|the)\\b", "i");
+const ASKS_ABOUT = /\b(?:open|opening|close|closed|closing|hours|working|schedule|how\s+much|price|prices|cost|costs|fee|fees|charge|rates?)\b/i;
 export function asksForVisit(text: string): boolean {
   const plain = text.replace(/[’]/g, "'");
   return !NOT_VISIT.test(plain) && (VISIT_ASK.test(plain) || (VISIT_WORD.test(plain) && !ASKS_ABOUT.test(plain)));
