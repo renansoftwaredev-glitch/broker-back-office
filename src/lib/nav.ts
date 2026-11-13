@@ -1,5 +1,5 @@
 import {
-  Ban, BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
+  Ban, BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -99,7 +99,8 @@ export const clientFooter = (clientId: number): NavItem[] => [
   { href: "/hq", label: "Agency HQ", icon: Gauge },
 ];
 
-/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too. */
+/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too, and
+ *  the Sales group's Demo line (Task DS-4, demo-sprint-spec.md §2 D-b, D-c: owners only; the home of every page under /agency/demo). */
 export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean }): NavGroup[] {
   return [
     {
@@ -110,6 +111,7 @@ export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean })
         { href: "/tasks", label: "My tasks", icon: ListChecks },
       ],
     },
+    ...(owner ? [{ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", icon: Headset, below: true }] }] : []),
     {
       label: "Run the agency",
       items: [

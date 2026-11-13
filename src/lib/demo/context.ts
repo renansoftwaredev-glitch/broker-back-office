@@ -1,7 +1,7 @@
 // Task DS-3 (demo-sprint-spec.md §4.6, §2 D-f to D-h): the typed demo's receptionist context, built by code from the prospect's row and its
 // client's own hours and services, the same brain a phone call runs (voice reuses it later, §10). Pure, so the unit tests read it directly.
 // Only this driver sets Context.fee (risk 5): the fee line is the one amount the receptionist says, and only from the prospect's row.
-import { receptionistSystem } from "@/lib/ai/step";
+import { AMOUNT, receptionistSystem } from "@/lib/ai/step";
 import type { Context } from "@/lib/receptionist/brain";
 import { DANGER_PHRASES, END_CALL_PHRASES } from "@/lib/receptionist/checks";
 import { type Fee, LINES } from "@/lib/receptionist/lines";
@@ -28,12 +28,17 @@ export function demoFee(p: Pick<Prospect, "fee_cents" | "fee_label">): Fee | nul
   return p.fee_label === "diagnostic" || p.fee_label === "trip" ? { cents, label: p.fee_label } : null;
 }
 
-/** EN815: the summary's copy of a typed chat's transcript, with the fee line (the one amount code says) swapped for words with none, so the
- *  summary is written from fee-free lines; the stored transcript keeps the real line. */
+/** EN815: the summary's copy of a typed chat's transcript, with the fee line swapped for words with no amount, so the summary is written
+ *  from fee-free lines; the stored transcript keeps the real line. The fee line is the one receptionist line that can hold an amount (a model
+ *  sentence with one is never said: sentenceProblem), so a receptionist line with an amount is it; a caller's own amount stays, and the
+ *  summary's own check then keeps any amount off the screen (AI_AMOUNT). */
 export function feeFree(body: string, fee: Fee | null): string {
   if (!fee) return body;
-  const line = LINES.feeQuote(fee);
-  return body.replaceAll(line, `There is a ${fee.label} fee for the visit.`);
+  const said = "Receptionist: ";
+  return body
+    .split("\n")
+    .map((line) => (line.startsWith(said) && AMOUNT.test(line) ? `${said}There is a ${fee.label} fee for the visit.` : line))
+    .join("\n");
 }
 
 /** The notice a typed chat opens with (Flow B): as the phone line's, with "recorded and written down", and no keypad line. */

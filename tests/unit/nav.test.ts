@@ -67,8 +67,15 @@ describe("agencyMenu", () => {
   it("shows the admin groups by role", () => {
     expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
     expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Plans and prices", "Team", "Industry packs", "Audit log", "State rules", "Site opt-outs"]);
-    expect(agencyMenu({ offer: true, owner: true }).map((g) => g.label)).toEqual([null, "Run the agency", "Records and compliance"]);
+    expect(agencyMenu({ offer: true, owner: true }).map((g) => g.label)).toEqual([null, "Sales", "Run the agency", "Records and compliance"]);
     expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
+  });
+  // Task DS-4 (demo-sprint-spec.md §2 D-b, D-c): the demo line is for owners only; it is the home of every page under it
+  it("shows Demo line to owners only, in its own group", () => {
+    const owners = agencyMenu({ offer: true, owner: true });
+    expect(owners[1]).toMatchObject({ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", below: true }] });
+    expect(labels(agencyMenu({ offer: true, owner: false }))).not.toContain("Demo line");
+    expect(labels(agencyMenu({ offer: false, owner: false }))).not.toContain("Demo line");
   });
 });
 
