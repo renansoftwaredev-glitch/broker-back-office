@@ -197,9 +197,12 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   // the brain asks the model before any tool on a line (brain.ts: ask() is a caller turn's last resort), so a refusal there changed nothing
   if (refused !== null && toolsRan === 0) throw fail(refused);
 
-  let state = out.state;
+  // DS-7 (C534): a typed chat has no tone: the brain's trouble line (the voicemail's) in the typed demo's own words, on screen and in the
+  // saved turns (the transcript); the chat still ends. brain.ts and lines.ts keep the voice line.
+  const typed = (text: string) => (text === LINES.trouble ? DEMO_WORDS.trouble(business) : text);
+  let state: State = { ...out.state, turns: out.state.turns.map((t) => (t.who === "receptionist" ? { ...t, text: typed(t.text) } : t)) };
   const ending = out.effects.find((e) => e.type === "end");
-  const said = [...out.said];
+  const said = out.said.map(typed);
   // §4.6: the chat ends itself at 40 caller lines
   if (!ending && state.phase !== "ended" && state.callerTurns >= MAX_CALLER_LINES) {
     const goodbye = LINES.goodbye(business);

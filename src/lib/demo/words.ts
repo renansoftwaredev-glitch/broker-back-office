@@ -67,4 +67,8 @@ export const DEMO_WORDS = {
   aiCap: "This demo's AI limit for the month is reached.",
   aiKey: "This demo's AI isn't set up yet. The urgent, gas, price and person questions still work.",
   aiOff: "This demo's AI is off for this business.",
+  // DS-7 (C534): the brain's trouble line asks for a message after the tone; a typed chat has no tone, so the driver says this instead
+  trouble: (business: string) => `Sorry, I'm having trouble right now. Someone from ${business} will call you back.`,
+  // DS-7 (C537): a demo client's contact page, in place of Call and Send a message
+  noLive: "Typed demo: no calls or messages",
 } as const;

@@ -162,6 +162,20 @@ export function apiFailure(error: unknown): AiError {
   return new AiError(`AI_HTTP_${error.status}`, error.status, Number.isFinite(seconds) && seconds >= 0 ? seconds * 1_000 : null);
 }
 
+// DS-7 (C535): a failed call of this file, as apiFailure maps it, with one log line beside the caller's code-only one: the code and the API's
+// own error type and message (cut to 300 characters, the key taken out). Only the error's fields are read, never the prompt or the input.
+function failure(error: unknown): AiError {
+  const failed = apiFailure(error);
+  if (error instanceof APIError) {
+    const body = (error.error as { error?: { type?: unknown; message?: unknown } } | undefined)?.error;
+    const key = process.env.ANTHROPIC_API_KEY?.trim();
+    const said = typeof body?.message === "string" ? body.message : error.message;
+    const message = (key ? said.replaceAll(key, "[key]") : said).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 300);
+    console.error("AI call failed", { code: failed.code, type: String(body?.type ?? error.type).slice(0, 80), message });
+  }
+  return failed;
+}
+
 type Usage = {
   input_tokens?: number | null;
   output_tokens?: number | null;
@@ -229,7 +243,7 @@ async function ask(p: { client?: Anthropic; model: string; system: string; data:
       stream: false,
     }, p.timeoutMs === undefined ? undefined : { timeout: p.timeoutMs, maxRetries: 0 }); // Task R6b-3: a caller's own time limit, never retried
   } catch (error) {
-    throw apiFailure(error);
+    throw failure(error);
   }
   if (!("content" in message)) throw new AiError("AI_NO_ANSWER");
   // Review M7: the model that served the turn (a fallback may have), for the log and the price of a hop that names none
@@ -252,7 +266,7 @@ const STRUCTURED_MAX_TOKENS = 8_192;
  * The outreach kinds (Task R6b-2) and the demo's site_facts (DS-1): one call on Trifecta's key whose answer is the caller's schema (outreach_draft: R6b-1's draft structure;
  * fact_check: R6b-3's verdicts), validated here before it is used (AI_BAD_OUTPUT otherwise, its cost kept on the error). The caller writes the
  * whole system prompt; `input` is the data, JSON, sent inside input tags. `timeoutMs` (R6b-3): that call's own time limit, with no retry,
- * whichever client makes it (a timeout is AI_NO_ANSWER). Nothing is logged here.
+ * whichever client makes it (a timeout is AI_NO_ANSWER). Only a failed call's API reason is logged here (failure, C535).
  */
 export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check" | "site_facts"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number }): Promise<{
   output: T;
@@ -370,7 +384,7 @@ const SENTENCE_END = /[.!?]["')\]]*(?=\s+[A-Z])/;
  * `signal` (barge-in, a newer turn, the turn function's time limit), it still ends with `done` and the cost so far, the output estimated
  * from what streamed. A refusal or an API failure throws AiError, with its cost when one is known.
  * The caller (the turn's driver) runs aiBlocked before the call and adds `done.usage` with ai_usage_add, as every AI step does. Caller turns
- * are data in input tags; the receptionist's turns are what was played. Nothing here is logged.
+ * are data in input tags; the receptionist's turns are what was played. Only a failed call's API reason is logged here (failure, C535).
  */
 export async function* streamReceptionist(p: {
   system: string;
@@ -410,7 +424,7 @@ export async function* streamReceptionist(p: {
     );
   } catch (error) {
     if (p.signal?.aborted) return yield { type: "done", usage: cost(), cancelled: true };
-    throw apiFailure(error);
+    throw failure(error);
   }
   let text = "";
   let tool: { index: number; name: string; json: string } | null = null;
@@ -448,7 +462,7 @@ export async function* streamReceptionist(p: {
     }
   } catch (error) {
     if (p.signal?.aborted) return yield { type: "done", usage: cost(), cancelled: true };
-    throw apiFailure(error);
+    throw failure(error);
   }
   if (stop === "refusal") throw new AiError("AI_REFUSED", null, null, cost());
   if (text.trim()) yield { type: "sentence", text: text.trim() };

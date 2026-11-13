@@ -40,6 +40,7 @@ import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-board";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
 import { dayWords, formatDateTime, formatMoney, humanize } from "@/lib/format";
@@ -111,7 +112,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, demoRead] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -142,7 +143,10 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
     consentRead,
+    // DS-7 (C537): a demo prospect's client (its typed demo's contacts hold 555-01xx numbers); owners read the rows (row-level security)
+    supabase.from("demo_prospects").select("id").match(mine).limit(1),
   ]);
+  const demo = rows(demoRead, "load the demo line").length > 0;
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -267,7 +271,12 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                 <span className="sr-only">Phone: </span>
                 {formatPhone(contact.phone) || "No phone"}
               </span>
-              {contact.phone && <CallButton clientId={clientId} contactId={contactId} phone={formatPhone(contact.phone)} ready={callReady} admin={clientPowers.admin} />}
+              {/* DS-7 (C537): no live Call on a demo client's contact (it rang the owner's own phone), nor Send a message below */}
+              {demo ? (
+                <span className="meta">{DEMO_WORDS.noLive}</span>
+              ) : (
+                contact.phone && <CallButton clientId={clientId} contactId={contactId} phone={formatPhone(contact.phone)} ready={callReady} admin={clientPowers.admin} />
+              )}
               <span className="inline-flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
                 <Mail aria-hidden="true" className="size-3.5 shrink-0" />
                 <span className="sr-only">Email: </span>
@@ -277,7 +286,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             {vault && <ReferredBy clientId={clientId} contactId={contactId} />}
           </span>
         }
-        message={<SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} channel={startOnEmail ? "email" : undefined} />}
+        message={demo ? null : <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} channel={startOnEmail ? "email" : undefined} />}
         note={<NoteForm clientId={clientId} contactId={contactId} />}
         task={<TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />}
         edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={tagChoices} values={values} />}
