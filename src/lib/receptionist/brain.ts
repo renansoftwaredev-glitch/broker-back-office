@@ -9,8 +9,11 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
-import { LINES, spokenTime } from "./lines";
+// - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
+//   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
+//   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { type Fee, LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
 import {
@@ -55,6 +58,7 @@ export type Template = {
   endCall: readonly string[];
   danger: readonly string[];
   keys: Partial<Record<"2" | "3", KeyTarget>>;
+  urgent: readonly string[]; // DS-1: urgent-service phrases ("no heat", "burst pipe"), matched as phrases; voice passes [] until RXd-1
 };
 /** §12 [A]: what a template key says about emergencies (key 1, the notice's "press 1"), the gas script (HVAC, plumbing) and the law-firm
  *  line, for the voice route's notice and key window (RXa-3a).
@@ -83,6 +87,7 @@ export type Context = {
   payLinks: boolean;
   fields: readonly string[]; // allowed_fields, "contact.<key>"
   workflows: readonly number[]; // allowed_workflows
+  fee: Fee | null; // DS-1 (EN808): set only by the demo driver (risk 5); every other driver passes null (EN514 Q2: no price is spoken)
 };
 
 export type Turn = { who: "caller" | "receptionist"; text: string };
@@ -114,7 +119,9 @@ export type Event =
 
 // fix round 5 (EN569): a booking's read-back holds the address the booking carries (null: none), which only the caller's yes to it confirms
 // fix round 6 (EN571 BL1): `heard`: the read-back played to its end, and no other line was said after it
-type Pending = { name: "book"; choice: number; slot: Slot; address: string | null; heard: boolean } | { name: "text_link"; input: { kind: "booking" | "reschedule" | "pay" }; serviceId: number | null };
+// DS-1: "on_call", code's urgent offer; "person", the person offered after "are you a person?" or "is this AI?"
+type Pending = { name: "book"; choice: number; slot: Slot; address: string | null; heard: boolean } | { name: "text_link"; input: { kind: "booking" | "reschedule" | "pay" }; serviceId: number | null }
+  | { name: "on_call" } | { name: "person" };
 // `mark`: the press-again prompt of the two-press key 1, whose end opens the second press's window (C2)
 // `stored`: the line as the turns keep it, when it holds the caller's own words (a read-back's address, masked as the caller's turns are, §8.7)
 // `mark`: "read_back", the booking's read-back, whose end makes the caller's next yes count (fix round 6, EN571 BL1)
@@ -135,6 +142,7 @@ export type State = {
   stillThere: boolean;
   cardRun: string; // memory only (NI4)
   dangerSaid: boolean;
+  urgentOffered: boolean; // DS-1: code's on-call offer for urgent words, once a call
   lifeSafety: boolean;
   key1Playing: boolean; // key 1 on a gas template: the gas line and the prompt are playing; a press now counts as nothing (C2)
   key1At: number | null; // when the prompt finished playing: the second press's window
@@ -171,7 +179,7 @@ export type State = {
 
 export const initialState = (): State => ({
   phase: "listening", turns: [], unplayed: [], callerSpeaking: false, callerTurns: 0, ask: 0, askedAt: 0, answered: false, sentences: 0, chars: 0,
-  momentSaid: false, quietSince: null, stillThere: false, cardRun: "", dangerSaid: false, lifeSafety: false, key1Playing: false, key1At: null, collecting: null,
+  momentSaid: false, quietSince: null, stillThere: false, cardRun: "", dangerSaid: false, urgentOffered: false, lifeSafety: false, key1Playing: false, key1At: null, collecting: null,
   letGo: false, lastDigitAt: null, heldKey1At: null, keypad: null, keypadRetried: false, bookAfter: null, address: null, addressAskedAgain: false, notMe: false, pending: null, dropped: false, waiting: [], slots: [],
   booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], quietGaps: 0, wrapped: false, outcome: "answered",
 });
@@ -476,6 +484,16 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // the read-back's own day and time are set aside before the address in the yes is read
       const yes = pending?.name === "book" ? yesTo(event.text, pending.slot.start, ctx.zone, pending.address) : { change: false, rest: event.text };
       if (pending && saidYes(event.text) && !yes.change) {
+        // DS-1: a yes to the urgent offer (the on-call refusal read again: a message), or to the person offered
+        if (pending.name === "on_call") {
+          if (transferRefusal("on_call", facts) === null) transfer("on_call", "urgent");
+          else message();
+          break;
+        }
+        if (pending.name === "person") {
+          handover("person");
+          break;
+        }
         if (pending.name === "book") {
           // fix round 6 (EN571 BL1, N1): only a yes right after a read-back heard to its end books; else the booking is read back again
           if (!pending.heard) {
@@ -525,9 +543,18 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the
       // next booking asks for it again
       if (pending?.name === "book" && pending.address !== null) s.address = null;
+      // DS-1 (§9.4 kind 2): urgent words, after life safety: the on-call offer at once, once a call, where on-call people can be reached;
+      // anything but a yes to it goes on as any turn does
+      if (!s.urgentOffered && saysAny(event.text, ctx.template.urgent) && transferRefusal("on_call", facts) === null) {
+        s.urgentOffered = true;
+        say(LINES.urgentOffer);
+        s.pending = { name: "on_call" };
+        break;
+      }
       const who = identityQuestion(event.text);
       if (who) {
         say(who === "ai" ? LINES.ai(ctx.business) : LINES.person(ctx.business));
+        s.pending = { name: "person" }; // DS-1: both lines offer a person
         break;
       }
       if (asksForPersonVoice(event.text)) {
@@ -535,7 +562,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       const money = moneyQuestion(event.text, services, ctx.business); // fix round 2 (Ruling EN588 R1): the business's own name is no money term
-      if (money === "price") followUp(LINES.price);
+      // DS-1 (EN808): the fee line only with a fee set (a whole number of cents above 0), never the model's
+      const fee = ctx.fee !== null && Number.isSafeInteger(ctx.fee.cents) && ctx.fee.cents > 0 ? ctx.fee : null;
+      if (money === "price" && fee) say(LINES.feeQuote(fee));
+      else if (money === "price") followUp(LINES.price);
       else if (money === "topic") handover("topic");
       else ask();
       break;

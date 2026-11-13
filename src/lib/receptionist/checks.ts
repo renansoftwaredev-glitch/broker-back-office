@@ -106,6 +106,9 @@ export const DANGER_PHRASES = ["on fire", "caught fire", "can't breathe", "canno
 // lower case, apostrophes dropped ("can't", "cant" and "can’t" are one), anything else that is not a letter or digit a space
 const plain = (text: string) => ` ${text.toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 const holds = (text: string, phrases: readonly string[]) => phrases.some((phrase) => text.includes(plain(phrase)));
+/** DS-1 (demo spec §3, §4.2): whether the caller said one of `phrases`, matched as the life-safety phrases are (whole words, case and
+ *  apostrophes aside; never a single word inside another): the template's urgent words. */
+export const saysAny = (text: string, phrases: readonly string[]) => holds(plain(text), phrases);
 
 /** "end_call" (a gas or carbon-monoxide caller on a gas template: the safety line twice, then the call ends, no transfer by any route),
  *  "danger" (the 911 line once, the call goes on) or null. */

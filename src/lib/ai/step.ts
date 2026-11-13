@@ -27,6 +27,9 @@ import { aiCostMicrocents } from "./prices";
 // Task R6b-2 (EN428 C5, C11): "outreach_draft" writes a prospecting email as R6b-1's structure on Claude Sonnet 5.5, "fact_check" (R6b-3)
 // judges one on Claude Haiku 5.5 (the brief; verified current 2026-10-26 in the bundled model table, claude-api skill "Current Models"), both
 // through runAiStructured.
+// Task DS-1 (demo spec §4.5, §7): "site_facts" reads a demo prospect's own website pages (hours, services, area) for the setup form's
+// pre-fill (DS-4) on Claude Haiku 5.5 (verified current 2026-11-13 in the claude-api skill's model table), through runAiStructured only
+// (not an AiKind: no workflow step runs it).
 export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply" | "autopilot" | "outreach_draft" | "fact_check";
 export const AI_MODELS = {
   classify: "claude-haiku-5-5",
@@ -37,6 +40,7 @@ export const AI_MODELS = {
   autopilot: "claude-haiku-5-5",
   outreach_draft: "claude-sonnet-5-5",
   fact_check: "claude-haiku-5-5",
+  site_facts: "claude-haiku-5-5",
   // Task RXa-2 (spec rx-receptionist-spec.md §7.4, §8.2): the receptionist's streaming call, its own function (streamReceptionist), not
   // an AiKind (runAiStep's calls are structured and not streamed)
   receptionist: "claude-haiku-5-5",
@@ -245,12 +249,12 @@ async function ask(p: { client?: Anthropic; model: string; system: string; data:
 const STRUCTURED_MAX_TOKENS = 8_192;
 
 /**
- * The outreach kinds (Task R6b-2): one call on Trifecta's key whose answer is the caller's schema (outreach_draft: R6b-1's draft structure;
+ * The outreach kinds (Task R6b-2) and the demo's site_facts (DS-1): one call on Trifecta's key whose answer is the caller's schema (outreach_draft: R6b-1's draft structure;
  * fact_check: R6b-3's verdicts), validated here before it is used (AI_BAD_OUTPUT otherwise, its cost kept on the error). The caller writes the
  * whole system prompt; `input` is the data, JSON, sent inside input tags. `timeoutMs` (R6b-3): that call's own time limit, with no retry,
  * whichever client makes it (a timeout is AI_NO_ANSWER). Nothing is logged here.
  */
-export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number }): Promise<{
+export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check" | "site_facts"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number }): Promise<{
   output: T;
   model: string;
   tokens: { input: number; output: number };

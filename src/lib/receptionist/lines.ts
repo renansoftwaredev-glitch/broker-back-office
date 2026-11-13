@@ -1,6 +1,11 @@
 // Task RXa-2 (spec rx-receptionist-spec.md §16.2, §7.5, §7.6, §8.3, §8.4, §10.1; EN514 Q2, Q4): every line the receptionist says that code,
 // not the model, chooses. Each passes the receptionist's word checks (checks.ts wordProblem; tests/unit/receptionist/lines.test.ts) and none
-// can be edited by an owner. No line says a price or an amount (EN514 Q2). Pure.
+// can be edited by an owner. No line says a price or an amount (EN514 Q2), except the fee line (Task DS-1, EN808: said only when the demo
+// driver sets Context.fee; lines.test.ts names it as the one exception). Pure.
+import { formatMoney, formatMoneyShort } from "@/lib/money";
+
+/** DS-1 (demo spec §2 D-h): the visit fee the demo prospect's row holds; only the demo driver sets it (risk 5). */
+export type Fee = { cents: number; label: "diagnostic" | "trip" };
 
 export const LINES = {
   // the notice (RXa-3a's TwiML plays it in the phone line's own voice, before any recording or stream; NC1)
@@ -16,9 +21,13 @@ export const LINES = {
   opener: (firstName: string | null) => (firstName ? `Hi ${firstName}, how can I help?` : "How can I help?"),
   // EN514 Q4: "Are you a real person?" gets No; "Is this AI?" gets Yes, both naming the business, never a vendor
   person: (business: string) => `No, I'm ${business}'s automated assistant, not a person. I can get you a person if you'd like.`,
-  ai: (business: string) => `Yes, I'm ${business}'s automated assistant, not a person.`,
-  gas: "If you smell gas or a carbon monoxide alarm is going off, hang up now, leave the building, and call 911 from outside.",
+  // DS-1 (demo spec §4.2): a person offered, as the person line does; a yes hands over
+  ai: (business: string) => `Yes, I'm ${business}'s automated assistant, not a person. I can get you a person if you'd like.`,
+  // DS-1 (EN808): "or the gas company"
+  gas: "If you smell gas or a carbon monoxide alarm is going off, hang up now, leave the building, and call 911 or the gas company from outside.",
   gasPressAgain: "If this is not about gas or carbon monoxide, press 1 again for our on-call team.",
+  // DS-1 (demo spec §4.2; rx spec §9.4 kind 2): urgent words heard; a yes puts the caller through to the on-call team
+  urgentOffer: "That sounds urgent. I can put you through to our on-call team now. Should I?",
   danger: "If someone is hurt or in danger, please hang up and call 911 now.",
   transfer: "Connecting you now.",
   transferOnCall: "Connecting you to our on-call team now.",
@@ -27,6 +36,9 @@ export const LINES = {
   // m7 (EN528, NI3): a text is offered only when one may go to this caller; otherwise the team follows up (code takes a message)
   price: (canText: boolean) =>
     canText ? "I can't give prices on the phone. I can text you our booking page, which shows them." : "I can't give prices on the phone. I'll pass your question to the team, and they'll follow up.",
+  // DS-1 (EN808): the one line with an amount, from Context.fee only ("$89", "$89.50"); the model's AMOUNT check is unchanged
+  feeQuote: (fee: Fee) =>
+    `Our ${fee.label} fee is ${fee.cents % 100 === 0 ? formatMoneyShort(fee.cents) : formatMoney(fee.cents)}. The technician prices the repair once they've seen it. Want me to find a time?`,
   fee: "There is a fee for this visit.",
   deposit: (canText: boolean) =>
     canText ? "That visit is booked on our booking page. I can text you the link." : "That visit is booked on our booking page. I'll pass your request to the team, and they'll follow up.",
