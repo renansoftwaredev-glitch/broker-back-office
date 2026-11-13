@@ -453,6 +453,31 @@ export function lineAddress(text: string): string | null {
   }
   return null;
 }
+// DS-8 round 3 (EN831): a line asking for a visit, which the typed demo's code answers with find_times itself: a booking word or someone to
+// come ("book", "schedule a", "an appointment", "can someone come out", "come look", "set up a visit"), or a visit, next week or a day
+// named outside a question about hours or prices; never with a no, a cancel or move, or an appointment the caller already has
+const VISIT_ASK = /\b(?:book|booking|appointment|appt|schedule\s+(?:a|an|me|us|someone|somebody|something|it|service)|come\s+(?:out|by|over|look|take\s+a\s+look|check)|send\s+(?:someone|somebody|a\s+tech(?:nician)?)|(?:someone|somebody|a\s+tech(?:nician)?)\s+(?:to\s+)?(?:come|look|check|stop\s+by)|set\s+up\s+a\s+visit)\b/i;
+const VISIT_WORD = /\b(?:visit|next\s+week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)\b/i;
+const NOT_VISIT = /\b(?:not|never|cancel|cancell?ed|cancelling|reschedule|move|change|already)\b|n't\b|\bno\s+(?:need|thanks)\b|\b(?:my|our|the|existing)\s+(?:appointment|appt|booking|visit)\b/i;
+const ASKS_ABOUT = /\b(?:open|opening|close|closed|closing|hours|schedule|how\s+much|price|prices|cost|costs|fee|fees|charge|rates?)\b/i;
+export function asksForVisit(text: string): boolean {
+  const plain = text.replace(/[’]/g, "'");
+  return !NOT_VISIT.test(plain) && (VISIT_ASK.test(plain) || (VISIT_WORD.test(plain) && !ASKS_ABOUT.test(plain)));
+}
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+/** DS-8 round 3 (EN831): the day a visit line asks for, as find_times' from_day, from `today` (YYYY-MM-DD in the business's zone): tomorrow;
+ *  a weekday, the soonest from today, or in the coming week after "next" ("next Friday", "Tuesday next week"); the coming Monday for "next
+ *  week" alone (tomorrow on a Sunday); of several days, the soonest; else null (find_times starts today). */
+export function visitDay(text: string, today: string): string | null {
+  const plain = text.toLowerCase();
+  if (/\btomorrow\b/.test(plain)) return addDays(today, 1);
+  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const monday = addDays(today, (8 - (weekday || 7)) % 7 || 7);
+  const next = /\bnext\s+(?:week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(plain);
+  const days = [...plain.matchAll(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/g)].map((m) => WEEKDAYS.indexOf(m[1]!));
+  const dates = days.map((d) => (next ? addDays(monday, (d + 6) % 7) : addDays(today, (d - weekday + 7) % 7))).sort();
+  return dates[0] ?? (next ? monday : null);
+}
 // C357 item 5 (re-check 6 N-e): a unit with no road ("the apartment is 4B", "unit 2"), which joins the address already held
 const UNIT = /\b(?:apartment|apt|suite|unit)\b/i;
 // C384 R1-4 (re-check 1): a bare unit mark ("4B", "#12C") is a unit too, so "Yes, 4B" joins the held address; a yes naming the unit the

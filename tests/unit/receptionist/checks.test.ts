@@ -5,6 +5,7 @@ import {
   correctsAddress,
   DANGER_PHRASES,
   END_CALL_PHRASES,
+  asksForVisit,
   identityQuestion,
   lifeSafety,
   lineAddress,
@@ -12,6 +13,7 @@ import {
   notMe,
   pickedSlot,
   RECEPTIONIST_VENDORS,
+  visitDay,
   saidYes,
   sentenceProblem,
   voiceTopic,
@@ -320,5 +322,34 @@ describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
     expect(lineAddress("12 Main St. Apt 4")).toBe("12 Main St. Apt 4");
     expect(lineAddress("Monday at 9 works. I'm at 12 Main St. Apt 4.")).toBe("12 Main St. Apt 4");
     expect(lineAddress("Monday at 9, 12 Oak Ln, email me at a@b.com")).toBeNull();
+  });
+});
+
+// DS-8 round 3 (EN831): a line asking for a visit, which the typed demo's code answers with find_times itself
+describe("asksForVisit and visitDay (DS-8 round 3)", () => {
+  it("a visit asked for: book, schedule, an appointment, someone to come, a visit, next week or a day", () => {
+    for (const text of ["Hi, can someone come look at my water heater next week? It's making a banging noise.", "My furnace is making a loud noise, can someone come out?",
+      "I'd like to book a visit", "Can I schedule a tune-up?", "I need an appointment", "Can you send someone Tuesday?", "No, just book a visit", "Is Monday possible?",
+      "Can a tech come by tomorrow?", "How much is it? Can someone come out Monday?"]) expect(asksForVisit(text), text).toBe(true);
+  });
+
+  it("never a question about hours or prices alone, a no, or an appointment the caller already has", () => {
+    for (const text of ["What are your hours on Monday?", "Are you open next week?", "Are you closed Friday?", "What's your schedule like?", "How much is a visit?",
+      "What does a visit cost on Saturday?", "I don't need an appointment", "I need to cancel my appointment", "Can I reschedule?", "When is my appointment?",
+      "I need a tune-up", "My furnace is making a noise", "Do you fix boilers?"]) expect(asksForVisit(text), text).toBe(false);
+  });
+
+  it("visitDay: the day asked for, from today (Friday 2026-11-13); next week is the coming Monday; none without a day", () => {
+    const day = (text: string) => visitDay(text, "2026-11-13");
+    expect(day("next week")).toBe("2026-11-16");
+    expect(day("Can someone come Tuesday?")).toBe("2026-11-17");
+    expect(day("Friday")).toBe("2026-11-13"); // today is the soonest Friday
+    expect(day("tomorrow")).toBe("2026-11-14");
+    expect(day("Tuesday next week")).toBe("2026-11-17");
+    expect(day("next Friday")).toBe("2026-11-20");
+    expect(day("Wednesday or Thursday")).toBe("2026-11-18");
+    expect(visitDay("next week", "2026-11-15")).toBe("2026-11-16"); // a Sunday: tomorrow
+    expect(visitDay("next week", "2026-11-16")).toBe("2026-11-23"); // a Monday: a week on
+    for (const text of ["Can someone come out?", "today please"]) expect(day(text), text).toBeNull();
   });
 });

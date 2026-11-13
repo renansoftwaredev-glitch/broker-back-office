@@ -554,6 +554,28 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(asks(run([...yes, turn("Tuesday at 2 too", 4_500)]).commands)).toHaveLength(2);
   });
 
+  it("DS-8 round 3 (EN831): with codeTimes (the typed demo) code asks find_times for a visit line, the day asked and the service named; voice asks the model", () => {
+    const demo = context({ codeTimes: true });
+    const visit = run([turn("Can someone come out Tuesday for an install estimate?", 1_000)], demo);
+    expect(tools(visit.commands)).toEqual([{ name: "find_times", input: { from_day: "2026-11-03" }, serviceId: 2 }]);
+    expect(asks(visit.commands)).toHaveLength(0);
+    // no service named: the first that books; an hour alone then picks from the times read
+    const picked = run([turn("Can someone come out?", 0), times(SLOTS), turn("9 works", 3_000)], demo);
+    expect(tools(picked.commands)[0]).toEqual({ name: "find_times", input: {}, serviceId: 1 });
+    expect(picked.said.at(-1)).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+    // a deposit service named: its booking page, as the model's find_times gets
+    expect(run([turn("Can someone come out for a new system install?", 0)], demo).said).toEqual([LINES.deposit(false)]);
+    // a price question is the price line's, never find_times
+    expect(tools(run([turn("How much is a visit?", 0)], demo).commands).map((t) => t.name)).not.toContain("find_times");
+    // the model answers an hours question, a second danger line, and every line on voice (codeTimes off)
+    for (const [events, ctx] of [[[turn("Are you open Tuesday?", 0)], demo], [[turn("someone is hurt", 0), turn("someone is hurt, can someone come out?", 1_000)], demo],
+      [[turn("Can someone come out?", 0)], context()]] as const) {
+      const call = run([...events], ctx);
+      expect(asks(call.commands)).toHaveLength(1);
+      expect(tools(call.commands)).toEqual([]);
+    }
+  });
+
   it("DS-8 round 3 (EN832 M4): code-first lines win over a pick while times are on offer: a price, a person, the robot question and gas", () => {
     const after = (line: string) => run([...offered(), turn(line, 3_000)]);
     const price = after("Tuesday at 9, how much is it?");

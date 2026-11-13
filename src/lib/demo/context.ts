@@ -72,5 +72,6 @@ export function demoContext(prospect: Prospect, client: DemoClient, now: Date): 
     fields: DEMO_FIELDS,
     workflows: [],
     fee: demoFee(prospect),
+    codeTimes: true, // DS-8 round 3 (EN831): code asks the times for a visit line
   };
 }

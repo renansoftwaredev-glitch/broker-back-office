@@ -12,7 +12,7 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, bookingYes, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, asksForVisit, bookingYes, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
 import { localDate } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
@@ -32,6 +32,7 @@ import {
   type SessionKind,
   type Slot,
   textRefusal,
+  visitService,
   toolCall,
   type ToolName,
   type ToolRequest,
@@ -89,6 +90,8 @@ export type Context = {
   fields: readonly string[]; // allowed_fields, "contact.<key>"
   workflows: readonly number[]; // allowed_workflows
   fee: Fee | null; // DS-1 (EN808): set only by the demo driver (risk 5); every other driver passes null (EN514 Q2: no price is spoken)
+  // DS-8 round 3 (EN831): code asks find_times itself for a visit line (the typed demo); voice leaves it to the model until it is checked
+  codeTimes?: boolean;
 };
 
 export type Turn = { who: "caller" | "receptionist"; text: string };
@@ -274,6 +277,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
   };
   // RXc-2 (§8.6): the caller's last turn (masked in the turns), noted as a knowledge gap once per question a call; not one of the model's
   // actions, and its result says nothing
+  // find_times for one of the client's own services (C3), never a deposit one (I6: its booking page); the model's and, in the typed demo,
+  // code's own (DS-8 round 3)
+  const findTimes = (service: Service | null, fromDay?: string) => {
+    if (depositService(ctx.services, service?.id ?? null)) return followUp(LINES.deposit);
+    request({ name: "find_times", input: fromDay ? { from_day: fromDay } : {}, serviceId: service?.id ?? null });
+  };
   const quietGap = () => {
     const question = s.turns.findLast((turn) => turn.who === "caller")?.text ?? "";
     const key = gapKey(question);
@@ -608,6 +617,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         const held = s.slots[pick - 1]!.address && s.address === null ? lineAddress(event.text) : null;
         if (held !== null && addressProblem(held, ctx.business) === null) s.address = held;
         bookChoice(pick);
+      } else if (ctx.codeTimes && s.slots.length === 0 && !s.waiting.includes("find_times") && danger === null && asksForVisit(event.text)) {
+        // DS-8 round 3 (EN831): the typed demo's visit line gets its times from code, whatever the model would ask (Haiku 5.5 asked none, or
+        // others, on the live eval): from the day the line asks for, for the service it names, else the first that books
+        findTimes(visitService(ctx.services, event.text), visitDay(event.text, localDate(new Date(now), ctx.zone)) ?? undefined);
       } else ask();
       break;
     }
@@ -888,8 +901,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         // C3: the model's service, as one of the client's own by id, or refused: its words are never passed on or spoken
         const service = resolveService(ctx.services, call.input.service);
         if (call.input.service !== undefined && !service) return handover("unsure");
-        if (depositService(ctx.services, service?.id ?? null)) return followUp(LINES.deposit);
-        return request({ name: "find_times", input: call.input.from_day ? { from_day: call.input.from_day } : {}, serviceId: service?.id ?? null });
+        return findTimes(service, call.input.from_day);
       }
       case "book":
         return bookChoice(call.input.choice);

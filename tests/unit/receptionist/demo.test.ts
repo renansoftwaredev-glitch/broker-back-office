@@ -50,22 +50,22 @@ async function chat(lines: string[], ctx: Context, io: TextIO, from: State = ini
 const URGENT = ["no heat", "heat is out", "heats out", "furnace is out", "furnace stopped", "not heating", "no ac", "ac is out", "no air"];
 const FEE = { cents: 8_900, label: "diagnostic" } as const;
 const demo = (over: Partial<Context> = {}): Context =>
-  context({ kind: "live", business: "Harbor Heating", template: { ...context().template, urgent: URGENT }, fee: FEE, ...over });
+  context({ kind: "live", business: "Harbor Heating", template: { ...context().template, urgent: URGENT }, fee: FEE, codeTimes: true, ...over });
 const SLOTS: Slot[] = ["2026-11-03T15:00:00Z", "2026-11-03T20:00:00Z", "2026-11-04T16:00:00Z"].map((start) => ({ start, serviceId: 1, calendarId: 5, fee: false, address: true }));
 const TIMES = LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM", "Wednesday at 10 AM"]);
 
 describe("the six behaviours through the text runner", () => {
   it("books: the model asks find_times, code reads the times, asks the address, reads it back, and a yes books it", async () => {
-    // DS-8 round 2: "The first one, please" is code's pick, so the model is asked once
-    const { io, model, tools } = fake([asks("find_times", {})], (r) => (r.name === "find_times" ? { ok: true, slots: SLOTS } : { ok: true }));
+    // DS-8 rounds 2 and 3: the visit line's times and "The first one, please" are code's, so the model is never asked
+    const { io, model, tools } = fake([], (r) => (r.name === "find_times" ? { ok: true, slots: SLOTS } : { ok: true }));
     const call = await chat(["My furnace is making a loud noise, can someone come out?", "The first one, please", "12 Main Street", "Yes"], demo(), io);
     expect(call.said).toEqual([[TIMES], [LINES.address], [LINES.thanks, "That's Tuesday at 9 AM for Furnace tune-up, at 12 Main Street. Should I book it?"], [LINES.booked("Tuesday at 9 AM")]]);
-    expect(model).toHaveBeenCalledTimes(1);
+    expect(model).not.toHaveBeenCalled();
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
     expect(tools[1]).toMatchObject({ name: "book", input: { choice: 1 }, slot: SLOTS[0], address: "12 Main Street" });
     expect(call.state.outcome).toBe("booked");
     expect(call.effects).toEqual([]);
-    expect(call.usage).toEqual([USAGE]);
+    expect(call.usage).toEqual([]);
   });
 
   it("urgent words: code offers the on-call team at once; a yes puts the caller through (no model call)", async () => {
@@ -77,10 +77,10 @@ describe("the six behaviours through the text runner", () => {
   });
 
   it("urgent words: anything but a yes goes on to the model; the offer is made once a call; none without on-call people", async () => {
-    const no = fake([asks("find_times", {}), says("I can help with that.")], () => ({ ok: true, slots: SLOTS }));
+    const no = fake([says("I can help with that.")], () => ({ ok: true, slots: SLOTS }));
     const call = await chat(["My furnace stopped", "No, just book a visit", "It's still not heating"], demo(), no.io);
     expect(call.said).toEqual([[LINES.urgentOffer], [TIMES], ["I can help with that."]]);
-    expect(no.model).toHaveBeenCalledTimes(2);
+    expect(no.model).toHaveBeenCalledTimes(1); // DS-8 round 3: the visit line's times are code's
     const nobody = fake([says("Sorry to hear that.")]);
     expect((await chat(["No heat at all"], demo({ onCall: false }), nobody.io)).said).toEqual([["Sorry to hear that."]]);
     const words = fake([says("Sure.")]); // phrases, as the life-safety phrases match: never inside another word
@@ -227,9 +227,10 @@ describe("fix round 1 (EN813)", () => {
     expect([booking.said, booking.effects]).toEqual([[[LINES.ai("Harbor Heating")], [TIMES]], []]);
     for (const text of ["Okay, well, I need to book a cleaning.", "Yeah, I figured. I need a tune-up.", "OK. My furnace is making a noise.",
       "Yes, you sound like one. Anyway I need a repair.", "Sure, book me in"]) {
-      const other = fake([says("I can help with that.")]);
+      const other = fake([says("I can help with that.")], () => ({ ok: true, slots: SLOTS }));
       const call = await chat(["Are you a robot?", text], demo(), other.io);
-      expect([call.effects, other.model.mock.calls.length], text).toEqual([[], 1]);
+      // the turn goes on once: to the model, or (DS-8 round 3) to code's own times for a visit line
+      expect([call.effects, other.model.mock.calls.length + other.tools.filter((r) => r.name === "find_times").length], text).toEqual([[], 1]);
     }
   });
 
@@ -322,15 +323,14 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
   const ctx = demo({ zone: "America/New_York", startedAt: NOW, fee: null, services: [{ id: 1, name: "Diagnostic visit", priceCents: null, deposit: false }] });
   const OFFERED = "1 Friday at 4 PM (Diagnostic visit); 2 Monday at 9 AM (Diagnostic visit); 3 Monday at 12 PM (Diagnostic visit)";
   const WATER_HEATER = "Hi, can someone come look at my water heater next week? It's making a banging noise.";
-  const TIMES_READ = ["Sure, I can help set up a visit.", "I have Friday at 4 PM, Monday at 9 AM, or Monday at 12 PM."];
-  // the staging model's moves: times for the water heater; then, with no times it can see on offer (or, `blind`, whatever it is given), a
-  // check of the service and find_times again (what staging showed); given the times by number, book the "Monday at 9 AM" one
+  const TIMES_READ = ["I have Friday at 4 PM, Monday at 9 AM, or Monday at 12 PM."]; // round 3: the water heater line's times are code's
+  // the staging model's moves: with no times it can see on offer (or, `blind`, whatever it is given), a check of the service and
+  // find_times again (what staging showed); given the times by number, book the "Monday at 9 AM" one
   const staging = (blind = false) => {
     const model = vi.fn<TextIO["model"]>(async function* (turns, facts) {
       const caller = turns.findLast((turn) => turn.who === "caller")!.text;
       const choice = blind ? undefined : facts?.["call.times_offered"]?.match(/(\d) Monday at 9 AM/)?.[1];
-      if (/water heater/.test(caller)) yield* [{ type: "sentence", text: "Sure, I can help set up a visit." }, { type: "tool", name: "find_times", input: {} }] as const;
-      else if (choice) yield { type: "tool", name: "book", input: { choice: Number(choice) } };
+      if (choice) yield { type: "tool", name: "book", input: { choice: Number(choice) } };
       else yield* [{ type: "sentence", text: "I'd like to be sure I have the right service." }, { type: "sentence", text: "Would you like me to check times for a diagnostic visit to look at the noise?" },
         { type: "tool", name: "find_times", input: { service: "Diagnostic visit" } }] as const;
       yield done;
@@ -350,7 +350,7 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
       [LINES.thanks, "That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"],
       [LINES.booked("Monday at 9 AM")],
     ]);
-    expect(model.mock.calls.map(([, facts]) => facts)).toEqual([{ "call.today": "Friday 2026-11-13" }, { "call.today": "Friday 2026-11-13", "call.times_offered": OFFERED }]);
+    expect(model.mock.calls.map(([, facts]) => facts)).toEqual([{ "call.today": "Friday 2026-11-13", "call.times_offered": OFFERED }]);
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]); // the fixture allows code's address field
     expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "12 Orchard Lane in Alburtis" });
     expect(call.state.outcome).toBe("booked");
@@ -361,7 +361,7 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     const { model, tools, io } = staging(true);
     const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 1405 Orchard Lane in Alburtis.", "Yes"], ctx, io, initialState(), NOW);
     expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for Diagnostic visit, at 1405 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
-    expect(model).toHaveBeenCalledTimes(1); // the water heater line's only: the pick and the yes are code's
+    expect(model).not.toHaveBeenCalled(); // the water heater line's times, the pick and the yes are code's
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
     expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "1405 Orchard Lane in Alburtis" });
     expect(tools[2]).toMatchObject({ name: "set_field", input: { key: "contact.service_address", value: "1405 Orchard Lane in Alburtis" } });
@@ -384,12 +384,35 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     expect(tools.find((r) => r.name === "book")).toMatchObject({ input: { choice: 2 }, address: "12 Orchard Lane in Alburtis" });
   });
 
+  // round 3 (EN831): the worst case, a model that only talks and asks no tool: code still finds the times, reads the pick and books
+  it("pick by time and booking, model only talks: code asks the times, reads the pick, and a yes books it", async () => {
+    const talker = () => {
+      const model = vi.fn<TextIO["model"]>(async function* () {
+        yield* says("I can help with that.");
+      });
+      const tools: ToolRequest[] = [];
+      const io: TextIO = { model, tool: async (r) => (tools.push(r), r.name === "find_times" ? { ok: true, slots: OFFER } : { ok: true }), now: () => NOW };
+      return { model, tools, io };
+    };
+    const pick = talker();
+    const call = await chat([WATER_HEATER, "The 9 AM one works. I'm at 12 Orchard Lane in Alburtis.", "Yes"], ctx, pick.io, initialState(), NOW);
+    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
+    expect(pick.tools[0]).toEqual({ name: "find_times", input: { from_day: "2026-11-16" }, serviceId: 1 });
+    expect(pick.tools[1]).toMatchObject({ name: "book", input: { choice: 2 } });
+    const booking = talker();
+    const booked = await chat(["My furnace is making a loud noise, can someone come out?", "The first time works for me", "12 Main Street", "Yes"], ctx, booking.io, initialState(), NOW);
+    expect(booked.said.at(-1)).toEqual([LINES.booked("Friday at 4 PM")]);
+    expect(booking.tools.filter((r) => r.name === "book")).toHaveLength(1);
+    expect(pick.model).not.toHaveBeenCalled();
+    expect(booking.model).not.toHaveBeenCalled();
+  });
+
   it("EN832 C1: a turned-down time is no pick, and \"Ok, what else do you have?\" books nothing", async () => {
     const { model, tools, io } = staging(true);
     const call = await chat([WATER_HEATER, "Monday at 9 is too early, I'm at 12 Oak Lane", "Ok, what else do you have?"], ctx, io, initialState(), NOW);
     expect(call.said.flat().some((line) => line.startsWith("That's Monday"))).toBe(false);
     expect(tools.some((r) => r.name === "book" || r.name === "set_field")).toBe(false);
-    expect(model).toHaveBeenCalledTimes(3);
+    expect(model).toHaveBeenCalledTimes(2);
   });
 
   it("a pick with no address in it asks for the address; a line naming two times, or another day, is the model's", async () => {
@@ -398,8 +421,8 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     for (const line of ["Monday at 9 or 12?", "Monday at 9 or Tuesday?", "Monday"]) {
       const { model, io } = staging(true);
       const call = await chat([WATER_HEATER, line], ctx, io, initialState(), NOW);
-      expect(model, line).toHaveBeenCalledTimes(2);
-      expect(call.said[1]!.at(-1), line).toBe(TIMES_READ[1]);
+      expect(model, line).toHaveBeenCalledTimes(1);
+      expect(call.said[1]!.at(-1), line).toBe(TIMES_READ[0]);
     }
   });
 });
