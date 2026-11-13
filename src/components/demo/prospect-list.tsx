@@ -3,7 +3,7 @@
 // Task DS-4 (demo-sprint-spec.md §2 D-b, §5 Flow A; EN812 M8): the demo line's prospects, the live one first. A prospect saved with its
 // calendar offers Try it (DS-3's typed chat), Edit and, when another is live, Make live; one stopped after step 1 offers Finish setup only,
 // so a booking never fails in front of a prospect. Make live switches the line back with nothing else changed. Task DS-5: a ready prospect
-// also offers Full office (the nine parts, /agency/demo/{id}).
+// also offers Full office (the thirteen parts since DS-6, /agency/demo/{id}).
 import Link from "next/link";
 import { useState } from "react";
 import { FormError } from "@/components/text-field";

@@ -3,17 +3,55 @@
 // steps with made-up people (555-01xx numbers under the prospect's area code, example.com links, as docs/demo.md's conventions) under the
 // "Demo data" band. Ported from the AI-staff demo page's ROLES data (Front Desk, Sales Assistant, Billing Clerk, Office Manager), with no
 // voice claim and no tool name: every fixed word passes §8's checks (tests/unit/demo/office-parts.test.ts). Pure: pages and tests import it.
+// Task DS-6 (EN818): four more parts before Results, thirteen in all: estimates and e-sign, dispatch and scheduling, payments and payment
+// plans, and marketing. Payments shows the shop's own payment plan only: Trifecta's funding desk is never offered to a client's customers,
+// so no part names financing, a loan, credit or a lender (funding-offer-policy).
 import type { Prospect } from "@/lib/demo/prospect";
 import { TRADE_FACTS, TRADES, type Trade } from "@/lib/demo/trades";
 import { formatMoney } from "@/lib/money";
 
-export const PART_KEYS = ["receptionist", "text-back", "speed-to-lead", "quote-follow-up", "reminders", "reviews", "invoices", "inbox-brief", "results"] as const;
+export const PART_KEYS = [
+  "receptionist",
+  "text-back",
+  "speed-to-lead",
+  "quote-follow-up",
+  "reminders",
+  "reviews",
+  "invoices",
+  "inbox-brief",
+  "estimates",
+  "dispatch",
+  "payments",
+  "marketing",
+  "results",
+] as const;
 export type PartKey = (typeof PART_KEYS)[number];
 
 export type Tone = "ok" | "warn" | "info" | "wait" | "neutral";
-export type Icon = "phone" | "message" | "calendar" | "check" | "bell" | "alert" | "stop" | "star" | "mail" | "file" | "user" | "clock";
+export type Icon = "phone" | "message" | "calendar" | "check" | "bell" | "alert" | "stop" | "star" | "mail" | "file" | "user" | "clock" | "eye" | "truck";
 // the app area each sample screen stands for; screen.tsx gives each its icon
-export type Area = "Conversations" | "Booking page" | "New lead" | "Lead lanes" | "Team alerts" | "Quotes" | "Approvals" | "Jobs" | "Reviews" | "Invoices" | "Inbox" | "Morning brief" | "Results";
+export type Area =
+  | "Conversations"
+  | "Booking page"
+  | "New lead"
+  | "Lead lanes"
+  | "Team alerts"
+  | "Quotes"
+  | "Approvals"
+  | "Jobs"
+  | "Reviews"
+  | "Invoices"
+  | "Inbox"
+  | "Morning brief"
+  | "Results"
+  | "Estimates"
+  | "Pipeline"
+  | "Dispatch board"
+  | "Payments"
+  | "Campaigns"
+  | "Social posts";
+// one job on the dispatch board: its time, the customer and the work, and where it stands
+export type Job = { at: string; text: string; status: string; tone: Tone };
 export type Block =
   | { kind: "event"; icon: Icon; text: string; meta: string; tone: Tone }
   | { kind: "out" | "in" | "draft"; text: string; meta: string } // draft: a reply waiting for the owner's OK
@@ -25,7 +63,10 @@ export type Block =
   | { kind: "total"; rows: [string, string][] }
   | { kind: "email"; from: string; subject: string; lines: string[] }
   | { kind: "approve"; text: string }
-  | { kind: "bars"; rows: [string, number][] };
+  | { kind: "bars"; rows: [string, number][] }
+  | { kind: "sign"; name: string; meta: string } // a signature, as signed online
+  | { kind: "board"; lanes: { who: string; jobs: Job[] }[] } // the day's jobs, one lane a tech
+  | { kind: "photos"; items: string[] }; // the job's photos, by caption
 export type Step = { at: string; heading: string; line: string; area: Area; who: string; screen: Block[] };
 // the three goals every offer is framed by (Renan 2026-10-26), without figures
 export type Goal = "time" | "money" | "savings";
@@ -58,6 +99,20 @@ export function officeInput(row: Pick<Prospect, "business_name" | "trade" | "are
   };
 }
 
+// what the seasonal campaign offers, by trade
+const SEASONAL: Readonly<Record<Trade, string>> = {
+  hvac: "furnace tune-up",
+  plumbing: "water heater flush",
+  roofing: "roof check",
+  electrical: "home safety check",
+  garage_door: "garage door tune-up",
+  other: "seasonal check-up",
+};
+// the big job's sums (estimates and payments): the quote's total, its deposit, and the plan's two equal parts after it
+const BIG = 505000;
+const DEPOSIT = 125000;
+const PART = (BIG - DEPOSIT) / 2;
+
 // what the sample quote is for, by trade
 const QUOTE: Readonly<Record<Trade, string>> = {
   hvac: "New high-efficiency furnace, installed",
@@ -74,7 +129,7 @@ const inn = (text: string, meta: string): Block => ({ kind: "in", text, meta });
 const draft = (text: string): Block => ({ kind: "draft", text, meta: "Draft reply · waiting for you" });
 const note = (text: string): Block => ({ kind: "note", text });
 
-/** The nine parts for this business, in the P1b order. */
+/** The thirteen parts for this business: the P1b nine, with DS-6's four before Results. */
 export function officeParts(p: OfficeInput): Part[] {
   const B = p.business;
   const code = /^\+1(\d{3})/.exec(p.phone ?? "")?.[1] ?? "610";
@@ -87,6 +142,20 @@ export function officeParts(p: OfficeInput): Part[] {
   const DANA = `Dana Ortiz · ${tel("0147")}`;
   const visit: [string, string] = p.fee ? [`${p.fee.label === "trip" ? "Trip" : "Diagnostic"} fee`, formatMoney(p.fee.cents)] : ["Service visit", formatMoney(9500)];
   const due = formatMoney((p.fee?.cents ?? 9500) + 18500);
+  const tune = SEASONAL[p.trade];
+  const bigJob: [string, string][] = [[QUOTE[p.trade], formatMoney(BIG - 20000)], ["Permit and haul-away", formatMoney(20000)], ["Total", formatMoney(BIG)]];
+  // Wednesday's board, by tech: before the day starts, and at 12:10 pm with Dana's visit closed
+  const day = (late: boolean): Block => {
+    const slot = (at: string, text: string, done: [string, Tone]): Job => {
+      const [status, tone]: [string, Tone] = late ? done : ["Scheduled", "neutral"];
+      return { at, text, status, tone };
+    };
+    return { kind: "board", lanes: [
+      { who: "Alex R.", jobs: [slot("9:30 am", `Sam Patel · ${job}`, ["Done", "ok"]), slot("11:00 am", `Dana Ortiz · ${second}`, ["Done", "ok"]), slot("2:00 pm", `Chris Moreno · ${job}`, ["Scheduled", "neutral"])] },
+      { who: "Jordan M.", jobs: [slot("9:00 am", `J. Rivera · ${second}`, ["Done", "ok"]), slot("12:00 pm", `Ana Silva · ${job}`, ["On site", "wait"])] },
+      { who: "Taylor S.", jobs: [slot("10:00 am", `Pat Kim · ${job}`, ["Done", "ok"]), slot("12:30 pm", `Tom Becker · ${second}`, ["On the way", "info"])] },
+    ] };
+  };
 
   return [
     {
@@ -305,6 +374,143 @@ export function officeParts(p: OfficeInput): Part[] {
         { at: "Tue 9:00 am", heading: "A simple one, answered from your policy", line: "The answer comes from your own services list, sent once texting hours begin.", area: "Conversations", who: `J. Rivera · ${tel("0126")}`, screen: [
           inn(`Do you do ${second}?`, "Text · Mon 9:12 pm"),
           out(`Hi, thanks for asking. Yes, ${B} does ${second}. Pick a time that suits you: ${site}/book`, "Text · Tue 9:00 am · from your services list"),
+        ] },
+      ],
+    },
+    {
+      key: "estimates",
+      ownerSays: "Quotes take forever and people don't sign",
+      title: "Estimates and e-sign",
+      line: `Estimates built from ${B}'s own services, signed online, with the deposit asked and the deal moved to Won.`,
+      demo: true,
+      goal: "time",
+      package: null,
+      steps: [
+        { at: "Mon 3:20 pm", heading: "Built from your own services", line: "Pick the lines from your services and prices. The estimate adds itself up.", area: "Estimates", who: "Estimate #E-2041 · Dana Ortiz", screen: [
+          { kind: "total", rows: bigJob },
+          note(`Every line comes from ${B}'s own services and prices, so each estimate reads the same.`),
+        ] },
+        { at: "Mon 3:24 pm", heading: "Sent by text and email", line: "Dana gets a link to see the estimate and sign it on her phone.", area: "Conversations", who: DANA, screen: [
+          out(`Hi Dana, here's your estimate from ${B}. See it and sign online: ${site}/e/2041`, "Text · Mon 3:24 pm · estimate"),
+          { kind: "chips", items: [["info", "Also sent by email"], ["wait", "Waiting for Dana"]] },
+        ] },
+        { at: "Mon 7:02 pm", heading: "Dana opens it", line: "You see the moment an estimate is opened, so you know when to follow up.", area: "Estimates", who: "Estimate #E-2041 · Dana Ortiz", screen: [
+          ev("mail", "Sent", "Mon 3:24 pm · by text and email"),
+          ev("eye", "Opened by Dana", "Mon 7:02 pm · on her phone", "info"),
+        ] },
+        { at: "Mon 7:18 pm", heading: "Signed online", line: "Dana signs with her finger. She and you each get a signed copy by email.", area: "Estimates", who: "Estimate #E-2041 · Dana Ortiz", screen: [
+          { kind: "sign", name: "Dana Ortiz", meta: `Signed online Mon 7:18 pm · Estimate #E-2041 · ${formatMoney(BIG)}` },
+          { kind: "chips", items: [["ok", "Signed"], ["info", "Copy emailed to both of you"]] },
+        ] },
+        { at: "Mon 7:18 pm", heading: "The deposit is asked", line: "Right after she signs, the page asks for the deposit that holds her install date, and a text follows during texting hours.", area: "Conversations", who: DANA, screen: [
+          out(`Thanks for signing, Dana. A deposit of ${formatMoney(DEPOSIT)} holds your install date with ${B}. Pay online: ${site}/pay/2041`, "Text · Mon 7:18 pm · deposit"),
+          { kind: "total", rows: [["Estimate total", formatMoney(BIG)], ["Deposit due now", formatMoney(DEPOSIT)]] },
+        ] },
+        { at: "Mon 7:31 pm", heading: "Won, and you're told", line: "The deposit is paid, the deal moves to Won and you get an alert. Next, the install goes on the board.", area: "Pipeline", who: "Deal · Dana Ortiz", screen: [
+          ev("check", "Deal moved to Won", `From Estimate sent · ${formatMoney(BIG)}`, "ok"),
+          { kind: "alert", title: "Estimate signed: Dana Ortiz", text: `${formatMoney(BIG)} · deposit of ${formatMoney(DEPOSIT)} paid Mon 7:31 pm` },
+        ] },
+      ],
+    },
+    {
+      key: "dispatch",
+      ownerSays: "My techs' days are chaos",
+      title: "Dispatch and scheduling",
+      line: `The day's ${B} jobs on one board by tech, in drive order, with an on-the-way text to each customer and the job closed from the field.`,
+      demo: true,
+      goal: "time",
+      package: null,
+      steps: [
+        { at: "Wed 7:30 am", heading: "Today's jobs, by tech", line: "Every job for the day on one board, one lane a tech, with the customer and the work booked.", area: "Dispatch board", who: `${B} · Wednesday`, screen: [
+          day(false),
+          note("Each job comes from your calendar: what was booked, for whom and where."),
+        ] },
+        { at: "Wed 7:30 am", heading: "Stops in drive order", line: "Alex's stops are put in the order that keeps his drive shortest.", area: "Dispatch board", who: "Alex R. · 3 stops", screen: [
+          { kind: "kv", rows: [
+            ["1 · 9:30 am", `Sam Patel · ${at("42 Ridge Rd")} · 14 min`],
+            ["2 · 11:00 am", `Dana Ortiz · ${at("118 Orchard Ln")} · 9 min`],
+            ["3 · 2:00 pm", `Chris Moreno · ${at("7 Mill St")} · 12 min`],
+          ] },
+          note("Less time on the road between jobs."),
+        ] },
+        { at: "Wed 10:35 am", heading: "On the way, with the arrival window", line: "When Alex leaves his last job, Dana gets a text with the window he will arrive in, during texting hours.", area: "Conversations", who: DANA, screen: [
+          ev("truck", "Alex is on the way to Dana", "Left the last job · 10:35 am", "info"),
+          out(`Hi Dana, it's ${B}. Alex is on the way and will arrive between 11:00 and 11:30 am. Reply here if anything changes.`, "Text · 10:35 am · on the way"),
+        ] },
+        { at: "Wed 12:05 pm", heading: "Notes and photos from the job", line: "Alex adds what he did and a few photos from his phone. They stay on Dana's job, for the office and the next visit.", area: "Jobs", who: `Job 2304 · ${second} · Dana Ortiz`, screen: [
+          { kind: "kv", rows: [["Work done", `${second}, tested and running`], ["Parts used", "1, from the van"], ["Time on site", "1 h 05 min"]] },
+          { kind: "photos", items: ["Before", "Part replaced", "After"] },
+        ] },
+        { at: "Wed 12:10 pm", heading: "Closed on the board", line: "Alex closes the job from the field. The board updates, and the invoice goes to Dana.", area: "Dispatch board", who: `${B} · Wednesday`, screen: [
+          day(true),
+          ev("check", "Job 2304 closed by Alex", "Invoice sent to Dana · next stop 2:00 pm", "ok"),
+        ] },
+      ],
+    },
+    {
+      key: "payments",
+      ownerSays: "Getting paid is a hassle, and big jobs stall",
+      title: "Payments and payment plans",
+      line: `${B}'s customers pay by link, keep a card on file with their OK, put a deposit on big jobs and pay the rest in parts you set.`,
+      demo: true,
+      goal: "money",
+      package: null,
+      steps: [
+        { at: "Wed 12:10 pm", heading: "Pay by link, right after the job", line: "When the job closes, Dana gets the invoice by email, and by text during texting hours, with a link to pay on her phone.", area: "Payments", who: "Invoice #1061 · Dana Ortiz", screen: [
+          { kind: "total", rows: [visit, [`${second}, parts and labor`, formatMoney(18500)], ["Total", due]] },
+          out(`Thanks for choosing ${B}, Dana. Your total today is ${due}. Pay online: ${site}/pay/1061`, "Text · 12:10 pm · invoice"),
+        ] },
+        { at: "Wed 12:14 pm", heading: "Paid, and her card on file", line: "Dana pays on her phone. Her card is saved, with her OK, for her next visit.", area: "Payments", who: "Invoice #1061 · Dana Ortiz", screen: [
+          { kind: "chips", items: [["ok", `Paid ${due}`]] },
+          { kind: "kv", rows: [["Card", "Ending 1881"], ["Saved", "With Dana's OK, on the pay page"], ["Used", "Only for her own visits, when she agrees"]] },
+          note("You never see the full card number. Dana can remove the card at any time."),
+        ] },
+        { at: "Thu 4:30 pm", heading: "A deposit on a big job", line: "Pat signs a big estimate and pays a deposit, so the job is booked and the parts can be ordered.", area: "Payments", who: "Estimate #E-2057 · Pat Kim", screen: [
+          { kind: "total", rows: bigJob },
+          { kind: "chips", items: [["ok", `Deposit paid: ${formatMoney(DEPOSIT)}`], ["info", "Install booked"]] },
+        ] },
+        { at: "Thu 4:30 pm", heading: "The rest in parts you set", line: "Pat pays the rest in parts, on a plan you set. Pat agrees to it online when signing.", area: "Payments", who: "Payment plan · Pat Kim", screen: [
+          { kind: "total", rows: [["Deposit, paid today", formatMoney(DEPOSIT)], ["Part 2, due in 30 days", formatMoney(PART)], ["Part 3, due in 60 days", formatMoney(PART)], ["Total", formatMoney(BIG)]] },
+          { kind: "chips", items: [["ok", "Agreed by Pat online"]] },
+          note(`Plan set by ${B}: you choose how many parts and when. Pat gets a reminder and a pay link 3 days before each one.`),
+        ] },
+        { at: "30 days later", heading: "Each part paid, and you see it", line: "Part 2 comes in through Pat's link. The plan shows what is paid and what is next.", area: "Payments", who: "Payment plan · Pat Kim", screen: [
+          ev("check", `Part 2 of 3 paid · ${formatMoney(PART)}`, "Paid online · receipt sent to Pat", "ok"),
+          { kind: "kv", rows: [["Paid so far", `${formatMoney(DEPOSIT + PART)} of ${formatMoney(BIG)}`], ["Next", `Part 3, ${formatMoney(PART)}, due in 30 days`]] },
+        ] },
+      ],
+    },
+    {
+      key: "marketing",
+      ownerSays: "Slow season, and old customers never come back",
+      title: "Marketing",
+      line: `A seasonal email from ${B} to past customers, a text to those who agreed to texts, a post drafted for your OK, and each booking traced to it.`,
+      demo: true,
+      goal: "money",
+      package: null,
+      steps: [
+        { at: "Tue 10:00 am", heading: "A seasonal email to past customers", line: `Everyone ${B} has worked for in the last two years gets a short note, in your words.`, area: "Campaigns", who: "Seasonal campaign · 412 past customers", screen: [
+          { kind: "email", from: B, subject: `Time for your ${tune}`, lines: [
+            `Hi Dana, it's ${B}. Colder weather is on the way. Book your ${tune} while there are times open this month: ${site}/book`,
+            `Don't want these emails? Unsubscribe in one click: ${site}/u`,
+          ] },
+        ] },
+        { at: "Tue 10:00 am", heading: "Texts only to those who said yes", line: "Customers who agreed to texts also get a short text, during texting hours. The rest get the email only.", area: "Conversations", who: DANA, screen: [
+          out(`Hi Dana, it's ${B}. ${tune[0]!.toUpperCase()}${tune.slice(1)} times are open this month. Book: ${site}/book. Reply STOP to opt out.`, "Text · Tue 10:00 am · seasonal"),
+          { kind: "chips", items: [["ok", "Texted: 138 agreed to texts"], ["neutral", "Email only: 274"]] },
+        ] },
+        { at: "Tue 10:15 am", heading: "A post drafted for your OK", line: "A matching post for your business pages waits for you. Nothing posts until you approve it.", area: "Social posts", who: `${B} · business pages`, screen: [
+          { kind: "draft", text: `Colder weather is coming. ${B} has ${tune} times open${p.town ? ` in ${p.town}` : ""} this month. Book online: ${site}/book`, meta: "Draft post · waiting for you" },
+          { kind: "approve", text: "Post this on your business pages?" },
+        ] },
+        { at: "Tue to Fri", heading: "Bookings from it", line: "Each booking is marked with the campaign it came from, and lands on your calendar.", area: "Campaigns", who: "Seasonal campaign · bookings", screen: [
+          ev("calendar", `Dana Ortiz booked a ${tune}`, "Thu 9:00 am · from the text", "ok"),
+          ev("calendar", `Sam Patel booked a ${tune}`, "Fri 11:00 am · from the email", "ok"),
+          ev("calendar", `J. Rivera booked a ${tune}`, "Mon 2:00 pm · from the post", "ok"),
+        ] },
+        { at: "After 2 weeks", heading: "Simple results", line: "What went out, what was opened and what was booked, in one place.", area: "Results", who: "Seasonal campaign · 2 weeks", screen: [
+          { kind: "kv", rows: [["Emails sent", "412"], ["Emails opened", "196"], ["Texts sent", "138"], ["Visits booked", "17"]] },
+          note(`Sample numbers, not ${B}'s results and not a forecast.`),
         ] },
       ],
     },

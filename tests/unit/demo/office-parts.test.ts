@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
 import { demoBand, GOAL_WORDS, type OfficeInput, officeInput, officeParts, packageWords, PART_KEYS, townOf } from "@/lib/demo/office-parts";
+import { FINGERPRINTS } from "@/lib/business-audit/fingerprints";
 import { TRADES } from "@/lib/demo/trades";
 import { claimProblems, TOOL_WORDS, vendorProblem } from "@/lib/funding/claims";
 
 // Task DS-5 (demo-sprint-spec.md §5 Flow C, §6, §8): the full office's nine parts, in the sales brief's P1b order, each showing the
-// prospect's business; only the receptionist is live, the other eight are sample data; every fixed word passes §8's checks.
+// prospect's business; only the receptionist is live, the other eight are sample data; every fixed word passes §8's checks. Task DS-6
+// (EN818): four more parts before Results, thirteen in all; no financing or lender word on any of them (funding-offer-policy).
 const VALLEY: OfficeInput = {
   business: "Valley Heating & Air",
   trade: "hvac",
@@ -32,8 +34,22 @@ const strings = (value: unknown): string[] =>
 // §8: no promised outcome ("more jobs", "never miss", a percentage gain) and no voice claim before voice ships
 const PROMISE = /never miss|more (?:jobs|calls|leads|customers|revenue|sales|reviews|bookings)|guarantee|\bincreas|\bboost|\bdouble|\bvoice\b|\bspeaks?\b/i;
 
-test("nine parts in the P1b order", () => {
-  expect(PART_KEYS).toEqual(["receptionist", "text-back", "speed-to-lead", "quote-follow-up", "reminders", "reviews", "invoices", "inbox-brief", "results"]);
+test("thirteen parts in order: the P1b nine, then DS-6's four, with Results last", () => {
+  expect(PART_KEYS).toEqual([
+    "receptionist",
+    "text-back",
+    "speed-to-lead",
+    "quote-follow-up",
+    "reminders",
+    "reviews",
+    "invoices",
+    "inbox-brief",
+    "estimates",
+    "dispatch",
+    "payments",
+    "marketing",
+    "results",
+  ]);
   expect(officeParts(VALLEY).map((p) => p.key)).toEqual([...PART_KEYS]);
   expect(officeParts(VALLEY).map((p) => p.ownerSays)).toEqual([
     "We miss calls, or nobody answers after hours",
@@ -44,11 +60,16 @@ test("nine parts in the P1b order", () => {
     "Our reviews are thin, or bad",
     "Customers pay late",
     "I'm buried in the inbox",
+    "Quotes take forever and people don't sign",
+    "My techs' days are chaos",
+    "Getting paid is a hassle, and big jobs stall",
+    "Slow season, and old customers never come back",
     "I don't know what's working",
   ]);
+  expect(officeParts(VALLEY).slice(8).map((p) => p.title)).toEqual(["Estimates and e-sign", "Dispatch and scheduling", "Payments and payment plans", "Marketing", "Results page"]);
 });
 
-test("only the receptionist is live; the other eight are demo data with sample steps", () => {
+test("only the receptionist is live; the other twelve are demo data with sample steps", () => {
   for (const input of INPUTS) {
     const parts = officeParts(input);
     expect(parts.filter((p) => !p.demo).map((p) => p.key)).toEqual(["receptionist"]);
@@ -99,6 +120,10 @@ test("each part names the package that includes it (§5 Flow C); the rest are Re
     reviews: 2,
     invoices: 3,
     "inbox-brief": null,
+    estimates: null,
+    dispatch: null,
+    payments: null,
+    marketing: null,
     results: null,
   });
   const [receptionist, , lead] = officeParts(VALLEY);
@@ -129,6 +154,58 @@ test("sample people and links are made up: 555-01xx numbers and example.com addr
   }
   expect(words.some((t) => t.includes("(610) 555-0147"))).toBe(true); // the prospect's own area code
   expect(words.some((t) => t.includes("(484) 555-0147"))).toBe(true);
+});
+
+// funding-offer-policy: Trifecta's funding desk is never offered to a client's customers, so no part names financing, a loan, credit or a
+// lender; the payments part shows the shop's own payment plan (EN818)
+const LENDERS = ["Wisetack", "GreenSky", "Synchrony", "Affirm", "Klarna", "Afterpay", "Sunbit", "CareCredit", "Hearth", "EnerBank", "GoodLeap", "Mosaic", "Acima", "Sezzle", "Trifecta"];
+const FUNDING = /financ|\blend|\bloans?\b|credit|\bapr\b|interest|funding|borrow/i;
+const LENDER_NAMES = [...LENDERS, ...FINGERPRINTS.filter((f) => f.kind === "financing").map((f) => f.name)].map((n) => n.toLowerCase());
+
+test("no part names financing, a loan, credit or a lender; payments is the shop's own plan, and it adds up", () => {
+  const words = INPUTS.flatMap((input) => strings(officeParts(input)));
+  expect(LENDER_NAMES).toContain("sunbit");
+  for (const text of words) {
+    expect(FUNDING.test(text), text).toBe(false);
+    for (const name of LENDER_NAMES) expect(text.toLowerCase().includes(name), `${name} in ${text}`).toBe(false);
+  }
+  const payments = officeParts(VALLEY).find((p) => p.key === "payments")!;
+  expect(payments.title).toBe("Payments and payment plans");
+  expect(strings(payments).some((t) => t.includes(`Plan set by ${VALLEY.business}`))).toBe(true);
+  const dollars = (v: string) => Number(v.replace(/[$,]/g, ""));
+  const plan = payments.steps.flatMap((s) => s.screen).find((b) => b.kind === "total" && b.rows.some(([k]) => k.startsWith("Part 2")));
+  expect(plan?.kind).toBe("total");
+  if (plan?.kind !== "total") return;
+  const rows = plan.rows.map(([, v]) => dollars(v));
+  expect(rows.slice(0, -1).reduce((a, b) => a + b, 0)).toBe(rows.at(-1));
+});
+
+test("the four new parts carry the flow the owner asked about", () => {
+  const parts = Object.fromEntries(officeParts(VALLEY).map((p) => [p.key, p]));
+  const kinds = (key: string) => parts[key]!.steps.flatMap((s) => s.screen.map((b) => b.kind));
+  const words = (key: string) => strings(parts[key]).join("\n");
+  // estimates: built from the services, signed online, the deposit asked, the deal moves to Won and the owner is told
+  expect(kinds("estimates")).toContain("sign");
+  expect(words("estimates")).toMatch(/Deposit/);
+  expect(words("estimates")).toMatch(/Won/);
+  expect(parts.estimates!.steps.at(-1)!.screen.some((b) => b.kind === "alert")).toBe(true);
+  // dispatch: a board by tech, the "on the way" text with an arrival window, notes and photos, the job closed on the board
+  const boards = parts.dispatch!.steps.flatMap((s) => s.screen).filter((b) => b.kind === "board");
+  expect(boards.length).toBeGreaterThanOrEqual(2);
+  for (const b of boards) if (b.kind === "board") expect(b.lanes.length).toBeGreaterThanOrEqual(2);
+  expect(words("dispatch")).toMatch(/on the way[^\n]*between \d{1,2}:\d\d and \d{1,2}:\d\d (?:am|pm)/i);
+  expect(kinds("dispatch")).toContain("photos");
+  const closed = boards.at(-1)!;
+  expect(closed.kind === "board" && closed.lanes.some((l) => l.jobs.some((j) => j.status === "Done" && j.text.includes("Dana Ortiz")))).toBe(true);
+  // payments: a pay link, a card saved with the customer's OK, a deposit on a big estimate
+  expect(words("payments")).toMatch(/\/pay\//);
+  expect(words("payments")).toMatch(/saved, with [^\n]*OK/i);
+  expect(words("payments")).toMatch(/Deposit/);
+  // marketing: the email to past customers, texts only to those who agreed, a post for the owner's OK, bookings, sample results
+  expect(kinds("marketing")).toEqual(expect.arrayContaining(["email", "out", "draft", "approve"]));
+  expect(words("marketing")).toMatch(/agreed to texts/);
+  expect(words("marketing")).toMatch(/Reply STOP to opt out/);
+  expect(words("marketing")).toContain(`Sample numbers, not ${VALLEY.business}'s results and not a forecast.`);
 });
 
 // EN819 (DS-5 review I1): every text waits for texting hours (9 am to 8 pm, Sundays from noon; the send gate's quiet hours, which no

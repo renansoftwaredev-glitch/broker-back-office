@@ -5,29 +5,38 @@
 // the app's own look: the area it stands for, who it is about, the "Sample data" tag, and the step's blocks (messages, events, a booking
 // page, an invoice, an approval…). The buttons at an end say so (aria-disabled) and keep focus; the new step is read out (a polite live
 // region). Below lg the step list is one row of numbered buttons (each keeps its heading and time as its name), so on a phone the sample
-// screen starts above the fold (EN819, DS-5 review M2).
+// screen starts above the fold (EN819, DS-5 review M2). Task DS-6: a dispatch board by tech, a signature and a job's photos.
 import {
   Ban,
   Bell,
   CalendarCheck,
   CalendarDays,
+  Camera,
   ChartColumn,
   Check,
   Clock,
+  Columns3,
+  CreditCard,
+  Eye,
+  FileSignature,
   FileText,
   Inbox,
   Info,
   ListFilter,
   type LucideIcon,
   Mail,
+  Megaphone,
   MessageSquare,
   MessagesSquare,
   Phone,
   Receipt,
+  Share2,
   ShieldCheck,
+  SquareKanban,
   Star,
   Sunrise,
   TriangleAlert,
+  Truck,
   User,
   UserPlus,
   Wrench,
@@ -51,6 +60,8 @@ const ICONS: Record<Icon, LucideIcon> = {
   file: FileText,
   user: User,
   clock: Clock,
+  eye: Eye,
+  truck: Truck,
 };
 const AREAS: Record<Area, LucideIcon> = {
   Conversations: MessagesSquare,
@@ -66,6 +77,12 @@ const AREAS: Record<Area, LucideIcon> = {
   Inbox,
   "Morning brief": Sunrise,
   Results: ChartColumn,
+  Estimates: FileSignature,
+  Pipeline: SquareKanban,
+  "Dispatch board": Columns3,
+  Payments: CreditCard,
+  Campaigns: Megaphone,
+  "Social posts": Share2,
 };
 const CHIP: Record<Tone, ChipTone> = { ok: "success", warn: "warning", info: "info", wait: "brand", neutral: "neutral" };
 // an event's round icon, in its tone's pair (the chip pairs of tests/unit/design/contrast.test.ts)
@@ -314,5 +331,52 @@ function BlockView({ block: b }: { block: Block }) {
         </ul>
       );
     }
+    case "sign":
+      return (
+        <figure className="flex flex-col gap-2 rounded-md border bg-card px-4 pt-3 pb-3.5">
+          <figcaption className="meta">Signature</figcaption>
+          <p className="border-b border-dashed pb-1.5 font-heading text-2xl leading-9 italic [overflow-wrap:anywhere]">{b.name}</p>
+          <p className="meta [overflow-wrap:anywhere]">{b.meta}</p>
+        </figure>
+      );
+    case "board":
+      return (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
+          {b.lanes.map((lane) => (
+            <div key={lane.who} className="flex min-w-0 flex-col gap-2 rounded-md bg-muted p-2.5">
+              <div className="flex items-baseline justify-between gap-2 px-1">
+                <h3 className="text-sm font-medium">{lane.who}</h3>
+                <span className="meta tabular-nums">{lane.jobs.length} jobs</span>
+              </div>
+              <ul className="flex flex-col gap-2">
+                {lane.jobs.map((job) => (
+                  <li key={job.at} className="flex flex-col gap-1.5 rounded-md border bg-card p-2.5">
+                    <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <span className="text-xs font-medium tabular-nums">{job.at}</span>
+                      <Chip tone={CHIP[job.tone]} dot>
+                        {job.status}
+                      </Chip>
+                    </span>
+                    <span className="text-sm leading-5 [overflow-wrap:anywhere]">{job.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      );
+    case "photos":
+      return (
+        <ul aria-label="Photos from the job" className="grid grid-cols-3 gap-2">
+          {b.items.map((caption) => (
+            <li key={caption} className="flex min-w-0 flex-col gap-1.5">
+              <span aria-hidden="true" className="grid aspect-[4/3] place-items-center rounded-md border bg-secondary text-muted-foreground">
+                <Camera className="size-5" />
+              </span>
+              <span className="text-xs leading-4 text-muted-foreground">{caption}</span>
+            </li>
+          ))}
+        </ul>
+      );
   }
 }

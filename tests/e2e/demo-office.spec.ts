@@ -8,11 +8,13 @@ import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 // and the keys). One form entry (Demo line → New, Start, Save), then Full office: nine tiles named by the owner's problem, each with the
 // business; the receptionist tile opens Try it (DS-3's route); each of the other eight opens in one click, under the Demo data band, with
 // Next and Back through its steps, Next part and All parts. Staff get a 404. Axe and no sideways scroll at 1440 and 390, every fixed word
-// through claimProblems (no tool names, no promises); screenshots go to the design record.
+// through claimProblems (no tool names, no promises); screenshots go to the design record. Task DS-6 (EN818): four more parts before Results
+// (estimates and e-sign, dispatch and scheduling, payments and payment plans, marketing), thirteen in all; Next part walks them to Results,
+// and no step of them names financing, a loan, credit or a lender (funding-offer-policy).
 const ownerEmail = "e2e-demo-office-owner@example.com";
 const staffEmail = "e2e-demo-office-staff@example.com";
 const NAME = "E2E Office Valley Heating";
-const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ds-5"; // the ledger's design record: never staged
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ds-6"; // the ledger's design record: never staged
 const BAND = `Demo data: a sample of how this works for ${NAME}. Not real customers or results.`;
 const PARTS = [
   ["receptionist", "We miss calls, or nobody answers after hours", "The receptionist"],
@@ -23,6 +25,10 @@ const PARTS = [
   ["reviews", "Our reviews are thin, or bad", "Review requests and replies"],
   ["invoices", "Customers pay late", "Invoice reminders"],
   ["inbox-brief", "I'm buried in the inbox", "Inbox and morning brief"],
+  ["estimates", "Quotes take forever and people don't sign", "Estimates and e-sign"],
+  ["dispatch", "My techs' days are chaos", "Dispatch and scheduling"],
+  ["payments", "Getting paid is a hassle, and big jobs stall", "Payments and payment plans"],
+  ["marketing", "Slow season, and old customers never come back", "Marketing"],
   ["results", "I don't know what's working", "Results page"],
 ] as const;
 let owner: Credentials;
@@ -33,6 +39,8 @@ const main = (page: Page) => page.locator("main");
 const tiles = (page: Page) => main(page).getByRole("list", { name: "Parts of the office" }).getByRole("listitem");
 const tile = (page: Page, ownerSays: string) => tiles(page).filter({ has: page.getByRole("link", { name: ownerSays, exact: true }) });
 const caption = (page: Page) => main(page).getByTestId("step-count");
+const NEW_PARTS = PARTS.slice(8, 12);
+const FUNDING = /financ|\blend|\bloans?\b|credit|interest|borrow/i;
 async function shot(page: Page, name: string) {
   if (!["", "chromium"].includes(test.info().project.name)) return; // one set, from Chromium, when the spec runs in three browsers
   mkdirSync(SHOTS, { recursive: true });
@@ -82,7 +90,7 @@ test.describe.serial("the full office", () => {
     for (const email of [ownerEmail, staffEmail]) await deleteUserByEmail(email);
   });
 
-  test("after one form entry, Full office shows the nine parts by the owner's problem, each with the business", async ({ page }) => {
+  test("after one form entry, Full office shows the thirteen parts by the owner's problem, each with the business", async ({ page }) => {
     test.setTimeout(180_000);
     await loginWithMfa(page, owner);
     await hydrated(page);
@@ -111,7 +119,7 @@ test.describe.serial("the full office", () => {
     await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}$`), { timeout: PAGE_LOAD_MS });
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(NAME);
     await expect(main(page).locator("[data-slot=page-header]")).toContainText("HVAC · Allentown");
-    await expect(tiles(page)).toHaveCount(9);
+    await expect(tiles(page)).toHaveCount(PARTS.length);
     for (const [i, [key, ownerSays, title]] of PARTS.entries()) {
       const one = tiles(page).nth(i);
       await expect(one.getByRole("link")).toHaveText(ownerSays);
@@ -124,7 +132,7 @@ test.describe.serial("the full office", () => {
   });
 
   test("each sample part opens in one click under the Demo data band, with Next and Back through its steps, Next part and All parts", async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(420_000);
     await loginWithMfa(page, owner);
     await page.goto(`/agency/demo/${id}`);
     await hydrated(page);
@@ -173,6 +181,66 @@ test.describe.serial("the full office", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead");
   });
 
+  test("the four new parts open in one click under the band, and Next part walks from Estimates to Results", async ({ page }) => {
+    test.setTimeout(180_000);
+    await loginWithMfa(page, owner);
+    await page.goto(`/agency/demo/${id}`);
+    await hydrated(page);
+    await tile(page, NEW_PARTS[0]![1]).getByRole("link").click();
+    for (const [key, , title] of [...NEW_PARTS, PARTS[12]]) {
+      await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/${key}$`), { timeout: PAGE_LOAD_MS });
+      await hydrated(page);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      await expect(main(page).getByRole("note").filter({ hasText: BAND })).toHaveCount(1);
+      const screen = main(page).getByRole("region", { name: "Sample screen" });
+      await expect(screen).toContainText("Sample data");
+      // every step, by Next step: the business on the sample screen itself, and no funding word on any screen
+      const steps = Number((await caption(page).innerText()).match(/of (\d)/)![1]);
+      const seen = [await screen.innerText()];
+      for (let n = 1; n < steps; n++) {
+        expect(await main(page).innerText(), `${key} step ${n}`).not.toMatch(FUNDING);
+        await main(page).getByRole("button", { name: "Next step" }).click();
+        await expect(caption(page)).toHaveText(`Step ${n + 1} of ${steps}`);
+        seen.push(await screen.innerText());
+      }
+      expect(await main(page).innerText(), key).not.toMatch(FUNDING);
+      expect(seen.join("\n"), key).toContain(NAME);
+      if (key !== "results") await main(page).getByRole("link", { name: /^Next part: / }).click();
+    }
+    await expect(main(page).getByRole("link", { name: /^Next part/ })).toHaveCount(0);
+    // the other three, each in one click from the overview
+    for (const [key, ownerSays] of NEW_PARTS.slice(1)) {
+      await main(page).getByRole("link", { name: "All parts" }).click();
+      await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}$`), { timeout: PAGE_LOAD_MS });
+      await hydrated(page);
+      await tile(page, ownerSays).getByRole("link").click();
+      await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/${key}$`), { timeout: PAGE_LOAD_MS });
+      await hydrated(page);
+      await expect(main(page).getByRole("note").filter({ hasText: BAND })).toHaveCount(1);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(PARTS.find(([k]) => k === key)![2]);
+    }
+  });
+
+  test("with the keys only: a new part, its steps and Next part", async ({ page }) => {
+    test.setTimeout(180_000);
+    await loginWithMfa(page, owner);
+    await page.goto(`/agency/demo/${id}`);
+    await hydrated(page);
+    await tabTo(page, tile(page, "Getting paid is a hassle, and big jobs stall").getByRole("link"));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/payments$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await tabTo(page, main(page).getByRole("button", { name: "Next step" }));
+    await page.keyboard.press("Enter");
+    await expect(caption(page)).toHaveText(/^Step 2 of /);
+    await page.keyboard.press("Space");
+    await expect(caption(page)).toHaveText(/^Step 3 of /);
+    await tabTo(page, main(page).getByRole("link", { name: "Next part: Marketing" }));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/marketing$`), { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Marketing");
+  });
+
   test("with the keys only: Full office, a part, its steps and Next part", async ({ page }) => {
     test.setTimeout(180_000);
     await loginWithMfa(page, owner);
@@ -211,12 +279,30 @@ test.describe.serial("the full office", () => {
     for (const path of [`/agency/demo/${id}/nope`, `/agency/demo/0`, `/agency/demo/x/text-back`]) expect((await page.goto(path))?.status(), `owner ${path}`).toBe(404);
   });
 
-  test("the overview and three parts pass axe with no sideways scroll at 1440 and 390", async ({ page }) => {
-    test.setTimeout(180_000);
+  test("the overview and seven parts pass axe with no sideways scroll at 1440 and 390", async ({ page }) => {
+    test.setTimeout(360_000);
     await loginWithMfa(page, owner);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      for (const [path, name] of [["", "overview"], ["/text-back", "text-back"], ["/quote-follow-up", "quote-follow-up"], ["/results", "results"]] as const) {
+      // a new part's later step, whose screen differs: the signature, the job's photos, the payment plan, the drafted post
+      for (const [key, step, name] of [["estimates", 4, "signed"], ["dispatch", 4, "photos"], ["payments", 4, "plan"], ["marketing", 3, "post"]] as const) {
+        await page.goto(`/agency/demo/${id}/${key}`);
+        await hydrated(page);
+        await main(page).getByRole("list", { name: "Steps" }).getByRole("button").nth(step - 1).click();
+        await expect(caption(page)).toHaveText(new RegExp(`^Step ${step} of `));
+        await checks(page, `${key} step ${step} at ${width}`);
+        await shot(page, `${key}-${name}-${width}`);
+      }
+      for (const [path, name] of [
+        ["", "overview"],
+        ["/text-back", "text-back"],
+        ["/quote-follow-up", "quote-follow-up"],
+        ["/estimates", "estimates"],
+        ["/dispatch", "dispatch"],
+        ["/payments", "payments"],
+        ["/marketing", "marketing"],
+        ["/results", "results"],
+      ] as const) {
         await page.goto(`/agency/demo/${id}${path}`);
         await hydrated(page);
         if (!path) await overviewWords(page);

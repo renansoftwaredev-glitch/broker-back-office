@@ -9,8 +9,9 @@ import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Full office" };
 
-// Task DS-5 (demo-sprint-spec.md §5 Flow C, §6): the full office for one prospect, nine tiles named by what the owner says, each with the
-// business. The receptionist opens Try it (DS-3's live chat); the other eight open their sample part in one click. Nothing is written.
+// Task DS-5 (demo-sprint-spec.md §5 Flow C, §6): the full office for one prospect, its tiles named by what the owner says, each with the
+// business (nine; thirteen since DS-6). The receptionist opens Try it (DS-3's live chat); the others open their sample part in one click.
+// Nothing is written.
 // Owners only: the row is read through the member's own session (row-level security), never from the address alone; anyone else, and an
 // id that is not one, gets a 404.
 export default async function FullOfficePage({ params }: PageProps<"/agency/demo/[prospectId]">) {
@@ -35,7 +36,7 @@ export default async function FullOfficePage({ params }: PageProps<"/agency/demo
         meta={[TRADE_FACTS[input.trade].label, input.town].filter(Boolean).join(" · ")}
       />
       <p className="max-w-[70ch] text-sm leading-6 text-pretty text-muted-foreground">
-        The receptionist answers live. The other eight parts run on sample data, marked as such on every screen.
+        The receptionist answers live. The other twelve parts run on sample data, marked as such on every screen.
       </p>
       <ul aria-label="Parts of the office" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {officeParts(input).map((part) => (
