@@ -72,6 +72,12 @@ export const LINES = {
   booked: (when: string) => `You're booked for ${when}.`,
 } as const;
 
+// DS-1 fix round 1 (EN813 I2; rx spec §8.2: no amount in the model's input): the turns as the model reads them hold the fee line without its
+// amount ("There is a diagnostic fee for the visit. The technician..."), so the model can never say the fee in its own words; the stored
+// turns keep the line as said. Any part of the line from its amount on stays as it was.
+const FEE_SAID = /\bOur (diagnostic|trip) fee is \$[\d,]*(?:\.\d+)?/g;
+export const withoutFee = (text: string) => text.replace(FEE_SAID, "There is a $1 fee for the visit");
+
 /** "Tuesday at 9 AM", "Tuesday, November 10 at 2:30 PM" (a week or more ahead), in the business's zone: how code reads a time aloud. */
 export function spokenTime(iso: string, zone: string, now: Date): string {
   const at = new Date(iso);

@@ -40,8 +40,9 @@ export async function runTurn(state: State, event: Event, ctx: Context, io: Text
       // stop and cancel: nothing plays or streams in between in text
     }
   }
-  // the brain keeps no line said after its end (voice's marks stop there); in text every line said was shown, so it is kept
-  if (s.phase === "ended" && s.unplayed.length > 0)
+  // every line said was shown, so it is kept in the turns: after the call's end (the brain keeps no line said after it; voice's marks stop
+  // there) and at the step bound (fix round 1, EN813 Minor 3: the turns and `said` stay in step for the transcript and the next turn)
+  if (s.unplayed.length > 0)
     s = { ...s, turns: [...s.turns, ...s.unplayed.map((line): Turn => ({ who: "receptionist", text: line.stored ?? line.text }))], unplayed: [] };
   // shortcut: a card read across two typed lines is not caught in the typed demo; voice keeps the run in memory
   out.state = { ...s, cardRun: "" };

@@ -12,8 +12,8 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
-import { type Fee, LINES, spokenTime } from "./lines";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, plainYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
 import {
@@ -282,7 +282,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     s.ask += 1;
     s.phase = "thinking";
     Object.assign(s, { askedAt: now, answered: false, sentences: 0, chars: 0, momentSaid: false, dropped: false });
-    out.push({ type: "ask", ask: s.ask, turns: [...s.turns] });
+    // DS-1 fix round 1 (EN813 I2): the model's copy holds no fee amount; s.turns keep the line as said
+    out.push({ type: "ask", ask: s.ask, turns: s.turns.map((turn) => (turn.who === "receptionist" ? { ...turn, text: withoutFee(turn.text) } : turn)) });
   };
   const services = ctx.services.map((service) => service.name);
   // what set_field's guard reads about the call's contact (§8.4, §10.10)
@@ -483,17 +484,15 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // C384 item 1 (review M5): a yes asking for a change (another day or time, move, reschedule) is no yes, so the model answers it; N1:
       // the read-back's own day and time are set aside before the address in the yes is read
       const yes = pending?.name === "book" ? yesTo(event.text, pending.slot.start, ctx.zone, pending.address) : { change: false, rest: event.text };
-      if (pending && saidYes(event.text) && !yes.change) {
-        // DS-1: a yes to the urgent offer (the on-call refusal read again: a message), or to the person offered
-        if (pending.name === "on_call") {
-          if (transferRefusal("on_call", facts) === null) transfer("on_call", "urgent");
-          else message();
-          break;
-        }
-        if (pending.name === "person") {
-          handover("person");
-          break;
-        }
+      // DS-1: a yes to the urgent offer (the on-call refusal read again: a message), or to the person offered. Fix round 1 (EN813 I1): only
+      // a short plain yes; anything else goes on as any turn does ("Ok cool, can you book me for tomorrow?")
+      if ((pending?.name === "on_call" || pending?.name === "person") && plainYes(event.text)) {
+        if (pending.name === "person") handover("person");
+        else if (transferRefusal("on_call", facts) === null) transfer("on_call", "urgent");
+        else message();
+        break;
+      }
+      if (pending && pending.name !== "on_call" && pending.name !== "person" && saidYes(event.text) && !yes.change) {
         if (pending.name === "book") {
           // fix round 6 (EN571 BL1, N1): only a yes right after a read-back heard to its end books; else the booking is read back again
           if (!pending.heard) {
@@ -544,16 +543,17 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // next booking asks for it again
       if (pending?.name === "book" && pending.address !== null) s.address = null;
       // DS-1 (§9.4 kind 2): urgent words, after life safety: the on-call offer at once, once a call, where on-call people can be reached;
-      // anything but a yes to it goes on as any turn does
+      // anything but a yes to it goes on as any turn does. Fix round 1 (EN813 Minor 2): an identity question in the same turn is answered
+      // first (EN514 Q4), and the urgent offer's yes is the one waited for
+      const who = identityQuestion(event.text);
+      if (who) say(who === "ai" ? LINES.ai(ctx.business) : LINES.person(ctx.business));
       if (!s.urgentOffered && saysAny(event.text, ctx.template.urgent) && transferRefusal("on_call", facts) === null) {
         s.urgentOffered = true;
         say(LINES.urgentOffer);
         s.pending = { name: "on_call" };
         break;
       }
-      const who = identityQuestion(event.text);
       if (who) {
-        say(who === "ai" ? LINES.ai(ctx.business) : LINES.person(ctx.business));
         s.pending = { name: "person" }; // DS-1: both lines offer a person
         break;
       }

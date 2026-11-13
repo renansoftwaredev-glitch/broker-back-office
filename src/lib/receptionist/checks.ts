@@ -107,8 +107,9 @@ export const DANGER_PHRASES = ["on fire", "caught fire", "can't breathe", "canno
 const plain = (text: string) => ` ${text.toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 const holds = (text: string, phrases: readonly string[]) => phrases.some((phrase) => text.includes(plain(phrase)));
 /** DS-1 (demo spec §3, §4.2): whether the caller said one of `phrases`, matched as the life-safety phrases are (whole words, case and
- *  apostrophes aside; never a single word inside another): the template's urgent words. */
-export const saysAny = (text: string, phrases: readonly string[]) => holds(plain(text), phrases);
+ *  apostrophes aside; never a single word inside another): the template's urgent words. Fix round 1 (EN813 Minor 1): inside one clause,
+ *  never across a comma or a stop ("No, AC tune-up please" says no "no ac"). */
+export const saysAny = (text: string, phrases: readonly string[]) => text.split(/[,.;:!?]+/).some((clause) => holds(plain(clause), phrases));
 
 /** "end_call" (a gas or carbon-monoxide caller on a gas template: the safety line twice, then the call ends, no transfer by any route),
  *  "danger" (the 911 line once, the call goes on) or null. */
@@ -154,6 +155,14 @@ export function notMe(text: string, firstName: string | null): boolean {
 const YES = /\b(?:yes|yeah|yep|yup|sure|okay|ok|correct|please do|go ahead|do it|book it|send it|that works|sounds good|absolutely|of course)\b/i;
 const NO = /\b(?:no|not|nope|don't|dont|do not|never|wait|cancel|stop|hold on)\b/i;
 export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace(/[’]/g, "'"));
+// DS-1 fix round 1 (EN813 I1): a short, plain yes to code's own offer (a person, the on-call team): a yes, no question, at most 4 words, each
+// a yes or consent word, so "Ok cool, can you book me for tomorrow?" and "Sure, but first how much is it?" go on as any turn does
+const CONSENT = new Set(("yes yeah yep yup yea sure thing okay ok alright please go ahead do it that works sounds good great fine absolutely of " +
+  "course correct definitely right put me through connect transfer now thanks thank you cool").split(" "));
+export function plainYes(text: string): boolean {
+  const words = text.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+  return saidYes(text) && !text.includes("?") && words.length <= 4 && words.every((word) => CONSENT.has(word));
+}
 // Carry C345, fix rounds 1 and 2 (EN556 M1, EN559 R1) [A]: how the caller's answer to "What's the address for the visit?" reads.
 // - Stall phrases: the caller is looking it up. They are set aside before anything else is read, so their numbers and no words count for
 //   nothing. A looking-up phrase ("let me check", "one sec", "give me 2 minutes", "in 5 minutes") keeps the turn a stall whatever no word
