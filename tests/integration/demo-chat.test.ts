@@ -116,11 +116,11 @@ describe("the typed demo chat", () => {
     const asked = data(await say(demo, chat, "Can someone come look at my water heater next week?"));
     expect(asked.said).not.toContain(LINES.urgentOffer); // C514: a booking line with no urgent word
     expect(asked.said[0]).toMatch(/^I have .+ or .+\.$/);
-    expect(data(await say(demo, chat, "The first one works for me."))).toMatchObject({ said: [LINES.address], after: null });
+    expect(data(await say(demo, chat, "The first one works for me."))).toMatchObject({ said: [LINES.address], ended: false });
     const read = data(await say(demo, chat, "12 Main Street, Allentown"));
     expect(read.said[0]).toBe(LINES.thanks);
     expect(read.said[1]).toMatch(/^That's .+ for your visit, at 12 Main Street, Allentown\. Should I book it\?$/);
-    expect(data(await say(demo, chat, "Yes"))).toMatchObject({ said: [expect.stringMatching(/^You're booked for /)], cards: [], after: null });
+    expect(data(await say(demo, chat, "Yes"))).toMatchObject({ said: [expect.stringMatching(/^You're booked for /)], cards: [], ended: false });
 
     const after = data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
     const row = await sessionOf(chat.session);
@@ -149,11 +149,12 @@ describe("the typed demo chat", () => {
   test("closed: the robot's honest answer, a yes takes a message (a task, an alert); then gas: the safety line, life_safety, one gas alert, the message kept, nothing sent", async () => {
     const demo = await demoProspect("Harbor Heating", { open: false });
     const chat = await start(demo);
-    expect(data(await say(demo, chat, "Are you a robot?"))).toEqual({ said: [LINES.ai("Harbor Heating")], cards: [], after: null });
-    expect(data(await say(demo, chat, "Yes"))).toEqual({ said: [LINES.message], cards: [{ kind: "message", name: "Demo caller" }], after: null });
+    expect(data(await say(demo, chat, "Are you a robot?"))).toEqual({ said: [LINES.ai("Harbor Heating")], cards: [], ended: false });
+    expect(data(await say(demo, chat, "Yes"))).toEqual({ said: [LINES.message], cards: [{ kind: "message", name: "Demo caller" }], ended: false });
     const gas = data(await say(demo, chat, "I smell gas"));
     expect(gas).toMatchObject({ said: [LINES.gas, LINES.gas], cards: [{ kind: "gas" }] });
-    expect(gas.after).toMatchObject({ task: "Call back Demo caller: left a message with the receptionist" });
+    expect(gas.ended).toBe(true);
+    expect(data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })))).toMatchObject({ task: "Call back Demo caller: left a message with the receptionist" });
 
     const row = await sessionOf(chat.session);
     expect(row).toMatchObject({ outcome: "emergency", life_safety: true, handover_reason: "life_safety", brain: null });
@@ -233,6 +234,34 @@ describe("the typed demo chat", () => {
       expect(JSON.stringify(shown)).not.toMatch(/\$\s?\d/);
     } finally {
       claude.answer = before;
+    }
+  });
+
+  test("EN822 M1: the receptionist's last lines arrive at once when it ends the chat; the summary comes after, from End", async () => {
+    withModel();
+    const demo = await demoProspect("Quick Lines Heating");
+    const chat = await start(demo);
+    // a slow summary: the stand-in holds the summary's answer until the test lets it go
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    claude.reply = async (body) => (body.stream === true ? receptionistModel(body) : (await held, null));
+    try {
+      const saying = say(demo, chat, "I smell gas");
+      const first = await Promise.race([saying.then(() => "lines"), new Promise((resolve) => setTimeout(() => resolve("summary first"), 5_000))]);
+      expect(first).toBe("lines");
+      expect(data(await saying)).toEqual({ said: [LINES.gas, LINES.gas], cards: [{ kind: "gas" }], ended: true });
+      expect(claude.requests).toHaveLength(0); // no summary asked for yet
+      const row = await sessionOf(chat.session);
+      expect(row).toMatchObject({ outcome: "emergency", life_safety: true, brain: null });
+      expect(ok(await admin.from("call_transcripts").select("summary").eq("call_id", row.call_id!).single(), "read the transcript").summary).toBeNull();
+      // End: the summary is written now, and the panel gets its three lines
+      const ending = as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat }));
+      await expect.poll(() => claude.requests.length).toBe(1);
+      release();
+      expect(data(await ending).summary).toHaveLength(3);
+    } finally {
+      release();
+      claude.reply = receptionistModel;
     }
   });
 
@@ -332,7 +361,7 @@ describe("the typed demo chat", () => {
     expect(resumed!.lines.map((l) => l.text).slice(-2)).toEqual(["No heat, it's 15 degrees", LINES.urgentOffer]);
     const yes = data(await say(demo, resumed!, "Yes"));
     expect(yes).toMatchObject({ said: [LINES.transferOnCall], cards: [{ kind: "on_call", last4: "9876" }] });
-    expect(yes.after).not.toBeNull();
+    expect(yes.ended).toBe(true);
     expect(await sessionOf(chat.session)).toMatchObject({ outcome: "transferred", brain: null });
     expect((await admin.from("notifications").select("engine_key").eq("client_id", demo.clientId)).data).toEqual([{ engine_key: `demo-chat:${chat.session}:on_call` }]);
     // Start chat ends any open chat of the prospect first: none is left open

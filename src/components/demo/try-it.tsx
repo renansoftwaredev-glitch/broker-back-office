@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageSquareText, PhoneForwarded, ShieldAlert, StickyNote } from "lucide-react";
+import { LoaderCircle, MessageSquareText, PhoneForwarded, ShieldAlert, StickyNote } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { AfterChat } from "@/components/demo/after-chat";
@@ -42,8 +42,11 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [missed, setMissed] = useState(false);
+  // EN822 M1: a chat that has ended (or is being ended) while its after-chat panel and summary are written
+  const [closing, setClosing] = useState<Chat | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const afterHeading = useRef<HTMLHeadingElement>(null);
+  const closingHeading = useRef<HTMLHeadingElement>(null);
   const logEnd = useRef<HTMLDivElement>(null);
   const focusLine = useRef(false); // after Start and after each answer, the line box takes focus once it is on screen
 
@@ -73,6 +76,9 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
   useEffect(() => {
     if (after) afterHeading.current?.focus();
   }, [after]);
+  useEffect(() => {
+    if (closing) closingHeading.current?.focus();
+  }, [closing]);
 
   async function run<T>(what: "start" | "send" | "end", call: () => Promise<ActionResult<T>>): Promise<T | null> {
     setBusy(what);
@@ -115,22 +121,25 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
     const step = await run("send", () => sayDemoLine({ prospectId, session: chat.session, gen: chat.gen, text }));
     if (!step) return;
     form.reset();
-    focusLine.current = step.after === null;
-    setEntries((now) => {
-      return [...now, ...lines("caller", [text.trim()]), ...lines("receptionist", step.said), ...step.cards.map((card): Entry => ({ kind: "card", card }))];
-    });
-    if (step.after) {
-      setChat(null);
-      setAfter(step.after);
-    }
+    focusLine.current = !step.ended;
+    setEntries((now) => [...now, ...lines("caller", [text.trim()]), ...lines("receptionist", step.said), ...step.cards.map((card): Entry => ({ kind: "card", card }))]);
+    // EN822 M1: the receptionist ended the chat: its last lines and cards are on screen now; the panel and its summary follow
+    if (step.ended) await close(chat, true);
   }
 
-  async function onEnd() {
-    if (!chat) return;
-    const ended = await run("end", () => endDemoChat({ prospectId, session: chat.session, gen: chat.gen }));
-    if (!ended) return;
+  // End (the button), or the panel of a chat the receptionist ended (`ended`): the summary is written meanwhile, shown as a calm status. An
+  // End that fails leaves the chat open; a panel that fails after the receptionist's end offers Try again
+  async function close(target: Chat, ended: boolean) {
     setChat(null);
-    setAfter(ended);
+    setClosing(target);
+    const panel = await run("end", () => endDemoChat({ prospectId, session: target.session, gen: target.gen }));
+    if (panel) {
+      setClosing(null);
+      setAfter(panel);
+    } else if (!ended) {
+      setClosing(null);
+      setChat(target);
+    }
   }
 
   const started = chat !== null || after !== null || entries.length > 0;
@@ -189,11 +198,29 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
               <FormError id="text-error" message={fieldError} />
             </form>
             <div>
-              <Button type="button" variant="outline" disabled={busy !== null} onClick={onEnd}>
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => close(chat, false)}>
                 {busy === "end" ? W.ending : W.end}
               </Button>
             </div>
           </div>
+        ) : closing ? (
+          <section aria-labelledby="closing-title" className="flex flex-col gap-3 border-t pt-5">
+            <h2 id="closing-title" ref={closingHeading} tabIndex={-1} className="section-title focus:outline-none">
+              {W.after.title}
+            </h2>
+            {busy === "end" ? (
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                <LoaderCircle aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
+                {W.after.writing}
+              </p>
+            ) : (
+              <div>
+                <Button type="button" variant="outline" onClick={() => close(closing, true)}>
+                  {W.after.retry}
+                </Button>
+              </div>
+            )}
+          </section>
         ) : after ? (
           <AfterChat after={after} headingRef={afterHeading}>
             <Button type="button" variant="outline" disabled={busy !== null} onClick={() => start()} className="max-sm:w-full">

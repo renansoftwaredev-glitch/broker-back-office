@@ -50,6 +50,8 @@ export const DEMO_WORDS = {
     task: (title: string) => `The task: ${title}`,
     open: "Open the contact page",
     noSummary: "Summary not available for this chat.",
+    writing: "Writing the summary.",
+    retry: "Try again",
   },
   alerts: {
     on_call: (business: string) => `Typed demo for ${business}: an urgent call was handed to on-call. No call was placed.`,

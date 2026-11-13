@@ -29,7 +29,9 @@ export type ChatCard = { kind: "on_call" | "team" | "gas" | "message"; last4?: s
 // summary: the three lines, or null (none could be written: the panel says so in plain words, never an AI guard's code)
 export type AfterChat = { contactPath: string; summary: string[] | null; visit: string | null; task: string | null };
 export type ChatOpen = { session: string; gen: number; lines: ChatLine[] };
-export type ChatStep = { said: string[]; cards: ChatCard[]; after: AfterChat | null };
+// ended: the receptionist ended the chat with this line (EN822 M1: its lines and cards come back at once; the screen then asks End for the
+// after-chat panel, which writes the summary)
+export type ChatStep = { said: string[]; cards: ChatCard[]; ended: boolean };
 
 // the session's brain column: the brain state between typed lines, and what the chat's model calls cost so far
 type Stored = { state: State; cost: number };
@@ -72,10 +74,10 @@ async function save(db: ScopedDb, row: { id: string; socket_gen: number }, store
   must(await db.rpc("receptionist_text_save", { p_session: row.id, p_gen: row.socket_gen, p_turns: stored.state.turns, p_brain: stored as never }), "save the chat");
 }
 
-// §4.3: the session ended (once: an ended one answers null), then the call's three-line summary under every AI guard. `turns` undefined:
-// the end from the saved turns (a tab closed mid-chat), whose length the database counts to the last saved line (EN812 M2). No `actions`
-// key, so the stored actions (a message taken) are kept (DS-2 concern 3).
-async function finish(db: ScopedDb, line: DemoLine, row: SessionRow, end: { state: State | null; cost: number; next: Next | null; turns?: Turn[] }) {
+// §4.3: the session ended (once: an ended one answers null). `turns` undefined: the end from the saved turns (a tab closed mid-chat), whose
+// length the database counts to the last saved line (EN812 M2). No `actions` key, so the stored actions (a message taken) are kept (DS-2
+// concern 3). The summary is the caller's step (summarize), so the receptionist's own end returns its lines first (EN822 M1).
+async function endSession(db: ScopedDb, row: SessionRow, end: { state: State | null; cost: number; next: Next | null; turns?: Turn[] }) {
   const p_end = {
     outcome: end.state?.outcome ?? "answered",
     next: end.next,
@@ -84,9 +86,11 @@ async function finish(db: ScopedDb, line: DemoLine, row: SessionRow, end: { stat
     ai_cost_microcents: Math.max(0, Math.round(end.cost)),
     ...(end.turns ? { turns: end.turns } : {}),
   };
-  const ended = must(await db.rpc("receptionist_session_end", { p_session: row.id, p_gen: row.socket_gen, p_end }), "end the chat");
-  if (ended !== null) await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey) });
+  must(await db.rpc("receptionist_session_end", { p_session: row.id, p_gen: row.socket_gen, p_end }), "end the chat");
 }
+// the call's three-line summary under every AI guard; it writes only while the call has no summary and no reason for none, so asking again
+// (End on a chat the receptionist ended, End twice) calls nothing
+const summarize = (db: ScopedDb, line: DemoLine, row: SessionRow) => summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey) });
 
 // every open typed chat of this client, newest first (provider demo: a phone call's live session is never touched here)
 async function openSessions(db: ScopedDb): Promise<SessionRow[]> {
@@ -97,7 +101,8 @@ async function openSessions(db: ScopedDb): Promise<SessionRow[]> {
 // EN812 M3: an open chat that will not be resumed is ended from its saved turns, which also drops its brain state (it may hold a typed
 // address). shortcut: only when Try it is opened or a chat is started for this prospect; RXa-5's sweep ends the rest
 async function endFromSaved(db: ScopedDb, line: DemoLine, row: SessionRow) {
-  await finish(db, line, row, { state: row.brain?.state ?? null, cost: row.brain?.cost ?? 0, next: null });
+  await endSession(db, row, { state: row.brain?.state ?? null, cost: row.brain?.cost ?? 0, next: null });
+  await summarize(db, line, row);
 }
 
 /** D-f: the open chat to resume (its last line under 30 minutes old), after ending every other open chat of this client from its saved turns;
@@ -214,9 +219,10 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   if (next?.kind === "transfer") cards.push(next.to === "on_call" ? { kind: "on_call", last4: line.prospect.on_call_phone?.slice(-4) ?? null } : { kind: "team" });
   for (const card of cards) if (card.kind !== "team") await alert(db, line, row, card.kind);
 
-  if (!done) return { said, cards, after: null };
-  await finish(db, line, row, { state, cost, next: next ?? { kind: "hang_up" }, turns: state.turns });
-  return { said, cards, after: await afterChat(db, line, input.session) };
+  // EN822 M1: the receptionist's own end (gas, a yes to on-call, a person in open hours, the 40th line): the session is ended now and the
+  // lines come back at once; the summary waits for End, which the screen asks for next
+  if (done) await endSession(db, row, { state, cost, next: next ?? { kind: "hang_up" }, turns: state.turns });
+  return { said, cards, ended: done };
 }
 
 async function spend(db: ScopedDb, usage: readonly AiUsage[]) {
@@ -241,16 +247,17 @@ async function alert(db: ScopedDb, line: DemoLine, row: SessionRow, kind: "on_ca
   if (added.error) console.error("typed demo: alert not added", { code: added.error.code, kind });
 }
 
-/** End chat (the End button): the session ended with the brain's own outcome, its transcript and summary; then the after-chat panel. An
- *  ended chat answers its panel again. */
+/** End chat (the End button, or the screen right after the receptionist ended the chat): the session ended with the brain's own outcome,
+ *  then the summary written (once), then the after-chat panel. An ended chat answers its panel again. */
 export async function endChat(db: ScopedDb, line: DemoLine, input: { session: string; gen: number }): Promise<AfterChat> {
   const row = await sessionRow(db, input.session);
   if (!row) throw fail(DEMO_WORDS.unavailable);
   if (row.ended_at === null) {
     if (row.socket_gen !== input.gen) throw fail(DEMO_WORDS.ended);
     const state = row.brain?.state ?? null;
-    await finish(db, line, row, { state, cost: row.brain?.cost ?? 0, next: { kind: "hang_up" }, ...(state ? { turns: state.turns } : {}) });
+    await endSession(db, row, { state, cost: row.brain?.cost ?? 0, next: { kind: "hang_up" }, ...(state ? { turns: state.turns } : {}) });
   }
+  await summarize(db, line, row);
   return afterChat(db, line, input.session);
 }
 
