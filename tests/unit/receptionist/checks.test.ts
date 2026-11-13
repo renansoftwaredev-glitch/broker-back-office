@@ -294,5 +294,14 @@ describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
     expect(lineAddress("Yes, the first one, at 405 Elm St apt 2")).toBe("405 Elm St apt 2");
     for (const text of ["Monday at 9 works", "Monday at 9, call me at 610 555 0100", "Monday at 9, I'm on Orchard Lane", "the second one, twelve Oak Drive", "Monday at 9 please"])
       expect(lineAddress(text), text).toBeNull();
+     // EN832 I2: never the tail of a card, phone or SSN number (no digits right before the house number), and nothing from a line holding a
+    // card, an SSN or a card word (addressProblem on the whole line)
+    for (const text of ["Monday at 9, 4242 4242 Main Street", "Monday at 9, my number is 610 555 0100 and I'm on Elm Street", "Monday at 9. My SSN is 123 45 6789 Main Street",
+      "4242 4242 Main Street", "610 555 0100 and I'm on Elm Street", "Monday at 9, my visa ends 4242, 12 Oak Lane"]) expect(lineAddress(text), text).toBeNull();
+    expect(lineAddress("1600 Pennsylvania Avenue")).toBe("1600 Pennsylvania Avenue");
+    // EN832 M3: no split after a road or unit short form, or inside an email (whose link then refuses the address)
+    expect(lineAddress("12 Main St. Apt 4")).toBe("12 Main St. Apt 4");
+    expect(lineAddress("Monday at 9 works. I'm at 12 Main St. Apt 4.")).toBe("12 Main St. Apt 4");
+    expect(lineAddress("Monday at 9, 12 Oak Ln, email me at a@b.com")).toBeNull();
   });
 });

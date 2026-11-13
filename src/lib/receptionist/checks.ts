@@ -430,13 +430,18 @@ export function pickedSlot(text: string, starts: readonly string[], zone: string
 }
 /** DS-8 round 2 (EN829): a street address said in a pick line ("Monday at 9 works. I'm at 12 Orchard Lane in Alburtis."): in one sentence,
  *  its times set aside, from its house number on, naming a road or a unit, that addressTurn reads as an address; else null (code asks for
- *  the address, as before). ponytail: only a house number in digits; one in words ("twelve Oak Drive") is asked for. */
+ *  the address, as before). ponytail: only a house number in digits; one in words ("twelve Oak Drive") is asked for.
+ *  Round 3 (EN832 I2, M3): nothing from a line holding a card, an SSN or a card word (addressProblem on the whole line, as the asked path
+ *  reads its whole turn); no house number with digits right before it (a card's, phone's or SSN's last group); a sentence ends at . ! ? or ;
+ *  before a space or the end, never after a road or unit short form ("12 Main St. Apt 4") or inside an email. */
 export function lineAddress(text: string): string | null {
-  for (const sentence of text.replace(/[’]/g, "'").split(/[.!?;]+/)) {
+  const plain = text.replace(/[’]/g, "'");
+  if (addressProblem(plain) === "sensitive") return null;
+  for (const sentence of plain.split(/(?<!\b(?:st|rd|ave|ln|dr|blvd|ct|pl|apt|ste))[.!?;]+(?=\s|$)/i)) {
     const rest = sentence.replace(MENTION, " ");
-    const at = rest.search(/\b\d{1,6}[a-z]?\s+\p{L}/iu);
-    const held = at === -1 ? "" : rest.slice(at).replace(/[\s,]+$/, "").trim();
-    if (held && namesPlace(held) && addressTurn(held) === "address") return held;
+    const at = rest.search(/(?<!\d[\s.-]*)\b\d{1,6}[a-z]?\s+\p{L}/iu);
+    const held = at === -1 ? "" : rest.slice(at).replace(/[\s,.]+$/, "").trim();
+    if (held && namesPlace(held) && addressTurn(held) === "address" && addressProblem(held) === null) return held;
   }
   return null;
 }
