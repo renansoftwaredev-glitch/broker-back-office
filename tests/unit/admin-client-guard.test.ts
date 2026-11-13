@@ -239,6 +239,22 @@ test("proposals (Audit Task 14): the send reads the draft's audit with the membe
   expect(SERVICE_ROLE.test(readFileSync("src/lib/business-audit/for-proposal.ts", "utf8"))).toBe(false);
 });
 
+// Task DS-4 (EN812 M7, DS-2 review): the demo line's setup reaches the service role in one place, the website pre-fill (its AI guard and
+// count), only through scopedDb; its action checks the owner and reads the prospect with the member's own session first. Save and Make live
+// never reach it (tests/unit/demo/prospect-actions.test.ts runs the actions in that order).
+test("demo line (DS-4): Start checks the owner and reads the prospect as the member before the pre-fill, the one service-role reach, through scopedDb", () => {
+  const actions = readFileSync("src/lib/actions/demo-prospects.ts", "utf8");
+  const prefill = readFileSync("src/lib/demo/prefill.ts", "utf8");
+  expect(SERVICE_ROLE.test(actions)).toBe(false);
+  expect(prefill.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(prefill).toMatch(/scopedDb\(createAdminSupabase\(\), p\.clientId\)/);
+  const start = actions.slice(actions.indexOf("export async function startProspect("));
+  expect(start.indexOf("await ownerSession()")).toBeGreaterThan(-1);
+  expect(start.indexOf("await ownerSession()")).toBeLessThan(start.indexOf("await ownProspect(supabase, agencyId, id)"));
+  expect(start.indexOf("await ownProspect(supabase, agencyId, id)")).toBeLessThan(start.indexOf("prefillFromSite("));
+  expect(actions.match(/prefillFromSite\(/g)).toHaveLength(1); // Start's one call
+});
+
 test("calls (Task 83): the voicemail route reads the call as the member before it reaches the service role, only through scopedDb", () => {
   const route = readFileSync("src/app/(app)/clients/[clientId]/calls/[callId]/voicemail/route.ts", "utf8");
   expect(route.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
