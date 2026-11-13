@@ -1,0 +1,149 @@
+import { expect, test } from "vitest";
+import { demoBand, GOAL_WORDS, type OfficeInput, officeInput, officeParts, packageWords, PART_KEYS, townOf } from "@/lib/demo/office-parts";
+import { TRADES } from "@/lib/demo/trades";
+import { claimProblems, TOOL_WORDS, vendorProblem } from "@/lib/funding/claims";
+
+// Task DS-5 (demo-sprint-spec.md §5 Flow C, §6, §8): the full office's nine parts, in the sales brief's P1b order, each showing the
+// prospect's business; only the receptionist is live, the other eight are sample data; every fixed word passes §8's checks.
+const VALLEY: OfficeInput = {
+  business: "Valley Heating & Air",
+  trade: "hvac",
+  town: "Allentown",
+  services: ["Furnace repair", "AC tune-up"],
+  fee: { cents: 8900, label: "diagnostic" },
+  phone: "+16105550142",
+};
+// every shape the parts take: each trade, with and without a town, services, a fee and a phone
+const INPUTS: OfficeInput[] = [
+  VALLEY,
+  ...TRADES.map((trade, i) => ({
+    business: `Ridge ${trade} Co`,
+    trade,
+    town: i % 2 ? null : "Easton",
+    services: i % 3 ? [] : ["Service call"],
+    fee: i % 2 ? null : { cents: 4950, label: "trip" as const },
+    phone: i % 2 ? null : "+14845550177",
+  })),
+];
+
+// every string a part holds, however deep
+const strings = (value: unknown): string[] =>
+  typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(strings) : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+// §8: no promised outcome ("more jobs", "never miss", a percentage gain) and no voice claim before voice ships
+const PROMISE = /never miss|more (?:jobs|calls|leads|customers|revenue|sales|reviews|bookings)|guarantee|\bincreas|\bboost|\bdouble|\bvoice\b|\bspeaks?\b/i;
+
+test("nine parts in the P1b order", () => {
+  expect(PART_KEYS).toEqual(["receptionist", "text-back", "speed-to-lead", "quote-follow-up", "reminders", "reviews", "invoices", "inbox-brief", "results"]);
+  expect(officeParts(VALLEY).map((p) => p.key)).toEqual([...PART_KEYS]);
+  expect(officeParts(VALLEY).map((p) => p.ownerSays)).toEqual([
+    "We miss calls, or nobody answers after hours",
+    "Missed callers go to the next guy",
+    "Web leads sit for hours",
+    "Quotes go quiet",
+    "No-shows and forgotten appointments",
+    "Our reviews are thin, or bad",
+    "Customers pay late",
+    "I'm buried in the inbox",
+    "I don't know what's working",
+  ]);
+});
+
+test("only the receptionist is live; the other eight are demo data with sample steps", () => {
+  for (const input of INPUTS) {
+    const parts = officeParts(input);
+    expect(parts.filter((p) => !p.demo).map((p) => p.key)).toEqual(["receptionist"]);
+    expect(parts[0]!.steps).toEqual([]);
+    for (const part of parts.slice(1)) expect(part.steps.length, part.key).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test("every part shows the business: in its line, and on a screen of each sample part", () => {
+  for (const input of INPUTS) {
+    for (const part of officeParts(input)) {
+      expect(part.line, part.key).toContain(input.business);
+      if (part.demo) expect(part.steps.some((s) => strings(s).some((t) => t.includes(input.business))), part.key).toBe(true);
+    }
+  }
+});
+
+test("the town and the services show where a part uses them, and the trade's noun stands in for no services", () => {
+  const valley = officeParts(VALLEY);
+  const lead = strings(valley.find((p) => p.key === "speed-to-lead"));
+  expect(lead.some((t) => t.includes("Allentown"))).toBe(true);
+  expect(strings(valley.find((p) => p.key === "text-back")).some((t) => t.includes("Furnace repair"))).toBe(true);
+  expect(strings(valley.find((p) => p.key === "inbox-brief")).some((t) => t.includes("AC tune-up"))).toBe(true);
+  const bare = officeParts({ ...VALLEY, town: null, services: [] });
+  expect(strings(bare.find((p) => p.key === "text-back")).some((t) => t.includes("Furnace repair"))).toBe(true); // "furnace", trades.ts
+  expect(strings(bare).some((t) => /, $|, ·|undefined|null/.test(t))).toBe(false);
+  expect(strings(officeParts({ ...VALLEY, trade: "other", services: [] })).some((t) => t.includes("Service visit"))).toBe(true);
+});
+
+test("the invoice uses the prospect's own fee, and its total adds up", () => {
+  const rows = (input: OfficeInput) => {
+    const screen = officeParts(input).find((p) => p.key === "invoices")!.steps[0]!.screen;
+    const total = screen.find((b) => b.kind === "total");
+    return total?.kind === "total" ? total.rows : [];
+  };
+  expect(rows(VALLEY)).toEqual([["Diagnostic fee", "$89.00"], ["Furnace repair, parts and labor", "$185.00"], ["Total due", "$274.00"]]);
+  expect(rows({ ...VALLEY, fee: { cents: 4950, label: "trip" } })[0]).toEqual(["Trip fee", "$49.50"]);
+  expect(rows({ ...VALLEY, fee: null })).toEqual([["Service visit", "$95.00"], ["Furnace repair, parts and labor", "$185.00"], ["Total due", "$280.00"]]);
+});
+
+test("each part names the package that includes it (§5 Flow C); the rest are Renan's call (§11 Q3)", () => {
+  expect(Object.fromEntries(officeParts(VALLEY).map((p) => [p.key, p.package?.option ?? null]))).toEqual({
+    receptionist: 1,
+    "text-back": 1,
+    "speed-to-lead": null,
+    "quote-follow-up": 2,
+    reminders: 3,
+    reviews: 2,
+    invoices: 3,
+    "inbox-brief": null,
+    results: null,
+  });
+  const [receptionist, , lead] = officeParts(VALLEY);
+  expect(packageWords(receptionist!)).toBe("Included in Option 1, Every call answered.");
+  expect(packageWords(lead!)).toBe("Ask us which package includes this.");
+});
+
+test("the band says it is demo data for this business (§5 Flow C)", () => {
+  expect(demoBand("Valley Heating & Air")).toBe("Demo data: a sample of how this works for Valley Heating & Air. Not real customers or results.");
+});
+
+test("every fixed word passes §8: no tool or vendor name, no promise, no voice claim", () => {
+  const words = [...new Set(INPUTS.flatMap((input) => [...strings(officeParts(input)), demoBand(input.business), ...officeParts(input).map(packageWords)])), ...Object.values(GOAL_WORDS)];
+  expect(words.length).toBeGreaterThan(200);
+  for (const text of words) {
+    expect(claimProblems(text), text).toEqual([]);
+    expect(vendorProblem(text), text).toBe(false);
+    expect(PROMISE.test(text), text).toBe(false);
+    for (const tool of TOOL_WORDS) if (tool !== "AI" && tool !== "A.I.") expect(text.toLowerCase().includes(tool.toLowerCase()), `${tool} in ${text}`).toBe(false);
+  }
+});
+
+test("sample people and links are made up: 555-01xx numbers and example.com addresses only", () => {
+  const words = INPUTS.flatMap((input) => strings(officeParts(input)));
+  for (const text of words) {
+    for (const [phone] of text.matchAll(/\(\d{3}\) \d{3}-\d{4}/g)) expect(phone, text).toMatch(/^\(\d{3}\) 555-01\d\d$/);
+    for (const [host] of text.matchAll(/\b[\w.-]+\.[a-z]{2,}(?=\/|\b)/g)) if (!/^\d/.test(host)) expect(host, text).toMatch(/\.example\.com$/);
+  }
+  expect(words.some((t) => t.includes("(610) 555-0147"))).toBe(true); // the prospect's own area code
+  expect(words.some((t) => t.includes("(484) 555-0147"))).toBe(true);
+});
+
+test("the town is the area's first place name", () => {
+  expect(townOf("Allentown, Bethlehem and Easton")).toBe("Allentown");
+  expect(townOf("Bethlehem & Bath")).toBe("Bethlehem");
+  expect(townOf("Lehigh Valley; Poconos")).toBe("Lehigh Valley");
+  expect(townOf("  Easton  ")).toBe("Easton");
+  expect(townOf("")).toBeNull();
+  expect(townOf(null)).toBeNull();
+});
+
+test("officeInput reads the prospect row and the client's services", () => {
+  const row = { business_name: "Valley Heating & Air", trade: "hvac", area: "Allentown, Easton", fee_cents: 8900, fee_label: "diagnostic", business_phone: "+16105550142" };
+  expect(officeInput(row, ["Furnace repair"])).toEqual({ business: "Valley Heating & Air", trade: "hvac", town: "Allentown", services: ["Furnace repair"], fee: { cents: 8900, label: "diagnostic" }, phone: "+16105550142" });
+  expect(officeInput({ ...row, fee_cents: null, fee_label: null, trade: "boats", area: null, business_phone: null }, []).fee).toBeNull();
+  expect(officeInput({ ...row, trade: "boats" }, []).trade).toBe("other");
+  expect(officeInput({ ...row, fee_label: "none" }, []).fee).toBeNull();
+});

@@ -1,0 +1,209 @@
+import { mkdirSync } from "node:fs";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { claimProblems } from "@/lib/funding/claims";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+
+// Task DS-5 (demo-sprint-spec.md §5 Flow C, §6, §8): the full office, as the owner uses it on a discovery call, by real input only (clicks
+// and the keys). One form entry (Demo line → New, Start, Save), then Full office: nine tiles named by the owner's problem, each with the
+// business; the receptionist tile opens Try it (DS-3's route); each of the other eight opens in one click, under the Demo data band, with
+// Next and Back through its steps, Next part and All parts. Staff get a 404. Axe and no sideways scroll at 1440 and 390, every fixed word
+// through claimProblems (no tool names, no promises); screenshots go to the design record.
+const ownerEmail = "e2e-demo-office-owner@example.com";
+const staffEmail = "e2e-demo-office-staff@example.com";
+const NAME = "E2E Office Valley Heating";
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ds-5"; // the ledger's design record: never staged
+const BAND = `Demo data: a sample of how this works for ${NAME}. Not real customers or results.`;
+const PARTS = [
+  ["receptionist", "We miss calls, or nobody answers after hours", "The receptionist"],
+  ["text-back", "Missed callers go to the next guy", "Missed-call text-back"],
+  ["speed-to-lead", "Web leads sit for hours", "Speed to lead"],
+  ["quote-follow-up", "Quotes go quiet", "Quote follow-up"],
+  ["reminders", "No-shows and forgotten appointments", "Reminders and no-show rebook"],
+  ["reviews", "Our reviews are thin, or bad", "Review requests and replies"],
+  ["invoices", "Customers pay late", "Invoice reminders"],
+  ["inbox-brief", "I'm buried in the inbox", "Inbox and morning brief"],
+  ["results", "I don't know what's working", "Results page"],
+] as const;
+let owner: Credentials;
+let staff: Credentials;
+let id = 0;
+
+const main = (page: Page) => page.locator("main");
+const tiles = (page: Page) => main(page).getByRole("list", { name: "Parts of the office" }).getByRole("listitem");
+const tile = (page: Page, ownerSays: string) => tiles(page).filter({ has: page.getByRole("link", { name: ownerSays, exact: true }) });
+const caption = (page: Page) => main(page).getByTestId("step-count");
+async function shot(page: Page, name: string) {
+  if (!["", "chromium"].includes(test.info().project.name)) return; // one set, from Chromium, when the spec runs in three browsers
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function checks(page: Page, what: string) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${what} does not scroll sideways`).toBe(true);
+  await axe(page);
+  expect(claimProblems(await main(page).innerText()).filter((p) => !/E2E/.test(p)), what).toEqual([]);
+}
+// the field, clicked, then typed into with the keys
+async function typeInto(page: Page, field: Locator, text: string) {
+  await field.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type(text);
+}
+// Reaches the control with Tab. Playwright's WebKit on Windows tabs to text fields only (no link or button), so there the control gets
+// focus directly and the keys still do the rest; Chromium and Firefox prove the Tab order (as demo-line.spec.ts).
+async function tabTo(page: Page, target: Locator) {
+  for (let i = 0; i < 160 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+  if (test.info().project.use.browserName === "webkit" && !(await target.evaluate((el) => el === document.activeElement))) await target.focus();
+  await expect(target).toBeFocused();
+}
+
+test.describe.serial("the full office", () => {
+  test.beforeAll(async () => {
+    await deleteClientsNamed(`${NAME} (Demo)`); // left by an interrupted run
+    owner = await signedUp(ownerEmail, { role: "owner" });
+    staff = await signedUp(staffEmail, { role: "staff" });
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(`${NAME} (Demo)`);
+    for (const email of [ownerEmail, staffEmail]) await deleteUserByEmail(email);
+  });
+
+  test("after one form entry, Full office shows the nine parts by the owner's problem, each with the business", async ({ page }) => {
+    test.setTimeout(180_000);
+    await loginWithMfa(page, owner);
+    await hydrated(page);
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Demo line", exact: true }).click();
+    await expect(page).toHaveURL(/\/agency\/demo$/, { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await main(page).getByRole("link", { name: "New prospect" }).first().click();
+    await expect(page).toHaveURL(/\/agency\/demo\/new$/, { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await typeInto(page, page.getByLabel("Business name"), NAME);
+    await typeInto(page, page.getByLabel("Business phone"), "(610) 555-0142");
+    await page.getByRole("radio", { name: "HVAC" }).click();
+    await typeInto(page, page.getByLabel("Town or area"), "Allentown, Bethlehem and Easton");
+    await page.getByRole("button", { name: "Start" }).click();
+    await expect(main(page).getByRole("status").filter({ hasText: "No website given: fill in the hours and services." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await page.getByLabel("Monday: Open").click();
+    await page.getByRole("radio", { name: "Diagnostic fee" }).click();
+    await typeInto(page, page.getByLabel("Fee in dollars"), "89");
+    await page.getByRole("button", { name: "Save and make live" }).click();
+    await expect(page).toHaveURL(/\/agency\/demo$/, { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    id = localQuery<{ id: number }>(`select id from public.demo_prospects where business_name = '${NAME}'`)[0]!.id;
+
+    const row = main(page).getByRole("listitem").filter({ has: page.getByRole("heading", { name: NAME, exact: true }) });
+    await row.getByRole("link", { name: "Full office" }).click();
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}$`), { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(NAME);
+    await expect(main(page).locator("[data-slot=page-header]")).toContainText("HVAC · Allentown");
+    await expect(tiles(page)).toHaveCount(9);
+    for (const [i, [key, ownerSays, title]] of PARTS.entries()) {
+      const one = tiles(page).nth(i);
+      await expect(one.getByRole("link")).toHaveText(ownerSays);
+      await expect(one, ownerSays).toContainText(title);
+      await expect(one, ownerSays).toContainText(NAME);
+      await expect(one.getByRole("link")).toHaveAttribute("href", `/agency/demo/${id}/${key}`);
+      await expect(one, ownerSays).toContainText(key === "receptionist" ? "Live" : "Sample data");
+    }
+    await expect(main(page).getByText(BAND)).toHaveCount(0); // the overview is not a sample screen; each sample part carries the band
+  });
+
+  test("each sample part opens in one click under the Demo data band, with Next and Back through its steps, Next part and All parts", async ({ page }) => {
+    test.setTimeout(240_000);
+    await loginWithMfa(page, owner);
+    await page.goto(`/agency/demo/${id}`);
+    await hydrated(page);
+    for (const [i, [key, ownerSays, title]] of PARTS.entries()) {
+      if (key === "receptionist") continue;
+      await tile(page, ownerSays).getByRole("link").click();
+      await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/${key}$`), { timeout: PAGE_LOAD_MS });
+      await hydrated(page);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      await expect(main(page).getByRole("note").filter({ hasText: BAND })).toHaveCount(1);
+      const screen = main(page).getByRole("region", { name: "Sample screen" });
+      await expect(screen).toContainText("Sample data");
+      await expect(main(page)).toContainText(NAME);
+      await expect(caption(page)).toHaveText(/^Step 1 of \d$/);
+      const steps = Number((await caption(page).innerText()).match(/of (\d)/)![1]);
+      await main(page).getByRole("button", { name: "Next step" }).click();
+      await expect(caption(page)).toHaveText(`Step 2 of ${steps}`);
+      await expect(main(page).getByRole("list", { name: "Steps" }).getByRole("button").nth(1)).toHaveAttribute("aria-current", "step");
+      await main(page).getByRole("button", { name: "Previous step" }).click();
+      await expect(caption(page)).toHaveText(`Step 1 of ${steps}`);
+      await main(page).getByRole("list", { name: "Steps" }).getByRole("button").last().click();
+      await expect(caption(page)).toHaveText(`Step ${steps} of ${steps}`);
+      await expect(main(page).getByRole("button", { name: "Next step" })).toHaveAttribute("aria-disabled", "true");
+      const next = PARTS[i + 1];
+      if (next) await expect(main(page).getByRole("link", { name: `Next part: ${next[2]}` })).toHaveAttribute("href", `/agency/demo/${id}/${next[0]}`);
+      else await expect(main(page).getByRole("link", { name: /^Next part/ })).toHaveCount(0);
+      await main(page).getByRole("link", { name: "All parts" }).click();
+      await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}$`), { timeout: PAGE_LOAD_MS });
+      await hydrated(page);
+    }
+    // Next part, by a click
+    await tile(page, "Missed callers go to the next guy").getByRole("link").click();
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/text-back$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await main(page).getByRole("link", { name: "Next part: Speed to lead" }).click();
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/speed-to-lead$`), { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead");
+  });
+
+  test("with the keys only: Full office, a part, its steps and Next part", async ({ page }) => {
+    test.setTimeout(180_000);
+    await loginWithMfa(page, owner);
+    await page.goto("/agency/demo");
+    await hydrated(page);
+    await tabTo(page, main(page).getByRole("listitem").filter({ hasText: NAME }).getByRole("link", { name: "Full office" }));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await tabTo(page, tile(page, "Quotes go quiet").getByRole("link"));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/quote-follow-up$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    const nextStep = main(page).getByRole("button", { name: "Next step" });
+    await tabTo(page, nextStep);
+    await page.keyboard.press("Enter");
+    await expect(caption(page)).toHaveText(/^Step 2 of /);
+    await page.keyboard.press("Enter");
+    await expect(caption(page)).toHaveText(/^Step 3 of /);
+    await tabTo(page, main(page).getByRole("button", { name: "Previous step" }));
+    await page.keyboard.press("Space");
+    await expect(caption(page)).toHaveText(/^Step 2 of /);
+    await tabTo(page, main(page).getByRole("list", { name: "Steps" }).getByRole("button").nth(3));
+    await page.keyboard.press("Enter");
+    await expect(caption(page)).toHaveText(/^Step 4 of /);
+    await tabTo(page, main(page).getByRole("link", { name: "Next part: Reminders and no-show rebook" }));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/agency/demo/${id}/reminders$`), { timeout: PAGE_LOAD_MS });
+  });
+
+  test("owners only: staff get a 404 at the overview and a part; an unknown part is a 404", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    for (const path of [`/agency/demo/${id}`, `/agency/demo/${id}/text-back`]) expect((await page.goto(path))?.status(), `staff ${path}`).toBe(404);
+    await page.context().clearCookies();
+    await loginWithMfa(page, owner);
+    for (const path of [`/agency/demo/${id}/nope`, `/agency/demo/0`, `/agency/demo/x/text-back`]) expect((await page.goto(path))?.status(), `owner ${path}`).toBe(404);
+  });
+
+  test("the overview and three parts pass axe with no sideways scroll at 1440 and 390", async ({ page }) => {
+    test.setTimeout(180_000);
+    await loginWithMfa(page, owner);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const [path, name] of [["", "overview"], ["/text-back", "text-back"], ["/quote-follow-up", "quote-follow-up"], ["/results", "results"]] as const) {
+        await page.goto(`/agency/demo/${id}${path}`);
+        await hydrated(page);
+        await checks(page, `${name} at ${width}`);
+        await shot(page, `${name}-${width}`);
+      }
+      // a later step, whose screen differs
+      await main(page).getByRole("button", { name: "Next step" }).click();
+      await expect(caption(page)).toHaveText(/^Step 2 of /);
+      await checks(page, `results step 2 at ${width}`);
+    }
+  });
+});
