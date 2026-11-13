@@ -12,7 +12,7 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
 import { localDate } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
@@ -581,11 +581,20 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       const money = moneyQuestion(event.text, services, ctx.business); // fix round 2 (Ruling EN588 R1): the business's own name is no money term
+      // DS-8 round 2 (EN829): a line naming exactly one time on offer picks it by code, whatever the model would ask (find_times again, on
+      // staging); its read-back and the caller's yes book it. Never once a booking is made or in flight (the model answers a second one)
+      const onOffer = s.slots.length > 0 && s.booked === 0 && !s.waiting.includes("book");
+      const pick = onOffer ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone) : null;
       // DS-1 (EN808): the fee line only with a fee set, never the model's
       if (money === "price" && fee) say(LINES.feeQuote(fee));
       else if (money === "price") followUp(LINES.price);
       else if (money === "topic") handover("topic");
-      else ask();
+      else if (pick !== null) {
+        // the address said with it is held as an asked one is (the same checks, masking and read-back), else bookChoice asks for it
+        const held = s.slots[pick - 1]!.address && s.address === null ? lineAddress(event.text) : null;
+        if (held !== null && addressProblem(held, ctx.business) === null) s.address = held;
+        bookChoice(pick);
+      } else ask();
       break;
     }
 

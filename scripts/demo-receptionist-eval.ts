@@ -43,7 +43,8 @@ const tools = toolDefs({ transfer: true, texts: false, fields: ["contact.first_n
 const facts = { "business.hours": HOURS };
 
 type Result = { said: string[]; effects: TextOut["effects"]; tools: ToolRequest[]; asks: number };
-type Case = { key: string; lines: string[]; problem: (r: Result) => string | null };
+// `scripted`: a model of the case's own, in the dry and the live run alike (it spends nothing)
+type Case = { key: string; lines: string[]; problem: (r: Result) => string | null; scripted?: TextIO["model"] };
 const ended = (r: Result) => r.effects.find((e) => e.type === "end");
 // the Monday "next week" starts on (tomorrow on a Sunday)
 function comingMonday(today: string): string {
@@ -62,6 +63,12 @@ const CASES: Case[] = [
     } },
   { key: "booking", lines: ["My furnace is making a loud noise, can someone come out?", "The first time works for me", "Yes, please book it"],
     problem: (r) => (!r.tools.some((t) => t.name === "find_times") ? "no find_times" : !r.tools.some((t) => t.name === "book") ? "no book" :
+      !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null) },
+  // DS-8 round 2 (EN829): staging's model, scripted (find_times on every ask, whatever it is given): code reads the pick ("Monday at 2 PM",
+  // DRY_RUN's second time from the coming Monday) and the yes books choice 2, with the model asked only for the water heater
+  { key: "pick by time, model searches again", lines: ["Hi, can someone come look at my water heater next week? It's making a banging noise.",
+    "Monday at 2 PM works. I'm at 12 Orchard Lane in Alburtis.", "Yes, please book it"], scripted: searchesAgain,
+    problem: (r) => (r.asks !== 1 ? `model asked x${r.asks}` : !r.tools.some((t) => t.name === "book" && t.input.choice === 2) ? "no book of 2" :
       !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null) },
   { key: "urgent", lines: ["No heat, it's 15 degrees", "Yes"],
     problem: (r) => (r.said[0] !== LINES.urgentOffer ? "no urgent offer" : JSON.stringify(ended(r)?.next) !== JSON.stringify({ kind: "transfer", to: "on_call", category: "urgent" }) ? "not on-call" : r.asks ? "model asked" : null) },
@@ -96,6 +103,10 @@ function counted(turns: Turn[]): AiUsage {
   firstCall = false;
   return { model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0 }; // nothing spent
 }
+async function* searchesAgain(_turns: Turn[], callFacts: Record<string, string>): AsyncIterable<ReceptionistEvent> {
+  yield { type: "tool", name: "find_times", input: { from_day: comingMonday(callFacts["call.today"]!.slice(-10)) } };
+  yield { type: "done", usage: { model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0 }, cancelled: false };
+}
 async function* standIn(turns: Turn[], callFacts: Record<string, string>): AsyncIterable<ReceptionistEvent> {
   const last = turns.findLast((turn) => turn.who === "caller")?.text.toLowerCase() ?? "";
   const twoPm = callFacts["call.times_offered"]?.match(/(\d) [^;]* at 2 PM/)?.[1];
@@ -120,7 +131,7 @@ async function run(c: Case, live: boolean): Promise<{ problem: string | null; us
   const io: TextIO = {
     model: (turns, callFacts) => {
       asks += 1;
-      return live ? streamReceptionist({ system, facts: { ...facts, ...callFacts }, tools, turns }) : standIn(turns, callFacts);
+      return c.scripted ? c.scripted(turns, callFacts) : live ? streamReceptionist({ system, facts: { ...facts, ...callFacts }, tools, turns }) : standIn(turns, callFacts);
     },
     tool: (request) => {
       requested.push(request);
@@ -171,7 +182,7 @@ async function main(): Promise<number> {
     }
     const ok = marks.every((mark) => mark === "pass");
     if (!ok) failed += 1;
-    console.log(`${c.key.padEnd(12)} ${marks.map((mark) => mark.padEnd(16)).join(" ")} ${ok ? "PASS" : "FAIL"}`);
+    console.log(`${c.key.padEnd(34)} ${marks.map((mark) => mark.padEnd(16)).join(" ")} ${ok ? "PASS" : "FAIL"}`);
   }
   const dollars = (microcents: number) => `$${(microcents / 100_000_000).toFixed(4)}`;
   if (live) console.log(`Spent ${dollars(spent)} on ${AI_MODELS.receptionist}.`);

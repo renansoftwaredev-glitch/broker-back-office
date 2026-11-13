@@ -6,6 +6,7 @@ import { AI_MODELS, AiError, type AiUsage, type ReceptionistEvent, runAiStructur
 import { type Context, initialState, type State, step } from "@/lib/receptionist/brain";
 import { sentenceProblem } from "@/lib/receptionist/checks";
 import { LINES } from "@/lib/receptionist/lines";
+import { maskVoice } from "@/lib/receptionist/numbers";
 import { runTurn, type TextIO } from "@/lib/receptionist/text-runner";
 import type { Slot, ToolRequest, ToolResult } from "@/lib/receptionist/tools";
 import { at, context, T0 } from "./fixtures";
@@ -56,15 +57,16 @@ const TIMES = LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM", "Wednesday at 1
 
 describe("the six behaviours through the text runner", () => {
   it("books: the model asks find_times, code reads the times, asks the address, reads it back, and a yes books it", async () => {
-    const { io, model, tools } = fake([asks("find_times", {}), asks("book", { choice: 1 })], (r) => (r.name === "find_times" ? { ok: true, slots: SLOTS } : { ok: true }));
+    // DS-8 round 2: "The first one, please" is code's pick, so the model is asked once
+    const { io, model, tools } = fake([asks("find_times", {})], (r) => (r.name === "find_times" ? { ok: true, slots: SLOTS } : { ok: true }));
     const call = await chat(["My furnace is making a loud noise, can someone come out?", "The first one, please", "12 Main Street", "Yes"], demo(), io);
     expect(call.said).toEqual([[TIMES], [LINES.address], [LINES.thanks, "That's Tuesday at 9 AM for Furnace tune-up, at 12 Main Street. Should I book it?"], [LINES.booked("Tuesday at 9 AM")]]);
-    expect(model).toHaveBeenCalledTimes(2);
+    expect(model).toHaveBeenCalledTimes(1);
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
     expect(tools[1]).toMatchObject({ name: "book", input: { choice: 1 }, slot: SLOTS[0], address: "12 Main Street" });
     expect(call.state.outcome).toBe("booked");
     expect(call.effects).toEqual([]);
-    expect(call.usage).toEqual([USAGE, USAGE]);
+    expect(call.usage).toEqual([USAGE]);
   });
 
   it("urgent words: code offers the on-call team at once; a yes puts the caller through (no model call)", async () => {
@@ -320,13 +322,14 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
   const OFFER: Slot[] = ["2026-11-13T21:00:00Z", "2026-11-16T14:00:00Z", "2026-11-16T17:00:00Z"].map((start) => ({ start, serviceId: 1, calendarId: 2, fee: false, address: true }));
   const ctx = demo({ zone: "America/New_York", startedAt: NOW, fee: null, services: [{ id: 1, name: "Diagnostic visit", priceCents: null, deposit: false }] });
   const OFFERED = "1 Friday at 4 PM (Diagnostic visit); 2 Monday at 9 AM (Diagnostic visit); 3 Monday at 12 PM (Diagnostic visit)";
-
-  it("the model is given today and the times on offer by number; its book of the time named books it with the address", async () => {
-    // the staging model's moves: times for the water heater; then, with no times it can see on offer, a check of the service and find_times
-    // again (what staging showed); given the times by number, book the one the caller named
+  const WATER_HEATER = "Hi, can someone come look at my water heater next week? It's making a banging noise.";
+  const TIMES_READ = ["Sure, I can help set up a visit.", "I have Friday at 4 PM, Monday at 9 AM, or Monday at 12 PM."];
+  // the staging model's moves: times for the water heater; then, with no times it can see on offer (or, `blind`, whatever it is given), a
+  // check of the service and find_times again (what staging showed); given the times by number, book the "Monday at 9 AM" one
+  const staging = (blind = false) => {
     const model = vi.fn<TextIO["model"]>(async function* (turns, facts) {
       const caller = turns.findLast((turn) => turn.who === "caller")!.text;
-      const choice = facts?.["call.times_offered"]?.match(/(\d) Monday at 9 AM/)?.[1];
+      const choice = blind ? undefined : facts?.["call.times_offered"]?.match(/(\d) Monday at 9 AM/)?.[1];
       if (/water heater/.test(caller)) yield* [{ type: "sentence", text: "Sure, I can help set up a visit." }, { type: "tool", name: "find_times", input: {} }] as const;
       else if (choice) yield { type: "tool", name: "book", input: { choice: Number(choice) } };
       else yield* [{ type: "sentence", text: "I'd like to be sure I have the right service." }, { type: "sentence", text: "Would you like me to check times for a diagnostic visit to look at the noise?" },
@@ -336,10 +339,14 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     const tools: ToolRequest[] = [];
     let clock = NOW;
     const io: TextIO = { model, tool: async (r) => (tools.push(r), r.name === "find_times" ? { ok: true, slots: OFFER } : { ok: true }), now: () => (clock += 100) };
-    const call = await chat(["Hi, can someone come look at my water heater next week? It's making a banging noise.", "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.",
-      "12 Orchard Lane in Alburtis", "Yes"], ctx, io, initialState(), NOW);
+    return { model, tools, io };
+  };
+
+  it("a pick code cannot read goes to the model, given today and the times by number; its book books it, the address asked for", async () => {
+    const { model, tools, io } = staging();
+    const call = await chat([WATER_HEATER, "Let's do the Monday morning one.", "12 Orchard Lane in Alburtis", "Yes"], ctx, io, initialState(), NOW);
     expect(call.said).toEqual([
-      ["Sure, I can help set up a visit.", "I have Friday at 4 PM, Monday at 9 AM, or Monday at 12 PM."],
+      TIMES_READ,
       [LINES.address],
       [LINES.thanks, "That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"],
       [LINES.booked("Monday at 9 AM")],
@@ -348,6 +355,30 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]); // the fixture allows code's address field
     expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "12 Orchard Lane in Alburtis" });
     expect(call.state.outcome).toBe("booked");
+  });
+
+  // round 2 (EN829): the demo never rests on the prompt alone
+  it("pick by time, model searches again: code reads the pick and the address in the line, and a yes books choice 2", async () => {
+    const { model, tools, io } = staging(true);
+    const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.", "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
+    expect(model).toHaveBeenCalledTimes(1); // the water heater line's only: the pick and the yes are code's
+    expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
+    expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "12 Orchard Lane in Alburtis" });
+    expect(tools[2]).toMatchObject({ name: "set_field", input: { key: "contact.service_address", value: "12 Orchard Lane in Alburtis" } });
+    // the stored read-back is masked as an asked one is (§8.7: maskVoice; a short house number is no number run)
+    expect(call.state.turns.find((turn) => turn.text.startsWith("That's Monday"))?.text).toBe(LINES.readBack("Monday at 9 AM", "Diagnostic visit", maskVoice("12 Orchard Lane in Alburtis")));
+  });
+
+  it("a pick with no address in it asks for the address; a line naming two times, or another day, is the model's", async () => {
+    const asked = staging(true);
+    expect((await chat([WATER_HEATER, "the second one"], ctx, asked.io, initialState(), NOW)).said).toEqual([TIMES_READ, [LINES.address]]);
+    for (const line of ["Monday at 9 or 12?", "Monday at 9 or Tuesday?", "Monday"]) {
+      const { model, io } = staging(true);
+      const call = await chat([WATER_HEATER, line], ctx, io, initialState(), NOW);
+      expect(model, line).toHaveBeenCalledTimes(2);
+      expect(call.said[1]!.at(-1), line).toBe(TIMES_READ[1]);
+    }
   });
 });
 

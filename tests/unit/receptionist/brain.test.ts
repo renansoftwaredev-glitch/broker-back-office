@@ -539,7 +539,19 @@ describe("the model's tools: code decides (§8.4)", () => {
     const no = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("no, wait", 4_000)]);
     expect(no.said.at(-1)).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
     expect(tools(no.commands).map((t) => t.name)).toEqual(["find_times"]);
-    expect(asks(no.commands)).toHaveLength(3);
+    expect(asks(no.commands)).toHaveLength(2); // DS-8 round 2: "Tuesday at 9" is code's pick, with no model asked
+  });
+
+  it("DS-8 round 2 (EN829): a line naming one time on offer is read back by code with no model asked; never once a booking is made or in flight", () => {
+    const pick = run([...offered(), turn("Tuesday at 2 works", 3_000)]);
+    expect(pick.said.slice(1)).toEqual([LINES.fee, "That's Tuesday at 2 PM for Furnace tune-up. Should I book it?"]);
+    expect(asks(pick.commands)).toHaveLength(1); // the tune-up turn's only
+    // "Tuesday at 2 too" after a booking is a second one: the model answers it (and code refuses a second book), never code's read-back
+    const yes = [...offered(), turn("Tuesday at 9", 3_000), heard(3_900), turn("yes", 4_000)];
+    const made = run([...yes, { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("Tuesday at 2 too", 6_000)]);
+    expect(asks(made.commands)).toHaveLength(2);
+    expect(tools(made.commands).filter((t) => t.name === "book")).toHaveLength(1);
+    expect(asks(run([...yes, turn("Tuesday at 2 too", 4_500)]).commands)).toHaveLength(2);
   });
 
   it("book refuses a deposit service (its booking page), a time code did not offer, and a second booking", () => {
