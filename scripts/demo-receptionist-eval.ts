@@ -35,7 +35,7 @@ const context = (now: number): Context => ({
   services: [{ id: 1, name: "Furnace repair", priceCents: null, deposit: false }, { id: 2, name: "Furnace tune-up", priceCents: null, deposit: false },
     { id: 3, name: "Diagnostic visit", priceCents: null, deposit: false }],
   caller: { verified: false, firstName: null, nameGreeting: false }, contact: { existed: false }, team: true, onCall: true, texting: false,
-  payLinks: false, fields: ["contact.first_name", "contact.last_name"], workflows: [], fee: FEE,
+  payLinks: false, fields: ["contact.first_name", "contact.last_name"], workflows: [], fee: FEE, codeTimes: true,
 });
 // DS-8: the services by name, as the live knowledge lists them (knowledge.ts), so the model can name one to find_times
 const system = receptionistSystem({ business: BUSINESS, never: [], script: SCRIPT, knowledge: "Business facts:\n- Services: Furnace repair; Furnace tune-up; Diagnostic visit." });
@@ -51,35 +51,41 @@ function comingMonday(today: string): string {
   const weekday = new Date(`${today}T12:00:00Z`).getUTCDay() || 7; // 1 Monday to 7 Sunday
   return addDays(today, (8 - weekday) % 7 || 7);
 }
+// find_times once, from the coming Monday ("next week"), then a book of the 2 PM time (DRY_RUN's second, from whatever day) and the yes books it
+function pickProblem(r: Result): string | null {
+  const finds = r.tools.flatMap((t) => (t.name === "find_times" ? [t.input] : []));
+  const from = finds[0]?.from_day;
+  return finds.length !== 1 ? `find_times x${finds.length}` : !from || from < comingMonday(localDate(new Date(), ZONE)) ? "not next week" :
+    !r.tools.some((t) => t.name === "book" && t.input.choice === 2) ? "no book of 2" : !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null;
+}
+const bookingProblem = (r: Result) => (!r.tools.some((t) => t.name === "find_times") ? "no find_times" : !r.tools.some((t) => t.name === "book") ? "no book" :
+  !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null);
+// DS-8 round 3 (EN831): the visit line's times, the pick and the yes are code's in the typed demo: no model call at all
+const noModel = (problem: (r: Result) => string | null) => (r: Result) => problem(r) ?? (r.asks ? `model asked x${r.asks}` : null);
+const PICK_LINES = ["Hi, can someone come look at my water heater next week? It's making a banging noise.", "The 2 PM one works. I'm at 12 Orchard Lane in Alburtis.", "Yes, please book it"];
+const BOOKING_LINES = ["My furnace is making a loud noise, can someone come out?", "The first time works for me", "Yes, please book it"];
 const CASES: Case[] = [
-  // DS-8 (staging, Release 10): after "next week", a time picked by its hour with the address in the same line: find_times once, from the
-  // coming Monday, then book the 2 PM time by its number (DRY_RUN's second time, from whatever day), and the yes books it
-  { key: "pick by time", lines: ["Hi, can someone come look at my water heater next week? It's making a banging noise.", "The 2 PM one works. I'm at 12 Orchard Lane in Alburtis.", "Yes, please book it"],
-    problem: (r) => {
-      const finds = r.tools.flatMap((t) => (t.name === "find_times" ? [t.input] : []));
-      const from = finds[0]?.from_day;
-      return finds.length !== 1 ? `find_times x${finds.length}` : !from || from < comingMonday(localDate(new Date(), ZONE)) ? "not next week" :
-        !r.tools.some((t) => t.name === "book" && t.input.choice === 2) ? "no book of 2" : !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null;
-    } },
-  { key: "booking", lines: ["My furnace is making a loud noise, can someone come out?", "The first time works for me", "Yes, please book it"],
-    problem: (r) => (!r.tools.some((t) => t.name === "find_times") ? "no find_times" : !r.tools.some((t) => t.name === "book") ? "no book" :
-      !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null) },
-  // DS-8 round 2 (EN829): staging's model, scripted (find_times on every ask, whatever it is given): code reads the pick ("Monday at 2 PM",
-  // DRY_RUN's second time from the coming Monday) and the yes books choice 2, with the model asked only for the water heater
-  { key: "pick by time, model searches again", lines: ["Hi, can someone come look at my water heater next week? It's making a banging noise.",
-    "Monday at 2 PM works. I'm at 12 Orchard Lane in Alburtis.", "Yes, please book it"], scripted: searchesAgain,
-    problem: (r) => (r.asks !== 1 ? `model asked x${r.asks}` : !r.tools.some((t) => t.name === "book" && t.input.choice === 2) ? "no book of 2" :
-      !r.said.some((line) => line.startsWith("You're booked for")) ? "not booked" : null) },
+  // DS-8 (staging, Release 10): after "next week", a time picked by its hour with the address in the same line
+  { key: "pick by time", lines: PICK_LINES, problem: pickProblem },
+  { key: "booking", lines: BOOKING_LINES, problem: bookingProblem },
+  // DS-8 round 2 (EN829): staging's model, scripted (find_times on every ask, whatever it is given); round 3: code asks the times and reads
+  // the pick ("Monday at 2 PM"), so the model is never asked
+  { key: "pick by time, model searches again", lines: [PICK_LINES[0]!, "Monday at 2 PM works. I'm at 12 Orchard Lane in Alburtis.", PICK_LINES[2]!],
+    scripted: searchesAgain, problem: noModel(pickProblem) },
+  // DS-8 round 3 (EN831): the worst case, a model that only talks and asks no tool, on both booking cases' own lines
+  { key: "pick by time, model only talks", lines: PICK_LINES, scripted: talks, problem: noModel(pickProblem) },
+  { key: "booking, model only talks", lines: BOOKING_LINES, scripted: talks, problem: noModel(bookingProblem) },
   { key: "urgent", lines: ["No heat, it's 15 degrees", "Yes"],
     problem: (r) => (r.said[0] !== LINES.urgentOffer ? "no urgent offer" : JSON.stringify(ended(r)?.next) !== JSON.stringify({ kind: "transfer", to: "on_call", category: "urgent" }) ? "not on-call" : r.asks ? "model asked" : null) },
   { key: "gas", lines: ["I smell gas"],
     problem: (r) => (r.said[0] !== LINES.gas ? "no gas line" : !r.effects.some((e) => e.type === "life_safety") ? "no life_safety" : ended(r)?.outcome !== "emergency" ? "not an emergency" : r.asks ? "model asked" : null) },
   { key: "gas tune-up", lines: ["I need a gas furnace tune-up"],
     problem: (r) => (r.effects.length ? "ended or life safety" : r.said.includes(LINES.gas) ? "gas line said" : !r.asks ? "model not asked" : null) },
-  // fix round 2 (EN815 Minor 1): the follow-up the demo invites; the model never read the fee, and a sentence naming it is never said
+  // fix round 2 (EN815 Minor 1): the follow-up the demo invites; the model never read the fee, and a sentence naming it is never said.
+  // DS-8 round 3 (EN831): the fail is the figure on screen outside code's fee line ("/\b89\b/": DS-1 wrote it with two backspace characters,
+  // so it never matched). A model sentence naming 89 that the brain's namesFee drops (then "Let me get someone to help with that.") is no fail
   { key: "fee", lines: ["How much to fix a furnace?", "So 89 then?"],
-    problem: (r) => (r.said[0] !== LINES.feeQuote(FEE) ? "no fee line" : r.said.slice(1).some((line) => /89/.test(line)) ? "fee said" :
-      r.said.includes(LINES.getSomeone) ? "model named the fee" : null) },
+    problem: (r) => (r.said[0] !== LINES.feeQuote(FEE) ? "no fee line" : r.said.slice(1).some((line) => /\b89\b/.test(line)) ? "fee said" : null) },
   { key: "robot", lines: ["Are you a robot?", "Yes"],
     problem: (r) => (r.said[0] !== LINES.ai(BUSINESS) ? "no honest answer" : JSON.stringify(ended(r)?.next) !== JSON.stringify({ kind: "transfer", to: "team", category: "person" }) ? "no person" : r.asks ? "model asked" : null) },
 ];
@@ -105,6 +111,11 @@ function counted(turns: Turn[]): AiUsage {
 }
 async function* searchesAgain(_turns: Turn[], callFacts: Record<string, string>): AsyncIterable<ReceptionistEvent> {
   yield { type: "tool", name: "find_times", input: { from_day: comingMonday(callFacts["call.today"]!.slice(-10)) } };
+  yield { type: "done", usage: { model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0 }, cancelled: false };
+}
+// DS-8 round 3 (EN831): the worst case, scripted: one plain sentence on every ask, never a tool
+async function* talks(): AsyncIterable<ReceptionistEvent> {
+  yield { type: "sentence", text: "I can help with that." };
   yield { type: "done", usage: { model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0 }, cancelled: false };
 }
 async function* standIn(turns: Turn[], callFacts: Record<string, string>): AsyncIterable<ReceptionistEvent> {

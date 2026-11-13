@@ -328,7 +328,6 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
   // find_times again (what staging showed); given the times by number, book the "Monday at 9 AM" one
   const staging = (blind = false) => {
     const model = vi.fn<TextIO["model"]>(async function* (turns, facts) {
-      const caller = turns.findLast((turn) => turn.who === "caller")!.text;
       const choice = blind ? undefined : facts?.["call.times_offered"]?.match(/(\d) Monday at 9 AM/)?.[1];
       if (choice) yield { type: "tool", name: "book", input: { choice: Number(choice) } };
       else yield* [{ type: "sentence", text: "I'd like to be sure I have the right service." }, { type: "sentence", text: "Would you like me to check times for a diagnostic visit to look at the noise?" },
