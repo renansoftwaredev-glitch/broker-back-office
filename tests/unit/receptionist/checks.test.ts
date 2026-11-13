@@ -7,8 +7,10 @@ import {
   END_CALL_PHRASES,
   identityQuestion,
   lifeSafety,
+  lineAddress,
   moneyQuestion,
   notMe,
+  pickedSlot,
   RECEPTIONIST_VENDORS,
   saidYes,
   sentenceProblem,
@@ -246,5 +248,40 @@ describe("§10.10: \"That's not me\" (RXb-3)", () => {
       "I'm calling about my mom's furnace.", "Hi, yes, I need a tune-up.", "Yeah, Tuesday works.", "Hi, this is Ana, I need a tune-up.", "the wrong man came last time",
       "Yes, this is her.", "This is him."]) // "this is her": the phone idiom for "speaking"
       expect(notMe(text, "Ana"), text).toBe(false);
+  });
+});
+
+// DS-8 round 2 (EN829): the one offered time a caller's line names, read by code; never a guess
+describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
+  // staging's offer, New York: Friday at 4 PM, Monday at 9 AM, Monday at 12 PM
+  const OFFER = ["2026-11-13T21:00:00Z", "2026-11-16T14:00:00Z", "2026-11-16T17:00:00Z"];
+  const pick = (text: string) => pickedSlot(text, OFFER, "America/New_York");
+
+  it("a weekday with its hour, in any order and in words, or its place in the order read, names that one time", () => {
+    for (const text of ["Monday at 9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.",
+      "Yes, a diagnostic visit Monday at 9 AM please", "Is Monday at 9 still open?", "second", "The second one, please"]) expect(pick(text), text).toBe(2);
+    for (const text of ["the first one", "Friday at 4 works", "Ok, the first one"]) expect(pick(text), text).toBe(1);
+    for (const text of ["the last one", "Monday at noon", "Monday at 12 PM is good"]) expect(pick(text), text).toBe(3);
+  });
+
+  it("none, more than one, another day or time, a no or a change is no pick", () => {
+    for (const text of [
+      "Monday works", "9 works", "Friday", "Monday at 10", "Tuesday at 9", "tomorrow at 9", "Monday at 9 PM", // none, or no weekday and hour
+      "Monday at 9 or Tuesday?", "Monday at 9 or 12?", "the first one or the second", "Monday at 9, Friday at 4", "the first one, Monday at 9", // more
+      "Not Monday at 9", "Monday at 9 doesn't work", "No, Monday at 9 is too early", "Monday at 9 can't work", // a no
+      "Can we move it to Monday at 9 instead?", "Something later than Monday at 9", "Monday at 9 next week", "the weekend", // a change
+      "Give me a second", "First, how much is it?", "This is my first time calling", "Hi, my water heater is banging",
+    ]) expect(pick(text), text).toBeNull();
+    expect(pickedSlot("Monday at 9", [], "America/New_York")).toBeNull();
+    // two offered times alike (two calendars): "Monday at 9" names both, so neither
+    expect(pickedSlot("Monday at 9", [OFFER[1]!, OFFER[1]!], "America/New_York")).toBeNull();
+  });
+
+  it("lineAddress: a street address said in the pick line, its times set aside; none without a house number in digits and a road", () => {
+    expect(lineAddress("Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.")).toBe("12 Orchard Lane in Alburtis");
+    expect(lineAddress("Monday at 9, 12 Oak Drive, Alburtis")).toBe("12 Oak Drive, Alburtis");
+    expect(lineAddress("Yes, the first one, at 405 Elm St apt 2")).toBe("405 Elm St apt 2");
+    for (const text of ["Monday at 9 works", "Monday at 9, call me at 610 555 0100", "Monday at 9, I'm on Orchard Lane", "the second one, twelve Oak Drive", "Monday at 9 please"])
+      expect(lineAddress(text), text).toBeNull();
   });
 });

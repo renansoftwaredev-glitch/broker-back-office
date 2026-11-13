@@ -378,6 +378,44 @@ export function yesTo(text: string, start: string, zone: string, address: string
     (address === null && /\b\d{1,2}\b/.test(rest) && !namesPlace(rest));
   return { change, rest };
 }
+// DS-8 round 2 (EN829): a place in the order read, with "one" ("the first one", "last option"), or as the whole line ("second", "The
+// second, please"), so "First, how much?", "give me a second" and "my first time calling" name none
+const ORDINAL_ONE = /\b(first|second|third|last)\s+(?:one|option|slot|choice)\b/gi;
+const ORDINAL_ALONE = /^\s*(?:(?:yes|yeah|ok|okay|sure)[\s,]+)?(?:the\s+)?(first|second|third|last)(?:\s+(?:time|please))?[\s,]*(?:please)?[\s.!]*$/i;
+// a line weighing another time ("Monday at 9 or 12?") or turning one down ("doesn't", "can't")
+const NOT_A_PICK = /\b(?:or|either|neither|except|besides|unless)\b|n't\b/i;
+const PLACES = ["first", "second", "third"];
+/** DS-8 round 2 (EN829): the one time on offer the caller's line names, by its number (1 to 3), else null: its weekday and hour ("Monday at
+ *  9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at noon") or its place in the order read ("the first one", "second", "the last
+ *  one"). Never a guess: a line naming none or more than one, a day or time that time is not, a no, another option, or a change (CHANGE,
+ *  the weekend and lunch words) names none, and the model answers it. */
+export function pickedSlot(text: string, starts: readonly string[], zone: string): number | null {
+  const plain = text.replace(/[’]/g, "'");
+  if (NO.test(plain) || NOT_A_PICK.test(plain) || CHANGE.test(plain) || DAY_WORD.test(plain)) return null;
+  const mentions = (plain.match(MENTION) ?? []).map((mention) => mention.toLowerCase());
+  const places = new Set([...plain.matchAll(ORDINAL_ONE), ...[ORDINAL_ALONE.exec(plain)].filter((m) => m !== null)].map((m) => m[1]!.toLowerCase()));
+  const timed = mentions.some((m) => DAY_SAID.test(m)) && mentions.some((m) => CLOCK.test(m) || /\b(?:noon|midday|midnight)\b/.test(m));
+  if (!timed && places.size === 0) return null;
+  const named = starts.flatMap((start, i) => {
+    const when = readBackTime(start, zone);
+    const own = mentions.every((m) => readBackOwn(m, when)) && (!timed || mentions.some((m) => DAY_SAID.exec(m)?.[0] === when.weekday));
+    const placed = places.size === 0 || [...places].every((p) => p === PLACES[i] || (p === "last" && i === starts.length - 1));
+    return own && placed ? [i + 1] : [];
+  });
+  return named.length === 1 ? named[0]! : null;
+}
+/** DS-8 round 2 (EN829): a street address said in a pick line ("Monday at 9 works. I'm at 12 Orchard Lane in Alburtis."): in one sentence,
+ *  its times set aside, from its house number on, naming a road or a unit, that addressTurn reads as an address; else null (code asks for
+ *  the address, as before). ponytail: only a house number in digits; one in words ("twelve Oak Drive") is asked for. */
+export function lineAddress(text: string): string | null {
+  for (const sentence of text.replace(/[’]/g, "'").split(/[.!?;]+/)) {
+    const rest = sentence.replace(MENTION, " ");
+    const at = rest.search(/\b\d{1,6}[a-z]?\s+\p{L}/iu);
+    const held = at === -1 ? "" : rest.slice(at).replace(/[\s,]+$/, "").trim();
+    if (held && namesPlace(held) && addressTurn(held) === "address") return held;
+  }
+  return null;
+}
 // C357 item 5 (re-check 6 N-e): a unit with no road ("the apartment is 4B", "unit 2"), which joins the address already held
 const UNIT = /\b(?:apartment|apt|suite|unit)\b/i;
 // C384 R1-4 (re-check 1): a bare unit mark ("4B", "#12C") is a unit too, so "Yes, 4B" joins the held address; a yes naming the unit the
