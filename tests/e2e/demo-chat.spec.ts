@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { claimProblems } from "@/lib/funding/claims";
-import { DEMO_WORDS } from "@/lib/demo/context";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { TRADE_FACTS } from "@/lib/demo/trades";
 import { LINES } from "@/lib/receptionist/lines";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
@@ -165,7 +165,7 @@ test.describe.serial("the typed demo chat", () => {
     await expect(text).toContainText(DEMO_WORDS.textBackTag);
     await expect(text).toContainText(`Sorry we missed your call at ${BUSINESS}. How can we help? Book online: `);
     await expect(text).toContainText("Reply STOP to opt out.");
-    await expect(page.getByRole("button", { name: DEMO_WORDS.close })).toBeFocused();
+    await expect(page.getByRole("button", { name: DEMO_WORDS.hideMissedCall })).toBeFocused();
     await checks(page, "the missed-call card at 390");
     await shot(page, browserName, "missed-call-390");
     await page.setViewportSize({ width: 1440, height: 1000 });

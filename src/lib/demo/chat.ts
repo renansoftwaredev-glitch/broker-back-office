@@ -8,7 +8,7 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { dbFailure, fail } from "@/lib/actions/common";
-import { AiError, type AiFacts, type AiUsage, aiBlocked, aiConfigured, type ReceptionistEvent, receptionistSystem, streamReceptionist } from "@/lib/ai/step";
+import { AiError, type AiFacts, type AiUsage, aiBlocked, aiConfigured, type ReceptionistEvent, streamReceptionist } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
 import { summarizeCall } from "@/lib/calls/transcripts";
 import { type TranscriptRow, transcriptView } from "@/lib/calls/words";
@@ -19,7 +19,7 @@ import { LINES } from "@/lib/receptionist/lines";
 import { runTurn, type TextIO, type TextOut } from "@/lib/receptionist/text-runner";
 import { runTool, type Service } from "@/lib/receptionist/tools";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { DEMO_WORDS, type DemoClient, demoContext, demoFee, demoNotice, demoScript, demoTools, feeFree, MAX_CALLER_LINES } from "./context";
+import { DEMO_WORDS, type DemoClient, demoContext, demoFee, demoNotice, demoSystem, demoTools, feeFree, MAX_CALLER_LINES } from "./context";
 import type { Prospect } from "./prospect";
 
 /** The prospect as the member read it, its client's zone and pack, and who is running the chat (the owner told in the app). */
@@ -161,7 +161,7 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
       refused = blockedWords(blocked);
       throw new AiError("AI_NOT_CONFIGURED");
     }
-    system ??= receptionistSystem({ business, never: ai!.never, script: demoScript(line.prospect), knowledge: await loadKnowledge(db, { business, timeZone: line.zone }) });
+    system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone }));
     try {
       yield* streamReceptionist({ system, facts: ctx.hours ? { "business.hours": ctx.hours } : {}, tools, turns, client: opts.client });
     } catch (error) {

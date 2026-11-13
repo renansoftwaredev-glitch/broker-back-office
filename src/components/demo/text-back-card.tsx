@@ -1,6 +1,6 @@
 import { MessageSquareText } from "lucide-react";
 import { Chip } from "@/components/ui/chip";
-import { DEMO_WORDS } from "@/lib/demo/context";
+import { DEMO_WORDS } from "@/lib/demo/words";
 
 // Task DS-3 (demo spec §2 D-g, D-h row 6): the missed-call text-back, shown and never sent. The text is code's, from the pack's own words
 // (context.ts textBack), as the caller's phone would show it.

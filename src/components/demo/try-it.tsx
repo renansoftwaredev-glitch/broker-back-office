@@ -11,7 +11,7 @@ import { Chip } from "@/components/ui/chip";
 import { endDemoChat, openDemoChat, sayDemoLine, startDemoChat } from "@/lib/actions/demo-chat";
 import type { ActionResult } from "@/lib/actions/result";
 import type { AfterChat as After, ChatCard } from "@/lib/demo/chat";
-import { DEMO_WORDS, LINE_MAX } from "@/lib/demo/context";
+import { DEMO_WORDS, LINE_MAX } from "@/lib/demo/words";
 
 // Task DS-3 (demo spec §2 D-f to D-h, §5 Flow B, §8): the Try it screen. Renan types as a caller; each line goes to the real receptionist
 // (sayDemoLine) and its answer, the cards and, when the chat ends, the after-chat panel come back. Nothing here calls or texts anyone: the
@@ -44,7 +44,7 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
   const [missed, setMissed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const afterHeading = useRef<HTMLHeadingElement>(null);
-  const logEnd = useRef<HTMLLIElement>(null);
+  const logEnd = useRef<HTMLDivElement>(null);
   const focusLine = useRef(false); // after Start and after each answer, the line box takes focus once it is on screen
 
   useEffect(() => {
@@ -145,14 +145,21 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
         </div>
 
         {started && (
-          <ol role="log" aria-label={`${W.log} with ${business}'s receptionist`} aria-live="polite" className="flex flex-col gap-3">
-            {collapse(entries).map((entry, i) => (
-              <li key={i} className={cn("flex flex-col", entry.kind === "line" && entry.who === "caller" ? "items-end" : "items-start")}>
-                {entry.kind === "line" ? <Line entry={entry} /> : <Card card={entry.card} />}
-              </li>
-            ))}
-            <li ref={logEnd} aria-hidden="true" className="h-0" />
-          </ol>
+          <div role="log" aria-label={`${W.log} with ${business}'s receptionist`} aria-live="polite">
+            <ol className="flex flex-col gap-3">
+              {collapse(entries).map((entry, i, all) => {
+                const before = all[i - 1];
+                // the speaker's name once per run of their lines (the screen reader still hears it on each)
+                const named = entry.kind === "line" && !(before?.kind === "line" && before.who === entry.who);
+                return (
+                  <li key={i} className={cn("flex flex-col", entry.kind === "line" && entry.who === "caller" ? "items-end" : "items-start", !named && entry.kind === "line" && "-mt-1.5")}>
+                    {entry.kind === "line" ? <Line entry={entry} named={named} /> : <Card card={entry.card} />}
+                  </li>
+                );
+              })}
+            </ol>
+            <div ref={logEnd} aria-hidden="true" className="h-0" />
+          </div>
         )}
 
         {chat ? (
@@ -188,14 +195,11 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
             </div>
           </div>
         ) : after ? (
-          <>
-            <AfterChat after={after} headingRef={afterHeading} />
-            <div>
-              <Button type="button" disabled={busy !== null} onClick={() => start()}>
-                {busy === "start" ? W.starting : W.newChat}
-              </Button>
-            </div>
-          </>
+          <AfterChat after={after} headingRef={afterHeading}>
+            <Button type="button" variant="outline" disabled={busy !== null} onClick={() => start()} className="max-sm:w-full">
+              {busy === "start" ? W.starting : W.newChat}
+            </Button>
+          </AfterChat>
         ) : (
           <form onSubmit={onStart} noValidate className="flex flex-col gap-4">
             <div className="max-w-xs">
@@ -221,7 +225,7 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
         <div>
           <Button type="button" variant="outline" aria-expanded={missed} aria-controls="text-back" onClick={() => setMissed((open) => !open)}>
             <MessageSquareText aria-hidden="true" data-icon="inline-start" />
-            {missed ? W.close : W.missedCallButton}
+            {missed ? W.hideMissedCall : W.missedCallButton}
           </Button>
         </div>
         {missed && <TextBackCard id="text-back" text={textBack} />}
@@ -230,11 +234,15 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
   );
 }
 
-function Line({ entry }: { entry: Extract<Entry, { kind: "line" }> }) {
+function Line({ entry, named }: { entry: Extract<Entry, { kind: "line" }>; named: boolean }) {
   const caller = entry.who === "caller";
   return (
     <>
-      <span className="mb-1 px-1 text-xs font-medium text-muted-foreground">{caller ? W.you : W.receptionist}</span>
+      {named && (
+        <span aria-hidden="true" className="mb-1 px-1 text-xs font-medium text-muted-foreground">
+          {caller ? W.you : W.receptionist}
+        </span>
+      )}
       <p className={cn("max-w-[34rem] rounded-2xl px-3.5 py-2.5 text-sm leading-6 break-words max-sm:max-w-full", caller ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md bg-surface-2")}>
         <span className="sr-only">{caller ? W.you : W.receptionist}: </span>
         {entry.text}

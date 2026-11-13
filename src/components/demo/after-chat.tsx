@@ -1,15 +1,16 @@
 import { ArrowRight, CalendarCheck, ListTodo, Phone } from "lucide-react";
 import Link from "next/link";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { cn } from "cn";
 import { buttonVariants } from "@/components/ui/button";
 import { SUMMARY_LABELS } from "@/lib/calls/words";
-import { DEMO_WORDS } from "@/lib/demo/context";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import type { AfterChat as After } from "@/lib/demo/chat";
 
 // Task DS-3 (demo spec §5 Flow B): what the chat left in the client's records, after End or the receptionist's own end: the call's summary
 // (Wanted / Agreed / Next step, or why there is none), the call, the visit and the task, and the way to the contact page that shows them.
-export function AfterChat({ after, headingRef }: { after: After; headingRef?: Ref<HTMLHeadingElement> }) {
+// `children`: the screen's own next step beside the contact page (New chat)
+export function AfterChat({ after, headingRef, children }: { after: After; headingRef?: Ref<HTMLHeadingElement>; children?: ReactNode }) {
   const words = DEMO_WORDS.after;
   const saved = [
     { icon: Phone, text: words.call },
@@ -18,7 +19,7 @@ export function AfterChat({ after, headingRef }: { after: After; headingRef?: Re
   ];
   return (
     <section aria-labelledby="after-chat-title" className="flex flex-col gap-4 border-t pt-5">
-      <h2 id="after-chat-title" ref={headingRef} tabIndex={-1} className="section-title focus-visible:outline-offset-4">
+      <h2 id="after-chat-title" ref={headingRef} tabIndex={-1} className="section-title focus:outline-none">
         {words.title}
       </h2>
       {after.summary ? (
@@ -44,10 +45,13 @@ export function AfterChat({ after, headingRef }: { after: After; headingRef?: Re
           ))}
         </ul>
       </div>
-      <Link href={after.contactPath} className={cn(buttonVariants({ variant: "outline" }), "w-fit max-sm:w-full")}>
-        {words.open}
-        <ArrowRight aria-hidden="true" data-icon="inline-end" />
-      </Link>
+      <div className="flex flex-wrap gap-2">
+        <Link href={after.contactPath} className={cn(buttonVariants(), "max-sm:w-full")}>
+          {words.open}
+          <ArrowRight aria-hidden="true" data-icon="inline-end" />
+        </Link>
+        {children}
+      </div>
     </section>
   );
 }
