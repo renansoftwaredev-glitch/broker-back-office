@@ -291,11 +291,14 @@ describe("the typed demo chat", () => {
     expect(failed.ok).toBe(false);
     expect((await sessionOf(chat.session)).ended_at).toBeNull();
     dropTestTriggers();
+    // EN825 N2: the same line sent again runs on no ended brain: the screen gets the ended answer, and End gives the panel
+    await expect(say(demo, chat, "I smell gas")).resolves.toEqual({ ok: false, error: DEMO_WORDS.ended });
+    expect((await sessionOf(chat.session)).ended_at).toBeNull();
     data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
     const row = await sessionOf(chat.session);
     expect(row).toMatchObject({ outcome: "emergency", life_safety: true, handover_reason: "life_safety", brain: null });
     const body = ok(await admin.from("call_transcripts").select("body").eq("call_id", row.call_id!).single(), "read the transcript").body!;
-    expect(body).toContain("Caller: I smell gas");
+    expect(body.split("Caller: I smell gas")).toHaveLength(2); // the line once, no line lost and none added
     expect(body.split(`Receptionist: ${LINES.gas}`)).toHaveLength(3); // the gas line, said twice
     expect(ok(await admin.from("calls").select("outcome").eq("id", row.call_id!).single(), "read the call").outcome).toBe("emergency");
   });

@@ -148,7 +148,8 @@ const blockedWords = (code: string) => (code === "AI_CAP_REACHED" ? DEMO_WORDS.a
 export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: string; gen: number; text: string }, opts: { client?: Anthropic; now?: Date } = {}): Promise<ChatStep> {
   const now = opts.now ?? new Date();
   const row = await sessionRow(db, input.session);
-  if (!row || row.ended_at !== null || !row.brain || row.socket_gen !== input.gen) throw fail(DEMO_WORDS.ended);
+  // EN825 N2: a brain that has ended (its end failed after the state was saved) takes no line, as an ended session; End gives the panel
+  if (!row || row.ended_at !== null || !row.brain || row.brain.state.phase === "ended" || row.socket_gen !== input.gen) throw fail(DEMO_WORDS.ended);
   const facts = await demoClient(db, line, Date.parse(row.started_at));
   const ctx = demoContext(line.prospect, facts, now);
   const business = line.prospect.business_name;
