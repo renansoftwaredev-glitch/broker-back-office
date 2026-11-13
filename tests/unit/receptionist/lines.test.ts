@@ -3,6 +3,8 @@ import { wordProblem } from "@/lib/receptionist/checks";
 import { LINES, spokenTime } from "@/lib/receptionist/lines";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §16.2, §19): every fixed line passes the receptionist's word checks, and says the spec's words.
+// Task DS-1 (demo spec §4.2, EN808): the one exception is the fee line, which holds an amount (and only that; it is said only when the demo
+// driver sets Context.fee).
 
 const business = "Harbor Air";
 const flags = [true, false];
@@ -26,7 +28,9 @@ const every = (): string[] => [
   LINES.readBack("Tuesday at 9 AM", "Furnace tune-up", "the farm on Route Nine"), // fix round 5 (EN569): with the address the booking carries
   LINES.booked("Tuesday at 9 AM"),
 ];
-const MADE = ["notice", "opener", "person", "ai", "price", "deposit", "card", "goodbye", "times", "readBack", "booked"];
+const MADE = ["notice", "opener", "person", "ai", "price", "feeQuote", "deposit", "card", "goodbye", "times", "readBack", "booked"];
+// the only line with an amount, kept out of every() (DS-1)
+const feeLines = () => [LINES.feeQuote({ cents: 8_900, label: "diagnostic" }), LINES.feeQuote({ cents: 8_950, label: "trip" })];
 
 it("every line made by a function is in the list checked", () => {
   expect(Object.entries(LINES).flatMap(([name, line]) => (typeof line === "function" ? [name] : []))).toEqual(MADE);
@@ -48,8 +52,8 @@ describe("the fixed lines", () => {
     );
   });
 
-  it('"Is this AI?" gets Yes and "Are you a real person?" gets No, naming the business (EN514 Q4)', () => {
-    expect(LINES.ai(business)).toBe("Yes, I'm Harbor Air's automated assistant, not a person.");
+  it('"Is this AI?" gets Yes and "Are you a real person?" gets No, naming the business (EN514 Q4); both offer a person (DS-1)', () => {
+    expect(LINES.ai(business)).toBe("Yes, I'm Harbor Air's automated assistant, not a person. I can get you a person if you'd like.");
     expect(LINES.person(business)).toBe("No, I'm Harbor Air's automated assistant, not a person. I can get you a person if you'd like.");
   });
 
@@ -61,6 +65,22 @@ describe("the fixed lines", () => {
     expect(LINES.deposit(false)).toBe("That visit is booked on our booking page. I'll pass your request to the team, and they'll follow up.");
     expect(LINES.fee).toBe("There is a fee for this visit.");
     expect(every().some((line) => /\d+\s*(?:dollars?|cents?)|\$\d/.test(line))).toBe(false);
+  });
+
+  it("the fee line is the one exception: its amount from Context.fee, and no other word problem (DS-1, EN808)", () => {
+    expect(feeLines()).toEqual([
+      "Our diagnostic fee is $89. The technician prices the repair once they've seen it. Want me to find a time?",
+      "Our trip fee is $89.50. The technician prices the repair once they've seen it. Want me to find a time?",
+    ]);
+    for (const line of feeLines()) {
+      expect(wordProblem(line, business), line).toBe("amount");
+      expect(wordProblem(line.replace(/\$[\d.]+/, "the usual"), business), line).toBeNull();
+    }
+  });
+
+  it("the urgent offer and the gas line say the demo spec's words (DS-1, EN808)", () => {
+    expect(LINES.urgentOffer).toBe("That sounds urgent. I can put you through to our on-call team now. Should I?");
+    expect(LINES.gas).toBe("If you smell gas or a carbon monoxide alarm is going off, hang up now, leave the building, and call 911 or the gas company from outside.");
   });
 
   it("code reads times aloud in the business's zone", () => {

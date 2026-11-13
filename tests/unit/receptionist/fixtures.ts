@@ -57,7 +57,7 @@ export function context(over: Partial<Context> = {}): Context {
     open: true,
     hours: "Open now, until 5:00 PM today. Hours (America/Chicago): Monday 8:00 AM to 5:00 PM.",
     startedAt: T0,
-    template: { emergencies: true, gas: true, endCall: END_CALL_PHRASES, danger: DANGER_PHRASES, keys: {} },
+    template: { emergencies: true, gas: true, endCall: END_CALL_PHRASES, danger: DANGER_PHRASES, keys: {}, urgent: [] },
     services: [
       { id: 1, name: "Furnace tune-up", priceCents: 12_900, deposit: false },
       { id: 2, name: "Install estimate", priceCents: null, deposit: false },
@@ -71,6 +71,7 @@ export function context(over: Partial<Context> = {}): Context {
     payLinks: false,
     fields: ["contact.first_name", "contact.service_address"],
     workflows: [7],
+    fee: null, // DS-1: only the demo driver sets the fee (demo spec §2 D-h)
     ...over,
   };
 }

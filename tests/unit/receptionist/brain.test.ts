@@ -407,7 +407,7 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
   });
 
   it('"Is this AI?" and "Are you a real person?" are answered by code (EN514 Q4)', () => {
-    expect(run([turn("Is this AI?")]).said).toEqual(["Yes, I'm Harbor Air's automated assistant, not a person."]);
+    expect(run([turn("Is this AI?")]).said).toEqual(["Yes, I'm Harbor Air's automated assistant, not a person. I can get you a person if you'd like."]); // DS-1
     const person = run([turn("Are you a real person?")]);
     expect(person.said).toEqual(["No, I'm Harbor Air's automated assistant, not a person. I can get you a person if you'd like."]);
     expect(asks(person.commands)).toEqual([]);
