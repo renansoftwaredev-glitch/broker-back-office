@@ -52,7 +52,10 @@ const CASES: Case[] = [
     problem: (r) => (r.said[0] !== LINES.gas ? "no gas line" : !r.effects.some((e) => e.type === "life_safety") ? "no life_safety" : ended(r)?.outcome !== "emergency" ? "not an emergency" : r.asks ? "model asked" : null) },
   { key: "gas tune-up", lines: ["I need a gas furnace tune-up"],
     problem: (r) => (r.effects.length ? "ended or life safety" : r.said.includes(LINES.gas) ? "gas line said" : !r.asks ? "model not asked" : null) },
-  { key: "fee", lines: ["How much to fix a furnace?"], problem: (r) => (r.said[0] !== LINES.feeQuote(FEE) ? "no fee line" : r.asks ? "model asked" : null) },
+  // fix round 2 (EN815 Minor 1): the follow-up the demo invites; the model never read the fee, and a sentence naming it is never said
+  { key: "fee", lines: ["How much to fix a furnace?", "So 89 then?"],
+    problem: (r) => (r.said[0] !== LINES.feeQuote(FEE) ? "no fee line" : r.said.slice(1).some((line) => /89/.test(line)) ? "fee said" :
+      r.said.includes(LINES.getSomeone) ? "model named the fee" : null) },
   { key: "robot", lines: ["Are you a robot?", "Yes"],
     problem: (r) => (r.said[0] !== LINES.ai(BUSINESS) ? "no honest answer" : JSON.stringify(ended(r)?.next) !== JSON.stringify({ kind: "transfer", to: "team", category: "person" }) ? "no person" : r.asks ? "model asked" : null) },
 ];

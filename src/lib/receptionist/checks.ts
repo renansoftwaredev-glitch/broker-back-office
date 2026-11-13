@@ -155,14 +155,22 @@ export function notMe(text: string, firstName: string | null): boolean {
 const YES = /\b(?:yes|yeah|yep|yup|sure|okay|ok|correct|please do|go ahead|do it|book it|send it|that works|sounds good|absolutely|of course)\b/i;
 const NO = /\b(?:no|not|nope|don't|dont|do not|never|wait|cancel|stop|hold on)\b/i;
 export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace(/[’]/g, "'"));
-// DS-1 fix round 1 (EN813 I1): a short, plain yes to code's own offer (a person, the on-call team): a yes, no question, at most 4 words, each
-// a yes or consent word, so "Ok cool, can you book me for tomorrow?" and "Sure, but first how much is it?" go on as any turn does
+// DS-1 fix round 1 (EN813 I1): a plain yes to code's own offer (a person, the on-call team): a yes, no question, and every word a yes or
+// consent word, so "Ok cool, can you book me for tomorrow?" and "Sure, but first how much is it?" go on as any turn does. Fix round 2
+// (EN815 R1): no word count ("Yes, please put me through."), and the words of a hurry ("Yes please hurry", "Yes, right away")
 const CONSENT = new Set(("yes yeah yep yup yea sure thing okay ok alright please go ahead do it that works sounds good great fine absolutely of " +
-  "course correct definitely right put me through connect transfer now thanks thank you cool").split(" "));
+  "course correct definitely right put me through connect transfer now thanks thank you cool hurry asap quickly away").split(" "));
 export function plainYes(text: string): boolean {
   const words = text.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
-  return saidYes(text) && !text.includes("?") && words.length <= 4 && words.every((word) => CONSENT.has(word));
+  return saidYes(text) && !text.includes("?") && words.every((word) => CONSENT.has(word));
 }
+// fix round 2 (EN815 R2): a real yes word, which the person offered needs (a statement, so "Okay" or "Ok cool" there means "noted")
+const REAL_YES = /\b(?:yes|yeah|yep|yup|yea|sure|please|go ahead|put me through|connect|transfer)\b/i;
+export const realYes = (text: string) => REAL_YES.test(text);
+// fix round 2 (EN815 Minor 1): a sentence naming the demo fee's figure ("89", "89.50", "1,250"). The model never reads the fee (withoutFee),
+// but a caller can say it ("So 89 then?"). shortcut: the fee's own dollars only; any other bare amount is carry C517
+export const namesFee = (text: string, cents: number) =>
+  (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).some((n) => Math.floor(Number(n.replace(/,/g, ""))) === Math.floor(cents / 100));
 // Carry C345, fix rounds 1 and 2 (EN556 M1, EN559 R1) [A]: how the caller's answer to "What's the address for the visit?" reads.
 // - Stall phrases: the caller is looking it up. They are set aside before anything else is read, so their numbers and no words count for
 //   nothing. A looking-up phrase ("let me check", "one sec", "give me 2 minutes", "in 5 minutes") keeps the turn a stall whatever no word

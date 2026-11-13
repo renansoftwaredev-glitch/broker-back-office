@@ -4,8 +4,10 @@
 // driver sets Context.fee; lines.test.ts names it as the one exception). Pure.
 import { formatMoney, formatMoneyShort } from "@/lib/money";
 
-/** DS-1 (demo spec §2 D-h): the visit fee the demo prospect's row holds; only the demo driver sets it (risk 5). */
-export type Fee = { cents: number; label: "diagnostic" | "trip" };
+/** DS-1 (demo spec §2 D-h): the visit fee the demo prospect's row holds; only the demo driver sets it (risk 5). Fix round 2 (EN815 Minor 4):
+ *  the labels in one list, which withoutFee's pattern is built from, so a label added later (C522) never lets its amount reach the model. */
+export const FEE_LABELS = ["diagnostic", "trip"] as const;
+export type Fee = { cents: number; label: (typeof FEE_LABELS)[number] };
 
 export const LINES = {
   // the notice (RXa-3a's TwiML plays it in the phone line's own voice, before any recording or stream; NC1)
@@ -75,7 +77,7 @@ export const LINES = {
 // DS-1 fix round 1 (EN813 I2; rx spec §8.2: no amount in the model's input): the turns as the model reads them hold the fee line without its
 // amount ("There is a diagnostic fee for the visit. The technician..."), so the model can never say the fee in its own words; the stored
 // turns keep the line as said. Any part of the line from its amount on stays as it was.
-const FEE_SAID = /\bOur (diagnostic|trip) fee is \$[\d,]*(?:\.\d+)?/g;
+const FEE_SAID = new RegExp(`\\bOur (${FEE_LABELS.join("|")}) fee is \\$[\\d,]*(?:\\.\\d+)?`, "g");
 export const withoutFee = (text: string) => text.replace(FEE_SAID, "There is a $1 fee for the visit");
 
 /** "Tuesday at 9 AM", "Tuesday, November 10 at 2:30 PM" (a week or more ahead), in the business's zone: how code reads a time aloud. */

@@ -12,7 +12,7 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, plainYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -261,6 +261,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     end({ kind: "transfer", to, category, ...(userId ? { userId } : {}) });
   };
   const facts = { lifeSafety: s.lifeSafety, open: ctx.open, team: ctx.team, onCall: ctx.onCall, emergencies: ctx.template.emergencies };
+  // DS-1 (EN808): the demo's fee, only as a whole number of cents above 0
+  const fee = ctx.fee !== null && Number.isSafeInteger(ctx.fee.cents) && ctx.fee.cents > 0 ? ctx.fee : null;
   // §8.5: to a person in open hours, else a message. A failed check always takes a message (§8.3).
   const handover = (reason: "person" | "topic" | "unsure" | "checks" | "limit") => {
     quiet();
@@ -485,8 +487,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // the read-back's own day and time are set aside before the address in the yes is read
       const yes = pending?.name === "book" ? yesTo(event.text, pending.slot.start, ctx.zone, pending.address) : { change: false, rest: event.text };
       // DS-1: a yes to the urgent offer (the on-call refusal read again: a message), or to the person offered. Fix round 1 (EN813 I1): only
-      // a short plain yes; anything else goes on as any turn does ("Ok cool, can you book me for tomorrow?")
-      if ((pending?.name === "on_call" || pending?.name === "person") && plainYes(event.text)) {
+      // a plain yes; anything else goes on as any turn does ("Ok cool, can you book me for tomorrow?"). Fix round 2 (EN815 R1, R2): the
+      // urgent offer also takes a yes that asks for a person (on-call is who can be reached, open or closed); the person offered needs a real
+      // yes word, as "Okay" there means "noted"
+      const taken = pending?.name === "on_call" ? plainYes(event.text) || (saidYes(event.text) && asksForPersonVoice(event.text))
+        : plainYes(event.text) && realYes(event.text);
+      if ((pending?.name === "on_call" || pending?.name === "person") && taken) {
         if (pending.name === "person") handover("person");
         else if (transferRefusal("on_call", facts) === null) transfer("on_call", "urgent");
         else message();
@@ -562,8 +568,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       const money = moneyQuestion(event.text, services, ctx.business); // fix round 2 (Ruling EN588 R1): the business's own name is no money term
-      // DS-1 (EN808): the fee line only with a fee set (a whole number of cents above 0), never the model's
-      const fee = ctx.fee !== null && Number.isSafeInteger(ctx.fee.cents) && ctx.fee.cents > 0 ? ctx.fee : null;
+      // DS-1 (EN808): the fee line only with a fee set, never the model's
       if (money === "price" && fee) say(LINES.feeQuote(fee));
       else if (money === "price") followUp(LINES.price);
       else if (money === "topic") handover("topic");
@@ -592,7 +597,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       const thread = [...s.turns, ...s.unplayed].map((turn) => turn.text).join("\n");
-      if (sentenceProblem(text, { business: ctx.business, thread, hours: ctx.hours, services }) !== null) {
+      // DS-1 fix round 2 (EN815 Minor 1): while the demo's fee is set, a sentence naming its figure fails as a check does
+      if (sentenceProblem(text, { business: ctx.business, thread, hours: ctx.hours, services }) !== null || (fee !== null && namesFee(text, fee.cents))) {
         handover("checks");
         break;
       }
