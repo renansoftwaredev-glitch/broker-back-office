@@ -175,7 +175,7 @@ test.describe("CRM editors", () => {
   });
 
   // CRM-032: the card's Move menu by keys: Enter opens it with focus inside, its own stage is not offered, the arrow and Enter move the deal
-  test("the deals board: a card moved by its Move menu with the keys, in its new column after a reload", async ({ page }) => {
+  test("the deals board: a card moved by its Move menu with the keys, in its new column after a reload", async ({ page, browserName }) => {
     const from = sql<{ stage: string }>(`select s.name as stage from opportunities o join pipeline_stages s on s.id = o.stage_id where o.client_id = ${clientId} and o.name = '${deal}'`)[0]!.stage;
     await open(page, `/clients/${clientId}/pipelines`);
     await expect(card(page, from, deal)).toBeVisible();
@@ -183,9 +183,9 @@ test.describe("CRM editors", () => {
     await trigger.focus();
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu");
-    // focus inside, a moment after it shows: on the first item (Chromium, Firefox), or in WebKit on the menu itself, from where ArrowDown
-    // reaches the items (QF-7 report: noted for a check on a production build)
-    await expect(page.locator('[role="menu"]:focus, [role="menu"] :focus')).toHaveCount(1);
+    // focus inside, a moment after it shows: on an item in Chromium and Firefox; in WebKit it lands on the menu itself, from where ArrowDown
+    // reaches the items (QF-7 report concern 3: for a fix round to rule on), so only WebKit may have the menu focused
+    await expect(page.locator(browserName === "webkit" ? '[role="menu"]:focus, [role="menu"] :focus' : '[role="menu"] [role="menuitem"]:focus')).toHaveCount(1);
     await expect(menu.getByRole("menuitem", { name: from, exact: true })).toHaveCount(0);
     await page.keyboard.press("ArrowDown");
     await expect(menu.locator(":focus")).toHaveCount(1); // an item

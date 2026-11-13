@@ -78,6 +78,7 @@ test.describe("workflow builder editors", () => {
     const active = await search.getAttribute("aria-activedescendant");
     expect(active).toBeTruthy();
     const title = ((await page.locator(`[id="${active}-t"]`).textContent()) ?? "").trim();
+    expect(title).toMatch(/wait/i); // the typed words chose the step, not the list's first one
     await page.keyboard.press("Enter");
     await expect(panel(page, new RegExp(`^Step 1: ${escape(title)}$`))).toBeVisible();
     await page.getByRole("button", { name: "Close the panel" }).click();
@@ -97,7 +98,7 @@ test.describe("workflow builder editors", () => {
   });
 
   // AUT-026: Personalize puts a value at the caret; a value typed in full becomes a chip; Backspace takes a chip as one; Ctrl+B adds no
-  // bold; plain text pasted from the Subject; all of it kept after a reload
+  // bold; the panel's heading copied with its HTML and pasted as plain text; all of it kept after a reload
   test("the message editor: values by Personalize and typed in full, Backspace, Ctrl+B and a paste, the same after a reload", async ({ page }) => {
     await newWorkflow(page);
     const step = await addStep(page, page.getByRole("button", { name: "Add a step at the start" }), "email", "Send an email");
@@ -125,16 +126,20 @@ test.describe("workflow builder editors", () => {
     await expect(body.locator("b, strong")).toHaveCount(0);
     await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!");
 
-    // the Subject's words copied and pasted at the end: plain text
-    await subject.click();
-    await page.keyboard.press("ControlOrMeta+a");
+    // the panel's heading, a rich source (its copy carries its HTML), selected with the mouse, copied with the keys and pasted at the end:
+    // plain text
+    const heading = step.getByRole("heading", { level: 2 }).first();
+    const words = ((await heading.textContent()) ?? "").trim();
+    await heading.click({ clickCount: 3 });
     await page.keyboard.press("ControlOrMeta+c");
     await body.click();
     await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.press("Enter");
     await page.keyboard.press("ControlOrMeta+v");
-    const message = "Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!\nHello there";
-    await expect(body).toHaveAttribute("data-value", message);
+    // a triple click takes the block, so some browsers copy a line break after the words
+    await expect(body).toHaveAttribute("data-value", new RegExp(`^${escape("Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!\n")}${escape(words)}\\n?$`));
+    await expect(body.locator(":scope *:not(br):not(.value-chip)")).toHaveCount(0); // only words, chips and line breaks: no heading came in
+    const message = (await body.getAttribute("data-value"))!;
 
     await savedNow(page);
     await page.reload();

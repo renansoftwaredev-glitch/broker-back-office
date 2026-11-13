@@ -28,7 +28,7 @@ const METHODS = new Set([
   ...["getAttribute", "inputValue", "textContent", "allTextContents", "boundingBox"],
   // assertions
   ...["toBe", "toBeChecked", "toBeCloseTo", "toBeFocused", "toBeGreaterThan", "toBeHidden", "toBeTruthy", "toBeVisible", "toContain", "toContainText"],
-  ...["toEqual", "toHaveAccessibleName", "toHaveAttribute", "toHaveCount", "toHaveText", "toHaveURL", "toHaveValue", "any", "arrayContaining", "poll"],
+  ...["toEqual", "toHaveAccessibleName", "toHaveAttribute", "toHaveCount", "toHaveText", "toHaveURL", "toHaveValue", "toMatch", "any", "arrayContaining", "poll"],
   // the test runner
   ...["describe", "configure", "beforeAll", "beforeEach", "afterAll", "use", "setTimeout", "info"],
   // data in Node: dates, numbers, strings, arrays, regular expressions, buffers, and the PDFs a spec makes to upload

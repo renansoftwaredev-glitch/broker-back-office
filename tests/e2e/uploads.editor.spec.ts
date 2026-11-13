@@ -112,8 +112,8 @@ test.describe("sealed uploads", () => {
     await expect(listed("bank-statement-1.pdf")).toContainText("Stored");
     expect(await page.content()).not.toContain("Chase statement");
     expect(await stored(contactId)).toEqual([
-      { class: "identity", file_name: "identity-1.heic", status: "stored", source: expect.any(String) },
-      { class: "bank_statement", file_name: "bank-statement-1.pdf", status: "stored", source: expect.any(String) },
+      { class: "identity", file_name: "identity-1.heic", status: "stored", source: "staff" },
+      { class: "bank_statement", file_name: "bank-statement-1.pdf", status: "stored", source: "staff" },
     ]);
   });
 });

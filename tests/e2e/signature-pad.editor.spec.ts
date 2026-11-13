@@ -5,7 +5,7 @@ import { createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingMet
 
 // Task QF-7: QA-3 phase B's PUB-038 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): the
 // signer's link, the box ticked and the name typed, Draw instead, a stroke drawn with the mouse, Sign and agree; after a reload the page
-// says it is signed and the signature is kept as drawn. Each browser seeds its own request with the service role.
+// says it is signed, and the request records its signature as drawn. Each browser seeds its own request with the service role.
 const CLIENT = "E2E Signature Pad Editors";
 let clientId = 0;
 
