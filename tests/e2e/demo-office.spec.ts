@@ -40,7 +40,10 @@ const tiles = (page: Page) => main(page).getByRole("list", { name: "Parts of the
 const tile = (page: Page, ownerSays: string) => tiles(page).filter({ has: page.getByRole("link", { name: ownerSays, exact: true }) });
 const caption = (page: Page) => main(page).getByTestId("step-count");
 const NEW_PARTS = PARTS.slice(8, 12);
-const FUNDING = /financ|\blend|\bloans?\b|credit|interest|borrow/i;
+// the unit test's funding words (EN823, DS-6 review M6), on what the page shows
+const FUNDING = /financ|\blend|\bloans?\b|credit|\bapr\b|interest|funding|borrow|over time|monthly|pay later|money down|same as cash|qualif|\bbnpl\b/i;
+// EN823: the plan is never open-ended (Truth in Lending), and marketing names only people who said yes (DS-6 review I1)
+const PROMISED: Record<string, string> = { payments: "the rest in up to four parts you set", marketing: "past customers who said yes to your emails" };
 async function shot(page: Page, name: string) {
   if (!["", "chromium"].includes(test.info().project.name)) return; // one set, from Chromium, when the spec runs in three browsers
   mkdirSync(SHOTS, { recursive: true });
@@ -192,6 +195,7 @@ test.describe.serial("the full office", () => {
       await hydrated(page);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
       await expect(main(page).getByRole("note").filter({ hasText: BAND })).toHaveCount(1);
+      if (PROMISED[key]) await expect(main(page).locator("[data-slot=page-header]"), key).toContainText(PROMISED[key]);
       const screen = main(page).getByRole("region", { name: "Sample screen" });
       await expect(screen).toContainText("Sample data");
       // every step, by Next step: the business on the sample screen itself, and no funding word on any screen
