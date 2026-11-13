@@ -62,8 +62,10 @@ async function demoClient(db: ScopedDb, line: DemoLine, startedAt: number): Prom
   };
 }
 
+// EN822 M4: a typed chat only (its call's provider is demo), never a phone call's live session in the same client
 async function sessionRow(db: ScopedDb, session: string): Promise<SessionRow | null> {
-  return must(await db.select("receptionist_sessions", SESSION_COLUMNS).eq("id", session).eq("kind", "live").maybeSingle(), "read the chat") as SessionRow | null;
+  const read = await db.select("receptionist_sessions", `${SESSION_COLUMNS}, calls!inner(provider)`).eq("id", session).eq("kind", "live").eq("calls.provider", "demo").maybeSingle();
+  return must(read, "read the chat") as SessionRow | null;
 }
 
 async function save(db: ScopedDb, row: { id: string; socket_gen: number }, stored: Stored) {

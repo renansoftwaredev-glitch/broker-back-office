@@ -14,7 +14,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { DEMO_WORDS } from "@/lib/demo/context";
 import { TRADE_FACTS } from "@/lib/demo/trades";
 import { LINES } from "@/lib/receptionist/lines";
-import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "./db";
+import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 
 const admin = localAdmin();
@@ -253,6 +253,24 @@ describe("the typed demo chat", () => {
     expect(body).toContain("Caller: I smell gas");
     expect(body.split(`Receptionist: ${LINES.gas}`)).toHaveLength(3); // the gas line, said twice
     expect(ok(await admin.from("calls").select("outcome").eq("id", row.call_id!).single(), "read the call").outcome).toBe("emergency");
+  });
+
+  test("EN822 M4: Say and End take only a typed chat: a live phone session of the same demo client is refused and left as it was", async () => {
+    const demo = await demoProspect("Phone Line Heating");
+    // a live receptionist session of a phone call (provider twilio) in the same client, as §10's demo number would make one
+    const [phone] = superuserQuery(`with c as (insert into public.calls (client_id, provider, provider_call_id, direction, answered, handled_by)
+        values (${demo.clientId}, 'twilio', 'CA${randomUUID().replaceAll("-", "")}', 'in', true, 'receptionist') returning id)
+      insert into public.receptionist_sessions (client_id, call_id, kind, key_sha256, key_used_at, notice_sent_at, socket_gen)
+      select ${demo.clientId}, c.id, 'live', extensions.gen_random_bytes(32), now(), now(), 1 from c returning id::text as id`) as { id: string }[];
+    const chat = { session: phone!.id, gen: 1 };
+    await expect(say(demo, chat, "How much to fix a furnace?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.ended });
+    await expect(as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat }))).resolves.toEqual({ ok: false, error: DEMO_WORDS.unavailable });
+    const row = await sessionOf(chat.session);
+    expect(row).toMatchObject({ ended_at: null, outcome: null });
+    expect((await admin.from("call_transcripts").select("call_id").eq("call_id", row.call_id!)).data).toEqual([]);
+    // the open typed chats are the demo's own: Try it never resumes or ends the phone call's session
+    expect(data(await as(owner, () => openDemoChat({ prospectId: demo.prospectId })))).toBeNull();
+    expect((await sessionOf(chat.session)).ended_at).toBeNull();
   });
 
   test("a resumed chat keeps its state (the urgent offer's yes goes through, with the on-call card); an older open chat is ended from its saved turns, counted to its last line (EN812 M2, M3)", async () => {
