@@ -8,6 +8,7 @@ import { cardShaped, DIGIT_RUN, fillerless, maskVoice, type NumberRun, readNumbe
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
+import { addDays, localDate } from "@/lib/time";
 
 // ---------------------------------------------------------------- what the receptionist may say
 
@@ -396,6 +397,8 @@ export function bookingYes(text: string, rest: string, address: string | null): 
 // second, please"), so "First, how much?", "give me a second" and "my first time calling" name none
 const ORDINAL_ONE = /\b(first|second|third|last)\s+(?:one|option|slot|choice)\b/gi;
 const ORDINAL_ALONE = /^\s*(?:(?:yes|yeah|ok|okay|sure)[\s,]+)?(?:the\s+)?(first|second|third|last)(?:\s+(?:time|please))?[\s,]*(?:please)?[\s.!]*$/i;
+// round 3 (EN831): "the first time" too, when it takes it ("The first time works for me"), never "the last time you came out"
+const ORDINAL_TIME = /\bthe\s+(first|second|third|last)\s+time\b(?=\s+(?:works?|is|sounds|would|please|for)\b|\s*(?:[.,!;]|$))/gi;
 const PLACES = ["first", "second", "third"];
 // DS-8 round 3 (EN832 C1): the words a pick line may hold besides its time, its place in the order read and its address: yes and filler
 // words. The call's bookable service names are allowed too ("Yes, a diagnostic visit Monday at 9 AM please")
@@ -406,23 +409,28 @@ const PICK_WORDS = new Set(("yes yeah yep yup sure ok okay please lets let do go
  *  first one", "second", "the last one"). Never a guess, and an allow-list, not a blocklist: a line with a "?", a time "after" or "before"
  *  another, a word that is neither a yes or filler word nor one of `services`' (the bookable services' names) once the time, the place and
  *  the address are set aside ("Monday at 9 is bad", "I cant do Monday at 9", "call me back Monday at 9", "next Monday at 9"), or naming none
- *  or more than one, or a day or time that time is not, names none, and the model answers it. */
-export function pickedSlot(text: string, starts: readonly string[], zone: string, services: readonly string[]): number | null {
+ *  or more than one, or a day or time that time is not, names none, and the model answers it.
+ *  Round 3 (EN831): an hour alone names the one offered time at that hour ("9 works", "the 9 o'clock"), and "tomorrow" the one offered
+ *  time on the business's next day by date (`now`), with or without its hour. */
+export function pickedSlot(text: string, starts: readonly string[], zone: string, services: readonly string[], now: Date): number | null {
   const plain = text.replace(/[’]/g, "'");
   if (plain.includes("?")) return null;
-  const mentions = (plain.match(MENTION) ?? []).map((mention) => mention.toLowerCase());
-  if (mentions.some((m) => /\b(?:after|before|until|till|by|around)\b/.test(m))) return null;
-  const places = new Set([...plain.matchAll(ORDINAL_ONE), ...[ORDINAL_ALONE.exec(plain)].filter((m) => m !== null)].map((m) => m[1]!.toLowerCase()));
+  const said = (plain.match(MENTION) ?? []).map((mention) => mention.toLowerCase());
+  if (said.some((m) => /\b(?:after|before|until|till|by|around)\b/.test(m))) return null;
+  const tomorrow = said.some((m) => /\btomorrow\b/.test(m)) ? addDays(localDate(now, zone), 1) : null;
+  const mentions = said.map((m) => m.replace(/\btomorrow\b/, " "));
+  const places = new Set([...plain.matchAll(ORDINAL_ONE), ...plain.matchAll(ORDINAL_TIME), ...[ORDINAL_ALONE.exec(plain)].filter((m) => m !== null)]
+    .map((m) => m[1]!.toLowerCase()));
   const address = lineAddress(plain);
-  let rest = (address ? plain.replace(address, " ") : plain).replace(MENTION, " ").replace(ORDINAL_ONE, " ");
+  let rest = (address ? plain.replace(address, " ") : plain).replace(MENTION, " ").replace(ORDINAL_ONE, " ").replace(ORDINAL_TIME, " ");
   if (places.size > 0) rest = rest.replace(/\b(?:first|second|third|last)\b/gi, " ");
   const allowed = new Set([...PICK_WORDS, ...services.flatMap(wordsOf)]);
   if (!wordsOf(rest).every((word) => allowed.has(word))) return null;
-  const timed = mentions.some((m) => DAY_SAID.test(m)) && mentions.some((m) => CLOCK.test(m) || /\b(?:noon|midday|midnight)\b/.test(m));
-  if (!timed && places.size === 0) return null;
+  const clocked = mentions.some((m) => CLOCK.test(m) || /\b(?:noon|midday|midnight)\b/.test(m));
+  if (!clocked && places.size === 0 && tomorrow === null) return null;
   const named = starts.flatMap((start, i) => {
     const when = readBackTime(start, zone);
-    const own = mentions.every((m) => readBackOwn(m, when)) && (!timed || mentions.some((m) => DAY_SAID.exec(m)?.[0] === when.weekday));
+    const own = mentions.every((m) => readBackOwn(m, when)) && (tomorrow === null || localDate(new Date(start), zone) === tomorrow);
     const placed = places.size === 0 || [...places].every((p) => p === PLACES[i] || (p === "last" && i === starts.length - 1));
     return own && placed ? [i + 1] : [];
   });

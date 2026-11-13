@@ -596,7 +596,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // round 3 (EN832 M1): never on a line naming danger or urgent words
       const picking = onOffer() && danger === null && !saysAny(event.text, ctx.template.urgent);
       const bookable = ctx.services.filter((service) => !service.deposit).map((service) => service.name);
-      const pick = picking ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone, bookable) : null;
+      const pick = picking ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone, bookable, new Date(now)) : null;
       // DS-1 (EN808): the fee line only with a fee set, never the model's
       if (money === "price" && fee) say(LINES.feeQuote(fee));
       else if (money === "price") followUp(LINES.price);

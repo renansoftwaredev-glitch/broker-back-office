@@ -257,7 +257,8 @@ describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
   const OFFER = ["2026-11-13T21:00:00Z", "2026-11-16T14:00:00Z", "2026-11-16T17:00:00Z"];
   const ZONE = "America/New_York";
   const SERVICES = ["Diagnostic visit"];
-  const pick = (text: string) => pickedSlot(text, OFFER, ZONE, SERVICES);
+  const NOW = new Date("2026-11-13T19:00:00Z"); // Friday 2 PM in New York, as on staging
+  const pick = (text: string) => pickedSlot(text, OFFER, ZONE, SERVICES, NOW);
 
   it("a weekday with its hour, in any order and in words, or its place in the order read, names that one time", () => {
     for (const text of ["Monday at 9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.",
@@ -268,7 +269,7 @@ describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
 
   it("none, more than one, another day or time, a no or a change is no pick", () => {
     for (const text of [
-      "Monday works", "9 works", "Friday", "Monday at 10", "Tuesday at 9", "tomorrow at 9", "Monday at 9 PM", // none, or no weekday and hour
+      "Monday works", "Friday", "Monday at 10", "Tuesday at 9", "tomorrow at 9", "Monday at 9 PM", // none, or no weekday and hour
       "Monday at 9 or Tuesday?", "Monday at 9 or 12?", "the first one or the second", "Monday at 9, Friday at 4", "the first one, Monday at 9", // more
       "Not Monday at 9", "Monday at 9 doesn't work", "No, Monday at 9 is too early", "Monday at 9 can't work", // a no
       "Can we move it to Monday at 9 instead?", "Something later than Monday at 9", "Monday at 9 next week", "the weekend", // a change
@@ -283,9 +284,25 @@ describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
       "Hmm, Monday at 9? Let me think about it", "the first one sounds terrible", "the first one is too soon", "Scratch the first one", "I said the first one is bad",
       "the last one is too late", "Monday at 9 Pacific", "Last Monday at 9 it started banging", "next Monday at 9", "after 9 works", "Monday at 9, he's still bleeding",
     ]) expect(pick(text), text).toBeNull();
-    expect(pickedSlot("Monday at 9", [], ZONE, SERVICES)).toBeNull();
+    expect(pickedSlot("Monday at 9", [], ZONE, SERVICES, NOW)).toBeNull();
     // two offered times alike (two calendars): "Monday at 9" names both, so neither
-    expect(pickedSlot("Monday at 9", [OFFER[1]!, OFFER[1]!], ZONE, SERVICES)).toBeNull();
+    expect(pickedSlot("Monday at 9", [OFFER[1]!, OFFER[1]!], ZONE, SERVICES, NOW)).toBeNull();
+  });
+
+  it("round 3 (EN831): an hour alone, or tomorrow, names the one offered time that has it; 'the first time works' is the first", () => {
+    for (const text of ["9 works", "the 9 o'clock", "9 AM is fine", "at 9.", "The 9 AM one works. I'm at 12 Orchard Lane in Alburtis."]) expect(pick(text), text).toBe(2);
+    expect(pick("4 works for me")).toBe(1);
+    expect(pick("The first time works for me")).toBe(1);
+    // two offered times at 9: an hour alone names neither
+    expect(pickedSlot("9 works", [OFFER[1]!, "2026-11-17T14:00:00Z"], ZONE, SERVICES, NOW)).toBeNull();
+    // tomorrow is Saturday the 14th by date: a Saturday a week on is not tomorrow
+    const SAT = ["2026-11-14T14:00:00Z", "2026-11-16T14:00:00Z", "2026-11-21T19:00:00Z"]; // Sat 14th 9 AM, Mon 9 AM, Sat 21st 2 PM
+    expect(pickedSlot("tomorrow works", SAT, ZONE, SERVICES, NOW)).toBe(1);
+    expect(pickedSlot("tomorrow at 9", SAT, ZONE, SERVICES, NOW)).toBe(1);
+    expect(pickedSlot("tomorrow at 2", SAT, ZONE, SERVICES, NOW)).toBeNull();
+    expect(pickedSlot("tomorrow", [SAT[0]!, "2026-11-14T19:00:00Z"], ZONE, SERVICES, NOW)).toBeNull(); // two tomorrow
+    for (const text of ["tomorrow", "the last time you came out it broke", "my first time calling", "9 or 12", "the day after tomorrow", "9 is bad"])
+      expect(pick(text), text).toBeNull();
   });
 
   it("lineAddress: a street address said in the pick line, its times set aside; none without a house number in digits and a road", () => {
