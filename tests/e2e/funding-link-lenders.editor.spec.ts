@@ -2,8 +2,8 @@ import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { LINK_COPY } from "../../src/lib/funding/link-copy";
-import { type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, openPhase, PAGE_LOAD_MS } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, LINK_TEXTS, seedDocumentLink, signedUp } from "./users";
+import { type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, openPhase, PAGE_LOAD_MS, PDF } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, LINK_TEXTS, sealVaultFile, seedDocumentLink, signedUp } from "./users";
 
 // Task QF-6 (QA-3 row 2, PUBLIC-F04; funding spec §13.5): a lender's name reaches the client only once the client agreed to share with that
 // lender. Before, the offer cards on the client's link named each lender from the start, and still after staff recorded the client's
@@ -46,12 +46,14 @@ const UNNAMED = ["Offer 1 from a lender", "Offer 2 from a lender"];
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const withHidden = (words: string, hidden: string) => new RegExp(`^${escaped(words)}\\s?: ${escaped(hidden)}$`);
 const DISCLOSURE_WAITS = "The lender's disclosure opens once you agree to share with this lender.";
+// the client's own request for an offer's disclosure, as the card's button makes it
+const askDisclosure = (page: Page, token: string, offerId: number) => page.request.post(`/d/${token}/offers`, { data: { offerId, action: "disclosure" } });
 // EN804: the first card says when its disclosure opens and has no button for it, and the route refuses it to a request made anyway
 async function expectDisclosureWaits(page: Page, token: string, offerId: number) {
   const first = page.getByRole("region", { name: LINK_COPY.offers }).getByRole("article").first();
   await expect(first).toContainText(DISCLOSURE_WAITS);
   await expect(page.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toHaveCount(0);
-  const asked = await page.request.post(`/d/${token}/offers`, { data: { offerId, action: "disclosure" } });
+  const asked = await askDisclosure(page, token, offerId);
   expect([asked.status(), await asked.json()]).toEqual([404, { error: "Not found" }]);
 }
 // the client ticks the data-sharing box and confirms, on the page as it is (no reload)
@@ -77,14 +79,16 @@ async function offersFile(older = false) {
      insert into public.document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope) select client_id, link_id, 'authorization', 2, title, authorization_kind, text_id, '${scope}' from gone returning id`,
   );
   const lenders = localQuery<{ id: number }>(`select id from public.lenders where client_id = ${clientId} and name in ('${LANTERN}', '${QUARRY}') order by id`);
-  // fix round 1 (EN804): the first offer has the lender's disclosure attached, as staff attach it (a vault row of the class; its file is not read here).
-  // The row comes first and the offer is inserted with it, since a published offer never changes (private.offers_guard); its name passes
-  // vault_documents_file_name_check (a number before the extension) and its path is the deal's own (storage_path is unique)
-  const [disclosure] = localQuery<{ id: number }>(
+  // fix round 1 (EN804): the first offer has the lender's disclosure attached, as staff attach it. The row comes first and the offer is
+  // inserted with it, since a published offer never changes (private.offers_guard); its name passes vault_documents_file_name_check (a
+  // number before the extension). Round 2 (EN807): the file is really sealed, so with the client's consent the route opens it, and only
+  // EN804's check can make its 404s (a row with no key is a 404 too)
+  const [disclosure] = localQuery<{ id: number; storage_path: string }>(
     `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
-     select o.client_id, o.contact_id, o.id, 'lender_disclosure', 'lender-disclosure-1.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-qf6-disclosure-' || o.id
-     from public.opportunities o where o.id = ${deal} returning id`,
+     select o.client_id, o.contact_id, o.id, 'lender_disclosure', 'lender-disclosure-1.pdf', 'application/pdf', ${PDF.length}, 'stored', 'staff', o.client_id || '/' || gen_random_uuid()
+     from public.opportunities o where o.id = ${deal} returning id, storage_path`,
   );
+  await sealVaultFile(clientId, disclosure!, "lender_disclosure", PDF);
   const offers: number[] = [];
   for (const [i, lender] of lenders.entries()) {
     const [submission] = localQuery<{ id: number }>(
@@ -145,6 +149,8 @@ test("an offer card names its lender only while the client's data sharing covers
   await expectCards(client, [LANTERN, QUARRY], [LANTERN, QUARRY]);
   await expect(client.getByRole("button", { name: withHidden(LINK_COPY.openDisclosure, LANTERN) })).toBeVisible(); // EN804: now there, no reload
   await expect(client.getByText(DISCLOSURE_WAITS)).toHaveCount(0);
+  const opened = await askDisclosure(client, link.token, link.offers[0]!); // round 2 (EN807): the same request now opens the file
+  expect([opened.status(), typeof (await opened.json()).url]).toEqual([200, "string"]);
   await shot(client, "offer-card-shared-1440");
 
   // staff, on the deal page: Enter in the revocation's note records nothing, also after a reload

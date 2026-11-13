@@ -12,7 +12,7 @@ import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "../../src/lib/proposals/
 import { newLinkToken, tokenHash } from "../../src/lib/proposals/token";
 import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
 import { fromBase64, generateDataKey, seal, wrapKey } from "../../src/lib/vault/crypto";
-import { documentContext } from "../../src/lib/vault/files";
+import { documentContext, type VaultClass } from "../../src/lib/vault/files";
 import type { Role } from "../../src/lib/team/users";
 import { addDays, localDate, localPeriod, wallClockToIso } from "../../src/lib/time";
 
@@ -761,6 +761,17 @@ export async function seedSigningRequest(clientId: number, pdf: Uint8Array): Pro
   superuser(`insert into public.signing_events (client_id, signer_id, kind, email) values (${Number(clientId)}, ${Number(signer.id)}, 'sent', 'casey.signer@example.com') returning id`);
   must(await admin.from("activities").insert({ client_id: clientId, contact_id: contact.id, type: "system", body: { signing_id: request.id, event: "sent" } }).select("id"), "add the timeline line");
   return token;
+}
+
+// A vault row's file sealed as seedSigningRequest seals its contract (QF-6 round 2, EN807): the data key wrapped with this run's KEK in
+// private.vault_secrets (as the superuser), the bytes sealed under the row's context and uploaded to its path, so the app can open it.
+export async function sealVaultFile(clientId: number, doc: { id: number; storage_path: string }, vaultClass: VaultClass, bytes: Uint8Array): Promise<void> {
+  const dataKey = generateDataKey();
+  const wrapped = await wrapKey(fromBase64(need("VAULT_KEK_V1")), dataKey);
+  superuser(`insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) values (${Number(clientId)}, ${Number(doc.id)}, decode('${Buffer.from(wrapped).toString("hex")}', 'hex'), 'v1') returning id`);
+  const sealed = await seal(dataKey, bytes, documentContext(doc.id, vaultClass));
+  const { error } = await adminClient().storage.from("vault").upload(doc.storage_path, sealed, { contentType: "application/octet-stream" });
+  if (error) throw error;
 }
 
 // How the client's signed requests were signed ("typed" or "drawn"), oldest first.
