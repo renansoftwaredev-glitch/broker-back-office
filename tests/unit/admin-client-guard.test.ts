@@ -952,5 +952,8 @@ test("the demo line (DS-3): the member reads the prospect before the service rol
       expect(part.match(/createAdminSupabase\(\)/g)?.length, `${file} ${name}`).toBe((part.match(/scopedDb\(createAdminSupabase\(\), prospect\.client_id\)/g) ?? []).length);
     }
   }
-  for (const file of globSync("src/lib/demo/**/*.{ts,tsx}")) expect(/createAdminSupabase\(|SUPABASE_SERVICE_ROLE_KEY|supabase\/admin["']/.test(readFileSync(file, "utf8")), file).toBe(false);
+  // the pre-fill is the one exception, pinned by the DS-4 test above (one scopedDb reach, after the owner check and the member read)
+  const demoFiles = globSync("src/lib/demo/**/*.{ts,tsx}").filter((f) => f.replaceAll("\\", "/") !== "src/lib/demo/prefill.ts");
+  expect(demoFiles.length).toBeGreaterThan(3);
+  for (const file of demoFiles) expect(/createAdminSupabase\(|SUPABASE_SERVICE_ROLE_KEY|supabase\/admin["']/.test(readFileSync(file, "utf8")), file).toBe(false);
 });
