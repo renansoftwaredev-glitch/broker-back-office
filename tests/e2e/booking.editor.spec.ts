@@ -12,6 +12,8 @@ let owner: Credentials;
 let clientId = 0;
 let calendarId = 0;
 let link = "";
+let gridCalendarId = 0;
+let gridLink = "";
 
 const sql = <T>(query: string) => localQuery<T>(query);
 test.use({ timezoneId: "America/Chicago" }); // the business's zone: the page stays in it
@@ -34,6 +36,17 @@ const lastOfMonth = (day: string) => {
   const [y, m] = day.split("-").map(Number) as [number, number];
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 };
+// The grid calendar's first open day, set by its notice: that day's midnight in Chicago, so its 8 am is the first open time (every day is open
+// 8 to 6). "early": tomorrow, or the next month's 1st when tomorrow is in its month's last 7 days. "late": tomorrow when it is in its month's
+// last 7 days, else the first of them. Both within the calendar's 30 days and the notice's limit of 30 days.
+function pinStart(start: "early" | "late"): string {
+  const today = sql<{ d: string }>(`select (now() at time zone 'America/Chicago')::date::text as d`)[0]!.d;
+  const tomorrow = plusDays(today, 1);
+  const lastWeek = plusDays(lastOfMonth(tomorrow), -6);
+  const day = start === "early" ? (tomorrow < lastWeek ? tomorrow : plusDays(lastOfMonth(tomorrow), 1)) : tomorrow < lastWeek ? lastWeek : tomorrow;
+  sql(`update calendars set min_notice_min = ceil(extract(epoch from ('${day}'::timestamp at time zone 'America/Chicago' - now())) / 60) where id = ${gridCalendarId} returning id`);
+  return day;
+}
 
 test.describe("the public booking page", () => {
   test.beforeAll(async () => {
@@ -50,6 +63,13 @@ test.describe("the public booking page", () => {
     )[0]!.id;
     sql(`insert into calendar_members (client_id, calendar_id, user_id, schedule_id) values (${clientId}, ${calendarId}, '${ownerId}', ${schedule}) returning calendar_id`);
     link = `/b/${slug}/diagnostic-visit`;
+    // the grid tests' own calendar, the same hours: its notice pins the first open day (pinStart)
+    gridCalendarId = sql<{ id: number }>(
+      `insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
+       values (${clientId}, 'Grid visit', 'grid-visit', 'personal', '${ownerId}', 60, 60, 0, 30, 'customer_address') returning id`,
+    )[0]!.id;
+    sql(`insert into calendar_members (client_id, calendar_id, user_id, schedule_id) values (${clientId}, ${gridCalendarId}, '${ownerId}', ${schedule}) returning calendar_id`);
+    gridLink = `/b/${slug}/grid-visit`;
   });
   test.beforeEach(() => {
     sql("delete from private.booking_hits returning id"); // every page of the run comes from this machine's one address
@@ -59,20 +79,25 @@ test.describe("the public booking page", () => {
     await deleteUserByEmail(ownerEmail);
   });
 
-  test("the month grid by the keys: a week down and back, and the arrow stops on the month's last day", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(link);
-    await hydrated(page);
-    await tabTo(page, (el) => el.day !== null); // the grid's one tab stop
-    const from = (await focusedDay(page))!;
-    await page.keyboard.press("ArrowDown");
-    const week = plusDays(from, 7);
-    expect(await focusedDay(page)).toBe(week.slice(0, 7) === from.slice(0, 7) ? week : from); // a week down, when that day is in the month
-    await page.keyboard.press("ArrowUp");
-    expect(await focusedDay(page)).toBe(from);
-    for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
-    expect(await focusedDay(page)).toBe(lastOfMonth(from));
-  });
+  // The grid starts on its first open day, pinned (review I1) so the test reads the same on every day of the month: "early" is a day where a
+  // week down stays in the month, "late" one of the month's last 7 days, where it leaves it
+  for (const start of ["early", "late"] as const) {
+    test(`the month grid by the keys from a day ${start} in its month: a week and back, and the arrow stops on the month's last day`, async ({ page }) => {
+      const from = pinStart(start);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${gridLink}?month=${from.slice(0, 7)}`);
+      await hydrated(page);
+      await tabTo(page, (el) => el.day !== null); // the grid's one tab stop
+      expect(await focusedDay(page)).toBe(from);
+      await page.keyboard.press("ArrowDown");
+      const week = plusDays(from, 7);
+      expect(await focusedDay(page)).toBe(week.slice(0, 7) === from.slice(0, 7) ? week : from); // a week down, when that day is in the month
+      await page.keyboard.press("ArrowUp");
+      expect(await focusedDay(page)).toBe(from);
+      for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
+      expect(await focusedDay(page)).toBe(lastOfMonth(from));
+    });
+  }
 
   test("a booking made with the keyboard alone, kept after a reload", async ({ page, browserName }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
