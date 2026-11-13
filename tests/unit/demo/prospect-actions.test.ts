@@ -75,3 +75,15 @@ test("anyone who owns no agency is refused after the role read, with nothing els
     expect(log).toEqual(["sign in", "read agency_members"]);
   }
 });
+
+// EN812 M5: the business name the receptionist says and the client is named after refuses control characters, in plain words, after the
+// owner check and before anything is made
+test("a business name with a tab, a line feed or another control character is refused, with nothing made", async () => {
+  for (const businessName of ["Valley\tHeating", "Valley\nHeating", "Valley\u0007Heating"]) {
+    for (const run of [() => startProspect({ ...START, businessName }), () => saveProspect({ ...SAVE, businessName })]) {
+      log.length = 0;
+      expect(await run()).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { businessName: "Use one line of plain text, with no tabs or special characters" } });
+      expect(log.filter((line) => line.startsWith("call") || line.startsWith("service role"))).toEqual([]);
+    }
+  }
+});

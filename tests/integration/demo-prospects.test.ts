@@ -185,6 +185,8 @@ test("admins and staff are refused before anything is made, and cannot save or s
     expect(await as(member, () => makeProspectLive({ prospectId: started.prospectId }))).toEqual({ ok: false, error: CODE_MESSAGES.DM001 });
   }
   expect(site.asked).toEqual([]);
+  // EN812 M8: a prospect stopped after step 1 has no calendar, so even its owner cannot make it live (the list offers Finish setup)
+  expect(await as(owner, () => makeProspectLive({ prospectId: started.prospectId }))).toEqual({ ok: false, error: "Finish this prospect's setup first: open it and save the form." });
   expect(ok(await admin.from("demo_prospects").select("live").eq("id", started.prospectId).single(), "read the prospect").live).toBe(false);
   expect(ok(await admin.from("calendars").select("id").eq("client_id", started.clientId).eq("slug", "service-visits"), "look for the calendar")).toEqual([]);
 });

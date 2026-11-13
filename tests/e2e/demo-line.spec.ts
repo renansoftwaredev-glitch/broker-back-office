@@ -19,6 +19,7 @@ const staffEmail = "e2e-demo-line-staff@example.com";
 const VALLEY = "E2E Demo Line Valley";
 const RIDGE = "E2E Demo Line Ridge";
 const PLAIN = "E2E Demo Line Plain";
+const HALF = "E2E Demo Line Half"; // stopped after step 1: no calendar, no settings
 const HOST = "valley-demo-line-e2e.example";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ds-4"; // the ledger's design record: never staged
 const FACTS = {
@@ -36,6 +37,7 @@ const main = (page: Page) => page.locator("main");
 const row = (page: Page, name: string) => main(page).getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
 const prospectRow = (name: string) => localQuery<{ id: number; live: boolean; client_id: number }>(`select id, live, client_id from public.demo_prospects where business_name = '${name}'`)[0];
 async function shot(page: Page, name: string) {
+  if (!["", "chromium"].includes(test.info().project.name)) return; // one set, from Chromium, when the spec runs in three browsers
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
@@ -58,7 +60,7 @@ async function tabTo(page: Page, target: Locator) {
 
 test.describe.serial("the demo line", () => {
   test.beforeAll(async () => {
-    for (const name of [`${VALLEY} (Demo)`, `${RIDGE} (Demo)`, PLAIN]) await deleteClientsNamed(name); // left by an interrupted run
+    for (const name of [`${VALLEY} (Demo)`, `${RIDGE} (Demo)`, PLAIN, `${HALF} (Demo)`]) await deleteClientsNamed(name); // left by an interrupted run
     owner = await signedUp(ownerEmail, { role: "owner" });
     adminUser = await signedUp(adminEmail, { role: "admin" });
     staff = await signedUp(staffEmail, { role: "staff" });
@@ -74,7 +76,7 @@ test.describe.serial("the demo line", () => {
   test.afterAll(async () => {
     await site?.close();
     await claude?.close();
-    for (const name of [`${VALLEY} (Demo)`, `${RIDGE} (Demo)`, PLAIN]) await deleteClientsNamed(name);
+    for (const name of [`${VALLEY} (Demo)`, `${RIDGE} (Demo)`, PLAIN, `${HALF} (Demo)`]) await deleteClientsNamed(name);
     for (const email of [ownerEmail, adminEmail, staffEmail]) await deleteUserByEmail(email);
   });
 
@@ -171,7 +173,7 @@ test.describe.serial("the demo line", () => {
     expect([prospectRow(RIDGE)!.live, prospectRow(VALLEY)!.live]).toEqual([false, true]);
   });
 
-  test("the client switcher lists no demo prospect's client; HQ's own pages still do", async ({ page }) => {
+  test("the client switcher lists no demo prospect's client; All clients still does", async ({ page }) => {
     await loginWithMfa(page, owner);
     await hydrated(page);
     const sidebar = page.locator("aside");
@@ -197,8 +199,17 @@ test.describe.serial("the demo line", () => {
 
   test("the list, the first step and the full form pass axe with no sideways scroll at 1440 and 390", async ({ page }) => {
     test.setTimeout(180_000);
+    // EN812 M8: a prospect stopped after step 1 (its row only, as Start leaves it) offers Finish setup, never Try it or Make live
+    const half = await createClientAsAdmin(`${HALF} (Demo)`);
+    localQuery(`insert into public.demo_prospects (agency_id, client_id, business_name, trade, area) select agency_id, id, '${HALF}', 'roofing', 'Easton' from public.clients where id = ${half} returning id`);
     await loginWithMfa(page, owner);
     const id = prospectRow(VALLEY)!.id;
+    await page.goto("/agency/demo");
+    await hydrated(page);
+    await expect(row(page, HALF)).toContainText("Setup not finished");
+    await expect(row(page, HALF).getByRole("link", { name: "Finish setup" })).toHaveAttribute("href", `/agency/demo/${prospectRow(HALF)!.id}/edit`);
+    await expect(row(page, HALF).getByRole("link", { name: "Try it" })).toHaveCount(0);
+    await expect(row(page, HALF).getByRole("button", { name: "Make live" })).toHaveCount(0);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       for (const [path, name] of [["/agency/demo", "list"], ["/agency/demo/new", "new"], [`/agency/demo/${id}/edit`, "edit"]] as const) {
