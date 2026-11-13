@@ -370,6 +370,14 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     expect(call.state.turns.find((turn) => turn.text.startsWith("That's Monday"))?.text).toBe(LINES.readBack("Monday at 9 AM", "Diagnostic visit", maskVoice("12 Orchard Lane in Alburtis")));
   });
 
+  it("EN832 M2: the read-back's own time said again keeps the address given with it; a yes then books it there", async () => {
+    const { tools, io } = staging(true);
+    const AT_ORCHARD = "That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?";
+    const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.", "Monday at 9 works", "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said.slice(1)).toEqual([[AT_ORCHARD], [AT_ORCHARD], [LINES.booked("Monday at 9 AM")]]);
+    expect(tools.find((r) => r.name === "book")).toMatchObject({ input: { choice: 2 }, address: "12 Orchard Lane in Alburtis" });
+  });
+
   it("EN832 C1: a turned-down time is no pick, and \"Ok, what else do you have?\" books nothing", async () => {
     const { model, tools, io } = staging(true);
     const call = await chat([WATER_HEATER, "Monday at 9 is too early, I'm at 12 Oak Lane", "Ok, what else do you have?"], ctx, io, initialState(), NOW);

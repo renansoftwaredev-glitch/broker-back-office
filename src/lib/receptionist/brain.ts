@@ -602,6 +602,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       else if (money === "price") followUp(LINES.price);
       else if (money === "topic") handover("topic");
       else if (pick !== null) {
+        // round 3 (EN832 M2): the read-back's own time said again ("Monday at 9 works", no yes word) keeps the address it read back
+        if (pending?.name === "book" && pending.choice === pick && pending.address !== null) s.address = pending.address;
         // the address said with it is held as an asked one is (the same checks, masking and read-back), else bookChoice asks for it
         const held = s.slots[pick - 1]!.address && s.address === null ? lineAddress(event.text) : null;
         if (held !== null && addressProblem(held, ctx.business) === null) s.address = held;
