@@ -1,0 +1,236 @@
+// Task DS-3 (demo-sprint-spec.md §2 D-c to D-h, §4.3, §4.4, §4.6, §5 Flow B, §9 DS-3): the typed demo chat end to end against the local
+// Supabase, through its server actions as the signed-in member: the prospect read with the member's own session first (owners only), then
+// the live session, the real brain, the live tools and the definers. The model is the Claude stand-in (tests/integration/mocks/anthropic.ts,
+// pointed at by ANTHROPIC_BASE_URL with a test-only key: TEST_OVERRIDES), so no test reaches Anthropic. Nothing reaches Twilio or Resend.
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+
+import { planSetArgs } from "@/lib/actions/common";
+import { endDemoChat, openDemoChat, sayDemoLine, startDemoChat } from "@/lib/actions/demo-chat";
+import type { ActionResult } from "@/lib/actions/result";
+import { DEMO_WORDS } from "@/lib/demo/context";
+import { TRADE_FACTS } from "@/lib/demo/trades";
+import { LINES } from "@/lib/receptionist/lines";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
+
+const admin = localAdmin();
+const ZONE = "America/New_York";
+let fx: Fixture;
+let owner: Member;
+let claude: AnthropicMock;
+
+const as = <T>(member: Member, run: () => Promise<T>): Promise<T> => {
+  session.client = member.client;
+  return run();
+};
+const data = <T>(result: ActionResult<T>): T => {
+  if (!result.ok) throw new Error(`the action failed: ${result.error}`);
+  return result.data;
+};
+const lastCaller = (body: Record<string, unknown>) => {
+  const messages = (body.messages ?? []) as { role: string; content: unknown }[];
+  const last = messages.findLast((m) => m.role === "user");
+  return typeof last?.content === "string" ? last.content : "";
+};
+const streamed = (content: unknown[]) => ({
+  status: 200,
+  body: { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: "claude-haiku-5-5", content, stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 900, output_tokens: 40 } },
+});
+// the receptionist's turns (streamed): find_times for a visit, book the first time read, else one plain sentence; the summary (not streamed)
+// takes the mock's default three lines
+function receptionistModel(body: Record<string, unknown>) {
+  if (body.stream !== true) return null;
+  const said = lastCaller(body);
+  if (/water heater/.test(said)) return streamed([{ type: "tool_use", id: "toolu_1", name: "find_times", input: {} }]);
+  if (/first one/.test(said)) return streamed([{ type: "tool_use", id: "toolu_2", name: "book", input: { choice: 1 } }]);
+  return streamed([{ type: "text", text: "Sure, I can help with that." }]);
+}
+const streamedCalls = () => claude.bodies.filter((raw) => (JSON.parse(raw) as { stream?: boolean }).stream === true).length;
+
+type Demo = { prospectId: number; clientId: number; calendarId: number };
+// A prospect as DS-4's Save leaves it, made with DS-2's own definers: a client marked as Trifecta's own with the AI tier (the owner's
+// client_internal_set and client_plan_set), the "Service visits" calendar at the customer's address hosted by the owner on weekdays, and
+// demo_prospect_save with that calendar (the receptionist settings, live). `open`: business hours on every day, else none (closed).
+async function demoProspect(name: string, { open = true }: { open?: boolean } = {}): Promise<Demo> {
+  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} (Demo) ${randomUUID().slice(0, 6)}`, timezone: ZONE }).select("id").single(), "make a client").id;
+  expect((await owner.client.rpc("client_internal_set", { p_client_id: clientId, p_internal: true })).error).toBeNull();
+  ok(await owner.client.rpc("client_plan_set", planSetArgs({ p_client_id: clientId, p_plan_key: "starter", p_addons: [], p_ai_tier: "growth", p_use_plan_fee: false })), "give it AI");
+  superuserExec(`do $$ declare wk bigint; begin
+    insert into public.availability_schedules (client_id, owner_user_id, name, timezone) values (${clientId}, '${owner.id}', 'Week', '${ZONE}') returning id into wk;
+    insert into public.availability_rules (client_id, schedule_id, weekday, opens, closes) select ${clientId}, wk, d, '08:00', '17:00' from generate_series(1, 5) d;
+    insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
+    values (${clientId}, 'Service visits', 'service-visits', 'service_menu', '${owner.id}', 60, 60, 0, 60, 'customer_address');
+    insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) select k.client_id, k.id, '${owner.id}', wk from public.calendars k where k.client_id = ${clientId};
+    ${open ? `insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d;` : ""}
+  end $$`);
+  const calendarId = ok(await admin.from("calendars").select("id").eq("client_id", clientId).single(), "read the calendar").id;
+  const prospectId = ok(
+    await owner.client.rpc("demo_prospect_save", {
+      p_client_id: clientId, p_business_name: name, p_business_phone: "+16105551234", p_website: "https://comfort.example.com", p_trade: "hvac", p_area: "Allentown, PA",
+      p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...TRADE_FACTS.hvac.urgent], p_on_call_phone: "+16105559876", p_timezone: ZONE, p_calendar_id: calendarId,
+    }),
+    "save the prospect",
+  );
+  return { prospectId, clientId, calendarId };
+}
+const start = (demo: Demo) => as(owner, () => startDemoChat({ prospectId: demo.prospectId })).then(data);
+const say = (demo: Demo, chat: { session: string; gen: number }, text: string) => as(owner, () => sayDemoLine({ prospectId: demo.prospectId, ...chat, text }));
+const sessionOf = async (id: string) =>
+  ok(await admin.from("receptionist_sessions").select("ended_at, seconds, outcome, life_safety, handover_reason, actions, brain, ai_cost_microcents, call_id, contact_id, appointment_id").eq("id", id).single(), "read the session");
+const sends = async (clientId: number) => (await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", clientId)).count;
+
+beforeAll(async () => {
+  claude = await startAnthropicMock({ keepBodies: true });
+  claude.reply = receptionistModel;
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  claude.bodies.length = 0;
+  claude.requests.length = 0;
+  await fx.resetClients();
+});
+afterAll(async () => {
+  await fx.cleanup();
+  await claude.close();
+});
+const withModel = () => {
+  vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
+  vi.stubEnv("ANTHROPIC_API_KEY", "integration-test-key");
+};
+
+describe("the typed demo chat", () => {
+  test("a booking line books a real visit (booked_via ai) at the caller's address; End writes the transcript and the three summary lines; nothing is sent", async () => {
+    withModel();
+    const demo = await demoProspect("Comfort Air");
+    const chat = await start(demo);
+    expect(chat.lines.map((l) => l.text)).toEqual([LINES.notice("Comfort Air", { record: true, emergencies: false, lawFirm: false }), LINES.opener(null)]);
+    const asked = data(await say(demo, chat, "Can someone come look at my water heater next week?"));
+    expect(asked.said).not.toContain(LINES.urgentOffer); // C514: a booking line with no urgent word
+    expect(asked.said[0]).toMatch(/^I have .+ or .+\.$/);
+    expect(data(await say(demo, chat, "The first one works for me."))).toMatchObject({ said: [LINES.address], after: null });
+    const read = data(await say(demo, chat, "12 Main Street, Allentown"));
+    expect(read.said[0]).toBe(LINES.thanks);
+    expect(read.said[1]).toMatch(/^That's .+ for your visit, at 12 Main Street, Allentown\. Should I book it\?$/);
+    expect(data(await say(demo, chat, "Yes"))).toMatchObject({ said: [expect.stringMatching(/^You're booked for /)], cards: [], after: null });
+
+    const after = data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
+    const row = await sessionOf(chat.session);
+    expect(after).toMatchObject({ contactPath: `/clients/${demo.clientId}/contacts/${row.contact_id}`, summary: ["A visit for the upstairs AC, which blows warm air.", "A visit on Thursday between 8 and 10 am.", "Text the booking."], why: null, task: null });
+    expect(after.visit).toEqual(expect.any(String));
+    const visits = (await admin.from("appointments").select("id, contact_id, calendar_id, booked_via, location_text").eq("client_id", demo.clientId)).data!;
+    expect(visits).toEqual([{ id: row.appointment_id, contact_id: row.contact_id, calendar_id: demo.calendarId, booked_via: "ai", location_text: "12 Main Street, Allentown" }]);
+    expect(row).toMatchObject({ outcome: "booked", life_safety: false, brain: null, ended_at: expect.any(String) });
+    expect(row.ai_cost_microcents).toBeGreaterThan(0);
+    const call = ok(await admin.from("calls").select("provider, direction, outcome, duration_seconds, call_transcripts(origin, body, summary)").eq("id", row.call_id).single(), "read the call");
+    expect(call).toMatchObject({ provider: "demo", direction: "in", outcome: "booked", call_transcripts: [{ origin: "receptionist" }] });
+    const transcript = call.call_transcripts[0]!;
+    expect(transcript.body).toContain("Caller: Can someone come look at my water heater next week?");
+    expect(transcript.body).toContain("Receptionist: You're booked for ");
+    expect(transcript.summary!.split("\n")).toHaveLength(3);
+    // §4.6: every model call counted on the demo client's month
+    expect(ok(await admin.from("ai_usage").select("cost_microcents").eq("client_id", demo.clientId).single(), "read the AI use").cost_microcents).toBeGreaterThan(0);
+    expect(streamedCalls()).toBe(2);
+    // D-g: no message of any channel for the client (a booking's own events start nothing: the pack's workflows are off)
+    expect(await sends(demo.clientId)).toBe(0);
+    // an ended chat answers its panel again, and refuses another line
+    expect(data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })))).toEqual(after);
+    await expect(say(demo, chat, "Hello?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.ended });
+  });
+
+  test("closed: the robot's honest answer, a yes takes a message (a task, an alert); then gas: the safety line, life_safety, one gas alert, the message kept, nothing sent", async () => {
+    const demo = await demoProspect("Harbor Heating", { open: false });
+    const chat = await start(demo);
+    expect(data(await say(demo, chat, "Are you a robot?"))).toEqual({ said: [LINES.ai("Harbor Heating")], cards: [], after: null });
+    expect(data(await say(demo, chat, "Yes"))).toEqual({ said: [LINES.message], cards: [{ kind: "message", name: "Demo caller" }], after: null });
+    const gas = data(await say(demo, chat, "I smell gas"));
+    expect(gas).toMatchObject({ said: [LINES.gas, LINES.gas], cards: [{ kind: "gas" }] });
+    expect(gas.after).toMatchObject({ task: "Call back Demo caller: left a message with the receptionist" });
+
+    const row = await sessionOf(chat.session);
+    expect(row).toMatchObject({ outcome: "emergency", life_safety: true, handover_reason: "life_safety", brain: null });
+    // DS-2 concern 3: the end sends no actions, so the message's action is kept
+    expect((row.actions as { tool: string }[]).map((a) => a.tool)).toEqual(["take_message"]);
+    const alerts = (await admin.from("notifications").select("engine_key, link, user_id").eq("client_id", demo.clientId).order("id")).data!;
+    expect(alerts).toEqual([
+      { engine_key: `demo-chat:${chat.session}:message`, link: `/clients/${demo.clientId}/contacts/${row.contact_id}`, user_id: owner.id },
+      { engine_key: `demo-chat:${chat.session}:gas`, link: `/clients/${demo.clientId}/contacts/${row.contact_id}`, user_id: owner.id },
+    ]);
+    const tasks = (await admin.from("tasks").select("title, assignee_user_id, contact_id").eq("client_id", demo.clientId)).data!;
+    expect(tasks).toEqual([{ title: "Call back Demo caller: left a message with the receptionist", assignee_user_id: owner.id, contact_id: row.contact_id }]);
+    expect(ok(await admin.from("calls").select("outcome").eq("id", row.call_id).single(), "read the call").outcome).toBe("emergency");
+    // D-g: no text, no email; no model call for these code-first lines (the summary's call is not streamed)
+    expect(await sends(demo.clientId)).toBe(0);
+    expect(streamedCalls()).toBe(0);
+  });
+
+  test("a staff member or an admin of the agency is refused before anything is written (D-c: owners only)", async () => {
+    const demo = await demoProspect("Owners Only");
+    for (const role of ["staff", "admin"] as const) {
+      const member = await fx.member(role, [demo.clientId]);
+      await expect(as(member, () => startDemoChat({ prospectId: demo.prospectId }))).resolves.toEqual({ ok: false, error: DEMO_WORDS.unavailable });
+      await expect(as(member, () => openDemoChat({ prospectId: demo.prospectId }))).resolves.toEqual({ ok: false, error: DEMO_WORDS.unavailable });
+    }
+    const chat = await start(demo);
+    const staff = await fx.member("staff", [demo.clientId]);
+    await expect(as(staff, () => sayDemoLine({ prospectId: demo.prospectId, ...chat, text: "Hello" }))).resolves.toEqual({ ok: false, error: DEMO_WORDS.unavailable });
+    await expect(as(staff, () => endDemoChat({ prospectId: demo.prospectId, ...chat }))).resolves.toEqual({ ok: false, error: DEMO_WORDS.unavailable });
+    expect((await admin.from("receptionist_sessions").select("id").eq("client_id", demo.clientId)).data).toHaveLength(1);
+    expect((await sessionOf(chat.session)).ended_at).toBeNull();
+  });
+
+  test("the AI cap reached, or no key: a line that needs the model is refused in plain words and nothing is saved; the code-first lines still work", async () => {
+    withModel();
+    const demo = await demoProspect("Capped Comfort");
+    const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit" }).format(new Date())}-01`;
+    ok(await admin.from("ai_usage").upsert({ client_id: demo.clientId, month, cost_microcents: 1_000_000_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "spend the cap");
+    const chat = await start(demo);
+    await expect(say(demo, chat, "Can someone come look at my water heater next week?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiCap });
+    expect(streamedCalls()).toBe(0);
+    expect(((await sessionOf(chat.session)).brain as { state: { callerTurns: number } }).state.callerTurns).toBe(0);
+    expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([LINES.feeQuote({ cents: 8_900, label: "diagnostic" })]);
+    // no key: the same, in its own words
+    await admin.from("ai_usage").delete().eq("client_id", demo.clientId);
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    await expect(say(demo, chat, "I'd like a tune-up on my AC")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiKey });
+    expect(data(await say(demo, chat, "No heat, it's 15 degrees")).said).toEqual([LINES.urgentOffer]);
+    expect(streamedCalls()).toBe(0);
+    // EN812 M6: a line over 500 characters is refused in plain words
+    await expect(say(demo, chat, "a".repeat(501))).resolves.toMatchObject({ ok: false, fieldErrors: { text: DEMO_WORDS.tooLong } });
+  });
+
+  test("a resumed chat keeps its state (the urgent offer's yes goes through, with the on-call card); an older open chat is ended from its saved turns, counted to its last line (EN812 M2, M3)", async () => {
+    const demo = await demoProspect("Resume Heating");
+    const old = await start(demo);
+    data(await say(demo, old, "How much to fix a furnace?"));
+    // the tab closed three hours ago, 75 seconds after the chat began
+    // (its updated_at trigger off for this one write, inside the one statement's transaction)
+    superuserExec(`do $$ begin alter table public.receptionist_sessions disable trigger set_updated_at;
+      update public.receptionist_sessions set started_at = now() - interval '3 hours', updated_at = now() - interval '3 hours' + interval '75 seconds' where id = '${old.session}';
+      alter table public.receptionist_sessions enable trigger set_updated_at; end $$`);
+    expect(data(await as(owner, () => openDemoChat({ prospectId: demo.prospectId })))).toBeNull();
+    const ended = await sessionOf(old.session);
+    expect(ended).toMatchObject({ seconds: 75, brain: null, outcome: "answered" });
+    expect(ok(await admin.from("calls").select("duration_seconds").eq("id", ended.call_id).single(), "read the call").duration_seconds).toBe(75);
+    expect(ok(await admin.from("call_transcripts").select("body").eq("call_id", ended.call_id).single(), "read the transcript").body).toContain("Caller: How much to fix a furnace?");
+
+    const chat = await start(demo);
+    expect(data(await say(demo, chat, "No heat, it's 15 degrees")).said).toEqual([LINES.urgentOffer]);
+    const resumed = data(await as(owner, () => openDemoChat({ prospectId: demo.prospectId })));
+    expect(resumed).toMatchObject({ session: chat.session, gen: chat.gen });
+    expect(resumed!.lines.map((l) => l.text).slice(-2)).toEqual(["No heat, it's 15 degrees", LINES.urgentOffer]);
+    const yes = data(await say(demo, resumed!, "Yes"));
+    expect(yes).toMatchObject({ said: [LINES.transferOnCall], cards: [{ kind: "on_call", last4: "9876" }] });
+    expect(yes.after).not.toBeNull();
+    expect(await sessionOf(chat.session)).toMatchObject({ outcome: "transferred", brain: null });
+    expect((await admin.from("notifications").select("engine_key").eq("client_id", demo.clientId)).data).toEqual([{ engine_key: `demo-chat:${chat.session}:on_call` }]);
+    // Start chat ends any open chat of the prospect first: none is left open
+    const next = await start(demo);
+    expect((await admin.from("receptionist_sessions").select("id").eq("client_id", demo.clientId).is("ended_at", null)).data).toEqual([{ id: next.session }]);
+  });
+});

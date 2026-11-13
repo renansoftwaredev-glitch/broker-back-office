@@ -18,20 +18,32 @@ export type AnthropicMock = {
   close(): Promise<void>;
 };
 
-type StreamedMessage = { content: { type: string; text?: string }[]; stop_reason: string; usage: { input_tokens: number; output_tokens: number } } & Record<string, unknown>;
+type StreamedMessage = {
+  content: { type: string; text?: string; id?: string; name?: string; input?: unknown }[];
+  stop_reason: string;
+  usage: { input_tokens: number; output_tokens: number };
+} & Record<string, unknown>;
 
-// A message as the Messages API streams it: message_start (no content yet), one start, delta and stop per text block, the stop reason and
-// output tokens in message_delta, then message_stop.
+// A message as the Messages API streams it: message_start (no content yet), one start, delta and stop per text block (Task DS-3: or per
+// tool_use block, its input as one input_json_delta), the stop reason and output tokens in message_delta, then message_stop.
 function streamed(message: StreamedMessage): string {
   const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
   const { content, stop_reason, usage, ...rest } = message;
   return [
     event("message_start", { message: { ...rest, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: usage.input_tokens, output_tokens: 1 } } }),
-    ...content.flatMap((block, index) => [
-      event("content_block_start", { index, content_block: { type: "text", text: "" } }),
-      event("content_block_delta", { index, delta: { type: "text_delta", text: block.text ?? "" } }),
-      event("content_block_stop", { index }),
-    ]),
+    ...content.flatMap((block, index) =>
+      block.type === "tool_use"
+        ? [
+            event("content_block_start", { index, content_block: { type: "tool_use", id: block.id ?? `toolu_${index}`, name: block.name, input: {} } }),
+            event("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input ?? {}) } }),
+            event("content_block_stop", { index }),
+          ]
+        : [
+            event("content_block_start", { index, content_block: { type: "text", text: "" } }),
+            event("content_block_delta", { index, delta: { type: "text_delta", text: block.text ?? "" } }),
+            event("content_block_stop", { index }),
+          ],
+    ),
     event("message_delta", { delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }),
     event("message_stop", {}),
   ].join("");

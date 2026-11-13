@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 import { CallNotes } from "@/components/call-notes";
 import { Timeline } from "@/components/contact-sections";
-import type { TranscriptView } from "@/lib/calls/words";
+import { notesNoun, type TranscriptView } from "@/lib/calls/words";
 
 // Task R4b-3: what the thread and the contact's timeline show under a call with a recording or voicemail.
 const html = (view: TranscriptView, noun: "call" | "voicemail" = "call") => renderToStaticMarkup(createElement(CallNotes, { view, noun, when: "4:12 PM" }));
@@ -58,5 +58,24 @@ describe("CallNotes", () => {
     expect(out).toContain("Call, 4 min, answered, recorded");
     expect(out).toContain("AI summary");
     expect(out).toContain("Copy transcript");
+  });
+
+  // Task DS-3 (EN812 M4; demo spec §8): a typed demo chat's call on the timeline: "Typed demo" and its length, the receptionist's transcript
+  // as a call's notes (never a voicemail's), with Caller and Receptionist shown as speakers
+  test("a typed demo chat: its own heading, a call's notes, and the receptionist's speakers", () => {
+    const view: TranscriptView = { kind: "done", body: "Receptionist: How can I help?\nCaller: My water heater is leaking.", summary: ["a", "b", "c"], why: null, writing: false };
+    const out = renderToStaticMarkup(
+      Timeline({
+        activities: [{ id: 1, type: "call", body: { call_id: 9 }, created_at: "2026-11-13T15:00:00Z" }],
+        timeZone: "America/New_York",
+        calls: new Map([[9, { direction: "in", provider: "demo", status: null, answered: true, duration_seconds: 130, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null, notes: { view, noun: notesNoun(false, "receptionist") } }]]),
+      }),
+    );
+    expect(out).toContain("Typed demo, 3 min");
+    expect(out).not.toContain("answered");
+    expect(out).toContain('aria-label="Call notes, ');
+    expect(out).toMatch(/<b[^>]*>Receptionist:<\/b> How can I help\?/);
+    expect(out).toMatch(/<b[^>]*>Caller:<\/b> My water heater is leaking\./);
+    expect([notesNoun(false, "receptionist"), notesNoun(true, null), notesNoun(false, "recording"), notesNoun(false, null)]).toEqual(["call", "call", "voicemail", "voicemail"]);
   });
 });

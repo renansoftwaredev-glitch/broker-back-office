@@ -210,6 +210,24 @@ function fakeDb(o: { defs?: Record<string, unknown>[]; answer?: (name: string) =
   return { db: db as unknown as ScopedDb, rpcs, reads };
 }
 
+// Task DS-3 (demo spec §4.4): the live message, through its definer with the session, its generation and what code carried
+describe("the live take_message", () => {
+  const live = (db: ScopedDb): ToolSession => ({ kind: "live", clientId: 1, sessionId: "s-1", gen: 2, db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
+  it("calls receptionist_message_take with the session, the generation and the carried value (null when none)", async () => {
+    const { db, rpcs } = fakeDb({ answer: () => ({ data: 41, error: null }) });
+    await expect(runTool({ name: "take_message", input: {}, value: "12 Main Street" }, live(db))).resolves.toEqual({ ok: true });
+    await expect(runTool({ name: "take_message", input: {} }, live(db))).resolves.toEqual({ ok: true });
+    expect(rpcs).toEqual([
+      { name: "receptionist_message_take", args: { p_session: "s-1", p_gen: 2, p_value: "12 Main Street" } },
+      { name: "receptionist_message_take", args: { p_session: "s-1", p_gen: 2, p_value: null } },
+    ]);
+  });
+  it("a refusal is the database's code, or db_error, so the brain says the trouble line", async () => {
+    await expect(runTool({ name: "take_message", input: {} }, live(fakeDb({ answer: () => ({ data: null, error: { code: "RC023" } }) }).db))).resolves.toEqual({ ok: false, code: "RC023" });
+    await expect(runTool({ name: "take_message", input: {} }, live(fakeDb({ answer: () => ({ data: null, error: { code: "DM003" } }) }).db))).resolves.toEqual({ ok: false, code: "db_error" });
+  });
+});
+
 describe("the executors: dry run or live, from the session's kind only (I15)", () => {
   const session = (kind: ToolSession["kind"]): ToolSession => ({ kind, clientId: 1, sessionId: "s", gen: 2, db: fakeDb().db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
   it("a test session gets the dry run; a live one never does", async () => {
@@ -221,10 +239,7 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
     expect(executorsFor("bogus" as ToolSession["kind"])).toEqual({});
     await expect(runTool({ name: "book", input: { choice: 1 } }, session("bogus" as ToolSession["kind"]))).resolves.toEqual({ ok: false, code: "unavailable" });
   });
-  it("a live tool with no live executor yet is unavailable, so nothing is booked, texted or written for real by a dry run", async () => {
-    const requests: ToolRequest[] = [{ name: "take_message", input: {} }];
-    for (const request of requests)
-      await expect(runTool(request, session("live")), request.name).resolves.toEqual({ ok: false, code: "unavailable" });
+  it("a test session's tools touch nothing: the dry run's booked and sent", async () => {
     await expect(runTool({ name: "book", input: { choice: 1 } }, session("test_call"))).resolves.toEqual({ ok: true });
     await expect(runTool({ name: "text_link", input: { kind: "booking" } }, session("test_text"))).resolves.toEqual({ ok: true, sent: true });
   });
@@ -243,8 +258,8 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
     const past = await runTool({ name: "find_times", input: { from_day: "2026-10-01" } }, session("test_call"));
     expect(past).toMatchObject({ slots: [{ start: "2026-11-03T15:00:00.000Z" }, {}, {}] });
   });
-  it("RXb-3, RXc-2, RXb-1, RXb-2: live sessions gain set_field, start_workflow, note_gap, find_times, book and text_link; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
-    expect(Object.keys(executorsFor("live")).sort()).toEqual(["book", "find_times", "note_gap", "set_field", "start_workflow", "text_link"]);
+  it("RXb-3, RXc-2, RXb-1, RXb-2, DS-3: live sessions gain set_field, start_workflow, note_gap, find_times, book, text_link and take_message; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
+    expect(Object.keys(executorsFor("live")).sort()).toEqual(["book", "find_times", "note_gap", "set_field", "start_workflow", "take_message", "text_link"]);
     expect(Object.keys(DRY_RUN)).not.toContain("collect");
   });
 });

@@ -2298,3 +2298,30 @@ export async function contactEmailOf(contactId: number): Promise<string | null> 
   const rows = must(await adminClient().from("contacts").select("email").eq("id", contactId), "read the contact");
   return rows[0]?.email ?? null;
 }
+
+// Task DS-3 (demo spec §9 DS-3: DS-4's pages may not exist yet): a demo prospect as DS-4's Save leaves it, made with DS-2's own definers as
+// the owner (aal2): the client marked as Trifecta's own with the AI tier, the "Service visits" calendar at the customer's address hosted by
+// the owner on weekdays (fixture rows, as the superuser), business hours every day, and demo_prospect_save with that calendar (the
+// receptionist settings, live). HVAC's prefilled urgent words, an $89 diagnostic fee, on-call +1 610 555 9876. Returns the prospect's id.
+export async function seedDemoProspect(member: Member, clientId: number, business: string, urgent: readonly string[]): Promise<number> {
+  const { user, userId } = await memberSession(member);
+  const internal = await user.rpc("client_internal_set", { p_client_id: clientId, p_internal: true });
+  if (internal.error) throw internal.error;
+  const plan = await user.rpc("client_plan_set", { p_client_id: clientId, p_plan_key: "starter", p_addons: [], p_ai_tier: "growth", p_use_plan_fee: false });
+  if (plan.error) throw plan.error;
+  superuser(`do $$ declare wk bigint; begin
+    insert into public.availability_schedules (client_id, owner_user_id, name, timezone) values (${clientId}, '${userId}', 'Week', 'America/Chicago') returning id into wk;
+    insert into public.availability_rules (client_id, schedule_id, weekday, opens, closes) select ${clientId}, wk, d, '08:00', '17:00' from generate_series(1, 5) d;
+    insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
+    values (${clientId}, 'Service visits', 'service-visits', 'service_menu', '${userId}', 60, 60, 0, 60, 'customer_address');
+    insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) select k.client_id, k.id, '${userId}', wk from public.calendars k where k.client_id = ${clientId} and k.slug = 'service-visits';
+    insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d on conflict do nothing;
+  end $$`);
+  const calendar = must(await adminClient().from("calendars").select("id").eq("client_id", clientId).eq("slug", "service-visits").single(), "find the calendar");
+  const saved = await user.rpc("demo_prospect_save", {
+    p_client_id: clientId, p_business_name: business, p_business_phone: "+16105551234", p_website: "https://comfort-e2e.example.com", p_trade: "hvac", p_area: "Allentown, PA",
+    p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...urgent], p_on_call_phone: "+16105559876", p_timezone: "America/Chicago", p_calendar_id: calendar.id,
+  });
+  if (saved.error) throw saved.error;
+  return saved.data;
+}

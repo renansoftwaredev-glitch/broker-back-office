@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { askWords, CALL_MODES, callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords, takesBrowserCalls } from "@/lib/calls/words";
+import { askWords, CALL_MODES, callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords, takesBrowserCalls, typedDemo } from "@/lib/calls/words";
 import { maskPhone } from "@/lib/contacts/phone";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -66,6 +66,11 @@ test("who made a call, in words", () => {
   expect(placedWords({ direction: "out", placedBy: "u3" }, "u1", new Map())).toBe("Outgoing call by someone no longer on this client");
   expect(placedWords({ direction: "out", placedBy: null }, "u1", new Map())).toBe("Outgoing call");
   expect(placedWords({ direction: "in", placedBy: null }, "u1", new Map())).toBe("Incoming call");
+  // Task DS-3 (demo spec §8): a typed demo chat says so; a demo agency's outgoing demo call (provider demo, out) does not
+  expect(placedWords({ direction: "in", placedBy: null, provider: "demo" }, "u1", new Map())).toBe("Typed demo");
+  expect(placedWords({ direction: "in", placedBy: null, provider: "twilio" }, "u1", new Map())).toBe("Incoming call");
+  expect(placedWords({ direction: "out", placedBy: "u1", provider: "demo" }, "u1", new Map())).toBe("Outgoing call by you");
+  expect([typedDemo({ provider: "demo", direction: "in" }), typedDemo({ provider: "demo", direction: "out" }), typedDemo({ direction: "in" })]).toEqual([true, false, false]);
 });
 
 test("where a call stands, in words", () => {

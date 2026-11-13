@@ -914,3 +914,27 @@ test("outreach_yes_start, outreach_reply_wait and outreach_answer_send_later are
     expect(calls).toEqual([`src/lib/outreach/answers.ts: db.rpc("${name}"`]);
   }
 }, 30_000);
+
+// Task DS-3 (EN812, DS-2 review M7): the demo line is allowed the service role only behind the member's own read of the prospect. In every
+// src/lib/actions/demo-*.ts file, each exported action that reaches the service role reads the prospect with the member's session
+// (loadProspect(supabase, ...)) before its first createAdminSupabase(), and uses it only through scopedDb, for the prospect's own client;
+// the src/lib/demo/** modules never reach the service role themselves (the action hands them that client's scopedDb).
+test("the demo line (DS-3): the member reads the prospect before the service role, only through scopedDb, and src/lib/demo never makes the client", () => {
+  const actions = globSync("src/lib/actions/demo-*.ts").map((f) => f.replaceAll("\\", "/"));
+  expect(actions).toContain("src/lib/actions/demo-chat.ts");
+  for (const file of actions) {
+    const text = readFileSync(file, "utf8");
+    if (!SERVICE_ROLE.test(text)) continue;
+    // each function body: from one top-level function to the next
+    const parts = text.split(/\r?\n(?=(?:export )?(?:async )?function )/);
+    const reaching = parts.filter((part) => part.includes("createAdminSupabase()"));
+    expect(reaching.length, file).toBeGreaterThan(0);
+    for (const part of reaching) {
+      const name = /function (\w+)/.exec(part)?.[1] ?? "?";
+      expect(part.indexOf("loadProspect(supabase,"), `${file} ${name}`).toBeGreaterThan(-1);
+      expect(part.indexOf("loadProspect(supabase,"), `${file} ${name}`).toBeLessThan(part.indexOf("createAdminSupabase()"));
+      expect(part.match(/createAdminSupabase\(\)/g)?.length, `${file} ${name}`).toBe((part.match(/scopedDb\(createAdminSupabase\(\), prospect\.client_id\)/g) ?? []).length);
+    }
+  }
+  for (const file of globSync("src/lib/demo/**/*.{ts,tsx}")) expect(/createAdminSupabase\(|SUPABASE_SERVICE_ROLE_KEY|supabase\/admin["']/.test(readFileSync(file, "utf8")), file).toBe(false);
+});
