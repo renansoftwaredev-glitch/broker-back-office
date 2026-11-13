@@ -38,6 +38,18 @@ async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
+// EN819 (DS-5 review M1, M6): the overview claims no outcome, and each tile's link says whether its part is live or sample data
+async function overviewWords(page: Page) {
+  await expect.soft(main(page).locator("[data-slot=page-header]")).toContainText("Your office, part by part. Open the part for what's slowing you down.");
+  for (const [i, [key, ownerSays]] of PARTS.entries()) {
+    await expect.soft(tiles(page).nth(i).getByRole("link"), ownerSays).toHaveAccessibleDescription(new RegExp(`^${key === "receptionist" ? "Live" : "Sample data"} `));
+  }
+}
+// EN819 (DS-5 review M2): on a 390 x 844 phone the sample screen starts above the fold, with room to see it change on Next step
+async function aboveFold(page: Page, what: string) {
+  const top = (await main(page).getByRole("region", { name: "Sample screen" }).boundingBox())!.y;
+  expect.soft(top, `${what}: the sample screen's top at 390`).toBeLessThan(844 - 160);
+}
 async function checks(page: Page, what: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${what} does not scroll sideways`).toBe(true);
   await axe(page);
@@ -106,7 +118,7 @@ test.describe.serial("the full office", () => {
       await expect(one, ownerSays).toContainText(title);
       await expect(one, ownerSays).toContainText(NAME);
       await expect(one.getByRole("link")).toHaveAttribute("href", `/agency/demo/${id}/${key}`);
-      await expect(one, ownerSays).toContainText(key === "receptionist" ? "Live" : "Sample data");
+      await expect(one.locator("[data-slot=chip]"), ownerSays).toHaveText(key === "receptionist" ? "Live" : "Sample data");
     }
     await expect(main(page).getByText(BAND)).toHaveCount(0); // the overview is not a sample screen; each sample part carries the band
   });
@@ -125,9 +137,18 @@ test.describe.serial("the full office", () => {
       await expect(main(page).getByRole("note").filter({ hasText: BAND })).toHaveCount(1);
       const screen = main(page).getByRole("region", { name: "Sample screen" });
       await expect(screen).toContainText("Sample data");
-      await expect(main(page)).toContainText(NAME);
       await expect(caption(page)).toHaveText(/^Step 1 of \d$/);
       const steps = Number((await caption(page).innerText()).match(/of (\d)/)![1]);
+      // the business on the sample screen itself, on one of its steps: not the back link or the band (EN819, DS-5 review M5)
+      const seen: string[] = [];
+      for (let n = 1; n <= steps; n++) {
+        await main(page).getByRole("list", { name: "Steps" }).getByRole("button").nth(n - 1).click();
+        await expect(caption(page)).toHaveText(`Step ${n} of ${steps}`);
+        seen.push(await screen.innerText());
+      }
+      expect(seen.join("\n"), key).toContain(NAME);
+      await main(page).getByRole("list", { name: "Steps" }).getByRole("button").first().click();
+      await expect(caption(page)).toHaveText(`Step 1 of ${steps}`);
       await main(page).getByRole("button", { name: "Next step" }).click();
       await expect(caption(page)).toHaveText(`Step 2 of ${steps}`);
       await expect(main(page).getByRole("list", { name: "Steps" }).getByRole("button").nth(1)).toHaveAttribute("aria-current", "step");
@@ -198,6 +219,8 @@ test.describe.serial("the full office", () => {
       for (const [path, name] of [["", "overview"], ["/text-back", "text-back"], ["/quote-follow-up", "quote-follow-up"], ["/results", "results"]] as const) {
         await page.goto(`/agency/demo/${id}${path}`);
         await hydrated(page);
+        if (!path) await overviewWords(page);
+        else if (width === 390) await aboveFold(page, name);
         await checks(page, `${name} at ${width}`);
         await shot(page, `${name}-${width}`);
       }

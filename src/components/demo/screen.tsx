@@ -4,7 +4,8 @@
 // line with Previous step and Next step (no autoplay; the buttons stay put while the screen under them changes), then a sample screen in
 // the app's own look: the area it stands for, who it is about, the "Sample data" tag, and the step's blocks (messages, events, a booking
 // page, an invoice, an approval…). The buttons at an end say so (aria-disabled) and keep focus; the new step is read out (a polite live
-// region).
+// region). Below lg the step list is one row of numbered buttons (each keeps its heading and time as its name), so on a phone the sample
+// screen starts above the fold (EN819, DS-5 review M2).
 import {
   Ban,
   Bell,
@@ -85,14 +86,14 @@ export function PartScreen({ steps }: { steps: Step[] }) {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[16.5rem_minmax(0,1fr)] lg:items-start lg:gap-8">
-      <ol aria-label="Steps" className="flex flex-col gap-0.5 lg:sticky lg:top-6">
+      <ol aria-label="Steps" className="flex gap-1 overflow-x-auto max-lg:-m-1 max-lg:p-1 lg:sticky lg:top-6 lg:flex-col lg:gap-0.5">
         {steps.map((s, n) => (
           <li key={n}>
             <button
               type="button"
               aria-current={n === at ? "step" : undefined}
               onClick={() => setAt(n)}
-              className="group flex w-full items-start gap-3 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-accent aria-[current=step]:bg-accent"
+              className="group flex items-start gap-3 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-accent aria-[current=step]:bg-accent lg:w-full"
             >
               <span
                 aria-hidden="true"
@@ -103,7 +104,7 @@ export function PartScreen({ steps }: { steps: Step[] }) {
               >
                 {n < at ? <Check className="size-3.5" /> : n + 1}
               </span>
-              <span className="flex min-w-0 flex-col">
+              <span className="flex min-w-0 flex-col max-lg:sr-only">
                 <span className="text-sm leading-5 font-medium text-pretty">{s.heading}</span>
                 <span className="meta tabular-nums">{s.at}</span>
               </span>
@@ -139,7 +140,7 @@ export function PartScreen({ steps }: { steps: Step[] }) {
               <AreaIcon aria-hidden="true" className="size-4 text-muted-foreground" />
               {step.area}
             </span>
-            <span className="meta min-w-0 flex-1 truncate">{step.who}</span>
+            <span className="meta min-w-0 flex-1 [overflow-wrap:anywhere] sm:truncate">{step.who}</span>
             <Chip>Sample data</Chip>
           </header>
           <div key={at} className="flex min-h-56 flex-col gap-3.5 p-4 motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 sm:p-5">

@@ -31,7 +31,7 @@ export default async function FullOfficePage({ params }: PageProps<"/agency/demo
       <PageHeader
         back={{ href: "/agency/demo", label: "Demo line" }}
         title={prospect.business_name}
-        intro="Your office, part by part. Open the one that fixes what's slowing you down."
+        intro="Your office, part by part. Open the part for what's slowing you down."
         meta={[TRADE_FACTS[input.trade].label, input.town].filter(Boolean).join(" · ")}
       />
       <p className="max-w-[70ch] text-sm leading-6 text-pretty text-muted-foreground">
