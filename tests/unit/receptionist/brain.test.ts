@@ -603,6 +603,13 @@ describe("the model's tools: code decides (§8.4)", () => {
     const danger = run([...offered(), turn("someone is hurt", 2_500), turn("Tuesday at 9, someone is hurt", 3_000)]);
     expect(danger.said).not.toContain("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
     expect(asks(danger.commands)).toHaveLength(2);
+    // round 4 (EN835 N1): a service named with a danger word ("Radiator bleeding") passes the allow-list, so only the danger guard stops it,
+    // said a second time (the first gets the 911 line)
+    const radiator = context({ services: [...context().services, { id: 5, name: "Radiator bleeding", priceCents: null, deposit: false }] });
+    const bled = run([...offered(), turn("Radiator bleeding Tuesday at 9", 2_500), turn("Radiator bleeding Tuesday at 9", 3_000)], radiator);
+    expect(bled.said).toContain(LINES.danger);
+    expect(bled.said).not.toContain("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+    expect(asks(bled.commands)).toHaveLength(2);
   });
 
   it("DS-8 round 3 (EN832 C1): only a plain yes books a read-back; a question or other words go on as any turn does", () => {
