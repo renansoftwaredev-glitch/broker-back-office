@@ -131,6 +131,58 @@ test("sample people and links are made up: 555-01xx numbers and example.com addr
   expect(words.some((t) => t.includes("(484) 555-0147"))).toBe(true);
 });
 
+// EN819 (DS-5 review I1): every text waits for texting hours (9 am to 8 pm, Sundays from noon; the send gate's quiet hours, which no
+// client can widen), so a text timed by what sets it off says so, and every sample text sits inside the window
+const SOON = /at once|right after|in under|in about|\bwhen\b|as soon/i;
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+test("a text timed by what sets it off says it waits for texting hours, and every sample text sits inside them", () => {
+  for (const input of INPUTS) {
+    for (const part of officeParts(input)) {
+      if (SOON.test(part.line) && /\btext|\breply/i.test(part.line)) expect(part.line, part.key).toContain("during texting hours");
+      for (const step of part.steps) {
+        const texts = step.screen.filter((b) => b.kind === "out" && b.meta.startsWith("Text"));
+        if (texts.length && SOON.test(`${step.heading} ${step.line}`)) expect(strings(step).join(" "), `${part.key}: ${step.heading}`).toMatch(/texting hours/);
+        for (const b of texts) {
+          if (b.kind !== "out") continue;
+          const m = /^Text · (?:(\w{3}) )?(\d{1,2}):(\d\d) (am|pm)/.exec(b.meta);
+          expect(m, b.meta).not.toBeNull();
+          const minutes = ((Number(m![2]) % 12) + (m![4] === "pm" ? 12 : 0)) * 60 + Number(m![3]);
+          expect(minutes, b.meta).toBeGreaterThanOrEqual((m![1] === "Sun" ? 12 : 9) * 60);
+          expect(minutes, b.meta).toBeLessThanOrEqual(20 * 60);
+        }
+      }
+    }
+  }
+  const [, textBack, lead] = officeParts(VALLEY);
+  expect(textBack!.line).toContain("during texting hours");
+  expect(lead!.line).toContain("during texting hours");
+  expect(strings(textBack!.steps[1])).toContain("Texts go out from 9 am to 8 pm, Sundays from noon. A call missed later gets its text when texting hours begin.");
+  expect(strings(officeParts(VALLEY).find((p) => p.key === "reminders"))).toContain("Texts go out from 9 am to 8 pm, Sundays from noon. One due earlier waits.");
+});
+
+// EN819 (DS-5 review M4): within a day a part's steps never go back in time (a later weekday may be the next week), and the invoice counts
+// its reminder days from the day it was due
+test("step times run forward, and the invoice's day 3 and day 7 count from its due day", () => {
+  const clock = (at: string) => {
+    const m = /^(\w{3}) (\d{1,2}):(\d\d) (am|pm)$/.exec(at);
+    return m && DAYS.includes(m[1]!) ? { day: m[1]!, minutes: ((Number(m[2]) % 12) + (m[4] === "pm" ? 12 : 0)) * 60 + Number(m[3]) } : null;
+  };
+  for (const part of officeParts(VALLEY)) {
+    const times = part.steps.map((s) => clock(s.at));
+    for (let n = 1; n < times.length; n++) {
+      const [a, b] = [times[n - 1], times[n]];
+      if (a && b && a.day === b.day) expect(b.minutes, `${part.key} step ${n + 1} (${part.steps[n]!.at}) after ${part.steps[n - 1]!.at}`).toBeGreaterThanOrEqual(a.minutes);
+    }
+  }
+  const invoices = officeParts(VALLEY).find((p) => p.key === "invoices")!;
+  expect(invoices.steps[0]!.line).toBe("Dana's invoice was due on Monday.");
+  const days = invoices.steps.map((s) => s.at.slice(0, 3));
+  expect(days.slice(0, 3)).toEqual(["Tue", "Thu", "Mon"]); // due Monday: day 1, day 3, day 7
+  expect(invoices.steps[1]!.heading).toContain("day 3");
+  expect(invoices.steps[2]!.heading).toContain("Day 7");
+});
+
 test("the town is the area's first place name", () => {
   expect(townOf("Allentown, Bethlehem and Easton")).toBe("Allentown");
   expect(townOf("Bethlehem & Bath")).toBe("Bethlehem");

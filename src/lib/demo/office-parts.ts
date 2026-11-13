@@ -103,7 +103,7 @@ export function officeParts(p: OfficeInput): Part[] {
       key: "text-back",
       ownerSays: "Missed callers go to the next guy",
       title: "Missed-call text-back",
-      line: `When a call to ${B} goes unanswered, the caller gets a text with a booking link in under a minute.`,
+      line: `When a call to ${B} goes unanswered, the caller gets a text with a booking link in under a minute, during texting hours.`,
       demo: true,
       goal: "money",
       package: pkg(1),
@@ -116,6 +116,7 @@ export function officeParts(p: OfficeInput): Part[] {
           ev("phone", "Missed call", "Tue 7:41 pm", "warn"),
           out(`Sorry we missed your call at ${B}. How can we help? Book online: ${site}/book. Reply STOP to opt out.`, "Text · 7:41 pm · missed-call text-back"),
           ev("check", "Task for the office: call Dana back", "Due Wed 9:00 am", "info"),
+          note("Texts go out from 9 am to 8 pm, Sundays from noon. A call missed later gets its text when texting hours begin."),
         ] },
         { at: "Tue 7:45 pm", heading: "Dana picks a time", line: "She opens your booking page and picks Thursday at 2 pm.", area: "Booking page", who: `Book a visit with ${B}`, screen: [
           { kind: "slots", day: "Thursday", times: ["9:00 am", "11:00 am", "2:00 pm", "4:00 pm"], pick: 2 },
@@ -131,7 +132,7 @@ export function officeParts(p: OfficeInput): Part[] {
       key: "speed-to-lead",
       ownerSays: "Web leads sit for hours",
       title: "Speed to lead",
-      line: `A form on ${B}'s website gets a reply in about 2 minutes, in your words, and lands as a deal with an alert to you.`,
+      line: `A form on ${B}'s website gets a reply in about 2 minutes during texting hours, in your words, and lands as a deal with an alert to you.`,
       demo: true,
       goal: "money",
       package: null,
@@ -140,7 +141,7 @@ export function officeParts(p: OfficeInput): Part[] {
           { kind: "kv", rows: [["Name", "Sam Patel"], ["Phone", tel("0118")], ["Needs", `${job}, this week if possible`], ["Address", at("42 Ridge Rd")]] },
           { kind: "chips", items: [["info", "Source: website form"], ["ok", "Agreed to texts"]] },
         ] },
-        { at: "Mon 4:14 pm", heading: "A reply in about 2 minutes", line: "Sam gets a text in your words, with a link to book.", area: "Conversations", who: `Sam Patel · ${tel("0118")}`, screen: [
+        { at: "Mon 4:14 pm", heading: "A reply in about 2 minutes", line: "Sam gets a text in your words, with a link to book, during texting hours.", area: "Conversations", who: `Sam Patel · ${tel("0118")}`, screen: [
           out(`Hi Sam, thanks for reaching out to ${B}. We can help with that. Pick a time that suits you: ${site}/book, or reply here with any questions.`, "Text · 4:14 pm · new-lead reply"),
         ] },
         { at: "Mon 4:14 pm", heading: "Sorted into a lane", line: "Each lead is sorted as hot, normal or not a fit. A hot lead alerts you at once.", area: "Lead lanes", who: "Today's web leads", screen: [
@@ -204,7 +205,7 @@ export function officeParts(p: OfficeInput): Part[] {
         ] },
         { at: "Wed 9:00 am", heading: "A reminder 2 hours before", line: "A last reminder on the day.", area: "Conversations", who: DANA, screen: [
           out(`Reminder: ${B} is with you today at 11:00 am. Need a new time? ${site}/b/4K8`, "Text · Wed 9:00 am · 2 hours before"),
-          note("Texts go out between 9 am and 8 pm. One due earlier waits for 9 am."),
+          note("Texts go out from 9 am to 8 pm, Sundays from noon. One due earlier waits."),
         ] },
         { at: "Wed 2:00 pm", heading: "Nobody home: a rebook text", line: "Another visit is marked no-show. An hour later, the customer gets a text to pick a new time.", area: "Conversations", who: `Chris Moreno · ${tel("0131")}`, screen: [
           ev("stop", "Marked no-show", "Wed 1:00 pm visit", "warn"),
@@ -250,7 +251,7 @@ export function officeParts(p: OfficeInput): Part[] {
       goal: "time",
       package: pkg(3),
       steps: [
-        { at: "Mon 9:00 am", heading: "An invoice is past due", line: "Dana's invoice was due on Friday.", area: "Invoices", who: "Invoice #1048 · Dana Ortiz", screen: [
+        { at: "Tue 9:00 am", heading: "An invoice is past due", line: "Dana's invoice was due on Monday.", area: "Invoices", who: "Invoice #1048 · Dana Ortiz", screen: [
           { kind: "total", rows: [visit, [`${job}, parts and labor`, formatMoney(18500)], ["Total due", due]] },
           { kind: "chips", items: [["warn", "Past due"], ["wait", "Unpaid"]] },
         ] },
@@ -265,7 +266,7 @@ export function officeParts(p: OfficeInput): Part[] {
           { kind: "chips", items: [["ok", "Paid Mon 12:40 pm"]] },
           { kind: "email", from: B, subject: "Receipt for invoice #1048", lines: [`Thanks, Dana. We received ${due}.`] },
         ] },
-        { at: "Mon 9:00 am", heading: "A large amount waits for you", line: "A large invoice past due is not chased on its own. You decide the next step.", area: "Approvals", who: "Invoice #1052 · Pat Kim", screen: [
+        { at: "Mon 1:00 pm", heading: "A large amount waits for you", line: "A large invoice past due is not chased on its own. You decide the next step.", area: "Approvals", who: "Invoice #1052 · Pat Kim", screen: [
           { kind: "alert", title: "Large invoice past due: $6,400.00", text: "Pat Kim · 7 days past due" },
           { kind: "approve", text: "Send Pat a friendly reminder?" },
         ] },
@@ -286,10 +287,6 @@ export function officeParts(p: OfficeInput): Part[] {
           ev("alert", "Your quote is higher than the other one I got", "Pat Kim · tricky · draft waiting for you", "warn"),
           ev("file", "Question about my invoice", "Sam Patel · billing · draft waiting for you", "warn"),
         ] },
-        { at: "Tue 9:00 am", heading: "A simple one, answered from your policy", line: "The answer comes from your own services list, sent once texting hours begin.", area: "Conversations", who: `J. Rivera · ${tel("0126")}`, screen: [
-          inn(`Do you do ${second}?`, "Text · Mon 9:12 pm"),
-          out(`Hi, thanks for asking. Yes, ${B} does ${second}. Pick a time that suits you: ${site}/book`, "Text · Tue 9:00 am · from your services list"),
-        ] },
         { at: "Tue 6:42 am", heading: "A tricky one, drafted for you", line: "Price talk is never answered on its own. A reply waits for your OK.", area: "Approvals", who: `Pat Kim · ${tel("0139")}`, screen: [
           inn("Your quote is higher than the other one I got. Can you match it?", "Text · Mon 8:05 pm"),
           draft("Thanks for letting us know, Pat. I'd like to go over the quote with you before you decide. Can I call you today?"),
@@ -304,6 +301,10 @@ export function officeParts(p: OfficeInput): Part[] {
             ["Needs you", "2 replies to approve · 1 large invoice"],
           ] },
           note(`Sent to the owner of ${B} each morning at 7 am.`),
+        ] },
+        { at: "Tue 9:00 am", heading: "A simple one, answered from your policy", line: "The answer comes from your own services list, sent once texting hours begin.", area: "Conversations", who: `J. Rivera · ${tel("0126")}`, screen: [
+          inn(`Do you do ${second}?`, "Text · Mon 9:12 pm"),
+          out(`Hi, thanks for asking. Yes, ${B} does ${second}. Pick a time that suits you: ${site}/book`, "Text · Tue 9:00 am · from your services list"),
         ] },
       ],
     },
