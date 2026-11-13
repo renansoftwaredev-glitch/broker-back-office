@@ -50,10 +50,11 @@ async function typeInto(page: Page, field: Locator, text: string) {
   await page.keyboard.press("Backspace");
   await page.keyboard.type(text);
 }
-// Reaches the control with Tab. Playwright's WebKit on Windows tabs to text fields only (no link or button), so there the control gets
-// focus directly and the keys still do the rest; Chromium and Firefox prove the Tab order (as demo-line.spec.ts).
-async function tabTo(page: Page, target: Locator) {
-  for (let i = 0; i < 160 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+// Reaches the control with Tab (Shift+Tab for one before the focus: Firefox does not wrap from the page's end back to its start).
+// Playwright's WebKit on Windows tabs to text fields only (no link or button), so there the control gets focus directly and the keys still
+// do the rest; Chromium and Firefox prove the Tab order (as demo-line.spec.ts).
+async function tabTo(page: Page, target: Locator, key: "Tab" | "Shift+Tab" = "Tab") {
+  for (let i = 0; i < 160 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press(key);
   if (test.info().project.use.browserName === "webkit" && !(await target.evaluate((el) => el === document.activeElement))) await target.focus();
   await expect(target).toBeFocused();
 }
@@ -170,10 +171,10 @@ test.describe.serial("the full office", () => {
     await expect(caption(page)).toHaveText(/^Step 2 of /);
     await page.keyboard.press("Enter");
     await expect(caption(page)).toHaveText(/^Step 3 of /);
-    await tabTo(page, main(page).getByRole("button", { name: "Previous step" }));
+    await tabTo(page, main(page).getByRole("button", { name: "Previous step" }), "Shift+Tab");
     await page.keyboard.press("Space");
     await expect(caption(page)).toHaveText(/^Step 2 of /);
-    await tabTo(page, main(page).getByRole("list", { name: "Steps" }).getByRole("button").nth(3));
+    await tabTo(page, main(page).getByRole("list", { name: "Steps" }).getByRole("button").nth(3), "Shift+Tab");
     await page.keyboard.press("Enter");
     await expect(caption(page)).toHaveText(/^Step 4 of /);
     await tabTo(page, main(page).getByRole("link", { name: "Next part: Reminders and no-show rebook" }));
