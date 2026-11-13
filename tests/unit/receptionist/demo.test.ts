@@ -124,12 +124,15 @@ describe("the six behaviours through the text runner", () => {
     expect((await chat(["How much to fix a furnace?"], demo({ fee: { cents: 0, label: "trip" } }), zero.io)).said).toEqual([[LINES.price(false)]]);
   });
 
-  it("a model sentence holding $89 is never said: the AMOUNT check is unchanged, so the model can never say the fee", async () => {
+  // fix round 1 (EN813 Minor 5): this proves the unchanged AMOUNT checks (a sign or a money word); a bare "89" passes them, so the model is
+  // never given the amount (I2, below)
+  it("a model sentence with an amount in digits or money words is never said: the AMOUNT checks are unchanged", async () => {
     const { io, tools } = fake([says("Our visit is $89 to come out.")]);
     const call = await chat(["Tell me about your company"], demo(), io);
     expect(call.said).toEqual([[LINES.getSomeone, LINES.message]]);
     expect(tools.map((r) => r.name)).toEqual(["take_message"]);
-    expect(sentenceProblem("Our visit is $89 to come out.", { business: "Harbor Heating", thread: "", hours: "", services: [] })).toBe("amount");
+    for (const text of ["Our visit is $89 to come out.", "It's 89 dollars to come out.", "It's eighty-nine dollars.", "About 89 bucks."])
+      expect(sentenceProblem(text, { business: "Harbor Heating", thread: "", hours: "", services: [] }), text).toBe("amount");
   });
 
   it('"are you a robot?" is answered honestly by code, with a person offered; a yes hands over (open: the team, closed: a message)', async () => {
@@ -155,7 +158,7 @@ describe("the text runner (§4.1)", () => {
     const out = await runTurn(initialState(), { type: "caller_turn", text: "my card is 4242 4242", now: at(1_000) }, demo(), io);
     expect(vi.mocked(step).mock.results.some((r) => r.type === "return" && r.value.state.cardRun !== "")).toBe(true);
     expect(out.state.cardRun).toBe("");
-    expect(JSON.parse(JSON.stringify(out.state))).toEqual(out.state);
+    expect(JSON.parse(JSON.stringify(out.state))).toStrictEqual(out.state); // EN813 Minor 5: a field JSON drops fails here
   });
 
   it("at most 40 steps a turn", async () => {
@@ -164,6 +167,9 @@ describe("the text runner (§4.1)", () => {
     const out = await runTurn(initialState(), { type: "caller_turn", text: "hello", now: at(1_000) }, demo(), io);
     expect(vi.mocked(step)).toHaveBeenCalledTimes(40);
     expect(out.said).toEqual(["Okay.", "Okay."]); // the brain's two-sentence limit; the rest past the bound is never stepped
+    // fix round 1 (EN813 Minor 3): the lines said before the bound are in the turns, so the transcript and the next turn stay in step
+    expect(out.state.unplayed).toEqual([]);
+    expect(out.state.turns.filter((t) => t.who === "receptionist").map((t) => t.text)).toEqual(out.said);
   });
 
   it("a model failure is model_failed with its usage kept: what streamed first, then the trouble line, and the call ends to voicemail", async () => {
@@ -197,8 +203,70 @@ describe("the fee stays the demo's (risk 5)", () => {
     const read = (file: string) => readFileSync(file, "utf8");
     const brainUsers = files.filter((file) => /receptionist\/brain"|from "\.\/brain"/.test(read(file)));
     expect(brainUsers.length).toBeGreaterThan(0);
-    expect(brainUsers.filter((file) => !file.startsWith("src/lib/demo/") && /\bfee\s*:\s*(?!null\b)/.test(read(file)))).toEqual([]);
+    // `fee:` with anything but null (the old pattern let `\s*` back off before "null"), or the shorthand `{ fee }` (EN813 Minor 5).
+    // shortcut: a spread (`{ ...prospect }`) is not caught, so a driver that spreads a row into a Context needs its own review line
+    const setsFee = (text: string) => /\bfee\s*:(?!\s*null\b)|[{,]\s*fee\s*[,}]/.test(text);
+    expect(brainUsers.filter((file) => !file.startsWith("src/lib/demo/") && setsFee(read(file)))).toEqual([]);
+    expect([setsFee("{ fee: 8900 }"), setsFee("({ ...base, fee })"), setsFee("{ fee: null }")]).toEqual([true, true, false]);
     expect(files.filter((file) => read(file).includes("feeQuote"))).toEqual(["src/lib/receptionist/brain.ts", "src/lib/receptionist/lines.ts"]);
+  });
+});
+
+describe("fix round 1 (EN813)", () => {
+  const TO_TEAM = [{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }];
+  const TO_ON_CALL = [{ type: "end", next: { kind: "transfer", to: "on_call", category: "urgent" }, outcome: "transferred" }];
+  const PLAIN = ["Yes", "Yes please", "Sure", "Yes, put me through"];
+
+  it("I1: only a short plain yes takes the person offered; any other turn goes on as usual", async () => {
+    for (const yes of PLAIN) expect((await chat(["Are you a robot?", yes], demo(), fake([]).io)).effects, yes).toEqual(TO_TEAM);
+    const book = fake([asks("find_times", {})], () => ({ ok: true, slots: SLOTS }));
+    const booking = await chat(["Are you a robot?", "Ok cool, can you book me for tomorrow?"], demo(), book.io);
+    expect([booking.said, booking.effects]).toEqual([[[LINES.ai("Harbor Heating")], [TIMES]], []]);
+    for (const text of ["Okay, well, I need to book a cleaning.", "Yeah, I figured. I need a tune-up.", "OK. My furnace is making a noise.",
+      "Yes, you sound like one. Anyway I need a repair.", "Sure, book me in"]) {
+      const other = fake([says("I can help with that.")]);
+      const call = await chat(["Are you a robot?", text], demo(), other.io);
+      expect([call.effects, other.model.mock.calls.length], text).toEqual([[], 1]);
+    }
+  });
+
+  it("I1: only a short plain yes takes the urgent offer; 'Sure, but first how much is it?' gets the fee, not a transfer", async () => {
+    for (const yes of PLAIN) expect((await chat(["No heat, it's 15 degrees", yes], demo(), fake([]).io)).effects, yes).toEqual(TO_ON_CALL);
+    const first = await chat(["No heat, it's 15 degrees", "Sure, but first how much is it?"], demo(), fake([]).io);
+    expect([first.said, first.effects]).toEqual([[[LINES.urgentOffer], [LINES.feeQuote(FEE)]], []]);
+  });
+
+  it("Minor 4: the on-call refusal is read again at the yes: nobody to reach by then is a message", async () => {
+    const { io, tools } = fake([]);
+    const offered = await runTurn(initialState(), { type: "caller_turn", text: "No heat", now: at(1_000) }, demo(), io);
+    const out = await runTurn(offered.state, { type: "caller_turn", text: "Yes", now: at(2_000) }, demo({ onCall: false }), io);
+    expect([out.said, out.effects, tools.map((r) => r.name)]).toEqual([[LINES.message], [], ["take_message"]]);
+  });
+
+  it("I2: the model never reads the fee: its copy of the turns has the fee line without the amount; the turns keep the line as said", async () => {
+    for (const fee of [FEE, { cents: 8_950, label: "trip" }, { cents: 125_000, label: "diagnostic" }] as const) {
+      const { io, model } = fake([says("It can be.")]);
+      const call = await chat(["How much to fix a furnace?", "Is that taken off the repair?"], demo({ fee }), io);
+      const input = model.mock.calls[0]![0];
+      expect(JSON.stringify(input)).not.toMatch(/\$|\d|eighty|ninety|hundred|thousand|dollar|bucks/i);
+      expect(input).toContainEqual({ who: "receptionist", text: `There is a ${fee.label} fee for the visit. The technician prices the repair once they've seen it. Want me to find a time?` });
+      expect(call.state.turns).toContainEqual({ who: "receptionist", text: LINES.feeQuote(fee) }); // the transcript shows what was said
+    }
+  });
+
+  it("Minor 1: urgent words match inside one clause, never across a comma or a stop", async () => {
+    for (const text of ["No, AC tune-up please.", "No, heat pump install."]) {
+      const { io, model } = fake([says("Sure.")]);
+      expect((await chat([text], demo(), io)).said, text).toEqual([["Sure."]]);
+      expect(model, text).toHaveBeenCalledTimes(1);
+    }
+    expect((await chat(["It's freezing. No heat since last night"], demo(), fake([]).io)).said).toEqual([[LINES.urgentOffer]]);
+  });
+
+  it("Minor 2: an identity question with urgent words gets its honest answer, then the urgent offer, whose yes goes to on-call", async () => {
+    const call = await chat(["No heat. Are you a real person?", "Yes"], demo(), fake([]).io);
+    expect(call.said).toEqual([[LINES.person("Harbor Heating"), LINES.urgentOffer], [LINES.transferOnCall]]);
+    expect(call.effects).toEqual(TO_ON_CALL);
   });
 });
 
