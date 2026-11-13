@@ -10,6 +10,8 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 
 import { planSetArgs } from "@/lib/actions/common";
 import { endDemoChat, openDemoChat, sayDemoLine, startDemoChat } from "@/lib/actions/demo-chat";
+import { summarizeCall, sweepTranscripts } from "@/lib/calls/transcripts";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import type { ActionResult } from "@/lib/actions/result";
 import { DEMO_WORDS } from "@/lib/demo/context";
 import { TRADE_FACTS } from "@/lib/demo/trades";
@@ -271,6 +273,41 @@ describe("the typed demo chat", () => {
     // the open typed chats are the demo's own: Try it never resumes or ends the phone call's session
     expect(data(await as(owner, () => openDemoChat({ prospectId: demo.prospectId })))).toBeNull();
     expect((await sessionOf(chat.session)).ended_at).toBeNull();
+  });
+
+  test("EN822 M5: one fee-free rule for every summary: the sweep's summary of a typed chat never reads the fee; a recorded call's text reaches the model as stored", async () => {
+    withModel();
+    const demo = await demoProspect("Swept Heating");
+    const fee = LINES.feeQuote({ cents: 8_900, label: "diagnostic" });
+    const chat = await start(demo);
+    expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([fee]);
+    // the chat ends with no summary written (the End action cut off before summarizeCall), and its text is 15 minutes old
+    expect((await admin.rpc("receptionist_session_end", { p_client_id: demo.clientId, p_session: chat.session, p_gen: chat.gen, p_end: { outcome: "answered" } })).error).toBeNull();
+    const row = await sessionOf(chat.session);
+    superuserExec(`do $$ begin alter table public.call_transcripts disable trigger set_updated_at;
+      update public.call_transcripts set updated_at = now() - interval '15 minutes' where call_id = ${row.call_id};
+      alter table public.call_transcripts enable trigger set_updated_at; end $$`);
+    claude.bodies.length = 0;
+    await sweepTranscripts({ admin, deadline: Date.now() + 120_000 });
+    const asked = claude.bodies.filter((raw) => raw.includes("call.transcript"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("There is a diagnostic fee for the visit");
+    expect(asked[0]).not.toContain("$89");
+    const stored = ok(await admin.from("call_transcripts").select("body, summary").eq("call_id", row.call_id!).single(), "read the transcript");
+    expect(stored.body).toContain(`Receptionist: ${fee}`); // the stored text keeps the line as said
+    expect(stored.summary!.split("\n")).toHaveLength(3);
+
+    // a recorded phone call (origin recording): its text reaches the model exactly as stored, a fee in it included
+    const body = "Contact: My AC blows warm air.\nTeam: Our diagnostic fee is $89. We can come Thursday.";
+    const callId = Number(
+      (superuserQuery(`insert into public.calls (client_id, provider, provider_call_id, direction, answered)
+        values (${demo.clientId}, 'twilio', 'CA${randomUUID().replaceAll("-", "")}', 'in', true) returning id`)[0] as { id: number }).id,
+    );
+    ok(await admin.from("call_transcripts").insert({ call_id: callId, client_id: demo.clientId, origin: "recording", status: "done", source_ref: `RE${randomUUID().replaceAll("-", "")}`, body }).select("call_id").single(), "store a recorded call's text");
+    claude.bodies.length = 0;
+    await summarizeCall(scopedDb(admin, demo.clientId), callId, { statusOnly: false });
+    const sent = (JSON.parse(claude.bodies.find((raw) => raw.includes("call.transcript"))!) as { messages: { content: string }[] }).messages[0]!.content;
+    expect(sent).toContain(JSON.stringify({ "call.transcript": body }).slice(1, -1));
   });
 
   test("a resumed chat keeps its state (the urgent offer's yes goes through, with the on-call card); an older open chat is ended from its saved turns, counted to its last line (EN812 M2, M3)", async () => {

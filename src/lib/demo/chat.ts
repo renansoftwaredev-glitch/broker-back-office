@@ -19,7 +19,7 @@ import { LINES } from "@/lib/receptionist/lines";
 import { runTurn, type TextIO, type TextOut } from "@/lib/receptionist/text-runner";
 import { runTool, type Service } from "@/lib/receptionist/tools";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { DEMO_WORDS, type DemoClient, demoContext, demoFee, demoNotice, demoSystem, demoTools, feeFree, MAX_CALLER_LINES } from "./context";
+import { DEMO_WORDS, type DemoClient, demoContext, demoNotice, demoSystem, demoTools, MAX_CALLER_LINES } from "./context";
 import type { Prospect } from "./prospect";
 
 /** The prospect as the member read it, its client's zone and pack, and who is running the chat (the owner told in the app). */
@@ -85,7 +85,7 @@ async function finish(db: ScopedDb, line: DemoLine, row: SessionRow, end: { stat
     ...(end.turns ? { turns: end.turns } : {}),
   };
   const ended = must(await db.rpc("receptionist_session_end", { p_session: row.id, p_gen: row.socket_gen, p_end }), "end the chat");
-  if (ended !== null) await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey), forModel: (body) => feeFree(body, demoFee(line.prospect)) });
+  if (ended !== null) await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey) });
 }
 
 // every open typed chat of this client, newest first (provider demo: a phone call's live session is never touched here)

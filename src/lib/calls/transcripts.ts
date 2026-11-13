@@ -23,6 +23,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { type TwilioAuth, twilioCall, twilioCredentials } from "@/lib/connectors/twilio/client";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
+import { withoutFee } from "@/lib/receptionist/lines";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { SUMMARY_SWEEP_MINUTES, TRANSCRIPT_SWEEP_HOURS } from "./words";
 import { type Sentence, transcriptText } from "./transcript-text";
@@ -166,16 +167,17 @@ export async function receiveTranscript(db: ScopedDb, auth: TwilioAuth, row: { c
  *  before anything is read; then having AI at all, healthcare and the dollar cap (ai_step_facts); a key; the plan's written replies
  *  (usage_take 'ai_messages', 1, before the call); the call on Claude Haiku 5.5 with the pack's guardrails; its cost added to the month (a
  *  refused or unusable answer too). The summary or the code for none is stored once. Never throws; nothing is logged but codes.
- *  `forModel` (Task DS-3, EN815): the copy of the stored text the model reads (the typed demo swaps its fee line for words with no amount);
- *  the stored transcript is never changed. */
-export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; ai?: Anthropic; forModel?: (body: string) => string }): Promise<void> {
+ *  Task DS-3 (EN822 M5; rx spec 8.2: no amount in the model's input): the receptionist's own transcript is read through withoutFee, DS-1's
+ *  one rule for code's fee line, here and in the sweep alike; a recorded call's text is read as stored. The stored text never changes. */
+export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; ai?: Anthropic }): Promise<void> {
   const skip = (reason: string) => db.update("call_transcripts", { summary_skip: safeCode(reason) }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
   try {
     if (opts.statusOnly) return void (await skip("AI_PACK_EXCLUDED"));
     // only a stored transcript with no summary yet and no reason for none: a second run (a repeated callback) calls nothing
-    const read = await db.select("call_transcripts", "body").eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null).maybeSingle();
+    const read = await db.select("call_transcripts", "body, origin").eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null).maybeSingle();
     if (read.error) throw new DbError("read the transcript", read.error.code);
-    const body = (read.data as { body: string } | null)?.body;
+    const stored = read.data as { body: string; origin: string } | null;
+    const body = stored?.origin === "receptionist" ? withoutFee(stored.body) : stored?.body;
     if (!body?.trim()) return;
     const facts = await db.rpc("ai_step_facts", {});
     if (facts.error) throw new DbError("read the AI add-on", facts.error.code);
@@ -194,7 +196,7 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
     };
     let summary: string;
     try {
-      const out = await runAiStep({ kind: "call", input: { "call.transcript": opts.forModel ? opts.forModel(body) : body }, guardrails: ai!.never, facts: ai!.jobs, client: opts.ai });
+      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, client: opts.ai });
       await spent(out);
       summary = out.output;
     } catch (failure) {
