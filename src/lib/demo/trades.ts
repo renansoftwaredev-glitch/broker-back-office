@@ -11,7 +11,8 @@ export const TRADE_FACTS: Readonly<Record<Trade, TradeFacts>> = {
     label: "HVAC",
     pack: "hvac",
     gas: true,
-    urgent: ["no heat", "heat is out", "heats out", "furnace is out", "furnace stopped", "not heating", "no ac", "ac is out", "no air"],
+    // EN813: the spoken and typed forms the brain's phrase match reads as these ("AC's out", "A/C is out", "isn't heating")
+    urgent: ["no heat", "heat is out", "heats out", "furnace is out", "furnace stopped", "not heating", "no ac", "ac is out", "no air", "acs out", "a c is out", "isnt heating", "is not heating"],
     nouns: ["furnace", "AC"],
   },
   plumbing: {

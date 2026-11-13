@@ -30,7 +30,8 @@ test("only HVAC and plumbing get the gas script", () => {
 });
 
 test("the urgent words are §3's, and each list fits the row's check (at most 20 phrases of 1 to 60 characters, no control character)", () => {
-  expect(TRADE_FACTS.hvac.urgent).toEqual(["no heat", "heat is out", "heats out", "furnace is out", "furnace stopped", "not heating", "no ac", "ac is out", "no air"]);
+  expect(TRADE_FACTS.hvac.urgent).toEqual(["no heat", "heat is out", "heats out", "furnace is out", "furnace stopped", "not heating", "no ac", "ac is out", "no air", "acs out", "a c is out", "isnt heating", "is not heating"]);
+  expect(TRADE_FACTS.hvac.urgent.slice(-4)).toEqual(["acs out", "a c is out", "isnt heating", "is not heating"]); // EN813
   expect(TRADE_FACTS.plumbing.urgent).toEqual(["burst pipe", "pipe burst", "water everywhere", "flooding", "sewer backup", "no hot water", "water heater leaking"]);
   expect(TRADE_FACTS.roofing.urgent).toEqual(["roof is leaking", "water coming through", "tarp", "storm damage", "tree on the roof"]);
   expect(TRADE_FACTS.electrical.urgent).toEqual(["no power", "sparking", "burning smell", "breaker keeps tripping"]);
