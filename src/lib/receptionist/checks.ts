@@ -417,26 +417,31 @@ const PICK_WORDS = new Set(("yes yeah yep yup sure ok okay please lets let do go
  *  the address are set aside ("Monday at 9 is bad", "I cant do Monday at 9", "call me back Monday at 9", "next Monday at 9"), or naming none
  *  or more than one, or a day or time that time is not, names none, and the model answers it.
  *  Round 3 (EN831): an hour alone names the one offered time at that hour ("9 works", "the 9 o'clock"), and "tomorrow" the one offered
- *  time on the business's next day by date (`now`), with or without its hour. */
-export function pickedSlot(text: string, starts: readonly string[], zone: string, services: readonly string[], now: Date): number | null {
+ *  time on the business's next day by date (`now`), with or without its hour. Round 4 (EN835 M1): these three, and "the first time works",
+ *  only with `loose` (the typed demo, Context.codeTimes); voice keeps round 2's forms (a weekday and an hour) until it is checked. */
+export function pickedSlot(text: string, starts: readonly string[], zone: string, services: readonly string[], now: Date, loose = false): number | null {
   const plain = text.replace(/[’]/g, "'");
   if (plain.includes("?")) return null;
   const said = (plain.match(MENTION) ?? []).map((mention) => mention.toLowerCase());
   if (said.some((m) => /\b(?:after|before|until|till|by|around)\b/.test(m))) return null;
-  const tomorrow = said.some((m) => /\btomorrow\b/.test(m)) ? addDays(localDate(now, zone), 1) : null;
-  const mentions = said.map((m) => m.replace(/\btomorrow\b/, " "));
-  const places = new Set([...plain.matchAll(ORDINAL_ONE), ...plain.matchAll(ORDINAL_TIME), ...[ORDINAL_ALONE.exec(plain)].filter((m) => m !== null)]
+  const tomorrow = loose && said.some((m) => /\btomorrow\b/.test(m)) ? addDays(localDate(now, zone), 1) : null;
+  const mentions = loose ? said.map((m) => m.replace(/\btomorrow\b/, " ")) : said;
+  const places = new Set([...plain.matchAll(ORDINAL_ONE), ...(loose ? plain.matchAll(ORDINAL_TIME) : []), ...[ORDINAL_ALONE.exec(plain)].filter((m) => m !== null)]
     .map((m) => m[1]!.toLowerCase()));
   const address = lineAddress(plain);
-  let rest = (address ? plain.replace(address, " ") : plain).replace(MENTION, " ").replace(ORDINAL_ONE, " ").replace(ORDINAL_TIME, " ");
+  let rest = (address ? plain.replace(address, " ") : plain).replace(MENTION, " ").replace(ORDINAL_ONE, " ");
+  if (loose) rest = rest.replace(ORDINAL_TIME, " ");
   if (places.size > 0) rest = rest.replace(/\b(?:first|second|third|last)\b/gi, " ");
   const allowed = new Set([...PICK_WORDS, ...services.flatMap(wordsOf)]);
   if (!wordsOf(rest).every((word) => allowed.has(word))) return null;
   const clocked = mentions.some((m) => CLOCK.test(m) || /\b(?:noon|midday|midnight)\b/.test(m));
-  if (!clocked && places.size === 0 && tomorrow === null) return null;
+  // voice: an hour counts only with a weekday, and that weekday must be the time's (round 2)
+  const timed = clocked && (loose || mentions.some((m) => DAY_SAID.test(m)));
+  if (!timed && places.size === 0 && tomorrow === null) return null;
   const named = starts.flatMap((start, i) => {
     const when = readBackTime(start, zone);
-    const own = mentions.every((m) => readBackOwn(m, when)) && (tomorrow === null || localDate(new Date(start), zone) === tomorrow);
+    const own = mentions.every((m) => readBackOwn(m, when)) && (tomorrow === null || localDate(new Date(start), zone) === tomorrow) &&
+      (loose || !timed || mentions.some((m) => DAY_SAID.exec(m)?.[0] === when.weekday));
     const placed = places.size === 0 || [...places].every((p) => p === PLACES[i] || (p === "last" && i === starts.length - 1));
     return own && placed ? [i + 1] : [];
   });

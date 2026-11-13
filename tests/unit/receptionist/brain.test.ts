@@ -563,6 +563,8 @@ describe("the model's tools: code decides (§8.4)", () => {
     const picked = run([turn("Can someone come out?", 0), times(SLOTS), turn("9 works", 3_000)], demo);
     expect(tools(picked.commands)[0]).toEqual({ name: "find_times", input: {}, serviceId: 1 });
     expect(picked.said.at(-1)).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+    // round 4 (EN835 M1): voice reads no hour alone; the model answers it
+    expect(asks(run([...offered(), turn("9 works", 3_000)]).commands)).toHaveLength(2);
     // a deposit service named: its booking page, as the model's find_times gets
     expect(run([turn("Can someone come out for a new system install?", 0)], demo).said).toEqual([LINES.deposit(false)]);
     // a price question is the price line's, never find_times
