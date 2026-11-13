@@ -198,9 +198,11 @@ describe("the text runner (§4.1)", () => {
 });
 
 describe("the fee stays the demo's (risk 5)", () => {
-  it("no file outside src/lib/demo gives a receptionist context a fee, and only brain.ts says the fee line", () => {
-    const files = globSync("src/**/*.{ts,tsx}").map((file) => file.replace(/\\/g, "/"));
-    const read = (file: string) => readFileSync(file, "utf8");
+  // fix round 2 (EN815 Minor 5): each file read once, and room for a cold disk
+  it("no file outside src/lib/demo gives a receptionist context a fee, and only brain.ts says the fee line", { timeout: 20_000 }, () => {
+    const texts = new Map(globSync("src/**/*.{ts,tsx}").map((file) => [file.replace(/\\/g, "/"), readFileSync(file, "utf8")] as const));
+    const files = [...texts.keys()];
+    const read = (file: string) => texts.get(file)!;
     const brainUsers = files.filter((file) => /receptionist\/brain"|from "\.\/brain"/.test(read(file)));
     expect(brainUsers.length).toBeGreaterThan(0);
     // `fee:` with anything but null (the old pattern let `\s*` back off before "null"), or the shorthand `{ fee }` (EN813 Minor 5).
@@ -267,6 +269,47 @@ describe("fix round 1 (EN813)", () => {
     const call = await chat(["No heat. Are you a real person?", "Yes"], demo(), fake([]).io);
     expect(call.said).toEqual([[LINES.person("Harbor Heating"), LINES.urgentOffer], [LINES.transferOnCall]]);
     expect(call.effects).toEqual(TO_ON_CALL);
+  });
+});
+
+describe("fix round 2 (EN815)", () => {
+  const TO_TEAM = [{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }];
+  const TO_ON_CALL = [{ type: "end", next: { kind: "transfer", to: "on_call", category: "urgent" }, outcome: "transferred" }];
+
+  it("R1: after the urgent offer a long yes, or a yes that asks for a person, goes to on-call, open or closed; 'Yes?' goes to the model", async () => {
+    for (const open of [true, false])
+      for (const yes of ["Yes I want a person please", "Yes, please put me through.", "Yes please hurry", "Yes, right away", "Yes, asap", "Yes, quickly"]) {
+        const { io, model } = fake([]);
+        const call = await chat(["No heat, it's 15 degrees", yes], demo({ open }), io);
+        expect([call.effects, model.mock.calls.length], `${yes} (open: ${open})`).toEqual([TO_ON_CALL, 0]);
+      }
+    // a yes asked back is no answer: the model has the turns and the transfer tool
+    const { io, model } = fake([says("I can help with that.")]);
+    const asked = await chat(["No heat, it's 15 degrees", "Yes?"], demo(), io);
+    expect([asked.effects, model.mock.calls.length]).toEqual([[], 1]);
+  });
+
+  it("R2: after the person offer, an okay that only acknowledges goes to the model, open or closed: no transfer, no message", async () => {
+    for (const open of [true, false])
+      for (const text of ["Ok cool", "Okay", "Okay, thank you", "Yes?"]) {
+        const { io, model, tools } = fake([says("Sure, what can I help with?")]);
+        const call = await chat(["Are you a robot?", text], demo({ open }), io);
+        expect([call.effects, tools, model.mock.calls.length], `${text} (open: ${open})`).toEqual([[], [], 1]);
+      }
+    for (const yes of ["Yes", "Yeah", "Sure", "Ok, put me through", "Okay, please", "Ok go ahead", "Okay, transfer me", "Yes, connect me"])
+      expect((await chat(["Are you a robot?", yes], demo(), fake([]).io)).effects, yes).toEqual(TO_TEAM);
+  });
+
+  it("Minor 1: while the fee is set, a model sentence naming its figure is never said ('So 89 then?')", async () => {
+    const TRIP = { cents: 8_950, label: "trip" } as const;
+    for (const [fee, answer] of [[FEE, "Yes, 89 to come out."], [TRIP, "Right, 89.50 for the visit."], [TRIP, "That's 89 for the trip."]] as const) {
+      const { io } = fake([says(answer)]);
+      const call = await chat(["How much to fix a furnace?", "So 89 then?"], demo({ fee }), io);
+      expect(call.said, answer).toEqual([[LINES.feeQuote(fee)], [LINES.getSomeone, LINES.message]]);
+    }
+    // narrow: other numbers are said (the general bare-amount check is C517), and with no fee set nothing changes
+    expect((await chat(["How many vans do you have?"], demo(), fake([says("We have 3 vans.")]).io)).said).toEqual([["We have 3 vans."]]);
+    expect((await chat(["So 89 then?"], demo({ fee: null }), fake([says("Yes, 89 to come out.")]).io)).said).toEqual([["Yes, 89 to come out."]]);
   });
 });
 

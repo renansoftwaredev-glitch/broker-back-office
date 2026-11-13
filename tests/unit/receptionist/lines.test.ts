@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { wordProblem } from "@/lib/receptionist/checks";
-import { LINES, spokenTime } from "@/lib/receptionist/lines";
+import { FEE_LABELS, LINES, spokenTime, withoutFee } from "@/lib/receptionist/lines";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §16.2, §19): every fixed line passes the receptionist's word checks, and says the spec's words.
 // Task DS-1 (demo spec §4.2, EN808): the one exception is the fee line, which holds an amount (and only that; it is said only when the demo
@@ -76,6 +76,17 @@ describe("the fixed lines", () => {
       expect(wordProblem(line, business), line).toBe("amount");
       expect(wordProblem(line.replace(/\$[\d.]+/, "the usual"), business), line).toBeNull();
     }
+  });
+
+  // fix round 2 (EN815 Minor 4, C522): a fee label added later must not let its amount reach the model
+  it("the model's copy of the fee line holds no amount, for every fee label the code knows", () => {
+    expect(FEE_LABELS.length).toBeGreaterThan(0);
+    for (const label of FEE_LABELS)
+      for (const cents of [8_900, 8_950, 125_000, 100_000_000]) {
+        const line = withoutFee(LINES.feeQuote({ cents, label }));
+        expect(line, `${label} ${cents}`).not.toMatch(/[$\d]/);
+        expect(line).toBe(`There is a ${label} fee for the visit. The technician prices the repair once they've seen it. Want me to find a time?`);
+      }
   });
 
   it("the urgent offer and the gas line say the demo spec's words (DS-1, EN808)", () => {
