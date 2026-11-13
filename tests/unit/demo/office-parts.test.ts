@@ -32,7 +32,9 @@ const INPUTS: OfficeInput[] = [
 const strings = (value: unknown): string[] =>
   typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(strings) : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
 // §8: no promised outcome ("more jobs", "never miss", a percentage gain) and no voice claim before voice ships
-const PROMISE = /never miss|more (?:jobs|calls|leads|customers|revenue|sales|reviews|bookings)|guarantee|\bincreas|\bboost|\bdouble|\bvoice\b|\bspeaks?\b/i;
+// EN823 (DS-6 review M4, M6): nor a drive "shortest" or "less time", nor a percentage
+const PROMISE =
+  /never miss|more (?:jobs|calls|leads|customers|revenue|sales|reviews|bookings)|guarantee|\bincreas|\bboost|\bdouble|\bvoice\b|\bspeaks?\b|\bshortest\b|less time|\d\s*%|percent/i;
 
 test("thirteen parts in order: the P1b nine, then DS-6's four, with Results last", () => {
   expect(PART_KEYS).toEqual([
@@ -159,10 +161,11 @@ test("sample people and links are made up: 555-01xx numbers and example.com addr
 // funding-offer-policy: Trifecta's funding desk is never offered to a client's customers, so no part names financing, a loan, credit or a
 // lender; the payments part shows the shop's own payment plan (EN818)
 const LENDERS = ["Wisetack", "GreenSky", "Synchrony", "Affirm", "Klarna", "Afterpay", "Sunbit", "CareCredit", "Hearth", "EnerBank", "GoodLeap", "Mosaic", "Acima", "Sezzle", "Trifecta"];
-const FUNDING = /financ|\blend|\bloans?\b|credit|\bapr\b|interest|funding|borrow/i;
+// EN823 (DS-6 review M6): and the words that sell a plan as credit ("pay over time", "monthly payments", "no money down", "same as cash")
+const FUNDING = /financ|\blend|\bloans?\b|credit|\bapr\b|interest|funding|borrow|over time|monthly|pay later|money down|same as cash|qualif|\bbnpl\b/i;
 const LENDER_NAMES = [...LENDERS, ...FINGERPRINTS.filter((f) => f.kind === "financing").map((f) => f.name)].map((n) => n.toLowerCase());
 
-test("no part names financing, a loan, credit or a lender; payments is the shop's own plan, and it adds up", () => {
+test("no part names financing, a loan, credit or a lender; payments is the shop's own plan in up to four parts, and it adds up", () => {
   const words = INPUTS.flatMap((input) => strings(officeParts(input)));
   expect(LENDER_NAMES).toContain("sunbit");
   for (const text of words) {
@@ -173,11 +176,19 @@ test("no part names financing, a loan, credit or a lender; payments is the shop'
   expect(payments.title).toBe("Payments and payment plans");
   expect(strings(payments).some((t) => t.includes(`Plan set by ${VALLEY.business}`))).toBe(true);
   const dollars = (v: string) => Number(v.replace(/[$,]/g, ""));
-  const plan = payments.steps.flatMap((s) => s.screen).find((b) => b.kind === "total" && b.rows.some(([k]) => k.startsWith("Part 2")));
+  const plan = payments.steps.flatMap((s) => s.screen).find((b) => b.kind === "total" && b.rows.some(([k]) => k.startsWith("Part ")));
   expect(plan?.kind).toBe("total");
   if (plan?.kind !== "total") return;
   const rows = plan.rows.map(([, v]) => dollars(v));
   expect(rows.slice(0, -1).reduce((a, b) => a + b, 0)).toBe(rows.at(-1));
+  // EN823 (Truth in Lending): never an open number of parts; at most four after the deposit, and the sample is the deposit plus two
+  const said = strings(payments).join("\n");
+  expect(payments.line).toContain("the rest in up to four parts you set");
+  expect(said).not.toMatch(/how many parts|any number of|as many (?:parts|payments)/i);
+  const counts = [...said.matchAll(/Part \d+ of (\d+)/g)].map((m) => Number(m[1]));
+  expect(counts.length).toBeGreaterThan(0);
+  for (const n of counts) expect(n).toBeLessThanOrEqual(4);
+  expect(plan.rows.map(([k]) => k.split(",")[0])).toEqual(["Deposit", "Part 1 of 2", "Part 2 of 2", "Total"]);
 });
 
 test("the four new parts carry the flow the owner asked about", () => {
@@ -201,16 +212,22 @@ test("the four new parts carry the flow the owner asked about", () => {
   expect(words("payments")).toMatch(/\/pay\//);
   expect(words("payments")).toMatch(/saved, with [^\n]*OK/i);
   expect(words("payments")).toMatch(/Deposit/);
-  // marketing: the email to past customers, texts only to those who agreed, a post for the owner's OK, bookings, sample results
+  // marketing: the email only to past customers who said yes to emails, the text only to those who said yes to offers by text, the rest
+  // on a call list (EN823, DS-6 review I1: the send gate refuses marketing without that consent), a post for the owner's OK, sample results
   expect(kinds("marketing")).toEqual(expect.arrayContaining(["email", "out", "draft", "approve"]));
-  expect(words("marketing")).toMatch(/agreed to texts/);
+  expect(parts.marketing!.line).toContain("past customers who said yes to your emails");
+  expect(parts.marketing!.line).toContain("said yes to offers by text");
+  expect(words("marketing")).toContain("Past customers who said yes to your emails get a short note");
+  expect(words("marketing")).toContain("The rest go on a call list for your team.");
+  expect(words("marketing")).toContain("said yes to offers by text get a short text, during texting hours");
+  expect(words("marketing")).not.toMatch(/agreed to texts|everyone/i);
   expect(words("marketing")).toMatch(/Reply STOP to opt out/);
   expect(words("marketing")).toContain(`Sample numbers, not ${VALLEY.business}'s results and not a forecast.`);
 });
 
 // EN819 (DS-5 review I1): every text waits for texting hours (9 am to 8 pm, Sundays from noon; the send gate's quiet hours, which no
 // client can widen), so a text timed by what sets it off says so, and every sample text sits inside the window
-const SOON = /at once|right after|in under|in about|\bwhen\b|as soon/i;
+const SOON = /at once|right after|in under|in about|\bwhen\b|as soon|on[- ]the[- ]way|hours before/i; // EN823 M1: on the way, 2 hours before
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 test("a text timed by what sets it off says it waits for texting hours, and every sample text sits inside them", () => {
@@ -225,7 +242,8 @@ test("a text timed by what sets it off says it waits for texting hours, and ever
           const m = /^Text · (?:(\w{3}) )?(\d{1,2}):(\d\d) (am|pm)/.exec(b.meta);
           expect(m, b.meta).not.toBeNull();
           const minutes = ((Number(m![2]) % 12) + (m![4] === "pm" ? 12 : 0)) * 60 + Number(m![3]);
-          expect(minutes, b.meta).toBeGreaterThanOrEqual((m![1] === "Sun" ? 12 : 9) * 60);
+          const day = m![1] ?? step.at.slice(0, 3); // EN823 M6: a label with no day takes its step's
+          expect(minutes, b.meta).toBeGreaterThanOrEqual((day === "Sun" ? 12 : 9) * 60);
           expect(minutes, b.meta).toBeLessThanOrEqual(20 * 60);
         }
       }
@@ -234,6 +252,7 @@ test("a text timed by what sets it off says it waits for texting hours, and ever
   const [, textBack, lead] = officeParts(VALLEY);
   expect(textBack!.line).toContain("during texting hours");
   expect(lead!.line).toContain("during texting hours");
+  for (const key of ["dispatch", "reminders"]) expect(officeParts(VALLEY).find((p) => p.key === key)!.line, key).toContain("during texting hours");
   expect(strings(textBack!.steps[1])).toContain("Texts go out from 9 am to 8 pm, Sundays from noon. A call missed later gets its text when texting hours begin.");
   expect(strings(officeParts(VALLEY).find((p) => p.key === "reminders"))).toContain("Texts go out from 9 am to 8 pm, Sundays from noon. One due earlier waits.");
 });
@@ -258,6 +277,49 @@ test("step times run forward, and the invoice's day 3 and day 7 count from its d
   expect(days.slice(0, 3)).toEqual(["Tue", "Thu", "Mon"]); // due Monday: day 1, day 3, day 7
   expect(invoices.steps[1]!.heading).toContain("day 3");
   expect(invoices.steps[2]!.heading).toContain("Day 7");
+});
+
+// EN823 (DS-6 review M2 to M5)
+test("nothing goes out before texting hours; the estimate claims no price of theirs; drive times add up; never \"a {Business}\"", () => {
+  const clock = (at: string) => {
+    const m = /^(\w{3}) (\d{1,2}):(\d\d) (am|pm)$/.exec(at);
+    return m ? { day: m[1]!, minutes: ((Number(m[2]) % 12) + (m[4] === "pm" ? 12 : 0)) * 60 + Number(m[3]) } : null;
+  };
+  const parts = Object.fromEntries(officeParts(VALLEY).map((p) => [p.key, p]));
+  // M2: a step timed outside texting hours shows nothing sent
+  for (const part of officeParts(VALLEY)) {
+    for (const step of part.steps) {
+      const t = clock(step.at);
+      if (!t || (t.minutes >= (t.day === "Sun" ? 12 : 9) * 60 && t.minutes <= 20 * 60)) continue;
+      for (const b of step.screen) if (b.kind === "event") expect(`${b.text} ${b.meta}`, `${part.key}: ${step.at}`).not.toMatch(/\bsent\b/i);
+    }
+  }
+  // M3: the sample estimate's lines are the trade's, so the note says how it works, not that these are the prospect's prices
+  const estimates = strings(parts.estimates).join("\n");
+  expect(estimates).not.toContain(`${VALLEY.business}'s own services and prices`);
+  expect(estimates).toContain("In your office, every line comes from your own services and prices, so each estimate reads the same.");
+  // M4: drive times are labelled as sample drive times, and Alex reaches Dana inside the window her text gives
+  const dispatch = parts.dispatch!;
+  const stops = dispatch.steps.flatMap((s) => s.screen).find((b) => b.kind === "kv" && b.rows.some(([k]) => k.startsWith("1 ·")));
+  expect(stops?.kind).toBe("kv");
+  if (stops?.kind !== "kv") return;
+  for (const [, v] of stops.rows) expect(v).toMatch(/· \d+ min drive$/);
+  expect(strings(dispatch).join("\n")).toContain("Sample drive times.");
+  const drive = Number(/· (\d+) min drive$/.exec(stops.rows.find(([, v]) => v.startsWith("Dana Ortiz"))![1])![1]);
+  const onTheWay = dispatch.steps.find((s) => s.heading.startsWith("On the way"))!;
+  const text = onTheWay.screen.find((b) => b.kind === "out");
+  const window = text?.kind === "out" ? /between (\d{1,2}):(\d\d) and (\d{1,2}):(\d\d) (am|pm)/.exec(text.text) : null;
+  expect(window).not.toBeNull();
+  const half = window![5] === "pm" ? 12 * 60 : 0;
+  const [from, to] = [((Number(window![1]) % 12) * 60 + Number(window![2]) + half), ((Number(window![3]) % 12) * 60 + Number(window![4]) + half)];
+  const arrives = clock(onTheWay.at)!.minutes + drive;
+  expect(arrives).toBeGreaterThanOrEqual(from);
+  expect(arrives).toBeLessThanOrEqual(to);
+  // M5: "a" never stands before the business, so a name that starts with a vowel reads right
+  for (const input of [...INPUTS, { ...VALLEY, business: "Ace Plumbing" }, { ...VALLEY, business: "A-1 Garage Door" }]) {
+    const article = new RegExp(`(?<!\\p{L})[Aa] ${input.business.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u");
+    for (const t of strings(officeParts(input))) expect(article.test(t), t).toBe(false);
+  }
 });
 
 test("the town is the area's first place name", () => {

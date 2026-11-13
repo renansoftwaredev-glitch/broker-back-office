@@ -259,7 +259,7 @@ export function officeParts(p: OfficeInput): Part[] {
       key: "reminders",
       ownerSays: "No-shows and forgotten appointments",
       title: "Reminders and no-show rebook",
-      line: `Every visit with ${B} gets a confirmation, a reminder the day before and 2 hours before, and a rebook text after a no-show.`,
+      line: `Every visit with ${B} gets a confirmation, a reminder the day before and 2 hours before, and a rebook text after a no-show, all during texting hours.`,
       demo: true,
       goal: "savings",
       package: pkg(3),
@@ -272,7 +272,7 @@ export function officeParts(p: OfficeInput): Part[] {
           out(`Reminder: ${B} visits tomorrow, Wed at 11:00 am. Need a new time? ${site}/b/4K8`, "Text · Tue 11:00 am · 1 day before"),
           inn("Thanks, see you then", "Text · Tue 11:06 am"),
         ] },
-        { at: "Wed 9:00 am", heading: "A reminder 2 hours before", line: "A last reminder on the day.", area: "Conversations", who: DANA, screen: [
+        { at: "Wed 9:00 am", heading: "A reminder 2 hours before", line: "A last reminder on the day, during texting hours.", area: "Conversations", who: DANA, screen: [
           out(`Reminder: ${B} is with you today at 11:00 am. Need a new time? ${site}/b/4K8`, "Text · Wed 9:00 am · 2 hours before"),
           note("Texts go out from 9 am to 8 pm, Sundays from noon. One due earlier waits."),
         ] },
@@ -315,7 +315,7 @@ export function officeParts(p: OfficeInput): Part[] {
       key: "invoices",
       ownerSays: "Customers pay late",
       title: "Invoice reminders",
-      line: `When a ${B} invoice goes past due, it is checked for a payment first, then friendly reminders go out on day 3 and day 7. Large amounts wait for you.`,
+      line: `When an invoice from ${B} goes past due, it is checked for a payment first, then friendly reminders go out on day 3 and day 7. Large amounts wait for you.`,
       demo: true,
       goal: "time",
       package: pkg(3),
@@ -352,7 +352,7 @@ export function officeParts(p: OfficeInput): Part[] {
       steps: [
         { at: "Tue 6:40 am", heading: "Overnight messages, sorted", line: "Each message gets a label, so you see what needs you first.", area: "Inbox", who: `${B} · 4 new`, screen: [
           ev("message", `Do you do ${second}?`, "J. Rivera · simple question · answer planned for 9:00 am", "ok"),
-          ev("calendar", "Can I move my visit to Friday?", "Dana Ortiz · booking · change link sent", "ok"),
+          ev("calendar", "Can I move my visit to Friday?", "Dana Ortiz · booking · change link planned for 9:00 am", "ok"),
           ev("alert", "Your quote is higher than the other one I got", "Pat Kim · tricky · draft waiting for you", "warn"),
           ev("file", "Question about my invoice", "Sam Patel · billing · draft waiting for you", "warn"),
         ] },
@@ -388,7 +388,7 @@ export function officeParts(p: OfficeInput): Part[] {
       steps: [
         { at: "Mon 3:20 pm", heading: "Built from your own services", line: "Pick the lines from your services and prices. The estimate adds itself up.", area: "Estimates", who: "Estimate #E-2041 · Dana Ortiz", screen: [
           { kind: "total", rows: bigJob },
-          note(`Every line comes from ${B}'s own services and prices, so each estimate reads the same.`),
+          note("In your office, every line comes from your own services and prices, so each estimate reads the same."),
         ] },
         { at: "Mon 3:24 pm", heading: "Sent by text and email", line: "Dana gets a link to see the estimate and sign it on her phone.", area: "Conversations", who: DANA, screen: [
           out(`Hi Dana, here's your estimate from ${B}. See it and sign online: ${site}/e/2041`, "Text · Mon 3:24 pm · estimate"),
@@ -416,7 +416,7 @@ export function officeParts(p: OfficeInput): Part[] {
       key: "dispatch",
       ownerSays: "My techs' days are chaos",
       title: "Dispatch and scheduling",
-      line: `The day's ${B} jobs on one board by tech, in drive order, with an on-the-way text to each customer and the job closed from the field.`,
+      line: `The day's ${B} jobs on one board by tech, in drive order, with an on-the-way text to each customer during texting hours, and the job closed from the field.`,
       demo: true,
       goal: "time",
       package: null,
@@ -425,17 +425,17 @@ export function officeParts(p: OfficeInput): Part[] {
           day(false),
           note("Each job comes from your calendar: what was booked, for whom and where."),
         ] },
-        { at: "Wed 7:30 am", heading: "Stops in drive order", line: "Alex's stops are put in the order that keeps his drive shortest.", area: "Dispatch board", who: "Alex R. · 3 stops", screen: [
+        { at: "Wed 7:30 am", heading: "Stops in drive order", line: "Alex's stops in order, with the drive time to each.", area: "Dispatch board", who: "Alex R. · 3 stops", screen: [
           { kind: "kv", rows: [
-            ["1 · 9:30 am", `Sam Patel · ${at("42 Ridge Rd")} · 14 min`],
-            ["2 · 11:00 am", `Dana Ortiz · ${at("118 Orchard Ln")} · 9 min`],
-            ["3 · 2:00 pm", `Chris Moreno · ${at("7 Mill St")} · 12 min`],
+            ["1 · 9:30 am", `Sam Patel · ${at("42 Ridge Rd")} · 14 min drive`],
+            ["2 · 11:00 am", `Dana Ortiz · ${at("118 Orchard Ln")} · 9 min drive`],
+            ["3 · 2:00 pm", `Chris Moreno · ${at("7 Mill St")} · 12 min drive`],
           ] },
-          note("Less time on the road between jobs."),
+          note("Sample drive times. They show where a new job can fit."),
         ] },
-        { at: "Wed 10:35 am", heading: "On the way, with the arrival window", line: "When Alex leaves his last job, Dana gets a text with the window he will arrive in, during texting hours.", area: "Conversations", who: DANA, screen: [
-          ev("truck", "Alex is on the way to Dana", "Left the last job · 10:35 am", "info"),
-          out(`Hi Dana, it's ${B}. Alex is on the way and will arrive between 11:00 and 11:30 am. Reply here if anything changes.`, "Text · 10:35 am · on the way"),
+        { at: "Wed 10:55 am", heading: "On the way, with the arrival window", line: "When Alex leaves his last job, Dana gets a text with the window he will arrive in, during texting hours.", area: "Conversations", who: DANA, screen: [
+          ev("truck", "Alex is on the way to Dana", "Left the last job · 10:55 am", "info"),
+          out(`Hi Dana, it's ${B}. Alex is on the way and will arrive between 11:00 and 11:30 am. Reply here if anything changes.`, "Text · 10:55 am · on the way"),
         ] },
         { at: "Wed 12:05 pm", heading: "Notes and photos from the job", line: "Alex adds what he did and a few photos from his phone. They stay on Dana's job, for the office and the next visit.", area: "Jobs", who: `Job 2304 · ${second} · Dana Ortiz`, screen: [
           { kind: "kv", rows: [["Work done", `${second}, tested and running`], ["Parts used", "1, from the van"], ["Time on site", "1 h 05 min"]] },
@@ -451,7 +451,7 @@ export function officeParts(p: OfficeInput): Part[] {
       key: "payments",
       ownerSays: "Getting paid is a hassle, and big jobs stall",
       title: "Payments and payment plans",
-      line: `${B}'s customers pay by link, keep a card on file with their OK, put a deposit on big jobs and pay the rest in parts you set.`,
+      line: `${B}'s customers pay by link, keep a card on file with their OK, put a deposit on big jobs and pay the rest in up to four parts you set.`,
       demo: true,
       goal: "money",
       package: null,
@@ -469,14 +469,14 @@ export function officeParts(p: OfficeInput): Part[] {
           { kind: "total", rows: bigJob },
           { kind: "chips", items: [["ok", `Deposit paid: ${formatMoney(DEPOSIT)}`], ["info", "Install booked"]] },
         ] },
-        { at: "Thu 4:30 pm", heading: "The rest in parts you set", line: "Pat pays the rest in parts, on a plan you set. Pat agrees to it online when signing.", area: "Payments", who: "Payment plan · Pat Kim", screen: [
-          { kind: "total", rows: [["Deposit, paid today", formatMoney(DEPOSIT)], ["Part 2, due in 30 days", formatMoney(PART)], ["Part 3, due in 60 days", formatMoney(PART)], ["Total", formatMoney(BIG)]] },
+        { at: "Thu 4:30 pm", heading: "The rest in parts you set", line: "Pat pays the rest in two parts, on a plan you set. Pat agrees to it online when signing.", area: "Payments", who: "Payment plan · Pat Kim", screen: [
+          { kind: "total", rows: [["Deposit, paid today", formatMoney(DEPOSIT)], ["Part 1 of 2, due in 30 days", formatMoney(PART)], ["Part 2 of 2, due in 60 days", formatMoney(PART)], ["Total", formatMoney(BIG)]] },
           { kind: "chips", items: [["ok", "Agreed by Pat online"]] },
-          note(`Plan set by ${B}: you choose how many parts and when. Pat gets a reminder and a pay link 3 days before each one.`),
+          note(`Plan set by ${B}: up to four parts after the deposit, on dates you choose. Pat gets a reminder and a pay link 3 days before each one.`),
         ] },
-        { at: "30 days later", heading: "Each part paid, and you see it", line: "Part 2 comes in through Pat's link. The plan shows what is paid and what is next.", area: "Payments", who: "Payment plan · Pat Kim", screen: [
-          ev("check", `Part 2 of 3 paid · ${formatMoney(PART)}`, "Paid online · receipt sent to Pat", "ok"),
-          { kind: "kv", rows: [["Paid so far", `${formatMoney(DEPOSIT + PART)} of ${formatMoney(BIG)}`], ["Next", `Part 3, ${formatMoney(PART)}, due in 30 days`]] },
+        { at: "30 days later", heading: "Each part paid, and you see it", line: "Part 1 comes in through Pat's link. The plan shows what is paid and what is next.", area: "Payments", who: "Payment plan · Pat Kim", screen: [
+          ev("check", `Part 1 of 2 paid · ${formatMoney(PART)}`, "Paid online · receipt sent to Pat", "ok"),
+          { kind: "kv", rows: [["Paid so far", `${formatMoney(DEPOSIT + PART)} of ${formatMoney(BIG)}`], ["Next", `Part 2 of 2, ${formatMoney(PART)}, due in 30 days`]] },
         ] },
       ],
     },
@@ -484,20 +484,20 @@ export function officeParts(p: OfficeInput): Part[] {
       key: "marketing",
       ownerSays: "Slow season, and old customers never come back",
       title: "Marketing",
-      line: `A seasonal email from ${B} to past customers, a text to those who agreed to texts, a post drafted for your OK, and each booking traced to it.`,
+      line: `A seasonal email from ${B} to past customers who said yes to your emails, a text to those who said yes to offers by text, and a post drafted for your OK.`,
       demo: true,
       goal: "money",
       package: null,
       steps: [
-        { at: "Tue 10:00 am", heading: "A seasonal email to past customers", line: `Everyone ${B} has worked for in the last two years gets a short note, in your words.`, area: "Campaigns", who: "Seasonal campaign · 412 past customers", screen: [
+        { at: "Tue 10:00 am", heading: "A seasonal email to past customers", line: "Past customers who said yes to your emails get a short note, in your words. The rest go on a call list for your team.", area: "Campaigns", who: "Seasonal campaign · 412 past customers who said yes to emails", screen: [
           { kind: "email", from: B, subject: `Time for your ${tune}`, lines: [
             `Hi Dana, it's ${B}. Colder weather is on the way. Book your ${tune} while there are times open this month: ${site}/book`,
             `Don't want these emails? Unsubscribe in one click: ${site}/u`,
           ] },
         ] },
-        { at: "Tue 10:00 am", heading: "Texts only to those who said yes", line: "Customers who agreed to texts also get a short text, during texting hours. The rest get the email only.", area: "Conversations", who: DANA, screen: [
+        { at: "Tue 10:00 am", heading: "Texts only to those who said yes", line: "Those who also said yes to offers by text get a short text, during texting hours. The rest get the email only.", area: "Conversations", who: DANA, screen: [
           out(`Hi Dana, it's ${B}. ${tune[0]!.toUpperCase()}${tune.slice(1)} times are open this month. Book: ${site}/book. Reply STOP to opt out.`, "Text · Tue 10:00 am · seasonal"),
-          { kind: "chips", items: [["ok", "Texted: 138 agreed to texts"], ["neutral", "Email only: 274"]] },
+          { kind: "chips", items: [["ok", "Texted: 138 said yes to offers by text"], ["neutral", "Email only: 274"]] },
         ] },
         { at: "Tue 10:15 am", heading: "A post drafted for your OK", line: "A matching post for your business pages waits for you. Nothing posts until you approve it.", area: "Social posts", who: `${B} · business pages`, screen: [
           { kind: "draft", text: `Colder weather is coming. ${B} has ${tune} times open${p.town ? ` in ${p.town}` : ""} this month. Book online: ${site}/book`, meta: "Draft post · waiting for you" },
