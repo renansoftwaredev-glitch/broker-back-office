@@ -208,6 +208,34 @@ describe("the typed demo chat", () => {
     await expect(say(demo, chat, "a".repeat(501))).resolves.toMatchObject({ ok: false, fieldErrors: { text: DEMO_WORDS.tooLong } });
   });
 
+  // DS-7 (C534, C535): staging's 400 gave "Please leave a message after the tone." in a typed chat, and a log with the status only
+  test("a model failure: the typed demo's own trouble line (no tone), the chat ends; the log holds the API's reason, never the key or the caller's words", async () => {
+    withModel();
+    const demo = await demoProspect("Trouble Heating");
+    const chat = await start(demo);
+    const typed = "Sorry, I'm having trouble right now. Someone from Trouble Heating will call you back.";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    claude.reply = (body) =>
+      body.stream === true ? { status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "This API key is not scoped to a workspace." } } } : null;
+    try {
+      expect(data(await say(demo, chat, "Can someone come look at my water heater next week?"))).toEqual({ said: [typed], cards: [], ended: true });
+      const text = JSON.stringify(logged.mock.calls);
+      expect(text).toContain("This API key is not scoped to a workspace.");
+      expect(text).toContain("AI_HTTP_400");
+      expect(text).not.toContain("integration-test-key");
+      expect(text).not.toContain("water heater");
+    } finally {
+      claude.reply = receptionistModel;
+      logged.mockRestore();
+    }
+    data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
+    const row = await sessionOf(chat.session);
+    const body = ok(await admin.from("call_transcripts").select("body").eq("call_id", row.call_id!).single(), "read the transcript").body!;
+    expect(body).toContain(`Receptionist: ${typed}`);
+    expect(body).not.toContain(LINES.trouble);
+    expect(row.ended_at).not.toBeNull();
+  });
+
   test("EN815: a chat that asked the price is summarized from fee-free lines (the stored transcript keeps the fee); a summary with an amount is never shown", async () => {
     withModel();
     const demo = await demoProspect("Priced Heating");

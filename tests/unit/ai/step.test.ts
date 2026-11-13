@@ -167,6 +167,33 @@ describe("runAiStep", () => {
       status: null,
     });
   });
+
+  // DS-7 (C535): staging logged only AI_HTTP_400; the API's reason was "This API key is not scoped to a workspace"
+  it("an API failure logs the API's type and message once with the code, cut to 300 characters, never the key, the prompt or the input", async () => {
+    const key = "sk-ant-api03-DS7KEYDS7KEY";
+    vi.stubEnv("ANTHROPIC_API_KEY", key);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const said = `This API key is not scoped to a workspace (${key}). ${"more ".repeat(100)}`;
+    const failing = () =>
+      ({ beta: { messages: { create: vi.fn(async () => Promise.reject(new APIError(400, { type: "error", error: { type: "invalid_request_error", message: said } }, undefined, new Headers()))) } } }) as unknown as Anthropic;
+    const runs = {
+      runAiStep: () => runAiStep({ kind: "draft", input: { "review.comment": "Hidden review words" }, guardrails: ["Hidden guardrail"], instructions: "Hidden instructions", client: failing() }),
+      summary: () => runAiStep({ kind: "call", input: { "call.transcript": "Contact: hidden caller words" }, guardrails: [], client: failing() }),
+      runAiStructured: () => runAiStructured({ kind: "site_facts", system: "Hidden system words", input: JSON.stringify({ page: "hidden page words" }), schema: z.object({}), client: failing() }),
+    };
+    for (const [name, run] of Object.entries(runs)) {
+      logged.mockClear();
+      expect(await code(run()), name).toBe("AI_HTTP_400");
+      expect(logged, name).toHaveBeenCalledTimes(1);
+      const [, fields] = logged.mock.calls[0] as [string, { code: string; type: string; message: string }];
+      expect(fields, name).toMatchObject({ code: "AI_HTTP_400", type: "invalid_request_error" });
+      expect(fields.message, name).toMatch(/^This API key is not scoped to a workspace \(/);
+      expect(fields.message.length, name).toBeLessThanOrEqual(300);
+      const text = JSON.stringify(logged.mock.calls);
+      expect(text, name).not.toContain("DS7KEY");
+      expect(text, name).not.toMatch(/hidden/i);
+    }
+  });
 });
 
 // Task 33 fix round 1 (review M1, M3, M4, M7, I2)

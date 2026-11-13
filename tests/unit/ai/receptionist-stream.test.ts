@@ -111,6 +111,27 @@ describe("streamReceptionist", () => {
     await expect(code(drain(streamReceptionist({ system, facts: {}, tools, turns })))).resolves.toBe("AI_NOT_CONFIGURED");
   });
 
+  // DS-7 (C535): the receptionist call's failure logs the API's own reason, once, never the key or the turns
+  it("an API failure logs the API's type and message once with the code, never the key or the caller's words", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-api03-DS7KEYDS7KEY");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const said = "This API key is not scoped to a workspace (sk-ant-api03-DS7KEYDS7KEY).";
+      const bad = { messages: { create: vi.fn(async () => { throw new APIError(400, { type: "error", error: { type: "invalid_request_error", message: said } }, undefined, new Headers()); }) } };
+      const drain = async (events: AsyncIterable<unknown>) => {
+        for await (const event of events) void event;
+      };
+      expect(await code(drain(streamReceptionist({ system, facts: {}, tools, turns, client: bad as never })))).toBe("AI_HTTP_400");
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged.mock.calls[0]![1]).toMatchObject({ code: "AI_HTTP_400", type: "invalid_request_error", message: expect.stringMatching(/^This API key is not scoped to a workspace \(/) });
+      const text = JSON.stringify(logged.mock.calls);
+      expect(text).not.toContain("DS7KEY");
+      expect(text).not.toContain("Can someone come?");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("cancelled (barge-in, a newer turn), it ends with done and the cost so far, its output estimated from what streamed", async () => {
     const controller = new AbortController();
     const { client } = fakeClaude({ chunks: ["Sure, I can help with that. ", "Our team ", "fixes furnaces every day."], usage: { input_tokens: 900, output_tokens: 60 } });

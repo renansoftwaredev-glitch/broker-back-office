@@ -18,6 +18,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDemoProspe
 // DS-2's own definers (DS-4's pages may not exist yet). Screenshots (chromium only) go to the ledger's design record, never staged.
 const BUSINESS = "Comfort Air E2E";
 const CLIENT = `${BUSINESS} (Demo)`;
+const PLAIN = "E2E Demo Chat Plain"; // DS-7 (C537): a client with no demo prospect, whose contact page keeps Call and Send
+const NO_LIVE = "Typed demo: no calls or messages";
 const ownerEmail = "e2e-demo-chat-owner@example.com";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ds-3";
 const FEE = LINES.feeQuote({ cents: 8_900, label: "diagnostic" });
@@ -59,6 +61,7 @@ test.describe.serial("the typed demo chat", () => {
   test.beforeAll(async () => {
     test.setTimeout(120_000);
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(PLAIN);
     claude = await startAnthropicMock({ port: ANTHROPIC_MOCK_PORT });
     // the receptionist's turns (streamed) get one plain sentence; the call summary keeps the stand-in's three lines
     claude.reply = (body) =>
@@ -72,6 +75,7 @@ test.describe.serial("the typed demo chat", () => {
   test.afterAll(async () => {
     await claude?.close();
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(PLAIN);
     await deleteUserByEmail(ownerEmail);
   });
 
@@ -111,6 +115,10 @@ test.describe.serial("the typed demo chat", () => {
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/contacts/\\d+$`));
     await expect(page.getByText(/^Typed demo, \d+ (sec|min)$/).first()).toBeVisible();
     await expect(page.getByRole("region", { name: /^Call notes, / }).first()).toBeVisible();
+    // DS-7 (C537): a demo client's contact offers no live Call or Send a message (Call rang the owner's own phone), and says why
+    await expect(page.getByText(NO_LIVE)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Call / })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Send a message" })).toHaveCount(0);
     await shot(page, browserName, "contact-typed-demo-1440");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByText(/^Typed demo, \d+ (sec|min)$/).first()).toBeVisible();
@@ -163,8 +171,9 @@ test.describe.serial("the typed demo chat", () => {
     await page.keyboard.press("Enter");
     const text = page.getByRole("region", { name: DEMO_WORDS.textBackTitle });
     await expect(text).toContainText(DEMO_WORDS.textBackTag);
-    await expect(text).toContainText(`Sorry we missed your call at ${BUSINESS}. How can we help? Book online: `);
-    await expect(text).toContainText("Reply STOP to opt out.");
+    // DS-7 (C536): the receptionist's calendar is the service menu, whose page books nothing, and no other page opens: no link
+    await expect(text).toContainText(`Sorry we missed your call at ${BUSINESS}. How can we help? Reply STOP to opt out.`);
+    await expect(text).not.toContainText("Book online");
     await expect(page.getByRole("button", { name: DEMO_WORDS.hideMissedCall })).toBeFocused();
     await checks(page, "the missed-call card at 390");
     await shot(page, browserName, "missed-call-390");
@@ -172,5 +181,40 @@ test.describe.serial("the typed demo chat", () => {
     await checks(page, "the gas card and the missed-call card at 1440");
     await shot(page, browserName, "gas-1440");
     expect(sql<{ n: number }>(`select count(*)::int as n from messages where client_id = ${clientId}`)[0]!.n).toBe(0);
+  });
+
+  // DS-7 (C536): the link is a page that opens (the client's booking page, by the booking page's own rule), never the service menu's
+  test("once a calendar books online, the missed-call text links its page, and the page opens", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const visits = sql<{ id: number }>(
+      `insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
+       select client_id, 'Visits', 'visits', 'personal', owner_user_id, 60, 60, 0, 60, 'phone' from public.calendars where client_id = ${clientId} and slug = 'service-visits' returning id`,
+    )[0]!.id;
+    sql(`insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) select client_id, ${visits}, user_id, schedule_id from public.calendar_members where client_id = ${clientId} and calendar_id <> ${visits} limit 1 returning calendar_id`);
+    await loginWithMfa(page, owner);
+    await open(page);
+    await page.getByRole("button", { name: DEMO_WORDS.missedCallButton }).click();
+    const text = page.getByRole("region", { name: DEMO_WORDS.textBackTitle });
+    await expect(text).toContainText(`Sorry we missed your call at ${BUSINESS}. How can we help? Book online: `);
+    const link = /Book online: (\S+) Reply STOP/.exec(await text.innerText())?.[1];
+    expect(link).toMatch(/\/b\/[^/]+\/visits$/);
+    await page.goto(link!);
+    await expect(page).toHaveTitle(/^Book Visits · /);
+    await expect(page.getByText("This booking page is not available")).toHaveCount(0);
+  });
+
+  // DS-7 (C537): every other client is unchanged
+  test("a client with no demo prospect keeps Call and Send a message on its contact page", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const plain = await createPackClient(owner, PLAIN, "hvac");
+    const contact = sql<{ id: number }>(`insert into public.contacts (client_id, first_name, phone) values (${plain}, 'Pat', '+16105550142') returning id`)[0]!.id;
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${plain}/contacts/${contact}`);
+    await hydrated(page);
+    await expect(page.getByRole("button", { name: /^Call / })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send a message" })).toBeVisible();
+    await expect(page.getByText(NO_LIVE)).toHaveCount(0);
   });
 });
