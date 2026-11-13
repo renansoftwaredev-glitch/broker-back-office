@@ -1,0 +1,1433 @@
+diff --git a/package.json b/package.json
+index 845f9b05..b4bfe706 100644
+--- a/package.json
++++ b/package.json
+@@ -14,6 +14,7 @@
+     "test:db": "supabase test db",
+     "test:e2e": "playwright test",
+     "test:e2e:writer": "playwright test -c playwright.writer.config.ts",
++    "test:e2e:editors": "playwright test -c playwright.editors.config.ts",
+     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
+     "seed:packs": "tsx scripts/seed-packs.ts",
+     "add-member": "tsx scripts/add-member.ts",
+diff --git a/playwright.editors.config.ts b/playwright.editors.config.ts
+new file mode 100644
+index 00000000..7bc765b8
+--- /dev/null
++++ b/playwright.editors.config.ts
+@@ -0,0 +1,15 @@
++import { defineConfig } from "@playwright/test";
++import base from "./playwright.config";
++
++// Every editor spec (`*.editor.spec.ts`) in Chromium, Firefox and WebKit (Task QF-7): the signing writer passed in Chromium and was broken
++// for a person, and QA-3 found faults that only Firefox or WebKit show. tests/unit/editor-specs.test.ts keeps these specs on real input
++// (the mouse and page.keyboard). The main config still runs them, in Chromium, with the rest of the suite. `npm run test:e2e:editors`.
++export default defineConfig({
++  ...base,
++  testMatch: /\.editor\.spec\.ts$/,
++  projects: [
++    { name: "chromium", use: { browserName: "chromium" } },
++    { name: "firefox", use: { browserName: "firefox" } },
++    { name: "webkit", use: { browserName: "webkit" } },
++  ],
++});
+diff --git a/supabase/tests/funding_f1_hq.test.sql b/supabase/tests/funding_f1_hq.test.sql
+index 3ba32263..c31128cb 100644
+--- a/supabase/tests/funding_f1_hq.test.sql
++++ b/supabase/tests/funding_f1_hq.test.sql
+@@ -1,5 +1,9 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
++-- C503: the session keeps A's zone. A time made as now() minus N days then lands on the local day N days back, even across a DST change.
++-- In UTC it did not: run in the last hour before midnight in New York after the November change, a submission 109 days back fell on
++-- the scorecard's first day (today - 108) and test 47 counted it.
++set local time zone 'America/New_York';
+ -- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
+ -- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
+ create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+diff --git a/tests/e2e/automate.editor.spec.ts b/tests/e2e/automate.editor.spec.ts
+new file mode 100644
+index 00000000..9da4e423
+--- /dev/null
++++ b/tests/e2e/automate.editor.spec.ts
+@@ -0,0 +1,148 @@
++import { expect, type Locator, type Page, test } from "@playwright/test";
++import { type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
++import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
++
++// Task QF-7: QA-3 phase B's workflow builder editor items that passed, ported as editor specs (Chromium, Firefox and WebKit,
++// playwright.editors.config.ts), driven by the mouse and page.keyboard only and checked after a reload: a step added by its typed words, the
++// arrow and Enter (AUT-023), and the message editor's values (AUT-026). This spec's own owner and HVAC client; each test starts its own
++// workflow by hand ("You start it").
++const CLIENT = "E2E Automate Editors";
++const ownerEmail = "e2e-automate-editor-owner@example.com";
++let owner: Credentials;
++let clientId = 0;
++
++const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++// a card's panel: a side panel on a wide screen
++const panel = (page: Page, name: RegExp) => page.getByRole("complementary", { name }).or(page.getByRole("dialog", { name }));
++const steps = (page: Page) => page.getByRole("list", { name: "Steps", exact: true });
++const saved = (page: Page) => page.getByRole("status").filter({ hasText: /^(Saved|Saving…)$/ }).first();
++
++async function typeInto(page: Page, field: Locator, text: string) {
++  await field.click();
++  await page.keyboard.type(text);
++}
++// a new workflow that a person starts ("You start it")
++async function newWorkflow(page: Page) {
++  await page.goto(`/clients/${clientId}/workflows/new`);
++  await hydrated(page);
++  await page.getByRole("button", { name: "You start it" }).click();
++  await expect(page).toHaveURL(/\/workflows\/\d+\?start=1$/, { timeout: PAGE_LOAD_MS }); // a page load: the workflow is made first
++  await hydrated(page);
++}
++// "+", then the step found by typing its words and moving to it with the arrow, then Enter; returns the step's panel
++async function addStep(page: Page, plus: Locator, words: string, title: string): Promise<Locator> {
++  await plus.click();
++  const search = page.getByRole("combobox", { name: "Search steps to add" });
++  await expect(search).toBeFocused();
++  await page.keyboard.type(words);
++  const titleOf = async () => {
++    const active = await search.getAttribute("aria-activedescendant");
++    return active ? ((await page.locator(`[id="${active}-t"]`).textContent()) ?? "").trim() : "";
++  };
++  for (let i = 0; i < 10 && (await titleOf()) !== title; i++) await page.keyboard.press("ArrowDown");
++  expect(await titleOf()).toBe(title);
++  await page.keyboard.press("Enter");
++  const opened = panel(page, new RegExp(`^Step \\d+: ${escape(title)}$`));
++  await expect(opened).toBeVisible();
++  return opened;
++}
++// the auto-save that follows an edit (a delay after the last key, then the save)
++async function savedNow(page: Page) {
++  await expect(saved(page)).toHaveText("Saved", { timeout: PAGE_LOAD_MS });
++}
++
++test.describe("workflow builder editors", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    owner = await signedUp(ownerEmail, { role: "owner" });
++    clientId = await createPackClient(owner, CLIENT, "hvac");
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(ownerEmail);
++  });
++  test.beforeEach(async ({ page }) => {
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await loginWithMfa(page, owner);
++  });
++
++  // AUT-023: typed words, the arrow and Enter add the step; words that match nothing say so; Escape gives focus back to the "+"
++  test("a step added by its typed words and the keys, on the workflow after a reload", async ({ page }) => {
++    await newWorkflow(page);
++    await page.getByRole("button", { name: "Add a step at the start" }).click();
++    const search = page.getByRole("combobox", { name: "Search steps to add" });
++    await expect(search).toBeFocused();
++    await page.keyboard.type("wai");
++    await expect(page.getByRole("listbox", { name: "Steps to add" }).getByRole("option").first()).toBeVisible();
++    await page.keyboard.press("ArrowDown");
++    const active = await search.getAttribute("aria-activedescendant");
++    expect(active).toBeTruthy();
++    const title = ((await page.locator(`[id="${active}-t"]`).textContent()) ?? "").trim();
++    await page.keyboard.press("Enter");
++    await expect(panel(page, new RegExp(`^Step 1: ${escape(title)}$`))).toBeVisible();
++    await page.getByRole("button", { name: "Close the panel" }).click();
++
++    const plus = steps(page).getByRole("button", { name: /^Add a step/ }).last();
++    await plus.click();
++    await expect(search).toBeFocused();
++    await page.keyboard.type("zzqq");
++    await expect(page.getByText("Nothing matches. Try another word, like “text” or “wait”.")).toBeVisible();
++    await page.keyboard.press("Escape");
++    await expect(plus).toBeFocused();
++
++    await savedNow(page);
++    await page.reload();
++    await hydrated(page);
++    await expect(page.getByRole("button", { name: `Step 1: ${title}`, exact: true })).toBeVisible();
++  });
++
++  // AUT-026: Personalize puts a value at the caret; a value typed in full becomes a chip; Backspace takes a chip as one; Ctrl+B adds no
++  // bold; plain text pasted from the Subject; all of it kept after a reload
++  test("the message editor: values by Personalize and typed in full, Backspace, Ctrl+B and a paste, the same after a reload", async ({ page }) => {
++    await newWorkflow(page);
++    const step = await addStep(page, page.getByRole("button", { name: "Add a step at the start" }), "email", "Send an email");
++    const subject = step.getByLabel("Subject");
++    const body = step.getByLabel("Message", { exact: true });
++    await typeInto(page, subject, "Hello there");
++    await typeInto(page, body, "Hi ");
++    await step.getByRole("button", { name: /^Personalize.*Message$/ }).click();
++    await page.getByRole("menuitem", { name: "Contact first name" }).click();
++    await expect(body).toBeFocused(); // back at the caret, after the value
++    await page.keyboard.type(", thanks for calling.");
++    await page.keyboard.press("Enter");
++    await page.keyboard.type("Line two.");
++    await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, thanks for calling.\nLine two.");
++
++    await page.keyboard.press("Enter");
++    await page.keyboard.type("Bye {{contact.first_name}}!");
++    await expect(body.locator(".value-chip")).toHaveCount(2); // typed in full, it becomes a chip
++    await page.keyboard.press("Backspace"); // the !
++    await page.keyboard.press("Backspace"); // the chip, as one
++    await expect(body.locator(".value-chip")).toHaveCount(1);
++    await page.keyboard.type("for now");
++    await page.keyboard.press("ControlOrMeta+b");
++    await page.keyboard.type("!");
++    await expect(body.locator("b, strong")).toHaveCount(0);
++    await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!");
++
++    // the Subject's words copied and pasted at the end: plain text
++    await subject.click();
++    await page.keyboard.press("ControlOrMeta+a");
++    await page.keyboard.press("ControlOrMeta+c");
++    await body.click();
++    await page.keyboard.press("ControlOrMeta+End");
++    await page.keyboard.press("Enter");
++    await page.keyboard.press("ControlOrMeta+v");
++    const message = "Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!\nHello there";
++    await expect(body).toHaveAttribute("data-value", message);
++
++    await savedNow(page);
++    await page.reload();
++    await hydrated(page);
++    await page.getByRole("button", { name: "Step 1: Send an email", exact: true }).click();
++    const again = panel(page, /^Step 1: Send an email$/);
++    await expect(again.getByLabel("Subject")).toHaveValue("Hello there");
++    await expect(again.getByLabel("Message", { exact: true })).toHaveAttribute("data-value", message);
++    await expect(again.getByLabel("Message", { exact: true }).locator(".value-chip")).toHaveCount(1);
++  });
++});
+diff --git a/tests/e2e/booking.editor.spec.ts b/tests/e2e/booking.editor.spec.ts
+new file mode 100644
+index 00000000..20610031
+--- /dev/null
++++ b/tests/e2e/booking.editor.spec.ts
+@@ -0,0 +1,125 @@
++import { expect, type Page, test } from "@playwright/test";
++import { type Credentials, hydrated, localQuery } from "./helpers";
++import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
++
++// Task QF-7: QA-3 phase B's PUB-001 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): the
++// public booking page's month grid by the keys (a week down and back, the month's last day as the edge), then a booking made with the
++// keyboard alone, kept after a reload. This spec's own owner and HVAC client in Chicago, with a personal calendar open every day 8 to 6.
++const CLIENT = "E2E Booking Editors";
++const ownerEmail = "e2e-booking-editor-owner@example.com";
++const MIN_FILL_MS = 3_000; // the page refuses a booking sent sooner after its load (EN368 #2)
++let owner: Credentials;
++let clientId = 0;
++let calendarId = 0;
++let link = "";
++
++const sql = <T>(query: string) => localQuery<T>(query);
++test.use({ timezoneId: "America/Chicago" }); // the business's zone: the page stays in it
++
++// Tab until the focused element matches (reading what has focus, never moving it)
++async function tabTo(page: Page, matches: (el: { text: string; day: string | null; id: string }) => boolean, max = 60) {
++  for (let i = 0; i < max; i++) {
++    await page.keyboard.press("Tab");
++    const el = await page.evaluate(() => {
++      const a = document.activeElement as HTMLElement | null;
++      return { text: (a?.innerText ?? "").trim(), day: a?.getAttribute("data-day") ?? null, id: a?.id ?? "" };
++    });
++    if (matches(el)) return;
++  }
++  throw new Error("Tab never reached the element");
++}
++const focusedDay = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("data-day") ?? null);
++const plusDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
++const lastOfMonth = (day: string) => {
++  const [y, m] = day.split("-").map(Number) as [number, number];
++  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
++};
++
++test.describe("the public booking page", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    owner = await signedUp(ownerEmail, { role: "owner" });
++    clientId = await createPackClient(owner, CLIENT, "hvac");
++    const ownerId = sql<{ id: string }>(`select id::text as id from auth.users where email = '${ownerEmail}'`)[0]!.id;
++    const slug = sql<{ s: string }>(`update clients set booking_slug = 'e2e-booking-editors' where id = ${clientId} returning booking_slug as s`)[0]!.s;
++    const schedule = sql<{ id: number }>(`insert into availability_schedules (client_id, owner_user_id, name, timezone) values (${clientId}, '${ownerId}', 'Week', 'America/Chicago') returning id`)[0]!.id;
++    sql(`insert into availability_rules (client_id, schedule_id, weekday, opens, closes) select ${clientId}, ${schedule}, d, '08:00', '18:00' from generate_series(0, 6) d returning id`);
++    calendarId = sql<{ id: number }>(
++      `insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
++       values (${clientId}, 'Diagnostic visit', 'diagnostic-visit', 'personal', '${ownerId}', 60, 60, 0, 30, 'customer_address') returning id`,
++    )[0]!.id;
++    sql(`insert into calendar_members (client_id, calendar_id, user_id, schedule_id) values (${clientId}, ${calendarId}, '${ownerId}', ${schedule}) returning calendar_id`);
++    link = `/b/${slug}/diagnostic-visit`;
++  });
++  test.beforeEach(() => {
++    sql("delete from private.booking_hits returning id"); // every page of the run comes from this machine's one address
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  test("the month grid by the keys: a week down and back, and the arrow stops on the month's last day", async ({ page }) => {
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto(link);
++    await hydrated(page);
++    await tabTo(page, (el) => el.day !== null); // the grid's one tab stop
++    const from = (await focusedDay(page))!;
++    await page.keyboard.press("ArrowDown");
++    const week = plusDays(from, 7);
++    expect(await focusedDay(page)).toBe(week.slice(0, 7) === from.slice(0, 7) ? week : from); // a week down, when that day is in the month
++    await page.keyboard.press("ArrowUp");
++    expect(await focusedDay(page)).toBe(from);
++    for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
++    expect(await focusedDay(page)).toBe(lastOfMonth(from));
++  });
++
++  test("a booking made with the keyboard alone, kept after a reload", async ({ page, browserName }) => {
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto(link);
++    await hydrated(page);
++    const loaded = Date.now();
++    await tabTo(page, (el) => el.day !== null);
++    const day = (await focusedDay(page))!;
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("grid").locator(`[data-day="${day}"]`)).toHaveAccessibleName(/, selected$/);
++    let time = "";
++    await tabTo(page, (el) => /^\d{1,2}:\d{2} (AM|PM)$/.test(el.text) && Boolean((time = el.text)));
++    await page.keyboard.press("Enter");
++    await tabTo(page, (el) => el.text === `Continue with ${time}`);
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("heading", { name: "Your details" })).toBeFocused();
++    const email = `kay.${browserName}@example.test`;
++    await tabTo(page, (el) => el.id === "name");
++    await page.keyboard.type("Kay Board");
++    await page.keyboard.press("Tab");
++    await page.keyboard.type("(773) 555-0142");
++    await page.keyboard.press("Tab");
++    await page.keyboard.type(email);
++    await page.keyboard.press("Tab");
++    await page.keyboard.type("2930 W Fenmore St, Chicago");
++    await expect(page.getByLabel("Full name")).toHaveValue("Kay Board");
++    await expect(page.getByLabel("Email", { exact: true })).toHaveValue(email);
++    await page.waitForTimeout(Math.max(0, MIN_FILL_MS - (Date.now() - loaded)));
++    await tabTo(page, (el) => el.text === "Book this time");
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("heading", { name: "You're booked" })).toBeFocused();
++
++    // after a reload the time is taken: its day no longer offers it (or, when it was that day's last time, the day is no longer open)
++    await page.reload();
++    await hydrated(page);
++    const dayButton = page.getByRole("grid").locator(`[data-day="${day}"]`);
++    if ((await dayButton.getAttribute("aria-disabled")) !== "true") {
++      await dayButton.click();
++      await expect(dayButton).toHaveAccessibleName(/, selected$/);
++      const times = page.getByRole("group", { name: /Morning|Afternoon|Evening/ });
++      await expect(times.getByRole("button", { name: /^\d{1,2}:\d{2} (AM|PM)$/ }).first()).toBeVisible(); // the day's other times, named as the booked one was
++      await expect(times.getByRole("button", { name: time, exact: true })).toHaveCount(0);
++    }
++    const booked = sql<{ status: string; booked_via: string; at: string }>(
++      `select a.status, a.booked_via, to_char(a.starts_at at time zone 'America/Chicago', 'YYYY-MM-DD FMHH12:MI AM') as at
++       from appointments a join contacts k on k.id = a.contact_id where a.calendar_id = ${calendarId} and k.email = '${email}'`,
++    );
++    expect(booked).toEqual([{ status: "booked", booked_via: "booking_page", at: `${day} ${time}` }]);
++  });
++});
+diff --git a/tests/e2e/crm.editor.spec.ts b/tests/e2e/crm.editor.spec.ts
+new file mode 100644
+index 00000000..81ca1b8a
+--- /dev/null
++++ b/tests/e2e/crm.editor.spec.ts
+@@ -0,0 +1,248 @@
++import { expect, type Locator, type Page, test } from "@playwright/test";
++import { type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
++import { addContact, contactTags, createPackClient, deleteClientsNamed, deleteUserByEmail, seedComposer, seedOpenDeal, seedTeamInbox, signedUp } from "./users";
++
++// Task QF-7: QA-3 phase B's CRM editor items that passed, ported as editor specs (Chromium, Firefox and WebKit, playwright.editors.config.ts),
++// each driven by the mouse and page.keyboard only and checked after a reload: the composer's "/" saved reply and its draft (CRM-059), a
++// note with an @mention sent by Ctrl+Enter (CRM-060), the tag picker (CRM-006), the deals board's Move menu by keys (CRM-032) and the
++// calendar grid's keys with a booking from a free time (CRM-082). This spec's own owner and an assigned staff member to mention, and an
++// HVAC client in Chicago with the composer's people (seedComposer: Dex texted in) and the team inbox's (seedTeamInbox: Ann).
++const CLIENT = "E2E CRM Editors";
++const ownerEmail = "e2e-crm-editor-owner@example.com";
++const staffEmail = "e2e-crm-editor-staff@example.com";
++const ZONE = "America/Chicago"; // createPackClient's zone
++let owner: Credentials;
++let clientId = 0;
++let deal = "";
++let calendarDay = "";
++
++const sql = <T>(query: string) => localQuery<T>(query);
++const longDay = (d: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(`${d}T00:00:00Z`));
++const main = (page: Page) => page.getByRole("main");
++const inboxRow = (page: Page, name: string) => page.getByRole("list", { name: "Conversations" }).getByRole("link", { name: new RegExp(`^${name}`) });
++const composerOf = (page: Page, name: string) => page.getByRole("form", { name: `Reply to ${name}` });
++const column = (page: Page, stage: string) => page.getByRole("region", { name: stage, exact: true });
++const card = (page: Page, stage: string, name: string) => column(page, stage).getByRole("listitem").filter({ hasText: name });
++
++async function open(page: Page, path: string) {
++  await page.goto(path);
++  await hydrated(page);
++}
++// The page loaded again, in a new tab of the same session. After an action these pages refresh their data, and that refresh can keep
++// streaming for a long time on next dev: a reload of the same tab cuts it short and Next then loads the page again itself, which aborts the
++// reload (Firefox: NS_BINDING_ABORTED). A new tab is not touched by the old one's refresh.
++async function loadAgain(page: Page): Promise<Page> {
++  const again = await page.context().newPage();
++  await again.setViewportSize({ width: 1440, height: 900 });
++  await open(again, page.url());
++  return again;
++}
++// a click into the field, then real key presses
++async function typeInto(page: Page, field: Locator, text: string) {
++  await field.click();
++  await page.keyboard.type(text);
++}
++// Tab until `target` has focus
++async function tabTo(page: Page, target: Locator) {
++  for (let i = 0; i < 30 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
++  await expect(target).toBeFocused();
++}
++
++test.describe("CRM editors", () => {
++  // each test signs in and loads a page or two on next dev; under a full three-browser run's load one passed the default 30 s
++  test.describe.configure({ timeout: 60_000 });
++  test.beforeAll(async () => {
++    test.setTimeout(120_000);
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    owner = await signedUp(ownerEmail, { role: "owner" });
++    clientId = await createPackClient(owner, CLIENT, "hvac"); // the pack's saved replies and tags come with it
++    await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
++    await seedComposer(clientId);
++    await seedTeamInbox(clientId);
++    deal = "Duct cleaning";
++    await seedOpenDeal(clientId, await addContact(clientId, "Bo", "Board"), deal);
++
++    // the calendar: the owner's personal calendar, every day 8 to 5 in Chicago, hours of 60 minutes; Kim to book
++    const ownerId = sql<{ id: string }>(`select id::text as id from auth.users where email = '${ownerEmail}'`)[0]!.id;
++    calendarDay = sql<{ d: string }>(`select ((now() at time zone '${ZONE}')::date + 1)::text as d`)[0]!.d; // tomorrow: every hour is ahead
++    sql(`insert into client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '08:00', '17:00' from generate_series(0, 6) d returning weekday`);
++    const schedule = sql<{ id: number }>(`insert into availability_schedules (client_id, owner_user_id, name, timezone) values (${clientId}, '${ownerId}', 'Owner week', '${ZONE}') returning id`)[0]!.id;
++    sql(`insert into availability_rules (client_id, schedule_id, weekday, opens, closes) select ${clientId}, ${schedule}, d, '08:00', '17:00' from generate_series(0, 6) d returning id`);
++    const calendar = sql<{ id: number }>(
++      `insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, color)
++       values (${clientId}, 'Diagnostic visit', 'diagnostic-visit', 'personal', '${ownerId}', 60, 60, 0, 60, 'blue') returning id`,
++    )[0]!.id;
++    sql(`insert into calendar_members (client_id, calendar_id, user_id, schedule_id) values (${clientId}, ${calendar}, '${ownerId}', ${schedule}) returning id`);
++    sql(`insert into contacts (client_id, first_name, last_name, phone) values (${clientId}, 'Kim', 'Booker', '+13125550143') returning id`);
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(staffEmail);
++    await deleteUserByEmail(ownerEmail);
++  });
++  test.beforeEach(async ({ page }) => {
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await loginWithMfa(page, owner);
++  });
++
++  // CRM-059: "/" opens the saved replies, Enter inserts one, the arrows move and Escape closes; the words are a draft that comes back
++  test('the composer: "/" inserts a saved reply by keys, and the draft is back after leaving and a reload', async ({ page }) => {
++    await open(page, `/clients/${clientId}/conversations`);
++    await inboxRow(page, "Dex Texter").click();
++    const dex = composerOf(page, "Dex Texter");
++    await expect(dex.getByRole("radio", { name: "Text" })).toBeChecked({ timeout: PAGE_LOAD_MS }); // he texted last (the thread loads)
++    const box = dex.getByRole("combobox", { name: "Message" });
++    await typeInto(page, box, "Hi /on");
++    const replies = page.getByRole("listbox", { name: "Saved replies" });
++    await expect(box).toHaveAttribute("aria-expanded", "true");
++    await expect(replies.getByRole("option")).toHaveText([/On our way/]);
++    await page.keyboard.press("Enter");
++    const reply = "Hi Hi {{contact.first_name}}, this is {{business.name}}. We are on our way now. See you soon.";
++    await expect(box).toHaveValue(reply);
++    await expect(box).toHaveAttribute("aria-expanded", "false");
++    await page.keyboard.type(" /");
++    await expect(replies.getByRole("option").first()).toBeVisible();
++    await page.keyboard.press("ArrowDown");
++    await expect(box).toHaveAttribute("aria-activedescendant", (await replies.getByRole("option").nth(1).getAttribute("id"))!);
++    await page.keyboard.press("Escape");
++    await expect(replies).toBeHidden();
++    await expect(box).toHaveValue(`${reply} /`); // Escape inserts nothing
++
++    // the draft stays with Dex's conversation: back after another thread, and after a reload
++    await inboxRow(page, "Ann Rattle").click();
++    await expect(composerOf(page, "Ann Rattle").getByRole("combobox", { name: "Message" })).toHaveValue("", { timeout: PAGE_LOAD_MS }); // the thread loads
++    await inboxRow(page, "Dex Texter").click();
++    await expect(composerOf(page, "Dex Texter").getByRole("combobox", { name: "Message" })).toHaveValue(`${reply} /`, { timeout: PAGE_LOAD_MS });
++    await page.reload();
++    await hydrated(page);
++    await expect(composerOf(page, "Dex Texter").getByRole("combobox", { name: "Message" })).toHaveValue(`${reply} /`);
++    await expect(composerOf(page, "Dex Texter").getByText("Your unsent draft is back.")).toBeVisible();
++  });
++
++  // CRM-060: a note for the team, "@" picks the staff member by keys, Ctrl+Enter adds it; after a reload it is in the thread
++  test('the composer: a note with an "@" mention picked by keys, added with Ctrl+Enter, is in the thread after a reload', async ({ page }) => {
++    await open(page, `/clients/${clientId}/conversations`);
++    await inboxRow(page, "Ann Rattle").click();
++    const ann = composerOf(page, "Ann Rattle");
++    await expect(ann).toBeVisible({ timeout: PAGE_LOAD_MS }); // the thread loads
++    await ann.locator("label", { hasText: /^Note$/ }).click(); // the switch's visible part (the radio is visually hidden)
++    await expect(ann.getByRole("radio", { name: "Note" })).toBeChecked();
++    const box = ann.getByRole("combobox", { name: "Note for your team" });
++    const words = `Call her back after 3 (${test.info().project.name})`;
++    await typeInto(page, box, `${words} @e2e-crm-editor-st`);
++    const people = ann.getByRole("listbox", { name: "Team members" });
++    await expect(people.getByRole("option", { name: staffEmail })).toBeVisible();
++    await page.keyboard.press("Enter");
++    await expect(box).toHaveValue(`${words} @${staffEmail} `);
++    await page.keyboard.type("about the rattle");
++    await page.keyboard.press("ControlOrMeta+Enter");
++    await expect(ann.getByRole("status")).toHaveText("Note added.");
++    await expect(box).toHaveValue("");
++    const again = await loadAgain(page);
++    const note = again.getByRole("region", { name: /^Messages and calls with Ann Rattle/ }).getByRole("listitem").filter({ hasText: words });
++    await expect(note).toContainText("Internal note");
++    await expect(note).toContainText(`${words} @${staffEmail} about the rattle`);
++  });
++
++  // CRM-006: the pack's tag found by its words and chosen with the arrow and Enter; a new tag typed and added with Enter; Enter sends nothing
++  test("the tag picker: a pack tag by keys and a new typed tag, both on the contact after a reload", async ({ page }) => {
++    const name = `Tia ${test.info().project.name}`;
++    await open(page, `/clients/${clientId}/contacts`);
++    await page.getByRole("link", { name: "Add contact" }).click();
++    await expect(page).toHaveURL(/\/contacts\/new$/);
++    await hydrated(page);
++    await typeInto(page, page.getByLabel("First name"), name);
++    await typeInto(page, page.getByLabel("Last name"), "Tagger");
++    await typeInto(page, page.getByLabel("Tags", { exact: true }), "Maint");
++    await expect(page.getByRole("option", { name: "Maintenance member", exact: true })).toBeVisible();
++    await page.keyboard.press("ArrowDown");
++    await page.keyboard.press("Enter");
++    const chosen = page.getByRole("list", { name: "Tags chosen" });
++    await expect(chosen.getByText("Maintenance member", { exact: true })).toBeVisible();
++    await expect(page).toHaveURL(/\/contacts\/new$/); // Enter on an option sent nothing
++    await page.keyboard.type("Spring promo");
++    await page.keyboard.press("Enter");
++    await expect(chosen.getByText("Spring promo", { exact: true })).toBeVisible();
++    await expect(page).toHaveURL(/\/contacts\/new$/);
++    await page.getByRole("button", { name: "Save contact" }).click();
++    await expect(page.getByRole("heading", { level: 1, name: `${name} Tagger` })).toBeVisible({ timeout: PAGE_LOAD_MS });
++    await page.reload();
++    await hydrated(page);
++    const details = page.getByRole("region", { name: "Details" });
++    await expect(details.getByText("Maintenance member", { exact: true })).toBeVisible();
++    await expect(details.getByText("Spring promo", { exact: true })).toBeVisible();
++    expect(await contactTags(Number(/\/contacts\/(\d+)/.exec(page.url())![1]))).toEqual(expect.arrayContaining(["maintenance_member", "spring_promo"]));
++  });
++
++  // CRM-032: the card's Move menu by keys: Enter opens it with focus inside, its own stage is not offered, the arrow and Enter move the deal
++  test("the deals board: a card moved by its Move menu with the keys, in its new column after a reload", async ({ page }) => {
++    const from = sql<{ stage: string }>(`select s.name as stage from opportunities o join pipeline_stages s on s.id = o.stage_id where o.client_id = ${clientId} and o.name = '${deal}'`)[0]!.stage;
++    await open(page, `/clients/${clientId}/pipelines`);
++    await expect(card(page, from, deal)).toBeVisible();
++    const trigger = page.getByRole("button", { name: `Move ${deal}`, exact: true });
++    await trigger.focus();
++    await page.keyboard.press("Enter");
++    const menu = page.getByRole("menu");
++    // focus inside, a moment after it shows: on the first item (Chromium, Firefox), or in WebKit on the menu itself, from where ArrowDown
++    // reaches the items (QF-7 report: noted for a check on a production build)
++    await expect(page.locator('[role="menu"]:focus, [role="menu"] :focus')).toHaveCount(1);
++    await expect(menu.getByRole("menuitem", { name: from, exact: true })).toHaveCount(0);
++    await page.keyboard.press("ArrowDown");
++    await expect(menu.locator(":focus")).toHaveCount(1); // an item
++    const to = (await menu.locator(":focus").textContent())!.trim();
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("status").last()).toHaveText(`Moved ${deal} to ${to}.`);
++    await expect(trigger).toBeFocused(); // back on the card's menu, in its new column
++    const again = await loadAgain(page);
++    await expect(card(again, to, deal)).toBeVisible();
++    await expect(card(again, from, deal)).toHaveCount(0);
++  });
++
++  // CRM-082: the week grid by keys (up and down by time, left and right by day, Home and End), Enter on a free time opens Book at it, Escape
++  // gives focus back; then a booking from that free time by keys, on the grid after a reload
++  test("the calendar grid: the arrows, Home and End, Enter on a free time, Escape, and a booking made by keys", async ({ page }) => {
++    const day = longDay(calendarDay);
++    const free = (time: string) => new RegExp(`^Book ${time}, ${day}: `);
++    await open(page, `/clients/${clientId}/calendar?view=week&date=${calendarDay}`);
++    await main(page).getByRole("button", { name: free("10:00 AM") }).focus();
++    const focused = page.locator(":focus");
++    await page.keyboard.press("ArrowDown");
++    await expect(focused).toHaveAccessibleName(free("11:00 AM"));
++    await expect(focused).toHaveAttribute("tabindex", "0"); // the grid's one tab stop moves with it
++    await page.keyboard.press("ArrowUp");
++    await expect(focused).toHaveAccessibleName(free("10:00 AM"));
++    await page.keyboard.press("Home");
++    await expect(focused).toHaveAccessibleName(free("8:00 AM"));
++    await page.keyboard.press("End");
++    await expect(focused).toHaveAccessibleName(free("4:00 PM"));
++    const col = await focused.getAttribute("data-col");
++    await page.keyboard.press(col === "6" ? "ArrowLeft" : "ArrowRight"); // another day (the next one may be in the next week)
++    await expect(focused).not.toHaveAccessibleName(free("4:00 PM"));
++    await page.keyboard.press(col === "6" ? "ArrowRight" : "ArrowLeft");
++    await expect(focused).toHaveAccessibleName(free("4:00 PM"));
++    await page.keyboard.press("ArrowUp");
++    await page.keyboard.press("ArrowUp");
++    await expect(focused).toHaveAccessibleName(free("2:00 PM"));
++
++    const dialog = page.getByRole("dialog", { name: /^Book an appointment/ });
++    await page.keyboard.press("Enter");
++    await expect(dialog.getByRole("radio", { name: "2:00 PM", exact: true })).toBeChecked();
++    await page.keyboard.press("Escape");
++    await expect(dialog).toBeHidden();
++    await expect(focused).toHaveAccessibleName(free("2:00 PM")); // focus is back on the free time
++    await page.keyboard.press("Enter");
++    await expect(dialog.getByRole("radio", { name: "2:00 PM", exact: true })).toBeChecked();
++    await tabTo(page, dialog.getByLabel("Find a contact"));
++    await page.keyboard.type("Kim");
++    await expect(dialog.getByText("1 contact shown.")).toBeVisible(); // the search has answered
++    await page.keyboard.press("Tab");
++    await page.keyboard.press("ArrowDown"); // "A new contact" first, then the matches
++    await expect(dialog.getByRole("radio", { name: /Kim Booker/ })).toBeChecked();
++    await tabTo(page, dialog.getByRole("button", { name: "Book 2:00 PM" }));
++    await page.keyboard.press("Enter");
++    await expect(dialog).toBeHidden();
++    await page.reload();
++    await hydrated(page);
++    await expect(main(page).getByRole("button", { name: new RegExp(`^Kim Booker, Diagnostic visit, ${day}, 2:00 to 3:00 PM`) })).toBeVisible();
++  });
++});
+diff --git a/tests/e2e/helpers.ts b/tests/e2e/helpers.ts
+index ac1ed3bd..03454829 100644
+--- a/tests/e2e/helpers.ts
++++ b/tests/e2e/helpers.ts
+@@ -72,6 +72,21 @@ export async function hydrated(page: Page) {
+   });
+ }
+ 
++// C504: an action that ends in router.refresh() fetches the page's data again (a GET with Next's _rsc). A page.goto made while that fetch
++// is open cuts it short, and Next then loads the old page again in full, which interrupts the goto in Firefox and WebKit. Start this
++// before the click that leads to the refresh, and await it before leaving the page: it settles when the refresh of the page shown (not a
++// link's prefetch) has arrived in full. Some pages' refresh keeps streaming for a long time on next dev (the inbox, the deals board): to
++// see such a page again, load it in a new tab instead (crm.editor.spec.ts).
++export function refreshed(page: Page): Promise<unknown> {
++  const path = new URL(page.url()).pathname;
++  return page
++    .waitForResponse((r) => {
++      const url = new URL(r.url());
++      return r.request().method() === "GET" && url.searchParams.has("_rsc") && url.pathname === path && !r.request().headers()["next-router-prefetch"];
++    })
++    .then((r) => r.finished());
++}
++
+ export async function signIn(page: Page, email: string, password: string) {
+   // C172 review M3: a request of this page to the Auth or REST API that got no answer (reset, refused, empty) leaves one line in the run's
+   // output, the only trace of a request lost before Kong: method, address without its query, the browser's error; never headers or bodies.
+diff --git a/tests/e2e/pipeline-stages.editor.spec.ts b/tests/e2e/pipeline-stages.editor.spec.ts
+new file mode 100644
+index 00000000..47c4f596
+--- /dev/null
++++ b/tests/e2e/pipeline-stages.editor.spec.ts
+@@ -0,0 +1,63 @@
++import { expect, type Page, test } from "@playwright/test";
++import { type Credentials, hydrated, loginWithMfa } from "./helpers";
++import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
++
++// Task QF-7: QA-3 phase B's SET-016 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): a stage
++// of the HVAC pack's first pipeline in Settings → Pipelines moved below the next one with the mouse, the order kept after a reload. This
++// spec's own owner and HVAC client.
++const CLIENT = "E2E Pipeline Stage Editors";
++const ownerEmail = "e2e-stages-editor-owner@example.com";
++let owner: Credentials;
++let clientId = 0;
++
++const stageList = (page: Page) => page.getByRole("list", { name: /^Stages of / }).first();
++const stageNames = (page: Page) => stageList(page).getByRole("heading", { level: 3 }).allTextContents();
++
++test.describe("pipeline stages", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    owner = await signedUp(ownerEmail, { role: "owner" });
++    clientId = await createPackClient(owner, CLIENT, "hvac");
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  test("a stage moved below the next one, in its new place after a reload", async ({ page, browserName }) => {
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/settings/pipelines`);
++    await hydrated(page);
++    const before = await stageNames(page);
++    expect(before.length).toBeGreaterThan(2);
++    const [first, second] = [before[0]!, before[1]!];
++    const items = stageList(page).getByRole("listitem");
++
++    if (browserName === "webkit") {
++      // Playwright's WebKit on Windows never starts an HTML5 drag (the mouse moves, no dragstart fires), so in WebKit the stage moves by its
++      // ⋮ menu with the keys: the way a keyboard user moves it (WCAG 2.5.7)
++      await page.getByRole("button", { name: `More actions for stage ${first}`, exact: true }).focus();
++      await page.keyboard.press("Enter");
++      const menu = page.getByRole("menu");
++      await expect(menu.locator(":focus")).toHaveCount(1);
++      for (let i = 0; i < 5 && (await menu.locator(":focus").textContent())?.trim() !== "Move down"; i++) await page.keyboard.press("ArrowDown");
++      await expect(menu.locator(":focus")).toHaveText("Move down");
++      await page.keyboard.press("Enter");
++    } else {
++      // the mouse: the first stage taken by its grip and dropped on the lower part of the second
++      const [a, b] = [(await items.nth(0).boundingBox())!, (await items.nth(1).boundingBox())!];
++      await page.mouse.move(a.x + 12, a.y + a.height / 2);
++      await page.mouse.down();
++      await page.mouse.move(a.x + 12, a.y + a.height / 2 + 8, { steps: 3 }); // a native drag starts only after the pointer has moved a little
++      await page.mouse.move(b.x + 12, b.y + b.height * 0.8, { steps: 12 });
++      await page.mouse.up();
++    }
++    await expect(stageList(page).getByRole("heading", { level: 3 }).nth(0)).toHaveText(second);
++    await expect(stageList(page).getByRole("heading", { level: 3 }).nth(1)).toHaveText(first);
++
++    await page.reload();
++    await hydrated(page);
++    expect(await stageNames(page)).toEqual([second, first, ...before.slice(2)]);
++  });
++});
+diff --git a/tests/e2e/prospecting-results.spec.ts b/tests/e2e/prospecting-results.spec.ts
+index ce408f90..9933f73e 100644
+--- a/tests/e2e/prospecting-results.spec.ts
++++ b/tests/e2e/prospecting-results.spec.ts
+@@ -20,7 +20,7 @@ let clientId = 0;
+ let otherId = 0;
+ let runId = 0;
+ let domainId = 0;
+-let before: number | null = null;
++let before: number | null | undefined; // C506: undefined until makePlatformOwner has run; then the owner it replaced (null: none)
+ 
+ const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6e-1"; // the ledger's design record: never staged
+ const shot = (page: Page, name: string) =>
+@@ -128,7 +128,7 @@ test.describe.serial("Prospecting results", () => {
+     seedResults();
+   });
+   test.afterAll(async () => {
+-    await restorePlatformOwner(before, ownerEmail);
++    if (before !== undefined) await restorePlatformOwner(before, ownerEmail); // C506: a beforeAll that failed earlier changed no owner
+     await deleteClientsNamed(OWN);
+     await deleteClientsNamed(OTHER);
+     await deleteUserByEmail(ownerEmail);
+diff --git a/tests/e2e/prospecting-review.spec.ts b/tests/e2e/prospecting-review.spec.ts
+index 6af21d37..a1e1dee9 100644
+--- a/tests/e2e/prospecting-review.spec.ts
++++ b/tests/e2e/prospecting-review.spec.ts
+@@ -25,7 +25,7 @@ const CHECKER = "claude-haiku-5-5";
+ let owner: Credentials;
+ let clientId = 0;
+ let otherId = 0;
+-let before: number | null = null;
++let before: number | null | undefined; // C506: undefined until makePlatformOwner has run; then the owner it replaced (null: none)
+ let claude: AnthropicMock;
+ let checkerDown = false;
+ const drafts: Record<"flagged" | "pending" | "edited" | "passed" | "keys" | "skip" | "stale", SeededDraft> = {} as never;
+@@ -84,7 +84,7 @@ test.describe.serial("To review and the structured editor", () => {
+     };
+   });
+   test.afterAll(async () => {
+-    await restorePlatformOwner(before, ownerEmail);
++    if (before !== undefined) await restorePlatformOwner(before, ownerEmail); // C506: a beforeAll that failed earlier changed no owner
+     await deleteClientsNamed(OWN);
+     await deleteClientsNamed(OTHER);
+     await deleteUserByEmail(ownerEmail);
+diff --git a/tests/e2e/prospecting.spec.ts b/tests/e2e/prospecting.spec.ts
+index c6baa864..b3b81e32 100644
+--- a/tests/e2e/prospecting.spec.ts
++++ b/tests/e2e/prospecting.spec.ts
+@@ -35,7 +35,7 @@ let owner: Credentials;
+ let clientId = 0;
+ let otherId = 0;
+ let runId = 0;
+-let before: number | null = null;
++let before: number | null | undefined; // C506: undefined until makePlatformOwner has run; then the owner it replaced (null: none)
+ let claude: AnthropicMock;
+ let twilio: TwilioMock;
+ let account: MockAccount;
+@@ -117,7 +117,7 @@ test.describe.serial("Prospecting", () => {
+     await setCallMode(ownerEmail, "phone", CELL);
+   });
+   test.afterAll(async () => {
+-    await restorePlatformOwner(before, ownerEmail);
++    if (before !== undefined) await restorePlatformOwner(before, ownerEmail); // C506: a beforeAll that failed earlier changed no owner
+     removePlaceRecords(TAG);
+     await deleteClientsNamed(OWN);
+     await deleteClientsNamed(OTHER);
+diff --git a/tests/e2e/signature-pad.editor.spec.ts b/tests/e2e/signature-pad.editor.spec.ts
+new file mode 100644
+index 00000000..dc885f12
+--- /dev/null
++++ b/tests/e2e/signature-pad.editor.spec.ts
+@@ -0,0 +1,52 @@
++import { PDFDocument } from "@pdfme/pdf-lib";
++import { expect, test } from "@playwright/test";
++import { hydrated } from "./helpers";
++import { createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingMethods } from "./users";
++
++// Task QF-7: QA-3 phase B's PUB-038 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): the
++// signer's link, the box ticked and the name typed, Draw instead, a stroke drawn with the mouse, Sign and agree; after a reload the page
++// says it is signed and the signature is kept as drawn. Each browser seeds its own request with the service role.
++const CLIENT = "E2E Signature Pad Editors";
++let clientId = 0;
++
++async function contract(): Promise<Uint8Array> {
++  const doc = await PDFDocument.create();
++  for (const n of [1, 2]) doc.addPage().drawText(`Agreement page ${n}`, { x: 72, y: 700, size: 12 });
++  return doc.save();
++}
++
++test.beforeAll(async () => {
++  await deleteClientsNamed(CLIENT); // left by an interrupted run
++  clientId = await createClientAsAdmin(CLIENT);
++});
++test.afterAll(async () => {
++  await deleteClientsNamed(CLIENT);
++});
++
++test("a signature drawn with the mouse signs the document, and it reads signed after a reload", async ({ page }) => {
++  const token = await seedSigningRequest(clientId, await contract());
++  await page.setViewportSize({ width: 1440, height: 900 });
++  await page.goto(`/s/${token}`);
++  await hydrated(page);
++  await page.getByLabel(/I agree to use electronic records/).click();
++  await expect(page.getByLabel(/I agree to use electronic records/)).toBeChecked();
++  await page.getByLabel("Type your name").click();
++  await page.keyboard.type("Casey Signer");
++  await page.getByRole("button", { name: "Draw instead" }).click();
++  await expect(page.getByText("Nothing drawn yet.")).toBeVisible();
++  const pad = page.getByLabel("Signature drawing area");
++  await pad.scrollIntoViewIfNeeded();
++  const box = (await pad.boundingBox())!;
++  await page.mouse.move(box.x + 20, box.y + box.height / 2);
++  await page.mouse.down();
++  for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 20 + i * 20, box.y + box.height / 2 + (i % 2 ? 15 : -15), { steps: 2 });
++  await page.mouse.up();
++  await expect(page.getByText("Drawing ready.")).toBeVisible();
++  await page.getByRole("button", { name: "Sign and agree" }).click();
++  await expect(page).toHaveURL(/\?done=signed$/);
++
++  await page.reload(); // the signed page has no form or button left to wait for
++  await expect(page.getByRole("status")).toHaveText("Thank you. You signed this document.");
++  await expect(page.getByRole("link", { name: "Download signed copy" })).toBeVisible();
++  expect((await signingMethods(clientId)).at(-1)).toBe("drawn");
++});
+diff --git a/tests/e2e/signing-field-drag.editor.spec.ts b/tests/e2e/signing-field-drag.editor.spec.ts
+new file mode 100644
+index 00000000..6943bc9d
+--- /dev/null
++++ b/tests/e2e/signing-field-drag.editor.spec.ts
+@@ -0,0 +1,120 @@
++import { PDFDocument } from "@pdfme/pdf-lib";
++import { expect, type Locator, type Page, test } from "@playwright/test";
++import { type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
++import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
++
++// Task QF-7: QA-3 phase B's PAY-054 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): a
++// template from an uploaded PDF (picked in the file chooser), a Signature field dragged from the list of kinds onto page 1 with the mouse,
++// then moved with the pointer and the arrow keys, saved, and in the same place after a reload. This spec's own owner and client.
++const CLIENT = "E2E Field Drag Editors";
++const ownerEmail = "e2e-field-drag-editor-owner@example.com";
++const FIELD = "Signature for signer 1 (Client), page 1";
++let owner: Credentials;
++let clientId = 0;
++
++async function contract(): Promise<Buffer> {
++  const doc = await PDFDocument.create();
++  doc.addPage().drawText("Service agreement page 1", { x: 72, y: 700, size: 12 });
++  doc.addPage().drawText("Service agreement page 2", { x: 72, y: 700, size: 12 });
++  return Buffer.from(await doc.save());
++}
++async function typeInto(page: Page, field: Locator, text: string) {
++  await field.click();
++  await page.keyboard.type(text);
++}
++const left = (page: Page) => page.getByLabel("From left (%)");
++const top = (page: Page) => page.getByLabel("From top (%)");
++
++test.describe("the signing field editor", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    owner = await signedUp(ownerEmail, { role: "owner" });
++    clientId = await createPackClient(owner, CLIENT, "ai-agency");
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  test("a field dragged onto a page, moved by the pointer and the keys, saved, in the same place after a reload", async ({ page, browserName }) => {
++    test.setTimeout(90_000);
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/documents/templates/new`);
++    await hydrated(page);
++    await typeInto(page, page.getByLabel("Template name"), `E2E ${browserName} drag template`);
++    await typeInto(page, page.getByLabel("Document title"), "Service agreement");
++    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByLabel("Or upload a PDF").click()]);
++    await chooser.setFiles({ name: "agreement.pdf", mimeType: "application/pdf", buffer: await contract() });
++    await expect(page.getByText("Page 2 of 2")).toBeVisible({ timeout: PAGE_LOAD_MS }); // uploaded, then drawn page by page
++    await page.getByLabel("Role, signer 1").click();
++    await page.keyboard.press("ControlOrMeta+a");
++    await page.keyboard.type("Client");
++
++    const field = page.getByRole("button", { name: FIELD, exact: true });
++    if (browserName === "webkit") {
++      // Playwright's WebKit on Windows never starts an HTML5 drag (the mouse moves, no dragstart fires), so in WebKit the field is placed
++      // the keyboard's way: Add field puts it in the page's centre with focus on it
++      await page.getByRole("button", { name: "Add field" }).focus();
++      await page.keyboard.press("Enter");
++      await expect(field).toBeFocused();
++    } else {
++      const kind = page.getByRole("group", { name: "Kinds of field to drag onto a page" }).getByText("Signature", { exact: true });
++      const firstPage = page.getByRole("list", { name: "Pages of the document" }).getByRole("listitem").first().locator("div.relative");
++      await kind.scrollIntoViewIfNeeded();
++      const from = (await kind.boundingBox())!;
++      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
++      await page.mouse.down();
++      await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 3 }); // a native drag starts after a little move
++      // the page is below the list of kinds: the wheel scrolls it up mid-drag, as a person does, until the drop point is on screen
++      const inView = (b: { y: number; height: number } | null) => b !== null && b.y >= 0 && b.y + b.height * 0.4 <= 860;
++      const settled = async () => {
++        // a wheel scroll can still be moving the page: read its place until two reads agree
++        let box = (await firstPage.boundingBox())!;
++        for (let i = 0; i < 20; i++) {
++          await page.waitForTimeout(100);
++          const now = (await firstPage.boundingBox())!;
++          if (now.y === box.y) break;
++          box = now;
++        }
++        return box;
++      };
++      for (let i = 0; i < 12 && !inView(await settled()); i++) await page.mouse.wheel(0, 150);
++      const onto = await settled();
++      await page.mouse.move(onto.x + onto.width * 0.3, onto.y + onto.height * 0.4, { steps: 15 });
++      await page.mouse.up();
++      await expect(field).toBeVisible();
++      // its centre is where it was dropped: 30 % in and 40 % down the page
++      const [dropped, sheet] = [(await field.boundingBox())!, (await firstPage.boundingBox())!];
++      expect((dropped.x + dropped.width / 2 - sheet.x) / sheet.width).toBeCloseTo(0.3, 2);
++      expect((dropped.y + dropped.height / 2 - sheet.y) / sheet.height).toBeCloseTo(0.4, 2);
++    }
++    await expect(page.getByText("Fields placed: 1 of at most 100")).toBeVisible();
++
++    // the pointer: pressed on the field, moved right, let go
++    const leftBefore = Number(await left(page).inputValue());
++    const box = (await field.boundingBox())!;
++    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
++    await page.mouse.down();
++    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 10 });
++    await page.mouse.up();
++    await expect.poll(async () => Number(await left(page).inputValue())).toBeGreaterThan(leftBefore + 5);
++    // the keys: three steps down, 1 % each
++    await field.focus();
++    const topBefore = Number(await top(page).inputValue());
++    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
++    await expect.poll(async () => Number(await top(page).inputValue())).toBeCloseTo(topBefore + 3, 1);
++    const placed = { left: await left(page).inputValue(), top: await top(page).inputValue() };
++
++    await page.getByText("This document is none of the kinds listed below, which cannot be signed this way.").click();
++    await page.getByRole("button", { name: "Save template" }).click();
++    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: PAGE_LOAD_MS });
++    await page.reload();
++    await hydrated(page);
++    await expect(page.getByText("Page 2 of 2")).toBeVisible({ timeout: PAGE_LOAD_MS });
++    await expect(page.getByText("Fields placed: 1 of at most 100")).toBeVisible();
++    await page.getByRole("button", { name: `Choose ${FIELD}`, exact: true }).click();
++    await expect(left(page)).toHaveValue(placed.left);
++    await expect(top(page)).toHaveValue(placed.top);
++  });
++});
+diff --git a/tests/e2e/signing-fields.spec.ts b/tests/e2e/signing-fields.spec.ts
+index 90622446..afe21e10 100644
+--- a/tests/e2e/signing-fields.spec.ts
++++ b/tests/e2e/signing-fields.spec.ts
+@@ -2,7 +2,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
+ import { expect, type Page, test } from "@playwright/test";
+ import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
+ import { RESEND_MOCK_PORT } from "./app-url";
+-import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
++import { axe, type Credentials, expand, hydrated, loginWithMfa, refreshed } from "./helpers";
+ import { createMember, createPackClient, dealContact, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
+ 
+ // Documents & Contracts, fields and templates (engine Task 85b): an owner places fields on a PDF with the keyboard alone and saves a
+@@ -126,8 +126,10 @@ test.describe.serial("fields and templates", () => {
+     await page.goto(`/clients/${clientId}/workflows`);
+     await hydrated(page);
+     await page.getByRole("switch", { name: "Contract signed: deal won is off" }).click();
++    const turnedOn = refreshed(page); // C504: the list refreshes after Turn on; a goto before that ends is interrupted (Firefox, WebKit)
+     await page.getByRole("button", { name: "Turn on" }).click();
+     await expect(page.getByRole("switch", { name: "Contract signed: deal won is on" })).toBeChecked();
++    await turnedOn;
+ 
+     // one choice and one click from the deal
+     await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
+@@ -141,6 +143,7 @@ test.describe.serial("fields and templates", () => {
+     const client = await browser.newContext();
+     const sign = await client.newPage();
+     await sign.goto(`/s/${tokenTo(SIGNER)}`);
++    await hydrated(sign); // C504: a click while the page is still loading can miss the box (seen in WebKit, and in Chromium too)
+     await expect(sign.getByText("Signature, page 1: your signature goes here when you sign")).toBeVisible();
+     await expect(sign.getByText(/Countersigner|signer 2/)).toHaveCount(0); // only their own fields
+     await sign.getByLabel(/I agree to use electronic records/).check();
+@@ -154,6 +157,7 @@ test.describe.serial("fields and templates", () => {
+     const own = await browser.newContext();
+     const counter = await own.newPage();
+     await counter.goto(`/s/${tokenTo(ownerEmail)}`);
++    await hydrated(counter);
+     // fix round 1 (I1): what the client typed is shown before the countersigner signs
+     await expect(counter.getByText("Filled by signer 1 (Client): Company name, page 1: Casey Co LLC")).toBeVisible();
+     await counter.getByLabel(/I agree to use electronic records/).check();
+diff --git a/tests/e2e/signing-write.spec.ts b/tests/e2e/signing-write.spec.ts
+index 89148dfc..cf7b77af 100644
+--- a/tests/e2e/signing-write.spec.ts
++++ b/tests/e2e/signing-write.spec.ts
+@@ -65,7 +65,7 @@ test.describe.serial("write your own document", () => {
+     await resend.close();
+   });
+ 
+-  test("an owner writes a document with a value from the record and a signing box, previews it and saves it", async ({ page }) => {
++  test("an owner writes a document with a value from the record and a signing box, previews it and saves it", async ({ page, browserName }) => {
+     await page.setViewportSize({ width: 1440, height: 900 });
+     await loginWithMfa(page, owner);
+     await page.goto(`/clients/${clientId}/documents/templates/new`);
+@@ -85,36 +85,42 @@ test.describe.serial("write your own document", () => {
+     await page.getByRole("button", { name: "Insert a value" }).click();
+     await page.getByRole("group", { name: "Insert a value" }).getByRole("button", { name: "First name" }).click();
+     await expect(page.getByRole("status").filter({ hasText: "Inserted Contact first name." })).toBeAttached();
+-    // Task 92-11 (C75): a chip copied gives its label only, never its hidden words; the caret goes back after it
+-    const copied = await page.evaluate(() => {
+-      const chip = document.querySelector<HTMLElement>("[data-merge='contact.first_name']")!;
+-      const selection = document.getSelection()!;
+-      const range = document.createRange();
+-      range.selectNode(chip);
+-      selection.removeAllRanges();
+-      selection.addRange(range);
+-      const data = new DataTransfer();
+-      chip.parentElement!.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+-      range.setStartAfter(chip);
+-      range.collapse(true);
+-      selection.removeAllRanges();
+-      selection.addRange(range);
+-      return data.getData("text/plain");
++    // Task 92-11 (C75): a chip copied gives its label only, never its hidden words; the caret goes back after it. C504: a real copy with the
++    // keys (Firefox takes no data from a synthetic ClipboardEvent), read where the writer's copy handler leaves it, after it has run
++    await page.evaluate(() => {
++      const copied = window as unknown as { copied?: string };
++      window.addEventListener("copy", (event) => void (copied.copied = event.clipboardData?.getData("text/plain")), { once: true });
+     });
+-    expect(copied).toBe("Contact first name");
++    await page.keyboard.press("Shift+ArrowLeft"); // the chip just inserted, as one
++    await page.keyboard.press("ControlOrMeta+c");
++    expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toBe("Contact first name");
++    await page.keyboard.press("ArrowRight"); // the caret back after it
+     await page.keyboard.type(". ");
+-    await page.keyboard.press("Control+b");
++    // C504: Playwright's Firefox applies no Ctrl+B in an editable box (a plain contenteditable does the same), so there the toolbar's Bold
++    const bold = () => (browserName === "firefox" ? page.getByRole("button", { name: "Bold" }).click() : page.keyboard.press("Control+b"));
++    await bold();
+     await page.keyboard.type("Payment is due on signing.");
+-    await page.keyboard.press("Control+b");
++    await bold();
+     await expect(text.locator("strong, b").first()).toHaveText("Payment is due on signing.");
+     // pasted HTML keeps its words only
+-    await page.evaluate(() => {
+-      const data = new DataTransfer();
+-      data.setData("text/html", '<img src=x onerror="window.pwned=1"><b>Pasted</b>');
+-      data.setData("text/plain", " Pasted");
+-      document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+-    });
+-    await expect(text).toContainText("Pasted");
++    if (browserName === "firefox") {
++      // C504: Firefox takes no data from a synthetic ClipboardEvent, so there the bold words are copied for real (the clipboard holds them as
++      // HTML too) and pasted at the start of the line: they come in plain
++      for (let i = 0; i < "Payment is due on signing.".length; i += 1) await page.keyboard.press("Shift+ArrowLeft");
++      await page.keyboard.press("ControlOrMeta+c");
++      await page.keyboard.press("Home");
++      await page.keyboard.press("ControlOrMeta+v");
++      await expect(text).toContainText("Payment is due on signing.This agreement is with");
++      await expect(text.locator("strong, b")).toHaveText(["Payment is due on signing."]);
++    } else {
++      await page.evaluate(() => {
++        const data = new DataTransfer();
++        data.setData("text/html", '<img src=x onerror="window.pwned=1"><b>Pasted</b>');
++        data.setData("text/plain", " Pasted");
++        document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
++      });
++      await expect(text).toContainText("Pasted");
++    }
+     expect(await text.locator("img").count()).toBe(0);
+ 
+     await page.getByRole("button", { name: "Add a signing box" }).click();
+@@ -194,16 +200,15 @@ test.describe.serial("write your own document", () => {
+     await expect(page.getByRole("status").filter({ hasText: "These print as ? in the PDF: Ł ź" })).toBeVisible(); // short: it is read whole (C142 m)
+     // C142 (m): the chip's hidden words typed by hand are copied as typed
+     await page.keyboard.type(" Rate (filled in from the record).");
+-    const copied = await page.evaluate(() => {
+-      const box = document.activeElement!;
+-      const selection = document.getSelection()!;
+-      selection.selectAllChildren(box);
+-      const data = new DataTransfer();
+-      box.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+-      selection.collapseToEnd();
+-      return data.getData("text/plain");
++    // C504: a real copy with the keys, read after the writer's copy handler has run (Firefox takes no data from a synthetic ClipboardEvent)
++    await page.evaluate(() => {
++      const copied = window as unknown as { copied?: string };
++      window.addEventListener("copy", (event) => void (copied.copied = event.clipboardData?.getData("text/plain")), { once: true });
+     });
+-    expect(copied).toContain("Rate (filled in from the record).");
++    await page.keyboard.press("ControlOrMeta+a");
++    await page.keyboard.press("ControlOrMeta+c");
++    await page.keyboard.press("ControlOrMeta+End");
++    expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toContain("Rate (filled in from the record).");
+     await page.getByLabel("Upload a PDF or photos").check();
+     await expect(text).toBeHidden();
+     await expect(page.getByLabel("Or photos or scans of the pages")).toBeVisible();
+@@ -223,6 +228,7 @@ test.describe.serial("write your own document", () => {
+     const context = await browser.newContext();
+     const sign = await context.newPage();
+     await sign.goto(`/s/${tokenTo(SIGNER)}`);
++    await hydrated(sign); // C504: a click while the page is still loading can miss the box (seen in WebKit, and in Chromium too)
+     await expect(sign.getByText("Filled in from the record: Contact first name, page 1: Casey")).toBeVisible();
+     await sign.getByLabel(/I agree to use electronic records/).check();
+     await sign.getByLabel("Type your name").fill("Casey Write");
+diff --git a/tests/e2e/signing.spec.ts b/tests/e2e/signing.spec.ts
+index 48cc25ec..20fb1cb3 100644
+--- a/tests/e2e/signing.spec.ts
++++ b/tests/e2e/signing.spec.ts
+@@ -147,9 +147,12 @@ test.describe.serial("signing for staff", () => {
+     await form.getByRole("button", { name: "Send for signature" }).click();
+     await expect(form.getByRole("status")).toHaveText("Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour.");
+ 
+-    await page.goto(`/clients/${clientId}/documents`);
+-    await hydrated(page);
+-    const row = page.getByRole("row").filter({ hasText: "E2E Typed agreement" });
++    // C504: the deal page refreshes after the send. A goto in this tab while that runs is interrupted (Firefox, WebKit), and on next dev the
++    // refresh can keep streaming past the test's time (Chromium), so the Documents tab opens in a new tab of the same session.
++    const docs = await page.context().newPage();
++    await docs.goto(`/clients/${clientId}/documents`);
++    await hydrated(docs);
++    const row = docs.getByRole("row").filter({ hasText: "E2E Typed agreement" });
+     await expect(row).toContainText("Not sent yet: the business is closed that day");
+     await closeClientToday(clientId, false);
+     const sent = account.emails.length;
+diff --git a/tests/e2e/uploads.editor.spec.ts b/tests/e2e/uploads.editor.spec.ts
+new file mode 100644
+index 00000000..34c1ee91
+--- /dev/null
++++ b/tests/e2e/uploads.editor.spec.ts
+@@ -0,0 +1,119 @@
++import { expect, type Locator, type Page, test } from "@playwright/test";
++import { LINK_COPY } from "../../src/lib/funding/templates";
++import { type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
++import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDocumentLink, signedUp } from "./users";
++
++// Task QF-7: QA-3 phase B's sealed uploads (PUB-024 and FUN-062, passed), ported as editor specs (Chromium, Firefox and WebKit,
++// playwright.editors.config.ts). Each file is picked in the browser's file chooser, opened by a click on the field: a GIF is refused in
++// words before anything is sent, a PDF and a HEIC photo are sealed in the browser and stored under their kind's name, and after a reload the
++// page shows them. PUB-024: the client's document link, signed out. FUN-062: a contact's Documents, as the owner. This spec's own owner and
++// funding client.
++const CLIENT = "E2E Upload Editors";
++const ownerEmail = "e2e-upload-editor-owner@example.com";
++const GIF = Buffer.from("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;", "latin1");
++// an HEIC photo's first box ("ftypheic"), as a phone's file starts
++const HEIC = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic", "latin1"), Buffer.from([0, 0, 0, 0]), Buffer.from("mif1heic", "latin1"), Buffer.alloc(64, 1)]);
++type Upload = { name: string; mimeType: string; buffer: Buffer };
++let owner: Credentials;
++let clientId = 0;
++
++const sql = <T>(query: string) => localQuery<T>(query);
++// the file chooser, opened by a click on the field as a person opens it
++async function pick(page: Page, field: Locator, file: Upload) {
++  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), field.click()]);
++  await chooser.setFiles(file);
++}
++// a closed select answered with the arrow keys until the option shows
++async function chooseByKeys(page: Page, select: Locator, label: string) {
++  await select.focus();
++  for (let i = 0; i < 12 && ((await select.locator("option:checked").textContent()) ?? "").trim() !== label; i++) await page.keyboard.press("ArrowDown");
++  await expect(select.locator("option:checked")).toHaveText(label);
++}
++const stored = (contactId: number) =>
++  sql<{ class: string; file_name: string; status: string; source: string }>(`select class, file_name, status, source from vault_documents where contact_id = ${contactId} order by id`);
++
++test.describe("sealed uploads", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    owner = await signedUp(ownerEmail, { role: "owner" });
++    clientId = await createPackClient(owner, CLIENT, "funding");
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT); // its vault files too
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  // PUB-024: the client's link asks for bank statements and an ID; signed out, the client uploads both
++  test("the document link: a GIF refused in words, a PDF and a HEIC photo sealed and received, shown after a reload", async ({ page }) => {
++    const seeded = await seedDocumentLink(clientId);
++    const linkId = sql<{ id: number }>(`select id from document_links where opportunity_id = ${seeded.dealId}`)[0]!.id;
++    sql(`insert into document_requests (client_id, link_id, kind, position, title, class, scope) values (${clientId}, ${linkId}, 'document', 4, 'A government ID', 'identity', '{}') returning id`);
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto(`/d/${seeded.token}`);
++    await hydrated(page);
++    const item = (title: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: title }) });
++    const statements = item("Bank statements");
++    const file = statements.getByLabel(LINK_COPY.uploadLabel);
++
++    await pick(page, file, { name: "photo.gif", mimeType: "image/gif", buffer: GIF });
++    await statements.getByRole("button", { name: /^Upload/ }).click();
++    await expect(statements.getByText(LINK_COPY.uploadType)).toBeVisible();
++    await expect(file).toBeFocused();
++
++    await pick(page, file, { name: "Chase statement March 2026.pdf", mimeType: "application/pdf", buffer: PDF });
++    await statements.getByRole("button", { name: /^Upload/ }).click();
++    await expect(statements.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS }); // a seal, an upload and a check
++    const id = item("A government ID");
++    await pick(page, id.getByLabel(LINK_COPY.uploadLabel), { name: "IMG_0042.HEIC", mimeType: "image/heic", buffer: HEIC });
++    await id.getByRole("button", { name: /^Upload/ }).click();
++    await expect(id.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS });
++
++    await page.reload();
++    await hydrated(page);
++    await expect(statements).toContainText(LINK_COPY.receivedIt);
++    await expect(id).toContainText(LINK_COPY.receivedIt);
++    expect(await page.content()).not.toContain("Chase statement");
++    expect(await stored(seeded.contactId)).toEqual([
++      { class: "bank_statement", file_name: "bank-statement-1.pdf", status: "stored", source: "link" },
++      { class: "identity", file_name: "identity-1.heic", status: "stored", source: "link" },
++    ]);
++  });
++
++  // FUN-062: the contact's Documents: the kind chosen with the keys, the file picked, Upload
++  test("a contact's Documents: a GIF refused in words, a HEIC photo and a PDF sealed and stored, listed after a reload", async ({ page, browserName }) => {
++    const contactId = sql<{ id: number }>(`insert into contacts (client_id, first_name, last_name) values (${clientId}, 'Vera', 'Vault ${browserName}') returning id`)[0]!.id;
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/contacts/${contactId}`);
++    await hydrated(page);
++    const documents = page.getByRole("region", { name: "Documents" });
++    await documents.getByText("Upload a document", { exact: true }).click();
++    const type = documents.getByLabel("Document type");
++    const file = documents.getByLabel("File", { exact: true });
++    const listed = (name: string) => page.getByRole("region", { name: "Documents" }).getByRole("list", { name: "Documents" }).getByRole("listitem").filter({ hasText: name });
++
++    await chooseByKeys(page, type, "ID document");
++    await pick(page, file, { name: "photo.gif", mimeType: "image/gif", buffer: GIF });
++    await documents.getByRole("button", { name: "Upload" }).click();
++    await expect(documents.getByText("Upload a PDF, JPEG, PNG or HEIC file")).toBeVisible();
++    await expect(file).toBeFocused();
++    await pick(page, file, { name: "IMG_0042.HEIC", mimeType: "image/heic", buffer: HEIC });
++    await documents.getByRole("button", { name: "Upload" }).click();
++    await expect(listed("identity-1.heic")).toBeVisible({ timeout: PAGE_LOAD_MS }); // sealed, sent, then the list comes back
++
++    await chooseByKeys(page, type, "Bank statement"); // the form starts again empty
++    await pick(page, file, { name: "Chase statement March 2026.pdf", mimeType: "application/pdf", buffer: PDF });
++    await documents.getByRole("button", { name: "Upload" }).click();
++    await expect(listed("bank-statement-1.pdf")).toBeVisible({ timeout: PAGE_LOAD_MS });
++
++    await page.reload();
++    await hydrated(page);
++    await expect(listed("identity-1.heic")).toContainText("Stored");
++    await expect(listed("bank-statement-1.pdf")).toContainText("Stored");
++    expect(await page.content()).not.toContain("Chase statement");
++    expect(await stored(contactId)).toEqual([
++      { class: "identity", file_name: "identity-1.heic", status: "stored", source: expect.any(String) },
++      { class: "bank_statement", file_name: "bank-statement-1.pdf", status: "stored", source: expect.any(String) },
++    ]);
++  });
++});
+diff --git a/tests/integration/funding-statements.test.ts b/tests/integration/funding-statements.test.ts
+index 3adc4b71..76693c38 100644
+--- a/tests/integration/funding-statements.test.ts
++++ b/tests/integration/funding-statements.test.ts
+@@ -67,7 +67,7 @@ const answer = (body: Record<string, unknown>, stop_reason = "end_turn") => ({
+ const as = (member: Member) => {
+   session.client = member.client;
+ };
+-// a member signed in and verified just now (MFA fresh for 5 minutes: each press gets its own)
++// a member signed in and verified just now, so the session holds a code (C490: once per sign-in); each press gets its own
+ const freshOwner = async () => {
+   const owner = await fx.owner();
+   as(owner);
+@@ -374,7 +374,8 @@ test("a refused Read again keeps the earlier read: a stale code, the monthly lim
+   expect(saved.periods).toBeGreaterThan(0);
+   expect(saved.flags).toBeGreaterThan(0);
+ 
+-  // a sign-in code older than 5 minutes: the database answers STEP_UP (supabase/tests/funding_statements_fix.test.sql); here a session
++  // a sign-in with no code entered in it (C490: the code is asked once per sign-in): the database answers STEP_UP
++  // (supabase/tests/funding_statements_fix.test.sql); here a session
+   // that gets that answer, so only the action's order is tested
+   const fresh = await freshOwner();
+   session.client = new Proxy(fresh.client, {
+diff --git a/tests/unit/editor-specs.test.ts b/tests/unit/editor-specs.test.ts
+new file mode 100644
+index 00000000..e76a47ac
+--- /dev/null
++++ b/tests/unit/editor-specs.test.ts
+@@ -0,0 +1,174 @@
++// Task QF-7: an editor spec (tests/e2e/**/*.editor.spec.ts, run in three browsers by playwright.editors.config.ts) drives the page as a
++// person does: the mouse and page.keyboard, a locator's click, press and hover, and setInputFiles only on a file input. A value or HTML set
++// by script, or a synthetic event, passes where real typing fails: the signing writer's specs set its content, passed, and the writer was
++// broken for a person (QF-5). This check reads each editor spec and names every call that does not drive the page that way.
++import { readdirSync, readFileSync } from "node:fs";
++import { join } from "node:path";
++import ts from "typescript";
++import { describe, expect, test } from "vitest";
++
++const E2E = "tests/e2e";
++
++// methods that put a value in, or fire an event, without the keys and the mouse
++const SCRIPTED: Record<string, string> = {
++  fill: "fill() sets the value: click the field and type with page.keyboard",
++  clear: "clear() empties the value by script: select it with the keys (ControlOrMeta+a) and press Backspace",
++  pressSequentially: "pressSequentially() types into a locator: click the field and type with page.keyboard",
++  selectOption: "selectOption() sets the value: open the select and choose with the keys",
++  insertText: "insertText() puts text in with no key presses: type it with page.keyboard.type",
++  setContent: "setContent() writes the page's HTML",
++  dispatchEvent: "dispatchEvent() fires a synthetic event: do it with the mouse or the keys",
++  setChecked: "setChecked() sets the box by script: click it",
++};
++// event constructors: an event made by script
++const SYNTHETIC = /^(|Input|Clipboard|Keyboard|Composition|Drag|Mouse|Pointer|Focus|Touch|Wheel|Custom)Event$|^DataTransfer$/;
++// in the page, by evaluate: properties that hold a value or HTML, and the calls that change them or act for the person
++const VALUE_PROPS = new Set(["value", "valueAsDate", "valueAsNumber", "checked", "selectedIndex", "innerHTML", "outerHTML", "innerText", "textContent", "nodeValue"]);
++const VALUE_CALLS = new Set(["insertAdjacentHTML", "insertAdjacentText", "execCommand", "setRangeText", "setHTMLUnsafe", "replaceChildren"]);
++const ACTION_CALLS = new Set(["click", "submit", "requestSubmit"]);
++const IN_PAGE = new Set(["evaluate", "evaluateAll", "evaluateHandle", "$eval", "$$eval", "addInitScript", "waitForFunction"]);
++const FILE_INPUT = /type=\\?["']?file\b/;
++const IN_PAGE_SOURCE = /\.(value|innerHTML|outerHTML|innerText|textContent|checked)\s*[+]?=[^=]|insertAdjacentHTML|execCommand|dispatchEvent|new \w*Event\(/;
++
++// Every call in an editor spec that does not drive the page with real input, as "line N: why".
++export function scriptedInput(source: string): string[] {
++  const file = ts.createSourceFile("spec.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
++  const found: string[] = [];
++  const at = (node: ts.Node, why: string) => found.push(`line ${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}: ${why}`);
++  const walk = (node: ts.Node, visit: (node: ts.Node) => void) => {
++    visit(node);
++    ts.forEachChild(node, (child) => walk(child, visit));
++  };
++
++  // names kept in a const or a function, so a locator or a page script held in one is read where it was made
++  const kept = new Map<string, ts.Node>();
++  walk(file, (node) => {
++    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) kept.set(node.name.text, node.initializer);
++    if (ts.isFunctionDeclaration(node) && node.name) kept.set(node.name.text, node);
++  });
++  // a node's words with every kept name it uses written out (three levels: a locator made from another)
++  const spelled = (node: ts.Node, depth = 0): string => {
++    let words = node.getText(file);
++    if (depth < 3)
++      walk(node, (n) => {
++        if (ts.isIdentifier(n) && kept.has(n.text) && kept.get(n.text) !== node) words += `\n${spelled(kept.get(n.text)!, depth + 1)}`;
++      });
++    return words;
++  };
++  const name = (n: ts.Node) => (ts.isPropertyAccessExpression(n) ? n.name.text : ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) ? n.argumentExpression.text : undefined);
++
++  // a script that runs in the page: it must not set a value or HTML, act for the person, or fire an event
++  const scanPageScript = (script: ts.Node) => {
++    if (ts.isStringLiteralLike(script) || ts.isNoSubstitutionTemplateLiteral(script)) {
++      if (IN_PAGE_SOURCE.test(script.text)) at(script, "a page script sets a value or HTML, or fires an event");
++      return;
++    }
++    if (ts.isIdentifier(script)) {
++      const made = kept.get(script.text);
++      if (made && (ts.isFunctionLike(made) || ts.isStringLiteralLike(made))) scanPageScript(made);
++      return;
++    }
++    if (!ts.isFunctionLike(script)) return;
++    walk(script, (n) => {
++      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
++        const prop = name(n.left);
++        if (prop && VALUE_PROPS.has(prop)) at(n, `evaluate sets ${prop} in the page: type it with page.keyboard`);
++      }
++      if (ts.isCallExpression(n)) {
++        const call = name(n.expression);
++        if (call && VALUE_CALLS.has(call)) at(n, `evaluate calls ${call} in the page: type it with page.keyboard`);
++        if (call && ACTION_CALLS.has(call)) at(n, `evaluate calls ${call}() in the page, a synthetic action: use the mouse or the keys`);
++        if (call === "setAttribute" && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0]) && n.arguments[0].text === "value") at(n, "evaluate sets the value attribute");
++      }
++    });
++  };
++
++  walk(file, (node) => {
++    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && SYNTHETIC.test(node.expression.text)) {
++      at(node, `new ${node.expression.text}() makes a synthetic event: do it with the mouse or the keys`);
++    }
++    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
++    const method = node.expression.name.text;
++    const receiver = node.expression.expression;
++    if (method in SCRIPTED) at(node, SCRIPTED[method]!);
++    if (method === "type") {
++      const held = ts.isIdentifier(receiver) ? kept.get(receiver.text) : receiver;
++      if (!(held && ts.isPropertyAccessExpression(held) && held.name.text === "keyboard")) at(node, "type() on a locator puts its text in for you: click the field and type with page.keyboard");
++    }
++    if (method === "setInputFiles") {
++      // page.setInputFiles(selector, files) names its input first; locator.setInputFiles(files) is the locator's
++      const first = node.arguments[0];
++      const target = node.arguments.length > 1 && first && ts.isStringLiteralLike(first) ? first : receiver;
++      if (!FILE_INPUT.test(spelled(target))) at(node, 'setInputFiles() on something not shown to be a file input: name it input[type="file"], or click the picker and use the filechooser\'s setFiles()');
++    }
++    if (IN_PAGE.has(method)) node.arguments.forEach(scanPageScript);
++  });
++  return found;
++}
++
++// tests/e2e and its folders, every *.editor.spec.ts
++function editorSpecs(dir = E2E): string[] {
++  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
++    const path = join(dir, entry.name);
++    if (entry.isDirectory()) return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : editorSpecs(path);
++    return entry.name.endsWith(".editor.spec.ts") ? [path] : [];
++  });
++}
++
++test("every editor spec drives the page with the mouse and page.keyboard only", () => {
++  const specs = editorSpecs();
++  expect(specs.length).toBeGreaterThan(0);
++  const problems = Object.fromEntries(
++    specs.map((path) => [path.replaceAll("\\", "/"), scriptedInput(readFileSync(path, "utf8"))] as const).filter(([, found]) => found.length > 0),
++  );
++  expect(problems).toEqual({});
++});
++
++describe("the check", () => {
++  test.each([
++    ["fill", `await page.getByLabel("Name").fill("Pat");`],
++    ["fill on the page", `await page.fill("#name", "Pat");`],
++    ["clear", `await box.clear();`],
++    ["type on a locator", `await page.getByLabel("Name").type("Pat");`],
++    ["type on a kept locator", `const box = page.getByLabel("Name");\nawait box.type("Pat");`],
++    ["pressSequentially", `await page.getByLabel("Name").pressSequentially("Pat");`],
++    ["selectOption", `await page.getByLabel("Pack").selectOption("hvac");`],
++    ["insertText", `await page.keyboard.insertText("Pat");`],
++    ["setContent", `await page.setContent("<p>hi</p>");`],
++    ["setInputFiles on a labelled input", `await page.getByLabel("Name").setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer });`],
++    ["setInputFiles by a selector that is not a file input", `await page.setInputFiles("#name", "a.pdf");`],
++    ["a value set by evaluate", `await box.evaluate((el) => { (el as HTMLInputElement).value = "Pat"; });`],
++    ["HTML set by evaluate", `await page.evaluate(() => { document.querySelector("div")!.innerHTML = "<b>x</b>"; });`],
++    ["text set by evaluate", `await box.evaluate((el, t) => { el.textContent = t; }, "Pat");`],
++    ["execCommand by evaluate", `await page.evaluate(() => document.execCommand("insertText", false, "Pat"));`],
++    ["a kept page script", `const put = (el: HTMLInputElement) => { el.value = "Pat"; };\nawait box.evaluate(put);`],
++    ["a page script as a string", `await page.evaluate("document.body.innerHTML = '<b>x</b>'");`],
++    ["a click by evaluate", `await box.evaluate((el) => (el as HTMLElement).click());`],
++    ["dispatchEvent on a locator", `await box.dispatchEvent("click");`],
++    ["dispatchEvent in the page", `await box.evaluate((el) => el.dispatchEvent(new Event("input", { bubbles: true })));`],
++    ["new InputEvent", `await page.evaluate(() => document.body.dispatchEvent(new InputEvent("beforeinput")));`],
++    ["new ClipboardEvent", `await page.evaluate(() => { const e = new ClipboardEvent("paste"); void e; });`],
++    ["new KeyboardEvent", `await page.evaluate(() => { const e = new KeyboardEvent("keydown", { key: "Enter" }); void e; });`],
++  ])("finds %s", (_, source) => {
++    expect(scriptedInput(source).length).toBeGreaterThan(0);
++  });
++
++  test("names the line of each", () => {
++    expect(scriptedInput(`await page.mouse.click(1, 2);\nawait page.getByLabel("Name").fill("Pat");\n`)).toEqual(["line 2: fill() sets the value: click the field and type with page.keyboard"]);
++  });
++
++  test.each([
++    ["the keyboard", `await page.keyboard.type("Pat"); await page.keyboard.press("Enter"); await sign.keyboard.down("Shift");`],
++    ["a kept keyboard", `const keys = page.keyboard;\nawait keys.type("Pat");`],
++    ["the mouse", `await page.mouse.move(1, 2); await page.mouse.down(); await page.mouse.up(); await page.mouse.wheel(0, 100);`],
++    ["a locator's click, press, hover and focus", `await box.click(); await box.press("Enter"); await box.hover(); await box.focus(); await box.dblclick();`],
++    ["setInputFiles on a file input", `await page.locator('input[type="file"]').setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer });`],
++    ["setInputFiles on a kept file input", `const picker = form.locator("input[type=file]");\nawait picker.setInputFiles("a.pdf");`],
++    ["the file chooser", `const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button.click()]);\nawait chooser.setFiles("a.pdf");`],
++    ["evaluate that reads", `const v = await box.evaluate((el) => (el as HTMLInputElement).value); const on = await box.evaluate((el) => el === document.activeElement);`],
++    ["evaluate that slows the frames", `await page.evaluate(() => { window.requestAnimationFrame = (run) => window.setTimeout(() => run(0), 300); });`],
++    ["words in comments and strings", `// never fill() the box or dispatchEvent\nconst words = "fill it in, then type";`],
++  ])("lets %s through", (_, source) => {
++    expect(scriptedInput(source)).toEqual([]);
++  });
++});

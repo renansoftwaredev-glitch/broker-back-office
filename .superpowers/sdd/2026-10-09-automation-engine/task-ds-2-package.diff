@@ -1,0 +1,981 @@
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index 2065f603..b6075ed7 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -382,6 +382,11 @@ export const CODE_MESSAGES: Record<string, string> = {
+   // RXb-2 fix round 1 (EN556 I1, N5; internal)
+   RC029: "Texts on a call go only through the phone account the call came in on.",
+   RC030: "A visit at the caller's address needs the address first.",
++  // Task DS-2 (demo-sprint-spec.md §2): the demo line (demo_prospect_save and _live, demo_chat_begin, receptionist_message_take)
++  DM001: "Only an agency owner can set up the demo line.",
++  DM002: "This client has no demo line.",
++  DM003: "This call already took a message.",
++  DM004: "This demo has used its 100 chats. Start a new prospect for more.",
+ };
+ 
+ // Plain messages only: the database error text is never passed on to the user.
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index b7e87268..3e0f6433 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1675,6 +1675,32 @@ isOneToOne: true
+ isOneToOne: false
+       referencedRelation: "invoices"
+       referencedColumns: ["client_id","id"]
++    }
++                  ]
++                },"demo_prospects": {
++                  Row: {
++                    "agency_id": number,"area": string | null,"business_name": string,"business_phone": string | null,"client_id": number,"created_at": string,"created_by": string | null,"fee_cents": number | null,"fee_label": string | null,"id": number,"live": boolean,"on_call_phone": string | null,"timezone": string,"trade": string,"updated_at": string,"urgent_words": (string)[],"website": string | null
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "agency_id": number,"area"?: string | null,"business_name": string,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"fee_cents"?: number | null,"fee_label"?: string | null,"id"?: never,"live"?: boolean,"on_call_phone"?: string | null,"timezone"?: string,"trade": string,"updated_at"?: string,"urgent_words"?: (string)[],"website"?: string | null
++                  }
++                  Update: {
++                    "agency_id"?: number,"area"?: string | null,"business_name"?: string,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"fee_cents"?: number | null,"fee_label"?: string | null,"id"?: never,"live"?: boolean,"on_call_phone"?: string | null,"timezone"?: string,"trade"?: string,"updated_at"?: string,"urgent_words"?: (string)[],"website"?: string | null
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "demo_prospects_agency_id_fkey"
++      columns: ["agency_id"]
++isOneToOne: false
++      referencedRelation: "agencies"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "demo_prospects_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: true
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
+     }
+                   ]
+                 },"document_links": {
+@@ -3217,14 +3243,14 @@ isOneToOne: false
+                   ]
+                 },"receptionist_sessions": {
+                   Row: {
+-                    "actions": NonNullable<Json>,"ai_cost_microcents": number,"appointment_id": number | null,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
++                    "actions": NonNullable<Json>,"ai_cost_microcents": number,"appointment_id": number | null,"brain": Json | null,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind": string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
++                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"brain"?: Json | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind": string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                   }
+                   Update: {
+-                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind"?: string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
++                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"brain"?: Json | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind"?: string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+@@ -5251,6 +5277,15 @@ isOneToOne: false
+               "deleted_at": string,"id": number,"kept_reason": string,"name": string,"pack": string,"purge_on": string
+             }[]
+                            },
++"demo_chat_begin":
++{ Args: { "p_client_id": number,"p_first_name": string }; Returns: Json
++                           },
++"demo_prospect_live":
++{ Args: { "p_client_id": number }; Returns: number
++                           },
++"demo_prospect_save":
++{ Args: { "p_area": string,"p_business_name": string,"p_business_phone": string,"p_calendar_id": number,"p_client_id": number,"p_fee_cents": number,"p_fee_label": string,"p_on_call_phone": string,"p_timezone": string,"p_trade": string,"p_urgent_words": (string)[],"p_website": string }; Returns: number
++                           },
+ "dnc_check":
+ { Args: { "p_today"?: string }; Returns: Json
+                            },
+@@ -6334,9 +6369,15 @@ isOneToOne: false
+ "receptionist_knowledge_set":
+ { Args: { "p_client_id": number,"p_id": number,"p_on": boolean,"p_refresh": string }; Returns: undefined
+                            },
++"receptionist_message_take":
++{ Args: { "p_client_id": number,"p_gen": number,"p_session": string,"p_value": string }; Returns: number
++                           },
+ "receptionist_session_begin":
+ { Args: { "p_call_id": number,"p_client_id": number,"p_from": string }; Returns: Json
+                            },
++"receptionist_session_end":
++{ Args: { "p_client_id": number,"p_end": Json,"p_gen": number,"p_session": string }; Returns: number
++                           },
+ "receptionist_socket_claim":
+ { Args: { "p_account_sid": string,"p_call_sid": string,"p_client_id": number,"p_key": string,"p_session": string }; Returns: number
+                            },
+@@ -6349,6 +6390,9 @@ isOneToOne: false
+ "receptionist_text_held":
+ { Args: { "p_client_id": number,"p_gen": number,"p_kind": string,"p_service": number,"p_session": string }; Returns: number
+                            },
++"receptionist_text_save":
++{ Args: { "p_brain": Json,"p_client_id": number,"p_gen": number,"p_session": string,"p_turns": Json }; Returns: undefined
++                           },
+ "receptionist_texts_page":
+ { Args: { "p_slug": string }; Returns: Json
+                            },
+diff --git a/src/lib/demo/prospect.ts b/src/lib/demo/prospect.ts
+new file mode 100644
+index 00000000..bb74b10e
+--- /dev/null
++++ b/src/lib/demo/prospect.ts
+@@ -0,0 +1,14 @@
++// Task DS-2 (demo-sprint-spec.md §2 D-c, D-d): a demo prospect, read through the member's own session, so row-level security lets only an
++// owner of its agency see it (MFA, a live session, its client not in Deleted). Every demo page and action loads the row this way before any
++// service-role call (D-c). Not a "use server" file: it takes the caller's Supabase client, and an export there would be callable from the
++// browser.
++import type { Supabase } from "@/lib/actions/common";
++import type { Tables } from "@/lib/database.types";
++import { row } from "@/lib/data/load";
++
++export type Prospect = Tables<"demo_prospects">;
++
++/** The prospect with this id, or null when it does not exist or the signed-in member is not an owner of its agency. */
++export async function loadProspect(supabase: Supabase, id: number): Promise<Prospect | null> {
++  return row(await supabase.from("demo_prospects").select("*").eq("id", id).maybeSingle(), "load the demo prospect");
++}
+diff --git a/src/lib/demo/trades.ts b/src/lib/demo/trades.ts
+new file mode 100644
+index 00000000..ba236241
+--- /dev/null
++++ b/src/lib/demo/trades.ts
+@@ -0,0 +1,34 @@
++// Task DS-2 (demo-sprint-spec.md §3): the demo line's trades. `pack` makes the prospect's client (create_client_with_pack); `gas` turns on
++// the gas script (END_CALL_PHRASES, HVAC and plumbing only); `urgent` prefills the form's urgent phrases, which the brain matches as it
++// matches the life-safety phrases (checks.ts); `nouns` are Part 2's words. The same six trades are demo_prospects.trade's list (a unit test
++// reads the migration), and the database picks the receptionist template from them (hvac, plumbing, roofing, else generic).
++export const TRADES = ["hvac", "plumbing", "roofing", "electrical", "garage_door", "other"] as const;
++export type Trade = (typeof TRADES)[number];
++export type TradeFacts = { label: string; pack: string; gas: boolean; urgent: readonly string[]; nouns: readonly string[] };
++
++export const TRADE_FACTS: Readonly<Record<Trade, TradeFacts>> = {
++  hvac: {
++    label: "HVAC",
++    pack: "hvac",
++    gas: true,
++    urgent: ["no heat", "heat is out", "heats out", "furnace is out", "furnace stopped", "not heating", "no ac", "ac is out", "no air"],
++    nouns: ["furnace", "AC"],
++  },
++  plumbing: {
++    label: "Plumbing",
++    pack: "plumbing",
++    gas: true,
++    urgent: ["burst pipe", "pipe burst", "water everywhere", "flooding", "sewer backup", "no hot water", "water heater leaking"],
++    nouns: ["water heater", "leak"],
++  },
++  roofing: {
++    label: "Roofing",
++    pack: "roofing",
++    gas: false,
++    urgent: ["roof is leaking", "water coming through", "tarp", "storm damage", "tree on the roof"],
++    nouns: ["roof leak"],
++  },
++  electrical: { label: "Electrical", pack: "job-estimate", gas: false, urgent: ["no power", "sparking", "burning smell", "breaker keeps tripping"], nouns: ["panel", "outlet"] },
++  garage_door: { label: "Garage door", pack: "job-estimate", gas: false, urgent: ["door is stuck", "wont close", "broken spring", "car is stuck"], nouns: ["spring", "opener"] },
++  other: { label: "Other", pack: "job-estimate", gas: false, urgent: [], nouns: ["visit"] },
++};
+diff --git a/supabase/migrations/20261113064139_demo_line.sql b/supabase/migrations/20261113064139_demo_line.sql
+new file mode 100644
+index 00000000..abd7bc3c
+--- /dev/null
++++ b/supabase/migrations/20261113064139_demo_line.sql
+@@ -0,0 +1,343 @@
++-- Task DS-2 (demo-sprint-spec.md §2 D-a to D-h, §3, §4.3, §4.4, §9 DS-2; EN808, EN809): the demo line's data. Only adds (rx spec §15.8).
++--  * public.demo_prospects: one row per prospect, each with its own client "{Business} (Demo)" (D-a, D-d): the business's name, phone,
++--    website, trade (src/lib/demo/trades.ts's six), area, the fee code says (cents and diagnostic or trip, both or neither), up to 20 urgent
++--    phrases of 1 to 60 characters, the on-call number, the zone, live, who made it. One live per agency (a partial unique index). Agency
++--    owners read their agency's rows, clients in Deleted left out (accessible_client_ids); only definers write them.
++--  * receptionist_sessions.brain: a typed chat's brain state between lines (D-f), an object of at most 60,000 characters. No member grant
++--    (members keep their column list); the service role reads it with the table.
++--  * public.demo_prospect_save and public.demo_prospect_live (people's: require_client_access first, so MFA and a live session, and a client
++--    in Deleted reads as not found; then owners of the client's agency only, DM001). Save writes the row, on a client marked as Trifecta's
++--    own and never in the demo workspace (22023); with a calendar (Save, D-e 2) it also upserts receptionist_settings (draft, the trade's
++--    template or generic, that one calendar, the contact's names, the owner on call and taking messages) and makes the row the agency's
++--    live one. Live makes a client's row the live one (DM002 when it has none). Both under one lock per agency.
++--  * public.demo_chat_begin (service role): a typed chat's contact, call and session (D-f). Only on a client with a prospect row outside the
++--    demo workspace (DM002); nothing for a client in Deleted (EN100). The contact as receptionist_book makes one (import_contacts under its
++--    own per-client lock: source "Typed demo", a lead, no "Contact created" run), with the typed first name or "Demo caller" and the first
++--    number +1 610 555-0100 to 0199 no contact of the client holds (DM004 once all 100 are taken), and no email (D-g). The call by
++--    call_record, answered in its first write, so no call.missed and no missed-call consent; provider demo, handled by the receptionist,
++--    its contact new. The session live, at generation 1 with its key spent and the notice sent, the caller unverified, so the live tools'
++--    definers (private.receptionist_live, receptionist_writer, receptionist_gap_add) take it unchanged.
++--  * public.receptionist_text_save (service role): a line's masked turns and the brain state, for this client's live session at its
++--    generation, not ended (private.receptionist_live: RC023, RC001).
++--  * public.receptionist_session_end (service role; RXa-5 re-creates it with minutes, engine_emit and the sweep): once. An ended session, or a
++--    client in Deleted, answers null; else at the session's generation (RC023). The end time, seconds, outcome, next, handover reason,
++--    life_safety, the final masked turns, the actions (kept when none are given), the AI cost; the brain state dropped; the call's outcome
++--    and length; one call_transcripts row (origin receptionist, done, no source_ref) of "Caller: …" and "Receptionist: …" lines, at most
++--    60,000 characters, on conflict nothing. Answers the call's id for summarizeCall.
++--  * public.receptionist_message_take (service role; RXa-4 adds the alerts): one a session (DM003): a task "Call back {name}: left a message
++--    with the receptionist" on the call's contact for message_to while they reach the client, else the agency's first owner; the message
++--    (whitespace made single spaces, masked, at most 300 characters) as a note on the contact naming the call (tasks have no body); the
++--    action on the session. Answers the task's id.
++--  * private.receptionist_turns: a turns list checked ({who: caller or receptionist, text}, else 22023), each text on one line and masked.
++-- search_path '' everywhere; explicit grants; no overloads.
++
++-- ---------------------------------------------------------------- prospects
++
++create table public.demo_prospects (
++  id bigint generated always as identity primary key,
++  agency_id bigint not null references public.agencies (id) on delete cascade,
++  client_id bigint not null unique references public.clients (id) on delete cascade,
++  business_name text not null check (char_length(business_name) between 1 and 120 and business_name = btrim(business_name)),
++  business_phone text check (business_phone ~ '^\+[1-9][0-9]{1,14}$'),
++  website text check (char_length(website) <= 2000 and website ~ '^https?://[^[:space:][:cntrl:]]+$'),
++  trade text not null check (trade in ('hvac', 'plumbing', 'roofing', 'electrical', 'garage_door', 'other')),
++  area text check (char_length(area) between 1 and 160 and area !~ '[[:cntrl:]]'),
++  fee_cents int check (fee_cents between 0 and 100000),
++  fee_label text check (fee_label in ('diagnostic', 'trip')),
++  -- each phrase 1 to 60 characters with no control character (so a line feed between them parts them exactly)
++  urgent_words text[] not null default '{}'
++    check (array_position(urgent_words, null) is null and cardinality(urgent_words) <= 20
++           and array_to_string(urgent_words, E'\n') ~ '^([^[:cntrl:]]{1,60}(\n[^[:cntrl:]]{1,60})*)?$'),
++  on_call_phone text check (on_call_phone ~ '^\+[1-9][0-9]{1,14}$'),
++  timezone text not null default 'America/New_York' check (char_length(timezone) between 1 and 64),
++  live boolean not null default false,
++  created_by uuid,
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  constraint demo_prospects_fee check ((fee_cents is null) = (fee_label is null))
++);
++create unique index demo_prospects_one_live on public.demo_prospects (agency_id) where live;
++create index demo_prospects_agency_id_idx on public.demo_prospects (agency_id);
++create trigger set_updated_at before update on public.demo_prospects for each row execute function private.set_updated_at();
++
++alter table public.demo_prospects enable row level security;
++revoke all on public.demo_prospects from anon, authenticated, service_role;
++grant select on public.demo_prospects to authenticated, service_role; -- only definers write it
++create policy demo_prospects_select on public.demo_prospects for select to authenticated
++  using (agency_id = any (array(select private.agency_ids_with_role(array['owner']))) and client_id = any (array(select private.accessible_client_ids())));
++
++-- ---------------------------------------------------------------- a typed chat's brain state
++
++alter table public.receptionist_sessions
++  add column brain jsonb check (brain is null or (jsonb_typeof(brain) = 'object' and char_length(brain::text) <= 60000));
++comment on column public.receptionist_sessions.brain is
++  'Task DS-2: a typed chat''s brain state between lines (receptionist_text_save); dropped at the end. No member grant.';
++
++-- ---------------------------------------------------------------- the owner's form (DS-4)
++
++create function public.demo_prospect_save(p_client_id bigint, p_business_name text, p_business_phone text, p_website text, p_trade text,
++                                          p_area text, p_fee_cents int, p_fee_label text, p_urgent_words text[], p_on_call_phone text,
++                                          p_timezone text, p_calendar_id bigint) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_user uuid := (select auth.uid());
++  v_agency_id bigint;
++  v_id bigint;
++begin
++  perform private.require_client_access(p_client_id);
++  select c.agency_id into v_agency_id from public.clients c where c.id = p_client_id;
++  if v_agency_id not in (select private.agency_ids_with_role(array['owner'])) then
++    raise exception 'Only an agency owner can set up the demo line.' using errcode = 'DM001';
++  end if;
++  -- D-a: in the agency's own account, on a client marked as Trifecta's own (never billed), never the demo workspace
++  if exists (select 1 from public.agencies a where a.id = v_agency_id and a.is_demo)
++     or not coalesce((select p.internal from public.client_plans p where p.client_id = p_client_id), false) then
++    raise exception 'a demo prospect needs a client marked as Trifecta''s own, outside the demo workspace' using errcode = '22023';
++  end if;
++  if p_timezone is null or not exists (select 1 from pg_catalog.pg_timezone_names z where z.name = p_timezone) then
++    raise exception 'not a time zone' using errcode = '22023';
++  end if;
++  if p_calendar_id is not null
++     and not exists (select 1 from public.calendars k where k.id = p_calendar_id and k.client_id = p_client_id and k.active
++                     and k.type in ('personal', 'round_robin', 'service_menu')) then
++    raise exception 'calendar not found' using errcode = 'P0002';
++  end if;
++
++  perform pg_advisory_xact_lock(hashtextextended('demo_prospects:' || v_agency_id, 0));
++  insert into public.demo_prospects as d (agency_id, client_id, business_name, business_phone, website, trade, area, fee_cents, fee_label,
++                                          urgent_words, on_call_phone, timezone, created_by)
++  values (v_agency_id, p_client_id, btrim(p_business_name), nullif(btrim(p_business_phone), ''), nullif(btrim(p_website), ''), p_trade,
++          nullif(btrim(p_area), ''), p_fee_cents, p_fee_label,
++          array(select btrim(w) from unnest(coalesce(p_urgent_words, '{}')) with ordinality u (w, n) where btrim(w) <> '' order by n),
++          nullif(btrim(p_on_call_phone), ''), p_timezone, v_user)
++  on conflict (client_id) do update set
++    business_name = excluded.business_name, business_phone = excluded.business_phone, website = excluded.website, trade = excluded.trade,
++    area = excluded.area, fee_cents = excluded.fee_cents, fee_label = excluded.fee_label, urgent_words = excluded.urgent_words,
++    on_call_phone = excluded.on_call_phone, timezone = excluded.timezone
++  returning d.id into v_id;
++
++  if p_calendar_id is not null then
++    -- D-e 2: the receptionist's settings for the typed chat; go-live (RXc-3) stays the only way to status live
++    insert into public.receptionist_settings as r (client_id, template_key, allowed_calendars, allowed_fields, on_call, message_to)
++    values (p_client_id, case when p_trade in ('hvac', 'plumbing', 'roofing') then p_trade else 'generic' end, array[p_calendar_id],
++            array['contact.first_name', 'contact.last_name'], array[v_user], v_user)
++    on conflict (client_id) do update set
++      template_key = excluded.template_key, allowed_calendars = excluded.allowed_calendars, allowed_fields = excluded.allowed_fields,
++      on_call = excluded.on_call, message_to = excluded.message_to;
++    update public.demo_prospects d set live = false where d.agency_id = v_agency_id and d.live and d.id <> v_id;
++    update public.demo_prospects d set live = true where d.id = v_id and not d.live;
++  end if;
++  return v_id;
++end;
++$$;
++revoke execute on function public.demo_prospect_save(bigint, text, text, text, text, text, int, text, text[], text, text, bigint) from public, anon, service_role;
++grant execute on function public.demo_prospect_save(bigint, text, text, text, text, text, int, text, text[], text, text, bigint) to authenticated;
++
++-- Make live (D-e 4): this client's prospect becomes the agency's one live prospect. Answers its id.
++create function public.demo_prospect_live(p_client_id bigint) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_agency_id bigint;
++  v_id bigint;
++begin
++  perform private.require_client_access(p_client_id);
++  select c.agency_id into v_agency_id from public.clients c where c.id = p_client_id;
++  if v_agency_id not in (select private.agency_ids_with_role(array['owner'])) then
++    raise exception 'Only an agency owner can set up the demo line.' using errcode = 'DM001';
++  end if;
++  perform pg_advisory_xact_lock(hashtextextended('demo_prospects:' || v_agency_id, 0));
++  select d.id into v_id from public.demo_prospects d where d.client_id = p_client_id and d.agency_id = v_agency_id;
++  if v_id is null then
++    raise exception 'This client has no demo line.' using errcode = 'DM002';
++  end if;
++  update public.demo_prospects d set live = false where d.agency_id = v_agency_id and d.live and d.id <> v_id;
++  update public.demo_prospects d set live = true where d.id = v_id and not d.live;
++  return v_id;
++end;
++$$;
++revoke execute on function public.demo_prospect_live(bigint) from public, anon, service_role;
++grant execute on function public.demo_prospect_live(bigint) to authenticated;
++
++-- ---------------------------------------------------------------- turns
++
++-- A turns list as the brain keeps it ({who, text}), each text on one line (whitespace and control characters made single spaces) and
++-- masked (a card or Social Security number removed), whatever the app masked first.
++create function private.receptionist_turns(p_turns jsonb) returns jsonb
++language plpgsql immutable set search_path = ''
++as $$
++begin
++  if jsonb_typeof(p_turns) is distinct from 'array'
++     or exists (select 1 from jsonb_array_elements(p_turns) t
++                where jsonb_typeof(t) <> 'object' or coalesce(t ->> 'who' not in ('caller', 'receptionist'), true)
++                   or jsonb_typeof(t -> 'text') is distinct from 'string') then
++    raise exception 'turns are a list of {who, text}' using errcode = '22023';
++  end if;
++  return coalesce((select jsonb_agg(jsonb_build_object('who', t ->> 'who',
++                                                       'text', private.mask_sensitive(btrim(regexp_replace(t ->> 'text', '[[:space:][:cntrl:]]+', ' ', 'g'))))
++                                    order by n)
++                   from jsonb_array_elements(p_turns) with ordinality x (t, n)), '[]'::jsonb);
++end;
++$$;
++revoke execute on function private.receptionist_turns(jsonb) from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- the typed chat (DS-3's driver)
++
++-- Begin (D-f): the contact, the answered call and the live session. Answers {session, gen, call, contact}, or null for a client in Deleted.
++create function public.demo_chat_begin(p_client_id bigint, p_first_name text) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client public.clients;
++  v_name text := coalesce(nullif(btrim(p_first_name), ''), 'Demo caller');
++  v_phone text;
++  v_bulk text;
++  v_contact bigint;
++  v_call bigint;
++  v_session uuid;
++begin
++  if p_client_id is null or v_name !~ '^[[:alpha:]]([[:alpha:]''’ -]{0,48}[[:alpha:]])?$' then
++    raise exception 'a client, and a first name of letters (at most 50) or none' using errcode = '22023';
++  end if;
++  select * into v_client from public.clients c where c.id = p_client_id;
++  if v_client.deleted_at is not null then
++    return null; -- EN100: nothing is written for a client in Deleted
++  end if;
++  if not exists (select 1 from public.demo_prospects d join public.agencies a on a.id = d.agency_id
++                 where d.client_id = p_client_id and d.agency_id = v_client.agency_id and not a.is_demo) then
++    raise exception 'This client has no demo line.' using errcode = 'DM002';
++  end if;
++
++  -- D-g: only a fictional number, the first one free, under import_contacts' own per-client lock (taken before the match, as
++  -- receptionist_book does), so two chats never share one
++  perform pg_advisory_xact_lock(hashtextextended('import_contacts:' || p_client_id, 0));
++  select n.phone into v_phone
++  from (select '+1610555' || lpad(i::text, 4, '0') as phone, i from generate_series(100, 199) i) n
++  where not exists (select 1 from public.contacts k where k.client_id = p_client_id and k.phone = n.phone)
++  order by n.i limit 1;
++  if v_phone is null then
++    raise exception 'This demo has used its 100 chats. Start a new prospect for more.' using errcode = 'DM004';
++  end if;
++  v_bulk := current_setting('engine.bulk', true);
++  select i.contact_id into v_contact
++  from public.import_contacts(p_client_id, jsonb_build_array(jsonb_build_object('first_name', v_name, 'phone', v_phone, 'source', 'Typed demo', 'lead', true)), true) i;
++  -- the import turns engine.bulk on for the rest of the transaction; the chat's own events must still fire
++  perform set_config('engine.bulk', coalesce(v_bulk, ''), true);
++
++  -- answered in its first write: a call never unanswered is no missed call and gives no consent (call_record)
++  v_call := public.call_record(p_client_id, jsonb_build_object('provider', 'demo', 'provider_call_id', gen_random_uuid()::text, 'direction', 'in',
++                                                             'contact_id', v_contact, 'answered', true, 'contact_new', true, 'started_at', now()));
++  update public.calls c set handled_by = 'receptionist' where c.id = v_call and c.client_id = p_client_id;
++  insert into public.receptionist_sessions (client_id, call_id, contact_id, kind, caller_sha256, caller_verified, key_sha256, key_used_at,
++                                            notice_sent_at, socket_gen)
++  values (p_client_id, v_call, v_contact, 'live', private.phone_hash(v_phone), false, sha256(extensions.gen_random_bytes(32)), now(), now(), 1)
++  returning id into v_session;
++  return jsonb_build_object('session', v_session, 'gen', 1, 'call', v_call, 'contact', v_contact);
++end;
++$$;
++revoke execute on function public.demo_chat_begin(bigint, text) from public, anon, authenticated;
++grant execute on function public.demo_chat_begin(bigint, text) to service_role;
++
++-- Each line: the masked turns so far and the brain state.
++create function public.receptionist_text_save(p_client_id bigint, p_session uuid, p_gen int, p_turns jsonb, p_brain jsonb) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if p_client_id is null or p_session is null or p_gen is null then
++    raise exception 'a client, a session and its generation' using errcode = '22023';
++  end if;
++  perform private.receptionist_live(p_client_id, p_session, p_gen);
++  update public.receptionist_sessions s set turns = private.receptionist_turns(p_turns), brain = p_brain
++  where s.id = p_session and s.client_id = p_client_id;
++end;
++$$;
++revoke execute on function public.receptionist_text_save(bigint, uuid, int, jsonb, jsonb) from public, anon, authenticated;
++grant execute on function public.receptionist_text_save(bigint, uuid, int, jsonb, jsonb) to service_role;
++
++-- The end (§4.3): p_end holds outcome (RECEPTIONIST_OUTCOMES; answered when missing), next, handover_reason, life_safety, turns, actions and
++-- ai_cost_microcents. Answers the call's id, or null when nothing was written (ended already, or a client in Deleted).
++create function public.receptionist_session_end(p_client_id bigint, p_session uuid, p_gen int, p_end jsonb) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.receptionist_sessions;
++  v_turns jsonb;
++  v_seconds int;
++  v_outcome text := coalesce(p_end ->> 'outcome', 'answered');
++begin
++  if p_client_id is null or p_session is null or p_gen is null or jsonb_typeof(p_end) is distinct from 'object' then
++    raise exception 'a client, a session and its generation, and the end' using errcode = '22023';
++  end if;
++  if exists (select 1 from public.clients x where x.id = p_client_id and x.deleted_at is not null) then
++    return null; -- EN100
++  end if;
++  select * into s from public.receptionist_sessions x where x.id = p_session and x.client_id = p_client_id for update;
++  if s.ended_at is not null then
++    return null; -- once: the End button, the brain's end and a resumed tab may all ask
++  end if;
++  s := private.receptionist_live(p_client_id, p_session, p_gen);
++  v_turns := private.receptionist_turns(coalesce(nullif(p_end -> 'turns', 'null'::jsonb), s.turns));
++  v_seconds := greatest(0, floor(extract(epoch from now() - s.started_at)))::int;
++
++  update public.receptionist_sessions x set
++    ended_at = now(), seconds = v_seconds, outcome = v_outcome, next = nullif(p_end -> 'next', 'null'::jsonb),
++    handover_reason = p_end ->> 'handover_reason', life_safety = coalesce((p_end ->> 'life_safety')::boolean, false), turns = v_turns,
++    actions = coalesce(nullif(p_end -> 'actions', 'null'::jsonb), x.actions),
++    ai_cost_microcents = coalesce((p_end ->> 'ai_cost_microcents')::bigint, 0), brain = null
++  where x.id = s.id;
++  update public.calls c set outcome = v_outcome, duration_seconds = v_seconds where c.id = s.call_id and c.client_id = p_client_id;
++  insert into public.call_transcripts (call_id, client_id, origin, status, source_ref, body)
++  select s.call_id, p_client_id, 'receptionist', 'done', null,
++         left(coalesce(string_agg(case t ->> 'who' when 'caller' then 'Caller: ' else 'Receptionist: ' end || (t ->> 'text'), E'\n' order by n), ''), 60000)
++  from jsonb_array_elements(v_turns) with ordinality x (t, n)
++  on conflict (call_id) do nothing;
++  return s.call_id;
++end;
++$$;
++revoke execute on function public.receptionist_session_end(bigint, uuid, int, jsonb) from public, anon, authenticated;
++grant execute on function public.receptionist_session_end(bigint, uuid, int, jsonb) to service_role;
++
++-- A message (§4.4): the take_message tool's live executor (DS-3). p_value is what code carried (the address, or a call back's own words).
++create function public.receptionist_message_take(p_client_id bigint, p_session uuid, p_gen int, p_value text) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.receptionist_sessions;
++  v_to uuid;
++  v_name text;
++  v_value text := nullif(btrim(left(btrim(private.mask_sensitive(regexp_replace(coalesce(p_value, ''), '[[:space:][:cntrl:]]+', ' ', 'g'))), 300)), '');
++  v_task bigint;
++begin
++  if p_client_id is null or p_session is null or p_gen is null then
++    raise exception 'a client, a session and its generation' using errcode = '22023';
++  end if;
++  s := private.receptionist_live(p_client_id, p_session, p_gen);
++  -- message_to while they still reach the client, else the agency's first owner (as receptionist_gap_add picks one)
++  select r.message_to into v_to from public.receptionist_settings r
++  where r.client_id = p_client_id and p_client_id in (select private.client_ids_of(r.message_to));
++  if v_to is null then
++    select m.user_id into v_to from public.clients c join public.agency_members m on m.agency_id = c.agency_id and m.role = 'owner'
++    where c.id = p_client_id order by m.created_at, m.id limit 1;
++  end if;
++  select k.first_name into v_name from public.contacts k where k.id = s.contact_id and k.client_id = p_client_id;
++  insert into public.tasks (client_id, contact_id, title, assignee_user_id, engine_key)
++  values (p_client_id, s.contact_id, format('Call back %s: left a message with the receptionist', coalesce(nullif(btrim(v_name), ''), 'the caller')),
++          v_to, 'receptionist_message:' || p_session)
++  on conflict (client_id, engine_key) do nothing
++  returning id into v_task;
++  if v_task is null then
++    raise exception 'This call already took a message.' using errcode = 'DM003';
++  end if;
++  if v_value is not null and s.contact_id is not null then
++    perform private.receptionist_note(p_client_id, s.contact_id, s.call_id, 'Message for the team: ' || v_value);
++  end if;
++  -- shortcut: past the session's 15 actions the action is not listed (the task still is); RXa-4 records actions in one place
++  update public.receptionist_sessions x
++  set actions = x.actions || jsonb_build_array(jsonb_build_object('tool', 'take_message', 'ok', true, 'at', now(), 'ids', jsonb_build_object('task_id', v_task)))
++  where x.id = s.id and jsonb_array_length(x.actions) < 15;
++  return v_task;
++end;
++$$;
++revoke execute on function public.receptionist_message_take(bigint, uuid, int, text) from public, anon, authenticated;
++grant execute on function public.receptionist_message_take(bigint, uuid, int, text) to service_role;
+diff --git a/supabase/tests/demo_line.test.sql b/supabase/tests/demo_line.test.sql
+new file mode 100644
+index 00000000..47b22cbc
+--- /dev/null
++++ b/supabase/tests/demo_line.test.sql
+@@ -0,0 +1,361 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
++-- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
++create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
++create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
++insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
++select plan(90);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
++-- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
++-- block that refuses to run outside this file's transaction.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task DS-2 (demo-sprint-spec.md §2 D-a to D-h, §4.3, §4.4, §9 DS-2): the demo line's data.
++--  * demo_prospects: agency owners read their agency's rows (clients in Deleted left out); only definers write them; one live per agency.
++--  * demo_prospect_save and demo_prospect_live (owners, MFA, require_client_access first): the row, then with a calendar the receptionist
++--    settings and live (the others in the agency not live); a client marked as Trifecta's own, never in the demo workspace.
++--  * demo_chat_begin (service role): the contact (555-0100 to 0199, "Typed demo", a lead), the answered call of provider demo (no call.missed,
++--    no consent), the live session at generation 1 with its key spent; DM002 without a prospect or in the demo workspace, DM004 after 100.
++--  * receptionist_text_save, receptionist_session_end, receptionist_message_take (service role): the session's generation, not ended (RC023);
++--    the end once (an ended session answers null) with the transcript and the call's outcome; one message a session (DM003).
++-- Fixtures (superuser, C296; rolled back):
++-- M = first owner of agency 1   A = admin of agency 1   S = staff of agency 1, assigned to P   O = owner of agency 2 (the demo workspace)
++-- Agency 1: P and Q (marked as Trifecta's own by M below), N (a client's own account), R (own, no prospect), Z (own, a prospect, then
++-- Deleted). Agency 2 (is_demo): D (own, a prospect). Calendars: P's "Service visits" (service menu) and an inactive one, Q's and R's.
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('44444444-4444-4444-4444-444444444444'),
++  ('33333333-3333-3333-3333-333333333333');
++insert into agencies (name, is_demo) values ('agency-1', false), ('agency-2', true);
++insert into agency_members (agency_id, user_id, role, created_at)
++  select a.id, v.u::uuid, v.r, now() - v.age from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner', interval '2 days'),
++               ('agency-1', '22222222-2222-2222-2222-222222222222', 'admin', interval '1 day'),
++               ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff', interval '1 day'),
++               ('agency-2', '33333333-3333-3333-3333-333333333333', 'owner', interval '1 day')) v (n, u, r, age) on v.n = a.name;
++insert into clients (agency_id, name, timezone)
++  select a.id, v.c, 'America/New_York' from agencies a
++  join (values ('agency-1', 'P'), ('agency-1', 'Q'), ('agency-1', 'N'), ('agency-1', 'R'), ('agency-1', 'Z'), ('agency-2', 'D')) v (n, c) on v.n = a.name;
++insert into client_plans (client_id, internal) select id, true from clients where name in ('R', 'Z', 'D');
++insert into client_assignments (agency_id, client_id, user_id)
++  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'P';
++insert into calendars (client_id, name, slug, type, duration_min, slot_interval_min, min_notice_min, max_days_ahead, active)
++  select c.id, 'Service visits', v.slug, 'service_menu', 60, 60, 0, 60, v.active from clients c
++  join (values ('P', 'visits-p', true), ('P', 'off-p', false), ('Q', 'visits-q', true), ('R', 'visits-r', true)) v (n, slug, active) on v.n = c.name;
++insert into demo_prospects (agency_id, client_id, business_name, trade)
++  select agency_id, id, name || ' Heating', 'hvac' from clients where name in ('Z', 'D');
++update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where name = 'Z';
++
++create temp table fx as
++select (select id from clients where name = 'P') as p, (select id from clients where name = 'Q') as q, (select id from clients where name = 'N') as n,
++       (select id from clients where name = 'R') as r, (select id from clients where name = 'Z') as z, (select id from clients where name = 'D') as d,
++       (select id from calendars where slug = 'visits-p') as cal_p, (select id from calendars where slug = 'off-p') as off_p,
++       (select id from calendars where slug = 'visits-q') as cal_q, (select id from calendars where slug = 'visits-r') as cal_r,
++       null::jsonb as b1, null::jsonb as b2, null::jsonb as b3, null::jsonb as b4, null::bigint as task1, null::bigint as task2, null::bigint as task3, null::timestamptz as ended1;
++grant select, update on fx to authenticated, service_role;
++
++create function pg_temp.as_user(p_user text, p_aal text default 'aal2') returns void language sql as $$
++  select set_config('request.jwt.claims', format('{"sub":"%s","session_id":"%s","aal":"%s","role":"authenticated"}', p_user, p_user, p_aal), true);
++  select set_config('role', 'authenticated', true);
++$$;
++create function pg_temp.as_m() returns void language sql as $$ select pg_temp.as_user('11111111-1111-1111-1111-111111111111') $$;
++create function pg_temp.as_a() returns void language sql as $$ select pg_temp.as_user('22222222-2222-2222-2222-222222222222') $$;
++create function pg_temp.as_s() returns void language sql as $$ select pg_temp.as_user('44444444-4444-4444-4444-444444444444') $$;
++create function pg_temp.as_o() returns void language sql as $$ select pg_temp.as_user('33333333-3333-3333-3333-333333333333') $$;
++-- the owner's form (DS-4): step 1 without a calendar, Save with the "Service visits" calendar
++create function pg_temp.save(p_client bigint, p_calendar bigint default null, p_name text default 'Comfort Air', p_trade text default 'hvac',
++                             p_words text[] default array['no heat', ' heat is out ', ''], p_phone text default '+16105551234',
++                             p_zone text default 'America/New_York') returns bigint language sql as $$
++  select public.demo_prospect_save(p_client, p_name, p_phone, 'https://comfortair.example.com', p_trade, 'Allentown, PA', 8900, 'diagnostic',
++                                   p_words, '+16105559876', p_zone, p_calendar);
++$$;
++create function pg_temp.sess(p_begin jsonb) returns uuid language sql as $$ select (p_begin ->> 'session')::uuid $$;
++create function pg_temp.turns() returns jsonb language sql as $$
++  select '[{"who": "caller", "text": "My furnace   stopped,\ncard 4111 1111 1111 1111"}, {"who": "receptionist", "text": "I can find a time."}]'::jsonb
++$$;
++
++-- ---------------------------------------------------------------- the table, the column and the grants
++
++select ok((select relrowsecurity from pg_class where oid = 'public.demo_prospects'::regclass), 'row-level security is on for demo_prospects');
++select is((select array_agg(has_table_privilege(r, 'public.demo_prospects', p) order by r, p)
++           from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['delete', 'insert', 'select', 'update']) p),
++  array[false, false, false, false, false, false, true, false, false, false, true, false], 'members and the service role read it; only definers write it');
++select is((select array_agg(cmd::text) from pg_policies where tablename = 'demo_prospects'), array['SELECT'], 'its only policy reads');
++select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
++           from unnest(array['public.demo_prospect_live(bigint)',
++                             'public.demo_prospect_save(bigint, text, text, text, text, text, integer, text, text[], text, text, bigint)']) f,
++                unnest(array['anon', 'authenticated', 'service_role']) r),
++  array[false, true, false, false, true, false], 'members run save and live (each checks who they are); anon and the service role neither');
++select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
++           from unnest(array['public.demo_chat_begin(bigint, text)', 'public.receptionist_message_take(bigint, uuid, integer, text)',
++                             'public.receptionist_session_end(bigint, uuid, integer, jsonb)',
++                             'public.receptionist_text_save(bigint, uuid, integer, jsonb, jsonb)', 'private.receptionist_turns(jsonb)']) f,
++                unnest(array['anon', 'authenticated', 'service_role']) r),
++  array[false, false, false, false, false, true, false, false, true, false, false, true, false, false, true],
++  'begin, text save, end and message take are the service role''s only; the turns helper no API role''s');
++select is((select count(*) from pg_proc p where p.oid in ('public.demo_prospect_live(bigint)'::regprocedure,
++             'public.demo_prospect_save(bigint, text, text, text, text, text, integer, text, text[], text, text, bigint)'::regprocedure,
++             'public.demo_chat_begin(bigint, text)'::regprocedure, 'public.receptionist_message_take(bigint, uuid, integer, text)'::regprocedure,
++             'public.receptionist_session_end(bigint, uuid, integer, jsonb)'::regprocedure,
++             'public.receptionist_text_save(bigint, uuid, integer, jsonb, jsonb)'::regprocedure)
++             and p.prosecdef and p.proconfig @> array['search_path=""']), 6::bigint, 'the six are security definers with search_path ''''');
++select is((select count(*) from pg_proc where proname in ('demo_prospect_save', 'demo_prospect_live', 'demo_chat_begin', 'receptionist_text_save',
++                                                         'receptionist_session_end', 'receptionist_message_take', 'receptionist_turns')),
++  7::bigint, 'one signature each (no overload)');
++select is(array[has_column_privilege('authenticated', 'public.receptionist_sessions', 'brain', 'select'),
++                has_column_privilege('service_role', 'public.receptionist_sessions', 'brain', 'select')],
++  array[false, true], 'members never read a session''s brain state; the service role does');
++select throws_ok($$insert into receptionist_sessions (client_id, kind, brain) select p, 'test_text', jsonb_build_object('x', repeat('a', 60000)) from fx$$,
++  '23514', null, 'a brain state over 60,000 characters is refused');
++select throws_ok($$insert into receptionist_sessions (client_id, kind, brain) select p, 'test_text', '[1]' from fx$$,
++  '23514', null, 'a brain state is an object');
++
++-- ---------------------------------------------------------------- the client: Trifecta's own, with the AI tier (D-a)
++
++select pg_temp.as_m();
++select lives_ok($$select client_internal_set((select p from fx), true), client_internal_set((select q from fx), true),
++                         client_plan_set((select p from fx), 'starter', '{}', 'growth', false)$$,
++  'an owner marks P and Q as Trifecta''s own, and client_plan_set gives the internal P the AI tier (it accepts an internal client)');
++reset role;
++select is((select array[ai_step_facts(p) ->> 'addon', ai_step_facts(p) ->> 'tier', ai_step_facts(q) ->> 'addon'] from fx), array['true', 'growth', 'false'],
++  'ai_step_facts(the demo client).addon is true with the tier (Q has none yet)');
++
++-- ---------------------------------------------------------------- save: who, and what is refused
++
++select pg_temp.as_s();
++select throws_ok(format('select pg_temp.save(%s)', (select p from fx)), 'DM001', 'Only an agency owner can set up the demo line.', 'staff on the client are refused');
++select pg_temp.as_a();
++select throws_ok(format('select pg_temp.save(%s)', (select p from fx)), 'DM001', 'Only an agency owner can set up the demo line.', 'an admin is refused');
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
++select throws_ok(format('select pg_temp.save(%s)', (select p from fx)), '42501', 'client not found', 'an owner without MFA reaches nothing');
++select pg_temp.as_o();
++select throws_ok(format('select pg_temp.save(%s)', (select p from fx)), '42501', 'client not found', 'another agency''s owner reaches nothing');
++select throws_ok(format('select pg_temp.save(%s)', (select d from fx)), '22023', null, 'never in the demo workspace');
++select pg_temp.as_m();
++select throws_ok(format('select pg_temp.save(%s)', (select n from fx)), '22023', null, 'never on a client that is not Trifecta''s own');
++select throws_ok(format('select pg_temp.save(%s, p_zone => %L)', (select p from fx), 'Mars/Olympus'), '22023', 'not a time zone', 'a time zone that does not exist');
++select throws_ok(format('select pg_temp.save(%s, %s)', (select p from fx), (select cal_r from fx)), 'P0002', 'calendar not found', 'another client''s calendar');
++select throws_ok(format('select pg_temp.save(%s, %s)', (select p from fx), (select off_p from fx)), 'P0002', 'calendar not found', 'an inactive calendar');
++select throws_ok(format('select pg_temp.save(%s, p_words => %L)', (select p from fx), (select array_agg('word ' || i) from generate_series(1, 21) i)),
++  '23514', null, 'at most 20 urgent phrases');
++select throws_ok(format('select pg_temp.save(%s, p_words => %L)', (select p from fx), array['ok', E'a\tb']), '23514', null, 'a phrase holds no control character');
++select throws_ok(format('select pg_temp.save(%s, p_phone => %L)', (select p from fx), '610-555-1234'), '23514', null, 'the business phone is E.164');
++select throws_ok(format('select pg_temp.save(%s, p_trade => %L)', (select p from fx), 'pool'), '23514', null, 'a trade from the list');
++reset role;
++select is((select count(*) from demo_prospects), 2::bigint, 'the refusals wrote nothing');
++
++-- ---------------------------------------------------------------- save: step 1, then Save (D-e)
++
++select pg_temp.as_m();
++select lives_ok(format('select pg_temp.save(%s)', (select p from fx)), 'step 1: the owner saves the row');
++reset role;
++select is((select format('%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s', agency_id = (select agency_id from clients where name = 'P'), business_name, business_phone,
++                         website, trade, area, fee_cents, fee_label, urgent_words, on_call_phone, timezone, live)
++           from demo_prospects where client_id = (select p from fx)),
++  't|Comfort Air|+16105551234|https://comfortair.example.com|hvac|Allentown, PA|8900|diagnostic|{"no heat","heat is out"}|+16105559876|America/New_York|f',
++  '... the row as typed, the phrases trimmed and blanks dropped, not live');
++select is((select created_by::text from demo_prospects where client_id = (select p from fx)), '11111111-1111-1111-1111-111111111111', '... made by the owner');
++select is((select count(*) from receptionist_settings where client_id = (select p from fx)), 0::bigint, '... and no receptionist settings yet');
++select pg_temp.as_m();
++select lives_ok(format('select pg_temp.save(%s, %s)', (select p from fx), (select cal_p from fx)), 'Save: with the calendar');
++reset role;
++select is((select live from demo_prospects where client_id = (select p from fx)), true, '... the row is live');
++select is((select format('%s|%s|%s|%s|%s|%s', status, template_key, allowed_calendars = array[(select cal_p from fx)], allowed_fields, on_call, message_to)
++           from receptionist_settings where client_id = (select p from fx)),
++  'draft|hvac|t|{contact.first_name,contact.last_name}|{11111111-1111-1111-1111-111111111111}|11111111-1111-1111-1111-111111111111',
++  '... and the settings: draft, the trade''s template, the one calendar, the names, the owner on call and taking messages');
++select pg_temp.as_m();
++select lives_ok(format('select pg_temp.save(%s, %s, %L, %L)', (select p from fx), (select cal_p from fx), 'Comfort Air Pros', 'plumbing'), 'Edit: Save again');
++reset role;
++select is((select array[count(*)::text, min(business_name), min(trade), min(r.template_key), (select count(*)::text from receptionist_settings x where x.client_id = d.client_id)]
++           from demo_prospects d join receptionist_settings r on r.client_id = d.client_id where d.client_id = (select p from fx) group by d.client_id),
++  array['1', 'Comfort Air Pros', 'plumbing', 'plumbing', '1'], '... updates in place: one row, one settings row');
++select pg_temp.as_m();
++select lives_ok(format('select pg_temp.save(%s, %s, %L, %L)', (select q from fx), (select cal_q from fx), 'Bright Electric', 'electrical'),
++  'a second prospect saved');
++reset role;
++select is((select template_key from receptionist_settings where client_id = (select q from fx)), 'generic', '... a trade without its own pack has the generic template');
++select is((select array_agg(business_name || ' ' || live order by business_name) from demo_prospects where agency_id = (select agency_id from clients where name = 'P')),
++  array['Bright Electric true', 'Comfort Air Pros false', 'Z Heating false'], '... and is the one live: the switch');
++
++-- ---------------------------------------------------------------- Make live (D-e 4)
++
++select pg_temp.as_a();
++select throws_ok(format('select demo_prospect_live(%s)', (select p from fx)), 'DM001', 'Only an agency owner can set up the demo line.', 'Make live: an admin is refused');
++select pg_temp.as_s();
++select throws_ok(format('select demo_prospect_live(%s)', (select p from fx)), 'DM001', 'Only an agency owner can set up the demo line.', 'staff on the client are refused');
++select throws_ok(format('select demo_prospect_live(%s)', (select q from fx)), '42501', 'client not found', 'staff not on the client reach nothing');
++select pg_temp.as_m();
++select throws_ok(format('select demo_prospect_live(%s)', (select r from fx)), 'DM002', 'This client has no demo line.', 'a client with no prospect');
++select lives_ok(format('select demo_prospect_live(%s), demo_prospect_live(%1$s)', (select p from fx)), 'the owner makes P live again (twice)');
++reset role;
++select is((select array_agg(business_name || ' ' || live order by business_name) from demo_prospects where agency_id = (select agency_id from clients where name = 'P')),
++  array['Bright Electric false', 'Comfort Air Pros true', 'Z Heating false'], '... P is the one live; nothing else changed');
++select throws_ok($$update demo_prospects set live = true where client_id = (select q from fx)$$, '23505', null, 'the table keeps one live per agency');
++
++-- ---------------------------------------------------------------- who reads the rows
++
++select pg_temp.as_m();
++create temp table seen as select 'M' as who, array_agg(business_name order by business_name) as names from demo_prospects;
++select pg_temp.as_a();
++insert into seen select 'A', array_agg(business_name order by business_name) from demo_prospects;
++select pg_temp.as_s();
++insert into seen select 'S', array_agg(business_name order by business_name) from demo_prospects;
++select pg_temp.as_o();
++insert into seen select 'O', array_agg(business_name order by business_name) from demo_prospects;
++reset role;
++select is((select array_agg(who || ': ' || coalesce(array_to_string(names, ', '), '-') order by who) from seen),
++  array['A: -', 'M: Bright Electric, Comfort Air Pros', 'O: D Heating', 'S: -'],
++  'owners read their agency''s prospects (a client in Deleted left out); admins and staff none');
++
++-- ---------------------------------------------------------------- begin (D-f)
++
++set local role service_role;
++select throws_ok(format('select demo_chat_begin(%s, null)', (select r from fx)), 'DM002', 'This client has no demo line.', 'begin: a client with no prospect');
++select throws_ok(format('select demo_chat_begin(%s, null)', (select d from fx)), 'DM002', 'This client has no demo line.', 'begin: never in the demo workspace');
++select is(demo_chat_begin((select z from fx), null), null::jsonb, 'begin: a client in Deleted gets nothing');
++select throws_ok(format('select demo_chat_begin(%s, %L)', (select p from fx), 'Ana1'), '22023', null, 'a first name of letters only');
++update fx set b1 = demo_chat_begin(p, ' Ana ');
++reset role;
++select is((select count(*) from calls where client_id in (select z from fx union select d from fx union select r from fx)), 0::bigint, '... the refusals wrote nothing');
++select is((select array[b1 ->> 'gen', (b1 ? 'session')::text, (b1 ? 'call')::text, (b1 ? 'contact')::text] from fx), array['1', 'true', 'true', 'true'],
++  'the service role begins a chat: the session, its generation 1, the call and the contact');
++select is((select format('%s|%s|%s|%s|%s', first_name, phone, source, imported_at is null, email is null) from contacts where id = (select (b1 ->> 'contact')::bigint from fx)),
++  'Ana|+16105550100|Typed demo|t|t', '... the contact: the typed name, the first fictional number, "Typed demo", a lead, no email');
++select is((select format('%s|%s|%s|%s|%s|%s|%s', provider, direction, answered, handled_by, contact_new, contact_id = (select (b1 ->> 'contact')::bigint from fx), outcome is null)
++           from calls where id = (select (b1 ->> 'call')::bigint from fx)),
++  'demo|in|t|receptionist|t|t|t', '... the call: provider demo, in, answered, the receptionist''s, its contact new');
++select is((select format('%s|%s|%s|%s|%s|%s|%s|%s|%s', kind, socket_gen, key_used_at is not null, key_sha256 is not null, notice_sent_at is not null, caller_verified,
++                         socket_open_at is null, call_id = (select (b1 ->> 'call')::bigint from fx), contact_id = (select (b1 ->> 'contact')::bigint from fx))
++           from receptionist_sessions where id = (select pg_temp.sess(b1) from fx)),
++  'live|1|t|t|t|f|t|t|t', '... the session: live at generation 1, its key spent, the notice sent, the caller unverified');
++select is((select count(*) from private.automation_events where client_id = (select p from fx) and kind = 'call.missed'), 0::bigint, '... no call.missed event');
++select is((select count(*) from consents where client_id = (select p from fx)), 0::bigint, '... and no consent row');
++select is((select count(*) from activities where contact_id = (select (b1 ->> 'contact')::bigint from fx) and type = 'call'), 1::bigint,
++  '... the call is on the contact''s timeline');
++set local role service_role;
++update fx set b2 = demo_chat_begin(p, null), b3 = demo_chat_begin(p, 'Bo');
++reset role;
++select is((select array_agg(k.first_name || ' ' || k.phone order by k.phone) from contacts k where k.client_id = (select p from fx)),
++  array['Ana +16105550100', 'Demo caller +16105550101', 'Bo +16105550102'], 'each chat takes the next free number; no name is "Demo caller"');
++
++-- ---------------------------------------------------------------- each line saved
++
++set local role service_role;
++select lives_ok(format('select receptionist_text_save(%s, %L, 1, pg_temp.turns(), %L)', (select p from fx), (select pg_temp.sess(b1) from fx), '{"asks": 2}'),
++  'text save: the turns and the brain state');
++reset role;
++select is((select array[turns::text, brain::text] from receptionist_sessions where id = (select pg_temp.sess(b1) from fx)),
++  array[jsonb_build_array(jsonb_build_object('who', 'caller', 'text', 'My furnace stopped, card ' || private.mask_sensitive('4111 1111 1111 1111')),
++                          jsonb_build_object('who', 'receptionist', 'text', 'I can find a time.'))::text, '{"asks": 2}'],
++  '... stored masked, each line on one line');
++select isnt((select turns::text from receptionist_sessions where id = (select pg_temp.sess(b1) from fx)) ~ '4111 1111 1111 1111', true, '... the card number is not kept');
++set local role service_role;
++select throws_ok(format('select receptionist_text_save(%s, %L, 2, %L, null)', (select p from fx), (select pg_temp.sess(b1) from fx), '[]'), 'RC023', 'This call has ended.',
++  'an older or other generation is refused');
++select throws_ok(format('select receptionist_text_save(%s, %L, 1, %L, null)', (select q from fx), (select pg_temp.sess(b1) from fx), '[]'), 'RC023', 'This call has ended.',
++  'another client''s session is refused');
++select throws_ok(format('select receptionist_text_save(%s, %L, 1, %L, null)', (select p from fx), (select pg_temp.sess(b1) from fx), '[{"who": "model", "text": "x"}]'),
++  '22023', null, 'a turn is the caller''s or the receptionist''s');
++select throws_ok(format('select receptionist_text_save(%s, %L, 1, %L, null)', (select p from fx), (select pg_temp.sess(b1) from fx), '{"who": "caller"}'),
++  '22023', null, 'turns are a list');
++
++-- ---------------------------------------------------------------- a message (§4.4)
++
++update fx set task1 = receptionist_message_take(p, pg_temp.sess(b1), 1, E'Call me back about the furnace,\n card 4111 1111 1111 1111');
++reset role;
++select is((select format('%s|%s|%s|%s|%s', t.title, t.assignee_user_id, t.contact_id = (select (b1 ->> 'contact')::bigint from fx), t.due_at is null, t.done_at is null)
++           from tasks t where t.id = (select task1 from fx)),
++  'Call back Ana: left a message with the receptionist|11111111-1111-1111-1111-111111111111|t|t|t',
++  'message take: a task for message_to on the contact');
++select is((select array_agg(body ->> 'text') from activities where contact_id = (select (b1 ->> 'contact')::bigint from fx) and type = 'note'),
++  array['Message for the team: Call me back about the furnace, card ' || private.mask_sensitive('4111 1111 1111 1111')], '... the message masked on the contact''s timeline');
++select is((select format('%s|%s|%s', jsonb_array_length(actions), actions -> 0 ->> 'tool', actions #>> '{0,ids,task_id}' = (select task1 from fx)::text)
++           from receptionist_sessions where id = (select pg_temp.sess(b1) from fx)),
++  '1|take_message|t', '... and the action on the session');
++set local role service_role;
++select throws_ok(format('select receptionist_message_take(%s, %L, 1, null)', (select p from fx), (select pg_temp.sess(b1) from fx)), 'DM003', 'This call already took a message.',
++  'a second message on the session is refused');
++select throws_ok(format('select receptionist_message_take(%s, %L, 0, null)', (select p from fx), (select pg_temp.sess(b2) from fx)), 'RC023', 'This call has ended.',
++  'an older generation is refused');
++reset role;
++select is((select count(*) from tasks where client_id = (select p from fx)), 1::bigint, '... one task in all');
++update receptionist_settings set message_to = '22222222-2222-2222-2222-222222222222' where client_id = (select p from fx);
++set local role service_role;
++update fx set task2 = receptionist_message_take(p, pg_temp.sess(b2), 1, null);
++select is((select t.assignee_user_id::text from tasks t where t.id = (select task2 from fx)), '22222222-2222-2222-2222-222222222222', 'the task goes to message_to');
++reset role;
++update receptionist_settings set message_to = '33333333-3333-3333-3333-333333333333' where client_id = (select p from fx);
++set local role service_role;
++update fx set task3 = receptionist_message_take(p, pg_temp.sess(b3), 1, null);
++select is((select t.assignee_user_id::text from tasks t where t.id = (select task3 from fx)), '11111111-1111-1111-1111-111111111111', '... else, when message_to cannot reach the client, the agency''s first owner');
++reset role;
++select is((select array_agg(t.title order by t.id) from tasks t where t.client_id = (select p from fx) and t.id <> (select task1 from fx)),
++  array['Call back Demo caller: left a message with the receptionist', 'Call back Bo: left a message with the receptionist'], '... each with the caller''s name');
++
++-- ---------------------------------------------------------------- the end (§4.3)
++
++set local role service_role;
++select is(receptionist_session_end((select p from fx), (select pg_temp.sess(b1) from fx), 1,
++                                   jsonb_build_object('outcome', 'message_taken', 'next', jsonb_build_object('kind', 'hang_up'), 'handover_reason', null,
++                                                      'life_safety', false, 'turns', pg_temp.turns(), 'ai_cost_microcents', 1234)),
++  (select (b1 ->> 'call')::bigint from fx), 'end: answers the call');
++reset role;
++update fx set ended1 = (select ended_at from receptionist_sessions where id = (select pg_temp.sess(b1) from fx));
++select is((select format('%s|%s|%s|%s|%s|%s|%s|%s', ended_at is not null, seconds >= 0, outcome, next, life_safety, ai_cost_microcents, brain is null, jsonb_array_length(actions))
++           from receptionist_sessions where id = (select pg_temp.sess(b1) from fx)),
++  't|t|message_taken|{"kind": "hang_up"}|f|1234|t|1', '... the session ended with its outcome, next and cost; the brain state dropped, the actions kept');
++select is((select format('%s|%s', c.outcome, c.duration_seconds = s.seconds) from calls c join receptionist_sessions s on s.call_id = c.id
++           where s.id = (select pg_temp.sess(b1) from fx)),
++  'message_taken|t', '... the call''s outcome and length');
++select is((select format('%s|%s|%s|%s', origin, status, source_ref is null, body) from call_transcripts where call_id = (select (b1 ->> 'call')::bigint from fx)),
++  E'receptionist|done|t|Caller: My furnace stopped, card ' || private.mask_sensitive('4111 1111 1111 1111') || E'\nReceptionist: I can find a time.',
++  '... and one transcript of the masked turns, the receptionist''s, done');
++set local role service_role;
++select is(receptionist_session_end((select p from fx), (select pg_temp.sess(b1) from fx), 1, '{"outcome": "booked"}'), null::bigint, 'end again answers null');
++reset role;
++select is((select format('%s|%s|%s', (select count(*) from call_transcripts where client_id = (select p from fx)), s.outcome, s.ended_at = (select ended1 from fx))
++           from receptionist_sessions s where s.id = (select pg_temp.sess(b1) from fx)),
++  '1|message_taken|t', '... and changes nothing');
++set local role service_role;
++select throws_ok(format('select receptionist_text_save(%s, %L, 1, %L, null)', (select p from fx), (select pg_temp.sess(b1) from fx), '[]'), 'RC023', 'This call has ended.',
++  'text save on an ended session is refused');
++select throws_ok(format('select receptionist_session_end(%s, %L, 2, %L)', (select p from fx), (select pg_temp.sess(b2) from fx), '{}'), 'RC023', 'This call has ended.',
++  'end at an older generation is refused');
++select throws_ok(format('select receptionist_session_end(%s, %L, 1, %L)', (select p from fx), (select pg_temp.sess(b2) from fx), '{"outcome": "great"}'), '23514', null,
++  'an outcome off the list is refused');
++reset role;
++select is((select ended_at from receptionist_sessions where id = (select pg_temp.sess(b2) from fx)), null::timestamptz, '... and writes nothing');
++set local role service_role;
++select lives_ok(format('select receptionist_session_end(%s, %L, 1, %L)', (select p from fx), (select pg_temp.sess(b2) from fx),
++                       '{"outcome": "emergency", "life_safety": true, "handover_reason": "life_safety", "actions": [], "turns": []}'),
++  'a gas chat ends');
++reset role;
++select is((select format('%s|%s|%s|%s|%s', s.outcome, s.life_safety, s.handover_reason, c.outcome, t.body = '') from receptionist_sessions s
++           join calls c on c.id = s.call_id join call_transcripts t on t.call_id = c.id where s.id = (select pg_temp.sess(b2) from fx)),
++  'emergency|t|life_safety|emergency|t', '... with life_safety, the call''s outcome emergency, and its (empty) transcript');
++
++-- ---------------------------------------------------------------- 100 chats (D-f)
++
++insert into contacts (client_id, first_name, phone) select (select p from fx), 'Filler', '+1610555' || lpad(i::text, 4, '0') from generate_series(103, 199) i;
++set local role service_role;
++select throws_ok(format('select demo_chat_begin(%s, null)', (select p from fx)), 'DM004', 'This demo has used its 100 chats. Start a new prospect for more.',
++  'the 101st chat is refused');
++reset role;
++select is((select array[(select count(*) from calls where client_id = (select p from fx)), (select count(*) from receptionist_sessions where client_id = (select p from fx))]),
++  array[3::bigint, 3::bigint], '... and writes nothing');
++delete from contacts where client_id = (select p from fx) and phone = '+16105550150';
++set local role service_role;
++update fx set b4 = demo_chat_begin(p, null);
++reset role;
++select is((select k.phone from contacts k where k.id = (select (b4 ->> 'contact')::bigint from fx)), '+16105550150', 'a freed number is taken again');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index 1cb22238..9f1b9824 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -177,6 +177,12 @@ const ALLOWED = [
+   // keeps each to their own, aal2); only then is that client reached through scopedDb, to read their token for one call and revoke it at
+   // Google (person_google_secret_read, service role only); my_google_disconnect then runs with their own session
+   "src/lib/actions/my-calendar.ts",
++  // Task DS-2 (demo-sprint-spec.md §2 D-c, §9): the demo line. Every action and page loads the prospect with the member's own session first
++  // (loadProspect: row-level security, owners of its agency only, aal2); only then is that prospect's client reached through scopedDb, for
++  // the typed chat's service-role definers (demo_chat_begin, receptionist_text_save, receptionist_session_end, receptionist_message_take,
++  // the live tools, ai_usage_add) and the setup's knowledge pages (DS-3, DS-4)
++  "src/lib/demo/**",
++  "src/lib/actions/demo-*.ts",
+ ];
+ const ADMIN_MODULE = "src/lib/supabase/admin.ts";
+ 
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index d26625ea..0f6ad837 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -203,7 +203,8 @@ const NOT_REASONS: Record<string, string> = {
+ // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them.
+ // RC (Task RXa-1, the receptionist: a session's hand-off and an owner's refusal) codes are CODE_MESSAGES too; no run meets them
+ // Task RXc-1 fix round 1: the knowledge save's BA002 (a site that asked not to be read) is the audit's CODE_MESSAGES code; no run meets it
+-const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK|RC|BA)\d{3}$/.test(code);
++// DM (Task DS-2, the demo line: an owner's refusal, a typed chat's begin and message) codes are CODE_MESSAGES; no run meets them
++const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK|RC|BA|DM)\d{3}$/.test(code);
+ 
+ function engineSources(): { file: string; text: string; sql: boolean }[] {
+   const ts = (dir: string): string[] =>
+diff --git a/tests/unit/demo/trades.test.ts b/tests/unit/demo/trades.test.ts
+new file mode 100644
+index 00000000..b0144254
+--- /dev/null
++++ b/tests/unit/demo/trades.test.ts
+@@ -0,0 +1,55 @@
++import { globSync, readFileSync } from "node:fs";
++import { expect, test } from "vitest";
++import { TRADE_FACTS, TRADES } from "@/lib/demo/trades";
++import { loadAllPacks } from "@/lib/packs/load";
++
++// Task DS-2 (demo-sprint-spec.md §3): the six trades of the demo line, their packs, gas script, prefilled urgent words and Part 2 nouns.
++
++test("the six trades, in the form's order, are the ones demo_prospects.trade accepts", () => {
++  expect(TRADES).toEqual(["hvac", "plumbing", "roofing", "electrical", "garage_door", "other"]);
++  expect(Object.keys(TRADE_FACTS)).toEqual([...TRADES]);
++  const [migration] = globSync("supabase/migrations/*_demo_line.sql");
++  expect(readFileSync(migration!, "utf8")).toContain(`trade in (${TRADES.map((t) => `'${t}'`).join(", ")})`);
++});
++
++test("each trade's pack exists (§3)", () => {
++  const keys = new Set(loadAllPacks().map((p) => p.key));
++  expect(Object.fromEntries(TRADES.map((t) => [t, TRADE_FACTS[t].pack]))).toEqual({
++    hvac: "hvac",
++    plumbing: "plumbing",
++    roofing: "roofing",
++    electrical: "job-estimate",
++    garage_door: "job-estimate",
++    other: "job-estimate",
++  });
++  for (const t of TRADES) expect(keys.has(TRADE_FACTS[t].pack), TRADE_FACTS[t].pack).toBe(true);
++});
++
++test("only HVAC and plumbing get the gas script", () => {
++  expect(TRADES.filter((t) => TRADE_FACTS[t].gas)).toEqual(["hvac", "plumbing"]);
++});
++
++test("the urgent words are §3's, and each list fits the row's check (at most 20 phrases of 1 to 60 characters, no control character)", () => {
++  expect(TRADE_FACTS.hvac.urgent).toEqual(["no heat", "heat is out", "heats out", "furnace is out", "furnace stopped", "not heating", "no ac", "ac is out", "no air"]);
++  expect(TRADE_FACTS.plumbing.urgent).toEqual(["burst pipe", "pipe burst", "water everywhere", "flooding", "sewer backup", "no hot water", "water heater leaking"]);
++  expect(TRADE_FACTS.roofing.urgent).toEqual(["roof is leaking", "water coming through", "tarp", "storm damage", "tree on the roof"]);
++  expect(TRADE_FACTS.electrical.urgent).toEqual(["no power", "sparking", "burning smell", "breaker keeps tripping"]);
++  expect(TRADE_FACTS.garage_door.urgent).toEqual(["door is stuck", "wont close", "broken spring", "car is stuck"]);
++  expect(TRADE_FACTS.other.urgent).toEqual([]);
++  for (const t of TRADES) {
++    const words = TRADE_FACTS[t].urgent;
++    expect(words.length, t).toBeLessThanOrEqual(20);
++    for (const w of words) expect(w, t).toMatch(/^[a-z][a-z ]{0,58}[a-z]$/);
++  }
++});
++
++test("each trade has a label and the Part 2 nouns", () => {
++  expect(Object.fromEntries(TRADES.map((t) => [t, [TRADE_FACTS[t].label, TRADE_FACTS[t].nouns]]))).toEqual({
++    hvac: ["HVAC", ["furnace", "AC"]],
++    plumbing: ["Plumbing", ["water heater", "leak"]],
++    roofing: ["Roofing", ["roof leak"]],
++    electrical: ["Electrical", ["panel", "outlet"]],
++    garage_door: ["Garage door", ["spring", "opener"]],
++    other: ["Other", ["visit"]],
++  });
++});

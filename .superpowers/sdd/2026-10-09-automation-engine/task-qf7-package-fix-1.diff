@@ -1,0 +1,781 @@
+diff --git a/playwright.editors.config.ts b/playwright.editors.config.ts
+index 7bc765b8..f57b98fb 100644
+--- a/playwright.editors.config.ts
++++ b/playwright.editors.config.ts
+@@ -7,6 +7,8 @@ import base from "./playwright.config";
+ export default defineConfig({
+   ...base,
+   testMatch: /\.editor\.spec\.ts$/,
++  // a failure keeps its trace (test-results/), so a load flake shows why: AUT-026 once in Firefox (QF-7 review Minor 6)
++  use: { ...base.use, trace: "retain-on-failure" },
+   projects: [
+     { name: "chromium", use: { browserName: "chromium" } },
+     { name: "firefox", use: { browserName: "firefox" } },
+diff --git a/playwright.writer.config.ts b/playwright.writer.config.ts
+index 990247f1..6ee916f1 100644
+--- a/playwright.writer.config.ts
++++ b/playwright.writer.config.ts
+@@ -2,10 +2,12 @@ import { defineConfig } from "@playwright/test";
+ import base from "./playwright.config";
+ 
+ // The document writer's spec in Chromium, Firefox and WebKit (Task QF-5 fix round 1, M3): the writer was only ever tested in Chromium, and
+-// the browsers edit text differently. The rest of the suite stays in Chromium (playwright.config.ts). `npm run test:e2e:writer`.
++// the browsers edit text differently. The signing specs whose Firefox and WebKit faults C504 fixed (QF-7) run here too, so those fixes and
++// signing-write's Firefox-only branches stay checked (QF-7 review Minor 8). The rest of the suite stays in Chromium (playwright.config.ts).
++// `npm run test:e2e:writer`.
+ export default defineConfig({
+   ...base,
+-  testMatch: /signing-writer\.spec\.ts$/,
++  testMatch: /[\\/](signing-writer|signing|signing-fields|signing-write)\.spec\.ts$/,
+   projects: [
+     { name: "chromium", use: { browserName: "chromium" } },
+     { name: "firefox", use: { browserName: "firefox" } },
+diff --git a/tests/e2e/automate.editor.spec.ts b/tests/e2e/automate.editor.spec.ts
+index 9da4e423..78e1d912 100644
+--- a/tests/e2e/automate.editor.spec.ts
++++ b/tests/e2e/automate.editor.spec.ts
+@@ -78,6 +78,7 @@ test.describe("workflow builder editors", () => {
+     const active = await search.getAttribute("aria-activedescendant");
+     expect(active).toBeTruthy();
+     const title = ((await page.locator(`[id="${active}-t"]`).textContent()) ?? "").trim();
++    expect(title).toMatch(/wait/i); // the typed words chose the step, not the list's first one
+     await page.keyboard.press("Enter");
+     await expect(panel(page, new RegExp(`^Step 1: ${escape(title)}$`))).toBeVisible();
+     await page.getByRole("button", { name: "Close the panel" }).click();
+@@ -97,7 +98,7 @@ test.describe("workflow builder editors", () => {
+   });
+ 
+   // AUT-026: Personalize puts a value at the caret; a value typed in full becomes a chip; Backspace takes a chip as one; Ctrl+B adds no
+-  // bold; plain text pasted from the Subject; all of it kept after a reload
++  // bold; the panel's heading copied with its HTML and pasted as plain text; all of it kept after a reload
+   test("the message editor: values by Personalize and typed in full, Backspace, Ctrl+B and a paste, the same after a reload", async ({ page }) => {
+     await newWorkflow(page);
+     const step = await addStep(page, page.getByRole("button", { name: "Add a step at the start" }), "email", "Send an email");
+@@ -125,16 +126,20 @@ test.describe("workflow builder editors", () => {
+     await expect(body.locator("b, strong")).toHaveCount(0);
+     await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!");
+ 
+-    // the Subject's words copied and pasted at the end: plain text
+-    await subject.click();
+-    await page.keyboard.press("ControlOrMeta+a");
++    // the panel's heading, a rich source (its copy carries its HTML), selected with the mouse, copied with the keys and pasted at the end:
++    // plain text
++    const heading = step.getByRole("heading", { level: 2 }).first();
++    const words = ((await heading.textContent()) ?? "").trim();
++    await heading.click({ clickCount: 3 });
+     await page.keyboard.press("ControlOrMeta+c");
+     await body.click();
+     await page.keyboard.press("ControlOrMeta+End");
+     await page.keyboard.press("Enter");
+     await page.keyboard.press("ControlOrMeta+v");
+-    const message = "Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!\nHello there";
+-    await expect(body).toHaveAttribute("data-value", message);
++    // a triple click takes the block, so some browsers copy a line break after the words
++    await expect(body).toHaveAttribute("data-value", new RegExp(`^${escape("Hi {{contact.first_name}}, thanks for calling.\nLine two.\nBye for now!\n")}${escape(words)}\\n?$`));
++    await expect(body.locator(":scope *:not(br):not(.value-chip)")).toHaveCount(0); // only words, chips and line breaks: no heading came in
++    const message = (await body.getAttribute("data-value"))!;
+ 
+     await savedNow(page);
+     await page.reload();
+diff --git a/tests/e2e/booking.editor.spec.ts b/tests/e2e/booking.editor.spec.ts
+index 20610031..5f0d8566 100644
+--- a/tests/e2e/booking.editor.spec.ts
++++ b/tests/e2e/booking.editor.spec.ts
+@@ -3,8 +3,9 @@ import { type Credentials, hydrated, localQuery } from "./helpers";
+ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+ 
+ // Task QF-7: QA-3 phase B's PUB-001 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): the
+-// public booking page's month grid by the keys (a week down and back, the month's last day as the edge), then a booking made with the
+-// keyboard alone, kept after a reload. This spec's own owner and HVAC client in Chicago, with a personal calendar open every day 8 to 6.
++// public booking page's month grid by the keys (a week and back, Home and End, the month's last day as the edge), then a booking made
++// with the keyboard alone, kept after a reload. This spec's own owner and HVAC client in Chicago, with personal calendars open every day
++// 8 to 6.
+ const CLIENT = "E2E Booking Editors";
+ const ownerEmail = "e2e-booking-editor-owner@example.com";
+ const MIN_FILL_MS = 3_000; // the page refuses a booking sent sooner after its load (EN368 #2)
+@@ -12,6 +13,8 @@ let owner: Credentials;
+ let clientId = 0;
+ let calendarId = 0;
+ let link = "";
++let gridCalendarId = 0;
++let gridLink = "";
+ 
+ const sql = <T>(query: string) => localQuery<T>(query);
+ test.use({ timezoneId: "America/Chicago" }); // the business's zone: the page stays in it
+@@ -34,6 +37,21 @@ const lastOfMonth = (day: string) => {
+   const [y, m] = day.split("-").map(Number) as [number, number];
+   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+ };
++const inMonthOf = (day: string, other: string) => other.slice(0, 7) === day.slice(0, 7);
++const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay(); // 0 is Sunday
++// where a key that moves n days goes: the grid refuses a move out of the month
++const keyTo = (day: string, n: number) => (inMonthOf(day, plusDays(day, n)) ? plusDays(day, n) : day);
++// The grid calendar's first open day, set by its notice: that day's midnight in Chicago, so its 8 am is the first open time (every day is open
++// 8 to 6). "early": tomorrow, or the next month's 1st when tomorrow is in its month's last 7 days. "late": tomorrow when it is in its month's
++// last 7 days, else the first of them. Both within the calendar's 30 days and the notice's limit of 30 days.
++function pinStart(start: "early" | "late"): string {
++  const today = sql<{ d: string }>(`select (now() at time zone 'America/Chicago')::date::text as d`)[0]!.d;
++  const tomorrow = plusDays(today, 1);
++  const lastWeek = plusDays(lastOfMonth(tomorrow), -6);
++  const day = start === "early" ? (tomorrow < lastWeek ? tomorrow : plusDays(lastOfMonth(tomorrow), 1)) : tomorrow < lastWeek ? lastWeek : tomorrow;
++  sql(`update calendars set min_notice_min = ceil(extract(epoch from ('${day}'::timestamp at time zone 'America/Chicago' - now())) / 60) where id = ${gridCalendarId} returning id`);
++  return day;
++}
+ 
+ test.describe("the public booking page", () => {
+   test.beforeAll(async () => {
+@@ -50,6 +68,13 @@ test.describe("the public booking page", () => {
+     )[0]!.id;
+     sql(`insert into calendar_members (client_id, calendar_id, user_id, schedule_id) values (${clientId}, ${calendarId}, '${ownerId}', ${schedule}) returning calendar_id`);
+     link = `/b/${slug}/diagnostic-visit`;
++    // the grid tests' own calendar, the same hours: its notice pins the first open day (pinStart)
++    gridCalendarId = sql<{ id: number }>(
++      `insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
++       values (${clientId}, 'Grid visit', 'grid-visit', 'personal', '${ownerId}', 60, 60, 0, 30, 'customer_address') returning id`,
++    )[0]!.id;
++    sql(`insert into calendar_members (client_id, calendar_id, user_id, schedule_id) values (${clientId}, ${gridCalendarId}, '${ownerId}', ${schedule}) returning calendar_id`);
++    gridLink = `/b/${slug}/grid-visit`;
+   });
+   test.beforeEach(() => {
+     sql("delete from private.booking_hits returning id"); // every page of the run comes from this machine's one address
+@@ -59,20 +84,32 @@ test.describe("the public booking page", () => {
+     await deleteUserByEmail(ownerEmail);
+   });
+ 
+-  test("the month grid by the keys: a week down and back, and the arrow stops on the month's last day", async ({ page }) => {
+-    await page.setViewportSize({ width: 1440, height: 900 });
+-    await page.goto(link);
+-    await hydrated(page);
+-    await tabTo(page, (el) => el.day !== null); // the grid's one tab stop
+-    const from = (await focusedDay(page))!;
+-    await page.keyboard.press("ArrowDown");
+-    const week = plusDays(from, 7);
+-    expect(await focusedDay(page)).toBe(week.slice(0, 7) === from.slice(0, 7) ? week : from); // a week down, when that day is in the month
+-    await page.keyboard.press("ArrowUp");
+-    expect(await focusedDay(page)).toBe(from);
+-    for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
+-    expect(await focusedDay(page)).toBe(lastOfMonth(from));
+-  });
++  // The grid starts on its first open day, pinned (review I1) so the test reads the same on every day of the month: "early" is a day where a
++  // week down stays in the month, "late" one of the month's last 7 days, where it leaves it
++  for (const start of ["early", "late"] as const) {
++    test(`the month grid by the keys from a day ${start} in its month: a week and back, Home and End, and the arrow stops on the month's last day`, async ({ page }) => {
++      const from = pinStart(start);
++      await page.setViewportSize({ width: 1440, height: 900 });
++      await page.goto(`${gridLink}?month=${from.slice(0, 7)}`);
++      await hydrated(page);
++      await tabTo(page, (el) => el.day !== null); // the grid's one tab stop
++      expect(await focusedDay(page)).toBe(from);
++      // a week the way that stays in the month, then back: from - 7 is in the month whenever from + 7 is not
++      const [there, back, step] = inMonthOf(from, plusDays(from, 7)) ? (["ArrowDown", "ArrowUp", 7] as const) : (["ArrowUp", "ArrowDown", -7] as const);
++      await page.keyboard.press(there);
++      expect(await focusedDay(page)).toBe(plusDays(from, step));
++      await page.keyboard.press(back);
++      expect(await focusedDay(page)).toBe(from);
++      // Home and End: the week's Sunday and Saturday, or no move when that day is in another month
++      const home = keyTo(from, -weekday(from));
++      await page.keyboard.press("Home");
++      expect(await focusedDay(page)).toBe(home);
++      await page.keyboard.press("End");
++      expect(await focusedDay(page)).toBe(keyTo(home, 6 - weekday(home)));
++      for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
++      expect(await focusedDay(page)).toBe(lastOfMonth(from));
++    });
++  }
+ 
+   test("a booking made with the keyboard alone, kept after a reload", async ({ page, browserName }) => {
+     await page.setViewportSize({ width: 1440, height: 900 });
+diff --git a/tests/e2e/crm.editor.spec.ts b/tests/e2e/crm.editor.spec.ts
+index 81ca1b8a..68ccb08f 100644
+--- a/tests/e2e/crm.editor.spec.ts
++++ b/tests/e2e/crm.editor.spec.ts
+@@ -175,7 +175,7 @@ test.describe("CRM editors", () => {
+   });
+ 
+   // CRM-032: the card's Move menu by keys: Enter opens it with focus inside, its own stage is not offered, the arrow and Enter move the deal
+-  test("the deals board: a card moved by its Move menu with the keys, in its new column after a reload", async ({ page }) => {
++  test("the deals board: a card moved by its Move menu with the keys, in its new column after a reload", async ({ page, browserName }) => {
+     const from = sql<{ stage: string }>(`select s.name as stage from opportunities o join pipeline_stages s on s.id = o.stage_id where o.client_id = ${clientId} and o.name = '${deal}'`)[0]!.stage;
+     await open(page, `/clients/${clientId}/pipelines`);
+     await expect(card(page, from, deal)).toBeVisible();
+@@ -183,9 +183,9 @@ test.describe("CRM editors", () => {
+     await trigger.focus();
+     await page.keyboard.press("Enter");
+     const menu = page.getByRole("menu");
+-    // focus inside, a moment after it shows: on the first item (Chromium, Firefox), or in WebKit on the menu itself, from where ArrowDown
+-    // reaches the items (QF-7 report: noted for a check on a production build)
+-    await expect(page.locator('[role="menu"]:focus, [role="menu"] :focus')).toHaveCount(1);
++    // focus inside, a moment after it shows: on an item in Chromium and Firefox; in WebKit it lands on the menu itself, from where ArrowDown
++    // reaches the items (QF-7 report concern 3: for a fix round to rule on), so only WebKit may have the menu focused
++    await expect(page.locator(browserName === "webkit" ? '[role="menu"]:focus, [role="menu"] :focus' : '[role="menu"] [role="menuitem"]:focus')).toHaveCount(1);
+     await expect(menu.getByRole("menuitem", { name: from, exact: true })).toHaveCount(0);
+     await page.keyboard.press("ArrowDown");
+     await expect(menu.locator(":focus")).toHaveCount(1); // an item
+diff --git a/tests/e2e/helpers.ts b/tests/e2e/helpers.ts
+index 03454829..ac1ed3bd 100644
+--- a/tests/e2e/helpers.ts
++++ b/tests/e2e/helpers.ts
+@@ -72,21 +72,6 @@ export async function hydrated(page: Page) {
+   });
+ }
+ 
+-// C504: an action that ends in router.refresh() fetches the page's data again (a GET with Next's _rsc). A page.goto made while that fetch
+-// is open cuts it short, and Next then loads the old page again in full, which interrupts the goto in Firefox and WebKit. Start this
+-// before the click that leads to the refresh, and await it before leaving the page: it settles when the refresh of the page shown (not a
+-// link's prefetch) has arrived in full. Some pages' refresh keeps streaming for a long time on next dev (the inbox, the deals board): to
+-// see such a page again, load it in a new tab instead (crm.editor.spec.ts).
+-export function refreshed(page: Page): Promise<unknown> {
+-  const path = new URL(page.url()).pathname;
+-  return page
+-    .waitForResponse((r) => {
+-      const url = new URL(r.url());
+-      return r.request().method() === "GET" && url.searchParams.has("_rsc") && url.pathname === path && !r.request().headers()["next-router-prefetch"];
+-    })
+-    .then((r) => r.finished());
+-}
+-
+ export async function signIn(page: Page, email: string, password: string) {
+   // C172 review M3: a request of this page to the Auth or REST API that got no answer (reset, refused, empty) leaves one line in the run's
+   // output, the only trace of a request lost before Kong: method, address without its query, the browser's error; never headers or bodies.
+diff --git a/tests/e2e/signature-pad.editor.spec.ts b/tests/e2e/signature-pad.editor.spec.ts
+index dc885f12..e75f8a08 100644
+--- a/tests/e2e/signature-pad.editor.spec.ts
++++ b/tests/e2e/signature-pad.editor.spec.ts
+@@ -5,7 +5,7 @@ import { createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingMet
+ 
+ // Task QF-7: QA-3 phase B's PUB-038 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): the
+ // signer's link, the box ticked and the name typed, Draw instead, a stroke drawn with the mouse, Sign and agree; after a reload the page
+-// says it is signed and the signature is kept as drawn. Each browser seeds its own request with the service role.
++// says it is signed, and the request records its signature as drawn. Each browser seeds its own request with the service role.
+ const CLIENT = "E2E Signature Pad Editors";
+ let clientId = 0;
+ 
+diff --git a/tests/e2e/signing-fields.spec.ts b/tests/e2e/signing-fields.spec.ts
+index afe21e10..28262473 100644
+--- a/tests/e2e/signing-fields.spec.ts
++++ b/tests/e2e/signing-fields.spec.ts
+@@ -2,7 +2,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
+ import { expect, type Page, test } from "@playwright/test";
+ import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
+ import { RESEND_MOCK_PORT } from "./app-url";
+-import { axe, type Credentials, expand, hydrated, loginWithMfa, refreshed } from "./helpers";
++import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+ import { createMember, createPackClient, dealContact, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
+ 
+ // Documents & Contracts, fields and templates (engine Task 85b): an owner places fields on a PDF with the keyboard alone and saves a
+@@ -126,15 +126,16 @@ test.describe.serial("fields and templates", () => {
+     await page.goto(`/clients/${clientId}/workflows`);
+     await hydrated(page);
+     await page.getByRole("switch", { name: "Contract signed: deal won is off" }).click();
+-    const turnedOn = refreshed(page); // C504: the list refreshes after Turn on; a goto before that ends is interrupted (Firefox, WebKit)
+     await page.getByRole("button", { name: "Turn on" }).click();
+     await expect(page.getByRole("switch", { name: "Contract signed: deal won is on" })).toBeChecked();
+-    await turnedOn;
+ 
+-    // one choice and one click from the deal
+-    await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
+-    await hydrated(page);
+-    const form = await expand(page, "Send for signature");
++    // one choice and one click from the deal. C504: the list refreshes after Turn on, and the deal page after Send. A goto in that tab while a
++    // refresh runs is interrupted (Firefox, WebKit), and on next dev a refresh can stream past the test's time (Chromium, signing.spec.ts), so
++    // the deal opens in a new tab of the same session, here and at the end
++    const deal = await page.context().newPage();
++    await deal.goto(`/clients/${clientId}/opportunities/${dealId}`);
++    await hydrated(deal);
++    const form = await expand(deal, "Send for signature");
+     await form.getByLabel("Template").selectOption({ label: TEMPLATE });
+     await form.getByRole("button", { name: "Send for signature" }).click();
+     await expect(form.getByRole("status").first()).toHaveText("Sent for signature.");
+@@ -169,13 +170,14 @@ test.describe.serial("fields and templates", () => {
+     // the workflow moves the deal to Won (an engine tick or two)
+     for (let i = 0; i < 4 && (await dealStage(dealId)).stage !== "won"; i += 1) expect((await engineTick(page)).status()).toBe(200);
+     expect(await dealStage(dealId)).toEqual({ status: "won", stage: "won" });
+-    await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
++    const won = await page.context().newPage();
++    await won.goto(`/clients/${clientId}/opportunities/${dealId}`);
+     // the request page lists each signer's fields, filled
+-    await page.getByRole("region", { name: "Documents for signature" }).getByRole("link", { name: "Service agreement" }).click();
+-    const signers = page.getByRole("region", { name: "Signers" });
++    await won.getByRole("region", { name: "Documents for signature" }).getByRole("link", { name: "Service agreement" }).click();
++    const signers = won.getByRole("region", { name: "Signers" });
+     await expect(signers).toContainText("Company name, page 1: Casey Co LLC");
+     await expect(signers).toContainText("Signature, page 2: Owner Countersigner");
+-    await expect(page.getByRole("region", { name: "Status" })).toContainText(TEMPLATE);
++    await expect(won.getByRole("region", { name: "Status" })).toContainText(TEMPLATE);
+   });
+ 
+   test("the field editor and signer page pass axe at 375 px", async ({ page, browser }) => {
+diff --git a/tests/e2e/uploads.editor.spec.ts b/tests/e2e/uploads.editor.spec.ts
+index 34c1ee91..dce60cff 100644
+--- a/tests/e2e/uploads.editor.spec.ts
++++ b/tests/e2e/uploads.editor.spec.ts
+@@ -112,8 +112,8 @@ test.describe("sealed uploads", () => {
+     await expect(listed("bank-statement-1.pdf")).toContainText("Stored");
+     expect(await page.content()).not.toContain("Chase statement");
+     expect(await stored(contactId)).toEqual([
+-      { class: "identity", file_name: "identity-1.heic", status: "stored", source: expect.any(String) },
+-      { class: "bank_statement", file_name: "bank-statement-1.pdf", status: "stored", source: expect.any(String) },
++      { class: "identity", file_name: "identity-1.heic", status: "stored", source: "staff" },
++      { class: "bank_statement", file_name: "bank-statement-1.pdf", status: "stored", source: "staff" },
+     ]);
+   });
+ });
+diff --git a/tests/unit/editor-specs.test.ts b/tests/unit/editor-specs.test.ts
+index e76a47ac..2f85e142 100644
+--- a/tests/unit/editor-specs.test.ts
++++ b/tests/unit/editor-specs.test.ts
+@@ -1,16 +1,42 @@
+ // Task QF-7: an editor spec (tests/e2e/**/*.editor.spec.ts, run in three browsers by playwright.editors.config.ts) drives the page as a
+-// person does: the mouse and page.keyboard, a locator's click, press and hover, and setInputFiles only on a file input. A value or HTML set
+-// by script, or a synthetic event, passes where real typing fails: the signing writer's specs set its content, passed, and the writer was
+-// broken for a person (QF-5). This check reads each editor spec and names every call that does not drive the page that way.
+-import { readdirSync, readFileSync } from "node:fs";
+-import { join } from "node:path";
++// person does. A value or HTML set by script, or a synthetic event, passes where real typing fails: the signing writer's specs set its
++// content, passed, and the writer was broken for a person (QF-5). Fix round 1 (review I2) makes this check an allow list that fails closed:
++// - a call is a method named on METHODS (by name: the receiver's type is not known here, so every name on it is safe on any receiver), a
++//   function the file writes itself or takes as a parameter, an import on a list, or one of GLOBALS; `new` makes only CONSTRUCTORS;
++// - a page script (evaluate, waitForFunction) is a function written in the file that only reads the page: no assignment, no `new`, and
++//   calls only to its own functions and PAGE_READS;
++// - every import is on MODULES or IMPORTS, and a helper imported from the repo is read and checked by these same rules (or is a data
++//   helper that never gets the page, or the sign-in). A new name is added here by hand, where a reviewer sees it.
++// focus() is on the list: it puts the keys on a control without the Tab order, which suits a finding about the keys once focus is in place.
++// A finding about reaching a control uses Tab (review Minor 11).
++import { existsSync, readdirSync, readFileSync } from "node:fs";
++import { posix } from "node:path";
+ import ts from "typescript";
+ import { describe, expect, test } from "vitest";
+ 
+ const E2E = "tests/e2e";
+ 
+-// methods that put a value in, or fire an event, without the keys and the mouse
+-const SCRIPTED: Record<string, string> = {
++const METHODS = new Set([
++  // locators and pages
++  ...["getByRole", "getByLabel", "getByText", "locator", "filter", "first", "last", "nth", "or"],
++  ...["goto", "reload", "url", "content", "context", "newPage", "setViewportSize", "scrollIntoViewIfNeeded", "waitForEvent", "waitForTimeout"],
++  // page scripts, read by their own rules below
++  ...["evaluate", "waitForFunction"],
++  // real input: the mouse, page.keyboard, a locator's click, press, hover and focus, the file chooser (type and setInputFiles: rules below)
++  ...["click", "dblclick", "press", "hover", "focus", "move", "down", "up", "wheel", "type", "setFiles", "setInputFiles"],
++  // reads
++  ...["getAttribute", "inputValue", "textContent", "allTextContents", "boundingBox"],
++  // assertions
++  ...["toBe", "toBeChecked", "toBeCloseTo", "toBeFocused", "toBeGreaterThan", "toBeHidden", "toBeTruthy", "toBeVisible", "toContain", "toContainText"],
++  ...["toEqual", "toHaveAccessibleName", "toHaveAttribute", "toHaveCount", "toHaveText", "toHaveURL", "toHaveValue", "toMatch", "any", "arrayContaining", "poll"],
++  // the test runner
++  ...["describe", "configure", "beforeAll", "beforeEach", "afterAll", "use", "setTimeout", "info"],
++  // data in Node: dates, numbers, strings, arrays, regular expressions, buffers, and the PDFs a spec makes to upload
++  ...["now", "parse", "UTC", "getUTCDay", "toISOString", "format", "max", "concat", "map", "slice", "split", "replace", "trim", "at"],
++  ...["exec", "test", "from", "alloc", "all", "create", "addPage", "drawText", "save"],
++]);
++// why a name that is not on METHODS does not drive the page as a person does
++const WHY: Record<string, string> = {
+   fill: "fill() sets the value: click the field and type with page.keyboard",
+   clear: "clear() empties the value by script: select it with the keys (ControlOrMeta+a) and press Backspace",
+   pressSequentially: "pressSequentially() types into a locator: click the field and type with page.keyboard",
+@@ -19,97 +45,267 @@ const SCRIPTED: Record<string, string> = {
+   setContent: "setContent() writes the page's HTML",
+   dispatchEvent: "dispatchEvent() fires a synthetic event: do it with the mouse or the keys",
+   setChecked: "setChecked() sets the box by script: click it",
++  addScriptTag: "addScriptTag() runs a script in the page",
++  addInitScript: "addInitScript() runs a script in every page",
++  call: "call() calls a function another way: call it by its name",
++  apply: "apply() calls a function another way: call it by its name",
+ };
+-// event constructors: an event made by script
+-const SYNTHETIC = /^(|Input|Clipboard|Keyboard|Composition|Drag|Mouse|Pointer|Focus|Touch|Wheel|Custom)Event$|^DataTransfer$/;
+-// in the page, by evaluate: properties that hold a value or HTML, and the calls that change them or act for the person
+-const VALUE_PROPS = new Set(["value", "valueAsDate", "valueAsNumber", "checked", "selectedIndex", "innerHTML", "outerHTML", "innerText", "textContent", "nodeValue"]);
+-const VALUE_CALLS = new Set(["insertAdjacentHTML", "insertAdjacentText", "execCommand", "setRangeText", "setHTMLUnsafe", "replaceChildren"]);
+-const ACTION_CALLS = new Set(["click", "submit", "requestSubmit"]);
+-const IN_PAGE = new Set(["evaluate", "evaluateAll", "evaluateHandle", "$eval", "$$eval", "addInitScript", "waitForFunction"]);
++const GLOBALS = new Set(["Boolean", "Number"]);
++const CONSTRUCTORS = new Set(["Date", "Error", "RegExp", "Intl.DateTimeFormat"]);
++// a page script's calls: its own functions, and these reads
++const PAGE_READS = new Set(["getAttribute", "closest", "querySelector", "querySelectorAll", "matches", "contains", "getBoundingClientRect", "trim", "keys", "some", "every", "startsWith"]);
++const IN_PAGE = new Set(["evaluate", "waitForFunction"]);
++// the packages an editor spec may import from, by name (a type-only import does nothing at run time and is not checked)
++const MODULES: Record<string, string[]> = { "@playwright/test": ["expect", "test"], "@pdfme/pdf-lib": ["PDFDocument"] };
++// The names an editor spec, or a helper it reads, may import from the repo:
++// - "read": its declaration is read and checked by these same rules;
++// - "data": it reads or writes the database and never gets the page (checked: each parameter has a type, and none is a page, a locator or
++//   the like);
++// - "sign-in": it signs in through the sign-in page and its code, before an editor is reached; no editor spec tests that page.
++const IMPORTS: Record<string, "read" | "data" | "sign-in"> = {
++  hydrated: "read",
++  PAGE_LOAD_MS: "read",
++  PDF: "read",
++  LINK_COPY: "read",
++  loginWithMfa: "sign-in",
++  ...Object.fromEntries(
++    ["localQuery", "signedUp", "createPackClient", "createClientAsAdmin", "deleteClientsNamed", "deleteUserByEmail", "addContact", "contactTags"]
++      .concat(["seedComposer", "seedOpenDeal", "seedTeamInbox", "seedSigningRequest", "signingMethods", "seedDocumentLink"])
++      .map((name) => [name, "data" as const]),
++  ),
++};
++const PAGE_TYPES = /\b(Page|Locator|BrowserContext|Browser|Frame|FrameLocator|ElementHandle|JSHandle|Keyboard|Mouse)\b/;
+ const FILE_INPUT = /type=\\?["']?file\b/;
+-const IN_PAGE_SOURCE = /\.(value|innerHTML|outerHTML|innerText|textContent|checked)\s*[+]?=[^=]|insertAdjacentHTML|execCommand|dispatchEvent|new \w*Event\(/;
+ 
+-// Every call in an editor spec that does not drive the page with real input, as "line N: why".
+-export function scriptedInput(source: string): string[] {
+-  const file = ts.createSourceFile("spec.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
++type Read = (path: string) => string | undefined;
++const fromDisk: Read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
++type Import = { from: string; name: string; typeOnly: boolean; node: ts.Node };
++type Module = { path: string; file: ts.SourceFile; kept: Map<string, ts.Node>; imports: Map<string, Import> };
++
++// visit returns false to skip a node's children
++const walk = (node: ts.Node, visit: (node: ts.Node) => boolean | void) => {
++  if (visit(node) !== false) ts.forEachChild(node, (child) => walk(child, visit));
++};
++const memberName = (callee: ts.Expression) =>
++  ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression) ? callee.argumentExpression.text : undefined;
++const functionOf = (node: ts.Node | undefined): ts.FunctionLikeDeclaration | undefined => {
++  if (node && ts.isVariableDeclaration(node)) return functionOf(node.initializer);
++  return node && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) ? node : undefined;
++};
++const bound = (name: ts.BindingName): string[] => (ts.isIdentifier(name) ? [name.text] : name.elements.flatMap((e) => (ts.isOmittedExpression(e) ? [] : bound(e.name))));
++const isParameter = (id: ts.Identifier) => {
++  for (let n: ts.Node | undefined = id.parent; n; n = n.parent) if (ts.isFunctionLike(n) && n.parameters.some((p) => bound(p.name).includes(id.text))) return true;
++  return false;
++};
++// a name used as a value: not a property's or a declaration's own name, and not a type
++const isReference = (id: ts.Identifier) => {
++  const p = id.parent;
++  if (ts.isTypeReferenceNode(p) || ts.isTypeQueryNode(p) || ts.isQualifiedName(p) || ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p)) return false;
++  if (ts.isPropertyAccessExpression(p)) return p.expression === id;
++  return !((ts.isPropertyAssignment(p) || ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p)) && p.name === id);
++};
++
++// Every call in an editor spec (at `path`), and in the helpers it reads, that is not on the lists, as "line N: why" (a helper's with its path).
++export function scriptedInput(source: string, path = `${E2E}/plant.editor.spec.ts`, read: Read = fromDisk): string[] {
+   const found: string[] = [];
+-  const at = (node: ts.Node, why: string) => found.push(`line ${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}: ${why}`);
+-  const walk = (node: ts.Node, visit: (node: ts.Node) => void) => {
+-    visit(node);
+-    ts.forEachChild(node, (child) => walk(child, visit));
++  const modules = new Map<string, Module | null>();
++  const scanned = new Set<ts.Node>();
++  const checked = new Set<string>();
++  const at = (mod: Module, node: ts.Node, why: string) =>
++    found.push(`${mod.path === path ? "" : `${mod.path} `}line ${mod.file.getLineAndCharacterOfPosition(node.getStart(mod.file)).line + 1}: ${why}`);
++
++  const load = (p: string, text = read(p)): Module | null => {
++    if (modules.has(p)) return modules.get(p)!;
++    if (text === undefined) return modules.set(p, null).get(p)!;
++    const file = ts.createSourceFile(p, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
++    const mod: Module = { path: p, file, kept: new Map(), imports: new Map() };
++    walk(file, (n) => {
++      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) mod.kept.set(n.name.text, n.initializer);
++      if (ts.isFunctionDeclaration(n) && n.name) mod.kept.set(n.name.text, n);
++    });
++    for (const s of file.statements) {
++      if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier) || !s.importClause) continue;
++      const from = s.moduleSpecifier.text;
++      const clause = s.importClause;
++      if (clause.name) mod.imports.set(clause.name.text, { from, name: "default", typeOnly: clause.isTypeOnly, node: clause });
++      if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) mod.imports.set(clause.namedBindings.name.text, { from, name: "*", typeOnly: clause.isTypeOnly, node: clause.namedBindings });
++      if (clause.namedBindings && ts.isNamedImports(clause.namedBindings))
++        for (const e of clause.namedBindings.elements) mod.imports.set(e.name.text, { from, name: (e.propertyName ?? e.name).text, typeOnly: clause.isTypeOnly || e.isTypeOnly, node: e });
++    }
++    modules.set(p, mod);
++    return mod;
++  };
++  const resolve = (fromPath: string, spec: string): Module | null => {
++    const base = posix.join(posix.dirname(fromPath), spec);
++    for (const p of [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`]) {
++      const mod = load(p);
++      if (mod) return mod;
++    }
++    return null;
++  };
++  // where a module declares a name (following a re-export), or "type" for a type
++  const declaration = (mod: Module, name: string, depth = 0): { mod: Module; node: ts.Node } | "type" | undefined => {
++    for (const s of mod.file.statements) {
++      if ((ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && s.name.text === name) return "type";
++      if (ts.isFunctionDeclaration(s) && s.name?.text === name) return { mod, node: s };
++      if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === name) return { mod, node: d };
++      if (ts.isExportDeclaration(s) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier) && s.exportClause && ts.isNamedExports(s.exportClause) && depth < 3) {
++        const e = s.exportClause.elements.find((x) => x.name.text === name);
++        const next = e && resolve(mod.path, s.moduleSpecifier.text);
++        if (e) return next ? declaration(next, (e.propertyName ?? e.name).text, depth + 1) : undefined;
++      }
++    }
++    return undefined;
++  };
++
++  // An import used in `mod`: by the spec (every import is checked), as a call, or as a value in a helper (a value need not be listed: it is
++  // read, and a function among them must be)
++  const checkImport = (mod: Module, imp: Import, node: ts.Node, how: "import" | "call" | "value") => {
++    const key = `${mod.path}|${imp.from}|${imp.name}`;
++    if (imp.typeOnly || checked.has(key)) return;
++    checked.add(key);
++    if (imp.name === "*") return at(mod, node, `a namespace import of "${imp.from}": import each name, so each is checked`);
++    if (!imp.from.startsWith(".")) {
++      if (!(MODULES[imp.from] ?? []).includes(imp.name)) at(mod, node, `${imp.name} from "${imp.from}" is not on the list of packages an editor spec may use (MODULES in this check)`);
++      return;
++    }
++    const kind = IMPORTS[imp.name];
++    if (kind === "sign-in") return;
++    if (!kind && how !== "value") {
++      return at(mod, node, `${imp.name} from "${imp.from}" is not on the list of helpers an editor spec may use (IMPORTS in this check): add it there, where a reviewer sees it`);
++    }
++    const target = resolve(mod.path, imp.from);
++    const decl = target && declaration(target, imp.name);
++    if (decl === "type") return;
++    if (!decl) return at(mod, node, `${imp.name} from "${imp.from}" was not found, so it cannot be read`);
++    const fn = functionOf(decl.node);
++    if (kind === "data") {
++      if (!fn) return at(mod, node, `${imp.name} is listed as data, but it is not a function`);
++      for (const p of fn.parameters) {
++        const type = p.type?.getText(decl.mod.file);
++        if (type === undefined || PAGE_TYPES.test(type)) at(mod, node, `${imp.name} is listed as data, which never gets the page, but its parameter ${p.name.getText(decl.mod.file)} ${type === undefined ? "has no type" : `is ${type}`}`);
++      }
++      return;
++    }
++    if (!kind && fn) return at(mod, node, `${imp.name} from "${imp.from}" is a function that is not on the list of helpers (IMPORTS in this check)`);
++    scan(decl.mod, decl.node);
++  };
++
++  // a script that runs in the page: it may only read
++  const pageScript = (mod: Module, fn: ts.Node) => {
++    const own = new Set<string>();
++    walk(fn, (n) => {
++      if (ts.isParameter(n) || ts.isVariableDeclaration(n)) bound(n.name).forEach((name) => own.add(name));
++      if (ts.isFunctionDeclaration(n) && n.name) own.add(n.name.text);
++    });
++    walk(fn, (n) => {
++      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
++        at(mod, n, "a page script assigns: it may only read the page (type with page.keyboard, act with the mouse)");
++      } else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) {
++        at(mod, n, "a page script changes a value with ++ or --: it may only read the page");
++      } else if (ts.isDeleteExpression(n)) {
++        at(mod, n, "a page script deletes: it may only read the page");
++      } else if (ts.isNewExpression(n)) {
++        at(mod, n, "a page script makes something with new (an event, a DataTransfer): it may only read the page");
++      } else if (ts.isTaggedTemplateExpression(n)) {
++        at(mod, n, "a page script calls a template's tag: it may only read the page");
++      } else if (ts.isCallExpression(n)) {
++        const callee = n.expression;
++        const name = ts.isIdentifier(callee) ? callee.text : memberName(callee);
++        if (ts.isIdentifier(callee) ? !own.has(callee.text) : !PAGE_READS.has(name ?? "")) {
++          at(mod, n, `a page script calls ${name ?? "a computed name"}(): it may only read the page, with its own functions and ${[...PAGE_READS].join(", ")}`);
++        }
++      }
++    });
+   };
+ 
+-  // names kept in a const or a function, so a locator or a page script held in one is read where it was made
+-  const kept = new Map<string, ts.Node>();
+-  walk(file, (node) => {
+-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) kept.set(node.name.text, node.initializer);
+-    if (ts.isFunctionDeclaration(node) && node.name) kept.set(node.name.text, node);
+-  });
+   // a node's words with every kept name it uses written out (three levels: a locator made from another)
+-  const spelled = (node: ts.Node, depth = 0): string => {
+-    let words = node.getText(file);
++  const spelled = (mod: Module, node: ts.Node, depth = 0): string => {
++    let words = node.getText(mod.file);
+     if (depth < 3)
+       walk(node, (n) => {
+-        if (ts.isIdentifier(n) && kept.has(n.text) && kept.get(n.text) !== node) words += `\n${spelled(kept.get(n.text)!, depth + 1)}`;
++        if (ts.isIdentifier(n) && mod.kept.has(n.text) && mod.kept.get(n.text) !== node) words += `\n${spelled(mod, mod.kept.get(n.text)!, depth + 1)}`;
+       });
+     return words;
+   };
+-  const name = (n: ts.Node) => (ts.isPropertyAccessExpression(n) ? n.name.text : ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) ? n.argumentExpression.text : undefined);
+ 
+-  // a script that runs in the page: it must not set a value or HTML, act for the person, or fire an event
+-  const scanPageScript = (script: ts.Node) => {
+-    if (ts.isStringLiteralLike(script) || ts.isNoSubstitutionTemplateLiteral(script)) {
+-      if (IN_PAGE_SOURCE.test(script.text)) at(script, "a page script sets a value or HTML, or fires an event");
+-      return;
+-    }
+-    if (ts.isIdentifier(script)) {
+-      const made = kept.get(script.text);
+-      if (made && (ts.isFunctionLike(made) || ts.isStringLiteralLike(made))) scanPageScript(made);
++  const call = (mod: Module, n: ts.CallExpression, inSpec: boolean) => {
++    const callee = n.expression;
++    if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
++      const method = memberName(callee);
++      if (method === undefined) return at(mod, n, "a method called by a computed name: call it by its name");
++      if (method === "type") {
++        const receiver = callee.expression;
++        const held = ts.isIdentifier(receiver) ? mod.kept.get(receiver.text) : receiver;
++        if (!(held && ts.isPropertyAccessExpression(held) && held.name.text === "keyboard")) at(mod, n, "type() on a locator puts its text in for you: click the field and type with page.keyboard");
++        return;
++      }
++      if (method === "setInputFiles") {
++        // page.setInputFiles(selector, files) names its input first; locator.setInputFiles(files) is the locator's
++        const first = n.arguments[0];
++        const target = n.arguments.length > 1 && first && ts.isStringLiteralLike(first) ? first : callee.expression;
++        if (!FILE_INPUT.test(spelled(mod, target))) at(mod, n, 'setInputFiles() on something not shown to be a file input: name it input[type="file"], or click the picker and use the filechooser\'s setFiles()');
++        return;
++      }
++      if (!METHODS.has(method)) at(mod, n, WHY[method] ?? `${method}() is not on the list of real input, reads and assertions (METHODS in this check)`);
+       return;
+     }
+-    if (!ts.isFunctionLike(script)) return;
+-    walk(script, (n) => {
+-      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+-        const prop = name(n.left);
+-        if (prop && VALUE_PROPS.has(prop)) at(n, `evaluate sets ${prop} in the page: type it with page.keyboard`);
++    if (ts.isIdentifier(callee)) {
++      const name = callee.text;
++      if (functionOf(mod.kept.get(name))) {
++        if (!inSpec) scan(mod, mod.kept.get(name)!); // the spec's own functions are read with the rest of the file
++        return;
+       }
+-      if (ts.isCallExpression(n)) {
+-        const call = name(n.expression);
+-        if (call && VALUE_CALLS.has(call)) at(n, `evaluate calls ${call} in the page: type it with page.keyboard`);
+-        if (call && ACTION_CALLS.has(call)) at(n, `evaluate calls ${call}() in the page, a synthetic action: use the mouse or the keys`);
+-        if (call === "setAttribute" && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0]) && n.arguments[0].text === "value") at(n, "evaluate sets the value attribute");
++      if (isParameter(callee) || GLOBALS.has(name)) return;
++      const imp = mod.imports.get(name);
++      if (imp) return checkImport(mod, imp, n, "call");
++      return at(mod, n, `${name}() is not a function written in this file, an import on a list, or one of ${[...GLOBALS].join(", ")}`);
++    }
++    at(mod, n, "a call of an expression (a dynamic import, a function a call returned): call a function or a method by its name");
++  };
++
++  // a spec's whole file, or a helper's declaration, by the rules
++  const scan = (mod: Module, root: ts.Node) => {
++    if (scanned.has(root)) return;
++    scanned.add(root);
++    const inSpec = mod.path === path;
++    // the page scripts, each read by its own rules
++    const scripts = new Set<ts.Node>();
++    walk(root, (n) => {
++      if (!ts.isCallExpression(n) || !IN_PAGE.has(memberName(n.expression) ?? "")) return;
++      const arg = n.arguments[0];
++      const fn = arg && (functionOf(arg) ?? (ts.isIdentifier(arg) ? functionOf(mod.kept.get(arg.text)) : undefined));
++      if (fn) scripts.add(fn);
++      else at(mod, arg ?? n, "a page script must be a function written in this file that only reads the page (a string, a template or a script held elsewhere is not read here)");
++    });
++    scripts.forEach((fn) => pageScript(mod, fn));
++    walk(root, (n) => {
++      if (scripts.has(n)) return false;
++      if (ts.isCallExpression(n)) call(mod, n, inSpec);
++      else if (ts.isNewExpression(n)) {
++        const made = n.expression.getText(mod.file);
++        if (!CONSTRUCTORS.has(made)) at(mod, n, `new ${made}() is not on the list (CONSTRUCTORS in this check): an event or a DataTransfer made by script is not real input`);
++      } else if (ts.isTaggedTemplateExpression(n)) at(mod, n, "a tagged template calls its tag: call a function by its name");
++      else if (!inSpec && ts.isIdentifier(n) && isReference(n)) {
++        // a helper's own function or an import, passed on as a value, is read too
++        const imp = mod.imports.get(n.text);
++        if (imp) checkImport(mod, imp, n, "value");
++        else if (functionOf(mod.kept.get(n.text))) scan(mod, mod.kept.get(n.text)!);
+       }
+     });
+   };
+ 
+-  walk(file, (node) => {
+-    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && SYNTHETIC.test(node.expression.text)) {
+-      at(node, `new ${node.expression.text}() makes a synthetic event: do it with the mouse or the keys`);
+-    }
+-    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+-    const method = node.expression.name.text;
+-    const receiver = node.expression.expression;
+-    if (method in SCRIPTED) at(node, SCRIPTED[method]!);
+-    if (method === "type") {
+-      const held = ts.isIdentifier(receiver) ? kept.get(receiver.text) : receiver;
+-      if (!(held && ts.isPropertyAccessExpression(held) && held.name.text === "keyboard")) at(node, "type() on a locator puts its text in for you: click the field and type with page.keyboard");
+-    }
+-    if (method === "setInputFiles") {
+-      // page.setInputFiles(selector, files) names its input first; locator.setInputFiles(files) is the locator's
+-      const first = node.arguments[0];
+-      const target = node.arguments.length > 1 && first && ts.isStringLiteralLike(first) ? first : receiver;
+-      if (!FILE_INPUT.test(spelled(target))) at(node, 'setInputFiles() on something not shown to be a file input: name it input[type="file"], or click the picker and use the filechooser\'s setFiles()');
+-    }
+-    if (IN_PAGE.has(method)) node.arguments.forEach(scanPageScript);
+-  });
++  const spec = load(path, source)!;
++  for (const imp of spec.imports.values()) checkImport(spec, imp, imp.node, "import");
++  for (const s of spec.file.statements) if (ts.isImportDeclaration(s) && !s.importClause) at(spec, s, "an import for its side effects: import names, so each is checked");
++  scan(spec, spec.file);
+   return found;
+ }
+ 
+ // tests/e2e and its folders, every *.editor.spec.ts
+ function editorSpecs(dir = E2E): string[] {
+   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+-    const path = join(dir, entry.name);
++    const path = posix.join(dir, entry.name);
+     if (entry.isDirectory()) return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : editorSpecs(path);
+     return entry.name.endsWith(".editor.spec.ts") ? [path] : [];
+   });
+@@ -118,9 +314,7 @@ function editorSpecs(dir = E2E): string[] {
+ test("every editor spec drives the page with the mouse and page.keyboard only", () => {
+   const specs = editorSpecs();
+   expect(specs.length).toBeGreaterThan(0);
+-  const problems = Object.fromEntries(
+-    specs.map((path) => [path.replaceAll("\\", "/"), scriptedInput(readFileSync(path, "utf8"))] as const).filter(([, found]) => found.length > 0),
+-  );
++  const problems = Object.fromEntries(specs.map((path) => [path, scriptedInput(readFileSync(path, "utf8"), path)] as const).filter(([, found]) => found.length > 0));
+   expect(problems).toEqual({});
+ });
+ 
+@@ -149,10 +343,46 @@ describe("the check", () => {
+     ["new InputEvent", `await page.evaluate(() => document.body.dispatchEvent(new InputEvent("beforeinput")));`],
+     ["new ClipboardEvent", `await page.evaluate(() => { const e = new ClipboardEvent("paste"); void e; });`],
+     ["new KeyboardEvent", `await page.evaluate(() => { const e = new KeyboardEvent("keydown", { key: "Enter" }); void e; });`],
++    // the review's cheats (fix round 1, I2), each one line
++    ["fill by a string key", `await box["fill"]("Pat");`],
++    ["a kept method", `const put = box.fill;\nawait put("Pat");`],
++    ["a method called by call()", `await box.fill.call(box, "Pat");`],
++    ["a click by a string page script", `await page.evaluate("document.querySelector('#send').click()");`],
++    ["a template page script", "await page.evaluate(`document.body.textContent = '${name}'`);"],
++    ["a page script held in a property", `await box.evaluate(scripts.setHtml);`],
++    ["append in the page", `await box.evaluate((el) => el.append("Pat"));`],
++    ["Text.data in the page", `await page.evaluate(() => { document.body.firstChild!.data = "Pat"; });`],
++    ["Object.assign in the page", `await box.evaluate((el) => Object.assign(el, { value: "Pat" }));`],
++    ["createEvent in the page", `await page.evaluate(() => document.body.dispatchEvent(document.createEvent("Event")));`],
++    ["addScriptTag", `await page.addScriptTag({ content: "document.body.textContent = 'Pat'" });`],
++    ["addInitScript", `await page.addInitScript(() => undefined);`],
++    ["new window.InputEvent", `const e = new window.InputEvent("input");`],
++    ["new UIEvent", `const e = new UIEvent("input");`],
++    ["new DataTransfer", `const data = new DataTransfer();`],
++    ["dispatchEvent by a string key", `await box["dispatchEvent"]("click");`],
++    ["a call by a computed name", `const m = "fill";\nawait box[m]("Pat");`],
++    ["a dynamic import", `const { fillNewClient } = await import("./helpers");`],
++    ["an import that is not on the list", `import { fillNewClient } from "./helpers";\nawait fillNewClient(page, "Pat");`],
++    ["a module that is not on the list", `import { readFileSync } from "node:fs";\nreadFileSync("a");`],
++    ["a function that is not written here", `await eval("page.fill('#name', 'Pat')");`],
+   ])("finds %s", (_, source) => {
+     expect(scriptedInput(source).length).toBeGreaterThan(0);
+   });
+ 
++  // an imported helper is read and checked too: a fill in a helper on the list is found, in the helper's file
++  test("finds a fill hidden in an imported helper", () => {
++    const helpers = `import type { Page } from "@playwright/test";\n\nexport async function hydrated(page: Page) {\n  await page.getByLabel("Name").fill("Pat");\n}\n`;
++    const read = (path: string) => (path === "tests/e2e/helpers.ts" ? helpers : undefined);
++    expect(scriptedInput(`import { hydrated } from "./helpers";\nawait hydrated(page);`, "tests/e2e/plant.editor.spec.ts", read)).toEqual([
++      "tests/e2e/helpers.ts line 4: fill() sets the value: click the field and type with page.keyboard",
++    ]);
++  });
++  test("finds a data helper that gets the page", () => {
++    const users = `import type { Page } from "@playwright/test";\n\nexport async function signedUp(page: Page) {\n  await page.goto("/");\n}\n`;
++    const read = (path: string) => (path === "tests/e2e/users.ts" ? users : undefined);
++    expect(scriptedInput(`import { signedUp } from "./users";\nawait signedUp(page);`, "tests/e2e/plant.editor.spec.ts", read).length).toBeGreaterThan(0);
++  });
++
+   test("names the line of each", () => {
+     expect(scriptedInput(`await page.mouse.click(1, 2);\nawait page.getByLabel("Name").fill("Pat");\n`)).toEqual(["line 2: fill() sets the value: click the field and type with page.keyboard"]);
+   });
+@@ -166,7 +396,12 @@ describe("the check", () => {
+     ["setInputFiles on a kept file input", `const picker = form.locator("input[type=file]");\nawait picker.setInputFiles("a.pdf");`],
+     ["the file chooser", `const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button.click()]);\nawait chooser.setFiles("a.pdf");`],
+     ["evaluate that reads", `const v = await box.evaluate((el) => (el as HTMLInputElement).value); const on = await box.evaluate((el) => el === document.activeElement);`],
+-    ["evaluate that slows the frames", `await page.evaluate(() => { window.requestAnimationFrame = (run) => window.setTimeout(() => run(0), 300); });`],
++    ["a page script with its own function", `await page.waitForFunction(() => { const on = (el: Element) => el.matches(":focus"); return [...document.querySelectorAll("button")].some(on); });`],
++    ["the helpers on the list, read from their files", `import { hydrated, loginWithMfa, PAGE_LOAD_MS, PDF, type Credentials } from "./helpers";
++import { signedUp } from "./users";
++await hydrated(page);`],
++    ["a type from any module", `import type { Page } from "@playwright/test";
++import type { Thing } from "./anything";`],
+     ["words in comments and strings", `// never fill() the box or dispatchEvent\nconst words = "fill it in, then type";`],
+   ])("lets %s through", (_, source) => {
+     expect(scriptedInput(source)).toEqual([]);
