@@ -554,6 +554,15 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(asks(run([...yes, turn("Tuesday at 2 too", 4_500)]).commands)).toHaveLength(2);
   });
 
+  it("DS-8 round 3 (EN832 I3): the times go to the model only while one can be booked: none once a booking is in flight or made", () => {
+    const facts = (commands: Command[]) => asks(commands).map((c) => (c.type === "ask" ? c.facts : null));
+    const yes = [...offered(), turn("Tuesday at 9", 3_000), heard(3_900), turn("yes", 4_000)];
+    expect(facts(run([...offered(), turn("the 9 one", 3_000)]).commands).at(-1)).toHaveProperty("call.times_offered");
+    expect(facts(run([...yes, turn("thanks so much", 4_500)]).commands).at(-1)).toEqual({ "call.today": "Monday 2026-11-02" }); // in flight
+    const made = run([...yes, { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("Great, so Tuesday at 9 then. Thanks!", 6_000)]);
+    expect(facts(made.commands).at(-1)).toEqual({ "call.today": "Monday 2026-11-02" });
+  });
+
   it("DS-8 round 3 (EN832 M1): no pick on a line naming danger or urgent words, even one whose other words a service's name allows", () => {
     const repair = context({ onCall: false, template: { ...context().template, urgent: ["no heat"] },
       services: [...context().services, { id: 4, name: "No heat repair", priceCents: null, deposit: false }] });

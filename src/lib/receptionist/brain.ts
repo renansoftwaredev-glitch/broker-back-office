@@ -282,6 +282,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     s.quietGaps += 1;
     request({ name: "note_gap", input: { question } }, false);
   };
+  // DS-8 round 3 (EN832 I3): the times code read can still be booked only while no booking is made or in flight: the model is given
+  // them, and code picks from them, only then
+  const onOffer = () => s.slots.length > 0 && s.booked === 0 && !s.waiting.includes("book");
   const ask = () => {
     s.ask += 1;
     s.phase = "thinking";
@@ -292,7 +295,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     // times code last read, by the number book takes, with their service
     const day = new Date(now);
     const today = `${new Intl.DateTimeFormat("en-US", { timeZone: ctx.zone, weekday: "long" }).format(day)} ${localDate(day, ctx.zone)}`;
-    const offered = s.slots.map((slot, i) => `${i + 1} ${spokenTime(slot.start, ctx.zone, day)} (${visitName(slot.serviceId) ?? "your visit"})`).join("; ");
+    const offered = !onOffer() ? "" : s.slots.map((slot, i) => `${i + 1} ${spokenTime(slot.start, ctx.zone, day)} (${visitName(slot.serviceId) ?? "your visit"})`).join("; ");
     out.push({ type: "ask", ask: s.ask, turns, facts: { "call.today": today, ...(offered ? { "call.times_offered": offered } : {}) } });
   };
   // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken or given the model)
@@ -591,9 +594,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // DS-8 round 2 (EN829): a line naming exactly one time on offer picks it by code, whatever the model would ask (find_times again, on
       // staging); its read-back and the caller's yes book it. Never once a booking is made or in flight (the model answers a second one)
       // round 3 (EN832 M1): never on a line naming danger or urgent words
-      const onOffer = s.slots.length > 0 && s.booked === 0 && !s.waiting.includes("book") && danger === null && !saysAny(event.text, ctx.template.urgent);
+      const picking = onOffer() && danger === null && !saysAny(event.text, ctx.template.urgent);
       const bookable = ctx.services.filter((service) => !service.deposit).map((service) => service.name);
-      const pick = onOffer ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone, bookable) : null;
+      const pick = picking ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone, bookable) : null;
       // DS-1 (EN808): the fee line only with a fee set, never the model's
       if (money === "price" && fee) say(LINES.feeQuote(fee));
       else if (money === "price") followUp(LINES.price);
