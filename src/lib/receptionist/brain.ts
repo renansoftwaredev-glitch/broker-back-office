@@ -12,7 +12,7 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, asksForVisit, bookingYes, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, asksForVisit, bookingYes, bookYesWord, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
 import { localDate } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
@@ -523,7 +523,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         else message();
         break;
       }
-      if (pending && pending.name !== "on_call" && pending.name !== "person" && saidYes(event.text) && !yes.change) {
+      // round 4 (EN835 I1): a read-back takes perfect, great, alright and awesome as yes words too; a text link keeps saidYes
+      if (pending && pending.name !== "on_call" && pending.name !== "person" && (pending.name === "book" ? bookYesWord(event.text) : saidYes(event.text)) && !yes.change) {
         if (pending.name === "text_link") {
           request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskTurn(event.text) });
           break;
@@ -578,8 +579,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         }
       }
       // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the
-      // next booking asks for it again
-      if (pending?.name === "book" && pending.address !== null) s.address = null;
+      // next booking asks for it again. DS-8 round 4 (EN835 I1): a line with a yes word and no no word that is no plain yes ("Ok, what else
+      // do you have?") keeps it: the next read-back says it again and still needs a plain yes, and nothing is written before that
+      if (pending?.name === "book" && pending.address !== null && !bookYesWord(event.text)) s.address = null;
       // DS-1 (§9.4 kind 2): urgent words, after life safety: the on-call offer at once, once a call, where on-call people can be reached;
       // anything but a yes to it goes on as any turn does. Fix round 1 (EN813 Minor 2): an identity question in the same turn is answered
       // first (EN514 Q4), and the urgent offer's yes is the one waited for

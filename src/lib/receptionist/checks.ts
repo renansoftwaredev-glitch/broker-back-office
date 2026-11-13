@@ -386,12 +386,18 @@ export function yesTo(text: string, start: string, zone: string, address: string
 // "ok so what other options are there" and "Yes, but can you text me the link too?" are no yes: the line goes on as any turn does
 const CLOSINGS = new RegExp(`${GOODBYE.source}|\\bbut\\s+(?:that's\\s+|it's\\s+)?(?:fine|ok|okay|good|great|alright)\\s*[.!]*\\s*$|\\b(?:see\\s+(?:you|ya)|talk\\s+to\\s+you)\\s+later\\b|\\bi'?ll\\s+call\\s+you\\s+later\\s+if\\s+anything\\s+changes\\b|` +
   `\\bthe\\s+sooner\\s+the\\s+better\\b|\\bhow\\s+about\\s+that\\b|\\bunless\\s+something\\s+comes\\s+up\\b|\\b(?:that's\\s+)?(?:earlier|later|sooner)\\s+${THAN_HOPED}\\b`, "gi");
-const BOOK_YES = new Set("book it me in that thats its is perfect works good i ill id can make work on time thanks prefer rather apartment apt unit suite".split(" "));
+// round 4 (EN835 I1): the closings a caller types or says with the yes ("Yes, thank you so much", "Yes, see you then", "Yes thanks, bye", "yes
+// sir", "Yeah go for it", "Yes, I'll be home"): none makes the line a no or a question, and the "?" and no-word rules still hold
+const BOOK_YES = new Set(("book it me in that thats its is perfect works good i ill id can make work on time thanks prefer rather apartment apt unit suite " +
+  "so much bye sir maam see then there home go for awesome would be to and").split(" "));
 const wordsOf = (text: string) => text.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+/** DS-8 round 4 (EN835 I1): a yes word to a read-back: saidYes, with perfect, great, alright and awesome as yes words too ("Perfect", "Great,
+ *  thanks"); for the read-back only (a text link's yes is unchanged). */
+export const bookYesWord = (text: string) => saidYes(text.replace(/\b(?:perfect|great|alright|awesome)\b/gi, "yes"));
 export function bookingYes(text: string, rest: string, address: string | null): boolean {
   const own = new Set(wordsOf(address ?? ""));
   const words = wordsOf(rest.replace(/[’]/g, "'").replace(CLOSINGS, " "));
-  return saidYes(text) && !text.includes("?") && words.every((word) => CONSENT.has(word) || BOOK_YES.has(word) || own.has(word));
+  return bookYesWord(text) && !text.includes("?") && words.every((word) => CONSENT.has(word) || BOOK_YES.has(word) || own.has(word));
 }
 // DS-8 round 2 (EN829): a place in the order read, with "one" ("the first one", "last option"), or as the whole line ("second", "The
 // second, please"), so "First, how much?", "give me a second" and "my first time calling" name none

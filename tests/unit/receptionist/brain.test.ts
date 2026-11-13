@@ -1518,6 +1518,22 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(sent(run([...homeTimes(), turn("call me back at 12 Main Street", 4_000)]))).toEqual([{ name: "take_message", input: {}, value: "call me back at 12 Main Street" }]);
   });
 
+  it("DS-8 round 4 (EN835 I1): a clear yes and a closing book at the address read back; a line with a yes word and no no word keeps it", () => {
+    for (const yes of ["Perfect", "great", "alright", "Awesome", "Yes, thank you so much", "Yes that would be great", "Yes, sounds good to me", "Yes, I'll be there",
+      "Yes, see you then", "Yeah go for it", "yes sir", "Yes thanks, bye", "Yes please and thank you", "Yes I'll be home", "Great, thanks", "Sounds great"])
+      expect(sent(afterYes("12 Main Street", yes)), yes).toEqual(BOOKED("12 Main Street"));
+    for (const no of ["Ok, what else do you have?", "Great, what else do you have?", "Great, how long does it take?", "Okay, is there anything else?", "Sure, see you Wednesday"]) {
+      const call = afterYes("12 Main Street", no);
+      expect(sent(call), no).toEqual([]);
+      expect(call.state.address, no).toBe("12 Main Street"); // kept: the next read-back says it, and still needs a plain yes
+    }
+    for (const no of ["Perfect, but not Tuesday", "yeah no", "nope"]) {
+      const call = afterYes("12 Main Street", no);
+      expect(sent(call), no).toEqual([]);
+      expect(call.state.address, no).toBeNull();
+    }
+  });
+
   it("C357 item 4: a yes that repeats the address read back books it; a different address is read back", () => {
     for (const yes of ["Yes, 12 Main Street", "yes, 12 main street.", "Yes, it's 12  Main Street!"]) expect(sent(afterYes("12 Main Street", yes)), yes).toEqual(BOOKED("12 Main Street"));
     const other = afterYes("12 Main Street", "Yes, 12 Main Street, Apt 4");
