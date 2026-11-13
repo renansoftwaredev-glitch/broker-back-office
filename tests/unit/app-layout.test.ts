@@ -10,6 +10,8 @@ const read = vi.hoisted(() => ({
   claimsCalls: 0,
   own: [] as number[] | Error, // Task R6a-7: getTrifectaClientIds' answer (an Error: the ask failed)
   ownAsks: 0,
+  prospects: [] as number[] | Error, // Task DS-4: getDemoProspectClientIds' answer (an Error: the read failed)
+  prospectAsks: 0,
 }));
 
 vi.mock("@/lib/data/load", () => ({
@@ -25,6 +27,11 @@ vi.mock("@/lib/data/load", () => ({
     read.ownAsks++;
     if (read.own instanceof Error) throw read.own;
     return new Set(read.own);
+  },
+  getDemoProspectClientIds: async () => {
+    read.prospectAsks++;
+    if (read.prospects instanceof Error) throw read.prospects;
+    return new Set(read.prospects);
   },
   canManageBilling: (roles: { agency_id: number; role: string }[], agencyId?: number) =>
     roles.some((m) => (agencyId === undefined || m.agency_id === agencyId) && (m.role === "owner" || m.role === "admin")),
@@ -61,6 +68,8 @@ beforeEach(() => {
   read.claimsCalls = 0;
   read.own = [];
   read.ownAsks = 0;
+  read.prospects = [];
+  read.prospectAsks = 0;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -118,6 +127,24 @@ test("Trifecta's own account is marked for Prospecting, from one ask made only w
   read.ownAsks = 0;
   await AppLayout({ children: "page" });
   expect(read.ownAsks).toBe(0); // no ai-agency account: nothing asked
+});
+
+// Task DS-4 (demo-sprint-spec.md §8): an owner's demo prospects' clients are marked, so the switcher leaves them out; the rows are owners'
+// only, so no one else asks. A failed read is logged with its code and marks none.
+test("an owner's demo prospects' clients are marked for the switcher, from one read made for owners only; a failed read marks none", async () => {
+  read.shell = shell({ clients: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 7, name: "Valley Heating (Demo)" }] });
+  read.prospects = [7];
+  const marked = async () => (find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[]).map((c) => [c.id, c.prospect === true]);
+  expect(await marked()).toEqual([[3, false], [7, true]]);
+  expect(read.prospectAsks).toBe(1);
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  read.prospects = Object.assign(new Error("could not read the demo line (PGRST301)"), { code: "PGRST301" });
+  expect(await marked()).toEqual([[3, false], [7, false]]);
+  expect(logged).toHaveBeenCalledWith("could not mark the demo line's clients", { code: "PGRST301" });
+  read.shell = shell({ clients: [{ ...acme, id: 7, name: "Valley Heating (Demo)" }], roles: [{ agency_id: 1, role: "admin" }] });
+  read.prospectAsks = 0;
+  await AppLayout({ children: "page" });
+  expect(read.prospectAsks).toBe(0);
 });
 
 // Task 32: the sidebar's "Approvals" count, per client

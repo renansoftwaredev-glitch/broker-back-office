@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
-import { canManageBilling, getClaims, getShell, getTrifectaClientIds } from "@/lib/data/load";
+import { canManageBilling, getClaims, getDemoProspectClientIds, getShell, getTrifectaClientIds } from "@/lib/data/load";
 import { toEntitlements } from "@/lib/plans/entitlements";
 import { toSidebarClients } from "@/lib/shell";
 
@@ -23,7 +23,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const offer = canManageBilling(roles);
   const owner = roles.some((member) => member.role === "owner");
   const clients = shell?.clients ?? [];
-  const listed = toSidebarClients(clients, shell?.packs ?? []);
+  // Task DS-4: an owner's demo prospects' clients, which the switcher leaves out (only owners read the rows); a failed read is logged with its
+  // code and marks none
+  const prospects = owner && clients.length > 0
+    ? await getDemoProspectClientIds().catch((error: unknown) => {
+        console.error("could not mark the demo line's clients", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
+        return new Set<number>();
+      })
+    : new Set<number>();
+  const listed = toSidebarClients(clients, shell?.packs ?? [], prospects);
   const entitlements = new Map((shell?.entitlements ?? []).map((row) => [row.client_id, toEntitlements(row)]));
   const approvals = new Map<number, number>();
   for (const clientId of shell?.approvals ?? []) approvals.set(clientId, (approvals.get(clientId) ?? 0) + 1);

@@ -9,6 +9,7 @@ import { cityOf } from "@/lib/time";
 // could not be read, which leaves the core items only. `approvals`: the approvals waiting for this user in the client (engine Task 32).
 // `admin`: the user is an owner or admin of this client's agency (the owner-and-admin settings, Task 96 review M5); filled by the layout.
 // `trifecta`: the client is Trifecta's own account (the database's private.is_trifecta_account): its menu has Prospecting (Task R6a-7).
+// `prospect`: the client is a demo prospect's, on the owner's demo line (Task DS-4); the switcher leaves it out (switcherClients).
 export type SidebarClient = {
   id: number;
   name: string;
@@ -20,6 +21,7 @@ export type SidebarClient = {
   approvals?: number;
   admin?: boolean;
   trifecta?: boolean;
+  prospect?: boolean;
 };
 
 // `agencies` is the `agencies(is_demo)` embed of the client list read (src/lib/data/load.ts): an object, or a list in the generated types.
@@ -33,8 +35,9 @@ type ClientRow = {
   agencies?: { is_demo: boolean } | { is_demo: boolean }[] | null;
 };
 
-// `packs` lists the newest version of a key first, so the first name seen for a key is the current one.
-export function toSidebarClients(clients: ClientRow[], packs: { key: string; name: string }[]): SidebarClient[] {
+// `packs` lists the newest version of a key first, so the first name seen for a key is the current one. `prospects`: the clients of the
+// owner's demo prospects (Task DS-4).
+export function toSidebarClients(clients: ClientRow[], packs: { key: string; name: string }[], prospects: ReadonlySet<number> = new Set()): SidebarClient[] {
   const names = new Map<string, string>();
   for (const pack of packs) if (!names.has(pack.key)) names.set(pack.key, pack.name);
   return clients.map((client) => ({
@@ -44,8 +47,14 @@ export function toSidebarClients(clients: ClientRow[], packs: { key: string; nam
     pack: client.pack_key ? (names.get(client.pack_key) ?? client.pack_key) : null,
     packKey: client.pack_key,
     demo: [client.agencies ?? []].flat().some((agency) => agency.is_demo),
+    ...(prospects.has(client.id) && { prospect: true }),
   }));
 }
+
+// Task DS-4 (demo-sprint-spec.md §8, §12 risk 4): the clients the switcher lists. A demo prospect's client is left out, so no prospect's name
+// shows on a screen share; the one whose page is open stays, so its own pages keep their name.
+export const switcherClients = (clients: SidebarClient[], current: SidebarClient | undefined): SidebarClient[] =>
+  clients.filter((client) => !client.prospect || client.id === current?.id);
 
 // The id in a client page's address (/clients/12, /clients/12/contacts/7), whether or not the user's client list holds it yet.
 export function clientIdIn(pathname: string): number | undefined {

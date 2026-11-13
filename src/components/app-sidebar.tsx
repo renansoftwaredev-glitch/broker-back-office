@@ -9,7 +9,7 @@ import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, type NavItem } from "@/lib/nav";
-import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient } from "@/lib/shell";
+import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
 
@@ -127,7 +127,8 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
     <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
       <Logo rail={rail} />
       {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
-      <ClientSwitcher clients={listed} current={client} rail={rail} menuContainer={rail ? undefined : root} />
+      {/* Task DS-4: no demo prospect's client is listed (switcherClients) */}
+      <ClientSwitcher clients={switcherClients(listed, client)} current={client} rail={rail} menuContainer={rail ? undefined : root} />
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-3">
         {/* Only the groups scroll. `relative`: the labels kept for screen readers (sr-only, absolutely placed) stay inside this box, so they
             neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours,

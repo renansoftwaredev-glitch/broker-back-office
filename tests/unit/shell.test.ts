@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { noEntitlements } from "@/lib/plans/setup";
-import { clientIdIn, clientNav, currentClient, menuClientId, monogram, showDemoBadge, type SidebarClient, toSidebarClients } from "@/lib/shell";
+import { clientIdIn, clientNav, currentClient, menuClientId, monogram, showDemoBadge, type SidebarClient, switcherClients, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
   { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false },
@@ -28,6 +28,24 @@ describe("toSidebarClients", () => {
     expect(toSidebarClients([{ ...row, agencies: [{ is_demo: true }] }], packs)[0]!.demo).toBe(true);
     expect(toSidebarClients([{ ...row, agencies: { is_demo: false } }], packs)[0]!.demo).toBe(false);
     expect(toSidebarClients([{ ...row, agencies: null }, row], packs).map((c) => c.demo)).toEqual([false, false]);
+  });
+  // Task DS-4: a demo prospect's client (the owner's demo line) is marked, so the switcher can leave it out
+  it("marks the clients that are demo prospects, and no other", () => {
+    expect(toSidebarClients([row, { ...row, id: 2 }], packs, new Set([2])).map((c) => [c.id, c.prospect === true])).toEqual([[1, false], [2, true]]);
+    expect(toSidebarClients([row], packs)[0]).not.toHaveProperty("prospect");
+  });
+});
+
+// Task DS-4 (demo-sprint-spec.md §8, §12 risk 4): the switcher never lists a demo prospect's client, so no prospect's name shows on a screen
+// share; the one open stays (its own pages keep its name and menu).
+describe("switcherClients", () => {
+  const prospect: SidebarClient = { id: 30, name: "Valley Heating (Demo)", city: "New York", pack: "HVAC", packKey: "hvac", demo: false, prospect: true };
+  it("leaves demo prospects' clients out and keeps the rest in order", () => {
+    expect(switcherClients([clients[0]!, prospect, clients[1]!], undefined).map((c) => c.id)).toEqual([4, 12]);
+    expect(switcherClients([clients[0]!, prospect], clients[0]).map((c) => c.id)).toEqual([4]);
+  });
+  it("keeps the prospect's client while its own page is open", () => {
+    expect(switcherClients([clients[0]!, prospect], prospect).map((c) => c.id)).toEqual([4, 30]);
   });
 });
 
