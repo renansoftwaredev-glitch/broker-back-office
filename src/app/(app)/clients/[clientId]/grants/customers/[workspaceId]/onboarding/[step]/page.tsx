@@ -50,7 +50,7 @@ export default async function OnboardingStepPage({ params }: Props) {
     const entry = profile.get(key);
     const view = entry && views.get(entry.factId);
     if (!entry || !view) continue;
-    saved[key] = { form: formValues(key, entry.value), confirmed: entry.confirmed, line: view.checks[0] ?? view.source };
+    saved[key] = { form: formValues(key, entry.value), confirmed: entry.confirmed, line: view.checks[0] ?? view.source, quote: view.quote };
   }
 
   return (

@@ -12,8 +12,9 @@ import { FACT_CATALOGUE, type FactKey, type WizardStep } from "@/lib/grants/fact
 import { readAnswer } from "@/lib/grants/wizard";
 import { FactField } from "./fact-field";
 
-// A saved answer: its form text (formValues), whether its fact is confirmed, and one line on where it came from or who confirmed it.
-export type SavedAnswer = { form: Record<string, string>; confirmed: boolean; line: string };
+// A saved answer: its form text (formValues), whether its fact is confirmed, one line on where it came from or who confirmed it, and the
+// passage a document fact was read from (Task 11, ruling T11-g: shown before anyone confirms it).
+export type SavedAnswer = { form: Record<string, string>; confirmed: boolean; line: string; quote: string | null };
 
 // One onboarding step (grant spec §9.2, ruling T10-a): every question of the step with the saved answer in it, a Confirmed box with the note
 // that says how it was checked, and Save and continue, which saves the changed answers (the action compares them with the saved facts) and
@@ -91,6 +92,9 @@ function FactAnswer({ factKey, saved, errors }: { factKey: FactKey; saved: Saved
           <Chip tone={saved.confirmed ? "success" : "warning"}>{saved.confirmed ? "Confirmed" : "Not confirmed"}</Chip>
           <span className="min-w-0 [overflow-wrap:anywhere]">{saved.line}</span>
         </p>
+      )}
+      {saved?.quote && (
+        <blockquote className="border-l-2 pl-3 text-sm text-muted-foreground italic [overflow-wrap:anywhere] whitespace-pre-line">{saved.quote}</blockquote>
       )}
       {/* a question with no answer has nothing to confirm */}
       {offer && (

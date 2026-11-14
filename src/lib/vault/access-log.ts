@@ -57,6 +57,7 @@ const REFUSALS: Record<string, string> = {
   REASON: "the reason was missing or not accepted",
   DISPOSED: "already disposed of",
   PENDING: "the upload had not finished",
+  MALWARE: "the file did not pass the malware check", // grants Task 11 (T11-c)
 };
 const REASONS: Record<string, string> = {
   review: "Review",

@@ -28,6 +28,7 @@ const SAY_WHY = "Say why you are opening it";
 // the database also refuses a reason text that holds an SSN or a card number: it would be stored in the access log
 const NO_NUMBERS = "Leave numbers such as an SSN out of the reason.";
 const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
+const TYPE_WORDS = "Upload a PDF, JPEG, PNG or HEIC file";
 
 // ---------------------------------------------------------------- uploads
 
@@ -39,7 +40,7 @@ const uploadSchema = z
     lender_id: recordId().optional(), // Task QF-2 (F4): a lender agreement uploaded on that lender's page
     class: z.enum(VAULT_CLASSES, { error: "Choose what kind of document this is" }),
     // the type the browser read from the file's first bytes (sniffType), never the file's name or the browser's guess
-    mime: z.enum([...(Object.keys(UPLOAD_TYPES) as (keyof typeof UPLOAD_TYPES)[]), "text/plain"], { error: "Upload a PDF, JPEG, PNG or HEIC file" }),
+    mime: z.enum([...(Object.keys(UPLOAD_TYPES) as (keyof typeof UPLOAD_TYPES)[]), "text/plain"], { error: TYPE_WORDS }),
     size: z.int({ error: "Choose a file" }).min(1, "This file is empty").max(LINK_MAX_FILE_BYTES, `Files can be at most ${MB} MB`),
   })
   // FC49: a dispute letter is plain text (checked with isPlainText in the browser); nothing else is
@@ -72,6 +73,8 @@ export async function beginVaultUpload(input: {
       p_kek_version: version,
       ...(data.lender_id !== undefined && { p_lender_id: data.lender_id }),
     });
+    // grants Task 11 (T11-b): the type refusal (a DOCX is a grant upload's only) in the type's words; grant evidence is refused above
+    if (error?.code === "22023") throw invalid({ mime: TYPE_WORDS });
     if (error) throw vaultFailure(error, "start the upload");
     const row = rows?.[0];
     if (!row) throw fail("Could not start the upload. Please try again.");
@@ -158,6 +161,7 @@ const REFUSALS: Record<string, string> = {
   DISPOSED: "This item was disposed of under the retention schedule.",
   PENDING: "This file has not finished uploading.",
   TOO_MANY: "Too many opens were refused this hour. Try again later.", // QF-3 SA3: past 20 refused opens in an hour, none is logged
+  MALWARE: "This file did not pass the malware check, so it cannot be opened.", // grants Task 11 (T11-c): infected or scan_failed (spec §11)
 };
 
 type OpenResult = { url: string; key: string; file_name: string; class: VaultClass } | { value: string } | { stepUp: true };
@@ -200,5 +204,16 @@ export async function openVaultItem(input: {
       console.error("vault item did not decrypt", { kind: data.kind, id: data.id });
       throw fail(CANNOT_OPEN);
     }
+  });
+}
+
+// grants Task 11 (T11-c, spec §11): what the open dialog warns with before a document opens: the worst malware check of its grant links
+// (grant_scan_status: unscanned, clean, infected or scan_failed), null for a document no grant workspace links (a loan document, unchanged).
+export async function documentScanStatus(input: { id: number }): Promise<ActionResult<{ scan: string | null }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { data: scan, error } = await supabase.rpc("grant_scan_status", { p_document_id: data.id });
+    if (error) throw vaultFailure(error, "check this file");
+    return { ok: true, data: { scan: scan ?? null } };
   });
 }

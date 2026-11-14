@@ -23,7 +23,7 @@ const view = (over: Partial<FactView> = {}): FactView => ({
   id: 3, supersedesId: null, key: "employees", title: "Employees", step: "Financial and operational", value: "12 (payroll)",
   claim: "The company had 12 employees.", state: "unconfirmed", source: "Read from grant-evidence-1.pdf, page 3",
   quote: "We employ <b>12</b> people.<script>alert(1)</script>", confidence: "Extraction confidence 82%", checks: [],
-  form: { "employees.count": "12", "employees.basis": "payroll" }, actions: ["confirm", "edit", "reject"], ...over,
+  form: { "employees.count": "12", "employees.basis": "payroll" }, actions: ["confirm", "edit", "reject"], documentId: 70, origin: "document", ...over,
 });
 // the page's parts, each its own list (a fact that changes state moves to another, so its row mounts again)
 function page(parts: Record<string, FactView[]>, history: FactView[] = []) {

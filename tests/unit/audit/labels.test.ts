@@ -63,6 +63,7 @@ const CODES = [
   "grant_fact.add", "grant_fact.confirm", "grant_fact.reject", "grant_fact.edit", "grant_fact.extract", "grant_fact.expire", // grants Task 3
   "grant_retention.policy_save", "grant_retention.assign", "grant_document.dispose", // grants Task 4
   "grant_document.extract", // grants Task 7: grant_extraction_status
+  "grant_document.retry", // grants Task 11: grant_document_retry
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

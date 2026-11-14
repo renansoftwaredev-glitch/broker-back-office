@@ -188,9 +188,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_workspace.unarchive": "Restored an archived grant workspace",
   // grant documents (grants Task 2): grant_document_link, the upload binding, grant_document_read_unscanned and grant_settings_save
   "grant_document.link": "Linked a document to a grant workspace",
-  "grant_document.upload": "Tied an upload to a grant customer's company",
+  "grant_document.upload": "Uploaded a document to a grant customer's company",
   "grant_document.read_unscanned": "Chose to read a file not scanned for malware",
   "grant_settings.save": "Changed the rule for files not scanned for malware",
+  // grants Task 11: grant_document_retry, Try again on a document that could not be read
+  "grant_document.retry": "Asked to read a grant document again",
   // grants Task 7: grant_extraction_status, the extraction job's scan result and reading status for a linked document (codes only)
   "grant_document.extract": "Read a grant document for facts",
   // grant facts (grants Task 3): grant_fact_add, _confirm, _reject, _edit (a new row supersedes the old), the extraction's save and the

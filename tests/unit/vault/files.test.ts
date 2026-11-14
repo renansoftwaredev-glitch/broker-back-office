@@ -3,7 +3,8 @@ import { addDays } from "@/lib/time";
 import { findSensitive } from "@/lib/funding/sensitive";
 import { generateDataKey, seal, unseal } from "@/lib/vault/crypto";
 import {
-  CLASS_LABELS, documentContext, isPlainText, normalizeVaultValue, OFFERED_CLASSES, sniffType, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES, vaultFileName,
+  CLASS_LABELS, documentContext, GRANT_UPLOAD_TYPES, isPlainText, normalizeVaultValue, OFFERED_CLASSES, sniffType, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES,
+  vaultFileName,
 } from "@/lib/vault/files";
 
 // One byte per character (latin1), so "\xFF" is the byte 0xFF, not UTF-8.
@@ -17,17 +18,16 @@ test("the lists are the brief's, verbatim", () => {
     "broker_file", "croa_document", "dispute_letter", "consent_record", "lender_agreement", "broker_kit", "contract", "grant_evidence",
   ]);
   expect(VALUE_KINDS).toEqual(["ssn", "itin", "ein", "dob", "account_number"]);
-  expect(UPLOAD_TYPES).toEqual({
-    "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-  });
+  expect(UPLOAD_TYPES).toEqual({ "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic" });
 });
 
-// grants Task 2 (spec §4.3): grant uploads and DOCX
-test("knows the grant evidence class and DOCX", () => {
+// grants Task 2 (spec §4.3): grant uploads and DOCX. Task 11 (T11-b): a DOCX is a grant upload's only, as vault_document_begin (no DOCX) and
+// grant_document_begin (a PDF or a DOCX) take them, so the general vault, the client links and the grant upload each say what they take
+test("knows the grant evidence class and DOCX, which only a grant upload takes", () => {
   expect(VAULT_CLASSES).toContain("grant_evidence");
   expect(CLASS_LABELS.grant_evidence).toBe("Grant evidence");
-  expect(UPLOAD_TYPES["application/vnd.openxmlformats-officedocument.wordprocessingml.document"]).toBe("docx");
+  expect(GRANT_UPLOAD_TYPES).toEqual({ "application/pdf": "pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx" });
+  expect(Object.keys(UPLOAD_TYPES)).not.toContain("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
   expect(vaultFileName("grant_evidence", 3, "docx")).toBe("grant-evidence-3.docx");
 });
 

@@ -4,8 +4,9 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { openLastFour } from "@/lib/actions/programs";
-import { openVaultItem } from "@/lib/actions/vault";
+import { documentScanStatus, openVaultItem } from "@/lib/actions/vault";
 import { fromBase64, unseal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 
@@ -39,6 +40,15 @@ function saveFile(bytes: Uint8Array, name: string, into: HTMLElement) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+// grants Task 11 (T11-c, spec §11): a document a grant workspace links says what its malware check found before it opens. A loan document
+// no grant workspace links reads null and shows nothing new. A check that could not be read warns as an unscanned file does.
+const SCAN_WARNINGS: Record<string, { words: string; blocks: boolean }> = {
+  unscanned: { words: "No scanner has checked this file. Open it only if you trust where it came from: a file that was not checked could carry malware.", blocks: false },
+  unknown: { words: "This file's malware check could not be read. Open it only if you trust where it came from: a file that was not checked could carry malware.", blocks: false },
+  infected: { words: "This file did not pass the malware check, so it cannot be opened.", blocks: true },
+  scan_failed: { words: "The malware check could not finish on this file, so it cannot be opened.", blocks: true },
+};
+
 // Asks why the item is being opened, then opens it. A modal <dialog>: focus stays inside it, Escape closes it, and focus goes back to the
 // button that opened it. When the server asks for a fresh code (step-up), the code form takes the reason form's place and, once verified,
 // the same open is sent again. A number shows only until the dialog closes: closing it unmounts it (VaultPanel).
@@ -54,11 +64,21 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
   const [value, setValue] = useState<string | null>(null);
   const [codeRound, setCodeRound] = useState(0); // a new code form each time the server asks for a code
   const [failures, setFailures] = useState(0);
+  // a document's malware check (undefined while it is read); a value has none
+  const [scan, setScan] = useState<string | null | undefined>(item.kind === "document" ? undefined : null);
   const verb = item.kind === "document" ? "Open" : "Reveal";
+  const warning = scan ? (SCAN_WARNINGS[scan] ?? null) : null;
 
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
+  useEffect(() => {
+    if (item.kind !== "document") return;
+    documentScanStatus({ id: item.id }).then(
+      (result) => setScan(result.ok ? result.data.scan : "unknown"),
+      () => setScan("unknown"),
+    );
+  }, [item.kind, item.id]);
   // After a failure focus goes to the first field in error, else to the reason (the chosen one, or the first): the form it shows on may
   // have just replaced the code form, whose focused button is gone. The reason is a radio group described by its error (aria-invalid does
   // not apply to radios).
@@ -140,6 +160,7 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
     <dialog
       ref={dialog}
       aria-labelledby="vault-open-title"
+      aria-describedby={warning ? "vault-open-warning" : undefined}
       onClose={onClose}
       className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
     >
@@ -149,6 +170,12 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
       <p role="status" className="meta mt-1 min-h-5">
         {status}
       </p>
+      {warning && (
+        <div id="vault-open-warning" className="mt-3 flex flex-col items-start gap-1.5 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm">
+          <Chip tone={warning.blocks ? "danger" : "warning"}>{warning.blocks ? "Cannot be opened" : "Not scanned for malware"}</Chip>
+          <p>{warning.words}</p>
+        </div>
+      )}
 
       {step === "reason" && (
         <form method="post" onSubmit={onSubmit} noValidate className="mt-4 flex flex-col gap-4">
@@ -171,7 +198,7 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || scan === undefined || warning?.blocks === true}>
               {verb}
             </Button>
           </div>

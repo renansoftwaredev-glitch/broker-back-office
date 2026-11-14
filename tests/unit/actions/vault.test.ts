@@ -129,6 +129,19 @@ test("beginVaultUpload refuses a type off the list, an empty file and one over 2
   expect(fake.calls).toEqual([]);
 });
 
+// grants Task 11 (T11-b): the general vault takes no DOCX (only a grant workspace's upload does), so the words list the types it takes, and
+// the database's own type refusal (22023) reads the same, never as a raw error
+test("beginVaultUpload refuses a DOCX in the type's words, and the database's type refusal reads the same", async () => {
+  const upload = { client_id: 7, contact_id: 3, opportunity_id: null, class: "business_document" as const, size: 10 };
+  const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  expect(await beginVaultUpload({ ...upload, mime: docx })).toMatchObject({ ok: false, fieldErrors: { mime: "Upload a PDF, JPEG, PNG or HEIC file" } });
+  expect(fake.calls).toEqual([]);
+  fake.fail("rpc.vault_document_begin", failure("22023", "unknown file type"));
+  expect(await beginVaultUpload({ ...upload, mime: "image/heic" })).toEqual({
+    ok: false, error: "Check the highlighted fields.", fieldErrors: { mime: "Upload a PDF, JPEG, PNG or HEIC file" },
+  });
+});
+
 test("a path the database returns outside the client is refused before any Storage call", async () => {
   fake.ok("rpc.vault_document_begin", [{ id: 41, storage_path: "8/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f80", file_name: "identity-1.pdf" }]);
   await expect(beginVaultUpload({ client_id: 7, contact_id: 3, opportunity_id: null, class: "identity", mime: "application/pdf", size: 10 })).rejects.toThrow("Vault path outside the client");
@@ -228,6 +241,7 @@ test.each([
   ["DISPOSED", "This item was disposed of under the retention schedule."],
   ["PENDING", "This file has not finished uploading."],
   ["TOO_MANY", "Too many opens were refused this hour. Try again later."], // QF-3 SA3: the per-user cap on refused opens (words: fix round 1)
+  ["MALWARE", "This file did not pass the malware check, so it cannot be opened."], // grants Task 11 (T11-c, spec §11)
   ["SOMETHING_NEW", "Could not open this item. Please try again."],
 ])("the %s refusal reads in plain words", async (code, message) => {
   fake.ok("rpc.vault_open", { ok: false, code });

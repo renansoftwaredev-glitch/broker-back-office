@@ -4,6 +4,8 @@ import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
 import { allRows, one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
+import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
 
 // Grant intelligence Task 9: the server reads of the grant customer pages, all through row-level security (private.grant_workspace_ids()):
@@ -120,4 +122,83 @@ export async function loadFacts(supabase: Supabase, workspaceId: number): Promis
     "load the grant facts",
   );
   return facts as FactRow[];
+}
+
+// ---------------------------------------------------------------- Task 11: the Documents tab
+
+// The workspace's linked documents, oldest first: the link, its vault row's name and status, and how many facts were read from it.
+export async function loadDocuments(supabase: Supabase, workspaceId: number): Promise<DocumentRecord[]> {
+  const [links, facts] = await Promise.all([
+    allRows(
+      (from, to) =>
+        supabase
+          .from("grant_documents")
+          .select("id, vault_document_id, kind, text_status, scan_status, unscanned_ack_at, pages, created_at, vault_documents(file_name, status)")
+          .eq("workspace_id", workspaceId)
+          .order("id")
+          .range(from, to),
+      "load the grant documents",
+    ),
+    allRows(
+      (from, to) =>
+        supabase.from("grant_facts").select("id, document_id").eq("workspace_id", workspaceId).eq("source", "document").order("id").range(from, to),
+      "load the facts read from the documents",
+    ),
+  ]);
+  const counts = new Map<number, number>();
+  for (const f of facts) if (f.document_id !== null) counts.set(f.document_id, (counts.get(f.document_id) ?? 0) + 1);
+  return links.map((g) => {
+    const doc = one(g.vault_documents);
+    return {
+      ...(g as Omit<DocumentRecord, "file_name" | "vault_status" | "facts">), // text_status and scan_status: the table's own check lists
+      file_name: doc?.file_name ?? "",
+      vault_status: doc?.status ?? "disposed",
+      facts: counts.get(g.vault_document_id) ?? 0,
+    };
+  });
+}
+
+// The agency's rule for files not scanned for malware (no row: ask). Every member reads it.
+export async function loadUnscannedPolicy(supabase: Supabase, agencyId: number): Promise<UnscannedPolicy> {
+  const found = row(await supabase.from("grant_settings").select("unscanned_policy").eq("agency_id", agencyId).maybeSingle(), "load the rule for unscanned files");
+  return (found?.unscanned_policy as UnscannedPolicy | undefined) ?? "ask";
+}
+
+export type LinkableDocument = { id: number; label: string };
+
+// "Use an existing document" (spec §9.3, ruling T11-h): the vault documents of the workspace's client the caller reaches that
+// grant_document_link would take (linkRefusal: every company they name, their own, their contact's and their deal's, is the workspace's;
+// never disposed; never a class that is not grant evidence), stored, a PDF or a DOCX, not linked to this workspace yet. None without the
+// vault power, which the database needs for an existing document (ruling T2-a). Newest first, each with its file, class and contact.
+export async function linkableDocuments(supabase: Supabase, workspaceId: number): Promise<LinkableDocument[]> {
+  const workspace = row(await supabase.from("grant_workspaces").select("client_id, company_id").eq("id", workspaceId).maybeSingle(), "load the grant workspace");
+  if (!workspace) return [];
+  const [powers] = rows(await supabase.rpc("client_powers", { p_client_id: workspace.client_id }), "load your access to the client");
+  if (!powers?.vault) return [];
+  const [docs, links] = await Promise.all([
+    allRows(
+      (from, to) =>
+        supabase
+          .from("vault_documents")
+          .select("id, class, status, mime, company_id, file_name, contacts(company_id, first_name, last_name, email, phone), opportunities(company_id)")
+          .eq("client_id", workspace.client_id)
+          .eq("status", "stored")
+          .in("mime", Object.keys(GRANT_UPLOAD_TYPES))
+          .order("id", { ascending: false })
+          .range(from, to),
+      "load the vault's documents",
+    ),
+    allRows(
+      (from, to) => supabase.from("grant_documents").select("id, vault_document_id").eq("workspace_id", workspaceId).order("id").range(from, to),
+      "load the grant documents",
+    ),
+  ]);
+  const linked = new Set(links.map((g) => g.vault_document_id));
+  return docs.flatMap((d) => {
+    const contact = one(d.contacts);
+    const candidate: LinkCandidate = { ...d, contact_company: contact?.company_id ?? null, deal_company: one(d.opportunities)?.company_id ?? null };
+    if (!offerable(candidate, workspace.company_id, linked)) return [];
+    const parts = [d.file_name, CLASS_LABELS[d.class as VaultClass] ?? "Document", contact ? contactName(contact) : null];
+    return [{ id: d.id, label: parts.filter(Boolean).join(" · ") }];
+  });
 }

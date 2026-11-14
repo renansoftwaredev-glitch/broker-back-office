@@ -10,8 +10,9 @@ import "server-only";
 //  5. The monthly AI limit with this call's most (statementReaderBlocked's rule): over it, a cap_reached run and the owners and admins told.
 //  6. One call (runAiStructured grant_facts: Opus 5.5, high effort, 240 s, no retry); its cost added with ai_usage_add first, then the run,
 //     the facts whose quotes are in the text (checkQuotes; one holding an ID number is withheld) saved unconfirmed through
-//     grant_facts_save_extracted, and the document read. A refusal, a bad answer, a second billed call with no answer or a failure on the
-//     last try ends the document failed; another failure is tried again later (the document waits). Any error on the last try ends it too.
+//     grant_facts_save_extracted, and the document read. A refusal, a bad answer, a second billed call with no answer (since staff last
+//     chose Try again, Task 11) or a failure on the last try ends the document failed; another failure is tried again later (the document
+//     waits). Any error on the last try ends it too.
 // grant_extraction_status (migration grants_ai_runs) sets each end and tells the people. Logs and codes carry no document text.
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { neverOpened } from "@/lib/ai/statement";
@@ -143,12 +144,18 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
         await record(usage, outcomeOf(caught.code), caught.code);
         let blindRuns = 0;
         if (blind) {
-          const { data: runs, error: runsError } = await db
+          // Task 11 (T11-f): only the runs since staff last chose Try again count
+          const { data: link, error: linkError } = await db.select("grant_documents", "retried_at").eq("id", id).maybeSingle();
+          if (linkError) throw dbError("read a grant document's last retry", linkError);
+          const since = (link as { retried_at: string | null } | null)?.retried_at ?? null;
+          let counted = db
             .select("grant_ai_runs", "id")
             .eq("workspace_id", file.workspace_id)
             .eq("document_id", file.vault_document_id)
             .eq("error_code", "AI_NO_ANSWER")
             .gt("cost_microcents", 0);
+          if (since) counted = counted.gt("created_at", since);
+          const { data: runs, error: runsError } = await counted;
           if (runsError) throw dbError("count a grant document's runs", runsError);
           blindRuns = (runs ?? []).length;
         }

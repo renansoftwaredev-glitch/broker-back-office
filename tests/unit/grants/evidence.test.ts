@@ -3,7 +3,7 @@
 // and who rejected it.
 import { expect, test } from "vitest";
 import type { FactRecord } from "@/lib/grants/data";
-import { evidenceGroups, factViews } from "@/lib/grants/evidence";
+import { evidenceFilter, evidenceGroups, factViews, filterGroups } from "@/lib/grants/evidence";
 
 const S1 = "44444444-4444-4444-4444-444444444444";
 const fact = (over: Partial<FactRecord> & Pick<FactRecord, "id">): FactRecord => ({
@@ -83,4 +83,23 @@ test("T10-h: a fact past its last day is expired, as the profile reads it; an ex
 test("T10-h: a fact whose value its key refuses is not offered for confirming, only for editing or rejecting", () => {
   const [view] = factViews([fact({ id: 8, field_key: "state", value: "Texas", claim: "Based in Texas" })], options);
   expect(view).toMatchObject({ value: "Not a valid value", claim: "Based in Texas", actions: ["edit", "reject"], form: {} });
+});
+
+// Task 11 (spec §9.3, §10; ruling T11-g): the library filtered to one document (its row's "N facts found" link) or to one source. The parts
+// are worked out from every fact first, so an edit's old row stays Replaced whatever the filter shows.
+test("the filters: ?document= keeps the facts of that document and their edits; ?source= keeps one source; anything else is no filter", () => {
+  expect(evidenceFilter({ document: "70", source: "document" })).toEqual({ document: 70, source: "document" });
+  expect(evidenceFilter({ document: "-1", source: "nonsense" })).toEqual({ document: null, source: null });
+  expect(evidenceFilter({ document: ["70", "71"], source: undefined })).toEqual({ document: null, source: null });
+  expect(evidenceFilter({ document: "7.5" })).toEqual({ document: null, source: null });
+  expect(evidenceFilter({})).toEqual({ document: null, source: null });
+
+  const edited = [...facts, fact({ id: 7, field_key: "employees", value: { count: 13, basis: "payroll" }, supersedes_id: 3, document_id: 70, location: "page 3", quote: "We employ <b>12</b> people." })];
+  const groups = evidenceGroups(factViews(edited, options));
+  const byDocument = filterGroups(groups, { document: 70, source: null });
+  expect([byDocument.toConfirm.map((v) => v.id), byDocument.history.map((v) => [v.id, v.state])]).toEqual([[7], [[3, "superseded"]]]);
+  expect(filterGroups(groups, { document: 71, source: null }).toConfirm).toEqual([]);
+  const stated = filterGroups(groups, { document: null, source: "client_statement" });
+  expect([stated.toConfirm.map((v) => v.id), stated.confirmed, stated.history]).toEqual([[5], [], []]);
+  expect(filterGroups(groups, { document: null, source: null })).toEqual(groups);
 });

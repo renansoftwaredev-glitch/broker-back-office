@@ -18,10 +18,10 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.clearAllMocks();
 });
-function render(confirmed: boolean) {
+function render(confirmed: boolean, quote: string | null = null) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  const saved = { legal_name: { form: { legal_name: "Test Co" }, confirmed, line: confirmed ? "Confirmed by s1@example.com on Nov 14, 2026: the articles" : "Entered by staff" } };
+  const saved = { legal_name: { form: { legal_name: "Test Co" }, confirmed, line: confirmed ? "Confirmed by s1@example.com on Nov 14, 2026: the articles" : "Entered by staff", quote } };
   act(() =>
     root!.render(createElement(WizardForm, { workspaceId: 31, step: "organization", keys: ["legal_name"], saved, next: { href: "/next", words: "Save and continue" }, archived: false })),
   );
@@ -60,4 +60,18 @@ test("changing an unconfirmed answer asks for no note unless Confirmed is ticked
   });
   act(() => (document.getElementById("legal_name.confirmed") as HTMLInputElement).click());
   expect(note()).not.toBeNull();
+});
+
+// Task 11 (ruling T11-g): a fact read from a document shows the passage it was read from before anyone ticks Confirmed, as text
+test("a document fact's quote shows above Confirmed, as text", () => {
+  const host = render(false, "Test Co <b>LLC</b> is a family bakery");
+  const quote = host.querySelector("blockquote");
+  expect(quote?.textContent).toBe("Test Co <b>LLC</b> is a family bakery");
+  expect(quote?.querySelector("b")).toBeNull();
+  const box = document.getElementById("legal_name.confirmed")!;
+  expect(quote!.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  act(() => root?.unmount());
+  root = null;
+  document.body.replaceChildren();
+  expect(render(false).querySelector("blockquote")).toBeNull();
 });

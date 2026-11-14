@@ -25,6 +25,8 @@ export type FactView = {
   checks: string[]; // "Confirmed by … on …: note", then "Rejected by … on …: note" (a fact can have both, T10-h)
   form: Record<string, string> | null; // the edit form's starting text (formValues), for a valid value
   actions: FactAction[];
+  documentId: number | null; // the vault document it cites (an edit keeps it): the ?document= filter (Task 11)
+  origin: FactRecord["source"]; // the ?source= filter
 };
 
 const STEP_WORDS = new Map(wizardSteps().map((s) => [s.key, s.words]));
@@ -83,6 +85,8 @@ export function factViews(facts: readonly FactRecord[], { documents, emails, tim
       checks,
       form: key && valid ? formValues(key, f.value) : key ? {} : null,
       actions,
+      documentId: f.document_id,
+      origin: f.source,
     };
   });
 }
@@ -104,5 +108,29 @@ export function evidenceGroups(views: readonly FactView[]) {
       .filter((v) => v.state === "superseded" || v.state === "rejected" || outdated(v))
       .map((v) => (outdated(v) ? { ...v, actions: [] } : v))
       .sort((a, b) => b.id - a.id),
+  };
+}
+
+export const FACT_SOURCES = ["document", "staff_entry", "client_statement"] as const satisfies readonly FactRecord["source"][];
+export type EvidenceFilter = { document: number | null; source: FactRecord["source"] | null };
+
+// Task 11 (spec §9.3, §10; ruling T11-g): the library's filters from the page's address: ?document=<vault document id> (a document row's
+// "N facts found" link) and ?source=<source>. Anything else, or a value given twice, is no filter.
+export function evidenceFilter(search: Record<string, string | string[] | undefined>): EvidenceFilter {
+  const document = typeof search.document === "string" && /^[1-9][0-9]{0,15}$/.test(search.document) ? Number(search.document) : null;
+  const source = FACT_SOURCES.find((s) => s === search.source) ?? null;
+  return { document, source };
+}
+
+// The parts with only the facts the filter keeps. The parts are worked out from every fact first (evidenceGroups), so an edit's old row
+// stays Replaced, and an expired one stays in the history, whatever the filter shows.
+export function filterGroups(groups: ReturnType<typeof evidenceGroups>, { document, source }: EvidenceFilter): ReturnType<typeof evidenceGroups> {
+  if (document === null && source === null) return groups;
+  const keep = (v: FactView) => (document === null || v.documentId === document) && (source === null || v.origin === source);
+  return {
+    toConfirm: groups.toConfirm.filter(keep),
+    confirmed: groups.confirmed.filter(keep),
+    expired: groups.expired.filter(keep),
+    history: groups.history.filter(keep),
   };
 }

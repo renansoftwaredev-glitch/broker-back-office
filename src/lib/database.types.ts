@@ -1949,14 +1949,14 @@ isOneToOne: false
                   ]
                 },"grant_documents": {
                   Row: {
-                    "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
+                    "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"retried_at": string | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"company_id": number,"created_at"?: string,"doc_date"?: string | null,"id"?: never,"kind": string,"linked_by"?: string | null,"pages"?: number | null,"scan_status"?: string,"text_status"?: string,"unscanned_ack_at"?: string | null,"unscanned_ack_by"?: string | null,"updated_at"?: string,"valid_until"?: string | null,"vault_document_id": number,"workspace_id": number
+                    "client_id": number,"company_id": number,"created_at"?: string,"doc_date"?: string | null,"id"?: never,"kind": string,"linked_by"?: string | null,"pages"?: number | null,"retried_at"?: string | null,"scan_status"?: string,"text_status"?: string,"unscanned_ack_at"?: string | null,"unscanned_ack_by"?: string | null,"updated_at"?: string,"valid_until"?: string | null,"vault_document_id": number,"workspace_id": number
                   }
                   Update: {
-                    "client_id"?: number,"company_id"?: number,"created_at"?: string,"doc_date"?: string | null,"id"?: never,"kind"?: string,"linked_by"?: string | null,"pages"?: number | null,"scan_status"?: string,"text_status"?: string,"unscanned_ack_at"?: string | null,"unscanned_ack_by"?: string | null,"updated_at"?: string,"valid_until"?: string | null,"vault_document_id"?: number,"workspace_id"?: number
+                    "client_id"?: number,"company_id"?: number,"created_at"?: string,"doc_date"?: string | null,"id"?: never,"kind"?: string,"linked_by"?: string | null,"pages"?: number | null,"retried_at"?: string | null,"scan_status"?: string,"text_status"?: string,"unscanned_ack_at"?: string | null,"unscanned_ack_by"?: string | null,"updated_at"?: string,"valid_until"?: string | null,"vault_document_id"?: number,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -5889,10 +5889,18 @@ isOneToOne: false
 "grant_dispose_confirm":
 { Args: { "p_document_id": number,"p_note": string }; Returns: undefined
                            },
+"grant_document_begin":
+{ Args: { "p_kek_version": string,"p_kind": string,"p_mime": string,"p_size": number,"p_workspace_id": number,"p_wrapped_key": string }; Returns: {
+              "file_name": string,"grant_document_id": number,"id": number,"storage_path": string
+            }[]
+                           },
 "grant_document_link":
 { Args: { "p_kind": string,"p_vault_document_id": number,"p_workspace_id": number }; Returns: number
                            },
 "grant_document_read_unscanned":
+{ Args: { "p_grant_document_id": number }; Returns: undefined
+                           },
+"grant_document_retry":
 { Args: { "p_grant_document_id": number }; Returns: undefined
                            },
 "grant_extraction_open":
@@ -5961,6 +5969,9 @@ isOneToOne: false
                            },
 "grant_retention_policy_save":
 { Args: { "p_active": boolean,"p_agency_id": number,"p_applies_kind": string,"p_applies_to": string,"p_basis": string,"p_citation": string,"p_citation_url": string,"p_name": string,"p_period_months": number,"p_policy_id": number,"p_starts_on_event": string }; Returns: number
+                           },
+"grant_scan_status":
+{ Args: { "p_document_id": number }; Returns: string
                            },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined

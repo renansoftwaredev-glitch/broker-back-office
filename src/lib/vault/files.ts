@@ -79,8 +79,11 @@ export const VALUE_LABELS: Record<ValueKind, string> = { ssn: "SSN", itin: "ITIN
 export const vaultActor = (userId: string | null, emails: Map<string, string>): string =>
   userId === null ? "Client link" : emails.get(userId) || "Former team member";
 
-const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-export const UPLOAD_TYPES = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", [DOCX]: "docx" } as const;
+export const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+// The general vault's uploads and the client links' (vault_document_begin, link_document_begin): never a DOCX.
+export const UPLOAD_TYPES = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic" } as const;
+// A grant upload's (grants Task 11, ruling T11-b; grant_document_begin): the two types its facts are read from.
+export const GRANT_UPLOAD_TYPES = { "application/pdf": "pdf", [DOCX]: "docx" } as const;
 
 const ascii = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
 const PDF = ascii("%PDF-");
@@ -93,7 +96,7 @@ const has = (head: Uint8Array, magic: number[], at = 0) => magic.every((b, i) =>
 
 // The upload's type from its first bytes (16 are enough), never from its name or the browser's MIME guess. A DOCX is a zip, so its
 // header counts only when the upload is declared a DOCX: a zip never passes as any other type (what it holds is checked when its text is read).
-export function sniffType(head: Uint8Array, declared?: string): keyof typeof UPLOAD_TYPES | null {
+export function sniffType(head: Uint8Array, declared?: string): keyof typeof UPLOAD_TYPES | typeof DOCX | null {
   if (has(head, PDF)) return "application/pdf";
   if (has(head, JPEG)) return "image/jpeg";
   if (has(head, PNG)) return "image/png";
@@ -113,7 +116,7 @@ export function isPlainText(bytes: Uint8Array): boolean {
   }
 }
 
-const FILE_EXTENSIONS: readonly string[] = [...Object.values(UPLOAD_TYPES), "txt"];
+const FILE_EXTENSIONS: readonly string[] = [...Object.values(UPLOAD_TYPES), "docx", "txt"];
 
 // "bank-statement-2.pdf". The uploaded file's own name is never used: the class must be on the list, n a whole number >= 1
 // and the extension exactly one of FILE_EXTENSIONS, so no path, dot, control or bidi character can reach the name.
