@@ -1,7 +1,8 @@
 // Grant intelligence Task 12 (spec §4.3.2; ruling T12-d) against the local Supabase: loadDueForDisposal, which the Review page's "Due for
 // disposal" reads (Task 22), returns exactly the documents grant_dispose_confirm disposes of. Grant evidence of one company, each linked
 // to its workspace with its own rule (the owner's own calls): past (1 month from 2020-01-01), future (1200 months), unknown (no date yet),
-// hold (past, under a legal hold) and none (only an off rule). Each is then offered to grant_dispose_confirm as the owner: the ones it
+// hold (past, under a legal hold), none (only an off rule) and pending (a grant upload begun 3 hours ago whose file never arrived, still
+// protected, past its keep-until: fix round 1, ruling T12-k). Each is then offered to grant_dispose_confirm as the owner: the ones it
 // takes are the ones loadDueForDisposal listed, and nothing else. Staff are refused (GR004).
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
@@ -11,7 +12,7 @@ import { loadDueForDisposal, loadRetention } from "@/lib/grants/data";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "../db";
 
 const admin = localAdmin();
-const FILES = ["past", "future", "unknown", "hold", "none"] as const;
+const FILES = ["past", "future", "unknown", "hold", "none", "pending"] as const;
 let fx: Fixture;
 let clientId = 0;
 let owner: Member;
@@ -28,9 +29,10 @@ beforeAll(async () => {
   owner = await fx.owner();
   staff = await fx.member("staff", [clientId]);
   const workspace = ok(await owner.client.rpc("grant_workspace_create", { p_client_id: clientId, p_company_id: company, p_primary_contact_id: contact, p_staff: [staff.id] }), "make the workspace");
-  superuserExec(`insert into public.vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path, legal_hold)
-    select ${clientId}, ${company}, 'grant_evidence', n || '-1.pdf', 'application/pdf', 10, 'stored', 'staff', '${clientId}/' || gen_random_uuid(), n = 'hold'
-    from unnest(array['${FILES.join("','")}']) n`);
+  superuserExec(`insert into public.vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path, legal_hold, created_at)
+    select ${clientId}, ${company}, 'grant_evidence', n || '-1.pdf', 'application/pdf', 10, case when n = 'pending' then 'pending' else 'stored' end, 'staff',
+           '${clientId}/' || gen_random_uuid(), n = 'hold', now() - case when n = 'pending' then interval '3 hours' else interval '0' end
+    from unnest(array['${FILES.join("','")}']) with ordinality as f (n, at) order by at`);
   for (const row of superuserQuery(`select id, file_name from public.vault_documents where client_id = ${clientId}`) as { id: number; file_name: string }[]) {
     docs.set(row.file_name.replace(/-1\.pdf$/, ""), Number(row.id));
   }
@@ -48,7 +50,7 @@ beforeAll(async () => {
   const short = await rule("One month", 1, true);
   const long = await rule("A century", 1200, true);
   const off = await rule("Off", 1, false);
-  for (const [file, policy, date] of [["past", short, "2020-01-01"], ["future", long, "2020-01-01"], ["unknown", short, null], ["hold", short, "2020-01-01"], ["none", off, "2020-01-01"]] as const) {
+  for (const [file, policy, date] of [["past", short, "2020-01-01"], ["future", long, "2020-01-01"], ["unknown", short, null], ["hold", short, "2020-01-01"], ["none", off, "2020-01-01"], ["pending", short, "2020-01-01"]] as const) {
     const { error } = await owner.client.rpc("grant_retention_assign", {
       p_workspace_id: workspace, p_policy_id: policy, p_vault_document_id: docs.get(file)!, p_event_date: date as string, p_on: true,
     });
@@ -82,11 +84,16 @@ it("lists as due exactly the documents grant_dispose_confirm disposes of (T12-d)
 it("the page's read: every rule of the agency, where each applies, and the documents still kept with their reasons", async () => {
   const page = await loadRetention(owner.client, clientId, fx.agencyId);
   expect(page.policies.map((p) => p.name)).toEqual(expect.arrayContaining(["A century", "Off", "One month"]));
-  expect(page.assignments).toHaveLength(5);
+  expect(page.assignments).toHaveLength(6);
   expect(page.workspaces).toEqual([expect.objectContaining({ company: "Harbor Seeds Co", archived: false })]);
-  expect(page.documents.map((d) => [d.file_name, d.keep_until, d.unknown])).toEqual([["future-1.pdf", "2120-01-01", false], ["unknown-1.pdf", null, true], ["hold-1.pdf", "2020-02-01", false], ["none-1.pdf", null, false]]);
+  expect(page.documents.map((d) => [d.file_name, d.keep_until, d.unknown])).toEqual([
+    ["future-1.pdf", "2120-01-01", false], ["unknown-1.pdf", null, true], ["hold-1.pdf", "2020-02-01", false], ["none-1.pdf", null, false], ["pending-1.pdf", "2020-02-01", false],
+  ]);
 });
 
 it("staff are refused by the database (GR004)", async () => {
-  await expect(loadDueForDisposal(staff.client, clientId)).rejects.toThrow();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(loadDueForDisposal(staff.client, clientId)).rejects.toThrow("Could not load the grant documents' retention.");
+  expect(logged).toHaveBeenCalledWith("could not load the grant documents' retention", { code: "GR004" });
+  logged.mockRestore();
 });

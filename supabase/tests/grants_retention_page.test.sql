@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(16);
+select plan(17);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -21,7 +21,8 @@ end $$;
 -- agency 1: P1 (1 month from contract_end), P2 (1200 months from final_financial_report), P3 (1 month, off). Grant evidence of X, each
 -- linked to X's workspace Wx with its own rule: past (P1 on 2020-01-01), future (P2 on 2020-01-01), unknown (P1, no date), hold (P1 on
 -- 2020-01-01, under a legal hold), none (P3, off: no rule applies); and loan, cX's business document received on 2020-01-01 (the vault keeps
--- it to 2022-01-01), linked with P1 on 2020-01-01.
+-- it to 2022-01-01), linked with P1 on 2020-01-01; and pending, a grant upload begun 3 hours ago whose file never arrived (still protected
+-- for a day, 20261114001100), with P1 on 2020-01-01 (fix round 1, ruling T12-k).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
   ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1'), ('agency-2');
@@ -47,6 +48,9 @@ insert into vault_documents (client_id, contact_id, class, file_name, mime, size
   select client_id, id, 'business_document', 'loan-1.pdf', 'application/pdf', 10, 'stored', 'staff', client_id || '/' || gen_random_uuid(), '2020-01-01'
   from contacts;
 update vault_documents d set company_id = k.company_id from contacts k where k.id = d.contact_id; -- the loan document is X's (as the link sets it)
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path, created_at)
+  select client_id, id, 'grant_evidence', 'pending-1.pdf', 'application/pdf', 10, 'pending', 'staff', client_id || '/' || gen_random_uuid(), now() - interval '3 hours'
+  from companies;
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01aa', 'v1' from vault_documents;
 insert into grant_retention_policies (owner_agency_id, name, basis, period_months, starts_on_event, active, approved_by, approved_at)
   select a.id, v.n, v.b, v.m, v.e, v.act, case when v.act then '11111111-1111-1111-1111-111111111111'::uuid end, case when v.act then now() end
@@ -86,7 +90,8 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
 set local role authenticated;
 select grant_retention_assign((select id from ws), v.p, pg_temp.doc(v.n), v.dt, true)
 from (values ('past', (select p1 from fx), '2020-01-01'::date), ('future', (select p2 from fx), '2020-01-01'), ('unknown', (select p1 from fx), null),
-             ('hold', (select p1 from fx), '2020-01-01'), ('none', (select p3 from fx), '2020-01-01'), ('loan', (select p1 from fx), '2020-01-01')) v (n, p, dt);
+             ('hold', (select p1 from fx), '2020-01-01'), ('none', (select p3 from fx), '2020-01-01'), ('loan', (select p1 from fx), '2020-01-01'),
+             ('pending', (select p1 from fx), '2020-01-01')) v (n, p, dt);
 
 -- ---------------------------------------------------------------- what the page reads
 
@@ -96,9 +101,10 @@ select results_eq($$select * from pg_temp.page()$$,
            ('loan-1.pdf 2022-01-01 false {} {' || (select p1 from fx) || '} false false true'),
            ('none-1.pdf - false {} {} false false false'),
            ('past-1.pdf 2020-02-01 false {' || (select p1 from fx) || '} {' || (select p1 from fx) || '} false false true'),
+           ('pending-1.pdf 2020-02-01 false {' || (select p1 from fx) || '} {' || (select p1 from fx) || '} false false false'),
            ('unknown-1.pdf - true {' || (select p1 from fx) || '} {' || (select p1 from fx) || '} false false false')$$,
-  'each document''s keep-until, the policies that gave it and every one that applies, its hold, in use and due (the off P3 applies to none; the vault''s own date wins for the loan document)');
-select is((select array_agg(company || ':' || kind || ':' || workspace_id order by vault_document_id) = array_fill('X:other:' || (select id from ws), array[6])
+  'each document''s keep-until, the policies that gave it and every one that applies, its hold, in use and due (the off P3 applies to none; the vault''s own date wins for the loan document; a pending upload is never due)');
+select is((select array_agg(company || ':' || kind || ':' || workspace_id order by vault_document_id) = array_fill('X:other:' || (select id from ws), array[7])
            from grant_retention_documents((select f from fx))), true, '... each with its company, kind and workspace');
 
 -- ---------------------------------------------------------------- not due: grant_dispose_confirm refuses each (ruling T12-d)
@@ -108,6 +114,8 @@ select throws_ok($$select grant_dispose_confirm(pg_temp.doc('unknown'), 'Retenti
 select throws_ok($$select grant_dispose_confirm(pg_temp.doc('hold'), 'Retention ended')$$, 'GR003', null, 'a legal hold: refused, and not due');
 select throws_ok($$select grant_dispose_confirm(pg_temp.doc('none'), 'Retention ended')$$, 'GR003', null,
   'no rule assigned (only an off one): refused, and not due (no default period, ruling T12-e)');
+select throws_ok($$select grant_dispose_confirm(pg_temp.doc('pending'), 'Retention ended')$$, 'GR003', null,
+  'a pending upload past its keep-until: refused, and not due (fix round 1, ruling T12-k)');
 -- a loan document in use again: cX's deal reopened
 reset role;
 update opportunities set stage_id = (select open_stage from fx), status = 'open', closed_at = null where id = (select deal from fx);
@@ -138,7 +146,7 @@ select lives_ok($$select grant_dispose_confirm(r.vault_document_id, 'Retention e
                   from grant_retention_documents((select f from fx)) r where r.due$$,
   'every document the page says is due (past, loan, unknown) is disposed of by the owner');
 select is((select array_agg(r.file_name order by r.file_name) from grant_retention_documents((select f from fx)) r),
-  array['future-1.pdf', 'hold-1.pdf', 'none-1.pdf'], '... and is no longer listed (no longer protected)');
+  array['future-1.pdf', 'hold-1.pdf', 'none-1.pdf', 'pending-1.pdf'], '... and is no longer listed (no longer protected)');
 
 -- ---------------------------------------------------------------- only owners and admins of the client's own agency
 

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
-import { type AssignmentItem, AssignForm, AssignmentRow, PolicyForm, RetentionDocuments, type RetentionItem } from "@/components/grants/retention-forms";
+import { type AssignmentItem, AssignForm, AssignmentList, PolicyForm, RetentionDocuments, type RetentionItem } from "@/components/grants/retention-forms";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
@@ -25,13 +25,14 @@ const terms = (p: RetentionPolicy) => `${periodWords(p.period_months)} from the 
 // they count from, and each document's keep-until with its reasons: the policy that decided it and the date it counts from, every policy
 // that applies, a legal hold, and whether it is due for disposal (grant_retention_documents, the database's own rule). No period is ever
 // assumed: a document with no rule says so and is kept, and so is one whose date is not entered yet. Disposal is offered only on a document
-// that is due, and needs the owner's or admin's note. A client off the funding pack is a 404; without the grant desk, the locked page.
+// that is due, and needs the owner's or admin's note. A client off the funding pack is a 404, and so is the page for staff, before the plan
+// is read (fix round 1, M5); an owner or admin without the grant desk gets the locked page.
 export default async function RetentionPage({ params }: PageProps<"/clients/[clientId]/grants/retention">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const admin = canManageBilling(await getMemberRoles(), client.agency_id);
-  if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   if (!admin) notFound();
+  if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const { policies, assignments, workspaces, documents } = await loadRetention(await createServerSupabase(), client.id, client.agency_id);
   const byId = new Map(policies.map((p) => [p.id, p]));
   const companyOf = new Map(workspaces.map((w) => [w.id, w.company]));
@@ -51,8 +52,9 @@ export default async function RetentionPage({ params }: PageProps<"/clients/[cli
       .filter((a) => a.workspace_id === workspaceId)
       .flatMap((a) => {
         const p = byId.get(a.policy_id);
-        if (!p) return [];
-        const scope = a.vault_document_id === null ? "Every document" : (fileOf.get(a.vault_document_id) ?? "A document no longer kept");
+        // a document no longer kept (disposed of) has nothing left to date or remove (fix round 1, M6)
+        if (!p || (a.vault_document_id !== null && !fileOf.has(a.vault_document_id))) return [];
+        const scope = a.vault_document_id === null ? "Every document" : fileOf.get(a.vault_document_id)!;
         return [{
           workspaceId, company: companyOf.get(workspaceId) ?? "", policyId: p.id, rule: p.name, event: p.starts_on_event as RetentionEvent,
           terms: `${scope} · ${terms(p)}`, active: p.active, documentId: a.vault_document_id, eventDate: a.event_date,
@@ -125,20 +127,12 @@ export default async function RetentionPage({ params }: PageProps<"/clients/[cli
             {workspaces.map((w) => {
               const list = byWorkspace(w.id);
               return (
-                <div key={w.id} id={`rules-for-${w.id}`} role="group" aria-labelledby={`rules-for-${w.id}-name`} tabIndex={-1} className="flex min-w-0 scroll-mt-24 flex-col gap-2 focus:outline-none">
+                <div key={w.id} role="group" aria-labelledby={`rules-for-${w.id}-name`} className="flex min-w-0 scroll-mt-24 flex-col gap-2">
                   <h3 id={`rules-for-${w.id}-name`} className="flex flex-wrap items-center gap-2 font-medium [overflow-wrap:anywhere]">
                     {w.company}
                     {w.archived && <StatusBadge status="archived" />}
                   </h3>
-                  {list.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No retention rule assigned, so its documents are kept.</p>
-                  ) : (
-                    <ul className="flex flex-col rounded-md border px-4 py-3" aria-label={`Rules for ${w.company}`}>
-                      {list.map((item) => (
-                        <AssignmentRow key={`${item.policyId}-${item.documentId ?? "all"}`} item={item} />
-                      ))}
-                    </ul>
-                  )}
+                  <AssignmentList company={w.company} items={list} />
                 </div>
               );
             })}

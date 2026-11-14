@@ -46,7 +46,13 @@ describe("keepView", () => {
     expect(keepView({ ...row, unknown: true, deciding_policy_ids: [1, 2], policy_ids: [1, 2] }, policies, dates).keep).toBe(
       "Unknown until the final financial report and contract end dates are entered",
     );
-    expect(keepView({ ...row, unknown: true, policy_ids: [1] }, policies, dates).keep).toBe("Unknown while its contact or deal is in use: the vault keeps a loan document until then");
+    // fix round 1 (M7): the words follow in_use, so they never contradict the "Kept" chip
+    expect(keepView({ ...row, unknown: true, in_use: true, policy_ids: [1] }, policies, dates)).toMatchObject({
+      keep: "Unknown while its contact or deal is in use: the vault keeps a loan document until then", state: { words: "In use" },
+    });
+    expect(keepView({ ...row, unknown: true, policy_ids: [1] }, policies, dates)).toMatchObject({
+      keep: "Unknown until the vault dates this loan document: it is kept until then", state: { words: "Kept" },
+    });
   });
   it("gives the date with the policy that decided it and the date it counts from, and every policy that applies", () => {
     expect(keepView({ ...row, keep_until: "2029-01-15", deciding_policy_ids: [1], policy_ids: [1, 2] }, policies, dates)).toEqual({

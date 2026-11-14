@@ -101,7 +101,10 @@ export function keepView(doc: RetentionRow, policies: ReadonlyMap<number, Policy
     const events = [...new Set(doc.deciding_policy_ids.map((id) => eventOf(policies.get(id))))];
     keep = `Unknown until the ${listWords(events)} ${events.length === 1 ? "date is" : "dates are"} entered`;
   } else if (doc.unknown) {
-    keep = "Unknown while its contact or deal is in use: the vault keeps a loan document until then";
+    // a loan document with no vault date of its own: in use (its deal or contact's deal is open), or not dated by the vault (fix round 1, M7)
+    keep = doc.in_use
+      ? "Unknown while its contact or deal is in use: the vault keeps a loan document until then"
+      : "Unknown until the vault dates this loan document: it is kept until then";
   } else if (doc.keep_until === null) {
     keep = "No retention rule assigned";
   } else {

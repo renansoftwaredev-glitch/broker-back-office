@@ -13,12 +13,17 @@ import { readUnscanned } from "@/lib/actions/grant-documents";
 // the focus never drops to the page).
 export function ReadUnscannedButton({ workspaceId, documentId, name, onDone }: { workspaceId: number; documentId: number; name: string; onDone: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { busy, error, submit } = useSubmit();
   const titleId = `read-anyway-${documentId}-title`;
-  // opened once per press (an inline ref would open it again on the re-render after the answer, once closed)
+  // opened once per press (an inline ref would open it again on the re-render after the answer, once closed). Cancel takes the focus after
+  // showModal (grants Task 12 fix round 1, M4): React writes no autofocus attribute, so the dialog would otherwise focus its first button.
   useEffect(() => {
-    if (open && !dialog.current?.open) dialog.current?.showModal();
+    if (open && !dialog.current?.open) {
+      dialog.current?.showModal();
+      cancel.current?.focus();
+    }
   }, [open]);
 
   async function choose() {
@@ -52,7 +57,7 @@ export function ReadUnscannedButton({ workspaceId, documentId, name, onDone }: {
           </div>
           <FocusedError id={`${titleId}-error`} message={error} />
           <div className="mt-5 flex justify-end gap-2">
-            <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()} autoFocus>
+            <Button ref={cancel} type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
               Cancel
             </Button>
             <Button type="button" focusableWhenDisabled disabled={busy} onClick={() => void choose()}>

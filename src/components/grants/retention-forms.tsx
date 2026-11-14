@@ -9,16 +9,34 @@ import { Chip } from "@/components/ui/chip";
 import { assignRetention, confirmDisposal, saveRetentionPolicy } from "@/lib/actions/grant-retention";
 import type { RetentionPolicy } from "@/lib/grants/data";
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS, type GrantDocKind } from "@/lib/grants/documents";
+import { dayWords } from "@/lib/format";
 import {
-  BASIS_LABELS, eventDateName, type KeepView, RETENTION_BASES, RETENTION_EVENTS, type RetentionBasis, type RetentionEvent,
+  BASIS_LABELS, EVENT_LABELS, eventDateName, type KeepView, RETENTION_BASES, RETENTION_EVENTS, type RetentionBasis, type RetentionEvent,
 } from "@/lib/grants/retention";
 
 // The Retention page's controls (grant spec §4.3.2, §10; rulings T12-a, T12-b, T12-c, T12-e, T12-g), owners and admins only (the page is a
 // 404 for anyone else, and the database refuses them with GR004). Each saves on its own and says what happened; the focus never drops to
-// the page: a save keeps it on its button (focusableWhenDisabled), a removed assignment gives it to its customer's group, and a disposal to
+// the page: a save keeps it on its button (focusableWhenDisabled), a removed assignment gives it to its customer's notice, and a disposal to
 // the Documents section's notice. No field ever starts with a retention period: a rule's months are blank until someone enters them.
 
 const meta = "meta min-h-5";
+const DIALOG = "m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]";
+const AGENCY_WIDE = "This rule is your agency's; changing it updates every client it applies to."; // ruling T12-m
+
+// A modal <dialog> opened once per press (an inline ref would open it again on the re-render after the answer). Cancel takes the focus
+// after showModal (fix round 1, M4): React writes no autofocus attribute, and the dialog would otherwise focus its first field.
+function useModal() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open && !dialog.current?.open) {
+      dialog.current?.showModal();
+      cancel.current?.focus();
+    }
+  }, [open]);
+  return { dialog, cancel, open, setOpen };
+}
 
 // ---------------------------------------------------------------- a rule of the library
 
@@ -51,7 +69,7 @@ export function PolicyForm({ clientId, policy }: { clientId: number; policy?: Re
     );
     if (saved === null) return;
     if (policy) {
-      setStatus("Saved. Every document it applies to is updated above.");
+      setStatus(`Saved. ${AGENCY_WIDE}`);
       return;
     }
     setStatus(`Added ${get("name").trim()}. Apply it to a customer next.`);
@@ -60,6 +78,7 @@ export function PolicyForm({ clientId, policy }: { clientId: number; policy?: Re
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-2xl flex-col gap-3">
+      {policy && <p className="text-sm text-muted-foreground">{AGENCY_WIDE}</p>}
       <TextField label="Name" id={id("name")} defaultValue={policy?.name ?? ""} maxLength={200} error={fieldErrors.name} hint="For example, the funder's award terms for this program." />
       <div className="grid gap-3 sm:grid-cols-2">
         <SelectField label="Comes from" id={id("basis")} defaultValue={policy?.basis ?? ""} error={fieldErrors.basis}>
@@ -191,7 +210,7 @@ export function AssignForm({ workspaces, policies, documents }: { workspaces: As
         id={id("date")}
         type="date"
         error={fieldErrors.event_date}
-        hint="The day the event the rule counts from happened. Until it is entered, the documents are kept."
+        hint="The day the event the rule counts from happened. Until it is entered, the documents are kept. Applying a rule again with this blank clears a date already entered."
       />
       <FocusedError id={id("error")} message={Object.keys(fieldErrors).length > 0 ? null : error} />
       <div className="flex flex-wrap items-center gap-3">
@@ -218,26 +237,57 @@ export type AssignmentItem = {
   eventDate: string | null;
 };
 
-// One rule where it applies: its event date entered or changed here (ruling T12-b), or the rule taken off. A removed row goes, so its
-// customer's group (id rules-for-<workspace>, tabIndex -1) takes the focus.
-export function AssignmentRow({ item }: { item: AssignmentItem }) {
+// A customer's rules (in its group on the page): each row, and the notice a removal leaves, which takes the focus (the row goes, and this
+// list stays across the refresh). With none left it says its documents are kept.
+export function AssignmentList({ company, items }: { company: string; items: AssignmentItem[] }) {
+  const notice = useRef<HTMLParagraphElement>(null);
+  const [removed, setRemoved] = useState<{ text: string } | null>(null); // a new object each time, so the same words take the focus again
+  useEffect(() => {
+    if (removed) notice.current?.focus();
+  }, [removed]);
+
+  return (
+    <>
+      <p ref={notice} role="status" tabIndex={-1} className="text-sm font-medium empty:hidden focus:outline-none">
+        {removed?.text}
+      </p>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No retention rule assigned, so its documents are kept.</p>
+      ) : (
+        <ul className="flex flex-col rounded-md border px-4 py-3" aria-label={`Rules for ${company}`}>
+          {items.map((item) => (
+            <AssignmentRow key={`${item.policyId}-${item.documentId ?? "all"}`} item={item} onRemoved={(text) => setRemoved({ text })} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+// One rule where it applies: its event date entered or changed here (ruling T12-b), or the rule taken off after a question that says its
+// documents may then become due (ruling T12-l); the notice then names the rule and the date it had.
+function AssignmentRow({ item, onRemoved }: { item: AssignmentItem; onRemoved: (text: string) => void }) {
   const uid = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const removing = useSubmit();
+  const { dialog: askDialog, cancel: askCancel, open: asking, setOpen: setAsking } = useModal();
   const [status, setStatus] = useState("");
   const call = (event_date: string, on: boolean) =>
-    submit(() => assignRetention({ workspace_id: item.workspaceId, policy_id: item.policyId, vault_document_id: item.documentId, event_date, on }));
+    assignRetention({ workspace_id: item.workspaceId, policy_id: item.policyId, vault_document_id: item.documentId, event_date, on });
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setStatus("");
     const date = String(new FormData(event.currentTarget).get(`${uid}date`) ?? "");
-    if ((await call(date, true)) !== null) setStatus("Saved. The keep-until dates are updated above.");
+    if ((await submit(() => call(date, true))) !== null) setStatus("Saved. The keep-until dates are updated above.");
   }
   async function remove() {
-    if (busy) return;
-    setStatus("");
-    if ((await call(item.eventDate ?? "", false)) !== null) document.getElementById(`rules-for-${item.workspaceId}`)?.focus();
+    if (removing.busy) return;
+    if ((await removing.submit(() => call(item.eventDate ?? "", false))) === null) return;
+    askDialog.current?.close(); // null once the refreshed page took this row away
+    const had = item.eventDate ? `Its ${EVENT_LABELS[item.event]} date was ${dayWords(item.eventDate)}.` : "It had no date entered.";
+    onRemoved(`Removed ${item.rule} from ${item.company}. ${had} Apply it again to restore it.`);
   }
 
   return (
@@ -262,7 +312,7 @@ export function AssignmentRow({ item }: { item: AssignmentItem }) {
           <Button type="submit" size="sm" variant="outline" focusableWhenDisabled disabled={busy} aria-label={`Save date: ${item.rule}`}>
             Save date
           </Button>
-          <Button type="button" size="sm" variant="ghost" focusableWhenDisabled disabled={busy} onClick={() => void remove()} aria-label={`Remove ${item.rule} from ${item.company}`}>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(true)} aria-label={`Remove ${item.rule} from ${item.company}`}>
             Remove
           </Button>
         </div>
@@ -271,6 +321,25 @@ export function AssignmentRow({ item }: { item: AssignmentItem }) {
       <p role="status" className={meta}>
         {status}
       </p>
+      {asking && (
+        <dialog ref={askDialog} aria-labelledby={`${uid}ask`} aria-describedby={`${uid}ask-body`} onClose={() => setAsking(false)} className={DIALOG}>
+          <h2 id={`${uid}ask`} className="section-title break-words">
+            Remove {item.rule} from {item.company}?
+          </h2>
+          <p id={`${uid}ask-body`} className="mt-3 text-sm">
+            Documents it keeps may become due for disposal. Nothing is disposed of until an owner or admin confirms it.
+          </p>
+          <FocusedError id={`${uid}ask-error`} message={removing.error} />
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button ref={askCancel} type="button" variant="outline" disabled={removing.busy} onClick={() => askDialog.current?.close()}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" focusableWhenDisabled disabled={removing.busy} onClick={() => void remove()}>
+              {removing.busy ? "Removing…" : "Remove rule"}
+            </Button>
+          </div>
+        </dialog>
+      )}
     </li>
   );
 }
@@ -328,16 +397,12 @@ export function RetentionDocuments({ items }: { items: RetentionItem[] }) {
 }
 
 // "Confirm disposal" (T12-c): only on a document that is due (not under a hold, not in use). It asks first in a modal <dialog> that says the
-// file goes for good, and it needs the note; nothing is disposed of without both. Cancel gives the focus back to the button.
+// file goes for good, and it needs the note; nothing is disposed of without both. Cancel has the focus when it opens, and closing gives it
+// back to the button.
 function DisposeButton({ item, onDone }: { item: RetentionItem; onDone: (notice: string) => void }) {
   const uid = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
+  const { dialog, cancel, open, setOpen } = useModal();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  // opened once per press (as ReadUnscannedButton: an inline ref would open it again on the re-render after the answer)
-  useEffect(() => {
-    if (open && !dialog.current?.open) dialog.current?.showModal();
-  }, [open]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -359,7 +424,7 @@ function DisposeButton({ item, onDone }: { item: RetentionItem; onDone: (notice:
           aria-labelledby={`${uid}title`}
           aria-describedby={`${uid}body`}
           onClose={() => setOpen(false)}
-          className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+          className={DIALOG}
         >
           <h2 id={`${uid}title`} className="section-title break-words">
             Dispose of {item.fileName}?
@@ -385,7 +450,7 @@ function DisposeButton({ item, onDone }: { item: RetentionItem; onDone: (notice:
             />
             <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
             <div className="flex flex-wrap justify-end gap-2">
-              <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()} autoFocus>
+              <Button ref={cancel} type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
                 Cancel
               </Button>
               <Button type="submit" variant="destructive" focusableWhenDisabled disabled={busy}>

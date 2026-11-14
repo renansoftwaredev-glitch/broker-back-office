@@ -7,8 +7,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // synthetic companies each have a grant workspace with one stored grant-evidence document (rows only: their files are never read): X's has
 // no rule yet; Z's has the spec's own rule "Ended contract", 1 month from a contract end of Dec 1, 2019, so it is due for disposal. The
 // owner adds a federal rule (36 months from the final financial report), applies it to X and sees the document unknown until that date is
-// entered; enters it and sees the date with its reasons. Z's document offers Confirm disposal, whose dialog says it is for good and needs a
-// note. Staff get the house 404. Focus never drops to the page; every state passes axe; screenshots go to the plan's own folder
+// entered; enters it and sees the date with its reasons; then removes the rule, which asks first and says what it removed (fix round 1).
+// Z's document offers Confirm disposal, whose dialog opens on Cancel, says it is for good and needs a note. Staff get the house 404. Focus never drops to the page; every state passes axe; screenshots go to the plan's own folder
 // (git-ignored, never staged). The rules are agency-wide, so their names are this spec's own and they are removed afterwards.
 const ownerEmail = "e2e-grant-retention-owner@example.com";
 const s1Email = "e2e-grant-retention-s1@example.com";
@@ -115,7 +115,7 @@ test.describe.serial("grant retention", () => {
     const rule = page.getByRole("region", { name: /^Rules/ }).getByRole("listitem", { name: RULE });
     await expect(rule).toContainText("36 months (3 years) from the final financial report date");
     await expect(rule).toContainText("Federal award rule");
-    await expect(rule).toContainText("On");
+    await expect(rule.getByText("On", { exact: true })).toBeVisible(); // the chip itself (fix round 1, M8)
 
     const apply = page.getByRole("region", { name: "Apply a rule" });
     await apply.getByLabel("Customer").selectOption({ label: COMPANY });
@@ -144,6 +144,23 @@ test.describe.serial("grant retention", () => {
     expect(audit!.n).toBe(1);
     await axe(page);
     await shots(page, "retention");
+
+    // fix round 1 (M1, ruling T12-l): Remove asks first, then says what it removed and the date it had; the notice takes the focus
+    const where = page.getByRole("region", { name: "Where rules apply" }).getByRole("group", { name: COMPANY });
+    await assigned.getByRole("button", { name: `Remove ${RULE} from ${COMPANY}` }).click();
+    const remove = page.getByRole("dialog", { name: `Remove ${RULE} from ${COMPANY}?` });
+    await expect(remove).toContainText("Documents it keeps may become due for disposal. Nothing is disposed of until an owner or admin confirms it.");
+    await expect(remove.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await axe(page);
+    await remove.getByRole("button", { name: "Remove rule" }).click();
+    await expect(remove).toHaveCount(0);
+    await expect(assigned).toHaveCount(0);
+    const removed = where.getByRole("status");
+    await expect(removed).toHaveText(`Removed ${RULE} from ${COMPANY}. Its final financial report date was Jan 15, 2026. Apply it again to restore it.`);
+    await expect(removed).toBeFocused();
+    await expect(where).toContainText("No retention rule assigned, so its documents are kept.");
+    await expect(dx).toContainText("No retention rule assigned");
+    await axe(page);
   });
 
   test("a document past its keep-until is due: Confirm disposal says it is for good, needs a note, then disposes of it", async ({ page }) => {
@@ -157,6 +174,7 @@ test.describe.serial("grant retention", () => {
     await row.getByRole("button", { name: "Confirm disposal: grant-evidence-2.pdf" }).click();
     const ask = page.getByRole("dialog", { name: "Dispose of grant-evidence-2.pdf?" });
     await expect(ask).toContainText("Disposal deletes the file for good and cannot be undone.");
+    await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused(); // fix round 1 (M4)
     await axe(page);
 
     // never without the note
