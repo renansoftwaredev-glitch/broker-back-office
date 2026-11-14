@@ -427,7 +427,9 @@ $$;
 
 -- "Confirm disposal" of a protected document whose keep-until has passed. 42501 for a document of a client the caller does not reach
 -- (or none); GR004 for staff; 22023 for a document that is not protected (never grant evidence, or disposed already) and for a missing
--- note (at most 500 characters, no ID or card number); GR003 under a legal hold, while the date is unknown and on or before it. Then,
+-- note (at most 500 characters, no ID or card number); GR003 under a legal hold, for a loan document the vault itself would keep
+-- (ruling T4-g: its own basis, private.vault_basis, is null because its contact or deal is in use again or it was never received,
+-- whatever date its kept keep-until shows), while the date is unknown and on or before it. Then,
 -- with the flag on for this call only, the vault's own disposal (public.vault_mark_disposed: the key deleted, the row marked disposed,
 -- the 'dispose' log row; the daily vault run removes the file), and every fact citing it loses its quote, all in this transaction.
 -- Audited with the date, every policy that applied and those that gave the date, the facts' ids and the note.
@@ -457,7 +459,9 @@ begin
   if v_note is null or char_length(v_note) > 500 or private.sensitive_kind(v_note) is not null then
     raise exception 'Say why it can be disposed of, in up to 500 characters and with no ID or card number.' using errcode = '22023';
   end if;
-  if v_doc.legal_hold then
+  if v_doc.legal_hold
+     or (v_doc.class <> 'grant_evidence'
+         and private.vault_basis(v_doc.client_id, v_doc.contact_id, v_doc.opportunity_id, v_doc.received_on) is null) then
     raise exception 'This company has grant documents that must still be kept.' using errcode = 'GR003';
   end if;
   perform private.grant_retention_recompute(p_document_id);
