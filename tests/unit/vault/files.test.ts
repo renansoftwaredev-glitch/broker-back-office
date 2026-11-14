@@ -3,7 +3,7 @@ import { addDays } from "@/lib/time";
 import { findSensitive } from "@/lib/funding/sensitive";
 import { generateDataKey, seal, unseal } from "@/lib/vault/crypto";
 import {
-  CLASS_LABELS, documentContext, GRANT_UPLOAD_TYPES, isPlainText, normalizeVaultValue, OFFERED_CLASSES, sniffType, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES,
+  CLASS_LABELS, declaredType, documentContext, GRANT_UPLOAD_TYPES, isPlainText, normalizeVaultValue, OFFERED_CLASSES, sniffType, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES,
   vaultFileName,
 } from "@/lib/vault/files";
 
@@ -29,6 +29,19 @@ test("knows the grant evidence class and DOCX, which only a grant upload takes",
   expect(GRANT_UPLOAD_TYPES).toEqual({ "application/pdf": "pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx" });
   expect(Object.keys(UPLOAD_TYPES)).not.toContain("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
   expect(vaultFileName("grant_evidence", 3, "docx")).toBe("grant-evidence-3.docx");
+});
+
+// Task 11 fix round 1: Windows without Office sends a DOCX with no type. Its name then declares it, so the zip header counts as a DOCX; the
+// extraction's [Content_Types] check stays the real gate. The name never stands in for any other type.
+test("declaredType: the browser's type, or DOCX for a .docx file sent with none", () => {
+  const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  expect(declaredType({ type: DOCX, name: "plan.docx" })).toBe(DOCX);
+  expect(declaredType({ type: "", name: "Business Plan.DOCX" })).toBe(DOCX);
+  expect(declaredType({ type: "", name: "plan.pdf" })).toBe("");
+  expect(declaredType({ type: "", name: "plan.docx.exe" })).toBe("");
+  expect(declaredType({ type: "application/zip", name: "plan.docx" })).toBe("application/zip");
+  expect(sniffType(bytes("PK\x03\x04\x14\x00\x06\x00"), declaredType({ type: "", name: "plan.docx" }))).toBe(DOCX);
+  expect(sniffType(bytes("PK\x03\x04\x14\x00\x06\x00"), declaredType({ type: "", name: "plan.zip" }))).toBeNull();
 });
 
 test("the general vault upload and the lender checklist offer every class but grant evidence", () => {

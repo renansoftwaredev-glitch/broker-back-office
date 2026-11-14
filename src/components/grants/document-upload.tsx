@@ -11,7 +11,7 @@ import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS, type GrantDocKind } from "@/lib/grants/documents";
 import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 import { fromBase64, seal } from "@/lib/vault/crypto";
-import { DOCX, documentContext, GRANT_UPLOAD_TYPES, sniffType } from "@/lib/vault/files";
+import { declaredType, DOCX, documentContext, GRANT_UPLOAD_TYPES, sniffType } from "@/lib/vault/files";
 
 const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
 const TYPE_WORDS = "Upload a PDF or a Word (DOCX) file";
@@ -19,7 +19,8 @@ const TYPE_WORDS = "Upload a PDF or a Word (DOCX) file";
 // A grant upload (spec §9.3, ruling T11-a), the vault's own browser encryption as VaultUpload runs it: the server makes the pending row of
 // class grant_evidence, bound to the workspace's company, with its link, and issues a data key; the browser seals the file with it (bound
 // to that row) and sends the sealed bytes straight to Storage; the vault's own finish checks it arrived, which queues its reading. The file's
-// own name is never sent. Its type comes from its first bytes: a PDF, or a DOCX (a zip, so only when the browser also says it is one).
+// own name is never sent. Its type comes from its first bytes: a PDF, or a DOCX (a zip, so only when the browser also says it is one, or
+// sends no type for a file named .docx: declaredType).
 // The Upload button keeps the focus while busy (focusableWhenDisabled) and after, so the focus never drops to the page (T11-k).
 export function DocumentUpload({ workspaceId }: { workspaceId: number }) {
   const router = useRouter();
@@ -47,7 +48,7 @@ export function DocumentUpload({ workspaceId }: { workspaceId: number }) {
     if (!(file instanceof File) || file.name === "") return stop(null, { file: "Choose a file" });
     if (file.size === 0) return stop(null, { file: "This file is empty" });
     if (file.size > LINK_MAX_FILE_BYTES) return stop(null, { file: `Files can be at most ${MB} MB` }); // before reading it
-    const mime = sniffType(new Uint8Array(await file.slice(0, 16).arrayBuffer()), file.type === DOCX ? DOCX : undefined);
+    const mime = sniffType(new Uint8Array(await file.slice(0, 16).arrayBuffer()), declaredType(file));
     if (!mime || !Object.hasOwn(GRANT_UPLOAD_TYPES, mime)) return stop(null, { file: TYPE_WORDS });
 
     setStatus("Encrypting the file…");

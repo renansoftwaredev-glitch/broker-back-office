@@ -105,6 +105,11 @@ export function sniffType(head: Uint8Array, declared?: string): keyof typeof UPL
   return null;
 }
 
+// The type the browser says a file is, for sniffType's DOCX rule: a DOCX sent with no type (Windows without Office) is declared by its
+// .docx name. Its bytes must still be a zip, and the extraction's [Content_Types] check is the real gate (grants Task 11 fix round 1). The
+// name never stands in for any other type.
+export const declaredType = (file: { type: string; name: string }): string => file.type || (/\.docx$/i.test(file.name) ? DOCX : "");
+
 // A dispute letter (text/plain, FC49) has no magic bytes: it must be valid UTF-8 with no control character but tab, LF and CR, and
 // no bidi embedding, override or isolate (U+202A-202E, U+2066-2069), which can make printed text read differently from what it says.
 // Zero-width joiners and non-joiners (emoji, Persian) stay.

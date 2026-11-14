@@ -143,6 +143,10 @@ test("T11-f: Try again re-queues through grant_document_retry; GR009 asks for Re
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR009 });
   fake.failOnce("rpc.grant_document_retry", failure("22023", "being read"));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This document is being read now. Try again in a minute." });
+  // fix round 1: an upload whose file has not arrived says so, never "disposed of"
+  fake.failOnce("rpc.grant_document_retry", failure("GR011", "This upload has not finished."));
+  expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This upload has not finished. If it stopped, upload the file again." });
+  expect(CODE_MESSAGES.GR011).toBe("This upload has not finished. If it stopped, upload the file again.");
   fake.failOnce("rpc.grant_document_retry", failure("22023", "nothing to read again"));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This document has nothing to read again. Open Documents again to see where it stands." });
 });

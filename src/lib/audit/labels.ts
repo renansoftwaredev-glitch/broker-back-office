@@ -193,6 +193,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_settings.save": "Changed the rule for files not scanned for malware",
   // grants Task 11: grant_document_retry, Try again on a document that could not be read
   "grant_document.retry": "Asked to read a grant document again",
+  // grants Task 11 fix round 1: private.grant_document_removed, a link that went with its document (an abandoned upload) or its workspace
+  "grant_document.remove": "Removed a document from a grant workspace",
   // grants Task 7: grant_extraction_status, the extraction job's scan result and reading status for a linked document (codes only)
   "grant_document.extract": "Read a grant document for facts",
   // grant facts (grants Task 3): grant_fact_add, _confirm, _reject, _edit (a new row supersedes the old), the extraction's save and the

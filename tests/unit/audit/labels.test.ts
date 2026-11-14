@@ -64,6 +64,7 @@ const CODES = [
   "grant_retention.policy_save", "grant_retention.assign", "grant_document.dispose", // grants Task 4
   "grant_document.extract", // grants Task 7: grant_extraction_status
   "grant_document.retry", // grants Task 11: grant_document_retry
+  "grant_document.remove", // grants Task 11 fix round 1: a link's removal (private.grant_document_removed)
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

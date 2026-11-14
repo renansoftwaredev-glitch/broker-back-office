@@ -6,21 +6,29 @@
 --    the grant desk on the plan; the pending vault row (grant_evidence, the workspace's company, its primary contact when that contact still
 --    works there, else none; a PDF or a DOCX); its secret and upload log rows; and its grant_documents link. Nothing else makes a
 --    grant_evidence row now: vault_document_begin refuses it, and the vault's other inserts (the link page, intake, signing) take their
---    class from lists without it.
+--    class from lists without it. private.grant_document_bind_upload (20261114000200_grants_documents.sql), which nothing calls now, is
+--    dropped (fix round 1).
 --  * private.grant_document_stored: the vault's own finish (vault_document_complete, pending to stored) queues extract_document for each
 --    link still to be read, one job a link (its dedupe key).
 --  * grant_documents.retried_at and public.grant_document_retry (T11-f): Try again on a document that failed, had no text, waits for a
 --    choice already made (the click that a finishing job deduped) or one the agency's rule now allows, or was blocked by a rule since
---    changed. GR009 under ask with no Read it anyway, GR010 under block. The job's limit of billed calls with no answer counts only the
---    runs since the last retry (src/lib/grants/jobs/extract-document.ts).
---  * private.grant_document_protected: re-created from its only body (20261114000400_grants_retention.sql); new (T11-e): a document still
---    pending a day after its upload began holds nothing to keep, so the vault's own disposal (vault_dispose_due, vault_mark_disposed: the
---    row and its link go when no file arrived) takes it. One clause, and no new path: smaller than a sweep under the disposal flag.
+--    changed. GR009 under ask with no Read it anyway, GR010 under block, GR011 for an upload whose file has not arrived (fix round 1). The
+--    job's limit of billed calls with no answer counts only the runs since the last retry (src/lib/grants/jobs/extract-document.ts).
+--  * private.grant_document_protected: re-created from its only body (20261114000400_grants_retention.sql); new (T11-e): a grant upload
+--    (class grant_evidence) still pending a day after it began holds nothing to keep, so the vault's own disposal (vault_dispose_due,
+--    vault_mark_disposed: the row and its link go when no file arrived) takes it. One clause, and no new path: smaller than a sweep under the
+--    disposal flag. A linked loan document is untouched (fix round 1).
+--  * private.grant_document_removed: a link that goes (the cascade of that cleanup, or of a workspace, company or client delete once its
+--    documents are disposed of) writes audit_log, grant_document.remove; one of a client already gone is not written (fix round 1).
 --  * vault_open: re-created from its newest body (20261114000200_grants_documents.sql); new (T11-c): MALWARE for a document a grant link
 --    says is infected or failed its scan (spec §11: never opened), logged as a refusal. vault_access_log takes the code. Every other line
 --    is unchanged; its grants are kept.
 --  * public.grant_scan_status: the worst scan status of a document's grant links (null: none), for the open dialog's warning, to any member
 --    who reaches the document's client.
+
+-- ---------------------------------------------------------------- the unused upload binding (fix round 1, ruling T11-l)
+
+drop function private.grant_document_bind_upload(bigint, bigint);
 
 -- ---------------------------------------------------------------- the time of the last Try again
 
@@ -153,20 +161,44 @@ create trigger vault_documents_grant_stored after update of status on public.vau
 
 -- ---------------------------------------------------------------- an abandoned upload is the vault's to dispose of (T11-e)
 
--- As in 20261114000400_grants_retention.sql (its only body); new: a document still pending a day after its upload began is not protected.
--- Its file never arrived (vault_document_complete never ran), so nothing was read and nothing is evidence; the vault's own disposal lists a
--- pending row after 2 hours, so a grant upload goes after this day. Its signature and revoke are kept (create or replace).
+-- As in 20261114000400_grants_retention.sql (its only body); new: a grant upload (class grant_evidence) still pending a day after it began
+-- is not protected. Its file never arrived (vault_document_complete never ran), so nothing was read and nothing is evidence; the vault's own
+-- disposal lists a pending row after 2 hours, so a grant upload goes after this day. A linked loan document keeps its protection whatever
+-- its status (fix round 1). Its signature and revoke are kept (create or replace).
 create or replace function private.grant_document_protected(p_vault_document_id bigint) returns boolean
 language sql stable security definer set search_path = ''
 as $$
   select exists (
     select 1 from public.vault_documents d
     where d.id = p_vault_document_id and d.status <> 'disposed'
-      and not (d.status = 'pending' and d.created_at < now() - interval '24 hours')
+      and not (d.class = 'grant_evidence' and d.status = 'pending' and d.created_at < now() - interval '24 hours')
       and (d.class = 'grant_evidence'
            or exists (select 1 from public.grant_documents g
                       where g.client_id = d.client_id and g.company_id = d.company_id and g.vault_document_id = d.id)));
 $$;
+
+-- A link that goes is audited (fix round 1, ruling T11-l; plan: every change to a document link writes audit_log). Links are deleted only by
+-- a cascade: an abandoned upload's row removed by the vault's disposal (above), or a workspace, company or client deleted once its grant
+-- documents are disposed of (the guards of 20261114000400 refuse any other). An approved disposal marks the document disposed and keeps
+-- its link, so it is audited once, as grant_document.dispose. A link of a client already gone (its delete's cascade) has no agency to
+-- audit under, and that delete is the client's own record.
+create function private.grant_document_removed() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_agency bigint := (select c.agency_id from public.clients c where c.id = old.client_id);
+begin
+  if v_agency is not null then
+    perform private.audit(v_agency, old.client_id, 'grant_document.remove', 'grant_document', old.id::text,
+      jsonb_build_object('workspace_id', old.workspace_id, 'vault_document_id', old.vault_document_id, 'kind', old.kind, 'text_status', old.text_status),
+      null, (select auth.uid()));
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function private.grant_document_removed() from public, anon, authenticated, service_role;
+create trigger grant_documents_removed after delete on public.grant_documents
+  for each row execute function private.grant_document_removed();
 
 -- ---------------------------------------------------------------- a file that failed its malware check is never opened (T11-c)
 
@@ -272,9 +304,9 @@ $$;
 
 -- Reads a linked document again: one that failed or had no text; one awaiting the choice when the choice was made (a Read it anyway
 -- click that the finishing job deduped) or the agency's rule no longer asks; one blocked by the unscanned-file rule when the rule now
--- lets it be read. 42501 for a link of a workspace the caller does not reach (or none); 22023 for an archived workspace, a document not
--- stored, nothing to read again (pending, read, too long, or blocked by its malware check), and while its job runs; GR010 under block and
--- GR009 under ask with no Read it anyway, for an unscanned file. Records the time (the job's limit of billed calls with no answer counts
+-- lets it be read. 42501 for a link of a workspace the caller does not reach (or none); 22023 for an archived workspace, a disposed
+-- document, nothing to read again (pending, read, too long, or blocked by its malware check), and while its job runs; GR011 for an upload
+-- whose file has not arrived (fix round 1); GR010 under block and GR009 under ask with no Read it anyway, for an unscanned file. Records the time (the job's limit of billed calls with no answer counts
 -- from it), audited, and queues the job (its dedupe key: a queued one takes it).
 create function public.grant_document_retry(p_grant_document_id bigint) returns void
 language plpgsql security definer set search_path = ''
@@ -294,6 +326,9 @@ begin
   select d.status into v_status from public.vault_documents d where d.client_id = v_doc.client_id and d.id = v_doc.vault_document_id;
   if v_workspace_status <> 'active' then
     raise exception 'This grant workspace is archived.' using errcode = '22023';
+  end if;
+  if v_status = 'pending' then
+    raise exception 'This upload has not finished.' using errcode = 'GR011';
   end if;
   if v_status is distinct from 'stored' then
     raise exception 'This document has been disposed of.' using errcode = '22023';

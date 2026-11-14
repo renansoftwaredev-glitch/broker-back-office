@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(64);
+select plan(72);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -152,6 +152,13 @@ select is((select coalesce(contact_id::text, 'none') || ' ' || (company_id = (se
   'none true grant-evidence-1.pdf', 'a primary contact of another company is left out; the company is the workspace''s');
 reset role;
 update contacts set company_id = (select x from fx) where id = (select cx from fx);
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_workspace_archive(pg_temp.id('Wy'));
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select throws_ok($$select grant_document_begin(pg_temp.id('Wy'), 'business_plan', 'application/pdf', 10, '\x01', 'v1')$$, '22023',
+  'This grant workspace is archived.', 'an archived workspace takes no upload (fix round 1)');
+reset role;
 
 -- ---------------------------------------------------------------- T11-c: a file that failed its malware check is never opened
 
@@ -252,6 +259,8 @@ update grant_documents set text_status = 'blocked', scan_status = 'infected' whe
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_document_retry(pg_temp.id('gU2'))$$, '22023', 'nothing to read again', 'an infected file is never read');
+select throws_ok($$select grant_document_retry(pg_temp.id('gU4'))$$, 'GR011', 'This upload has not finished.',
+  'an upload whose file has not arrived has nothing to read: its own refusal, not "disposed" (fix round 1)');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok($$select grant_document_retry(pg_temp.id('gU1'))$$, '42501', null, 'S2 cannot retry in X''s workspace');
 reset role;
@@ -277,12 +286,43 @@ reset role;
 select is((select count(*) from vault_documents where id = pg_temp.id('Old')) + (select count(*) from grant_documents where id = pg_temp.id('gOld')),
   0::bigint, 'with no file in Storage, the row and its link are gone');
 select is((select count(*) from grant_documents where id = pg_temp.id('gYoung')), 1::bigint, 'the young one stays');
+select is((select concat_ws(' ', object_type, before ->> 'workspace_id' = pg_temp.id('Wx')::text, before ->> 'vault_document_id' = pg_temp.id('Old')::text,
+                            before ->> 'kind', after is null)
+           from audit_log where action = 'grant_document.remove' and object_id = pg_temp.id('gOld')::text),
+  'grant_document t t business_plan t', 'the link''s removal is audited, with what it linked (fix round 1)');
+-- a pending loan document linked to the workspace is the vault's and the link's: the day's rule is grant evidence's only (fix round 1)
+insert into vault_documents (client_id, contact_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select f, cx, 'business_document', 'business-document-2.pdf', 'application/pdf', 10, 'pending', 'staff', f || '/' || gen_random_uuid() from fx;
+insert into ids select 'Dp', id from vault_documents where file_name = 'business-document-2.pdf';
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+insert into ids select 'gDp', grant_document_link(pg_temp.id('Wx'), pg_temp.id('Dp'), 'other');
+reset role;
+update vault_documents set created_at = now() - interval '25 hours' where id = pg_temp.id('Dp');
+select is(private.grant_document_protected(pg_temp.id('Dp')), true, 'a linked loan document still pending after a day stays protected');
+set local role service_role;
+select is((select count(*) from vault_dispose_due(1000) where kind = 'document' and id = pg_temp.id('Dp')), 0::bigint,
+  'and the vault''s disposal leaves it alone');
+reset role;
+
+-- ---------------------------------------------------------------- an approved disposal audits once, and removes no link
+
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+insert into ids select 'P', grant_retention_policy_save(agency, null, 'Agency rule', 'agency', null, null, 1, 'custom_date', 'all', null, true) from fx;
+select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P'), pg_temp.id('U2'), '2020-01-01', true);
+select lives_ok($$select grant_dispose_confirm(pg_temp.id('U2'), 'Retention ended')$$, 'the owner confirms U2''s disposal');
+reset role;
+select is((select string_agg(action, ',' order by id) from audit_log
+           where (action = 'grant_document.dispose' and object_id = pg_temp.id('U2')::text)
+              or (action = 'grant_document.remove' and object_id = pg_temp.id('gU2')::text)),
+  'grant_document.dispose', 'audited once as a disposal; its link stays, so no removal row');
 
 -- ---------------------------------------------------------------- privileges
 
 select is((select array_agg(f || ' ' || r order by f, r)
            from unnest(array['public.grant_document_begin(bigint, text, text, integer, bytea, text)', 'public.grant_document_retry(bigint)',
-                             'public.grant_scan_status(bigint)', 'private.grant_document_stored()']) f,
+                             'public.grant_scan_status(bigint)', 'private.grant_document_stored()', 'private.grant_document_removed()']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   array['public.grant_document_begin(bigint, text, text, integer, bytea, text) authenticated', 'public.grant_document_retry(bigint) authenticated',
@@ -290,9 +330,11 @@ select is((select array_agg(f || ' ' || r order by f, r)
   'the new public functions are callable by authenticated only, the trigger by no API role');
 select is((select count(*) from pg_proc p
            where p.proname in ('grant_document_begin', 'grant_document_retry', 'grant_scan_status', 'grant_document_stored', 'vault_document_begin',
-                               'vault_open', 'grant_document_protected')
+                               'vault_open', 'grant_document_protected', 'grant_document_removed')
              and p.prosecdef and p.proconfig @> array['search_path=""']),
-  7::bigint, 'every function of this migration is security definer with an empty search_path');
+  8::bigint, 'every function of this migration is security definer with an empty search_path');
+
+select is(to_regprocedure('private.grant_document_bind_upload(bigint, bigint)'), null, 'the unused binding of Task 2 is gone (fix round 1)');
 
 select * from finish();
 rollback;

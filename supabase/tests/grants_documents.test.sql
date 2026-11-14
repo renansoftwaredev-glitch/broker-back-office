@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(76);
+select plan(70);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -261,15 +261,15 @@ select is((select array_agg(action || ' ' || coalesce(before::text, '-') || ' ' 
         'grant_document.read_unscanned - {"unscanned_policy": "ask"}'],
   'each change of the rule and the choice are audited once');
 
--- ---------------------------------------------------------------- a new grant upload (private.grant_document_bind_upload; Task 11 calls it)
+-- ---------------------------------------------------------------- grant evidence in the vault, and a bound upload's link
+-- (Task 11 fix round 1: private.grant_document_bind_upload is gone; grant_document_begin binds and links an upload in one call, tested in
+-- grants_documents_upload.test.sql. Here an upload is bound as that function leaves it.)
 
 select lives_ok($$insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select f, 'grant_evidence', 'grant-evidence-1.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 10, 'pending', 'staff',
          f || '/' || gen_random_uuid() from fx$$, 'the vault takes grant evidence as a DOCX');
-insert into vault_documents (client_id, contact_id, class, file_name, mime, size_bytes, status, source, storage_path)
-  select f, cy, 'grant_evidence', 'grant-evidence-2.pdf', 'application/pdf', 10, 'pending', 'staff', f || '/' || gen_random_uuid() from fx;
 insert into ids select 'Du', id from vault_documents where file_name = 'grant-evidence-1.docx';
-insert into ids select 'Du2', id from vault_documents where file_name = 'grant-evidence-2.pdf';
+update vault_documents set company_id = (select x from fx) where id = pg_temp.id('Du');
 -- a grant_evidence row on cX that no binding gave a company
 insert into vault_documents (client_id, contact_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select f, cx, 'grant_evidence', 'grant-evidence-4.pdf', 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid() from fx;
@@ -278,22 +278,11 @@ select throws_ok($$insert into vault_documents (client_id, class, file_name, mim
   select f, 'grant_evidence', 'grant-evidence-3.docm', 'application/vnd.ms-word.document.macroEnabled.12', 10, 'pending', 'staff',
          f || '/' || gen_random_uuid() from fx$$, '23514', null, 'but not a macro-enabled one');
 
-select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
-select throws_ok($$select private.grant_document_bind_upload(pg_temp.id('Wx'), pg_temp.id('Du'))$$, '42501', null, 'S2 cannot bind into X''s workspace');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select lives_ok($$select private.grant_document_bind_upload(pg_temp.id('Wx'), pg_temp.id('Du'))$$,
-  'an upload with no contact takes the workspace''s company');
-select is((select company_id from vault_documents where id = pg_temp.id('Du')), (select x from fx), '... X');
 select lives_ok($$insert into ids select 'gDu', grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du'), 'registration')$$,
-  'and then any staff of the workspace links it, without the vault grant');
+  'an upload bound to X is linked by any staff of the workspace, without the vault grant');
 select throws_ok($$select grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du3'), 'other')$$, '42501', null,
   'but a grant_evidence row no binding gave a company is an existing document: it needs the vault grant');
-select throws_ok($$select private.grant_document_bind_upload(pg_temp.id('Wx'), pg_temp.id('Du2'))$$, 'GR001', null,
-  'an upload on Y''s contact is refused');
-select throws_ok($$select private.grant_document_bind_upload(pg_temp.id('Wx'), (select dn from fx))$$, 'GR001', null,
-  'an existing document of another class is refused: it links instead');
-select is((select array_agg(action || ' ' || object_id order by id) from audit_log where action = 'grant_document.upload'),
-  array['grant_document.upload ' || pg_temp.id('Du')], 'the binding is audited');
 
 -- ---------------------------------------------------------------- an archived workspace takes no link and reads nothing
 
@@ -310,8 +299,7 @@ reset role;
 -- ---------------------------------------------------------------- privileges
 
 select is((select array_agg(f || ' ' || r order by f, r)
-           from unnest(array['private.grant_document_reachable(bigint)', 'private.grant_document_bind_upload(bigint, bigint)',
-                             'private.vault_document_company_kept()']) f,
+           from unnest(array['private.grant_document_reachable(bigint)', 'private.vault_document_company_kept()']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   null, 'no API role calls this migration''s private functions');
@@ -325,9 +313,9 @@ select is((select array_agg(f || ' ' || r order by f, r)
   'the public functions are callable by authenticated only (not anon, not the service role)');
 select is((select count(*) from pg_proc p
            where p.proname in ('grant_document_link', 'grant_document_read_unscanned', 'grant_settings_save', 'grant_document_reachable',
-                               'grant_document_bind_upload', 'vault_document_company_kept', 'vault_open')
+                               'vault_document_company_kept', 'vault_open')
              and p.prosecdef and p.proconfig @> array['search_path=""']),
-  7::bigint, 'every function of this migration is security definer with an empty search_path');
+  6::bigint, 'every function of this migration is security definer with an empty search_path');
 
 select * from finish();
 rollback;

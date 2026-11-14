@@ -171,7 +171,10 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
         {status}
       </p>
       {warning && (
-        <div id="vault-open-warning" className="mt-3 flex flex-col items-start gap-1.5 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm">
+        <div
+          id="vault-open-warning"
+          className={`mt-3 flex flex-col items-start gap-1.5 rounded-lg border p-3 text-sm ${warning.blocks ? "border-destructive/30 bg-destructive-soft" : "border-warning/30 bg-warning-soft"}`}
+        >
           <Chip tone={warning.blocks ? "danger" : "warning"}>{warning.blocks ? "Cannot be opened" : "Not scanned for malware"}</Chip>
           <p>{warning.words}</p>
         </div>

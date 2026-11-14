@@ -110,6 +110,7 @@ test.describe.serial("grant documents", () => {
   });
 
   test("an upload is not scanned for malware and waits for Read it anyway; once chosen and read, its facts are found and filtered in Evidence", async ({ page, request }) => {
+    test.setTimeout(90_000); // one journey: upload, choice, worker, Evidence, screenshots at two widths (30 s ran out on a loaded machine)
     await loginWithMfa(page, s1);
     await open(page, `${base}/documents`);
     const list = page.getByRole("region", { name: /^Documents/ });

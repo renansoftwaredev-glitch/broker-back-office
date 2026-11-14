@@ -398,6 +398,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR003: "This company has grant documents that must still be kept.",
   GR009: "This file has not been scanned for malware. Choose Read it anyway to continue.",
   GR010: "Your agency does not read files that have not been scanned for malware.",
+  // Task 11 fix round 1: Try again on a grant upload whose file has not arrived (grant_document_retry)
+  GR011: "This upload has not finished. If it stopped, upload the file again.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
