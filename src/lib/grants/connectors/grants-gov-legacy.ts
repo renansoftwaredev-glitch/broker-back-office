@@ -76,6 +76,7 @@ const Detail = z.object({
 });
 const Envelope = z.object({ errorcode: z.number(), data: z.unknown().optional() });
 const SearchData = z.object({ hitCount: z.number().int().nonnegative(), oppHits: z.array(z.unknown()) });
+const NotFound = z.object({ id: z.never().optional(), errorMessages: z.array(z.string()).refine((m) => m.some((s) => /no record found/i.test(s))) });
 
 const text = (s: string | undefined): string | null => (s === undefined || s.trim() === "" ? null : s);
 const set = (xs: (string | undefined)[]): string[] => [...new Set(xs.filter((x): x is string => !!x?.trim()))].sort();
@@ -201,8 +202,8 @@ export function legacyBackend(opts: { fetchImpl?: typeof fetch; closeDefault?: C
     async fetch(sourceId, deadline) {
       if (!/^\d{1,12}$/.test(sourceId)) throw new RangeError("A Grants.gov id is a number.");
       const data = await call("fetchOpportunity", { opportunityId: Number(sourceId) }, deadline);
-      // shortcut: "no such record" is read as an empty data block; the live answer for an unknown id was not recorded (smoke run checks it)
-      if (data === null || data === undefined || (typeof data === "object" && !("id" in data))) return null;
+      // An unknown id is errorcode 0 with a data block that has no id and says so (recorded live: fetch-1.json); any other empty answer throws
+      if (NotFound.safeParse(data).success) return null;
       const record = mapDetail(data, closeDefault);
       if (!record || record.source_id !== sourceId) throw new ProviderError("GRANTS_GOV_SHAPE", 200, true, null);
       return record;

@@ -1,0 +1,35 @@
+{"recorded": "live api.grants.gov 2026-11-14T22:08:11Z by grant-intelligence Task 15",
+  "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+  "request": {
+    "opportunityId": 1
+  },
+  "status": 200,
+  "response": {
+    "errorcode": 0,
+    "msg": "Webservice Succeeds",
+    "token": "<redacted: a per-response token, not used>",
+    "data": {
+      "revision": 0,
+      "flag2006": "N",
+      "synopsisAttachmentFolders": [],
+      "synopsisDocumentURLs": [],
+      "synAttChangeComments": [],
+      "cfdas": [],
+      "opportunityHistoryDetails": [],
+      "opportunityPkgs": [],
+      "closedOpportunityPkgs": [],
+      "synopsisModifiedFields": [],
+      "forecastModifiedFields": [],
+      "errorMessages": [
+        "There is no record found for your search."
+      ],
+      "synPostDateInPast": false,
+      "forecastHistCount": 0,
+      "synopsisHistCount": 0,
+      "assistCompatible": false,
+      "assistURL": "",
+      "relatedOpps": [],
+      "draftMode": "N"
+    }
+  }
+}

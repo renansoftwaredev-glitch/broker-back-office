@@ -189,6 +189,20 @@ describe("legacyBackend", () => {
     expect(JSON.parse(String(calls[1]!.init.body)).startRecordNum).toBe(50);
   });
 
+  it("the second page continues the first: it starts at record 25 and repeats no id (both recorded live)", async () => {
+    const page2Body = fixture("search2-posted-page2");
+    expect(page2Body.data).toMatchObject({ startRecord: 25, hitCount: 1428 });
+    const { fetchImpl, calls } = stub(fixture("search2-posted"), page2Body);
+    const backend = legacyBackend({ fetchImpl });
+    const page1 = await backend.search(1);
+    const page2 = await backend.search(2);
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ oppStatuses: "forecasted|posted", rows: 25, startRecordNum: 25 });
+    expect(page2).toMatchObject({ total: 1428, skipped: 0, hasMore: true });
+    expect(page2.records).toHaveLength(25);
+    const first = new Set(page1.records.map((r) => r.source_id));
+    expect(page2.records.filter((r) => first.has(r.source_id))).toEqual([]);
+  });
+
   it("a malformed hit (no id) is skipped and counted", async () => {
     const body = fixture("search2-posted");
     delete body.data.oppHits[2].id;
@@ -217,8 +231,17 @@ describe("legacyBackend", () => {
     await expect(legacyBackend({ fetchImpl }).fetch("35x")).rejects.toThrow(RangeError);
   });
 
-  it("fetch: no record is null; a record that does not parse, another id or an API error throws", async () => {
-    expect(await legacyBackend({ fetchImpl: stub({ errorcode: 0, msg: "Webservice Succeeds", data: null }).fetchImpl }).fetch("1")).toBeNull();
+  it("fetch: an unknown id is null, as Grants.gov answers it (recorded live)", async () => {
+    const unknown = fixture("fetch-1");
+    expect(unknown).toMatchObject({ errorcode: 0, data: { errorMessages: ["There is no record found for your search."] } });
+    expect(await legacyBackend({ fetchImpl: stub(unknown).fetchImpl }).fetch("1")).toBeNull();
+  });
+
+  it("fetch: a record that does not parse, an empty answer, another id or an API error throws", async () => {
+    await expect(legacyBackend({ fetchImpl: stub({ errorcode: 0, msg: "Webservice Succeeds", data: null }).fetchImpl }).fetch("1")).rejects.toMatchObject({ code: "GRANTS_GOV_SHAPE" });
+    const noId = fixture("fetch-1");
+    noId.data.errorMessages = [];
+    await expect(legacyBackend({ fetchImpl: stub(noId).fetchImpl }).fetch("1")).rejects.toMatchObject({ code: "GRANTS_GOV_SHAPE" });
     const broken = fixture("fetch-357305");
     delete broken.data.synopsis;
     await expect(legacyBackend({ fetchImpl: stub(broken).fetchImpl }).fetch("357305")).rejects.toMatchObject({ code: "GRANTS_GOV_SHAPE" });
