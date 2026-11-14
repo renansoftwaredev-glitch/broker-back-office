@@ -7,6 +7,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
+import type { RetentionRow } from "./retention";
 
 // Grant intelligence Task 9: the server reads of the grant customer pages, all through row-level security (private.grant_workspace_ids()):
 // owners and admins read every workspace of their agency's clients, staff only the ones they are assigned to. A workspace the caller does
@@ -201,4 +202,73 @@ export async function linkableDocuments(supabase: Supabase, workspaceId: number)
     const parts = [d.file_name, CLASS_LABELS[d.class as VaultClass] ?? "Document", contact ? contactName(contact) : null];
     return [{ id: d.id, label: parts.filter(Boolean).join(" · ") }];
   });
+}
+
+// ---------------------------------------------------------------- Task 12: retention
+
+export type RetentionPolicy = {
+  id: number;
+  name: string;
+  basis: string;
+  citation: string | null;
+  citation_url: string | null;
+  period_months: number;
+  starts_on_event: string;
+  applies_to: string;
+  applies_kind: string | null;
+  active: boolean;
+  approved_at: string | null;
+};
+export type RetentionAssignment = { id: number; workspace_id: number; vault_document_id: number | null; policy_id: number; event_date: string | null };
+export type RetentionWorkspace = { id: number; company: string; archived: boolean };
+
+// Every protected grant document of the client with its keep-until and its reasons, as grant_retention_documents says (owners and admins
+// only: it refuses anyone else with GR004, which throws here).
+export async function loadRetentionDocuments(supabase: Supabase, clientId: number): Promise<RetentionRow[]> {
+  return allRows(
+    (from, to) => supabase.rpc("grant_retention_documents", { p_client_id: clientId }).order("vault_document_id").range(from, to),
+    "load the grant documents' retention",
+  );
+}
+
+// "Due for disposal" (spec §4.3.2; ruling T12-d; the Review page, Task 22): exactly the documents grant_dispose_confirm would dispose of,
+// by the database's own rule (`due`: stored, no legal hold, not in use, a keep-until before today).
+export async function loadDueForDisposal(supabase: Supabase, clientId: number): Promise<RetentionRow[]> {
+  return (await loadRetentionDocuments(supabase, clientId)).filter((d) => d.due);
+}
+
+// The Retention page (spec §10): the agency's rule library, which rules apply to which of the client's workspaces and documents, the
+// workspaces, and each document's keep-until.
+export async function loadRetention(supabase: Supabase, clientId: number, agencyId: number) {
+  const [policies, assignments, workspaces, documents] = await Promise.all([
+    allRows(
+      (from, to) =>
+        supabase
+          .from("grant_retention_policies")
+          .select("id, name, basis, citation, citation_url, period_months, starts_on_event, applies_to, applies_kind, active, approved_at")
+          .eq("owner_agency_id", agencyId)
+          .order("name")
+          .order("id")
+          .range(from, to),
+      "load the retention rules",
+    ),
+    allRows(
+      (from, to) =>
+        supabase.from("grant_retention_assignments").select("id, workspace_id, vault_document_id, policy_id, event_date").eq("client_id", clientId).order("id").range(from, to),
+      "load where the retention rules apply",
+    ),
+    allRows(
+      (from, to) => supabase.from("grant_workspaces").select("id, status, companies(name)").eq("client_id", clientId).order("id").range(from, to),
+      "load the grant customers",
+    ),
+    loadRetentionDocuments(supabase, clientId),
+  ]);
+  return {
+    policies: policies as RetentionPolicy[],
+    assignments: assignments as RetentionAssignment[],
+    workspaces: workspaces
+      .map((w): RetentionWorkspace => ({ id: w.id, company: one(w.companies)?.name ?? "", archived: w.status === "archived" }))
+      .sort((a, b) => Number(a.archived) - Number(b.archived) || a.company.localeCompare(b.company, "en")),
+    documents,
+  };
 }

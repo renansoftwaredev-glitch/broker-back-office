@@ -1,5 +1,5 @@
 import {
-  Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, Search, ScrollText,
+  Archive, Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, Search, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -27,7 +27,7 @@ export type NavGroup = { label: string | null; items: NavItem[] };
 export const hasAudits = (packKey: string | null | undefined, access: ModuleAccess | undefined): boolean => packKey === "ai-agency" && access?.all === true;
 
 /** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). `audits`: hasAudits.
- *  `grants`: show the Grants group (funding clients; the plan's grant_desk gates each item); `grantAdmin`: owners and admins, who also get Review and Sources
+ *  `grants`: show the Grants group (funding clients; the plan's grant_desk gates each item); `grantAdmin`: owners and admins, who also get Review, Sources and Retention
  *  (grant spec §3.3). `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
 export function clientMenu(clientId: number, { funding, audits = false, prospecting = false, grants = false, grantAdmin = false }: { funding: boolean; audits?: boolean; prospecting?: boolean; grants?: boolean; grantAdmin?: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
@@ -56,7 +56,7 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
           },
         ]
       : []),
-    // grant research and eligibility (grant spec §3.3): Review and Sources are for owners and admins; the database refuses everyone else
+    // grant research and eligibility (grant spec §3.3): Review, Sources and Retention are for owners and admins; the database refuses everyone else
     ...(funding && grants
       ? [
           {
@@ -68,6 +68,8 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
                 ? [
                     { href: `${base}/grants/review`, label: "Review", icon: ClipboardCheck, below: true, module: "grant_desk" as const },
                     { href: `${base}/grants/sources`, label: "Sources", icon: Database, below: true, module: "grant_desk" as const },
+                    // grant spec §10 (Task 12): owners and admins only, as Review and Sources
+                    { href: `${base}/grants/retention`, label: "Retention", icon: Archive, module: "grant_desk" as const },
                   ]
                 : []),
             ],

@@ -5967,6 +5967,11 @@ isOneToOne: false
 "grant_retention_assign":
 { Args: { "p_event_date": string,"p_on": boolean,"p_policy_id": number,"p_vault_document_id": number,"p_workspace_id": number }; Returns: undefined
                            },
+"grant_retention_documents":
+{ Args: { "p_client_id": number }; Returns: {
+              "company": string,"deciding_policy_ids": (number)[],"due": boolean,"file_name": string,"in_use": boolean,"keep_until": string,"kind": string,"legal_hold": boolean,"policy_ids": (number)[],"unknown": boolean,"vault_document_id": number,"workspace_id": number
+            }[]
+                           },
 "grant_retention_policy_save":
 { Args: { "p_active": boolean,"p_agency_id": number,"p_applies_kind": string,"p_applies_to": string,"p_basis": string,"p_citation": string,"p_citation_url": string,"p_name": string,"p_period_months": number,"p_policy_id": number,"p_starts_on_event": string }; Returns: number
                            },
