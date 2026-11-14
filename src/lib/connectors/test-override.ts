@@ -51,6 +51,8 @@ export const TEST_OVERRIDES = {
   DNS_BASE_URL: { vendor: "DNS record check", origins: [] },
   // grant intelligence Task 15: Grants.gov's keyless legacy API (search2, fetchOpportunity)
   GRANTS_GOV_BASE_URL: { vendor: "Grants.gov", origins: ["https://api.grants.gov"] },
+  // grant intelligence Task 16: the Simpler.Grants.gov API (opportunity search and detail), used when SIMPLER_GRANTS_API_KEY is set
+  SIMPLER_GRANTS_BASE_URL: { vendor: "Simpler.Grants.gov", origins: ["https://api.simpler.grants.gov"] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;
 export type OverrideName = keyof typeof TEST_OVERRIDES;
 

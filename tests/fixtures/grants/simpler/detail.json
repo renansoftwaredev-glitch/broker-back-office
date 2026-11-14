@@ -1,0 +1,99 @@
+{
+  "recorded": "from docs https://api.simpler.grants.gov/openapi.json 2026-11-14: not live",
+  "note": "The OpenAPI document gives request examples but no response examples, so this is the smallest response that matches OpportunityGetResponseV1Schema and its nested schemas, with the schema's own example values where it gives one. Not a real record.",
+  "url": "https://api.simpler.grants.gov/v1/opportunities/900001",
+  "status": 200,
+  "response": {
+    "data": {
+      "agency": "US-ABC",
+      "agency_code": "US-ABC",
+      "agency_name": "Department of Examples",
+      "category": "discretionary",
+      "category_explanation": null,
+      "created_at": "2026-01-05T15:00:00Z",
+      "updated_at": "2026-10-01T15:00:00Z",
+      "legacy_opportunity_id": 900001,
+      "opportunity_assistance_listings": [
+        {
+          "assistance_listing_number": "43.012",
+          "program_title": "Space Technology"
+        }
+      ],
+      "opportunity_id": "123e4567-e89b-12d3-a456-426614174000",
+      "opportunity_number": "ABC-123-XYZ-001",
+      "opportunity_status": "posted",
+      "opportunity_title": "Example conservation research 1",
+      "top_level_agency_code": "ABC",
+      "top_level_agency_name": "Department of Examples",
+      "summary": {
+        "additional_info_url": "https://example.gov/info",
+        "additional_info_url_description": "Click me for more info",
+        "applicant_eligibility_description": "All types of domestic applicants are eligible to apply",
+        "applicant_types": [
+          "state_governments",
+          "county_governments",
+          "city_or_township_governments",
+          "special_district_governments",
+          "independent_school_districts",
+          "public_and_state_institutions_of_higher_education",
+          "private_institutions_of_higher_education",
+          "federally_recognized_native_american_tribal_governments",
+          "other_native_american_tribal_organizations",
+          "public_and_indian_housing_authorities",
+          "nonprofits_non_higher_education_with_501c3",
+          "nonprofits_non_higher_education_without_501c3",
+          "individuals",
+          "for_profit_organizations_other_than_small_businesses",
+          "small_businesses",
+          "other",
+          "unrestricted"
+        ],
+        "archive_date": "2027-01-15",
+        "award_ceiling": 100000,
+        "award_floor": 10000,
+        "close_date": "2026-12-15",
+        "close_date_description": "Proposals are due earlier than usual.",
+        "created_at": "2026-01-05T15:00:00Z",
+        "estimated_total_program_funding": 10000000,
+        "expected_number_of_awards": 10,
+        "funding_categories": [
+          "environment"
+        ],
+        "funding_instruments": [
+          "grant"
+        ],
+        "is_cost_sharing": false,
+        "is_forecast": false,
+        "post_date": "2026-10-01",
+        "summary_description": "This opportunity aims to unravel the mysteries of the universe.",
+        "updated_at": "2026-10-01T15:00:00Z",
+        "version_number": 1
+      },
+      "attachments": [
+        {
+          "created_at": "2026-10-01T15:00:00Z",
+          "download_path": "https://files.example.gov/opportunities/900001/my_NOFO.pdf",
+          "file_description": "The full announcement NOFO",
+          "file_name": "my_NOFO.pdf",
+          "file_size_bytes": 1024,
+          "mime_type": "application/pdf",
+          "opportunity_attachment_id": "523e4567-e89b-12d3-a456-426614174004",
+          "updated_at": "2026-10-01T15:00:00Z"
+        },
+        {
+          "created_at": "2026-10-01T15:00:00Z",
+          "download_path": "/relative/path.pdf",
+          "file_description": "bad link",
+          "file_name": "bad.pdf",
+          "file_size_bytes": 5,
+          "mime_type": "application/pdf",
+          "opportunity_attachment_id": "623e4567-e89b-12d3-a456-426614174005",
+          "updated_at": "2026-10-01T15:00:00Z"
+        }
+      ],
+      "competitions": []
+    },
+    "message": "Success",
+    "status_code": 200
+  }
+}

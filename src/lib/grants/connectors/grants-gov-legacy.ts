@@ -172,7 +172,7 @@ export function mapDetail(data: unknown, closeDefault: CloseDefault): Normalized
 
 // How long to wait before retrying a failed call, or null to give up: 429, 5xx and network failures, at most RETRIES times, within the
 // deadline; Retry-After first, else 1, 2 and 4 s ± 20%.
-function retryWait(error: unknown, attempt: number, deadline: number | undefined): number | null {
+export function retryWait(error: unknown, attempt: number, deadline: number | undefined): number | null {
   if (!(error instanceof ProviderError) || attempt >= RETRIES) return null;
   if (error.status !== null && error.status !== 429 && error.status < 500) return null;
   const wait = error.retryAfterMs ?? 1_000 * 2 ** attempt * (0.8 + 0.4 * Math.random());
