@@ -6090,6 +6090,9 @@ isOneToOne: false
 "grant_requirement_add":
 { Args: { "p": Json,"p_opportunity_id": number }; Returns: number
                            },
+"grant_requirement_decide":
+{ Args: { "p_approve": boolean,"p_id": number,"p_note": string }; Returns: undefined
+                           },
 "grant_requirement_review_approve":
 { Args: { "p_id": number }; Returns: undefined
                            },

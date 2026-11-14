@@ -195,11 +195,12 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_document.retry": "Asked to read a grant document again",
   // grants Task 11 fix round 1: private.grant_document_removed, a link that went with its document (an abandoned upload) or its workspace
   "grant_document.remove": "Removed a document from a grant workspace",
-  // grants Task 13: grant_opportunity_add_staff and _review, grant_requirement_add, grant_requirement_review_save and _approve (which
-  // also approves the agency's pending rules on that grant)
+  // grants Task 13: grant_opportunity_add_staff and _review, grant_requirement_add and _decide (one rule approved or rejected, with its
+  // note), grant_requirement_review_save and _approve
   "grant_opportunity.add": "Added a grant by hand",
   "grant_opportunity.review": "Reviewed a grant added by hand",
   "grant_requirement.add": "Added a grant eligibility rule",
+  "grant_requirement.decide": "Approved or rejected a grant eligibility rule",
   "grant_requirement_review.save": "Prepared a grant requirement review",
   "grant_requirement_review.approve": "Approved a grant requirement review",
   // grants Task 7: grant_extraction_status, the extraction job's scan result and reading status for a linked document (codes only)

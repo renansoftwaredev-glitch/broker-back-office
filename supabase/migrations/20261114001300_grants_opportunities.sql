@@ -6,17 +6,22 @@
 --    - data_origin live, simulated or fixture (F4): only live is ever verified (check), and only the seed scripts write fixture
 --      (app.grants_seed = 'on' in their transaction, else GR008).
 --    - Deadlines (F2): close_at is set exactly when the time is stated or a cited source default; close_tz is an IANA name
---      (private.grant_tz_valid) and is needed whenever close_at is set.
---    - content_hash is the database's own, over the normalized fields (private.grant_opportunity_fields); a new hash voids a
---      requirement review.
+--      (private.grant_tz_valid), needed whenever close_at is set, and close_at falls on close_date in it. An instant without its
+--      offset is refused (22023) by every writer, never read in the session's zone.
+--    - content_hash is the database's own, over the normalized fields (private.grant_opportunity_fields) and data_origin; a new hash
+--      voids a requirement review.
 --  * grant_opportunity_changes: one row per upsert that changed a field: the names, and the values before and after.
 --  * grant_requirements: hard and adjustable rules. Source-field rules (applicant codes, cost sharing, award range) are rebuilt by
---    private.grant_requirements_rebuild and are approved by construction; staff rules are the agency's and pending until approved.
+--    private.grant_requirements_rebuild and are approved by construction; staff rules are the agency's and pending until an owner or
+--    admin approves or rejects each one (grant_requirement_decide).
 --  * grant_requirement_reviews: the completeness review (R2), one per agency, record and version, with the funder's stated deadline and
---    its citation (F2). Approval needs no missing sources and resolved eligibility text (GR007).
---  * public.grant_opportunity_upsert: the worker's only writer (service role, ruling P7). A field the worker leaves out keeps its value.
---  * grant_opportunity_add_staff, grant_opportunity_review (GR004), grant_requirement_add, grant_requirement_review_save and
---    grant_requirement_review_approve (GR004, GR007): signed-in members, each checking the caller's agency and role, each audited.
+--    its citation (F2). Approval needs a source read, no missing sources and resolved eligibility text (GR007), no pending staff rule of
+--    the agency on the record (GR012), and the record's current version (GR013).
+--  * public.grant_opportunity_upsert: the worker's only writer (service role, ruling P7). A field the worker leaves out keeps its value,
+--    unless the data origin changes: then the whole row is replaced (ruling T13-k).
+--  * grant_opportunity_add_staff, grant_opportunity_review (GR004), grant_requirement_add, grant_requirement_decide (GR004),
+--    grant_requirement_review_save and grant_requirement_review_approve (GR004, GR007, GR012, GR013): signed-in members, each checking
+--    the caller's agency and role, each audited.
 
 -- ---------------------------------------------------------------- the zone check
 
@@ -38,6 +43,18 @@ $$;
 revoke execute on function private.grant_tz_valid(text) from public, anon, authenticated, service_role;
 -- a check constraint runs as the writer, and the service role writes grant_sources (its sync state) directly
 grant execute on function private.grant_tz_valid(text) to service_role;
+
+-- 22023 when one of p's p_keys is an instant without its offset (Z or +hh:mm), which Postgres would read in the session's zone
+create function private.grant_instants_check(p jsonb, p_keys text[]) returns void
+language plpgsql immutable set search_path = ''
+as $$
+begin
+  if exists (select 1 from unnest(p_keys) k where jsonb_typeof(p -> k) = 'string' and p ->> k !~ '(Z|[+-][0-9]{2}:[0-9]{2})$') then
+    raise exception 'A time needs its offset (Z or +hh:mm).' using errcode = '22023';
+  end if;
+end;
+$$;
+revoke execute on function private.grant_instants_check(jsonb, text[]) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- tables
 
@@ -138,6 +155,10 @@ create table public.grant_opportunities (
   -- F2: an instant exactly when the time is stated or a cited source default, and then always its zone
   constraint grant_opportunities_deadline_check check ((close_at is not null) = (close_time_basis <> 'unknown')),
   constraint grant_opportunities_zone_check check (close_time_basis = 'unknown' or close_tz is not null),
+  -- the deadline falls on the close date in its zone (a zone that does not exist fails its own check)
+  constraint grant_opportunities_close_day_check check (close_at is null or close_date is null or close_tz is null
+                                                        or not private.grant_tz_valid(close_tz)
+                                                        or (close_at at time zone close_tz)::date = close_date),
   -- a staff-entered record is an agency's and is reviewed; a source's record is public and is not
   constraint grant_opportunities_staff_check check ((source_key = 'staff') = (owner_agency_id is not null)
                                                     and (source_key = 'staff') = (review_state is not null)),
@@ -218,7 +239,7 @@ create table public.grant_requirement_reviews (
                                        and (deadline_citation ->> 'url') ~ '^https://[^[:space:]]+$'))),
   -- the GR007 rule, kept by the table too
   constraint grant_requirement_reviews_approved_check check ((approved_by is null) = (approved_at is null)
-    and (approved_at is null or (missing_sources = '[]' and eligibility_text_resolved)))
+    and (approved_at is null or (jsonb_array_length(sources_read) > 0 and missing_sources = '[]' and eligibility_text_resolved)))
 );
 create index grant_requirement_reviews_opportunity_idx on public.grant_requirement_reviews (opportunity_id);
 
@@ -292,12 +313,13 @@ as $$
                'submission_text', 'attachments', 'source_updated_at'];
 $$;
 
--- sha-256 over the normalized fields as jsonb (sorted keys; instants in UTC, so the session's zone never changes it)
+-- sha-256 over the normalized fields and data_origin as jsonb (sorted keys; instants in UTC, so the session's zone never changes it). The
+-- origin is part of the version: a review of mock or fixture content never stands for the live record (ruling T13-k).
 create function private.grant_opportunity_hash(r public.grant_opportunities) returns text
 language sql stable set search_path = '' set timezone to 'UTC'
 as $$
-  select encode(sha256(convert_to((select jsonb_object_agg(f, to_jsonb(r) -> f) from unnest(private.grant_opportunity_fields()) f)::text,
-                                  'UTF8')), 'hex');
+  select encode(sha256(convert_to((select jsonb_object_agg(f, to_jsonb(r) -> f)
+                                   from unnest(private.grant_opportunity_fields() || array['data_origin']) f)::text, 'UTF8')), 'hex');
 $$;
 
 -- Inserts the row as built (every column but the generated ones); null when its (source_key, source_id) exists already.
@@ -398,10 +420,12 @@ revoke execute on function private.grant_opportunity_fields(), private.grant_opp
 
 -- Writes one source record (Task 15's normalized shape, plus data_origin and retrieved_from from originFor, raw, and detail: true after
 -- a detail fetch) and returns its id, the normalized fields that changed (in field order) and whether it is new. A field p leaves out
--- keeps its stored value, so a search page never blanks what a detail fetch wrote. Each upsert sets retrieved_at; last_verified_at is
--- now for a live record and null otherwise (F4). A change writes one grant_opportunity_changes row (the fields, their values before and
--- after) and rebuilds the source-field rules; a new record builds them. 22023 for an unknown field, a staff record, or no source,
--- id or data_origin; GR008 for a fixture outside the seed; 23514 as the table's checks.
+-- keeps its stored value, so a search page never blanks what a detail fetch wrote; but when data_origin changes, the row is replaced
+-- whole from p (absent fields null or their defaults, the detail to fetch again) and changed starts with data_origin (ruling T13-k, F4).
+-- Each upsert sets retrieved_at; last_verified_at is now for a live record and null otherwise (F4). A change writes one
+-- grant_opportunity_changes row (the fields, their values before and after) and rebuilds the source-field rules; a new record builds
+-- them. 22023 for an unknown field, a staff record, no source, id, data_origin or retrieved_from, an instant without its offset, or a
+-- source default time the source has not cited (F2); GR008 for a fixture outside the seed; 23502 and 23514 as the table's checks.
 create function public.grant_opportunity_upsert(p jsonb)
 returns table (id bigint, changed text[], created boolean)
 language plpgsql security definer set search_path = ''
@@ -414,6 +438,8 @@ declare
   v_new public.grant_opportunities;
   v_id bigint;
   v_changed text[];
+  v_exists boolean;
+  v_replace boolean := false;
 begin
   if p is null or jsonb_typeof(p) <> 'object' then
     raise exception 'A record is a JSON object.' using errcode = '22023';
@@ -423,19 +449,33 @@ begin
   if v_bad is not null then
     raise exception 'Unknown field: %', v_bad using errcode = '22023';
   end if;
-  if coalesce(p ->> 'source_key', 'staff') = 'staff' or p ->> 'source_id' is null or p ->> 'data_origin' is null then
-    raise exception 'A record needs its source (never staff), its id and where it came from.' using errcode = '22023';
+  if coalesce(p ->> 'source_key', 'staff') = 'staff' or p ->> 'source_id' is null or p ->> 'data_origin' is null
+     or p ->> 'retrieved_from' is null then
+    raise exception 'A record needs its source (never staff), its id, its data origin and the origin it was fetched from.'
+      using errcode = '22023';
   end if;
+  perform private.grant_instants_check(p, array['close_at']);
   v_detail := coalesce((p ->> 'detail')::boolean, false);
 
   loop
     select * into v_old from public.grant_opportunities o
     where o.source_key = p ->> 'source_key' and o.source_id = p ->> 'source_id' for update;
-    exit when found;
-    v_new := private.grant_opportunity_new(p - 'detail');
+    v_exists := found;
+    if v_exists and v_old.data_origin = p ->> 'data_origin' then
+      v_new := jsonb_populate_record(v_old, p - 'detail');
+    else
+      -- a new record, or one whose origin changes: nothing of the stored row survives (T13-k)
+      v_new := private.grant_opportunity_new(p - 'detail');
+      v_replace := v_exists;
+    end if;
+    if v_new.close_time_basis = 'source_default' and not exists (
+         select 1 from public.grant_sources s where s.key = v_new.source_key and s.default_close_citation_url is not null) then
+      raise exception 'A source default time is used only when the source''s own instructions are cited.' using errcode = '22023';
+    end if;
     v_new.content_hash := private.grant_opportunity_hash(v_new);
-    v_new.detail_retrieved_at := case when v_detail then now() end;
+    v_new.detail_retrieved_at := case when v_detail then now() else v_new.detail_retrieved_at end;
     v_new.last_verified_at := case when v_new.data_origin = 'live' then now() end;
+    exit when v_exists;
     v_id := private.grant_opportunity_insert(v_new);
     if v_id is not null then
       perform private.grant_requirements_rebuild(v_id);
@@ -445,14 +485,14 @@ begin
     -- another writer added it between the two statements: update that row
   end loop;
 
-  v_new := jsonb_populate_record(v_old, p - 'detail');
-  v_new.content_hash := private.grant_opportunity_hash(v_new);
   v_changed := array(select f from unnest(v_fields) with ordinality x (f, n)
                      where to_jsonb(v_old) -> f is distinct from to_jsonb(v_new) -> f order by n);
+  if v_replace then
+    v_changed := array['data_origin'] || v_changed;
+  end if;
   update public.grant_opportunities o
   set data_origin = v_new.data_origin, retrieved_from = v_new.retrieved_from, raw = v_new.raw, content_hash = v_new.content_hash,
-      retrieved_at = now(), detail_retrieved_at = case when v_detail then now() else o.detail_retrieved_at end,
-      last_verified_at = case when v_new.data_origin = 'live' then now() end,
+      retrieved_at = now(), detail_retrieved_at = v_new.detail_retrieved_at, last_verified_at = v_new.last_verified_at,
       record_type = v_new.record_type, backend = v_new.backend, opportunity_number = v_new.opportunity_number, simpler_id = v_new.simpler_id,
       title = v_new.title, funder_name = v_new.funder_name, funder_code = v_new.funder_code, official_url = v_new.official_url,
       additional_info_url = v_new.additional_info_url, instruments = v_new.instruments, source_status = v_new.source_status,
@@ -482,8 +522,8 @@ grant execute on function public.grant_opportunity_upsert(jsonb) to service_role
 
 -- Adds a staff-entered grant to p.agency_id (any member: owner, admin or staff) and returns its id: public to no one else, pending
 -- review, live (entered from the official page, whose origin is kept as retrieved_from), not yet verified, with a generated source id.
--- Its rules come through grant_requirement_add. 42501 for an agency the caller is not in; 22023 for an unknown field or a source default
--- time (staff state the time or leave it unknown); 23514 as the table's checks. Audited.
+-- Its rules come through grant_requirement_add. 42501 for an agency the caller is not in; 22023 for an unknown field, a source default
+-- time (staff state the time or leave it unknown) or a time without its offset; 23514 as the table's checks. Audited.
 create function public.grant_opportunity_add_staff(p jsonb) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
@@ -510,6 +550,7 @@ begin
   if p ->> 'close_time_basis' = 'source_default' then
     raise exception 'A grant added by hand states its closing time or leaves it unknown.' using errcode = '22023';
   end if;
+  perform private.grant_instants_check(p, array['close_at']);
 
   v_new := private.grant_opportunity_new(p - 'agency_id');
   v_new.source_key := 'staff';
@@ -565,7 +606,7 @@ end;
 $$;
 
 -- Adds a staff rule of p.agency_id to a record that agency reads (a public one or its own) and returns its id: pending until an owner or
--- admin approves the requirement review (grant_requirement_review_approve). p: kind, rule (an object; zod checks its shape),
+-- admin approves or rejects it (grant_requirement_decide). p: kind, rule (an object; zod checks its shape),
 -- requirement_text (the source's exact words), citation_url (https), citation_section, severity (default hard). 42501 for an agency the
 -- caller is not in and a record that agency does not read (or none); 22023 for an unknown field; 23514 as the table's checks. Audited.
 create function public.grant_requirement_add(p_opportunity_id bigint, p jsonb) returns bigint
@@ -586,7 +627,7 @@ begin
     raise exception 'agency not found' using errcode = '42501';
   end if;
   select o.owner_agency_id into v_owner from public.grant_opportunities o where o.id = p_opportunity_id;
-  if not found or v_owner <> v_agency then
+  if not found or (v_owner is not null and v_owner <> v_agency) then
     raise exception 'grant not found' using errcode = '42501';
   end if;
   select k into v_bad from jsonb_object_keys(p) k
@@ -610,7 +651,8 @@ $$;
 -- record and version, so saving again replaces its content and asks for approval again. p: opportunity_id, sources_read,
 -- missing_sources, no_requirement (lists), eligibility_text_resolved, outcome (complete or incomplete), outcome_note, and the funder's
 -- stated deadline: deadline_at, deadline_tz, deadline_citation { quote, url }, all three or none (F2). 42501 for an agency the caller is
--- not in and a record that agency does not read (or none); 22023 for an unknown field; 23514 as the table's checks. Audited.
+-- not in and a record that agency does not read (or none); 22023 for an unknown field or a deadline without its offset; 23514 as the
+-- table's checks. Audited.
 create function public.grant_requirement_review_save(p jsonb) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
@@ -632,7 +674,7 @@ begin
   end if;
   v_opportunity := (p ->> 'opportunity_id')::bigint;
   select o.owner_agency_id, o.content_hash into v_owner, v_hash from public.grant_opportunities o where o.id = v_opportunity;
-  if not found or v_owner <> v_agency then
+  if not found or (v_owner is not null and v_owner <> v_agency) then
     raise exception 'grant not found' using errcode = '42501';
   end if;
   select k into v_bad from jsonb_object_keys(p) k
@@ -641,6 +683,7 @@ begin
   if v_bad is not null then
     raise exception 'Unknown field: %', v_bad using errcode = '22023';
   end if;
+  perform private.grant_instants_check(p, array['deadline_at']);
 
   insert into public.grant_requirement_reviews as r (owner_agency_id, opportunity_id, content_hash, sources_read, missing_sources,
     no_requirement, eligibility_text_resolved, outcome, outcome_note, deadline_at, deadline_tz, deadline_citation, reviewed_by, reviewed_at)
@@ -662,15 +705,51 @@ begin
 end;
 $$;
 
--- Approves a review of the caller's agency, and with it the agency's pending staff rules on that record (spec §7.1: the approver
--- approves the review's rules; Task 13 ruling). Approving an approved review changes nothing. 42501 for another agency's review (or
--- none); GR004 for staff; GR007 while official documents are missing or the eligibility text is unresolved. Audited.
+-- Approves or rejects one pending staff rule of the caller's agency (spec §9.7, §8: each rule, with a note; the note is needed to reject).
+-- 42501 for another agency's rule (or none); 22023 for a source-field rule, one already decided, no decision or a rejection without a
+-- note; GR004 for staff. Audited with the rule, the decision and the note (ruling T13-l).
+create function public.grant_requirement_decide(p_id bigint, p_approve boolean, p_note text) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_agency bigint;
+  v_state text;
+  v_me uuid := (select auth.uid());
+begin
+  select q.owner_agency_id into v_agency from public.grant_requirements q where q.id = p_id;
+  if not found or (v_agency is not null and not private.is_agency_member(v_agency)) then
+    raise exception 'rule not found' using errcode = '42501';
+  end if;
+  if v_agency is null then
+    raise exception 'A rule from an official field is not approved or rejected.' using errcode = '22023';
+  end if;
+  if not private.is_agency_admin(v_agency) then
+    raise exception 'Only owners and admins can do this for grants.' using errcode = 'GR004';
+  end if;
+  if p_approve is null or (not p_approve and nullif(btrim(p_note), '') is null) then
+    raise exception 'A rule is approved or rejected, and a rejection needs its note.' using errcode = '22023';
+  end if;
+
+  v_state := case when p_approve then 'approved' else 'rejected' end;
+  update public.grant_requirements q set review_state = v_state, reviewed_by = v_me, reviewed_at = now()
+  where q.id = p_id and q.origin = 'staff' and q.review_state = 'pending';
+  if not found then
+    raise exception 'Only a pending staff rule is approved or rejected.' using errcode = '22023';
+  end if;
+  perform private.audit(v_agency, null, 'grant_requirement.decide', 'grant_requirement', p_id::text, '{"review_state": "pending"}',
+    jsonb_build_object('review_state', v_state, 'note', nullif(btrim(p_note), '')), v_me);
+end;
+$$;
+
+-- Approves a review of the caller's agency. It approves no rule: each staff rule is decided on its own first (ruling T13-l). Approving
+-- an approved review changes nothing. 42501 for another agency's review (or none); GR004 for staff; GR013 when the record changed after
+-- the review was saved; GR007 while no source was read, official documents are missing or the eligibility text is unresolved; GR012
+-- while the agency has a pending staff rule on the record. Audited.
 create function public.grant_requirement_review_approve(p_id bigint) returns void
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_review public.grant_requirement_reviews;
-  v_rules int;
   v_me uuid := (select auth.uid());
 begin
   select * into v_review from public.grant_requirement_reviews r where r.id = p_id;
@@ -681,26 +760,32 @@ begin
     raise exception 'Only owners and admins can do this for grants.' using errcode = 'GR004';
   end if;
   select * into v_review from public.grant_requirement_reviews r where r.id = p_id for update;
-  if v_review.missing_sources <> '[]' or not v_review.eligibility_text_resolved then
+  -- for share: the worker's upsert cannot move the version while this approval runs
+  if v_review.content_hash is distinct from (select o.content_hash from public.grant_opportunities o where o.id = v_review.opportunity_id
+                                              for share) then
+    raise exception 'This grant changed after the review was saved. Save the review again before approving it.' using errcode = 'GR013';
+  end if;
+  if jsonb_array_length(v_review.sources_read) = 0 or v_review.missing_sources <> '[]' or not v_review.eligibility_text_resolved then
     raise exception 'This review cannot be approved while official documents are missing.' using errcode = 'GR007';
+  end if;
+  if exists (select 1 from public.grant_requirements q
+             where q.opportunity_id = v_review.opportunity_id and q.owner_agency_id = v_review.owner_agency_id and q.origin = 'staff'
+               and q.review_state = 'pending') then
+    raise exception 'Approve or reject each staff rule on this grant before approving the review.' using errcode = 'GR012';
   end if;
   if v_review.approved_at is not null then
     return;
   end if;
 
   update public.grant_requirement_reviews r set approved_by = v_me, approved_at = now() where r.id = p_id;
-  update public.grant_requirements q set review_state = 'approved', reviewed_by = v_me, reviewed_at = now()
-  where q.opportunity_id = v_review.opportunity_id and q.owner_agency_id = v_review.owner_agency_id and q.origin = 'staff'
-    and q.review_state = 'pending';
-  get diagnostics v_rules = row_count;
   perform private.audit(v_review.owner_agency_id, null, 'grant_requirement_review.approve', 'grant_requirement_review', p_id::text, null,
-    jsonb_build_object('opportunity_id', v_review.opportunity_id, 'content_hash', v_review.content_hash, 'rules_approved', v_rules), v_me);
+    jsonb_build_object('opportunity_id', v_review.opportunity_id, 'content_hash', v_review.content_hash), v_me);
 end;
 $$;
 
 revoke execute on function public.grant_opportunity_add_staff(jsonb), public.grant_opportunity_review(bigint, text, text),
-  public.grant_requirement_add(bigint, jsonb), public.grant_requirement_review_save(jsonb), public.grant_requirement_review_approve(bigint)
-  from public, anon;
+  public.grant_requirement_add(bigint, jsonb), public.grant_requirement_decide(bigint, boolean, text),
+  public.grant_requirement_review_save(jsonb), public.grant_requirement_review_approve(bigint) from public, anon;
 grant execute on function public.grant_opportunity_add_staff(jsonb), public.grant_opportunity_review(bigint, text, text),
-  public.grant_requirement_add(bigint, jsonb), public.grant_requirement_review_save(jsonb), public.grant_requirement_review_approve(bigint)
-  to authenticated;
+  public.grant_requirement_add(bigint, jsonb), public.grant_requirement_decide(bigint, boolean, text),
+  public.grant_requirement_review_save(jsonb), public.grant_requirement_review_approve(bigint) to authenticated;

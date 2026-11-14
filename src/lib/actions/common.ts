@@ -400,6 +400,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR010: "Your agency does not read files that have not been scanned for malware.",
   // Task 11 fix round 1: Try again on a grant upload whose file has not arrived (grant_document_retry)
   GR011: "This upload has not finished. If it stopped, upload the file again.",
+  // grants Task 13: grant_requirement_review_approve (GR007, GR012, GR013) and the test-data guard on grant_opportunities (GR008)
+  GR007: "This review cannot be approved while official documents are missing.",
+  GR008: "Test data can only be written by the seed scripts.",
+  GR012: "Approve or reject each staff rule on this grant before approving the review.",
+  GR013: "This grant changed after the review was saved. Save the review again before approving it.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

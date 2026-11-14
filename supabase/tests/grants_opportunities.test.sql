@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(107);
+select plan(140);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -43,6 +43,8 @@ grant select, insert on ids to authenticated, service_role;
 create function pg_temp.id(p_name text) returns bigint language sql stable as $$ select id from ids where name = p_name $$;
 create temp table res (k text, id bigint, changed text[], created boolean);
 grant select, insert on res to service_role;
+create temp table h (k text, hash text);
+grant select, insert on h to service_role;
 
 create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns void language sql as $$
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', p_aal)::text, true);
@@ -142,6 +144,9 @@ select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"titel": "x"}')
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_key": "staff"}'))$$, '22023', null,
   'the worker never writes a staff-entered grant');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec() - 'data_origin')$$, '22023', null, 'every upsert says where its data came from (F4)');
+select throws_ok($$select grant_opportunity_upsert(pg_temp.rec() - 'retrieved_from')$$, '22023', null, 'and the origin it was fetched from');
+select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "applicant_codes": null}'))$$, '23502', null,
+  'an explicit null on a list that is never null is refused');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9009", "data_origin": "fixture"}'))$$, 'GR008',
   'Test data can only be written by the seed scripts.', 'a fixture without the seed setting raises GR008');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9001", "data_origin": "fixture"}'))$$, 'GR008', null,
@@ -151,6 +156,27 @@ select lives_ok($$insert into res select 'sim', u.* from grant_opportunity_upser
   'a record from a mock server');
 select is((select row(data_origin, last_verified_at)::text from grant_opportunities where source_id = '9002'), '(simulated,)',
   'a simulated record is never verified (F4)');
+
+-- T13-k: a change of origin replaces the whole row; nothing of the other origin survives
+select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9006", "data_origin": "simulated", "retrieved_from": "http://127.0.0.1:4010", "detail": true}'))$$,
+  'a detailed record from a mock server');
+insert into h select 'sim', content_hash from grant_opportunities where source_id = '9006';
+select lives_ok($$insert into res select 'flip', u.* from grant_opportunity_upsert(pg_temp.rec('{"source_id": "9006"}') - 'description' - 'eligibility_text' - 'raw') u$$,
+  'then the same record live, from a search page without the detail');
+select is((select row(data_origin, description, eligibility_text, raw, retrieved_from, last_verified_at is not null, detail_retrieved_at)::text
+           from grant_opportunities where source_id = '9006'),
+  '(live,,,,https://api.grants.gov,t,)', 'the live row keeps none of the mock''s text, and its detail is fetched again');
+select is((select changed from res where k = 'flip'), array['data_origin', 'eligibility_text', 'description'],
+  'changed names the origin and every field that differs');
+select is((select row((select count(*) from grant_opportunity_changes c where c.opportunity_id = o.id), o.content_hash <> (select hash from h where k = 'sim'),
+                      (select bool_and(r.derived_from_hash = o.content_hash) from grant_requirements r where r.opportunity_id = o.id))::text
+           from grant_opportunities o where o.source_id = '9006'),
+  '(1,t,t)', 'one change row, a new hash (a review of the mock''s version no longer matches) and rebuilt rules');
+select lives_ok($$insert into res select 'unflip', u.* from grant_opportunity_upsert(pg_temp.rec('{"source_id": "9006", "data_origin": "simulated", "retrieved_from": "http://127.0.0.1:4010"}')) u$$,
+  'and back to the mock');
+select is((select row(o.data_origin, o.last_verified_at, o.retrieved_from, r.changed[1])::text
+           from grant_opportunities o join res r on r.id = o.id and r.k = 'unflip'),
+  '(simulated,,http://127.0.0.1:4010,data_origin)', 'a live row upserted from the mock is a simulated, unverified row');
 select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9003", "instruments": ["loan"]}'))$$, 'a loan');
 select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9004", "instruments": ["cooperative_agreement"]}'))$$,
   'a cooperative agreement');
@@ -170,6 +196,12 @@ select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9
   '23514', null, 'an abbreviation is not an IANA name');
 select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9011", "close_time_basis": "stated", "close_at": "2026-12-01T22:00:00Z", "close_tz": "America/New_York"}'))$$,
   'a stated time with its IANA zone is kept');
+select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "close_time_basis": "stated", "close_at": "2026-12-02T22:00:00Z", "close_tz": "America/New_York"}'))$$,
+  '23514', null, 'the deadline falls on the close date in its zone');
+select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "close_time_basis": "stated", "close_at": "2026-12-01T17:00:00", "close_tz": "America/New_York"}'))$$,
+  '22023', null, 'an instant without its offset is refused, never read in the session''s zone');
+select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "close_time_basis": "source_default", "close_at": "2026-12-01T23:59:00-05:00", "close_tz": "America/New_York"}'))$$,
+  '22023', null, 'a source default time is refused while the source has no cited default (F2)');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "official_url": "http://grants.gov/x"}'))$$,
   '23514', null, 'the official link is https only');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "source_status": "open"}'))$$,
@@ -182,6 +214,12 @@ select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "90
   'the seed scripts write a fixture');
 select set_config('app.grants_seed', '', true);
 select is((select last_verified_at from grant_opportunities where source_id = '9005'), null, 'a fixture is never verified (F4)');
+-- Task 15 sets a cited default when Grants.gov's own instructions state one
+update grant_sources set default_close_time = '23:59', default_close_tz = 'America/New_York',
+  default_close_citation_url = 'https://www.grants.gov/applicants/encountering-problems' where key = 'grants_gov';
+select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9012", "close_time_basis": "source_default", "close_at": "2026-12-01T23:59:00-05:00", "close_tz": "America/New_York"}'))$$,
+  'with a cited default, a record may use it');
+update grant_sources set default_close_time = null, default_close_tz = null, default_close_citation_url = null where key = 'grants_gov';
 select throws_ok($$update grant_opportunities set last_verified_at = now() where source_id = '9002'$$, '23514', null,
   'a simulated record with last_verified_at is refused, whoever writes');
 select throws_ok($$update grant_opportunities set last_verified_at = now() where source_id = '9005'$$, '23514', null,
@@ -196,14 +234,14 @@ select throws_ok($$insert into grant_opportunities (source_key, source_id, data_
 select throws_ok($$update grant_opportunities set title = 'x'$$, '42501', null, 'nor update one');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec())$$, '42501', null, 'nor call the worker''s upsert');
 select throws_ok($$update grant_sources set status = 'failing'$$, '42501', null, 'nor change a source');
-select is((select count(*) from grant_opportunities), 6::bigint, 'staff read every public record');
+select is((select count(*) from grant_opportunities), 8::bigint, 'staff read every public record');
 select is((select count(*) from grant_requirements where opportunity_id = pg_temp.id('g')), 3::bigint, 'and its source-field rules');
-select is((select count(*) from grant_opportunity_changes), 2::bigint, 'and its change history');
+select is((select count(*) from grant_opportunity_changes), 4::bigint, 'and its change history');
 select is((select count(*) from grant_sources), 0::bigint, 'staff do not read the sources');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is((select count(*) from grant_sources), 3::bigint, 'admins read the sources');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select is((select count(*) from grant_opportunities), 6::bigint, 'another agency''s owner reads the same public records');
+select is((select count(*) from grant_opportunities), 8::bigint, 'another agency''s owner reads the same public records');
 select is((select count(*) from grant_sources), 3::bigint, 'and the sources');
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
 select is((select count(*) from grant_opportunities) + (select count(*) from grant_requirements) + (select count(*) from grant_opportunity_changes),
@@ -231,6 +269,8 @@ select throws_ok($$select grant_opportunity_add_staff(pg_temp.staff(jsonb_build_
 select throws_ok($$select grant_opportunity_add_staff(pg_temp.staff('{"close_time_basis": "source_default", "close_at": "2026-12-15T23:00:00Z", "close_tz": "UTC"}'))$$,
   '22023', null, 'a staff-entered grant has no source default time');
 select throws_ok($$select grant_opportunity_add_staff(pg_temp.staff('{"raw": {}}'))$$, '22023', null, 'an unknown field is refused');
+select throws_ok($$select grant_opportunity_add_staff(pg_temp.staff('{"close_time_basis": "stated", "close_at": "2026-12-15T17:00", "close_tz": "America/Chicago"}'))$$,
+  '22023', null, 'a time typed without its offset is refused');
 select throws_ok($$select grant_opportunity_add_staff(pg_temp.staff('{"official_url": "http://www.example.org/x"}'))$$, '23514', null,
   'the official link is https only');
 select throws_ok($$select grant_opportunity_add_staff(pg_temp.staff('{"source_status": "posted"}'))$$, '23514', null,
@@ -253,6 +293,9 @@ select is((select row(review_state, reviewed_by, review_note, recheck_due betwee
            from grant_opportunities where id = pg_temp.id('staff1')),
   '(approved,55555555-5555-5555-5555-555555555555,"Checked against the funder''s page.",t,t)',
   'approved by the admin, verified now, re-check due in 30 days');
+select lives_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'rejected', 'The funder closed this program.')$$, 'the admin rejects it later');
+select is((select row(review_state, recheck_due, last_verified_at)::text from grant_opportunities where id = pg_temp.id('staff1')),
+  '(rejected,,)', 'a rejected grant is no longer verified and has no re-check due');
 
 -- ---------------------------------------------------------------- staff rules
 
@@ -277,6 +320,26 @@ select is((select array_agg(origin order by id) filter (where origin = 'staff') 
   'agency 2 does not see agency 1''s rule');
 select throws_ok($$select grant_requirement_add(pg_temp.id('staff1'), pg_temp.rule((select ag2 from fx)))$$, '42501', null,
   'nor adds a rule to agency 1''s staff-entered grant');
+select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('staff1'), jsonb_build_object('agency_id', (select ag2 from fx))))$$,
+  '42501', null, 'nor reviews it');
+select lives_ok($$insert into ids select 'rule_ag2', grant_requirement_add(pg_temp.id('g'), pg_temp.rule((select ag2 from fx)))$$,
+  'agency 2 adds its own rule to the same public record');
+
+-- T13-l: an owner or admin approves or rejects each staff rule
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$insert into ids select 'rule2', grant_requirement_add(pg_temp.id('g'), pg_temp.rule((select ag1 from fx), '{"kind": "location", "rule": {"states": ["TX"]}, "requirement_text": "Applicants must be located in Texas."}'))$$,
+  'staff add a second rule');
+select throws_ok($$select grant_requirement_decide(pg_temp.id('rule1'), true, null)$$, 'GR004', null, 'staff cannot decide a rule (GR004)');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select grant_requirement_decide(pg_temp.id('rule1'), true, null)$$, '42501', null, 'nor another agency');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select grant_requirement_decide(pg_temp.id('rule2'), false, ' ')$$, '22023', null, 'a rejection needs its note');
+select throws_ok($$select grant_requirement_decide(pg_temp.id('req:cost_share'), true, null)$$, '22023', null,
+  'a source-field rule is not decided');
+select lives_ok($$select grant_requirement_decide(pg_temp.id('rule2'), false, 'The NOFO allows every state.')$$, 'the admin rejects one rule');
+select is((select row(review_state, reviewed_by)::text from grant_requirements where id = pg_temp.id('rule2')),
+  '(rejected,55555555-5555-5555-5555-555555555555)', 'rejected by the admin');
+select throws_ok($$select grant_requirement_decide(pg_temp.id('rule2'), true, null)$$, '22023', null, 'a decided rule is not decided again');
 
 -- ---------------------------------------------------------------- the requirement review (R2)
 
@@ -300,8 +363,15 @@ select is(grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"missi
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'GR007', null,
   'approving with the eligibility text unresolved raises GR007');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"missing_sources": [], "sources_read": []}'))$$,
+  'a review that read no source');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'GR007', null, 'is not approved either (at least the record page)');
 
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"deadline_at": "2026-11-20T17:00:00", "deadline_tz": "America/New_York", "deadline_citation": {"quote": "5:00 PM ET", "url": "https://www.example.org/nofo.pdf"}}'))$$,
+  '22023', null, 'a reviewed deadline without its offset is refused');
 select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"deadline_at": "2026-11-20T22:00:00Z", "deadline_tz": "America/New_York"}'))$$,
   '23514', null, 'a reviewed deadline needs its citation (F2)');
 select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"deadline_at": "2026-11-20T22:00:00Z", "deadline_citation": {"quote": "5:00 PM ET", "url": "https://www.example.org/nofo.pdf"}}'))$$,
@@ -316,11 +386,18 @@ select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id
       "deadline_citation": {"quote": "Applications are due by 5:00 PM Eastern Time.", "url": "https://www.example.org/nofo.pdf"}}'))$$,
   'staff complete the review, with the funder''s stated deadline and its quote');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'GR012',
+  'Approve or reject each staff rule on this grant before approving the review.', 'a pending staff rule of the agency blocks approval (GR012)');
+select lives_ok($$select grant_requirement_decide(pg_temp.id('rule1'), true, null)$$, 'the admin approves the other rule');
 select lives_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'the admin approves the complete review');
 select is((select row(r.approved_by, r.approved_at is not null, q.review_state, q.reviewed_by)::text
            from grant_requirement_reviews r, grant_requirements q where r.id = pg_temp.id('rv') and q.id = pg_temp.id('rule1')),
   '(55555555-5555-5555-5555-555555555555,t,approved,55555555-5555-5555-5555-555555555555)',
-  'approved, and the agency''s pending rules on the record with it');
+  'the review is approved, and the rule by its own decision');
+reset role;
+select is((select review_state from grant_requirements where id = pg_temp.id('rule_ag2')), 'pending',
+  'agency 2''s pending rule on the same record is untouched and did not block agency 1');
+set local role authenticated;
 
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"missing_sources": [], "outcome": "complete"}'))$$,
@@ -334,13 +411,17 @@ reset role;
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select isnt(grant_requirement_review_save(pg_temp.review(pg_temp.id('g'))), pg_temp.id('rv'), 'a new version takes a new review');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'GR013',
+  'This grant changed after the review was saved. Save the review again before approving it.',
+  'the review of the old version is not approved (GR013)');
 reset role;
 
 -- ---------------------------------------------------------------- audit, indexes, privileges
 
 select is((select array_agg(distinct action collate "C" order by action collate "C") from audit_log where agency_id = (select ag1 from fx) and action like 'grant_%'),
-  array['grant_opportunity.add', 'grant_opportunity.review', 'grant_requirement.add', 'grant_requirement_review.approve',
-        'grant_requirement_review.save'], 'every staff-side write is audited');
+  array['grant_opportunity.add', 'grant_opportunity.review', 'grant_requirement.add', 'grant_requirement.decide',
+        'grant_requirement_review.approve', 'grant_requirement_review.save'], 'every staff-side write is audited');
 select is((select array_agg(indexdef order by indexdef) from pg_indexes
            where schemaname = 'public' and tablename = 'grant_opportunities' and (indexdef like '%gin (search)%' or indexdef like '%(source_key, source_id)%')),
   array['CREATE INDEX grant_opportunities_search_idx ON public.grant_opportunities USING gin (search)',
@@ -349,26 +430,29 @@ select is((select array_agg(indexdef order by indexdef) from pg_indexes
 select is((select array_agg(f || ' ' || r order by f, r)
            from unnest(array['public.grant_opportunity_upsert(jsonb)', 'public.grant_opportunity_add_staff(jsonb)',
                              'public.grant_opportunity_review(bigint, text, text)', 'public.grant_requirement_add(bigint, jsonb)',
-                             'public.grant_requirement_review_save(jsonb)', 'public.grant_requirement_review_approve(bigint)']) f,
+                             'public.grant_requirement_review_save(jsonb)', 'public.grant_requirement_review_approve(bigint)',
+                             'public.grant_requirement_decide(bigint, boolean, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   array['public.grant_opportunity_add_staff(jsonb) authenticated', 'public.grant_opportunity_review(bigint, text, text) authenticated',
         'public.grant_opportunity_upsert(jsonb) service_role', 'public.grant_requirement_add(bigint, jsonb) authenticated',
+        'public.grant_requirement_decide(bigint, boolean, text) authenticated',
         'public.grant_requirement_review_approve(bigint) authenticated', 'public.grant_requirement_review_save(jsonb) authenticated'],
   'the upsert is the service role''s only (ruling P7); the staff functions are for signed-in members only');
 select is((select array_agg(f || ' ' || r order by f, r)
            from unnest(array['private.grant_requirements_rebuild(bigint)', 'private.grant_opportunity_fields()', 'private.grant_opportunity_insert(public.grant_opportunities)',
                              'private.grant_opportunity_hash(public.grant_opportunities)', 'private.grant_opportunity_origin_guard()',
-                             'private.grant_tz_valid(text)']) f,
+                             'private.grant_opportunity_new(jsonb)', 'private.grant_instants_check(jsonb, text[])', 'private.grant_tz_valid(text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   array['private.grant_tz_valid(text) service_role'],
   'no API role calls this migration''s private functions, but the service role runs the zone check its source updates meet');
 select is((select count(*) from pg_proc p
            where p.proname in ('grant_opportunity_upsert', 'grant_opportunity_add_staff', 'grant_opportunity_review', 'grant_requirement_add',
-                               'grant_requirement_review_save', 'grant_requirement_review_approve', 'grant_requirements_rebuild')
+                               'grant_requirement_review_save', 'grant_requirement_review_approve', 'grant_requirement_decide',
+                               'grant_requirements_rebuild')
              and p.prosecdef and p.proconfig @> array['search_path=""']),
-  7::bigint, 'every writer is security definer with an empty search_path');
+  8::bigint, 'every writer is security definer with an empty search_path');
 
 select * from finish();
 rollback;
