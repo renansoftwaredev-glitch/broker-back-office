@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { deadlineWords, grantStatus, readiness, STATUS_WORDS, unknownTimeWindow, zonedInstant, type StatusInput } from "@/lib/grants/status";
+
+const now = new Date("2026-11-13T12:00:00Z");
+const iso = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
+const NO_DATE = { close_date: null, close_at: null, close_tz: null, close_time_basis: "unknown" } as const;
+const posted = (over: Partial<StatusInput> | null = {}): StatusInput => ({
+  record_type: "opportunity", source_key: "grants_gov", source_status: "posted", data_origin: "live",
+  close_date: "2026-12-01", close_at: zonedInstant("2026-12-01", "17:00", "America/New_York").toISOString(), close_tz: "America/New_York",
+  close_time_basis: "stated", rolling: false, archive_date: null, last_verified_at: iso(1), review_state: null, recheck_due: null,
+  ...(over === null ? NO_DATE : over),
+});
+const program = (): StatusInput => posted({ record_type: "program", source_key: "sam_listings", source_status: "active", ...NO_DATE });
+const staff = (over: Partial<StatusInput> = {}): StatusInput => posted({ source_key: "staff", source_status: "open", last_verified_at: null, review_state: "approved", recheck_due: new Date(now.getTime() + 86_400_000).toISOString(), ...over });
+const d = (date: string | null) => date
+  ? { close_date: date, close_at: zonedInstant(date, "23:59", "America/New_York").toISOString(), close_time_basis: "stated" as const }
+  : { close_date: null, close_at: null, close_time_basis: "unknown" as const };
+// Status at `when`, the record having been verified an hour before it.
+const at = (r: StatusInput, when: string) => grantStatus({ ...r, last_verified_at: new Date(new Date(when).getTime() - 3_600_000).toISOString() }, new Date(when));
+const unknown = { close_date: "2026-11-20", close_at: null, close_tz: null, close_time_basis: "unknown" } as const;
+
+describe("grantStatus: spec section 6 rows", () => {
+  it("Open: posted with close_at ahead", () => expect(grantStatus(posted(), now)).toMatchObject({ shown: "open", underlying: "open", reason: null, verification: "verified" }));
+  it("Open: staff open with an approved review", () => expect(grantStatus(staff(), now).shown).toBe("open"));
+  it("Open: unknown time before the close date begins in Guam", () => expect(at(posted(unknown), "2026-11-19T13:59:00Z").shown).toBe("open"));
+  it("Open: a rolling deadline with no close date", () => expect(grantStatus(posted({ ...NO_DATE, rolling: true }), now).shown).toBe("open"));
+  it("Upcoming: forecasted, and staff upcoming", () => {
+    expect(grantStatus(posted({ source_status: "forecasted" }), now).shown).toBe("upcoming");
+    expect(grantStatus(staff({ source_status: "upcoming" }), now).shown).toBe("upcoming");
+  });
+  it("Closed: source closed", () => expect(grantStatus(posted({ source_status: "closed" }), now).shown).toBe("closed"));
+  it("Closed: close_at passed, stated and source_default", () => {
+    expect(grantStatus(posted({ close_at: iso(1) }), now).shown).toBe("closed");
+    expect(grantStatus(posted({ close_at: iso(1), close_time_basis: "source_default" }), now).shown).toBe("closed");
+  });
+  it("Closed: unknown time, only after the last US zone ends the date", () => {
+    expect(at(posted(unknown), "2026-11-21T11:00:01Z").shown).toBe("closed");
+  });
+  it("Unverified, closes today, time unknown", () => {
+    expect(at(posted(unknown), "2026-11-19T14:00:01Z")).toMatchObject({ shown: "unverified", underlying: "open", verification: "closes_today_time_unknown" });
+  });
+  it("Historical: archived, or archive date passed", () => {
+    expect(grantStatus(posted({ source_status: "archived" }), now).shown).toBe("historical");
+    expect(grantStatus(posted({ archive_date: "2026-11-01" }), now).shown).toBe("historical");
+  });
+  it("Program only: a SAM listing never says open", () => expect(grantStatus(program(), now).shown).toBe("program_only"));
+  it("Unverified: API data last verified more than 72 hours ago, underlying kept", () => {
+    expect(grantStatus(posted({ last_verified_at: iso(73) }), now)).toMatchObject({ shown: "unverified", underlying: "open", verification: "stale" });
+    expect(grantStatus(posted({ last_verified_at: iso(71) }), now).shown).toBe("open");
+  });
+  it("Unverified: staff record pending, rejected, or past its re-check", () => {
+    for (const review_state of ["pending", "rejected", null] as const) expect(grantStatus(staff({ review_state }), now)).toMatchObject({ shown: "unverified", underlying: "open", verification: "unreviewed" });
+    expect(grantStatus(staff({ recheck_due: iso(1) }), now)).toMatchObject({ shown: "unverified", verification: "unreviewed" });
+  });
+  it("Unverified with a reason when posted with no close date and not rolling", () => expect(grantStatus(posted(null), now)).toMatchObject({ shown: "unverified", underlying: "open", verification: "no_close_date", reason: "no close date stated" }));
+});
+
+describe("grantStatus: rules", () => {
+  it("closes at the stated time and zone, not at midnight", () => {
+    const r = posted({ close_date: "2026-11-20", close_at: zonedInstant("2026-11-20", "17:00", "America/New_York").toISOString(), close_tz: "America/New_York", close_time_basis: "stated" });
+    expect(at(r, "2026-11-20T21:59:00Z").shown).toBe("open");
+    expect(at(r, "2026-11-20T22:00:01Z").shown).toBe("closed");
+  });
+  it("an unknown time is never Open on the close day and Closed only after the last US zone ends it", () => {
+    const r = posted(unknown);
+    expect(at(r, "2026-11-19T13:59:00Z").shown).toBe("open");
+    expect(at(r, "2026-11-19T14:00:01Z")).toMatchObject({ shown: "unverified", verification: "closes_today_time_unknown" });
+    expect(at(r, "2026-11-21T10:59:00Z").shown).toBe("unverified");
+    expect(at(r, "2026-11-21T11:00:01Z").shown).toBe("closed");
+  });
+  it("is DST-correct", () => expect(zonedInstant("2026-03-08", "17:00", "America/New_York").toISOString()).toBe("2026-03-08T21:00:00.000Z"));
+  it("the unknown-time window runs Guam midnight to Pago Pago end of day", () => {
+    const w = unknownTimeWindow("2026-11-20");
+    expect(w.start.toISOString()).toBe("2026-11-19T14:00:00.000Z");
+    expect(w.end.toISOString()).toBe("2026-11-21T10:59:59.999Z");
+  });
+  it("simulated and fixture records always show test data", () => {
+    expect(grantStatus(posted({ data_origin: "simulated" }), now)).toMatchObject({ shown: "test_data", verification: "test_data" });
+    expect(grantStatus(posted({ data_origin: "fixture", last_verified_at: null }), now).shown).toBe("test_data");
+    expect(grantStatus({ ...program(), data_origin: "fixture" }, now).shown).toBe("test_data");
+  });
+  it("the reviewed deadline wins as stated", () => {
+    const r = posted({ close_date: "2026-11-30", close_at: zonedInstant("2026-11-30", "17:00", "America/New_York").toISOString(), reviewed_deadline: { at: iso(1), tz: "America/Chicago" } });
+    expect(grantStatus(r, now).shown).toBe("closed");
+  });
+  it("archived beats a future close date", () => expect(grantStatus(posted({ archive_date: "2026-11-13" }), now).shown).toBe("historical"));
+  it("a passed deadline stays Closed even when stale", () => expect(grantStatus(posted({ close_at: iso(1), last_verified_at: iso(100) }), now)).toMatchObject({ shown: "closed", verification: "stale" }));
+});
+
+describe("deadlineWords", () => {
+  it("says when the time is not stated", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: null, close_tz: null, close_time_basis: "unknown" }, "Grants.gov")).toBe("Closes Nov 20, 2026; time not stated"));
+  it("words a stated time", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: zonedInstant("2026-11-20", "17:00", "America/New_York").toISOString(), close_tz: "America/New_York", close_time_basis: "stated" }, "Grants.gov")).toBe("Closes Nov 20, 2026, 5:00 PM ET (stated by the funder)"));
+  it("words a cited source default", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: zonedInstant("2026-11-20", "23:59", "America/New_York").toISOString(), close_tz: "America/New_York", close_time_basis: "source_default" }, "Grants.gov")).toBe("Closes Nov 20, 2026, 11:59 PM ET (Grants.gov default, cited)"));
+  it("says so when there is no close date", () => expect(deadlineWords({ close_date: null, close_at: null, close_tz: null, close_time_basis: "unknown" }, "Grants.gov")).toBe("No close date stated"));
+});
+
+describe("readiness", () => {
+  it("is a warning only", () => {
+    expect(readiness(d("2026-12-01"), 21, new Date("2026-11-13T12:00:00Z"))).toEqual({ level: "tight", daysLeft: 18 });
+    expect(readiness(d("2026-11-20"), 21, new Date("2026-11-13T12:00:00Z")).level).toBe("not_enough_time");
+    expect(readiness(d("2026-12-20"), 21, new Date("2026-11-13T12:00:00Z")).level).toBe("on_track");
+    expect(readiness(d(null), 21, new Date()).level).toBeNull();
+  });
+  it("counts to the start of the unknown-time window", () => expect(readiness({ close_date: "2026-12-01", close_at: null, close_time_basis: "unknown" }, 21, now).daysLeft).toBe(17));
+  it("a passed deadline has no level", () => expect(readiness(d("2026-11-01"), 21, now).level).toBeNull());
+});
+
+describe("STATUS_WORDS", () => {
+  it("has the exact words", () => expect(STATUS_WORDS).toEqual({ open: "Open", upcoming: "Upcoming", closed: "Closed", historical: "Historical", program_only: "Program only", unverified: "Unverified", test_data: "Test data: not a real funding opportunity" }));
+});
