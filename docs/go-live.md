@@ -141,6 +141,14 @@ select vault.create_secret('https://trifecta-crm.vercel.app/api/statement-worker
 
 and check that `ANTHROPIC_API_KEY` is set in Vercel (server only; section 11 (a)). Without the secret, or without the key, no statement is read: a read pressed with **Read statements** waits queued (no key: it fails with "AI not configured"). The job calls the route only while a read is due, so an idle minute costs nothing. Each run reads one file: the checks before the call (at most 20 seconds), then one call of at most 240 seconds; the route declares `maxDuration = 300`, so the Vercel plan must allow a 300-second function. The file is opened in memory only and goes to Anthropic's API alone, as a base64 block (never the Files API); the read's row keeps no content. Check, two minutes after the first press: Vercel's logs show `POST /api/statement-worker` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Statement worker not configured" means `WORKER_SECRET` is not set), and `select status, error_code, model, cost_microcents from public.statement_reads order by id desc limit 1;` shows `read`. A read whose `error_code` is `scanner` on every file means the deployment cannot load the scan's `pdfjs-dist`, and `unreadable` on every file means it cannot open PDFs with it: either way, stop and ask before telling a client to send a new PDF.
 
+The grant job worker (job `grants-worker`, every minute; grants Task 5, grant spec §11 and §14) calls `POST /api/grants/worker` with the same `worker_secret` and one more secret, Renan's step:
+
+```sql
+select vault.create_secret('https://<app>/api/grants/worker', 'grants_worker_url');
+```
+
+Without it no grant job runs: they wait queued. The job calls the route only while a job is due. Each run has a 35-second budget, and the route declares `maxDuration = 60`. Check, a minute after a job is queued: Vercel's logs show `POST /api/grants/worker` answered `200`, and `select kind, status, attempts, last_error_code from public.grant_jobs order by id desc limit 5;` shows the job `done` (a failed job keeps its code; `no_handler` means its kind's handler has not shipped yet).
+
 ## 4. Deleting a client deletes its secrets (hosted check)
 
 When a client is deleted, triggers delete its secrets from `vault.secrets`: its GHL token (`private.delete_ghl_secret`, migration `sync_infra`), and, since the automation engine, each connection's secret (`private.delete_connection_secret`) and each webhook's signing secret (`private.webhook_endpoint_deleted`). Locally the database owner is a superuser; on a hosted project `postgres` is not, so check once that these triggers are allowed to delete from Vault, and again after a release that adds such a trigger (section 9). Run the whole block in the SQL editor; it changes nothing (it ends with `rollback`):
@@ -464,6 +472,7 @@ Each job is listed once, `active` = `true`:
 | `funding-abandoned-sweep` | `29 * * * *` | Online applications left before Submitted with no action for 60 days close as Did not finish; the owners get the count (Task F1-2a) |
 | `funding-intake-trim` | `43 3 * * *` | Portal link tokens 30 days past their expiry and identity numbers left in review 30 days go (Task F1-2a) |
 | `estimate-expiry` | `13 * * * *` | Open estimates past their last valid day (the client's own date) expire and start the "Estimate expired" workflows |
+| `grants-worker` | `* * * * *` | Runs the grant jobs that are due (fact extraction, the Grants.gov and SAM.gov syncs), only while one is due (section 3; grants Task 5) |
 | `health-check` | `*/15 * * * *` | The health check of step (h) |
 | `invoice-catch-up` | `23 * * * *` | Starts a switched-on "Invoice sent" workflow that asks for it for the invoices already sent and still open, in the 2 days after it is switched on, hourly at :23 (Task 101) |
 | `invoice-late-fees` | `9 * * * *` | Adds the late fee to overdue invoices of clients with a late-fee rule |

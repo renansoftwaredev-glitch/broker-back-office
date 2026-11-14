@@ -430,8 +430,9 @@ set local role authenticated;
 
 select is(
   pg_temp.visible_tables(),
-  (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public' and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')),
-  'member with MFA sees rows in every public table (but the partner portal''s service-only tables, Task 94a)');
+  (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public'
+     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs')), -- grants Task 5: the service role's queue
+  'member with MFA sees rows in every public table (but the partner portal''s service-only tables, Task 94a, and grant_jobs)');
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
   (select array[(select count(*) from agencies), (select count(*) from agency_members), (select count(*) from clients)]),
@@ -449,7 +450,8 @@ select is(
                                                      'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars',
                                                      'user_call_settings', 'user_alert_settings', 'business_audit_optouts', 'business_audit_usage',
                                                      'grant_settings', -- grants Task 2: an agency's row, no client_id
-                                                     'grant_retention_policies')), -- grants Task 4: an agency's library, no client_id
+                                                     'grant_retention_policies', -- grants Task 4: an agency's library, no client_id
+                                                     'grant_jobs')), -- grants Task 5: the service role's queue (members read codes through grant_job_status)
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -644,8 +646,8 @@ select is(
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and not exists (select 1 from pg_policies p
                      where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')
-     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')),
-  0::bigint, 'every public table has a select policy (but the partner portal''s links, sessions and tries: no privilege, no policy, Task 94a)');
+     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs')),
+  0::bigint, 'every public table has a select policy (but the partner portal''s links, sessions and tries, Task 94a, and grant_jobs, grants Task 5: no privilege, no policy)');
 select is(
   (select count(*) from pg_class c
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
@@ -688,7 +690,7 @@ select is(
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only
                                  'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
-              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
+              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')

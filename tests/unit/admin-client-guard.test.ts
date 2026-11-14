@@ -142,6 +142,10 @@ const ALLOWED = [
   // STATEMENT_WORKER_DIRECT_CALLS. The actions (src/lib/actions/statements.ts) act as the member and never hold it.
   "src/app/api/statement-worker/route.ts",
   "src/lib/funding/statement-server.ts",
+  // Grants Task 5 (spec §11): the grant job worker runs without a user (pg_cron, the worker secret). Its route makes the service role and
+  // hands it to runGrantWorker, which claims and ends jobs across clients (grant_jobs_claim, grant_job_finish: service role only) and hands
+  // it to each kind's handler; pinned in GRANT_WORKER_DIRECT_CALLS
+  "src/app/api/grants/worker/route.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -513,6 +517,21 @@ test("the statement worker calls the service-role client directly only for the c
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(STATEMENT_WORKER_DIRECT_CALLS);
   // the actions act as the member (row-level security and the definers' own checks), never with the service role
   expect(SERVICE_ROLE.test(readFileSync("src/lib/actions/statements.ts", "utf8"))).toBe(false);
+});
+
+// Grants Task 5: the grant job worker's service-role uses. The route hands the client to runGrantWorker; the queue's own definers (service
+// role only) and each claimed job's handler get it. Each task that adds a handler adds that handler's own lines.
+const GRANT_WORKER_DIRECT_CALLS = [
+  "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
+  "src/lib/grants/jobs/worker.ts: ShorthandPropertyAssignment", // the handler's context ({ admin, deadline }) for the job it claimed
+  "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
+  "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
+  "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 90-second lock; never a client in Deleted)
+];
+
+test("the grant job worker calls the service-role client directly only for the queue's definers and hands it only to the job's handler", () => {
+  const files = ["src/app/api/grants/worker/route.ts", ...globSync("src/lib/grants/jobs/*.ts").map((f) => f.replaceAll("\\", "/"))];
+  expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(GRANT_WORKER_DIRECT_CALLS);
 });
 
 // Task RXc-2: the knowledge gaps' one writer, receptionist_gap_add (service role only, revoked from members), is named in one place, gaps.ts's

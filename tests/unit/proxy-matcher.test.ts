@@ -150,6 +150,7 @@ const API_ROUTES: Record<string, boolean> = {
   "/api/audit-worker": false, // pg_cron, with the worker secret (Audit Task 7)
   "/api/outreach-worker": false, // pg_cron, with the worker secret (Task R6a-2)
   "/api/statement-worker": false, // pg_cron, with the worker secret (Task F1-3b)
+  "/api/grants/worker": false, // pg_cron, with the worker secret (grants Task 5)
   "/api/worker": false,
   "/api/vault/dispose": false,
   "/api/errors": false, // browser error reports, also from the public link pages

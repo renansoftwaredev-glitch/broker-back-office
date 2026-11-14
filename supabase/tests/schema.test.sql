@@ -196,7 +196,8 @@ select is(
                                  'appointment_statuses', -- R5d-4: a client's own statuses and names, written by its definers only
                                  'appointments') -- R5a-3 (C181, fix round 1 I1): members change appointments only through the calendar functions
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
-              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')
+              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries',
+                                 'grant_jobs') -- grants Task 5: the job queue, the service role's only (members read codes through grant_job_status)
                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('signing_requests', 'signing_signers') then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('sync_jobs', 'proposal_versions', 'consents', 'signing_written_files')

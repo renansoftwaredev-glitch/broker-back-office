@@ -1979,6 +1979,26 @@ isOneToOne: true
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_jobs": {
+                  Row: {
+                    "attempts": number,"client_id": number | null,"created_at": string,"dedupe_key": string | null,"finished_at": string | null,"id": number,"kind": string,"last_error_code": string | null,"locked_until": string | null,"max_attempts": number,"payload": NonNullable<Json>,"run_after": string,"started_at": string | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempts"?: number,"client_id"?: number | null,"created_at"?: string,"dedupe_key"?: string | null,"finished_at"?: string | null,"id"?: never,"kind": string,"last_error_code"?: string | null,"locked_until"?: string | null,"max_attempts"?: number,"payload"?: NonNullable<Json>,"run_after"?: string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "attempts"?: number,"client_id"?: number | null,"created_at"?: string,"dedupe_key"?: string | null,"finished_at"?: string | null,"id"?: never,"kind"?: string,"last_error_code"?: string | null,"locked_until"?: string | null,"max_attempts"?: number,"payload"?: NonNullable<Json>,"run_after"?: string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_jobs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_retention_assignments": {
                   Row: {
                     "client_id": number,"created_at": string,"event_date": string | null,"id": number,"policy_id": number,"set_by": string | null,"updated_at": string,"vault_document_id": number | null,"workspace_id": number
@@ -5858,6 +5878,41 @@ isOneToOne: false
 "grant_facts_save_extracted":
 { Args: { "p_facts": Json,"p_run_id": number }; Returns: number
                            },
+"grant_job_enqueue":
+{ Args: { "p_client_id": number,"p_dedupe_key": string,"p_kind": string,"p_payload": Json,"p_run_after": string }; Returns: number
+                           },
+"grant_job_finish":
+{ Args: { "p_error_code": string,"p_id": number,"p_run_after": string,"p_status": string }; Returns: undefined
+                           },
+"grant_job_status":
+{ Args: { "p_client_id": number }; Returns: {
+              "attempts": number,"created_at": string,"finished_at": string,"id": number,"kind": string,"last_error_code": string,"run_after": string,"started_at": string,"status": string
+            }[]
+                           },
+"grant_jobs_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "attempts": number,
+"client_id": number | null,
+"created_at": string,
+"dedupe_key": string | null,
+"finished_at": string | null,
+"id": number,
+"kind": string,
+"last_error_code": string | null,
+"locked_until": string | null,
+"max_attempts": number,
+"payload": NonNullable<Json>,
+"run_after": string,
+"started_at": string | null,
+"status": string,
+"updated_at": string
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "grant_jobs"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "grant_retention_assign":
 { Args: { "p_event_date": string,"p_on": boolean,"p_policy_id": number,"p_vault_document_id": number,"p_workspace_id": number }; Returns: undefined
                            },

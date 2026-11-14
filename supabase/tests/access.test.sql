@@ -336,6 +336,8 @@ insert into grant_facts (client_id, workspace_id, field_key, claim, value, sourc
 -- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
 insert into grant_retention_assignments (client_id, workspace_id, policy_id)
   select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
+-- grants Task 5: a job for each client (the service role's only, so no member sees it; owners and admins read codes via grant_job_status)
+insert into grant_jobs (client_id, kind, payload) select id, 'recheck', '{}' from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
