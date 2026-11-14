@@ -218,3 +218,16 @@ Rulings:
 - Task 7: minor (deferred to Task 11): the billed no-answer count is per document across all jobs, so retryExtraction after a failure would fail on its first timeout; Task 11's retry should count only runs since the last staff retry.
 - Task 7: complete (commits 64cccf15..5ee1ca09, review clean)
 - Ruling T8-a: if any test or check requires a module's evidence file to exist, grant_desk ships with status "planned" and Task 9 (which builds /clients/[clientId]/grants/page.tsx) flips it to "live" — client-facing lists never show proof we don't have (memory deliver-what-we-promise) — cost if wrong: one-line flip in Task 9.
+- Task 8: dispatched (BASE a7d0abb7, implementer sonnet)
+- Task 8: implementer DONE_WITH_CONCERNS (commit f4f99b57). nav/plans/proposals 529 pass, npm test only P5, typecheck/lint clean. T8-a applied (grant_desk planned; evidence test). lender_hub sites: modules.ts, nav.ts, funding pack core list; no SQL. Review count (spec §3.3) not built; grantAdmin from offer flag; card not checked in a browser.
+- Task 8: review 1 dispatched (sonnet)
+- Ruling T8-b (correction to T8-a): /clients/[clientId]/grants/page.tsx is built by Task 21 (plan line 888), not Task 9; Task 21 flips grant_desk to live with that evidence — cost if wrong: none.
+- Task 8: review 1 (sonnet): Needs fixes; 1 Important (sidebar grantAdmin uses the any-agency `offer` flag, so a multi-agency user sees Review/Sources on a client where they are not owner/admin; the card's canStart is correctly per-client), 5 Minor.
+- Ruling T8-c: fix Important 1 with a per-client check (canManageBilling(roles, client agency) or the existing per-client admin value), and make the command palette agree; fix Minor 1 (a failed grants read hides the card instead of breaking the contact page) and Minor 2 (card checks the plan holds grant_desk) — cost if wrong: one fix round.
+- Ruling T8-d: no browser check in Task 8 (Task 9's e2e covers the grants pages; Task 25's journey covers the card); dead menu links until Tasks 9-24 are expected on this branch — cost if wrong: a card layout bug found at Task 25.
+- Task 8: minor (carried to Task 22): the Review menu item's count of waiting items (spec §3.3) lands with the review queue.
+- Task 8: fix round 1 dispatched (FIX_BASE f4f99b57)
+- Task 8: fix round 1 done (commit 4da11006); npm test 10,612 pass, only P5 failures; typecheck/lint clean. Re-review dispatched (sonnet).
+- Task 8: fix round 1/5 (3 addressed, 0 open; commits f4f99b57..4da11006). Re-review (sonnet): all addressed; layout.tsx:50-53 computes admin per client agency, fails closed.
+- Task 8: minor (deferred to Task 25): no test drives the sidebar with a multi-agency user (palette path tested; sidebar wiring correct by inspection); Task 25's journey checks an admin-of-A/staff-of-B menu.
+- Task 8: complete (commits a7d0abb7..4da11006, review clean)
