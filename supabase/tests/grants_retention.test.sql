@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(74);
+select plan(85);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -16,9 +16,11 @@ end $$;
 
 -- Grant intelligence Task 4 (spec §4.3.2, §11; R4, F5): retention policies, the effective keep-until date, the owner's or admin's
 -- disposal, and the five guards that keep a protected grant document from every delete. Fixtures (superuser; rolled back):
--- agency 1: O owner, S staff assigned to client F; companies X and Y in F, contacts cX (X) and cY (Y). Agency 2: O2 owner of client G.
--- F's vault documents: Dx (cX's business document, linked to Wx), De (grant evidence bound to X, not linked), Dg (grant evidence of Y,
--- linked to Wy, cited by a document fact and a staff entry) and Dn (a business document of no company: not protected, the control).
+-- agency 1: O owner, S staff assigned to client F; companies X and Y in F, contacts cX (X) and cY (Y), and X's deal, lost on 2024-01-01,
+-- with contact cX. Agency 2: O2 owner of client G. F's vault documents: Dx (cX's business document, linked to Wx; the vault keeps it to
+-- 2026-01-01, two years after cX's deal closed), De (grant evidence bound to X, not linked), Dg (grant evidence on cY, linked to Wy, its
+-- file in storage, cited by a document fact, a staff entry with no quote and a corrected staff entry that kept its quote, ruling T3-a)
+-- and Dn (a business document of no company: not protected, the control).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
   ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1'), ('agency-2');
@@ -32,21 +34,29 @@ insert into clients (agency_id, name, pack_key)
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'F';
 insert into companies (client_id, name) select c.id, v.n from clients c, (values ('X'), ('Y')) v (n) where c.name = 'F';
 insert into contacts (client_id, company_id, first_name) select client_id, id, 'c' || name from companies;
+insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients where name = 'F';
+insert into pipeline_stages (client_id, pipeline_id, key, name, kind) select p.client_id, p.id, v.k, v.k, v.k from pipelines p, (values ('open'), ('lost')) v (k);
+insert into opportunities (client_id, pipeline_id, stage_id, company_id, contact_id, name, status, closed_at)
+  select s.client_id, s.pipeline_id, s.id, k.company_id, k.id, 'deal X', 'lost', '2024-01-01 12:00+00'
+  from pipeline_stages s join contacts k on k.client_id = s.client_id and k.first_name = 'cX' where s.kind = 'lost';
 insert into vault_documents (client_id, contact_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select c.id, v.contact, v.company, v.class, v.name, 'application/pdf', 10, 'stored', 'staff', c.id || '/' || gen_random_uuid()
   from clients c, (values
     ('business_document', 'business-document-1.pdf', (select id from contacts where first_name = 'cX'), null::bigint),
     ('grant_evidence', 'grant-evidence-1.pdf', null, (select id from companies where name = 'X')),
-    ('grant_evidence', 'grant-evidence-2.pdf', null, (select id from companies where name = 'Y')),
+    ('grant_evidence', 'grant-evidence-2.pdf', (select id from contacts where first_name = 'cY'), (select id from companies where name = 'Y')),
     ('business_document', 'business-document-2.pdf', null, null)) v (class, name, contact, company)
   where c.name = 'F';
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01aa', 'v1' from vault_documents;
+insert into storage.objects (bucket_id, name) select 'vault', storage_path from vault_documents where file_name = 'grant-evidence-2.pdf';
 
 create temp table fx as
 select (select id from clients where name = 'F') as f,
        (select id from agencies where name = 'agency-1') as agency, (select id from agencies where name = 'agency-2') as agency2,
        (select id from companies where name = 'X') as x, (select id from companies where name = 'Y') as y,
        (select id from contacts where first_name = 'cX') as cx, (select id from contacts where first_name = 'cY') as cy,
+       (select id from opportunities where name = 'deal X') as deal,
+       (select id from pipeline_stages where kind = 'open') as open_stage,
        (select id from vault_documents where file_name = 'business-document-1.pdf') as dx,
        (select id from vault_documents where file_name = 'grant-evidence-1.pdf') as de,
        (select id from vault_documents where file_name = 'grant-evidence-2.pdf') as dg,
@@ -61,6 +71,8 @@ create function pg_temp.as_user(p_id text) returns void language sql as $$
 $$;
 grant execute on function pg_temp.as_user(text) to authenticated;
 
+select is((select retain_until from vault_documents where id = (select dx from fx)), '2026-01-01'::date, 'the vault keeps Dx two years after cX''s deal');
+
 -- the workspaces and links, as the owner
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -72,8 +84,12 @@ reset role;
 insert into grant_facts (client_id, workspace_id, claim, source, document_id, location, quote)
   select f, pg_temp.id('Wy'), 'Award made', 'document', dg, 'page 1', 'The award was made on 1 May.' from fx;
 insert into grant_facts (client_id, workspace_id, claim, source, document_id) select f, pg_temp.id('Wy'), 'Award amount', 'staff_entry', dg from fx;
--- every date has passed, so only the guards keep them
+insert into grant_facts (client_id, workspace_id, claim, source, document_id, location, quote)
+  select f, pg_temp.id('Wy'), 'Award made in May', 'staff_entry', dg, 'page 1', 'The award was made on 1 May.' from fx;
+-- every date has passed, so only the guards keep them (set past the date trigger, which would put grant evidence back to its own)
+alter table vault_documents disable trigger vault_documents_grant_retain;
 update vault_documents set retain_until = current_date - 10;
+alter table vault_documents enable trigger vault_documents_grant_retain;
 
 -- ---------------------------------------------------------------- what is protected, and the vault's own jobs skip it (guard 4)
 
@@ -98,6 +114,17 @@ select throws_ok($$delete from companies where id = (select x from fx)$$, 'GR003
 select throws_ok($$delete from clients where id = (select f from fx)$$, 'GR003', null, 'deleting client F (the cascade path) is refused');
 select is((select array[(select count(*) from vault_documents where id in (dx, de, dg)), (select count(*) from grant_documents)] from fx),
   array[3, 2]::bigint[], '... and every document row and link is still there');
+-- guard 1 on its own inside the cascade: with guards 2 and 3 off, the vault row's trigger still refuses
+alter table clients disable trigger clients_grant_kept;
+alter table companies disable trigger companies_grant_kept;
+alter table grant_workspaces disable trigger grant_workspaces_kept;
+alter table grant_documents disable trigger grant_documents_kept;
+select throws_ok($$delete from clients where id = (select f from fx)$$, 'GR003', null,
+  'with only guard 1 on, the client cascade is still refused at the vault row');
+alter table clients enable trigger clients_grant_kept;
+alter table companies enable trigger companies_grant_kept;
+alter table grant_workspaces enable trigger grant_workspaces_kept;
+alter table grant_documents enable trigger grant_documents_kept;
 select throws_ok($$delete from agencies where id = (select agency from fx)$$, 'GR003', null, 'an agency delete cascading to F is refused too');
 select throws_ok($$delete from grant_workspaces where id = pg_temp.id('Wx')$$, 'GR003', null, 'deleting workspace Wx is refused');
 select throws_ok($$delete from vault_documents where id = (select dx from fx)$$, 'GR003', null, 'a direct delete of linked Dx, as superuser, is refused');
@@ -124,15 +151,27 @@ select is((select array_agg(has_table_privilege(r, t, 'truncate')) from unnest(a
            unnest(array['public.vault_documents', 'public.grant_documents']) t),
   array[false, false, false, false], 'no API role can truncate either table');
 select is((select count(*) from vault_documents, fx where id in (dx, de, dg)), 3::bigint, 'every protected document is still there');
--- the nightly sweep of unused written-contract files meets the guard: it keeps the file and finishes
-insert into signing_written_files (document_id, client_id) select de, f from fx;
-select is(private.signing_written_sweep(), 0, 'the written-file sweep keeps a protected file instead of failing');
-select is((select count(*) from vault_documents, fx where id = de), 1::bigint, '... and De is still there');
 
--- the contact's delete sets the document's contact to null; the document and its company stay
+-- the nightly sweep of unused written-contract files skips protected ones: 1000 of them (its nightly limit) leave room for the rest
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select f, x, 'grant_evidence', 'grant-evidence-' || n || '.pdf', 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid()
+  from fx, generate_series(1000, 1999) n;
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select f, 'contract', 'contract-1.pdf', 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid() from fx;
+insert into signing_written_files (document_id, client_id)
+  select id, client_id from vault_documents where file_name = 'contract-1.pdf' or file_name ~ '^grant-evidence-1[0-9]{3}\.pdf$';
+select is(private.signing_written_sweep(), 1, 'the written-file sweep passes over 1000 protected files and removes the one it may');
+select is((select count(*) from vault_documents where file_name ~ '^grant-evidence-1[0-9]{3}\.pdf$'), 1000::bigint, '... and keeps all 1000');
+
+-- the vault's own date triggers (ruling T4-e): a reopened deal and a contact delete leave Dx at its effective date
+update opportunities set stage_id = (select open_stage from fx), status = 'open', closed_at = null where id = (select deal from fx);
+select is((select retain_until from vault_documents where id = (select dx from fx)), current_date - 10,
+  'reopening cX''s deal (the vault clears the date of a document in use) leaves Dx at its effective date');
 select lives_ok($$delete from contacts where id = (select cx from fx)$$, 'deleting Dx''s contact works');
 select is((select array[contact_id, company_id] from vault_documents where id = (select dx from fx)), (select array[null, x] from fx),
   '... Dx stays, with no contact and company X kept');
+select is((select retain_until from vault_documents where id = (select dx from fx)), current_date - 10,
+  '... and the vault''s recompute for the lost contact does not move its date either');
 
 -- ---------------------------------------------------------------- policies and assignments
 
@@ -174,11 +213,20 @@ select lives_ok($$select grant_retention_assign(pg_temp.id('Wy'), pg_temp.id('P1
   'the owner enters the final financial report date');
 select is((select retain_until from vault_documents where id = (select dg from fx)), ((current_date - 1) + interval '36 months')::date,
   'Dg is kept 36 months from it');
+reset role;
+delete from contacts where id = (select cy from fx);
+select is((select array[(contact_id is null)::text, retain_until::text] from vault_documents where id = (select dg from fx)),
+  array['true', ((current_date - 1) + interval '36 months')::date::text],
+  'deleting Dg''s contact (the vault''s recompute clears grant evidence''s date) leaves Dg at its effective date');
+set local role authenticated;
 select throws_ok($$select grant_dispose_confirm((select dg from fx), 'Retention ended')$$, 'GR003', null, 'disposal is refused before the date');
 select lives_ok($$select grant_retention_assign(pg_temp.id('Wy'), pg_temp.id('P1'), (select dg from fx), (current_date - interval '37 months')::date, true)$$,
   'the date is corrected to 37 months ago');
 select is((select retain_until from vault_documents where id = (select dg from fx)),
   ((current_date - interval '37 months')::date + interval '36 months')::date, 'grant evidence follows the corrected date');
+-- a second, shorter rule on all of Wy: it applies, but the federal rule decides
+insert into ids select 'P5', grant_retention_policy_save(agency, null, 'Funder terms', 'funder', null, null, 12, 'custom_date', 'all', null, true) from fx;
+select grant_retention_assign(pg_temp.id('Wy'), pg_temp.id('P5'), null, '2020-01-01', true);
 reset role;
 update vault_documents set legal_hold = true where id = (select dg from fx);
 set local role authenticated;
@@ -198,18 +246,25 @@ select is((select status || ' ' || (disposed_at is not null) from vault_document
   'Dg is disposed through the vault''s own path (a soft delete)');
 select is((select count(*) from private.vault_secrets where document_id = (select dg from fx)), 0::bigint, '... its key is gone');
 select is((select array_agg(coalesce(quote, 'null') order by id) from grant_facts where document_id = (select dg from fx)),
-  array['[document disposed]', 'null'], 'the quote of every fact citing Dg is blanked; a fact with no quote keeps none');
-select is((select count(*) from grant_facts where document_id = (select dg from fx)), 2::bigint, '... and the facts themselves stay');
+  array['[document disposed]', 'null', '[document disposed]'],
+  'the quote of every fact citing Dg is blanked, the corrected staff entry''s too; a fact with no quote keeps none');
+select is((select count(*) from grant_facts where document_id = (select dg from fx)), 3::bigint, '... and the facts themselves stay');
+set local role service_role;
+select ok((select dg from fx) in (select id from vault_dispose_due(100) where kind = 'document'),
+  'once disposed, Dg is listed by the disposed-with-its-file branch, so the daily run removes the file');
+reset role;
 select is(coalesce(current_setting('app.grant_disposing', true), ''), '', 'the disposal flag is off again after the call, in the same transaction');
 select throws_ok($$delete from vault_documents where id = (select de from fx)$$, 'GR003', null, '... so a later delete of De is still refused');
 select is((select after - 'note' from audit_log where action = 'grant_document.dispose'),
   (select jsonb_build_object('vault_document_id', dg, 'keep_until', ((current_date - interval '37 months')::date + interval '36 months')::date,
-                             'policy_ids', jsonb_build_array(pg_temp.id('P1')),
+                             'policy_ids', jsonb_build_array(pg_temp.id('P1'), pg_temp.id('P5')),
+                             'deciding_policy_ids', jsonb_build_array(pg_temp.id('P1')),
                              'fact_ids', (select jsonb_agg(id order by id) from grant_facts where document_id = dg and quote is not null)) from fx),
-  'the disposal is audited with ids, the date and its reasons, never a quote');
+  'the disposal is audited with ids, the date, every policy that applied and the one that decided, never a quote');
 select is((select array_agg(action order by id) from audit_log where action like 'grant_retention.%' or action = 'grant_document.dispose'),
   array['grant_retention.policy_save', 'grant_retention.policy_save', 'grant_retention.policy_save', 'grant_retention.assign', 'grant_retention.assign',
-        'grant_retention.assign', 'grant_document.dispose'], 'the example, each save, each assignment and the disposal are audited');
+        'grant_retention.assign', 'grant_retention.policy_save', 'grant_retention.assign', 'grant_document.dispose'],
+  'the example, each save, each assignment and the disposal are audited');
 set local role authenticated;
 select throws_ok($$select grant_dispose_confirm((select dg from fx), 'again')$$, '22023', null, 'a disposed document is not disposed again');
 reset role;
@@ -219,19 +274,41 @@ select lives_ok($$delete from vault_documents where id = (select dg from fx)$$, 
 
 -- ---------------------------------------------------------------- a linked loan document (Dx): never before the vault's own date
 
-select is(private.grant_retention_recompute((select dx from fx)), null::date,
-  'Dx, a loan document the vault has no date for (the contact delete recomputed it: never received), is kept, its keep-until unknown');
 update vault_documents set retain_until = '2030-01-01' where id = (select dx from fx);
 set local role authenticated;
 select lives_ok($$select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P1'), null, '2020-01-01', true)$$,
   'the federal rule on all of Wx, its date long past');
 select is((select retain_until from vault_documents where id = (select dx from fx)), '2030-01-01'::date, 'the vault''s own later date stays');
+select throws_ok($$select grant_dispose_confirm((select dx from fx), 'Retention ended')$$, 'GR003', null,
+  'a loan document whose vault date is later than the policy''s is not disposed');
+reset role;
+-- documents linked later: grant evidence of X, and a business document on X's deal (open again, so the vault has no date for it)
+insert into vault_documents (client_id, company_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select f, v.company, v.deal, v.class, v.name, 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid()
+  from fx, (values ('grant_evidence', 'grant-evidence-3.pdf', (select x from fx), null::bigint),
+                   ('business_document', 'business-document-3.pdf', null, (select deal from fx))) v (class, name, company, deal);
+insert into ids select 'Dl', id from vault_documents where file_name = 'grant-evidence-3.pdf';
+insert into ids select 'Dm', id from vault_documents where file_name = 'business-document-3.pdf';
+set local role authenticated;
+select grant_document_link(pg_temp.id('Wx'), pg_temp.id('Dl'), 'other');
+select grant_document_link(pg_temp.id('Wx'), pg_temp.id('Dm'), 'other');
+select is((select retain_until from vault_documents where id = pg_temp.id('Dl')), '2023-01-01'::date,
+  'grant evidence linked later takes the workspace''s federal rule at once');
+reset role;
+select is((select array[private.grant_retention_recompute(pg_temp.id('Dm'))::text, retain_until::text] from vault_documents where id = pg_temp.id('Dm')),
+  array[null, null]::text[], 'a loan document the vault never had a date for (its deal is open) is kept, its keep-until unknown');
+set local role authenticated;
 insert into ids select 'P3', grant_retention_policy_save(agency, null, 'Contract', 'contract', 'Section 9', null, 120, 'contract_end', 'all', null, true) from fx;
 select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P3'), null, '2025-01-01', true);
 select is((select retain_until from vault_documents where id = (select dx from fx)), '2035-01-01'::date, 'a longer rule moves it later');
 select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P3'), null, null, false);
 select is((select retain_until from vault_documents where id = (select dx from fx)), '2035-01-01'::date,
   'removing that rule never moves a linked loan document earlier');
+reset role;
+update vault_documents set retain_until = '2027-01-01' where id = (select dx from fx);
+select is((select retain_until from vault_documents where id = (select dx from fx)), '2035-01-01'::date,
+  'a lower date written over it goes back: a linked loan document never ends below its previous effective date');
+set local role authenticated;
 select grant_retention_assign(pg_temp.id('Wx'), (select id from grant_retention_policies where name = 'Example: confirm before use'), null, null, true);
 insert into ids select 'P4', grant_retention_policy_save(agency, null, 'Budgets', 'funder', null, null, 12, 'award_closeout', 'kind', 'project_budget', true) from fx;
 select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P4'), null, null, true);
@@ -244,6 +321,13 @@ select is((select retain_until from vault_documents where id = (select dx from f
   'once P4 applies to all, its unknown date keeps Dx as it is');
 reset role;
 select is(private.grant_retention_recompute((select dx from fx)), null::date, '... and its keep-until reads unknown');
+
+-- ---------------------------------------------------------------- the nightly purge says why it keeps F
+
+update clients set deleted_at = now() - interval '31 days', deleted_from_status = 'active', status = 'archived' where id = (select f from fx);
+select is((select array_agg(p.code) from private.purge_deleted_clients() p), array['GR003'], 'the purge keeps F, which owns protected grant documents');
+select is((select kept_reason from clients where id = (select f from fx)), 'Kept: it holds grant documents that must still be kept',
+  '... and says why in words');
 
 -- ---------------------------------------------------------------- the SQL mirror of effectiveKeepUntil (tests/unit/grants/retention.test.ts)
 
@@ -264,8 +348,8 @@ select is((select row(until, unknown, reasons)::text from private.grant_keep_unt
 select is((select array_agg(f || ' ' || r order by f, r)
            from unnest(array['private.grant_keep_until(bigint[], int[], date[], date)', 'private.grant_document_protected(bigint)',
                              'private.grant_retention_keep(bigint)', 'private.grant_retention_recompute(bigint)', 'private.grant_retention_linked()',
-                             'private.grant_document_kept()', 'private.grant_retention_example()', 'private.vault_document_company_kept()',
-                             'private.signing_written_sweep()']) f,
+                             'private.grant_retention_kept_date()', 'private.grant_document_kept()', 'private.grant_retention_example()',
+                             'private.vault_document_company_kept()', 'private.signing_written_sweep()', 'private.purge_deleted_clients()']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   null, 'no API role calls this migration''s private functions');
@@ -281,10 +365,11 @@ select is((select array_agg(f || ' ' || r order by f, r)
   'the three user functions are callable by authenticated only; the disposal listing stays the service role''s');
 select is((select count(*) from pg_proc p
            where p.proname in ('grant_document_protected', 'grant_retention_keep', 'grant_retention_recompute', 'grant_retention_linked',
-                               'grant_document_kept', 'grant_retention_example', 'grant_retention_policy_save', 'grant_retention_assign',
-                               'grant_dispose_confirm', 'vault_dispose_due', 'vault_document_company_kept', 'signing_written_sweep')
+                               'grant_retention_kept_date', 'grant_document_kept', 'grant_retention_example', 'grant_retention_policy_save',
+                               'grant_retention_assign', 'grant_dispose_confirm', 'vault_dispose_due', 'vault_document_company_kept',
+                               'signing_written_sweep', 'purge_deleted_clients')
              and p.prosecdef and p.proconfig @> array['search_path=""']),
-  12::bigint, 'every definer of this migration has an empty search_path');
+  14::bigint, 'every definer of this migration has an empty search_path');
 
 select * from finish();
 rollback;

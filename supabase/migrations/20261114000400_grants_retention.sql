@@ -14,8 +14,10 @@
 --    3. before delete on grant_workspaces, companies and clients (GR003 before any cascade starts);
 --    4. vault_dispose_due skips it (shared vault code: the selection only), and vault_removals_due already skips a path a document has;
 --    5. no API role holds truncate on vault_documents or grant_documents (restated below); deletes the service role holds meet guard 1.
---  * private.signing_written_sweep keeps a contract file the guard refuses (GR003) instead of failing the night's sweep, and
---    private.vault_document_company_kept (Task 2's GR002) lets a disposed document lose its company, so its company can be deleted.
+--  * The vault's own retention triggers no longer move a protected document's date (vault_documents_grant_retain recomputes it).
+--  * private.signing_written_sweep skips a protected file (and keeps one the guard refuses, GR003); private.purge_deleted_clients says
+--    why it keeps a client with protected documents; private.vault_document_company_kept (Task 2's GR002) lets a disposed document lose
+--    its company, so its company can be deleted.
 
 -- ---------------------------------------------------------------- tables
 
@@ -113,10 +115,12 @@ as $$
                       where g.client_id = d.client_id and g.company_id = d.company_id and g.vault_document_id = d.id)));
 $$;
 
--- A protected document's keep-until and its reasons: the active policies assigned to its workspace or to it (all documents, or its
--- kind), plus the vault's own date for a linked loan document (any class but grant_evidence). A loan document the vault has no date for
--- yet (its deal still open, say) is unknown: its own event has not happened. Not protected: its vault date, no reasons.
-create function private.grant_retention_keep(p_document_id bigint, out until date, out unknown boolean, out reasons bigint[])
+-- A protected document's keep-until, its reasons (the policies that give the date) and every policy that applies: the active policies
+-- assigned to its workspace or to it (all documents, or its kind), plus the vault's own date for a linked loan document (any class but
+-- grant_evidence). A loan document the vault never had a date for (linked while its deal was open, say) is unknown: its own event has
+-- not happened. Not protected: its vault date, no policy.
+create function private.grant_retention_keep(p_document_id bigint, out until date, out unknown boolean, out reasons bigint[],
+                                             out applied bigint[])
 language plpgsql stable security definer set search_path = ''
 as $$
 declare
@@ -127,11 +131,7 @@ declare
 begin
   select * into v_doc from public.vault_documents d where d.id = p_document_id;
   if not private.grant_document_protected(p_document_id) then
-    until := v_doc.retain_until; unknown := false; reasons := '{}';
-    return;
-  end if;
-  if v_doc.class <> 'grant_evidence' and v_doc.retain_until is null then
-    until := null; unknown := true; reasons := '{}';
+    until := v_doc.retain_until; unknown := false; reasons := '{}'; applied := '{}';
     return;
   end if;
   select coalesce(array_agg(p.id order by a.id), '{}'), coalesce(array_agg(p.period_months order by a.id), '{}'),
@@ -143,6 +143,11 @@ begin
   join public.grant_retention_policies p on p.id = a.policy_id
   where g.client_id = v_doc.client_id and g.company_id = v_doc.company_id and g.vault_document_id = v_doc.id
     and p.active and (p.applies_to = 'all' or p.applies_kind = g.kind);
+  applied := array(select distinct x from unnest(v_ids) x order by x);
+  if v_doc.class <> 'grant_evidence' and v_doc.retain_until is null then
+    until := null; unknown := true; reasons := '{}';
+    return;
+  end if;
   select k.until, k.unknown, k.reasons into until, unknown, reasons
   from private.grant_keep_until(v_ids, v_months, v_starts, case when v_doc.class <> 'grant_evidence' then v_doc.retain_until end) k;
 end;
@@ -179,12 +184,37 @@ $$;
 create trigger grant_documents_retention after insert on public.grant_documents
   for each row execute function private.grant_retention_linked();
 
+-- Ruling T4-e: the vault's own retention triggers (private.vault_documents_retain, private.vault_deal_retain) rewrite retain_until when a
+-- document's contact, deal or received date changes. On a protected document the date goes back to its effective date: grant evidence
+-- is recomputed, and a linked loan document's date never ends below the one it had (its previous effective date, or the vault's own
+-- before any rule applied), then grows if a rule says so. It ends: this fires only when the date changed, and the restore and the
+-- recompute each write only a different date (a restore, then one recompute, then nothing).
+create function private.grant_retention_kept_date() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not private.grant_document_protected(new.id) then
+    return null;
+  end if;
+  if new.class <> 'grant_evidence' and old.retain_until is not null
+     and (new.retain_until is null or new.retain_until < old.retain_until) then
+    update public.vault_documents d set retain_until = old.retain_until where d.id = new.id; -- fires this again, which recomputes
+  else
+    perform private.grant_retention_recompute(new.id);
+  end if;
+  return null;
+end;
+$$;
+create trigger vault_documents_grant_retain after update of retain_until, received_on, contact_id, opportunity_id on public.vault_documents
+  for each row when (new.retain_until is distinct from old.retain_until) execute function private.grant_retention_kept_date();
+
 -- ---------------------------------------------------------------- the guards (F5)
 
 -- One function for guards 1-3. Inside grant_dispose_confirm (app.grant_disposing = 'on', set_config(..., true): this transaction only,
 -- and reset before it returns) everything passes. Otherwise GR003 for: deleting a protected vault document, disposing of it any other
--- way or changing its class from grant_evidence; deleting the link of one; deleting a workspace, company or client that owns one. A cascade's row triggers run too, but the
--- parent's own trigger refuses first. Security definer, owned by postgres, called only as a trigger.
+-- way or changing its class from grant_evidence; deleting the link of one; deleting a workspace, company or client that owns one. A
+-- cascade's row triggers run too, but the parent's own trigger refuses first. Security definer, owned by postgres, called only as a
+-- trigger.
 create function private.grant_document_kept() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -233,7 +263,7 @@ create trigger clients_grant_kept before delete on public.clients
 
 revoke execute on function private.grant_keep_until(bigint[], int[], date[], date), private.grant_document_protected(bigint),
   private.grant_retention_keep(bigint), private.grant_retention_recompute(bigint), private.grant_retention_linked(),
-  private.grant_document_kept() from public, anon, authenticated, service_role;
+  private.grant_retention_kept_date(), private.grant_document_kept() from public, anon, authenticated, service_role;
 
 -- As in 20261114000200_grants_documents.sql; new: a disposed document is not held to its company. A company's delete sets its documents'
 -- company to null before its workspace's links are gone, so without this a company whose grant documents were all disposed could never
@@ -400,7 +430,7 @@ $$;
 -- note (at most 500 characters, no ID or card number); GR003 under a legal hold, while the date is unknown and on or before it. Then,
 -- with the flag on for this call only, the vault's own disposal (public.vault_mark_disposed: the key deleted, the row marked disposed,
 -- the 'dispose' log row; the daily vault run removes the file), and every fact citing it loses its quote, all in this transaction.
--- Audited with the date, the policies that gave it, the facts' ids and the note.
+-- Audited with the date, every policy that applied and those that gave the date, the facts' ids and the note.
 create function public.grant_dispose_confirm(p_document_id bigint, p_note text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -452,8 +482,8 @@ begin
 
   perform private.audit(v_agency, v_doc.client_id, 'grant_document.dispose', 'vault_document', p_document_id::text,
     jsonb_build_object('status', v_doc.status, 'retain_until', v_doc.retain_until),
-    jsonb_build_object('vault_document_id', p_document_id, 'keep_until', v_keep.until, 'policy_ids', to_jsonb(v_keep.reasons),
-                       'fact_ids', to_jsonb(v_facts), 'note', v_note),
+    jsonb_build_object('vault_document_id', p_document_id, 'keep_until', v_keep.until, 'policy_ids', to_jsonb(v_keep.applied),
+                       'deciding_policy_ids', to_jsonb(v_keep.reasons), 'fact_ids', to_jsonb(v_facts), 'note', v_note),
     (select auth.uid()));
 end;
 $$;
@@ -491,8 +521,9 @@ $$;
 
 -- ---------------------------------------------------------------- the nightly sweep keeps a refused file
 
--- As in 20261017182834_vault_removals.sql; new: GR003 (a written contract file used as grant evidence) joins the refusals the loop keeps
--- the file for, so one such file never fails the whole sweep. Every other line is unchanged; the revoke is restated.
+-- As in 20261017182834_vault_removals.sql; new: a protected grant document (a written contract file used as grant evidence) is not
+-- selected, so such files never fill the night's 1000 and starve the rest; GR003 also joins the refusals the loop keeps the file for (one
+-- that became protected since the listing). Every other line is unchanged; the revoke is restated.
 create or replace function private.signing_written_sweep() returns int
 language plpgsql security definer set search_path = ''
 as $$
@@ -512,6 +543,7 @@ begin
       and not exists (select 1 from public.document_requests x where x.client_id = d.client_id and x.vault_document_id = d.id)
       and not exists (select 1 from public.registrations x where x.client_id = d.client_id and x.vault_document_id = d.id)
       and not exists (select 1 from public.submissions x where x.client_id = d.client_id and d.id = any (x.document_ids))
+      and not private.grant_document_protected(d.id)
     order by d.id
     limit 1000
   loop
@@ -529,3 +561,40 @@ begin
 end;
 $$;
 revoke execute on function private.signing_written_sweep() from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- the nightly purge says why it keeps a grant customer
+
+-- As in 20261012170749_client_trash.sql (its only body); new: a client that still owns a protected grant document (GR003) is kept with
+-- that reason in words, as a legal hold or kept authorizations are. Every other line is unchanged; the revoke is restated.
+create or replace function private.purge_deleted_clients() returns table (client_id bigint, code text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_ids bigint[];
+  v_id bigint;
+  v_reason text;
+begin
+  v_ids := array(select c.id from public.clients c where c.deleted_at < now() - interval '30 days' order by c.id for update skip locked);
+  foreach v_id in array v_ids loop
+    client_id := v_id;
+    begin
+      delete from public.clients c where c.id = v_id;
+      code := 'PURGED';
+    exception when others then
+      code := sqlstate;
+      -- a transient failure (serialization, resources, a lock) is tried again tomorrow and says nothing; a refusal says why, in words
+      if not (left(sqlstate, 2) in ('40', '53', '57', '58') or sqlstate = '55P03') then
+        v_reason := case sqlstate
+                      when 'CR032' then 'Kept: it holds signed authorizations that are kept on purpose'
+                      when '55000' then 'Kept: it holds vault items under a legal hold'
+                      when 'GR003' then 'Kept: it holds grant documents that must still be kept'
+                      else 'Kept: it could not be removed yet, and is tried again each night' end;
+        update public.clients c set kept_reason = v_reason where c.id = v_id and c.kept_reason is distinct from v_reason;
+      end if;
+      raise warning 'purge_deleted_clients: client % kept (%)', v_id, sqlstate;
+    end;
+    return next;
+  end loop;
+end;
+$$;
+revoke execute on function private.purge_deleted_clients() from public, anon, authenticated, service_role;
