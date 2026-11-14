@@ -11,6 +11,13 @@ describe("parsePaletteQuery", () => {
 });
 
 describe("pageEntries", () => {
+  it("lists grant Review and Sources only for an admin of the viewed client's own agency, not one elsewhere (grant Task 8)", () => {
+    const hrefs = (admin: boolean) => pageEntries({ clientId: 5, funding: true, admin, packKey: "funding", offer: true, owner: false, access: { all: false, modules: ["grant_desk"] } }).map((e) => e.href);
+    expect(hrefs(false)).toContain("/clients/5/grants");
+    expect(hrefs(false)).not.toContain("/clients/5/grants/review");
+    expect(hrefs(false)).not.toContain("/clients/5/grants/sources");
+    expect(hrefs(true)).toEqual(expect.arrayContaining(["/clients/5/grants/review", "/clients/5/grants/sources"]));
+  });
   const client = pageEntries({ clientId: 5, funding: false, admin: false, packKey: "hvac", offer: false, owner: false });
   const labels = client.map((e) => e.label);
   it("lists the client's pages, its settings and the things to do, from the menu", () => {

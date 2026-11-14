@@ -17,6 +17,8 @@ import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/cont
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { EditContactForm } from "@/components/edit-contact";
 import { GrantsCard } from "@/components/grants/grants-card";
+import { grantsCardState } from "@/components/grants/grants-card-state";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { ConsentCard } from "@/components/funding/consent-card";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { ReadinessCard, type ReadinessFixes } from "@/components/funding/readiness-card";
@@ -105,11 +107,19 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   const grantRead = Promise.all([getClient(clientId), contactRead]).then(async ([c, found]) => {
     const companyId = found.data?.company_id ?? null;
     if (c.pack_key !== FUNDING_PACK || found.error || companyId === null) return null;
-    const { data, error } = await supabase.from("grant_workspaces").select("id").match({ ...mine, company_id: companyId }).maybeSingle();
-    if (error) throw new Error("Could not load the grant workspace.");
-    return { companyId, workspaceId: data?.id ?? null, canStart: canManageBilling(await getMemberRoles(), c.agency_id) };
+    // a failed read leaves the card out and the rest of the page working (logged by code only)
+    try {
+      if (!(await moduleOn(clientId, "grant_desk"))) return null;
+      const { data, error } = await supabase.from("grant_workspaces").select("id").match({ ...mine, company_id: companyId }).maybeSingle();
+      if (error) throw error;
+      const canStart = canManageBilling(await getMemberRoles(), c.agency_id);
+      const workspaceId = data?.id ?? null;
+      return grantsCardState({ companyId, funding: true, hasModule: true, canStart, workspaceId }) === "none" ? null : { companyId, workspaceId, canStart };
+    } catch (error) {
+      console.error("could not read the grant workspace", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
+      return null;
+    }
   });
-  grantRead.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // Started now and awaited with the second round (Task 99): the team (three reads in a row: the client, its members, their emails) and the
   // saved contracts (the vault power, then the files) take longer than the first round and must not hold it up. Who may countersign
@@ -375,7 +385,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             </Section>
           )}
 
-          {grantPart && (grantPart.workspaceId !== null || grantPart.canStart) && (
+          {grantPart && (
             <Section id="grants" title="Grants">
               <GrantsCard clientId={clientId} {...grantPart} />
             </Section>
