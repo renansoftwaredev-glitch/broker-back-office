@@ -537,16 +537,20 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a changed record's re-check (saveRecord)
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // the next page
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a missing record's detail fetch
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to savePage", // a page's records (saveRecord each)
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to saveRecord",
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to setSourceState",
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceCloseDefault",
-  "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceFailed",
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceFailed", // a failed search
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceFailed", // a page whose every record was refused (fix round 1)
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceRecords",
   "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_opportunity_upsert", // the worker's only record writer (saveRecord)
-  "src/lib/grants/jobs/sync-sam.ts: handed to saveRecord",
+  "src/lib/grants/jobs/sync-sam.ts: handed to savePage",
   "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // no key: unavailable
   "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // the run's end: available
-  "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed",
+  "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // too_many_pages (fix round 1)
+  "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a failed page
+  "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a page whose every listing was refused (fix round 1)
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceRecords",
   "src/lib/grants/jobs/worker.ts: ShorthandPropertyAssignment", // the handler's context ({ admin, deadline }) for the job it claimed
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below

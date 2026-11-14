@@ -4,6 +4,7 @@
 // in pages of the request's rows from its startRecordNum, with hitCount the list's length; a test edits it between runs. `details` answers
 // fetchOpportunity by id (the recorded ones to start), and any other id with the recorded "no record found" answer. `failing`: while above 0,
 // each request is answered 500 (with Retry-After 0, so the connector's own retries do not wait) and counts it down; Infinity fails every one.
+// `failIf`: each request it is true for is answered the same 500 (one page, say), whatever `failing` says.
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,6 +19,7 @@ export type GrantsGovMock = {
   hits: Json[];
   details: Map<string, Json>;
   failing: number;
+  failIf: ((request: GrantsGovRequest) => boolean) | null;
   close(): Promise<void>;
 };
 
@@ -29,6 +31,7 @@ export async function startGrantsGovMock(): Promise<GrantsGovMock> {
     hits: [...recorded("search2-posted").data.oppHits, ...recorded("search2-posted-page2").data.oppHits],
     details: new Map(["357305", "355824", "329436"].map((id) => [id, recorded(`fetch-${id}`).data])),
     failing: 0,
+    failIf: null,
     close: () => new Promise((resolve) => {
       holder.server!.close(() => resolve());
       holder.server!.closeAllConnections();
@@ -47,8 +50,8 @@ export async function startGrantsGovMock(): Promise<GrantsGovMock> {
       response.writeHead(status, { "content-type": "application/json", ...headers });
       response.end(JSON.stringify(value));
     };
-    if (mock.failing > 0) {
-      mock.failing--;
+    if (mock.failIf?.({ path, body }) || mock.failing > 0) {
+      if (!mock.failIf?.({ path, body })) mock.failing--;
       return send(500, { errorcode: 500, msg: "mock outage" }, { "retry-after": "0" });
     }
     if (request.method === "POST" && path === "/v1/api/search2") {

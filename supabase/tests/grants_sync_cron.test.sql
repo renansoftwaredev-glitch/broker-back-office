@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(35);
+select plan(41);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -22,7 +22,8 @@ end $$;
 -- Grant intelligence Task 18 (spec §11; rulings T5-b, T7-m): the daily schedule, the final-failure notices (grant_job_finish and the
 -- lock_expired path of grant_jobs_claim), the facts-expired notice, the trim and grant_job_status's row limit. Fixtures (superuser; rolled
 -- back): agency 1 with O owner, A admin and S staff assigned to client F; company X with contact cX and vault document Dx. O makes workspace
--- Wx (staff S) and links Dx to it, which queues its extract_document job. Client G (agency 2) has no grant workspace.
+-- Wx (staff S) and links Dx to it, which queues its extract_document job. Client G (agency 2) has no grant workspace. Fix round 1: client
+-- F2 of agency 1 has an active workspace too (its owners and admins are F's), and client H of agency 3 (O3 owner) only an archived one.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('33333333-3333-3333-3333-333333333333'),
   ('44444444-4444-4444-4444-444444444444'), ('22222222-2222-2222-2222-222222222222');
 insert into agencies (name) values ('agency-1'), ('agency-2');
@@ -54,6 +55,23 @@ create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns vo
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', p_aal)::text, true);
 $$;
 grant execute on function pg_temp.as_user(text, text) to authenticated;
+insert into auth.users (id) values ('55555555-5555-5555-5555-555555555555');
+insert into agencies (name) values ('agency-3');
+insert into agency_members (agency_id, user_id, role) select id, '55555555-5555-5555-5555-555555555555', 'owner' from agencies where name = 'agency-3';
+insert into clients (agency_id, name, pack_key)
+  select a.id, v.c, 'funding' from agencies a join (values ('agency-1', 'F2'), ('agency-3', 'H')) v (n, c) on v.n = a.name;
+insert into companies (client_id, name) select c.id, 'Co ' || c.name from clients c where c.name in ('F2', 'H');
+insert into grant_workspaces (client_id, company_id, status, archived_at)
+  select k.client_id, k.id, case k.name when 'Co H' then 'archived' else 'active' end, case k.name when 'Co H' then now() end
+  from companies k where k.name in ('Co F2', 'Co H');
+-- a job of p_kind that failed with p_code, reported as the worker's finish reports it
+create function pg_temp.fail(p_kind text, p_code text) returns void language plpgsql as $$
+declare
+  v public.grant_jobs;
+begin
+  insert into public.grant_jobs (kind, status, attempts, last_error_code, finished_at) values (p_kind, 'failed', 6, p_code, now()) returning * into v;
+  perform private.grant_job_failed(v);
+end $$;
 -- the people told under a key (the key without its :<user> suffix), as "<user> <repeats> <read>"
 create function pg_temp.told(p_key text) returns text[] language sql stable as $$
   select coalesce(array_agg(n.user_id || ' ' || n.repeats || ' ' || (n.read_at is not null) order by n.user_id), '{}')
@@ -114,12 +132,13 @@ select is((select status || ' ' || last_error_code || ' ' || (last_attempt_at is
   'failing http_500 true', 'the source shows failing with the code');
 select is(pg_temp.told('source_failing:grants_gov:' || current_date),
   array['11111111-1111-1111-1111-111111111111 1 false', '33333333-3333-3333-3333-333333333333 1 false'],
-  'the owner and the admin of the client with a grant workspace are told; staff and the client without a workspace are not');
+  'the owner and the admin are told once each, though their agency has two grant clients; staff, the client without a workspace and the owner whose only workspace is archived are not');
 select is(pg_temp.text_of('source_failing:grants_gov:' || current_date),
-  'Grants.gov could not be read (error http_500). Its grants are kept as they were, and show Unverified once 72 hours pass without a sync. The next daily sync tries again.',
+  'Grants.gov could not be read (error http_500). Its grants are kept, and open ones show Unverified after 72 hours without a sync. The next daily sync tries again.',
   'the notice names the source and its code, and says what happens next');
-select is((select array_agg(distinct link) from notifications where engine_key like 'source_failing:grants_gov:%'),
-  array['/clients/' || (select f from fx) || '/grants/sources'], 'it links to the Sources page');
+select is((select array_agg(distinct client_id::text || ' ' || link) from notifications where engine_key like 'source_failing:grants_gov:%'),
+  array[(select f from fx) || ' /clients/' || (select f from fx) || '/grants/sources'],
+  'it is filed under the person''s first client with an active grant workspace, and links to its Sources page');
 
 update notifications set read_at = now() where engine_key like 'source_failing:grants_gov:%';
 set local role service_role;
@@ -132,6 +151,28 @@ select is(pg_temp.told('source_failing:grants_gov:' || current_date),
   'a second failure the same day tells no one again: no repeat, nothing marked unread');
 select is((select last_error_code from grant_sources where key = 'grants_gov'), 'http_502', '... while the source shows the latest code');
 select is(pg_temp.told('source_failing:grants_gov:' || (current_date + 1)), '{}'::text[], 'the key is the day''s (tomorrow tells again)');
+
+-- the next step by code; the reason the sync gave stays only while its code does
+update grant_sources set status_reason = 'Reads at most 3 pages', last_error_code = 'too_many_pages' where key = 'sam_listings';
+select pg_temp.fail('sync_sam', 'too_many_pages');
+select is((select status || ' ' || last_error_code || ' ' || status_reason from grant_sources where key = 'sam_listings'),
+  'failing too_many_pages Reads at most 3 pages', 'the same code keeps the reason the sync gave');
+select is(pg_temp.text_of('source_failing:sam_listings:' || current_date),
+  'SAM.gov Assistance Listings could not be read (error too_many_pages). It lists more pages than the daily sync reads; the rest wait until that limit is raised. Its programs are kept as they were.',
+  'too many pages: what waits, and no promise of another try');
+delete from notifications where engine_key like 'source_failing:%';
+select pg_temp.fail('sync_sam', 'quota_exceeded');
+select is((select last_error_code || ' ' || coalesce(status_reason, '-') from grant_sources where key = 'sam_listings'), 'quota_exceeded -',
+  'another code clears it');
+select is(pg_temp.text_of('source_failing:sam_listings:' || current_date),
+  'SAM.gov Assistance Listings could not be read (error quota_exceeded). Its daily limit was reached, and a higher limit may be needed (see the setup steps on the Sources page). Its programs are kept as they were. The next daily sync tries again.',
+  'the quota: the daily limit, and that a higher one may be needed');
+delete from notifications where engine_key like 'source_failing:%';
+select pg_temp.fail('sync_sam', 'http_401');
+select is(pg_temp.text_of('source_failing:sam_listings:' || current_date),
+  'SAM.gov Assistance Listings could not be read (error http_401). Check its key in the setup steps on the Sources page. Its programs are kept as they were. The next daily sync tries again.',
+  'a refused key: check it in the setup steps');
+delete from notifications where engine_key like 'source_failing:sam_listings:%';
 
 set local role service_role;
 insert into ids select 'retry', grant_job_enqueue('sync_sam', '{}', null, 'sync_sam:t', null);
@@ -189,6 +230,9 @@ select is(pg_temp.told('grant_job_failed:fetch_detail:' || current_date),
   array['11111111-1111-1111-1111-111111111111 1 false', '33333333-3333-3333-3333-333333333333 1 false'], '... once each');
 select is(pg_temp.told('grant_job_failed:recheck:' || current_date), array['22222222-2222-2222-2222-222222222222 1 false'],
   'a client''s job tells that client''s owners and admins');
+select is(pg_temp.text_of('grant_job_failed:recheck:' || current_date),
+  'An eligibility re-check after a grant change did not run (error DB_57014). The check runs again at the next daily sync.',
+  'a re-check''s notice points at no action that does not exist yet');
 
 -- ---------------------------------------------------------------- the facts-expired notice
 

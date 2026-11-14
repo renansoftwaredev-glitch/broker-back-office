@@ -2,6 +2,7 @@
 // override is unset, or is exactly that origin. Any other override (a mock, a test server) makes it simulated, with the origin it came from.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderError } from "@/lib/automation/errors";
+import { JobError } from "@/lib/grants/jobs/queue";
 import { jobErrorOf, originFor } from "@/lib/grants/sources";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -57,6 +58,15 @@ describe("jobErrorOf", () => {
     expect(jobErrorOf("grants_gov", new ProviderError("SIMPLER_GRANTS_GOV_HTTP_401", 401, true, null))).toMatchObject({ code: "http_401", retryable: false });
     expect(jobErrorOf("sam_listings", new ProviderError("SAM_HTTP_429", 429, true, null))).toMatchObject({ code: "quota_exceeded", retryable: false });
     expect(jobErrorOf("sam_listings", new ProviderError("SAM_HTTP_503", 503, true, null))).toMatchObject({ code: "http_503", retryable: true });
+  });
+
+  it("a code that never succeeds on a retry (a test override in production) is not retried", () => {
+    expect(jobErrorOf("grants_gov", new ProviderError("TEST_OVERRIDE_IN_PRODUCTION", null, false, null))).toMatchObject({ code: "test_override_in_production", retryable: false });
+  });
+
+  it("the sync's own JobError passes through unchanged", () => {
+    const own = new JobError("too_many_pages", false);
+    expect(jobErrorOf("sam_listings", own)).toBe(own);
   });
 
   it("anything else keeps the worker's code (a database error's SQLSTATE) and retries", () => {

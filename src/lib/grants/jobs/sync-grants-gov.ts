@@ -6,7 +6,9 @@ import "server-only";
 //  * Each record is upserted as search() returned it, never padded (a key it lacks keeps the stored value: rulings T13-b, T15-h), with
 //    originFor's data_origin and retrieved_from (F4); the database computes the content hash (T13-a). A changed record queues its re-check.
 //  * The last page queues fetch_detail for up to 50 records of this run's origin, still posted or forecasted, that this run did not see
-//    (spec §6, change detection 4), oldest first, and records the source available with its record count.
+//    (spec §6, change detection 4), most recently seen first (a record the source dropped long ago and no longer has stays behind the newer
+//    ones, so it never takes every slot), and records the source available with its record count of that origin.
+//  * A page whose every record the database refuses is a shape change (shape, retried): the source shows failing and the run stops there.
 //  * A failed search shows the source failing with its code; the job retries with the backoff, and its final failure tells the owners and
 //    admins once a day (private.grant_job_failed). Stored records are never deleted or blanked.
 // Safe to run twice: an upsert of the same record changes nothing, and a queued page or fetch is deduped.
@@ -23,19 +25,27 @@ const dbError = (what: string, error: { code?: string }) => new Error(`Could not
 /**
  * Upserts one record (as its connector returned it, plus its origin; `detail` after a full record) and queues its re-check when a field
  * changed (recheck:<id>; Task 20's handler re-checks the open applications on it). A record the database refuses (22xxx, 23xxx) is skipped and
- * logged, so one odd record never sticks a sync.
+ * logged, so one odd record never sticks a sync; false then.
  */
-export async function saveRecord(admin: Admin, record: Record<string, unknown> & Origin, detail = false): Promise<void> {
+export async function saveRecord(admin: Admin, record: Record<string, unknown> & Origin, detail = false): Promise<boolean> {
   const { data, error } = await admin.rpc("grant_opportunity_upsert", { p: (detail ? { ...record, detail: true } : record) as Json });
   if (error && /^2[23]/.test(error.code ?? "")) {
     console.error("grants sync: a record was refused", { sourceKey: record.source_key, sourceId: record.source_id, code: error.code });
-    return;
+    return false;
   }
   if (error) throw dbError("save a grant record", error);
   const row = data?.[0];
   if (row && row.changed.length > 0) {
     await enqueueGrantJob(admin, { kind: "recheck", payload: { opportunity_id: row.id }, dedupeKey: `recheck:${row.id}` });
   }
+  return true;
+}
+
+/** Saves a page's records with their origin; false when there were some and the database refused every one (a shape change in our mapping). */
+export async function savePage(admin: Admin, records: Record<string, unknown>[], origin: Origin, detail = false): Promise<boolean> {
+  let saved = 0;
+  for (const record of records) if (await saveRecord(admin, { ...record, ...origin }, detail)) saved++;
+  return records.length === 0 || saved > 0;
 }
 
 export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) => {
@@ -46,15 +56,15 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
   const since = typeof job.payload.since === "string" && !Number.isNaN(Date.parse(job.payload.since)) ? job.payload.since : new Date().toISOString();
 
   const backend = grantsGovBackend(process.env, { closeDefault: await sourceCloseDefault(admin, "grants_gov") });
-  const origin = originFor(backend.name === "simpler" ? "SIMPLER_GRANTS_BASE_URL" : "GRANTS_GOV_BASE_URL");
   let result: Awaited<ReturnType<typeof backend.search>>;
   try {
     result = await backend.search(page, deadline);
   } catch (error) {
-    throw await sourceFailed(admin, "grants_gov", error);
+    throw await sourceFailed(admin, "grants_gov", error); // a test override in production fails here, as the connector refuses it
   }
+  const origin = originFor(backend.name === "simpler" ? "SIMPLER_GRANTS_BASE_URL" : "GRANTS_GOV_BASE_URL");
   if (result.skipped > 0) console.error("grants sync: records skipped", { source: "grants_gov", page, skipped: result.skipped });
-  for (const record of result.records) await saveRecord(admin, { ...record, ...origin });
+  if (!(await savePage(admin, result.records, origin))) throw await sourceFailed(admin, "grants_gov", new JobError("shape", true));
 
   if (result.hasMore) {
     await enqueueGrantJob(admin, { kind: "sync_grants_gov", payload: { page: page + 1, since }, dedupeKey: `sync_grants_gov:${since.slice(0, 10)}:${page + 1}` });
@@ -67,9 +77,9 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
     .eq("data_origin", origin.data_origin)
     .in("source_status", ["posted", "forecasted"])
     .lt("retrieved_at", since)
-    .order("retrieved_at")
+    .order("retrieved_at", { ascending: false })
     .limit(DETAIL_FETCHES_PER_RUN);
   if (error) throw dbError("list the records the search no longer returns", error);
   for (const { id } of unseen) await enqueueGrantJob(admin, { kind: "fetch_detail", payload: { opportunity_id: id }, dedupeKey: `fetch_detail:${id}` });
-  await setSourceState(admin, "grants_gov", { status: "available", success: true, records: await sourceRecords(admin, "grants_gov") });
+  await setSourceState(admin, "grants_gov", { status: "available", success: true, records: await sourceRecords(admin, "grants_gov", origin.data_origin) });
 };
