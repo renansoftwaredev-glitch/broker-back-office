@@ -246,7 +246,10 @@ set local role authenticated;
 select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDd'))$$, '22023', 'only an unscanned file is read this way',
   'an infected file is never read');
 reset role;
+-- Task 4: only grant_dispose_confirm disposes of a linked document (GR003 otherwise); the fixture takes its flag for this one update
+select set_config('app.grant_disposing', 'on', true);
 update vault_documents set status = 'disposed', disposed_at = now() where id = (select db from fx);
+select set_config('app.grant_disposing', '', true);
 set local role authenticated;
 select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDb'))$$, '22023', 'This document has been disposed of.',
   'nor a disposed one');

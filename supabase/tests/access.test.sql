@@ -333,6 +333,9 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
   select w.client_id, w.company_id, w.id, d.id, 'other' from grant_workspaces w join vault_documents d on d.client_id = w.client_id and d.company_id = w.company_id;
 -- grants Task 3: a fact in each workspace (written by the grant_fact_* and grant_facts_* functions only)
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
+-- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
+insert into grant_retention_assignments (client_id, workspace_id, policy_id)
+  select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

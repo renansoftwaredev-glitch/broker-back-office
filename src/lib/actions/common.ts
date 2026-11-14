@@ -394,6 +394,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // the documents tab's own refusal, Task 11)
   GR001: "This document belongs to another company or to none.",
   GR002: "A document linked to a grant workspace cannot change company.",
+  // grant retention (grants Task 4): the delete guards and grant_dispose_confirm (a legal hold, an unknown or later keep-until date)
+  GR003: "This company has grant documents that must still be kept.",
   GR009: "This file has not been scanned for malware. Choose Read it anyway to continue.",
   GR010: "Your agency does not read files that have not been scanned for malware.",
 };

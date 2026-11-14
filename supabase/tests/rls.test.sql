@@ -355,6 +355,9 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
 insert into grant_settings (agency_id) select id from agencies;
 -- grants Task 3: a fact in each workspace (written by the grant_fact_* and grant_facts_* functions only)
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
+-- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
+insert into grant_retention_assignments (client_id, workspace_id, policy_id)
+  select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
 
 create temp table fx as
 select
@@ -445,7 +448,8 @@ select is(
    where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
                                                      'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars',
                                                      'user_call_settings', 'user_alert_settings', 'business_audit_optouts', 'business_audit_usage',
-                                                     'grant_settings')), -- grants Task 2: an agency's row, no client_id
+                                                     'grant_settings', -- grants Task 2: an agency's row, no client_id
+                                                     'grant_retention_policies')), -- grants Task 4: an agency's library, no client_id
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -682,6 +686,7 @@ select is(
                                  'grant_workspaces', 'grant_workspace_staff', -- grants Task 1: written by the grant_workspace_* functions only
                                  'grant_documents', 'grant_settings', -- grants Task 2: written by the grant_document_* functions and grant_settings_save only
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only
+                                 'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

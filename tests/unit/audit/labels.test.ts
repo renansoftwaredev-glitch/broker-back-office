@@ -60,6 +60,7 @@ const CODES = [
   "grant_workspace.create", "grant_workspace.staff", "grant_workspace.archive", // grants Task 1: the grant_workspace_* functions
   "grant_document.link", "grant_document.upload", "grant_document.read_unscanned", "grant_settings.save", // grants Task 2
   "grant_fact.add", "grant_fact.confirm", "grant_fact.reject", "grant_fact.edit", "grant_fact.extract", "grant_fact.expire", // grants Task 3
+  "grant_retention.policy_save", "grant_retention.assign", "grant_document.dispose", // grants Task 4
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

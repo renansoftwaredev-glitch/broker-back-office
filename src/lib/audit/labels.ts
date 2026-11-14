@@ -196,6 +196,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_fact.edit": "Corrected a grant fact",
   "grant_fact.extract": "Read facts from a grant document",
   "grant_fact.expire": "Marked grant facts expired",
+  // grant retention (grants Task 4): grant_retention_policy_save (and the example the first workspace seeds), grant_retention_assign and
+  // grant_dispose_confirm (with the date, the policies that gave it and the ids of the facts whose quote went)
+  "grant_retention.policy_save": "Saved a grant retention policy",
+  "grant_retention.assign": "Changed which retention policies apply to a grant workspace",
+  "grant_document.dispose": "Disposed of a grant document after its retention date",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

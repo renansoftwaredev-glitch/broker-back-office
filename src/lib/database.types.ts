@@ -1979,6 +1979,58 @@ isOneToOne: true
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_retention_assignments": {
+                  Row: {
+                    "client_id": number,"created_at": string,"event_date": string | null,"id": number,"policy_id": number,"set_by": string | null,"updated_at": string,"vault_document_id": number | null,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"event_date"?: string | null,"id"?: never,"policy_id": number,"set_by"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"event_date"?: string | null,"id"?: never,"policy_id"?: number,"set_by"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_retention_assignments_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_retention_assignments_policy_id_fkey"
+      columns: ["policy_id"]
+isOneToOne: false
+      referencedRelation: "grant_retention_policies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_retention_assignments_workspace_id_vault_document_id_fkey"
+      columns: ["workspace_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    }
+                  ]
+                },"grant_retention_policies": {
+                  Row: {
+                    "active": boolean,"applies_kind": string | null,"applies_to": string,"approved_at": string | null,"approved_by": string | null,"basis": string,"citation": string | null,"citation_url": string | null,"created_at": string,"created_by": string | null,"id": number,"name": string,"owner_agency_id": number,"period_months": number,"starts_on_event": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "active"?: boolean,"applies_kind"?: string | null,"applies_to"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"basis": string,"citation"?: string | null,"citation_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name": string,"owner_agency_id": number,"period_months": number,"starts_on_event": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "active"?: boolean,"applies_kind"?: string | null,"applies_to"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"basis"?: string,"citation"?: string | null,"citation_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name"?: string,"owner_agency_id"?: number,"period_months"?: number,"starts_on_event"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_retention_policies_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_settings": {
                   Row: {
                     "agency_id": number,"created_at": string,"unscanned_policy": string,"updated_at": string,"updated_by": string | null
@@ -5779,6 +5831,9 @@ isOneToOne: false
               "appointment_id": number,"client_id": number,"client_zone": string,"ends_at": string,"event_id": string,"event_user": string,"first_name": string,"gen": number,"holder_on": boolean,"invite": boolean,"location": string,"locked_until": string,"meeting_url": string,"own": boolean,"person": string,"person_email": string,"service": string,"starts_at": string,"status": string,"target_on": boolean,"time_zone": string,"tries": number,"video": boolean,"writer": string
             }[]
                            },
+"grant_dispose_confirm":
+{ Args: { "p_document_id": number,"p_note": string }; Returns: undefined
+                           },
 "grant_document_link":
 { Args: { "p_kind": string,"p_vault_document_id": number,"p_workspace_id": number }; Returns: number
                            },
@@ -5802,6 +5857,12 @@ isOneToOne: false
                            },
 "grant_facts_save_extracted":
 { Args: { "p_facts": Json,"p_run_id": number }; Returns: number
+                           },
+"grant_retention_assign":
+{ Args: { "p_event_date": string,"p_on": boolean,"p_policy_id": number,"p_vault_document_id": number,"p_workspace_id": number }; Returns: undefined
+                           },
+"grant_retention_policy_save":
+{ Args: { "p_active": boolean,"p_agency_id": number,"p_applies_kind": string,"p_applies_to": string,"p_basis": string,"p_citation": string,"p_citation_url": string,"p_name": string,"p_period_months": number,"p_policy_id": number,"p_starts_on_event": string }; Returns: number
                            },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined
