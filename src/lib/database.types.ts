@@ -2031,6 +2031,104 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_opportunities": {
+                  Row: {
+                    "activities": string | null,"additional_info_url": string | null,"applicant_codes": (string)[],"archive_date": string | null,"assistance_listings": (string)[],"attachments": NonNullable<Json>,"award_ceiling_cents": number | null,"award_floor_cents": number | null,"backend": string | null,"close_at": string | null,"close_date": string | null,"close_date_text": string | null,"close_time_basis": string,"close_tz": string | null,"content_hash": string,"cost_sharing": boolean | null,"created_at": string,"created_by": string | null,"data_origin": string,"description": string | null,"detail_retrieved_at": string | null,"eligibility_text": string | null,"expected_awards": number | null,"funder_code": string | null,"funder_name": string | null,"id": number,"instruments": (string)[],"is_grant": boolean | null,"last_verified_at": string | null,"locations": (string)[] | null,"official_url": string,"open_date": string | null,"opportunity_number": string | null,"owner_agency_id": number | null,"raw": Json | null,"recheck_due": string | null,"record_type": string,"retrieved_at": string,"retrieved_from": string | null,"review_note": string | null,"review_state": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"rolling": boolean,"search": unknown,"simpler_id": string | null,"source_id": string,"source_key": string,"source_status": string,"source_updated_at": string | null,"submission_text": string | null,"title": string,"total_funding_cents": number | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "activities"?: string | null,"additional_info_url"?: string | null,"applicant_codes"?: (string)[],"archive_date"?: string | null,"assistance_listings"?: (string)[],"attachments"?: NonNullable<Json>,"award_ceiling_cents"?: number | null,"award_floor_cents"?: number | null,"backend"?: string | null,"close_at"?: string | null,"close_date"?: string | null,"close_date_text"?: string | null,"close_time_basis"?: string,"close_tz"?: string | null,"content_hash": string,"cost_sharing"?: boolean | null,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"description"?: string | null,"detail_retrieved_at"?: string | null,"eligibility_text"?: string | null,"expected_awards"?: number | null,"funder_code"?: string | null,"funder_name"?: string | null,"id"?: never,"instruments"?: (string)[],"is_grant"?: never,"last_verified_at"?: string | null,"locations"?: (string)[] | null,"official_url": string,"open_date"?: string | null,"opportunity_number"?: string | null,"owner_agency_id"?: number | null,"raw"?: Json | null,"recheck_due"?: string | null,"record_type"?: string,"retrieved_at"?: string,"retrieved_from"?: string | null,"review_note"?: string | null,"review_state"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rolling"?: boolean,"search"?: never,"simpler_id"?: string | null,"source_id": string,"source_key": string,"source_status": string,"source_updated_at"?: string | null,"submission_text"?: string | null,"title": string,"total_funding_cents"?: number | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "activities"?: string | null,"additional_info_url"?: string | null,"applicant_codes"?: (string)[],"archive_date"?: string | null,"assistance_listings"?: (string)[],"attachments"?: NonNullable<Json>,"award_ceiling_cents"?: number | null,"award_floor_cents"?: number | null,"backend"?: string | null,"close_at"?: string | null,"close_date"?: string | null,"close_date_text"?: string | null,"close_time_basis"?: string,"close_tz"?: string | null,"content_hash"?: string,"cost_sharing"?: boolean | null,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"description"?: string | null,"detail_retrieved_at"?: string | null,"eligibility_text"?: string | null,"expected_awards"?: number | null,"funder_code"?: string | null,"funder_name"?: string | null,"id"?: never,"instruments"?: (string)[],"is_grant"?: never,"last_verified_at"?: string | null,"locations"?: (string)[] | null,"official_url"?: string,"open_date"?: string | null,"opportunity_number"?: string | null,"owner_agency_id"?: number | null,"raw"?: Json | null,"recheck_due"?: string | null,"record_type"?: string,"retrieved_at"?: string,"retrieved_from"?: string | null,"review_note"?: string | null,"review_state"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rolling"?: boolean,"search"?: never,"simpler_id"?: string | null,"source_id"?: string,"source_key"?: string,"source_status"?: string,"source_updated_at"?: string | null,"submission_text"?: string | null,"title"?: string,"total_funding_cents"?: number | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_opportunities_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_opportunities_source_key_fkey"
+      columns: ["source_key"]
+isOneToOne: false
+      referencedRelation: "grant_sources"
+      referencedColumns: ["key"]
+    }
+                  ]
+                },"grant_opportunity_changes": {
+                  Row: {
+                    "after": NonNullable<Json>,"before": NonNullable<Json>,"created_at": string,"detected_at": string,"fields": (string)[],"id": number,"opportunity_id": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "after": NonNullable<Json>,"before": NonNullable<Json>,"created_at"?: string,"detected_at"?: string,"fields": (string)[],"id"?: never,"opportunity_id": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "after"?: NonNullable<Json>,"before"?: NonNullable<Json>,"created_at"?: string,"detected_at"?: string,"fields"?: (string)[],"id"?: never,"opportunity_id"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_opportunity_changes_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_requirement_reviews": {
+                  Row: {
+                    "approved_at": string | null,"approved_by": string | null,"content_hash": string,"created_at": string,"deadline_at": string | null,"deadline_citation": Json | null,"deadline_tz": string | null,"eligibility_text_resolved": boolean,"id": number,"missing_sources": NonNullable<Json>,"no_requirement": NonNullable<Json>,"opportunity_id": number,"outcome": string,"outcome_note": string | null,"owner_agency_id": number,"reviewed_at": string | null,"reviewed_by": string | null,"sources_read": NonNullable<Json>,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"content_hash": string,"created_at"?: string,"deadline_at"?: string | null,"deadline_citation"?: Json | null,"deadline_tz"?: string | null,"eligibility_text_resolved"?: boolean,"id"?: never,"missing_sources"?: NonNullable<Json>,"no_requirement"?: NonNullable<Json>,"opportunity_id": number,"outcome"?: string,"outcome_note"?: string | null,"owner_agency_id": number,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"sources_read"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Update: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"content_hash"?: string,"created_at"?: string,"deadline_at"?: string | null,"deadline_citation"?: Json | null,"deadline_tz"?: string | null,"eligibility_text_resolved"?: boolean,"id"?: never,"missing_sources"?: NonNullable<Json>,"no_requirement"?: NonNullable<Json>,"opportunity_id"?: number,"outcome"?: string,"outcome_note"?: string | null,"owner_agency_id"?: number,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"sources_read"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_requirement_reviews_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_requirement_reviews_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_requirements": {
+                  Row: {
+                    "citation_section": string | null,"citation_url": string,"created_at": string,"created_by": string | null,"derived_from_hash": string | null,"id": number,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id": number | null,"requirement_text": string,"review_state": string,"reviewed_at": string | null,"reviewed_by": string | null,"rule": NonNullable<Json>,"severity": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "citation_section"?: string | null,"citation_url": string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id"?: number | null,"requirement_text": string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "citation_section"?: string | null,"citation_url"?: string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind"?: string,"opportunity_id"?: number,"origin"?: string,"owner_agency_id"?: number | null,"requirement_text"?: string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_requirements_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_requirements_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_retention_assignments": {
                   Row: {
                     "client_id": number,"created_at": string,"event_date": string | null,"id": number,"policy_id": number,"set_by": string | null,"updated_at": string,"vault_document_id": number | null,"workspace_id": number
@@ -2102,6 +2200,20 @@ isOneToOne: true
       referencedRelation: "agencies"
       referencedColumns: ["id"]
     }
+                  ]
+                },"grant_sources": {
+                  Row: {
+                    "approved_at": string | null,"approved_by": string | null,"backend": string | null,"coverage": string | null,"created_at": string,"default_close_citation_url": string | null,"default_close_time": string | null,"default_close_tz": string | null,"jurisdiction": string | null,"key": string,"last_attempt_at": string | null,"last_error_code": string | null,"last_success_at": string | null,"license_note": string | null,"name": string,"needs_key": boolean,"records": number,"retrieval": string,"status": string,"status_reason": string | null,"terms_url": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"backend"?: string | null,"coverage"?: string | null,"created_at"?: string,"default_close_citation_url"?: string | null,"default_close_time"?: string | null,"default_close_tz"?: string | null,"jurisdiction"?: string | null,"key": string,"last_attempt_at"?: string | null,"last_error_code"?: string | null,"last_success_at"?: string | null,"license_note"?: string | null,"name": string,"needs_key"?: boolean,"records"?: number,"retrieval": string,"status"?: string,"status_reason"?: string | null,"terms_url"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"backend"?: string | null,"coverage"?: string | null,"created_at"?: string,"default_close_citation_url"?: string | null,"default_close_time"?: string | null,"default_close_tz"?: string | null,"jurisdiction"?: string | null,"key"?: string,"last_attempt_at"?: string | null,"last_error_code"?: string | null,"last_success_at"?: string | null,"license_note"?: string | null,"name"?: string,"needs_key"?: boolean,"records"?: number,"retrieval"?: string,"status"?: string,"status_reason"?: string | null,"terms_url"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
                   ]
                 },"grant_workspace_staff": {
                   Row: {
@@ -5964,6 +6076,26 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"grant_opportunity_add_staff":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_opportunity_review":
+{ Args: { "p_id": number,"p_note": string,"p_state": string }; Returns: undefined
+                           },
+"grant_opportunity_upsert":
+{ Args: { "p": Json }; Returns: {
+              "changed": (string)[],"created": boolean,"id": number
+            }[]
+                           },
+"grant_requirement_add":
+{ Args: { "p": Json,"p_opportunity_id": number }; Returns: number
+                           },
+"grant_requirement_review_approve":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"grant_requirement_review_save":
+{ Args: { "p": Json }; Returns: number
+                           },
 "grant_retention_assign":
 { Args: { "p_event_date": string,"p_on": boolean,"p_policy_id": number,"p_vault_document_id": number,"p_workspace_id": number }; Returns: undefined
                            },

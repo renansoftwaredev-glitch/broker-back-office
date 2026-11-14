@@ -360,6 +360,16 @@ insert into grant_ai_runs (client_id, workspace_id, document_id, outcome) select
 -- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
 insert into grant_retention_assignments (client_id, workspace_id, policy_id)
   select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
+-- grants Task 13: a public Grants.gov record with a change and a source-field rule, and each agency's review of it (written by
+-- grant_opportunity_upsert and the grant_opportunity_* and grant_requirement_* functions only; grant_sources is seeded by its migration)
+insert into grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
+  values ('grants_gov', 'rls-1', 'live', 'A grant', 'https://grants.gov/search-results-detail/1', 'posted', 'h1');
+insert into grant_opportunity_changes (opportunity_id, fields, before, after)
+  select id, '{title}', '{}', '{}' from grant_opportunities where source_id = 'rls-1';
+insert into grant_requirements (opportunity_id, kind, requirement_text, citation_url, origin, review_state, derived_from_hash)
+  select id, 'applicant_type', 'Small businesses', official_url, 'source_field', 'approved', content_hash from grant_opportunities where source_id = 'rls-1';
+insert into grant_requirement_reviews (owner_agency_id, opportunity_id, content_hash)
+  select a.id, o.id, o.content_hash from agencies a, grant_opportunities o where o.source_id = 'rls-1';
 
 create temp table fx as
 select
@@ -453,6 +463,8 @@ select is(
                                                      'user_call_settings', 'user_alert_settings', 'business_audit_optouts', 'business_audit_usage',
                                                      'grant_settings', -- grants Task 2: an agency's row, no client_id
                                                      'grant_retention_policies', -- grants Task 4: an agency's library, no client_id
+                                                     'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
+                                                     'grant_requirement_reviews', -- grants Task 13: shared or an agency's, no client_id
                                                      'grant_jobs')), -- grants Task 5: the service role's queue (members read codes through grant_job_status)
   'the same check finds the member''s own client in every client table');
 
@@ -692,6 +704,8 @@ select is(
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only
                                  'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only
                                  'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only
+                                 'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
+                                 'grant_requirement_reviews', -- grants Task 13: written by the service role and the grant_opportunity_* and grant_requirement_* functions only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

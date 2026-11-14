@@ -165,8 +165,11 @@ select is(
                                  'grant_documents', 'grant_settings', -- grants Task 2: written by the grant_document_* functions and grant_settings_save only, the service role included
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only, the service role included
                                  'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only, the service role included
-                                 'grant_ai_runs') -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only, the service role included
+                                 'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only, the service role included
+                                 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements', 'grant_requirement_reviews') -- grants Task 13: written by grant_opportunity_upsert and the agency's grant_opportunity_* and grant_requirement_* functions only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
+              when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state, nothing else writes it
+                then 'authenticated:SELECT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('receptionist_sessions', -- RXa-1 fix m8: members read every column but key_sha256, turns and caller_sha256
                                  'vault_value_reviews') -- F1-2a: members read every column but the sealed ones (C1, §13.4)
                 then 'service_role:SELECT'                -- (column grants); only definers write it, the service role included
