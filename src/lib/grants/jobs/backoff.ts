@@ -8,7 +8,8 @@ const JITTER = 0.2;
 /** The time to run again after the `attempts`-th try failed, from `now` (epoch ms); null when no retry is left. */
 export function nextRunAt(attempts: number, now: number, retryAfterMs: number | null, random: () => number = Math.random): Date | null {
   if (attempts > JOB_MAX_ATTEMPTS) return null;
-  if (retryAfterMs !== null) return new Date(now + retryAfterMs);
+  // a Retry-After of 0, below 0 or not a number would spend every try at once (or make an Invalid Date): the backoff applies instead
+  if (retryAfterMs !== null && Number.isFinite(retryAfterMs) && retryAfterMs > 0) return new Date(now + retryAfterMs);
   const wait = FIRST_WAIT_MS * 2 ** (attempts - 1);
   return new Date(now + Math.round(wait * (1 + JITTER * (2 * random() - 1))));
 }

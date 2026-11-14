@@ -16,6 +16,12 @@ describe("nextRunAt", () => {
     expect(nextRunAt(3, 1_000, 5_000, () => 0)!.getTime()).toBe(6_000);
   });
 
+  it("ignores a Retry-After of 0, below 0 or not a number, and backs off as usual", () => {
+    for (const retryAfterMs of [0, -5_000, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(nextRunAt(2, 1_000, retryAfterMs, () => 0.5)!.getTime(), String(retryAfterMs)).toBe(1_000 + 120_000);
+    }
+  });
+
   it("gives no retry after the last one, even with a Retry-After", () => {
     expect(JOB_MAX_ATTEMPTS).toBe(5);
     expect(nextRunAt(JOB_MAX_ATTEMPTS + 1, 0, 1_000)).toBeNull();

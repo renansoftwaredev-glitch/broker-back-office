@@ -126,6 +126,12 @@ it("stops claiming once the 35-second budget is used", async () => {
   expect(await runGrantWorker({ admin, started: Date.now() - 35_000, handlers: {} })).toEqual({ processed: 0 });
 });
 
+it("starts no job with less than 10 seconds of the budget left", async () => {
+  const id = await enqueue();
+  expect(await runGrantWorker({ admin, started: Date.now() - 30_000, handlers: { recheck: async () => {} } })).toEqual({ processed: 0 });
+  expect(await row(id)).toMatchObject({ status: "queued", attempts: 0, locked_until: null });
+});
+
 it("dedupe returns the queued job", async () => {
   const key = `recheck:${clientId}:${Date.now()}`;
   const first = await enqueue(key);
@@ -149,7 +155,8 @@ it("POST /api/grants/worker: 500 unconfigured, 401 without the secret, 405 on GE
   const call = (authorization?: string) =>
     POST(new Request("http://localhost/api/grants/worker", { method: "POST", headers: authorization ? { Authorization: authorization } : {} }));
   vi.stubEnv("WORKER_SECRET", " ");
-  expect(await (await call(`Bearer ${SECRET}`)).json()).toEqual({ error: "Grants worker not configured" });
+  const unconfigured = await call(`Bearer ${SECRET}`);
+  expect([unconfigured.status, await unconfigured.json()]).toEqual([500, { error: "Grants worker not configured" }]);
   vi.stubEnv("WORKER_SECRET", `${SECRET}\n`);
   expect((await call("Bearer wrong")).status).toBe(401);
   expect((await call()).status).toBe(401);
@@ -170,6 +177,10 @@ it("owners and admins read job codes, never payloads; staff get GR004", async ()
   const mine = data?.find((j) => j.id === id);
   expect(mine).toMatchObject({ kind: "recheck", status: "queued", attempts: 0, last_error_code: null });
   expect(Object.keys(mine!).sort()).toEqual(["attempts", "created_at", "finished_at", "id", "kind", "last_error_code", "run_after", "started_at", "status"]);
+  const adminMember = await fx.member("admin");
+  const asAdmin = await adminMember.client.rpc("grant_job_status", { p_client_id: clientId });
+  expect(asAdmin.error).toBeNull();
+  expect(asAdmin.data?.find((j) => j.id === id)).toEqual(mine);
   expect((await staff.client.rpc("grant_job_status", { p_client_id: clientId })).error?.code).toBe("GR004");
   // members reach none of the worker's functions or the table itself
   expect((await owner.client.rpc("grant_jobs_claim", { p_limit: 1 })).error?.code).toBe("42501");
@@ -194,6 +205,8 @@ it("privileges: the worker's functions for the service role only, the status for
   ]);
   expect(superuserQuery(`select has_table_privilege('anon', 'public.grant_jobs', 'select') as anon,
     has_table_privilege('authenticated', 'public.grant_jobs', 'select,insert,update,delete') as member`)).toEqual([{ anon: false, member: false }]);
+  expect(superuserQuery(`select col_description('public.grant_jobs'::regclass, a.attnum) as note from pg_attribute a
+    where a.attrelid = 'public.grant_jobs'::regclass and a.attname = 'max_attempts'`)).toEqual([{ note: "retries after the first try" }]);
 });
 
 it("pg_cron calls the worker every minute, and nothing is called while the worker's address is not in Vault", async () => {

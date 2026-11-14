@@ -29,6 +29,7 @@ create table public.grant_jobs (
   started_at timestamptz,
   finished_at timestamptz
 );
+comment on column public.grant_jobs.max_attempts is 'retries after the first try';
 create unique index grant_jobs_dedupe_key on public.grant_jobs (dedupe_key) where status in ('queued', 'running');
 create index grant_jobs_due_idx on public.grant_jobs (status, run_after);
 create index grant_jobs_client_idx on public.grant_jobs (client_id);

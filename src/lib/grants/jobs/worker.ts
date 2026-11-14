@@ -1,7 +1,7 @@
 import "server-only";
 // Grant intelligence Task 5 (spec §11): the grant job worker. POST /api/grants/worker runs it once a minute (pg_cron grants-worker). A run
-// claims one due job at a time (grant_jobs_claim: skip locked, a 90-second lock) and runs its kind's handler, until the 35-second budget is
-// used or nothing is due. The job then ends through grant_job_finish: done; queued again at nextRunAt (a retryable JobError, or any other
+// claims one due job at a time (grant_jobs_claim: skip locked, a 90-second lock) and runs its kind's handler, until less than 10 s of the
+// 35-second budget is left or nothing is due. The job then ends through grant_job_finish: done; queued again at nextRunAt (a retryable JobError, or any other
 // error, with the backoff or the JobError's Retry-After); or failed (a JobError that is not retryable, no retry left, or no handler).
 // How long a run can take: the budget, then the handler that is running when it ends (it is given the deadline), then one write: inside
 // the route's 60 s and the 90-second lock. A job whose lock runs out (a crashed run) is claimed again; handlers must be safe to run twice.
@@ -13,17 +13,19 @@ import { type Admin, type GrantJob, type GrantJobHandler, type GrantJobKind, Job
 
 /** The most time one worker run spends claiming and running jobs (spec §16). */
 export const GRANT_WORKER_BUDGET_MS = 35_000;
+/** No job is started with less than this of the budget left, so none begins with almost no time. */
+export const GRANT_WORKER_MIN_START_MS = 10_000;
 
 type Claimed = Database["public"]["Functions"]["grant_jobs_claim"]["Returns"][number];
 type Handlers = Partial<Record<GrantJobKind, GrantJobHandler>>;
 
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 
-/** Claims and runs due jobs until the budget is used; `started` is when the route began. `processed`: the jobs it claimed and ran. */
+/** Claims and runs due jobs while at least 10 s of the budget is left; `started` is when the route began. `processed`: the jobs it claimed and ran. */
 export async function runGrantWorker(p: { admin: Admin; started?: number; handlers: Handlers }): Promise<{ processed: number }> {
   const deadline = (p.started ?? Date.now()) + GRANT_WORKER_BUDGET_MS;
   let processed = 0;
-  while (Date.now() < deadline) {
+  while (deadline - Date.now() >= GRANT_WORKER_MIN_START_MS) {
     const { data, error } = await p.admin.rpc("grant_jobs_claim", { p_limit: 1 });
     if (error) throw dbError("claim a grant job", error);
     const job = data?.[0];
