@@ -100,7 +100,7 @@ The funding client's menu gains a **Grants** group under the funding group (`src
 - Review: owners and admins, with a count of items waiting
 - Sources: owners and admins
 
-The company page gains a Grants card that links to the workspace, or offers "Start a grant workspace".
+The CRM has no company page, so the contact page of any contact at the company gains a Grants card. The card links to the workspace, or offers "Start a grant workspace" to owners and admins.
 
 Mapping to the menu in DIR §16:
 
@@ -429,7 +429,7 @@ UNVERIFIED: the full assistance-type and applicant-type code lists. They are rea
 |---|---|
 | Open | Grants.gov `posted`, and the close date is today or later, or the record states a rolling deadline; or a staff `open` with an approved review |
 | Upcoming | Grants.gov `forecasted`; staff `upcoming` |
-| Closed | `closed`, or the close date has passed |
+| Closed | `closed`, or the close date has passed. A close date with no time runs to the end of that day in US Eastern time [A], so a grant closing today stays Open until midnight Eastern. |
 | Historical | `archived`, or the archive date has passed |
 | Program only | A SAM.gov listing. It never says "accepting applications". When a Grants.gov opportunity shares its Assistance Listing number, the listing links to it. |
 | Unverified | Shown in place of the above when API data was last verified more than 72 hours ago [A], or a staff record is pending, rejected or past its 30-day re-check. The underlying status shows second, e.g. "Unverified (last seen Open, Nov 10)". |
@@ -655,9 +655,9 @@ Federal search alone will not serve most small-business customers. Phase 3 adds 
 Each flow states where it starts, what it creates, where the result shows, who is told and the next step offered.
 
 ### 9.1 New grant customer
-- **Starts**: Grant customers → Add customer, or the company page → Start a grant workspace. Owner or admin only, because they assign staff.
+- **Starts**: Grant customers → Add customer, or a contact page's Grants card → Start a grant workspace. Owner or admin only, because they assign staff.
 - **Creates**: a `grant_workspaces` row (choose an existing company or create the company and its contact), `grant_workspace_staff` rows, and audit rows.
-- **Shows**: the workspace overview, the Grant customers list, and the company page's Grants card.
+- **Shows**: the workspace overview, the Grant customers list, and the Grants card on the company's contact pages.
 - **Told**: each assigned staff member gets a notification, "You were assigned to <company>'s grant workspace", linking to it.
 - **Next**: the overview opens the onboarding wizard at step 1.
 
@@ -848,6 +848,7 @@ No key is ever pasted into chat, committed or printed. The Sources page shows wh
 | Stale after | 72 hours for API data; 30 days for staff-entered grants |
 | Preparation days (readiness warning only) | 21; "tight" from half of that |
 | Grant evidence retention | No legal default; policies are configured per agency and confirmed by counsel (§4.3.2) |
+| Small business for Grants.gov code 23 | Fewer than 500 employees, confirmed; the finding asks staff to check the program's own size standard |
 | Launch-state city programs | The five largest cities of each launch state (Phase 3) |
 | Extraction limits | 150 pages or 400,000 characters; 60 facts per document |
 | Extraction effort | `high` on Opus 5.5 |
