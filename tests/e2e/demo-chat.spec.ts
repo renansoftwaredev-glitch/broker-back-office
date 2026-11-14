@@ -7,7 +7,7 @@ import { LINES } from "@/lib/receptionist/lines";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDemoProspect, signedUp } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedCallingClient, seedDemoProspect, setCallMode, signedUp } from "./users";
 
 // Task DS-3 (demo spec §2 D-f to D-h, §5 Flow B, §8, §9 DS-3): Try it, the typed demo chat, with real input only (typing, clicks, keys).
 // The four code-first lines need no model: "how much to fix a furnace?" (the fee, not the urgent offer, with HVAC's prefilled urgent words),
@@ -28,6 +28,7 @@ const FEE = LINES.feeQuote({ cents: 8_900, label: "diagnostic" });
 let owner: Credentials;
 let clientId = 0;
 let prospectId = 0;
+let plainId = 0; // DS-9: the client with no demo prospect, made by the first test that needs it
 let claude: AnthropicMock;
 
 const sql = <T>(query: string) => localQuery<T>(query);
@@ -62,11 +63,37 @@ const liveSends = (page: Page) => [
   page.getByRole("button", { name: "New invoice" }),
   page.getByRole("button", { name: "New estimate" }),
 ];
-// a demo client's contact page: none of them, and the reason in their place (by the phone, under Invoices, under Documents for signature)
+// a demo client's contact or deal page: none of them, nor an invoice's own Send, and the reason in their place (by the phone, under Invoices,
+// under Documents for signature)
 async function noLiveSends(page: Page) {
   await expect(page.getByText(NO_LIVE)).toHaveCount(3);
   await expect(page.getByText(NO_LIVE).first()).toBeVisible();
   for (const send of liveSends(page)) await expect(send).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Send / })).toHaveCount(0); // DS-9 fix round 1 (EN846 I1): the draft invoice's Send too
+}
+// DS-9 fix round 1 (EN846 I1): the Book dialog opened from `where` books but sends nothing: no one-time link, and the reason instead
+async function bookSendsNothing(page: Page, where: Locator) {
+  await where.getByRole("button", { name: "Book appointment" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(NO_LIVE)).toBeVisible();
+  await expect(dialog.getByRole("region", { name: "Send a one-time link" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+}
+// DS-9 fix round 1 (EN846 I1): a demo contact with a deal, a draft invoice on that deal and a missed call, whose conversation the inbox opens
+function seedDemoRecords(first: string, phone: string): { contact: number; deal: number; conversation: number } {
+  const { contact, deal } = sql<{ contact: number; deal: number }>(
+    `with k as (insert into public.contacts (client_id, first_name, phone) values (${clientId}, '${first}', '${phone}') returning id),
+     p as (select id from public.pipelines where client_id = ${clientId} order by position, id limit 1),
+     s as (select x.id from public.pipeline_stages x join p on p.id = x.pipeline_id where x.kind = 'open' order by x.position, x.id limit 1),
+     d as (insert into public.opportunities (client_id, pipeline_id, stage_id, name, contact_id) select ${clientId}, p.id, s.id, '${first} furnace', k.id from p, s, k returning id, contact_id),
+     i as (insert into public.invoices (client_id, contact_id, opportunity_id, provider, kind, status, total_cents, description)
+           select ${clientId}, d.contact_id, d.id, 'manual', 'invoice', 'draft', 8900, 'Diagnostic visit' from d returning id)
+     select k.id as contact, d.id as deal from k, d, i`,
+  )[0]!;
+  sql(`insert into public.calls (client_id, contact_id, provider, provider_call_id, direction, answered, started_at) values (${clientId}, ${contact}, 'twilio', 'CAds9${contact}', 'in', false, now() - interval '5 minutes') returning id`);
+  const conversation = sql<{ id: number }>(`select id from public.conversations where client_id = ${clientId} and contact_id = ${contact}`)[0]!.id;
+  return { contact, deal, conversation };
 }
 // a line typed and sent (Enter), and the receptionist's answer in the log
 async function say(page: Page, text: string, answer: string | RegExp) {
@@ -225,33 +252,68 @@ test.describe.serial("the typed demo chat", () => {
     await expect(page.getByText("This booking page is not available")).toHaveCount(0);
   });
 
-  // DS-9 (C541): an admin and a staff member, who cannot read demo_prospects, see the demo contact as the owner does
-  for (const role of ["admin", "staff"] as const) {
-    test(`an ${role === "admin" ? "admin" : "assigned staff member"} on a demo contact: no call or send, the reason in their place`, async ({ page }) => {
-      test.setTimeout(120_000);
+  // DS-9 (C541): an admin and a staff member, who cannot read demo_prospects, see the demo contact as the owner does. Fix round 1 (EN846 I1,
+  // M7): the deal page and a Conversations thread too (Call <first>, Call back, the composer), for the owner as well
+  for (const role of ["owner", "admin", "staff"] as const) {
+    const who = { owner: "the owner", admin: "an admin", staff: "an assigned staff member" }[role];
+    test(`${who} on a demo client's contact, deal and thread: no call or send, the reason in their place`, async ({ page }) => {
+      test.setTimeout(240_000);
       await page.setViewportSize({ width: 1440, height: 1000 });
-      const member = await signedUp(role === "admin" ? adminEmail : staffEmail, { role, clientIds: role === "staff" ? [clientId] : [] });
-      const contact = sql<{ id: number }>(`insert into public.contacts (client_id, first_name, phone) values (${clientId}, 'Rae', '+1610555018${role === "admin" ? 8 : 9}') returning id`)[0]!.id;
+      const member = role === "owner" ? owner : await signedUp(role === "admin" ? adminEmail : staffEmail, { role, clientIds: role === "staff" ? [clientId] : [] });
+      const first = { owner: "Rae", admin: "Sol", staff: "Ty" }[role];
+      const { contact, deal, conversation } = seedDemoRecords(first, { owner: "+16105550187", admin: "+16105550188", staff: "+16105550189" }[role]);
+      const books = role !== "staff"; // staff on no calendar book nothing, so they have no Book appointment
+      // the owner can call (a Twilio number and their cell), so a call's Call back would show on any other client
+      if (role === "owner") {
+        await seedCallingClient(clientId, { sid: `AC${"d59".padEnd(32, "0")}`, token: "ds9-e2e-token" }, "+16105550900");
+        await setCallMode(ownerEmail, "phone", "+13125550190");
+      }
       await loginWithMfa(page, member);
       await page.goto(`/clients/${clientId}/contacts/${contact}`);
       await hydrated(page);
-      await expect(page.getByRole("heading", { level: 1, name: "Rae" })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: first })).toBeVisible();
       await noLiveSends(page);
       await axe(page);
+      if (books) await bookSendsNothing(page, page.getByRole("region", { name: "Appointments" }));
+
+      await page.goto(`/clients/${clientId}/opportunities/${deal}`);
+      await hydrated(page);
+      await expect(page.getByRole("heading", { level: 1, name: `${first} furnace` })).toBeVisible();
+      await noLiveSends(page);
+      if (books) await bookSendsNothing(page, page.getByRole("region", { name: "Appointments" }));
+
+      if (books) {
+        await page.goto(`/clients/${clientId}/calendar`);
+        await hydrated(page);
+        await bookSendsNothing(page, page.getByRole("main"));
+      }
+
+      await page.goto(`/clients/${clientId}/conversations?c=${conversation}`);
+      await hydrated(page);
+      await expect(page.locator("#thread-name")).toHaveText(first); // the thread's heading (the details pane has its own)
+      await expect(page.getByRole("button", { name: `Call ${first}` })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Call back" })).toHaveCount(0);
+      await expect(page.getByRole("radiogroup", { name: "Write as" })).toHaveCount(0); // the composer
+      await expect(page.getByText(NO_LIVE)).toHaveCount(2); // in place of Call <first> and of the composer
+      await axe(page);
+      if (books) await bookSendsNothing(page, page.getByRole("complementary", { name: `About ${first}` }));
     });
   }
 
-  // DS-7 (C537): every other client is unchanged
-  test("a client with no demo prospect keeps Call and Send a message on its contact page", async ({ page }) => {
-    test.setTimeout(120_000);
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    const plain = await createPackClient(owner, PLAIN, "hvac");
-    const contact = sql<{ id: number }>(`insert into public.contacts (client_id, first_name, phone) values (${plain}, 'Pat', '+16105550142') returning id`)[0]!.id;
-    await loginWithMfa(page, owner);
-    await page.goto(`/clients/${plain}/contacts/${contact}`);
-    await hydrated(page);
-    // DS-9 (C541): and every other send
-    for (const send of liveSends(page)) await expect(send).toBeVisible();
-    await expect(page.getByText(NO_LIVE)).toHaveCount(0);
-  });
+  // DS-7 (C537): every other client is unchanged; DS-9 fix round 1 (EN846 M7): for an admin too
+  for (const role of ["owner", "admin"] as const) {
+    test(`a client with no demo prospect keeps every call and send on its contact page (${role})`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      plainId ||= await createPackClient(owner, PLAIN, "hvac");
+      const member = role === "owner" ? owner : await signedUp(adminEmail, { role: "admin" });
+      const contact = sql<{ id: number }>(`insert into public.contacts (client_id, first_name, phone) values (${plainId}, 'Pat', '+1610555014${role === "owner" ? 2 : 3}') returning id`)[0]!.id;
+      await loginWithMfa(page, member);
+      await page.goto(`/clients/${plainId}/contacts/${contact}`);
+      await hydrated(page);
+      // DS-9 (C541): and every other send
+      for (const send of liveSends(page)) await expect(send).toBeVisible();
+      await expect(page.getByText(NO_LIVE)).toHaveCount(0);
+    });
+  }
 });

@@ -16,6 +16,7 @@ vi.mock("@/lib/payments/provider", async (original) => {
   return { ...real, paymentRegistry: { forClient: (...args: Parameters<typeof real.paymentRegistry.forClient>) => ((fakes.registry as typeof real.paymentRegistry | null) ?? real.paymentRegistry).forClient(...args) } };
 });
 
+import { sendDepositLink, sendOnceLink } from "@/lib/actions/calendars";
 import { startCall } from "@/lib/actions/calls";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { requestPayment, sendEstimate, sendInvoice } from "@/lib/actions/payments";
@@ -24,7 +25,7 @@ import { oneOffWords, readRecipient, sendOneOff } from "@/lib/automation/one-off
 import { DEMO_WORDS } from "@/lib/demo/words";
 import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { fakeSms } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -78,8 +79,8 @@ const as = <T>(member: Member, run: () => Promise<T>): Promise<T> => {
   session.client = member.client;
   return run();
 };
-const count = async (table: "messages" | "calls" | "signing_requests" | "scheduled_messages" | "vault_documents", clientId: number) =>
-  (await admin.from(table).select("id", { count: "exact", head: true }).eq("client_id", clientId)).count;
+const count = async (table: "messages" | "calls" | "signing_requests" | "scheduled_messages" | "vault_documents" | "booking_payments", clientId: number) =>
+  (await admin.from(table).select("client_id", { count: "exact", head: true }).eq("client_id", clientId)).count;
 
 beforeAll(async () => {
   fx = await Fixture.create(admin);
@@ -96,14 +97,27 @@ test("the refusal names the demo, no vendor and no promise", () => {
   expect(DEMO_WORDS.refused).toBe(REFUSED);
 });
 
-test("an admin and a staff member on a demo client: every send and call is refused in the same words, and nothing is made or sent", async () => {
+// DS-9 fix round 1 (EN846 I2): a calendar whose page books (personal, one member), so Send a one-time link would make its link
+function bookingCalendar(clientId: number, ownerId: string): number {
+  superuserExec(`do $$ declare wk bigint; begin
+    insert into public.availability_schedules (client_id, owner_user_id, name, timezone) values (${clientId}, '${ownerId}', 'Week', 'America/New_York') returning id into wk;
+    insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
+    values (${clientId}, 'Visits', 'visits', 'personal', '${ownerId}', 60, 60, 0, 60, 'phone');
+    insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) select k.client_id, k.id, '${ownerId}', wk from public.calendars k where k.client_id = ${clientId};
+  end $$`);
+  return (superuserQuery(`select id from public.calendars where client_id = ${clientId}`) as { id: number }[])[0]!.id;
+}
+
+test("the owner, an admin and a staff member on a demo client: every send and call is refused in the same words, and nothing is made or sent", async () => {
   const demo = await client("DS-9 demo", true);
   const invoice = ok(await admin.from("invoices").insert({ client_id: demo.id, contact_id: demo.contact, provider: "manual", kind: "invoice", status: "draft", total_cents: 9_000, description: "Diagnostic visit" }).select("id").single(), "an invoice").id;
   const estimate = ok(await admin.from("invoices").insert({ client_id: demo.id, contact_id: demo.contact, provider: "manual", kind: "estimate", status: "draft", total_cents: 9_000, description: "AC tune-up" }).select("id").single(), "an estimate").id;
   // no sender is connected, so a call or send that got past its refusal would fail in other words; the payment provider counts its links
   const payments = fakePayments();
   fakes.registry = payments.registry;
-  const people = { admin: await fx.member("admin"), staff: await fx.member("staff", [demo.id]) };
+  const people = { owner: await fx.member("owner"), admin: await fx.member("admin"), staff: await fx.member("staff", [demo.id]) };
+  const calendar = bookingCalendar(demo.id, people.owner.id);
+  const visit = ok(await admin.from("appointments").insert({ client_id: demo.id, contact_id: demo.contact, title: "Diagnostic visit", starts_at: new Date(Date.now() + 86_400_000).toISOString(), ends_at: new Date(Date.now() + 90_000_000).toISOString() }).select("id, status").single(), "a visit");
 
   for (const [role, member] of Object.entries(people)) {
     const tries = await as(member, async () => ({
@@ -118,12 +132,18 @@ test("an admin and a staff member on a demo client: every send and call is refus
       signature: await sendForSignature({ client_id: demo.id, contact_id: demo.contact, opportunity_id: null, title: "Service agreement", source: "text", body: "We agree.", expires_in_days: 7, remind_every_days: 0, not_excluded: true }),
       template: await sendFromTemplate({ client_id: demo.id, template_id: 1, contact_id: demo.contact, opportunity_id: null }),
       bulk: await startBulkSend({ client_id: demo.id, template_id: 1, selection: { ids: [demo.contact] }, send_window: null }),
+      // EN846 I2: the Book dialog's sends, refused before the link is made or the visit waits for a deposit
+      onceLink: await sendOnceLink({ clientId: demo.id, calendarId: calendar, contactId: demo.contact, channel: "sms", requestId: randomUUID() }),
+      deposit: await sendDepositLink({ appointmentId: visit.id, channel: "sms", requestId: randomUUID() }),
     }));
     for (const [what, result] of Object.entries(tries)) expect(result, `${role}: ${what}`).toEqual({ ok: false, error: REFUSED });
   }
 
   expect(payments.calls).toEqual([]); // no live payment link was made
   for (const table of ["messages", "calls", "signing_requests", "scheduled_messages", "vault_documents"] as const) expect(await count(table, demo.id), table).toBe(0);
+  expect(superuserQuery(`select count(*)::int as n from private.booking_once where client_id = ${demo.id}`)).toEqual([{ n: 0 }]); // no one-time link
+  expect(await count("booking_payments", demo.id)).toBe(0); // no deposit asked
+  expect(ok(await admin.from("appointments").select("status").eq("id", visit.id).single(), "read the visit").status).toBe(visit.status);
   const left = ok(await admin.from("invoices").select("kind, status, sent_at, claim_request_id, link_issued_at").eq("client_id", demo.id).order("id"), "read the invoices");
   expect(left).toEqual([
     { kind: "invoice", status: "draft", sent_at: null, claim_request_id: null, link_issued_at: null },
@@ -131,16 +151,22 @@ test("an admin and a staff member on a demo client: every send and call is refus
   ]);
 });
 
-test("a send that comes through no action (the engine's, Auto-pilot's) meets the send gate's own block, with no email offer", async () => {
-  const demo = await client("DS-9 gate", true);
+// EN846 I2: every one-off send (the engine's, Auto-pilot's, a moved series' Tell) is refused first, so the demo words show with no account
+// connected too, never "No account is connected" (an invitation to connect a live account to a demo client); nothing is recorded
+test("a send that comes through no action (the engine's, Auto-pilot's, a series' Tell) is refused first, connected or not, with no email offer", async () => {
+  const demo = await client("DS-9 one-off", true);
   const sms = fakeSms();
   const to = await readRecipient(admin, demo.contact);
-  const result = await sendOneOff(scopedDb(admin, demo.id), to!, { channel: "sms", subject: "", body: "Your visit is confirmed.", requestId: randomUUID(), userId: null }, { sms: sms.sender });
-  expect(result).toMatchObject({ ok: false, code: "DEMO_CLIENT", emailInstead: false });
-  if (result.ok) throw new Error("sent");
-  expect(oneOffWords(result, "sms", "America/New_York")).toBe(REFUSED);
+  const send = (senders: Parameters<typeof sendOneOff>[3]) =>
+    sendOneOff(scopedDb(admin, demo.id), to!, { channel: "sms", subject: "", body: "Your visit is confirmed.", requestId: randomUUID(), userId: null }, senders);
+  for (const [what, senders] of [["a sender connected", { sms: sms.sender }], ["no sender connected", {}]] as const) {
+    const result = await send(senders);
+    expect(result, what).toMatchObject({ ok: false, code: "DEMO_CLIENT", emailInstead: false });
+    if (result.ok) throw new Error("sent");
+    expect(oneOffWords(result, "sms", "America/New_York"), what).toBe(REFUSED);
+  }
   expect(sms.sent).toEqual([]);
-  expect(await count("messages", demo.id)).toBe(0); // message_begin records no message the gate does not let go
+  expect(await count("messages", demo.id)).toBe(0);
 });
 
 test("a plain client's sends still go, for the same staff member", async () => {

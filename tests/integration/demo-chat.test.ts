@@ -243,6 +243,35 @@ describe("the typed demo chat", () => {
     expect(await sends(demo.clientId)).toBe(0);
   });
 
+  // DS-9 fix round 1 (EN846 M1, M7): with no name typed the task names "the caller" (the contact is stored as "Demo caller"); a chat that
+  // already took a message keeps that one call-back task when the trouble line follows
+  test("the trouble line's task with no name typed says 'the caller'; after a message taken, the trouble line adds no second task", async () => {
+    withModel();
+    const failing = (body: Record<string, unknown>) =>
+      body.stream === true ? { status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "This API key is not scoped to a workspace." } } } : null;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const open = await demoProspect("Nameless Heating");
+      const nameless = await start(open);
+      claude.reply = failing;
+      expect(data(await say(open, nameless, "Which brands do you recommend?")).ended).toBe(true);
+      expect(data(await as(owner, () => endDemoChat({ prospectId: open.prospectId, ...nameless }))).task).toBe("Call the caller back");
+
+      claude.reply = receptionistModel;
+      const closed = await demoProspect("Message Heating", { open: false });
+      const chat = await start(closed);
+      data(await say(closed, chat, "Are you a robot?"));
+      expect(data(await say(closed, chat, "Yes"))).toMatchObject({ said: [LINES.message] });
+      claude.reply = failing;
+      expect(data(await say(closed, chat, "Which brands do you recommend?")).ended).toBe(true);
+      const tasks = ok(await admin.from("tasks").select("title, engine_key").eq("client_id", closed.clientId), "read the tasks");
+      expect(tasks).toEqual([{ title: "Call back Demo caller: left a message with the receptionist", engine_key: `receptionist_message:${chat.session}` }]);
+    } finally {
+      claude.reply = receptionistModel;
+      logged.mockRestore();
+    }
+  });
+
   test("EN815: a chat that asked the price is summarized from fee-free lines (the stored transcript keeps the fee); a summary with an amount is never shown", async () => {
     withModel();
     const demo = await demoProspect("Priced Heating");

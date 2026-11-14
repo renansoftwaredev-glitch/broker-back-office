@@ -103,5 +103,8 @@ describe("the fixed lines", () => {
     expect(LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM"])).toBe("I have Tuesday at 9 AM or Tuesday at 2 PM.");
     expect(LINES.times(["Tuesday at 9 AM"])).toBe("I have Tuesday at 9 AM.");
     expect(LINES.readBack("Tuesday at 9 AM", "Furnace tune-up")).toBe("That's Tuesday at 9 AM for your Furnace tune-up. Should I book it?");
+    // DS-9 fix round 1 (EN846 M5): a name that starts with "your" is not doubled
+    expect(LINES.readBack("Tuesday at 9 AM", "Your first visit")).toBe("That's Tuesday at 9 AM for Your first visit. Should I book it?");
+    expect(LINES.readBack("Tuesday at 9 AM", "your AC check", "12 Main Street")).toBe("That's Tuesday at 9 AM for your AC check, at 12 Main Street. Should I book it?");
   });
 });
