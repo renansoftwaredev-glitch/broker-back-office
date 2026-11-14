@@ -130,7 +130,7 @@ describe("menuHome", () => {
     }
   };
   walk(root);
-  const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true }).flatMap((g) => g.items), ...clientFooter(1)];
+  const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true, grants: true, grantAdmin: true }).flatMap((g) => g.items), ...clientFooter(1)];
   const agencyItems = agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));

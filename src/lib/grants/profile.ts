@@ -21,3 +21,19 @@ export function buildProfile(facts: readonly FactRow[], today: string): Map<Fact
   }
   return profile;
 }
+
+// Task 9 (spec §9.2, §10): each of `keys` (in their order) confirmed (`have`), only unconfirmed, or missing from the profile.
+export function completeness(profile: ReadonlyMap<FactKey, ProfileEntry>, keys: readonly FactKey[]): { have: FactKey[]; missing: FactKey[]; unconfirmed: FactKey[] } {
+  const sorted = { have: [] as FactKey[], missing: [] as FactKey[], unconfirmed: [] as FactKey[] };
+  for (const key of keys) {
+    const entry = profile.get(key);
+    sorted[!entry ? "missing" : entry.confirmed ? "have" : "unconfirmed"].push(key);
+  }
+  return sorted;
+}
+
+// The facts waiting for a person: unconfirmed, and not replaced by an edit (free claims too).
+export function factsToReview(facts: readonly FactRow[]): number {
+  const superseded = new Set(facts.map((fact) => fact.supersedes_id));
+  return facts.filter((fact) => fact.state === "unconfirmed" && !superseded.has(fact.id)).length;
+}

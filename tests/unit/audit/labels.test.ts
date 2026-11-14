@@ -58,6 +58,7 @@ const CODES = [
   "appointment.reassigned", // Task R5c-1 fix round 1: appointment_reassign (who had it, who has it; for Assign anyway, the reason and the rule)
   "business_audit.deleted", "audit_optout.added", "audit_optout.removed", // Audit Task 3: business_audit_delete and business_audit_optout_set
   "grant_workspace.create", "grant_workspace.staff", "grant_workspace.archive", // grants Task 1: the grant_workspace_* functions
+  "grant_workspace.contact", "grant_workspace.unarchive", // grants Task 9
   "grant_document.link", "grant_document.upload", "grant_document.read_unscanned", "grant_settings.save", // grants Task 2
   "grant_fact.add", "grant_fact.confirm", "grant_fact.reject", "grant_fact.edit", "grant_fact.extract", "grant_fact.expire", // grants Task 3
   "grant_retention.policy_save", "grant_retention.assign", "grant_document.dispose", // grants Task 4

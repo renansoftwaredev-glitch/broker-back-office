@@ -5971,11 +5971,17 @@ isOneToOne: false
 "grant_workspace_archive":
 { Args: { "p_workspace_id": number }; Returns: undefined
                            },
+"grant_workspace_contact_set":
+{ Args: { "p_contact_id"?: number,"p_workspace_id": number }; Returns: undefined
+                           },
 "grant_workspace_create":
-{ Args: { "p_client_id": number,"p_company_id": number,"p_primary_contact_id": number,"p_staff": (string)[] }; Returns: number
+{ Args: { "p_client_id": number,"p_company_id": number,"p_primary_contact_id"?: number,"p_staff"?: (string)[] }; Returns: number
                            },
 "grant_workspace_staff_set":
 { Args: { "p_staff": (string)[],"p_workspace_id": number }; Returns: undefined
+                           },
+"grant_workspace_unarchive":
+{ Args: { "p_workspace_id": number }; Returns: undefined
                            },
 "health_problem_done":
 { Args: { "p_id": number }; Returns: boolean

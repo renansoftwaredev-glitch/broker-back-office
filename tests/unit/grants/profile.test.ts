@@ -1,8 +1,8 @@
 // Grant intelligence Task 3 (spec §4.2): the profile is the newest confirmed fact per key, failing that the newest unconfirmed one, never a
 // rejected, expired, lapsed or malformed one.
 import { describe, expect, it } from "vitest";
-import type { FactRow } from "@/lib/grants/facts";
-import { buildProfile } from "@/lib/grants/profile";
+import { ELIGIBILITY_KEYS, type FactRow } from "@/lib/grants/facts";
+import { buildProfile, completeness, factsToReview } from "@/lib/grants/profile";
 
 const f = (id: number, field_key: FactRow["field_key"], value: unknown, state: FactRow["state"], created_at: string, valid_until: string | null = null,
            supersedes_id: number | null = null): FactRow => ({ id, field_key, value, state, created_at, valid_until, supersedes_id });
@@ -53,5 +53,47 @@ describe("buildProfile", () => {
   it("leaves out free claims and keys outside the catalogue", () => {
     const p = buildProfile([f(1, null, null, "confirmed", "2026-01-01"), f(2, "favourite_colour" as FactRow["field_key"], "blue", "confirmed", "2026-01-01")], "2026-11-13");
     expect(p.size).toBe(0);
+  });
+});
+
+// Grant intelligence Task 9 (spec §9.2, §10): the overview's "Needed for eligibility checks" and the list's completeness.
+describe("completeness", () => {
+  it("sorts each key into confirmed, unconfirmed or missing, in the keys' own order", () => {
+    const p = buildProfile([
+      f(1, "state", "TX", "confirmed", "2026-01-01"),
+      f(2, "entity_type", "llc", "unconfirmed", "2026-01-01"),
+      f(3, "employees", { count: 12, basis: "payroll, Oct 2026" }, "confirmed", "2026-01-01"),
+    ], "2026-11-13");
+    expect(completeness(p, ELIGIBILITY_KEYS)).toEqual({
+      have: ["state", "employees"],
+      missing: ["annual_revenue", "founded_on", "desired_amount"],
+      unconfirmed: ["entity_type"],
+    });
+  });
+
+  it("counts a rejected, superseded, lapsed or malformed fact as missing, and an empty profile as all missing", () => {
+    const p = buildProfile([
+      f(1, "state", "TX", "rejected", "2026-01-01"),
+      f(2, "entity_type", "llc", "confirmed", "2026-01-01"),
+      f(3, "entity_type", "llc", "rejected", "2026-02-01", null, 2),
+      f(4, "annual_revenue", { cents: 100, fiscal_year: 2024 }, "confirmed", "2025-01-01", "2026-01-01"),
+      f(5, "desired_amount", "lots", "confirmed", "2026-01-01"),
+    ], "2026-11-13");
+    expect(completeness(p, ELIGIBILITY_KEYS)).toEqual({ have: [], missing: [...ELIGIBILITY_KEYS], unconfirmed: [] });
+    expect(completeness(new Map(), ["state"])).toEqual({ have: [], missing: ["state"], unconfirmed: [] });
+  });
+});
+
+describe("factsToReview", () => {
+  it("counts the unconfirmed facts no edit replaced", () => {
+    const facts = [
+      f(1, "state", "TX", "unconfirmed", "2026-01-01"),
+      f(2, "state", "OK", "unconfirmed", "2026-02-01", null, 1), // replaces 1
+      f(3, null, null, "unconfirmed", "2026-01-01"), // a free claim still needs a look
+      f(4, "city", "Austin", "confirmed", "2026-01-01"),
+      f(5, "website", "https://example.com", "rejected", "2026-01-01"),
+    ];
+    expect(factsToReview(facts)).toBe(2);
+    expect(factsToReview([])).toBe(0);
   });
 });

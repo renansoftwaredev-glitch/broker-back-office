@@ -183,6 +183,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_workspace.create": "Started a grant workspace",
   "grant_workspace.staff": "Changed who works on a grant workspace",
   "grant_workspace.archive": "Archived a grant workspace",
+  // grants Task 9: grant_workspace_contact_set and grant_workspace_unarchive
+  "grant_workspace.contact": "Changed a grant workspace's primary contact",
+  "grant_workspace.unarchive": "Restored an archived grant workspace",
   // grant documents (grants Task 2): grant_document_link, the upload binding, grant_document_read_unscanned and grant_settings_save
   "grant_document.link": "Linked a document to a grant workspace",
   "grant_document.upload": "Tied an upload to a grant customer's company",
