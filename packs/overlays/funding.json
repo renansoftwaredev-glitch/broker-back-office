@@ -148,7 +148,7 @@
   "compliance_flags": ["glba_safeguards", "fcra_permissible_purpose", "commercial_financing_disclosures", "broker_registration", "no_card_stacking_bulk_apply", "sba_form_159"],
   "extensions": {
     "modules": {
-      "core": ["crm", "inbox", "campaigns", "calendar", "billing", "lender_hub"],
+      "core": ["crm", "inbox", "campaigns", "calendar", "billing", "lender_hub", "grant_desk"],
       "optional": ["ai_agents", "attribution", "website_forms", "integrations"]
     },
     "kpis": ["funded_volume", "fees_collected", "commissions_received", "complete_docs_7d", "days_to_fund", "approval_rate"]

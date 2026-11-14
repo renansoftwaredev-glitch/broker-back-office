@@ -26,6 +26,20 @@ describe("clientMenu", () => {
       ["Partners", null], // Task 94a: the partner portal's staff side, not on the lender hub's plan
     ]);
   });
+  it("adds the Grants group after Funding: Review and Sources for owners and admins only, none off the funding pack (grant desk Task 8)", () => {
+    const hrefs = (o: Parameters<typeof clientMenu>[1]) => clientMenu(7, o).flatMap((g) => g.items.map((i) => i.href));
+    const staff = hrefs({ funding: true, grants: true, grantAdmin: false });
+    expect(staff).toContain("/clients/7/grants");
+    expect(staff).toContain("/clients/7/grants/customers");
+    expect(staff).not.toContain("/clients/7/grants/review");
+    expect(staff).not.toContain("/clients/7/grants/sources");
+    const admin = clientMenu(7, { funding: true, grants: true, grantAdmin: true });
+    expect(hrefs({ funding: true, grants: true, grantAdmin: true })).toEqual(expect.arrayContaining(["/clients/7/grants/review", "/clients/7/grants/sources"]));
+    expect(admin.map((g) => g.label).slice(0, 3)).toEqual([null, "Funding", "Grants"]);
+    expect(admin[2]!.items.every((i) => i.module === "grant_desk")).toBe(true);
+    expect(clientMenu(7, { funding: false, grants: true, grantAdmin: true }).map((g) => g.label)).not.toContain("Grants");
+    expect(clientMenu(7, { funding: true }).map((g) => g.label)).not.toContain("Grants");
+  });
   it("never carries an agency admin item", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
     for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);

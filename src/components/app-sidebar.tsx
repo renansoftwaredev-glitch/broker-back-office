@@ -120,7 +120,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const groups =
     id === undefined
       ? agencyMenu({ offer, owner }).map((g) => ({ label: g.label, items: g.items.map(draw) }))
-      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true })
+      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true, grants: client?.packKey === "funding", grantAdmin: offer })
           .map((g) => ({ label: g.label, items: clientNav(g.items, client).map(draw) }))
           .filter((g) => g.items.length > 0);
   return (

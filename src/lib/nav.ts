@@ -1,5 +1,5 @@
 import {
-  Ban, BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
+  Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, Search, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -27,8 +27,9 @@ export type NavGroup = { label: string | null; items: NavItem[] };
 export const hasAudits = (packKey: string | null | undefined, access: ModuleAccess | undefined): boolean => packKey === "ai-agency" && access?.all === true;
 
 /** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). `audits`: hasAudits.
- *  `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
-export function clientMenu(clientId: number, { funding, audits = false, prospecting = false }: { funding: boolean; audits?: boolean; prospecting?: boolean }): NavGroup[] {
+ *  `grants`: show the Grants group (funding clients; the plan's grant_desk gates each item); `grantAdmin`: owners and admins, who also get Review and Sources
+ *  (grant spec §3.3). `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
+export function clientMenu(clientId: number, { funding, audits = false, prospecting = false, grants = false, grantAdmin = false }: { funding: boolean; audits?: boolean; prospecting?: boolean; grants?: boolean; grantAdmin?: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
   return [
     {
@@ -51,6 +52,24 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
               { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, below: true, module: "lender_hub" as const },
               // the partner portal's staff side (Task 94a): partners who refer businesses; not part of the lender hub's plan
               { href: `${base}/funding/partners`, label: "Partners", icon: Handshake, below: true },
+            ],
+          },
+        ]
+      : []),
+    // grant research and eligibility (grant spec §3.3): Review and Sources are for owners and admins; the database refuses everyone else
+    ...(funding && grants
+      ? [
+          {
+            label: "Grants",
+            items: [
+              { href: `${base}/grants`, label: "Grant Finder", icon: Search, module: "grant_desk" as const },
+              { href: `${base}/grants/customers`, label: "Grant customers", icon: Briefcase, below: true, module: "grant_desk" as const },
+              ...(grantAdmin
+                ? [
+                    { href: `${base}/grants/review`, label: "Review", icon: ClipboardCheck, below: true, module: "grant_desk" as const },
+                    { href: `${base}/grants/sources`, label: "Sources", icon: Database, below: true, module: "grant_desk" as const },
+                  ]
+                : []),
             ],
           },
         ]

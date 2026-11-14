@@ -16,6 +16,7 @@ import { ContactScore } from "@/components/contact-score";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { EditContactForm } from "@/components/edit-contact";
+import { GrantsCard } from "@/components/grants/grants-card";
 import { ConsentCard } from "@/components/funding/consent-card";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { ReadinessCard, type ReadinessFixes } from "@/components/funding/readiness-card";
@@ -32,7 +33,7 @@ import { loadContactRuns } from "@/lib/automation/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { FUNDING_PACK } from "@/lib/funding/footer";
@@ -99,6 +100,17 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     return { ledger, texts: new Map(shown.map((t) => [t.id, { title: t.title, body: t.body }])), lenders: new Map(named.map((l) => [l.id, l.name])) };
   });
 
+  // The Grants card (grant spec §3.3): a funding client's contact at a company. The workspace is read with the member's own session, so
+  // row-level security shows only workspaces they reach; one they do not reach reads as none.
+  const grantRead = Promise.all([getClient(clientId), contactRead]).then(async ([c, found]) => {
+    const companyId = found.data?.company_id ?? null;
+    if (c.pack_key !== FUNDING_PACK || found.error || companyId === null) return null;
+    const { data, error } = await supabase.from("grant_workspaces").select("id").match({ ...mine, company_id: companyId }).maybeSingle();
+    if (error) throw new Error("Could not load the grant workspace.");
+    return { companyId, workspaceId: data?.id ?? null, canStart: canManageBilling(await getMemberRoles(), c.agency_id) };
+  });
+  grantRead.catch(() => {}); // awaited below; a contact that is not found returns first
+
   // Started now and awaited with the second round (Task 99): the team (three reads in a row: the client, its members, their emails) and the
   // saved contracts (the vault power, then the files) take longer than the first round and must not hold it up. Who may countersign
   // (Task 85a), own the contact or take a task (Task 86); the contracts the send form offers.
@@ -111,7 +123,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, grantPart] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -142,6 +154,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
     consentRead,
+    grantRead,
   ]);
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
@@ -359,6 +372,12 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
           {fieldDefs.length > 0 && (
             <Section id="fields" title="Custom fields">
               <CustomFields defs={fieldDefs} values={custom} />
+            </Section>
+          )}
+
+          {grantPart && (grantPart.workspaceId !== null || grantPart.canStart) && (
+            <Section id="grants" title="Grants">
+              <GrantsCard clientId={clientId} {...grantPart} />
             </Section>
           )}
 

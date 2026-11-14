@@ -30,8 +30,13 @@ test("each module's GoHighLevel mapping (spec §4.1)", () =>
   expect(Object.fromEntries(MODULE_KEYS.map((k) => [k, MODULES[k].ghl]))).toEqual({
     crm: "included", automations: "included", inbox: "included", ai_agents: "ai", campaigns: "included", attribution: "included", website_forms: "included", calendar: "included",
     billing: "included", integrations: "included", courses: "included", communities: "included", affiliates: "included", online_store: "included", gift_cards: "included",
-    lender_hub: "extra", white_label: "extra",
+    lender_hub: "extra", grant_desk: "extra", white_label: "extra",
   }));
+
+test("the grant desk is planned until its overview page ships (grant Task 8, ruling T8-a)", () => {
+  expect(MODULES.grant_desk).toEqual({ name: "Grant research and eligibility", roadmap: "grant research", status: "planned", delivered_on: null, evidence: null, ghl: "extra" });
+  expect(MODULE_KEYS.indexOf("grant_desk")).toBe(MODULE_KEYS.indexOf("lender_hub") + 1);
+});
 
 test("the lender hub is live once lender matching ships (Funding Task 25), delivered by Trifecta with the matcher as evidence", () => {
   expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts", ghl: "extra" });
