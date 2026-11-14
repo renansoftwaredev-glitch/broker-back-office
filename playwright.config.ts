@@ -18,7 +18,11 @@ export default defineConfig({
   // One worker: the specs that use the GHL mock share its port, and the sync worker run by tests/e2e/crm-flow.spec.ts picks up
   // any client's queued job, which would take the job that tests/e2e/sync-settings.spec.ts is looking at.
   workers: 1,
-  use: { baseURL: APP_URL },
+  // Ruling EN844: the PC runs a game at full CPU during test runs, so the budgets fit a loaded machine. A test that still times out at
+  // these budgets, or sees a wrong value, is a real failure.
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
+  use: { baseURL: APP_URL, actionTimeout: 45_000, navigationTimeout: 45_000 },
   webServer: {
     command: "npm run dev",
     url: APP_URL,
