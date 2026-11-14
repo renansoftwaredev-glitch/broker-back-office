@@ -22,7 +22,7 @@ import { cancelAtProvider, SUBSCRIPTION_COLUMNS } from "@/lib/payments/subscript
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalText, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalText, recordId, refuseDemo, requireClientAdmin, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
@@ -829,6 +829,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
     const read = await readInvoice(supabase, data.invoice_id);
+    await refuseDemo(supabase, read.client_id);
     const client = await clientRow(supabase, read.client_id);
     await requireMoney(supabase, read.client_id, client.pack_key);
     if (read.kind !== "invoice") throw fail("Only an invoice can be sent from here.");
@@ -1132,6 +1133,7 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
     const read = await readInvoice(supabase, data.invoice_id);
+    await refuseDemo(supabase, read.client_id);
     const client = await clientRow(supabase, read.client_id);
     await requireMoney(supabase, read.client_id, client.pack_key);
     if (read.kind !== "estimate") throw fail("Only an estimate can be sent from here.");
@@ -1285,6 +1287,7 @@ export async function requestPayment(input: {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(requestSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
+    await refuseDemo(supabase, to.clientId);
     const pack = to.client.pack_key;
     await requireMoney(supabase, to.clientId, pack); // credit repair first (EN7), then the money power (EN10)
     const statusOnly = isStatusOnly(pack);

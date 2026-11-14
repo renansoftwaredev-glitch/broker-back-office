@@ -46,6 +46,7 @@ export const REASON_TEXT: Record<string, string> = {
   // Task F1-1 (funding spec §9, §10): FN002's words for the gate's refusal, and FN001 (a funding marketing email with no footer)
   FUNDING_TEXT_NOT_ALLOWED: "funding texts are status updates and appointment reminders only, to people who agreed to texts",
   FN001: "the business address is missing from Broker profile, and funding marketing emails must show it",
+  DEMO_CLIENT: "this is a typed demo client, so no calls or messages go out", // Task DS-9 (C541): the gate's block for a demo prospect's client
   GATE_ERROR: "the sending rules could not be checked",
   NO_CONTACT: "the run has no contact to send it to",
   SCHEDULED_BY_GONE: "the person who scheduled it no longer works on this client", // Send later (Task R4a-2)

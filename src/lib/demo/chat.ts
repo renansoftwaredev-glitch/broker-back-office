@@ -215,6 +215,8 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   await save(db, row, { state, cost });
   // every model call counted, a cancelled or failed one too (§4.6)
   await spend(db, out.usage);
+  // DS-9 (C541): the trouble line promises a call back, so the promise is kept
+  if (out.said.includes(LINES.trouble)) await callBack(db, line, row);
 
   const cards: ChatCard[] = [];
   const next = ending?.type === "end" ? ending.next : null;
@@ -237,6 +239,14 @@ async function callerName(db: ScopedDb, contactId: number | null): Promise<strin
   if (contactId === null) return "the caller";
   const read = must(await db.select("contacts", "first_name").eq("id", contactId).maybeSingle(), "read the contact") as { first_name: string | null } | null;
   return read?.first_name?.trim() || "the caller";
+}
+
+// DS-9 (C541): the chat's call-back task, as a message taken makes one (the same key, so one a chat): on the contact, for the member running
+// the chat (their My tasks), named in the after-chat panel. A task that cannot be written is logged by its code, as an alert is.
+async function callBack(db: ScopedDb, line: DemoLine, row: SessionRow) {
+  const task = { contact_id: row.contact_id, title: `Call ${await callerName(db, row.contact_id)} back`, assignee_user_id: line.userId, engine_key: `receptionist_message:${row.id}` };
+  const added = await db.upsert("tasks", task, { onConflict: "client_id,engine_key", ignoreDuplicates: true });
+  if (added.error) console.error("typed demo: call-back task not added", { session: row.id, code: added.error.code });
 }
 
 // D-g: the alert is an in-app notification for the owner running the chat (members only), once per chat and kind, linking the contact.

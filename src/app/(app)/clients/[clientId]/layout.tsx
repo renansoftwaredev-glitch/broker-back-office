@@ -22,9 +22,10 @@ export default async function ClientLayout({ children, params }: LayoutProps<"/c
     getEntitlements(clientId),
     supabase.then((db) => callReadiness(db, clientId)).catch(() => null),
     getMemberRoles(),
-    // DS-7 (C537): a demo prospect's client (owners read the rows); its contacts hold 555-01xx numbers and a call rang the owner's own phone.
+    // DS-7 (C537): a demo prospect's client; its contacts hold 555-01xx numbers and a call rang the owner's own phone. DS-9 (C541): asked of
+    // client_is_demo, so every member who reaches the client is told (demo_prospects is owner-read); the server refuses its calls anyway.
     // shortcut: a failed read shows the phone button, as before DS-7
-    supabase.then((db) => db.from("demo_prospects").select("id").eq("client_id", clientId).limit(1)).then((read) => (read.data?.length ?? 0) > 0, () => false),
+    supabase.then((db) => db.rpc("client_is_demo", { p_client_id: clientId })).then((read) => read.data === true, () => false),
   ]);
   return (
     <PhoneProvider clientId={clientId} register={!!calling && !calling.demo && calling.missing === null && calling.ways.includes("browser")}>

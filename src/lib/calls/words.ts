@@ -2,6 +2,7 @@
 // with no server imports. call_outcome_set (supabase/migrations/20261017212339_calls_outbound.sql) holds the same outcome rules.
 import type { CallReady } from "@/lib/calls/ready";
 import { normalizePhone } from "@/lib/contacts/phone";
+import { DEMO_WORDS } from "@/lib/demo/words";
 
 /** The outcome buttons, in order [A]; a person picks only these six (call_outcome_set). The call's check (calls_outcome_choice) also takes
  *  the receptionist's own (RECEPTIONIST_OUTCOMES, Task RXa-1). Task R6a-6: Do not call writes a phone block (the number is never called
@@ -238,6 +239,7 @@ export function callRefusal(reason: string, until: string | undefined, timeZone:
   if (reason === "DND") return "Do not disturb is on for calls to this contact.";
   if (reason === "OPTED_OUT") return "This contact asked not to be called.";
   if (reason === "COUNSEL_HOLD") return "Messages and calls for this business are paused by the owner.";
+  if (reason === "DEMO_CLIENT") return DEMO_WORDS.refused; // Task DS-9 (C541)
   if (reason === "CLOSED_DAY" && until) return `Today is a closed day for this business. Calls can start again ${when(instant(until), timeZone)}.`;
   return "This call cannot start right now. Try again in a few minutes.";
 }

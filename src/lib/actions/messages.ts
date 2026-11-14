@@ -15,7 +15,7 @@ import { assistOf } from "@/lib/conversations/suggest";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { wallClockToIso } from "@/lib/time";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, refuseDemo, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const copies = z
@@ -75,6 +75,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
   return attempt(async () => {
     const { data, supabase, userId } = await begin(messageSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
+    await refuseDemo(supabase, to.clientId);
     await checkNumber(supabase, to.clientId, data.from);
     const aiAssist = assistOf({ userId, contactId: data.contact_id, channel: data.channel, suggestion: data.suggestion, body: data.body });
     return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
@@ -143,6 +144,7 @@ export async function scheduleMessage(input: Omit<MessageInput, "request_id"> & 
   return attempt(async () => {
     const { data, supabase, userId } = await begin(laterSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
+    await refuseDemo(supabase, to.clientId);
     await checkNumber(supabase, to.clientId, data.from);
     const when = sendAt(data.at, to.client.timezone);
     await precheck(to, data);

@@ -25,7 +25,7 @@ import { DNC_CHUNK, DNC_MAX_AGE_DAYS, type DncArea, dncShortWords } from "@/lib/
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, refuseDemo } from "./common";
 import { createContact } from "./contacts";
 import type { ActionResult } from "./result";
 
@@ -85,6 +85,7 @@ type Started = {
 export async function startCall(input: z.input<typeof startSchema>): Promise<ActionResult<StartedCall>> {
   return attempt(async () => {
     const { data, supabase } = await begin(startSchema, input);
+    await refuseDemo(supabase, data.clientId);
     const [client, numbers, last] = await Promise.all([
       supabase.from("clients").select("id, name, timezone").eq("id", data.clientId).maybeSingle(),
       supabase.from("phone_numbers").select("id, e164, is_default").eq("client_id", data.clientId).eq("provider", "twilio").order("e164"),

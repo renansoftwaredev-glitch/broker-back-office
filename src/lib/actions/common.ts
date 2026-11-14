@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { stripBidi } from "@/lib/bidi";
 import { normalizePhone } from "@/lib/contacts/phone";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import type { Database, Json } from "@/lib/database.types";
 import { mergeCustom, validateCustom } from "@/lib/fields/validate";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
@@ -567,6 +568,14 @@ export async function checkTeam(supabase: Supabase, userId: string, clientId: nu
 }
 
 const isAdminRole = (role: string | undefined) => role === "owner" || role === "admin";
+
+// Task DS-9 (C541): a typed demo client (a demo prospect's) calls and messages no one. Every call and send action asks first, as the member
+// (client_is_demo: any role that reaches the client), so nothing is made or sent before the refusal; the send gate blocks it too (DEMO_CLIENT).
+export async function refuseDemo(supabase: Supabase, clientId: number): Promise<void> {
+  const { data, error } = await supabase.rpc("client_is_demo", { p_client_id: clientId });
+  if (error) throw dbFailure(error, "read the client");
+  if (data) throw fail(DEMO_WORDS.refused);
+}
 
 // Ends the action with ADMIN_ONLY unless the caller owns or administers the client's agency. Both reads go through row-level security,
 // so a client the caller cannot see (or a session without MFA) is refused the same way. The database enforces the same rule; this

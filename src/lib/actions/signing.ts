@@ -23,7 +23,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requireClientAdmin, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, refuseDemo, requireClientAdmin, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Sending a document for signature (Task 84a; the send form is Task 84b). The member's own session checks access (row-level security, then
@@ -111,6 +111,7 @@ export async function sendForSignature(input: {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
     const client = await memberClient(supabase, data.client_id);
+    await refuseDemo(supabase, data.client_id);
     if (!data.not_excluded) throw fail(message("SG006"));
     const admin = createAdminSupabase();
     const db = scopedDb(admin, data.client_id);
@@ -589,6 +590,7 @@ export async function sendFromTemplate(input: { client_id: number; template_id: 
   return attempt(async () => {
     const { data, supabase, userId } = await begin(fromTemplateSchema, input);
     const client = await memberClient(supabase, data.client_id);
+    await refuseDemo(supabase, data.client_id);
     const admin = createAdminSupabase();
     const db = scopedDb(admin, data.client_id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
@@ -811,6 +813,7 @@ const bulkStartSchema = bulkPreviewSchema.extend({ send_window: sendWindow.nulla
 export async function startBulkSend(input: { client_id: number; template_id: number; selection: BulkSendSelection; send_window: BulkSendWindow | null }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(bulkStartSchema, input);
+    await refuseDemo(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
     await memberClient(supabase, data.client_id);
     const admin = createAdminSupabase();

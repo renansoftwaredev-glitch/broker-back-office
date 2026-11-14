@@ -859,7 +859,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     if (slot.fee ?? feeService(ctx.services, slot.serviceId)) say(LINES.fee);
     // fix round 5 (EN569): the read-back holds the address the booking carries, so the caller's yes confirms it (the turns keep it masked)
     const when = spokenTime(slot.start, ctx.zone, new Date(now));
-    const what = visitName(slot.serviceId) ?? "your visit";
+    const what = visitName(slot.serviceId) ?? "visit"; // C542: read back as "for your visit"
     // fix round 6 (EN571 M1): only a visit at the caller's address reads it back (and writes it on the yes); C334's notes still carry it
     const where = slot.address ? s.address : null;
     say(LINES.readBack(when, what, where ?? undefined), true, "read_back", where !== null ? LINES.readBack(when, what, maskVoice(where)) : undefined);

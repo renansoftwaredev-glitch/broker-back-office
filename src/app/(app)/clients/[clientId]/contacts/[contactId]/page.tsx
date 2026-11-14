@@ -143,10 +143,10 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
     consentRead,
-    // DS-7 (C537): a demo prospect's client (its typed demo's contacts hold 555-01xx numbers); owners read the rows (row-level security)
-    supabase.from("demo_prospects").select("id").match(mine).limit(1),
+    // DS-7 (C537): a demo prospect's client (its typed demo's contacts hold 555-01xx numbers); DS-9 (C541): for every member who reaches it
+    supabase.rpc("client_is_demo", { p_client_id: clientId }),
   ]);
-  const demo = rows(demoRead, "load the demo line").length > 0;
+  const demo = row(demoRead, "load the demo line") === true;
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -466,9 +466,11 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
               admin={clientPowers.admin}
               hasPhone={contact.phone !== null}
               statusOnly={isStatusOnly(client.pack_key)}
+              demo={demo}
             />
-            {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7) */}
-            {canPay && client.pack_key !== "credit-repair" && (
+            {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7), nor on a
+                demo client (DS-9: the invoice list says why) */}
+            {canPay && client.pack_key !== "credit-repair" && !demo && (
               <Collapsible flat title="Request a payment">
                 <RequestPaymentForm
                   contactId={contactId}
@@ -507,19 +509,24 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             ) : (
               <SigningTable clientId={clientId} rows={signings} timeZone={client.timezone} caption="Documents sent to this contact for signature" />
             )}
-            <Collapsible flat title="Send for signature">
-              <SendForSignatureForm
-                clientId={clientId}
-                contactId={contactId}
-                contact={{ name, email: contact.email }}
-                deals={opportunityRows.map((o) => ({ id: o.id, name: o.name }))}
-                dealId={null}
-                contracts={contracts}
-                excluded={EXCLUDED_KINDS}
-                team={teamOptions}
-                templates={templates}
-              />
-            </Collapsible>
+            {/* DS-9 (C541): a demo client's contact is sent nothing; the reason in its place */}
+            {demo ? (
+              <p className="meta">{DEMO_WORDS.noLive}</p>
+            ) : (
+              <Collapsible flat title="Send for signature">
+                <SendForSignatureForm
+                  clientId={clientId}
+                  contactId={contactId}
+                  contact={{ name, email: contact.email }}
+                  deals={opportunityRows.map((o) => ({ id: o.id, name: o.name }))}
+                  dealId={null}
+                  contracts={contracts}
+                  excluded={EXCLUDED_KINDS}
+                  team={teamOptions}
+                  templates={templates}
+                />
+              </Collapsible>
+            )}
           </Section>
 
           <Section id="automations" title="Automations">

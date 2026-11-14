@@ -5064,6 +5064,9 @@ isOneToOne: false
 "client_internal_set":
 { Args: { "p_client_id": number,"p_internal": boolean }; Returns: undefined
                            },
+"client_is_demo":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
 "client_message_approve":
 { Args: { "p_item_keys": (string)[],"p_opportunity_id": number,"p_reminders": boolean,"p_template": string,"p_values": Json }; Returns: number
                            },
