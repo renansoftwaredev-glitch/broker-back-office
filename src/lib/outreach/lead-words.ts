@@ -212,6 +212,7 @@ const COMPANY_KEPT: Record<string, string> = {
   deal: "it has a deal",
   audit: "it has a full audit",
   other_lead: "another lead uses it",
+  grant_workspace: "it has a grant workspace", // grants Task 1: outbound_finder_company_remove keeps a grant customer
 };
 const keptLine = (what: string, where: string, code: string, reasons: Record<string, string>) =>
   code === "removed" ? `Its ${what} was removed from ${where}.`

@@ -212,6 +212,7 @@ describe("what Erase removed and kept", () => {
     expect(erasedWords({ contact: "workflow" })[1]).toBe("Its contact stays in Contacts: it is in another workflow.");
     expect(erasedWords({ contact: "other_lead" })[1]).toBe("Its contact stays in Contacts: another lead uses it.");
     expect(erasedWords({ company: "audit" })[1]).toBe("Its company stays in Companies: it has a full audit.");
+    expect(erasedWords({ company: "grant_workspace" })[1]).toBe("Its company stays in Companies: it has a grant workspace.");
     expect(erasedWords({ contact: "nonsense", company: "nonsense" }).slice(1)).toEqual(["Its contact stays in Contacts.", "Its company stays in Companies."]);
   });
 });
