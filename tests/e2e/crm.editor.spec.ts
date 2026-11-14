@@ -184,7 +184,7 @@ test.describe("CRM editors", () => {
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu");
     // focus inside, a moment after it shows: on an item in Chromium and Firefox; in WebKit it lands on the menu itself, from where ArrowDown
-    // reaches the items (QF-7 report concern 3: for a fix round to rule on), so only WebKit may have the menu focused
+    // reaches the items (QF-7 report concern 3, accepted by EN847; carry C547 if a person's keyboard use shows otherwise), so only WebKit may have the menu focused
     await expect(page.locator(browserName === "webkit" ? '[role="menu"]:focus, [role="menu"] :focus' : '[role="menu"] [role="menuitem"]:focus')).toHaveCount(1);
     await expect(menu.getByRole("menuitem", { name: from, exact: true })).toHaveCount(0);
     await page.keyboard.press("ArrowDown");

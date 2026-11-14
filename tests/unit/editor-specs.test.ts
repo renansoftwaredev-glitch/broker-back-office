@@ -1,6 +1,7 @@
 // Task QF-7: an editor spec (tests/e2e/**/*.editor.spec.ts, run in three browsers by playwright.editors.config.ts) drives the page as a
 // person does. A value or HTML set by script, or a synthetic event, passes where real typing fails: the signing writer's specs set its
-// content, passed, and the writer was broken for a person (QF-5). Fix round 1 (review I2) makes this check an allow list that fails closed:
+// content, passed, and the writer was broken for a person (QF-5). Fix round 1 (review I2) makes this check an allow list (it catches
+// mistakes and the usual cheats, not a deliberate one: methods are allowed by name, imports by name, `post` on any receiver; carry C548):
 // - a call is a method named on METHODS (by name: the receiver's type is not known here, so every name on it is safe on any receiver), a
 //   function the file writes itself or takes as a parameter, an import on a list, or one of GLOBALS; `new` makes only CONSTRUCTORS;
 // - a page script (evaluate, waitForFunction) is a function written in the file that only reads the page: no assignment, no `new`, and
