@@ -173,6 +173,15 @@ export const getTrifectaClientIds = cache(async (): Promise<Set<number>> => {
   return new Set(data ?? []);
 });
 
+// Task DS-9 (C541): whether the client is a demo prospect's, for any member who reaches it (client_is_demo; demo_prospects is owner-read), once
+// a request: the client layout and its pages hide every call and send on it. Throws when the read fails; the layout then shows its button.
+export const getDemoClient = cache(async (clientId: number): Promise<boolean> => {
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("client_is_demo", { p_client_id: clientId });
+  if (error) throw Object.assign(new Error(`could not read the demo line (${error.code})`), { code: error.code });
+  return data === true;
+});
+
 // Task DS-4 (demo-sprint-spec.md §8): the clients of the demo prospects the member reads (owners only: the rows' row-level security), for the
 // switcher to leave out. Throws when the read fails; the app layout then marks none.
 export const getDemoProspectClientIds = cache(async (): Promise<Set<number>> => {

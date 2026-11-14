@@ -45,7 +45,8 @@ import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { loadDealLenders } from "@/lib/data/lenders";
-import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
@@ -183,7 +184,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates, callReady] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates, callReady, demo] = await Promise.all([
     getClient(clientId),
     getUserId(),
     getMemberRoles(),
@@ -209,8 +210,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     getClientPowers(clientId),
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
     callReadiness(supabase, clientId), // the Call button (Task R4b-1)
+    getDemoClient(clientId), // DS-9 fix round 1 (EN846 I1): a typed demo client's deal calls and sends nothing; the reason in its place
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
+  const noLive = <span className="meta">{DEMO_WORDS.noLive}</span>;
   const historyRows = rows(history, "load the history");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
   // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
@@ -433,7 +436,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       ) : (
         <SigningTable clientId={clientId} rows={signings} timeZone={client.timezone} caption="Documents sent from this deal for signature" />
       )}
-      {contact && deal.contact_id ? (
+      {demo ? (
+        <p className="meta">{DEMO_WORDS.noLive}</p>
+      ) : contact && deal.contact_id ? (
         <Collapsible flat title="Send for signature">
           <SendForSignatureForm
             clientId={clientId}
@@ -527,7 +532,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const appointmentsSection = (level: 2 | 3 = 2) => (
     <Section id="appointments" title="Appointments" level={level}>
       <ContactAppointments
-        booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, dealId: id, admin: payPowers.admin }}
+        booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, dealId: id, admin: payPowers.admin, demo }}
         contact={deal.contact_id && contact ? { id: deal.contact_id, name: contactName(contact) } : null}
         appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone, viewer)}
         names={viewer.statuses.names}
@@ -549,6 +554,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         admin={payPowers.admin}
         hasPhone={!!contact?.phone}
         statusOnly={isStatusOnly(client.pack_key)}
+        demo={demo}
       />
     </Section>
   );
@@ -656,7 +662,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         sms={sms}
         history={{ rows: historyRows, capped: historyRows.length >= HISTORY_LIMIT, words: timelineWords }}
         call={
-          contact?.phone && deal.contact_id ? <CallButton clientId={clientId} contactId={deal.contact_id} phone={formatPhone(contact.phone)} ready={callReady} admin={payPowers.admin} /> : null
+          contact?.phone && deal.contact_id ? demo ? noLive : <CallButton clientId={clientId} contactId={deal.contact_id} phone={formatPhone(contact.phone)} ready={callReady} admin={payPowers.admin} /> : null
         }
         referredBy={<ReferredBy clientId={clientId} opportunityId={deal.id} />}
         panels={{ funded: fundedPanel, move: movePanel, edit: editPanel }}
@@ -700,9 +706,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               ) : (
                 <span>No contact</span>
               )}
-              {contact?.phone && deal.contact_id && (
-                <CallButton clientId={clientId} contactId={deal.contact_id} phone={formatPhone(contact.phone)} ready={callReady} admin={payPowers.admin} />
-              )}
+              {contact?.phone && deal.contact_id && (demo ? noLive : <CallButton clientId={clientId} contactId={deal.contact_id} phone={formatPhone(contact.phone)} ready={callReady} admin={payPowers.admin} />)}
               <span>{one(deal.pipelines)?.name}</span>
             </span>
             {client.pack_key === "funding" && <ReferredBy clientId={clientId} opportunityId={deal.id} />}

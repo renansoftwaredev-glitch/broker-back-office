@@ -70,8 +70,9 @@ export const LINES = {
   times: (spoken: string[]) =>
     spoken.length === 1 ? `I have ${spoken[0]}.` : `I have ${spoken.slice(0, -1).join(", ")}${spoken.length > 2 ? "," : ""} or ${spoken.at(-1)}.`,
   // fix round 5 (EN569): with the address the booking carries, so the caller's yes confirms it; C542: "for your" and the service's name as
-  // the owner typed it ("for your Diagnostic visit")
-  readBack: (when: string, service: string, address?: string) => `That's ${when} for your ${service}${address ? `, at ${address}` : ""}. Should I book it?`,
+  // the owner typed it ("for your Diagnostic visit"), never "your" twice (EN846 M5: "for Your first visit")
+  readBack: (when: string, service: string, address?: string) =>
+    `That's ${when} for ${/^your\s/i.test(service) ? "" : "your "}${service}${address ? `, at ${address}` : ""}. Should I book it?`,
   booked: (when: string) => `You're booked for ${when}.`,
 } as const;
 

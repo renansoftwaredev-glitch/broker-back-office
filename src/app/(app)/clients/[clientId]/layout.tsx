@@ -3,7 +3,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { PhoneProvider } from "@/components/phone";
 import { UsageNotice } from "@/components/usage-notice";
 import { callReadiness } from "@/lib/calls/ready";
-import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { canManageBilling, getClient, getDemoClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getEntitlements } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -25,7 +25,7 @@ export default async function ClientLayout({ children, params }: LayoutProps<"/c
     // DS-7 (C537): a demo prospect's client; its contacts hold 555-01xx numbers and a call rang the owner's own phone. DS-9 (C541): asked of
     // client_is_demo, so every member who reaches the client is told (demo_prospects is owner-read); the server refuses its calls anyway.
     // shortcut: a failed read shows the phone button, as before DS-7
-    supabase.then((db) => db.rpc("client_is_demo", { p_client_id: clientId })).then((read) => read.data === true, () => false),
+    getDemoClient(clientId).catch(() => false),
   ]);
   return (
     <PhoneProvider clientId={clientId} register={!!calling && !calling.demo && calling.missing === null && calling.ways.includes("browser")}>

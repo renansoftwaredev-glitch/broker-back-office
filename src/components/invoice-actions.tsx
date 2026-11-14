@@ -48,7 +48,7 @@ type Props = {
   busy: boolean;
   // 98-2 review M-7: the send form is drawn by the list under the invoice (these buttons sit on its name line): Send opens it there
   sending: boolean;
-  onSend: (opener: HTMLElement) => void;
+  onSend: ((opener: HTMLElement) => void) | null; // null: no Send (DS-9: a typed demo client's invoice)
   // a recorded payment's Remove (owners and admins, manual payments), in this ⋮ with its confirm, not a button on the payment's line
   removals?: { id: number; label: string; name: string }[];
   onRemove?: (paymentId: number) => void;
@@ -111,7 +111,7 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
   type Key = "send" | "record" | "change" | "copy-link" | "mark-sent" | "copy" | "extend" | "withdraw" | "void" | "remove";
   type Act = { key: Key; label: string; name: string; destructive?: boolean };
   const acts: Act[] = [];
-  const sendable = (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && !sending;
+  const sendable = onSend !== null && (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && !sending;
   if (sendable) acts.push({ key: "send", label: draft ? "Send" : "Send again", name: `${draft ? "Send" : "Send again"} ${name}` });
   if (record) acts.push({ key: "record", label: "Record a payment", name: `Record a payment on ${name}` });
   if (editable) acts.push({ key: "change", label: "Change", name: `Change ${name}` });
@@ -126,7 +126,7 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
 
   // what each action does; `from` is the control it was chosen with (the button, or ⋮), where its form gives focus back
   function run(key: Key, from: HTMLElement) {
-    if (key === "send") onSend(from);
+    if (key === "send") onSend?.(from);
     else if (key === "record") record?.open(from);
     else if (key === "change") onChange(from as HTMLButtonElement);
     else if (key === "copy-link") void copyLink();

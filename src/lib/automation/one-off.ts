@@ -37,7 +37,9 @@ const HOLD_EMAIL_OK = new Set(["QUIET_HOURS", "CAP_SMS", "CAP_MARKETING", "ZONE_
 export type Recipient = {
   clientId: number;
   contactId: number;
-  client: { name: string; timezone: string; booking_url: string | null; review_url: string | null; pack_key: string | null; demo: boolean };
+  // demo: a demo agency (sends recorded, never sent); typedDemo: a demo prospect's client, which sends nothing at all (DS-9; readRecipient sets it,
+  // a recipient built by hand leaves it to the send gate's DEMO_CLIENT)
+  client: { name: string; timezone: string; booking_url: string | null; review_url: string | null; pack_key: string | null; demo: boolean; typedDemo?: boolean };
   contact: { first_name: string | null; last_name: string | null; email: string | null };
   location: { phone: string | null; address: string | null } | null;
   settings: Tables<"messaging_settings"> | null;
@@ -48,13 +50,14 @@ export async function readRecipient(supabase: Supabase, contactId: number): Prom
   if (error) throw new DbError("read the contact", error.code);
   if (!contact) return null;
   const clientId = contact.client_id;
-  const [client, location, settings, page] = await Promise.all([
+  const [client, location, settings, page, typedDemo] = await Promise.all([
     supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("*").eq("client_id", clientId).maybeSingle(),
     supabase.rpc("client_booking_path", { p_client_id: clientId }), // Task R5b-3: {{business.booking_link}}, the default booking page
+    supabase.rpc("client_is_demo", { p_client_id: clientId }), // DS-9 fix round 1 (EN846 I2)
   ]);
-  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page]] as const) {
+  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page], ["the demo line", typedDemo]] as const) {
     if (result.error) throw new DbError(`read ${what}`, result.error.code);
   }
   if (!client.data) return null;
@@ -62,7 +65,7 @@ export async function readRecipient(supabase: Supabase, contactId: number): Prom
   return {
     clientId,
     contactId,
-    client: { ...rest, booking_url: bookingLink(page.data, rest.booking_url), demo: agencies?.is_demo === true },
+    client: { ...rest, booking_url: bookingLink(page.data, rest.booking_url), demo: agencies?.is_demo === true, typedDemo: typedDemo.data === true },
     contact: { first_name: contact.first_name?.trim() || null, last_name: contact.last_name?.trim() || null, email: contact.email?.trim() || null },
     location: location.data ?? null,
     settings: settings.data ?? null,
@@ -171,6 +174,9 @@ type Senders = { sms?: SmsSender | null; email?: EmailSender | null };
 // copy rules, the placeholders, the content gate, the length and a connected sender.
 function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders) {
   const { channel } = message;
+  // DS-9 fix round 1 (EN846 I2): a typed demo client first, in its own words, never "No account is connected" (an invitation to connect a live
+  // account to it): a series' Tell, Auto-pilot, Send later's tick, a booking's email
+  if (to.client.typedDemo) return refused("DEMO_CLIENT");
   const texts = { subject: channel === "email" ? message.subject : "", body: message.body };
   const statusOnly = isStatusOnly(to.client.pack_key);
   if (statusOnly && !message.rendered && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");

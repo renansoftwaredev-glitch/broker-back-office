@@ -10,6 +10,7 @@ import { bookAppointment, bookSeries, calendarSlots, changeSeries, moveAppointme
 import { anywayQuestion, BOARD_WORDS, type BookCalendar, clock, dayLong, dayShort, localSpot, memberFor, zoneName } from "@/lib/calendars/board";
 import { type PlanVisit, SERIES_WORDS, seriesWords, type Taken } from "@/lib/calendars/series";
 import { hasBookingPage } from "@/lib/calendars/words";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { addDays, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
 import { cn } from "cn";
 import { PlanList, REPEAT_START, RepeatFields, repeatProblem, type RepeatState, ruleOf } from "./repeat-fields";
@@ -34,6 +35,7 @@ export type BookContext = {
   calendars: BookCalendar[];
   contact?: { id: number; name: string } | null; // a record's contact; none: the dialog picks one or takes a new one
   dealId?: number | null;
+  demo?: boolean; // DS-9 fix round 1 (EN846 I1): a typed demo client: the booking only, no one-time link, deposit or Tell, and the reason
 };
 // series: it repeats; held: its series waits on Confirm new bookers (no Tell box, fix 1, I3)
 export type MoveTarget = { id: number; who: string; calendarId: number; member: string; serviceId: number | null; startsAt: string; series?: boolean; held?: boolean };
@@ -75,7 +77,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   // Task R5d-2: the repeat (a new booking), or which visits a move of a repeating one takes; the plan shown before either is made
   const [repeat, setRepeat] = useState<RepeatState>(REPEAT_START);
   const [scope, setScope] = useState<"one" | "following" | "all">("one");
-  const [tell, setTell] = useState(true);
+  const [tell, setTell] = useState(!ctx.demo);
   const [taken, setTaken] = useState<Taken>("skip");
   const [plan, setPlan] = useState<{ key: string; inputs: string; visits: PlanVisit[] } | null>(null);
   const planHeading = useRef<HTMLDivElement>(null);
@@ -344,7 +346,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
                 {SERIES_WORDS.scopes[s]}
               </label>
             ))}
-            {!move.held && (
+            {!move.held && !ctx.demo && (
               <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
                 <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />
                 {SERIES_WORDS.tell(move.who)}
@@ -369,7 +371,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
             />
           </div>
         )}
-        {takesDeposit && (
+        {takesDeposit && !ctx.demo && (
           <SelectField label="Deposit" id="book-deposit" value={deposit} onChange={(e) => setDeposit(e.target.value as "" | "email" | "sms")}
             hint="This service takes a deposit. Its pay link goes once the time is booked; the booking shows Pending payment until it is paid.">
             <option value="">Do not ask now</option>
@@ -401,16 +403,23 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
           </Button>
         </div>
       </form>
-      {!move && ctx.contact && cal && hasBookingPage(cal.type) && (
-        <OnceLink
-          clientId={clientId}
-          calendarId={cal.id}
-          contact={ctx.contact}
-          onSent={(words) => {
-            close();
-            onDone(words);
-          }}
-        />
+      {ctx.demo ? (
+        <p className="meta border-t px-5 py-4 max-md:px-4">{DEMO_WORDS.noLive}</p>
+      ) : (
+        !move &&
+        ctx.contact &&
+        cal &&
+        hasBookingPage(cal.type) && (
+          <OnceLink
+            clientId={clientId}
+            calendarId={cal.id}
+            contact={ctx.contact}
+            onSent={(words) => {
+              close();
+              onDone(words);
+            }}
+          />
+        )
       )}
     </Modal>
   );

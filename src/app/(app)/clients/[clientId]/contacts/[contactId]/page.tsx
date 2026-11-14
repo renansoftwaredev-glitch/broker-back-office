@@ -32,7 +32,7 @@ import { loadContactRuns } from "@/lib/automation/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { getClient, getClientPowers, getDemoClient, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { FUNDING_PACK } from "@/lib/funding/footer";
@@ -112,7 +112,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, demoRead] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, demo] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -144,9 +144,8 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
     consentRead,
     // DS-7 (C537): a demo prospect's client (its typed demo's contacts hold 555-01xx numbers); DS-9 (C541): for every member who reaches it
-    supabase.rpc("client_is_demo", { p_client_id: clientId }),
+    getDemoClient(clientId),
   ]);
-  const demo = row(demoRead, "load the demo line") === true;
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -496,7 +495,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
 
           <Section id="appointments" title="Appointments">
             <ContactAppointments
-              booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, admin: clientPowers.admin }}
+              booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, admin: clientPowers.admin, demo }}
               contact={{ id: contactId, name }}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone, viewer)}
               names={viewer.statuses.names}

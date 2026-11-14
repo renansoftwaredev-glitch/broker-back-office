@@ -20,7 +20,7 @@ import { COMPOSE_WORDS } from "@/lib/conversations/compose";
 import { readComposer, readCounts, readInbox, readThread, type Thread } from "@/lib/conversations/inbox";
 import { replyBlocked, suggestionProof } from "@/lib/conversations/suggest";
 import { EMPTY_WORDS, inboxHref, INTRO, readFilters } from "@/lib/conversations/words";
-import { canManageBilling, getClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
+import { canManageBilling, getClient, getDemoClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { getBookingCalendars } from "@/lib/data/calendar-board";
 import { formatDateTime, humanize } from "@/lib/format";
@@ -47,7 +47,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const base = `/clients/${client.id}/conversations`;
   const supabase = await createServerSupabase();
   const now = new Date();
-  const [list, counts, thread, team, roles, sending, userId, callReady, aiReplies, bookingCalendars] = await Promise.all([
+  const [list, counts, thread, team, roles, sending, userId, callReady, aiReplies, bookingCalendars, typedDemo] = await Promise.all([
     readInbox(supabase, client.id, filters, { timeZone: client.timezone, now }),
     readCounts(supabase, client.id),
     selected ? readThread(supabase, client.id, selected) : null,
@@ -62,6 +62,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
     selected ? callReadiness(supabase, client.id) : null, // the Call button (Task R4b-1)
     supabase.from("client_ai_replies").select("auto_pilot").eq("client_id", client.id).maybeSingle(), // Auto-pilot's pause note and menu (Task R4c-2)
     selected ? getBookingCalendars(client.id) : [], // Book appointment in the contact pane (Task R5a-3)
+    getDemoClient(client.id), // DS-9 fix round 1 (EN846 I1): a typed demo client's thread calls and sends nothing; the reason in its place
   ]);
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
   const setup = row(sending, "load the texting setup");
@@ -140,6 +141,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
                 composer={composer!}
                 calling={{ ready: callReady!, admin }}
                 autoPilot={row(aiReplies, "load AI replies")?.auto_pilot === true}
+                typedDemo={typedDemo}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -165,7 +167,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
                 team={teamOptions}
                 timeZone={client.timezone}
                 now={now}
-                book={{ ctx: { clientId: client.id, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, contact: { id: thread.contact.id, name: contactName(thread.contact) } }, admin }}
+                book={{ ctx: { clientId: client.id, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, contact: { id: thread.contact.id, name: contactName(thread.contact) }, demo: typedDemo }, admin }}
               />
             </DetailsPane>
           )}

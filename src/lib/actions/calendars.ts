@@ -17,7 +17,7 @@ import { toCents } from "@/lib/money";
 import { newLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, invalid, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, invalid, isDay, optionalDollars, optionalText, phone, recordId, refuseDemo, requiredText, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const whole = (min: number, max: number) => z.int(`Enter a whole number from ${min} to ${max}`).min(min, `Enter a whole number from ${min} to ${max}`).max(max, `Enter a whole number from ${min} to ${max}`);
@@ -630,6 +630,7 @@ const ONCE_WORDS = {
 export async function sendOnceLink(input: z.input<typeof onceSendSchema>): Promise<ActionResult<{ message_id: number; status: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(onceSendSchema, input);
+    await refuseDemo(supabase, data.clientId); // DS-9 fix round 1 (EN846 I2): before the link is made
     const to = await recipientOf(supabase, data.contactId);
     if (to.clientId !== data.clientId) throw fail("Contact not found.");
     const { url } = await makeOnce(supabase, data);
@@ -663,6 +664,10 @@ const DEPOSIT_WORDS = {
 export async function sendDepositLink(input: z.input<typeof depositSchema>): Promise<ActionResult<{ message_id: number; status: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(depositSchema, input);
+    // DS-9 fix round 1 (EN846 I2): a typed demo client's booking is never marked Pending payment; one the member cannot read is the ask's to refuse
+    const { data: booked, error: bookedError } = await supabase.from("appointments").select("client_id").eq("id", data.appointmentId).maybeSingle();
+    if (bookedError) throw dbFailure(bookedError, "read the booking");
+    if (booked) await refuseDemo(supabase, booked.client_id);
     const { error } = await supabase.rpc("booking_deposit_ask", { p_appointment_id: data.appointmentId });
     if (error) throw dbFailure(error, "ask for the deposit");
     const { data: row, error: readError } = await supabase.from("appointments").select("client_id, contact_id, starts_at, timezone").eq("id", data.appointmentId).single();

@@ -55,9 +55,10 @@ export type BoardProps = {
   nowMin: number;
   data: CalendarBoardData;
   openId?: number | null; // Task R5b-4: the appointment opened by the address (?open=), as from its Google Calendar event
+  demo?: boolean; // DS-9 fix round 1 (EN846 I1): a typed demo client: its Book dialog sends nothing
 };
 
-export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort, params, title, nowIso, nowMin, data, openId = null }: BoardProps) {
+export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort, params, title, nowIso, nowMin, data, openId = null, demo = false }: BoardProps) {
   const base = `/clients/${clientId}/calendar`;
   const [selected, setSelected] = useState<number | null>(openId);
   // the panel opens with focus on its name; closed, focus goes back to what opened it (the appointment on the grid, the agenda or the list)
@@ -88,7 +89,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
   const href = (p: Partial<BoardParams>) => boardHref(base, { ...params, ...p });
   const who = useMemo(() => ({ calendars: new Map(data.calendars.map((c) => [c.id, c.name])), emails: new Map(Object.entries(data.emails)) }), [data]);
   const open = data.appointments.find((a) => a.id === selected) ?? (kept?.id === selected ? kept : null);
-  const ctx: BookContext = { clientId, timeZone, business, calendars: data.booking };
+  const ctx: BookContext = { clientId, timeZone, business, calendars: data.booking, demo };
   const { view } = params;
   const viewWords = VIEWS.find((v) => v.key === view)!.words;
   const shown = data.appointments.filter((a) => a.status !== "cancelled");
