@@ -21,6 +21,8 @@ const CLIENT = `${BUSINESS} (Demo)`;
 const PLAIN = "E2E Demo Chat Plain"; // DS-7 (C537): a client with no demo prospect, whose contact page keeps Call and Send
 const NO_LIVE = "Typed demo: no calls or messages";
 const ownerEmail = "e2e-demo-chat-owner@example.com";
+const adminEmail = "e2e-demo-chat-admin@example.com"; // DS-9 (C541): an admin and a staff member, who cannot read demo_prospects
+const staffEmail = "e2e-demo-chat-staff@example.com";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ds-3";
 const FEE = LINES.feeQuote({ cents: 8_900, label: "diagnostic" });
 let owner: Credentials;
@@ -49,6 +51,23 @@ const open = async (page: Page) => {
   await expect(page.getByRole("heading", { level: 1, name: `Try it: ${BUSINESS}` })).toBeVisible();
 };
 const log = (page: Page) => page.getByRole("log");
+// DS-9 (C541): everything on a contact page that calls or sends: Call, Send a message, the top bar's phone button, Request a payment, Send for
+// signature, New invoice and New estimate
+const liveSends = (page: Page) => [
+  page.getByRole("button", { name: /^Call / }),
+  page.getByRole("button", { name: "Send a message" }),
+  page.getByRole("button", { name: "Make a call" }),
+  page.locator("summary").filter({ hasText: /^Request a payment$/ }),
+  page.locator("summary").filter({ hasText: /^Send for signature$/ }),
+  page.getByRole("button", { name: "New invoice" }),
+  page.getByRole("button", { name: "New estimate" }),
+];
+// a demo client's contact page: none of them, and the reason in their place (by the phone, under Invoices, under Documents for signature)
+async function noLiveSends(page: Page) {
+  await expect(page.getByText(NO_LIVE)).toHaveCount(3);
+  await expect(page.getByText(NO_LIVE).first()).toBeVisible();
+  for (const send of liveSends(page)) await expect(send).toHaveCount(0);
+}
 // a line typed and sent (Enter), and the receptionist's answer in the log
 async function say(page: Page, text: string, answer: string | RegExp) {
   const box = page.getByLabel(DEMO_WORDS.line);
@@ -78,6 +97,8 @@ test.describe.serial("the typed demo chat", () => {
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(PLAIN);
     await deleteUserByEmail(ownerEmail);
+    await deleteUserByEmail(adminEmail);
+    await deleteUserByEmail(staffEmail);
   });
 
   test("at 1440: the fee, the honest answer, booking lines with no urgent offer; End and the contact page's Typed demo call; then urgent, yes, the on-call card", async ({ page, browserName }) => {
@@ -116,11 +137,9 @@ test.describe.serial("the typed demo chat", () => {
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/contacts/\\d+$`));
     await expect(page.getByText(/^Typed demo, \d+ (sec|min)$/).first()).toBeVisible();
     await expect(page.getByRole("region", { name: /^Call notes, / }).first()).toBeVisible();
-    // DS-7 (C537): a demo client's contact offers no live Call or Send a message (Call rang the owner's own phone), and says why
-    await expect(page.getByText(NO_LIVE)).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Call / })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Send a message" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Make a call" })).toHaveCount(0); // nor the top bar's phone button
+    // DS-7 (C537): a demo client's contact offers no live Call or Send a message (Call rang the owner's own phone), and says why; DS-9
+    // (C541): nor the top bar's phone button, a payment request, a signature request or a new invoice
+    await noLiveSends(page);
     await shot(page, browserName, "contact-typed-demo-1440");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByText(/^Typed demo, \d+ (sec|min)$/).first()).toBeVisible();
@@ -206,6 +225,22 @@ test.describe.serial("the typed demo chat", () => {
     await expect(page.getByText("This booking page is not available")).toHaveCount(0);
   });
 
+  // DS-9 (C541): an admin and a staff member, who cannot read demo_prospects, see the demo contact as the owner does
+  for (const role of ["admin", "staff"] as const) {
+    test(`an ${role === "admin" ? "admin" : "assigned staff member"} on a demo contact: no call or send, the reason in their place`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      const member = await signedUp(role === "admin" ? adminEmail : staffEmail, { role, clientIds: role === "staff" ? [clientId] : [] });
+      const contact = sql<{ id: number }>(`insert into public.contacts (client_id, first_name, phone) values (${clientId}, 'Rae', '+1610555018${role === "admin" ? 8 : 9}') returning id`)[0]!.id;
+      await loginWithMfa(page, member);
+      await page.goto(`/clients/${clientId}/contacts/${contact}`);
+      await hydrated(page);
+      await expect(page.getByRole("heading", { level: 1, name: "Rae" })).toBeVisible();
+      await noLiveSends(page);
+      await axe(page);
+    });
+  }
+
   // DS-7 (C537): every other client is unchanged
   test("a client with no demo prospect keeps Call and Send a message on its contact page", async ({ page }) => {
     test.setTimeout(120_000);
@@ -215,9 +250,8 @@ test.describe.serial("the typed demo chat", () => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${plain}/contacts/${contact}`);
     await hydrated(page);
-    await expect(page.getByRole("button", { name: /^Call / })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Send a message" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Make a call" })).toBeVisible();
+    // DS-9 (C541): and every other send
+    for (const send of liveSends(page)) await expect(send).toBeVisible();
     await expect(page.getByText(NO_LIVE)).toHaveCount(0);
   });
 });

@@ -208,11 +208,12 @@ describe("the typed demo chat", () => {
     await expect(say(demo, chat, "a".repeat(501))).resolves.toMatchObject({ ok: false, fieldErrors: { text: DEMO_WORDS.tooLong } });
   });
 
-  // DS-7 (C534, C535): staging's 400 gave "Please leave a message after the tone." in a typed chat, and a log with the status only
-  test("a model failure: the typed demo's own trouble line (no tone), the chat ends; the log holds the API's reason, never the key or the caller's words", async () => {
+  // DS-7 (C534, C535): staging's 400 gave "Please leave a message after the tone." in a typed chat, and a log with the status only. DS-9
+  // (C541): the line promises a call back, so the chat leaves the task to call back, on the contact, in the owner's My tasks
+  test("a model failure: the typed demo's own trouble line (no tone), the chat ends, a call-back task; the log holds the API's reason, never the key or the caller's words", async () => {
     withModel();
     const demo = await demoProspect("Trouble Heating");
-    const chat = await start(demo);
+    const chat = data(await as(owner, () => startDemoChat({ prospectId: demo.prospectId, firstName: "Dana" })));
     const typed = "Sorry, I'm having trouble right now. Someone from Trouble Heating will call you back.";
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     claude.reply = (body) =>
@@ -228,12 +229,18 @@ describe("the typed demo chat", () => {
       claude.reply = receptionistModel;
       logged.mockRestore();
     }
-    data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat })));
+    expect(data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat }))).task).toBe("Call Dana back");
     const row = await sessionOf(chat.session);
     const body = ok(await admin.from("call_transcripts").select("body").eq("call_id", row.call_id!).single(), "read the transcript").body!;
     expect(body).toContain(`Receptionist: ${typed}`);
     expect(body).not.toContain(LINES.trouble);
     expect(row.ended_at).not.toBeNull();
+    const tasks = ok(await admin.from("tasks").select("title, assignee_user_id, contact_id, engine_key").eq("client_id", demo.clientId), "read the tasks");
+    expect(tasks).toEqual([{ title: "Call Dana back", assignee_user_id: owner.id, contact_id: row.contact_id, engine_key: `receptionist_message:${chat.session}` }]);
+    // My tasks reads the member's own open tasks with their own session
+    const mine = ok(await owner.client.from("tasks").select("title, contact_id").eq("assignee_user_id", owner.id).eq("client_id", demo.clientId).is("done_at", null), "read My tasks");
+    expect(mine).toEqual([{ title: "Call Dana back", contact_id: row.contact_id }]);
+    expect(await sends(demo.clientId)).toBe(0);
   });
 
   test("EN815: a chat that asked the price is summarized from fee-free lines (the stored transcript keeps the fee); a summary with an amount is never shown", async () => {

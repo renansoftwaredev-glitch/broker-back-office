@@ -59,7 +59,7 @@ describe("the six behaviours through the text runner", () => {
     // DS-8 rounds 2 and 3: the visit line's times and "The first one, please" are code's, so the model is never asked
     const { io, model, tools } = fake([], (r) => (r.name === "find_times" ? { ok: true, slots: SLOTS } : { ok: true }));
     const call = await chat(["My furnace is making a loud noise, can someone come out?", "The first one, please", "12 Main Street", "Yes"], demo(), io);
-    expect(call.said).toEqual([[TIMES], [LINES.address], [LINES.thanks, "That's Tuesday at 9 AM for Furnace tune-up, at 12 Main Street. Should I book it?"], [LINES.booked("Tuesday at 9 AM")]]);
+    expect(call.said).toEqual([[TIMES], [LINES.address], [LINES.thanks, "That's Tuesday at 9 AM for your Furnace tune-up, at 12 Main Street. Should I book it?"], [LINES.booked("Tuesday at 9 AM")]]);
     expect(model).not.toHaveBeenCalled();
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
     expect(tools[1]).toMatchObject({ name: "book", input: { choice: 1 }, slot: SLOTS[0], address: "12 Main Street" });
@@ -346,7 +346,7 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     expect(call.said).toEqual([
       TIMES_READ,
       [LINES.address],
-      [LINES.thanks, "That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"],
+      [LINES.thanks, "That's Monday at 9 AM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"],
       [LINES.booked("Monday at 9 AM")],
     ]);
     expect(model.mock.calls.map(([, facts]) => facts)).toEqual([{ "call.today": "Friday 2026-11-13", "call.times_offered": OFFERED }]);
@@ -359,13 +359,13 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
   it("pick by time, model searches again: code reads the pick and the address in the line, and a yes books choice 2", async () => {
     const { model, tools, io } = staging(true);
     const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 1405 Orchard Lane in Alburtis.", "Yes"], ctx, io, initialState(), NOW);
-    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for Diagnostic visit, at 1405 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
+    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for your Diagnostic visit, at 1405 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
     expect(model).not.toHaveBeenCalled(); // the water heater line's times, the pick and the yes are code's
     expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
     expect(tools[1]).toMatchObject({ name: "book", input: { choice: 2 }, slot: OFFER[1], address: "1405 Orchard Lane in Alburtis" });
     expect(tools[2]).toMatchObject({ name: "set_field", input: { key: "contact.service_address", value: "1405 Orchard Lane in Alburtis" } });
     // the stored read-back is masked as an asked one is (§8.7: a run of 3 or more digits is "[number]"; EN832 M4: a 4-digit house number)
-    expect(call.state.turns.find((turn) => turn.text.startsWith("That's Monday"))?.text).toBe("That's Monday at 9 AM for Diagnostic visit, at [number] Orchard Lane in Alburtis. Should I book it?");
+    expect(call.state.turns.find((turn) => turn.text.startsWith("That's Monday"))?.text).toBe("That's Monday at 9 AM for your Diagnostic visit, at [number] Orchard Lane in Alburtis. Should I book it?");
   });
 
   it("EN832 M4: a pick-line address the caller says no to is let go: nothing is booked or written", async () => {
@@ -377,7 +377,7 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
 
   it("EN832 M2: the read-back's own time said again keeps the address given with it; a yes then books it there", async () => {
     const { tools, io } = staging(true);
-    const AT_ORCHARD = "That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?";
+    const AT_ORCHARD = "That's Monday at 9 AM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?";
     const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.", "Monday at 9 works", "Yes"], ctx, io, initialState(), NOW);
     expect(call.said.slice(1)).toEqual([[AT_ORCHARD], [AT_ORCHARD], [LINES.booked("Monday at 9 AM")]]);
     expect(tools.find((r) => r.name === "book")).toMatchObject({ input: { choice: 2 }, address: "12 Orchard Lane in Alburtis" });
@@ -395,7 +395,7 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     };
     const pick = talker();
     const call = await chat([WATER_HEATER, "The 9 AM one works. I'm at 12 Orchard Lane in Alburtis.", "Yes"], ctx, pick.io, initialState(), NOW);
-    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
+    expect(call.said).toEqual([TIMES_READ, ["That's Monday at 9 AM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Monday at 9 AM")]]);
     expect(pick.tools[0]).toEqual({ name: "find_times", input: { from_day: "2026-11-16" }, serviceId: 1 });
     expect(pick.tools[1]).toMatchObject({ name: "book", input: { choice: 2 } });
     const booking = talker();

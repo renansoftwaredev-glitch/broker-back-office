@@ -102,6 +102,6 @@ describe("the fixed lines", () => {
     expect(LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM", "Wednesday at 10 AM"])).toBe("I have Tuesday at 9 AM, Tuesday at 2 PM, or Wednesday at 10 AM.");
     expect(LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM"])).toBe("I have Tuesday at 9 AM or Tuesday at 2 PM.");
     expect(LINES.times(["Tuesday at 9 AM"])).toBe("I have Tuesday at 9 AM.");
-    expect(LINES.readBack("Tuesday at 9 AM", "Furnace tune-up")).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+    expect(LINES.readBack("Tuesday at 9 AM", "Furnace tune-up")).toBe("That's Tuesday at 9 AM for your Furnace tune-up. Should I book it?");
   });
 });
