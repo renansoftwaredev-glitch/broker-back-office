@@ -1,7 +1,7 @@
 // Task 15: the Grants.gov legacy connector, against the live responses recorded on 2026-11-14 (tests/fixtures/grants/grants-gov). No test
 // reaches the real API: every call goes through fetchImpl.
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderError } from "@/lib/automation/errors";
 import { capRaw, closeFields, parseSourceDate, RAW_MAX_BYTES } from "@/lib/grants/connectors/normalized";
 import { legacyBackend, mapDetail, mapSearchHit } from "@/lib/grants/connectors/grants-gov-legacy";
@@ -15,11 +15,15 @@ const hits = (): Json[] => structuredClone(fixture("search2-posted").data.oppHit
 const ET_DEFAULT = { time: "23:59:59.999", tz: "America/New_York" };
 const NOW = new Date("2026-11-14T22:00:00Z");
 
-function stub(...bodies: (Json | { status: number; headers?: Record<string, string> })[]) {
+// Each call answers with the next entry (the last repeats): an Error is thrown, a function builds the Response, a { status } is an empty
+// error response, anything else is a 200 JSON body.
+function stub(...bodies: (Json | Error | (() => Response) | { status: number; headers?: Record<string, string> })[]) {
   const calls: { url: string; init: RequestInit }[] = [];
   const fetchImpl = (async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     const next = bodies[Math.min(calls.length - 1, bodies.length - 1)]!;
+    if (next instanceof Error) throw next;
+    if (typeof next === "function") return next();
     if (typeof next.status === "number" && !("errorcode" in next)) return new Response("{}", { status: next.status, headers: next.headers });
     return new Response(JSON.stringify(next), { status: 200, headers: { "content-type": "application/json" } });
   }) as unknown as typeof fetch;
@@ -137,6 +141,29 @@ describe("the detail mapper (fetchOpportunity)", () => {
     expect(capRaw({ a: [1, 2] })).toEqual({ a: [1, 2] });
   });
 
+  it("a bad attachment is dropped and the rest of the detail is kept", () => {
+    const d = detail("329436");
+    d.synopsisAttachmentFolders[0].synopsisAttachments[0].fileLobSize = "375042";
+    d.synopsisAttachmentFolders[1].synopsisAttachments[0].id = 1.5;
+    d.synopsisAttachmentFolders.push("not a folder", { synopsisAttachments: "none" });
+    const r = mapDetail(d, null)!;
+    expect(r).not.toBeNull();
+    expect(r.attachments.map((a) => a.name)).toEqual(["DE-FOA-0002265 Amend 001.pdf", "DE-FOA-0002265 Amend 003_FINAL.pdf", "DE-FOA-0002265 Amend 002 Final.pdf"]);
+    expect(r.title).toBe(detail("329436").opportunityTitle);
+  });
+
+  it("its keys are exactly the upsert's: private.grant_opportunity_fields() as the migration states it, plus source_key, source_id and raw", () => {
+    const sql = readFileSync("supabase/migrations/20261114001300_grants_opportunities.sql", "utf8");
+    const body = /create function private\.grant_opportunity_fields\(\)[\s\S]*?select array\[([\s\S]*?)\];/.exec(sql)![1]!;
+    const fields = [...body.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!);
+    expect(fields).toHaveLength(33);
+    for (const id of ["357305", "355824", "329436"]) {
+      expect(Object.keys(mapDetail(detail(id), null)!).sort(), id).toEqual([...fields, "source_key", "source_id", "raw"].sort());
+    }
+    const searchKeys = new Set([...hits(), ...fixture("search2-posted-page2").data.oppHits].flatMap((h) => Object.keys(mapSearchHit(h, ET_DEFAULT) ?? {})));
+    expect([...searchKeys].filter((k) => !fields.includes(k) && k !== "source_key" && k !== "source_id")).toEqual([]);
+  });
+
   it("a record that does not parse maps to null", () => {
     const d = detail("357305");
     delete d.synopsis; // a posted record without its synopsis block
@@ -157,8 +184,23 @@ describe("the search mapper (search2)", () => {
     });
   });
 
-  it("a forecast's empty close date is null, with the three close fields beside it", () => {
-    expect(mapSearchHit(hits().find((h) => h.id === "355824"), ET_DEFAULT)).toMatchObject({ close_date: null, close_at: null, close_tz: null, close_time_basis: "unknown" });
+  it("an empty closeDate leaves out all four close fields, so search never clears a detail's date (T15-h, recorded 103313 and 355824)", () => {
+    const page2 = structuredClone(fixture("search2-posted-page2").data.oppHits) as Json[];
+    for (const hit of [page2.find((h) => h.id === "103313")!, hits().find((h) => h.id === "355824")!]) {
+      expect(hit.closeDate).toBe("");
+      const r = mapSearchHit(hit, ET_DEFAULT)!;
+      expect(["close_date", "close_at", "close_tz", "close_time_basis"].filter((k) => k in r)).toEqual([]);
+    }
+  });
+
+  it("no field search2 sends as an empty string reaches a search record, on every recorded hit (T15-h)", () => {
+    const FIELD: Record<string, string> = { number: "opportunity_number", agency: "funder_name", agencyCode: "funder_code", openDate: "open_date", closeDate: "close_date", cfdaList: "assistance_listings" };
+    const all = [...hits(), ...(fixture("search2-posted-page2").data.oppHits as Json[])];
+    const empty = all.flatMap((h) => Object.keys(FIELD).filter((k) => h[k] === "").map((k) => [h, k] as const));
+    expect(empty.length).toBeGreaterThanOrEqual(15); // 7 forecasts and 8 posted hits have closeDate ""
+    for (const [hit, key] of empty) expect(mapSearchHit(hit, null)!, `${hit.id} ${key}`).not.toHaveProperty(FIELD[key]!);
+    const blanked = { ...all[3]!, number: " ", agency: "", agencyCode: "", openDate: "", closeDate: "", cfdaList: [] };
+    expect(Object.keys(mapSearchHit(blanked, null)!).sort()).toEqual(["backend", "official_url", "record_type", "source_id", "source_key", "source_status", "title"]);
   });
 
   it("a hit that leaves out closeDate leaves out all four close fields", () => {
@@ -264,8 +306,57 @@ describe("legacyBackend", () => {
     await expect(legacyBackend({ fetchImpl: bad.fetchImpl }).fetch("357305")).rejects.toMatchObject({ code: "GRANTS_GOV_HTTP_400" });
     expect(bad.calls).toHaveLength(1);
 
+    const searchDown = stub({ errorcode: 1, msg: "x" });
+    await expect(legacyBackend({ fetchImpl: searchDown.fetchImpl }).search(1)).rejects.toMatchObject({ code: "GRANTS_GOV_API_ERROR" });
+    expect(searchDown.calls).toHaveLength(1);
+
     const slow = stub({ status: 503, headers: { "retry-after": "60" } }); // longer than the run can wait: left to the job queue
     await expect(legacyBackend({ fetchImpl: slow.fetchImpl }).fetch("357305")).rejects.toMatchObject({ code: "GRANTS_GOV_HTTP_503", retryAfterMs: 60_000 });
     expect(slow.calls).toHaveLength(1);
+  });
+
+  describe("network failures (the backoff waits run on fake timers)", () => {
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout"] }));
+    afterEach(() => void vi.useRealTimers());
+    const settle = async <T,>(p: Promise<T>) => {
+      const result = p.then((value) => ({ value }), (error: unknown) => ({ error }));
+      await vi.runAllTimersAsync();
+      return result;
+    };
+    // a 200 whose body fails part-way, as a reset connection or a timeout during the read does
+    const brokenBody = (error: Error) => () => new Response(new ReadableStream({ start: (c) => c.error(error) }), { status: 200 });
+    const timeout = () => new DOMException("The operation timed out.", "TimeoutError");
+
+    it("a thrown network error or timeout is retried", async () => {
+      const network = stub(new TypeError("fetch failed"), fixture("fetch-357305"));
+      expect(await settle(legacyBackend({ fetchImpl: network.fetchImpl }).fetch("357305"))).toMatchObject({ value: { source_id: "357305" } });
+      expect(network.calls).toHaveLength(2);
+      const slowly = stub(timeout(), timeout(), timeout(), timeout());
+      expect(await settle(legacyBackend({ fetchImpl: slowly.fetchImpl }).fetch("357305"))).toMatchObject({ error: { code: "GRANTS_GOV_TIMEOUT" } });
+      expect(slowly.calls).toHaveLength(4);
+    });
+
+    it("a failure while reading the body is a network error or a timeout, retried, never a shape change", async () => {
+      const reset = stub(brokenBody(new TypeError("terminated")), fixture("fetch-357305"));
+      expect(await settle(legacyBackend({ fetchImpl: reset.fetchImpl }).fetch("357305"))).toMatchObject({ value: { source_id: "357305" } });
+      expect(reset.calls).toHaveLength(2);
+      const stalled = stub(brokenBody(timeout()));
+      const failure = await settle(legacyBackend({ fetchImpl: stalled.fetchImpl }).search(1));
+      expect(failure).toMatchObject({ error: { code: "GRANTS_GOV_TIMEOUT", status: null } });
+      expect(stalled.calls).toHaveLength(4);
+      const reads = stub(brokenBody(new TypeError("terminated")));
+      expect(await settle(legacyBackend({ fetchImpl: reads.fetchImpl }).search(1))).toMatchObject({ error: { code: "GRANTS_GOV_NETWORK", status: null } });
+      // a body that reads but is not JSON is a shape change, and is not retried
+      const garbled = stub(() => new Response("<html>", { status: 200 }));
+      expect(await settle(legacyBackend({ fetchImpl: garbled.fetchImpl }).search(1))).toMatchObject({ error: { code: "GRANTS_GOV_SHAPE" } });
+      expect(garbled.calls).toHaveLength(1);
+    });
+
+    it("no retry waits past the deadline", async () => {
+      const down = stub({ status: 503 }); // no Retry-After: the first wait is 0.8-1.2 s
+      const failure = await settle(legacyBackend({ fetchImpl: down.fetchImpl }).fetch("357305", Date.now() + 500));
+      expect(failure).toMatchObject({ error: { code: "GRANTS_GOV_HTTP_503" } });
+      expect(down.calls).toHaveLength(1);
+    });
   });
 });

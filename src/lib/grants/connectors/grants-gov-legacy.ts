@@ -69,16 +69,17 @@ const Detail = z.object({
   ost: z.string().refine((s) => (STATUSES as readonly string[]).includes(s.toLowerCase())),
   synopsis: Block.optional(),
   forecast: Block.optional(),
-  synopsisAttachmentFolders: z.array(z.object({
-    synopsisAttachments: z.array(z.object({ id: z.number().int(), fileName: z.string().min(1), mimeType: z.string().optional(), fileLobSize: z.number().optional() })).optional(),
-  })).optional(),
+  synopsisAttachmentFolders: z.array(z.unknown()).optional(), // each folder and attachment is parsed alone (attachmentsOf)
   cfdas: z.array(z.object({ cfdaNumber: z.string().optional() })).optional(),
 });
+const Folder = z.object({ synopsisAttachments: z.array(z.unknown()) });
+const Attachment = z.object({ id: z.number().int().positive(), fileName: z.string().min(1), mimeType: z.string().optional(), fileLobSize: z.number().int().nonnegative().optional() });
 const Envelope = z.object({ errorcode: z.number(), data: z.unknown().optional() });
 const SearchData = z.object({ hitCount: z.number().int().nonnegative(), oppHits: z.array(z.unknown()) });
 const NotFound = z.object({ id: z.never().optional(), errorMessages: z.array(z.string()).refine((m) => m.some((s) => /no record found/i.test(s))) });
 
-const text = (s: string | undefined): string | null => (s === undefined || s.trim() === "" ? null : s);
+const given = (s: string | undefined): s is string => s !== undefined && s.trim() !== "";
+const text = (s: string | undefined): string | null => (given(s) ? s : null);
 const set = (xs: (string | undefined)[]): string[] => [...new Set(xs.filter((x): x is string => !!x?.trim()))].sort();
 const cents = (s: string | undefined): number | null => {
   const v = s?.replace(/,/g, "").trim() ?? "";
@@ -97,7 +98,19 @@ function instant(s: string | undefined): string | null {
   return new Date(`${date}T${String(hour).padStart(2, "0")}:${m[3]}:${m[4]}${ZONES[m[6]!]}`).toISOString();
 }
 
-/** One search2 hit as a search record (only the keys it carries), or null when it does not parse. */
+// The attachments of every folder; a folder or attachment that does not parse is dropped, so one odd file never blocks the whole detail.
+function attachmentsOf(folders: unknown[]): NormalizedOpportunity["attachments"] {
+  return folders.flatMap((f) => Folder.safeParse(f).data?.synopsisAttachments ?? []).flatMap((item) => {
+    const a = Attachment.safeParse(item).data;
+    return a ? [{ name: a.fileName, url: attachmentUrl(a.id), mime: text(a.mimeType), size: a.fileLobSize ?? null }] : [];
+  });
+}
+
+/**
+ * One search2 hit as a search record, or null when it does not parse. It holds only the keys the hit carries with a value: a field
+ * search2 sends as "" (or an empty list) is left out, never sent as null, so a search never clears what a detail fetch wrote; without
+ * closeDate, the other three close fields are left out too (ruling T15-h).
+ */
 export function mapSearchHit(hit: unknown, closeDefault: CloseDefault): SearchOpportunity | null {
   const parsed = Hit.safeParse(hit);
   if (!parsed.success) return null;
@@ -106,12 +119,13 @@ export function mapSearchHit(hit: unknown, closeDefault: CloseDefault): SearchOp
     source_key: "grants_gov", source_id: h.id, record_type: "opportunity", backend: "legacy", official_url: officialUrl(h.id),
     source_status: h.oppStatus, title: h.title,
   };
-  if (h.number !== undefined) r.opportunity_number = text(h.number);
-  if (h.agency !== undefined) r.funder_name = text(h.agency);
-  if (h.agencyCode !== undefined) r.funder_code = text(h.agencyCode);
-  if (h.openDate !== undefined) r.open_date = parseSourceDate(h.openDate);
-  if (h.closeDate !== undefined) Object.assign(r, closeFields(parseSourceDate(h.closeDate), closeDefault));
-  if (h.cfdaList !== undefined) r.assistance_listings = set(h.cfdaList);
+  if (given(h.number)) r.opportunity_number = h.number;
+  if (given(h.agency)) r.funder_name = h.agency;
+  if (given(h.agencyCode)) r.funder_code = h.agencyCode;
+  if (given(h.openDate)) r.open_date = parseSourceDate(h.openDate);
+  if (given(h.closeDate)) Object.assign(r, closeFields(parseSourceDate(h.closeDate), closeDefault));
+  const listings = set(h.cfdaList ?? []);
+  if (listings.length > 0) r.assistance_listings = listings;
   return r;
 }
 
@@ -147,9 +161,7 @@ export function mapDetail(data: unknown, closeDefault: CloseDefault): Normalized
     description: text(forecast ? b.forecastDesc : b.synopsisDesc),
     activities: text((b.fundingActivityCategories ?? []).map((c) => c.description ?? "").filter(Boolean).join("; ")),
     submission_text: null, // not stated by Grants.gov
-    attachments: (d.synopsisAttachmentFolders ?? []).flatMap((f) => f.synopsisAttachments ?? []).map((a) => ({
-      name: a.fileName, url: attachmentUrl(a.id), mime: text(a.mimeType), size: a.fileLobSize ?? null,
-    })),
+    attachments: attachmentsOf(d.synopsisAttachmentFolders ?? []),
     source_updated_at: instant(b.lastUpdatedDate),
     raw: capRaw(d), // the parsed record: the fields read, without the revision history
   };
@@ -173,15 +185,27 @@ export function legacyBackend(opts: { fetchImpl?: typeof fetch; closeDefault?: C
     const url = `${testBase("GRANTS_GOV_BASE_URL") ?? ORIGIN}/v1/api/${path}`; // refused in production when set (Task 89)
     for (let attempt = 0; ; attempt++) {
       let response: Response;
+      let received: string;
       try {
         response = await providerFetch("grants.gov", url, { method: "POST", headers: HEADERS, body: JSON.stringify(body), cache: "no-store" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl });
+        // a body that stops part-way (a timeout or a reset connection) is a network failure like any other, never a shape change
+        received = await response.text().catch((error: unknown) => {
+          const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+          throw new ProviderError(timedOut ? "GRANTS_GOV_TIMEOUT" : "GRANTS_GOV_NETWORK", null, true, null);
+        });
       } catch (error) {
         const wait = retryWait(error, attempt, deadline);
         if (wait === null) throw error;
         await new Promise((resolve) => setTimeout(resolve, wait));
         continue;
       }
-      const envelope = Envelope.safeParse(await response.json().catch(() => undefined));
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(received);
+      } catch {
+        parsed = undefined; // read in full but not JSON: a shape change
+      }
+      const envelope = Envelope.safeParse(parsed);
       if (!envelope.success) throw new ProviderError("GRANTS_GOV_SHAPE", response.status, true, null);
       if (envelope.data.errorcode !== 0) throw new ProviderError("GRANTS_GOV_API_ERROR", response.status, true, null);
       return envelope.data.data;
