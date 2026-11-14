@@ -312,3 +312,29 @@ Rulings:
 - Ruling P1-a: the five demo specs' missing seed is a gate precondition, not a code failure; seed once, rerun those files alone, note it in global-constraints.md — the specs say so themselves and the seed refuses non-local stacks — if wrong, an ordering dependency on the demo seed stays hidden until a fresh stack runs the full e2e without it.
 - Phase 1 gate: PASS. Unit only the 2 known P5 demo-safety failures (port 54321 vs this worktree's 58321) and one load flake (statement-scan, passes alone); typecheck, lint, test:db, test:int and full e2e green after the fixes and reruns above.
 - Task 12 screenshot review (controller): desktop and phone read clearly, chips, due line and dialogs match the house look. One defect: the two-column grid in the half-width Add a rule card cut the select text ("Choose where the rule cc"). Fixed: that grid is one column (`retention-forms.tsx`). e2e rerun for fresh screenshots dispatched.
+- Task 12 e2e rerun after the one-column fix (lock 20:43:35Z to 20:44:47Z): 3/3 pass. New `retention.png` checked: the Comes from and Counted from selects show their whole text.
+- Task 12: complete (commits b499f3e5, 8b19f594, a81c20f9).
+- Phase 2 begins. Task 13 BASE a81c20f9. Implementer dispatched (opus); P7 carried: the upsert is public.grant_opportunity_upsert, service-role only. GR007/GR008 user words go to Task 22's actions.
+- Task 13 implementer: DONE_WITH_CONCERNS, commit f1d40d47. pgTAP new file 107/107; full test:db 247 files, 13,553 tests (lock taken and released); typecheck, lint pass; npm test only the 2 P5 demo-safety failures (pgtap-guard fix rerun alone). Rulings T13-a to T13-j in task-13-report.md, adopted by the controller pending review:
+  - T13-a: the database computes content_hash; the upsert refuses a TS hash (22023). Carry to Task 15 (contentHash stays for unit tests only) and Task 18.
+  - T13-b: a field left out of the upsert keeps its stored value; explicit null clears. Carry to Task 18.
+  - T13-c: approving a requirement review also approves the agency's pending staff rules on that record. Carry to Task 22 (per-rule approve/reject function).
+  - T13-d: added grant_requirement_reviews.no_requirement and outcome_note (spec §4.4).
+  - T13-e: agency-scoped functions take agency_id in p, checked with private.is_agency_member.
+  - T13-f: private.grant_tz_valid granted to service_role (a CHECK runs with the writer's execute rights); no schema usage, so no API call.
+  - T13-g: audit labels added in labels.ts (global constraint).
+  - T13-h: IANA zone check also requires UTC or Area/Location form.
+  - T13-i: staff-entered grants get no source_field rules and cannot use close_time_basis source_default.
+  - T13-j: grant_sources readable by owners and admins only. Carry to Task 21 (source names for staff in TS).
+  - Carry to Task 20: findings FK to grant_requirements must be on delete set null (the rebuild deletes changed source-field rules). Carry to Task 22: its own migration for the §9.7 and §9.8 notifications.
+- Task 13 review: dispatched (opus, a81c20f9..f1d40d47).
+- Task 13 review (opus): Needs fixes. Important: (1) F4: a partial live upsert merges into a simulated or fixture row and marks it live and verified with changed = {}; (2) T13-c approves unseen staff rules and gives no reject path (spec §9.7, §8); (3) GR007/GR008 missing from CODE_MESSAGES. 8 Minors. Rulings T13-a, b, d to j agreed by the reviewer.
+- Rulings for Task 13 fix round 1 (detail in task-13-review-1.md):
+  - Ruling T13-k: an origin change replaces the whole row (hash, changed, change row, rules, verification) — F4 says test data never shows as live and live data is never mixed with simulated text — if wrong, a sync that flips origin rewrites more fields than it needed to.
+  - Ruling T13-l: replaces T13-c. Per-rule decide function (owner/admin, note to reject, audited); review approval refuses with new GR012 while staff rules are pending and GR013 for a stale version — spec §9.7 and §8 want each rule decided and seen — if wrong, one more click per staff rule in Task 22.
+  - Ruling T13-m: GR007, GR008, GR012, GR013 in CODE_MESSAGES now, as every earlier task added its codes — if wrong, none.
+  - Minor 1 (search records must omit keys search2 lacks, or T13-b's null-clears blanks details daily) carried to the Task 15 and Task 18 dispatches. Minors 2-8 fixed in this round.
+- Task 13: fix round 1 dispatched (resumed implementer).
+- Task 13 fix round 1: commit a58b5384. pgTAP 140/140, other grants_* files alone pass, full test:db 247 files / 13,586 (lock taken and released), typecheck, lint, 4 unit files / 264 pass. New rulings T13-n (hash covers data_origin), T13-o (changed lists data_origin first), T13-p (decision note only in the audit row; carry to Task 22: a review_note column if authors must see it), T13-q (GR guard test reads migrations). Carry to Task 20: findings FK on delete set null. Re-review dispatched (sonnet, f1d40d47..a58b5384).
+- Task 13 re-review (sonnet): Clean, every finding addressed, rulings T13-n to T13-q agreed. New Minor carried to Tasks 15 and 18: a record that sends close_date must also send close_at, close_tz and close_time_basis, or the close-day check (23514) sticks that record's sync.
+- Task 13: complete (commits f1d40d47, a58b5384).
