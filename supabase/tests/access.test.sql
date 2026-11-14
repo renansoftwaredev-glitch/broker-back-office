@@ -331,7 +331,7 @@ update vault_documents d set company_id = w.company_id
   where w.client_id = d.client_id and d.id = (select min(x.id) from vault_documents x where x.client_id = d.client_id);
 insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
   select w.client_id, w.company_id, w.id, d.id, 'other' from grant_workspaces w join vault_documents d on d.client_id = w.client_id and d.company_id = w.company_id;
--- grants Task 3: a fact in each workspace (written by the grant_fact_* functions and the service role's save only)
+-- grants Task 3: a fact in each workspace (written by the grant_fact_* and grant_facts_* functions only)
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values

@@ -21,6 +21,11 @@ describe("applicantCodesFor", () => {
     expect(applicantCodesFor(profileOf({ entity_type: "partnership_of_sorts" }, true))).toBeNull();
   });
 
+  it("says nothing about profit for an organization of type other", () => {
+    expect(applicantCodesFor(profileOf({ entity_type: "other" }, true))).toEqual({ codes: ["25"], forProfit: null, factIds: [1], confirmed: true });
+    expect(applicantCodesFor(profileOf({ entity_type: "individual" }, true))?.forProfit).toBe(false);
+  });
+
   it("gives every for-profit type 22 and 23 whatever its size, and every type codes from the official list", () => {
     for (const type of ["sole_prop", "llc", "s_corp", "c_corp", "partnership", "cooperative"]) {
       for (const employees of [1, 499, 5000]) {

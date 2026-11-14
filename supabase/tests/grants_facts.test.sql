@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(72);
+select plan(81);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -44,12 +44,12 @@ select (select id from clients where name = 'F') as f,
        (select id from companies where name = 'X') as x, (select id from companies where name = 'Y') as y,
        (select id from vault_documents where file_name = 'business-document-1.pdf') as dx,
        (select id from vault_documents where file_name = 'business-document-2.pdf') as dy;
-grant select on fx to authenticated;
+grant select on fx to authenticated, service_role;
 -- the workspaces and facts the tests make, by name
 create temp table ids (name text, id bigint);
-grant select, insert on ids to authenticated;
+grant select, insert on ids to authenticated, service_role;
 create function pg_temp.id(p_name text) returns bigint language sql stable as $$ select id from ids where name = p_name $$;
-grant execute on function pg_temp.id(text) to authenticated;
+grant execute on function pg_temp.id(text) to authenticated, service_role;
 create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns void language sql as $$
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', p_aal)::text, true);
 $$;
@@ -95,6 +95,8 @@ select throws_ok($$select grant_fact_add(pg_temp.id('Wx'), null, repeat('x', 100
   'a claim holds at most 1,000 characters');
 select throws_ok($$select grant_fact_add(pg_temp.id('Wx'), null, 'Owns a warehouse', null, 'rumour', false, null)$$, '23514', null,
   'a source not on the list is refused');
+select throws_ok($$select grant_fact_add(pg_temp.id('Wx'), 'activities', 'What it does', to_jsonb(repeat('x', 20000)), 'staff_entry', false, null)$$,
+  '23514', null, 'a value over 16 kB is refused');
 
 -- the day a fact stops holding (spec §4.2 valid_until; [A] a financial year ends on Dec 31 of its year)
 insert into ids select 'R', grant_fact_add(pg_temp.id('Wx'), 'annual_revenue', 'Revenue last year',
@@ -151,6 +153,12 @@ select is((select state || ' ' || (rejected_by = '44444444-4444-4444-4444-444444
            from grant_facts where id = pg_temp.id('C')),
   'rejected true true no warehouse on the lease', 'the rejection keeps who, when and why');
 select throws_ok($$select grant_fact_reject(pg_temp.id('C'), null)$$, '22023', null, 'a rejected fact is not rejected again');
+select throws_ok($$select grant_fact_reject(pg_temp.id('B'), null)$$, '22023', 'Say why a confirmed fact is wrong to reject it.',
+  'rejecting a confirmed fact needs a reason');
+select throws_ok($$select grant_fact_reject(pg_temp.id('B'), '  ')$$, '22023', 'Say why a confirmed fact is wrong to reject it.',
+  '... and a blank one is none');
+select lives_ok($$select grant_fact_reject(pg_temp.id('G'), null)$$, 'an unconfirmed fact is rejected without one');
+select is((select state || ' ' || coalesce(reject_note, '-') from grant_facts where id = pg_temp.id('G')), 'rejected -', '... and keeps no reason');
 select throws_ok($$select grant_fact_confirm(pg_temp.id('C'), 'it is there after all')$$, '22023', null, '... nor confirmed');
 
 -- ---------------------------------------------------------------- edits supersede (spec §4.2)
@@ -163,8 +171,8 @@ select is((select state || ' ' || value::text || ' ' || claim from grant_facts w
 select is((select (supersedes_id = pg_temp.id('A')) || ' ' || state || ' ' || field_key || ' ' || source || ' ' || value::text || ' '
                   || (confirmed_by = '44444444-4444-4444-4444-444444444444') || ' ' || confirm_note
            from grant_facts where id = pg_temp.id('A2')),
-  'true confirmed state client_statement "OK" true moved: checked against the new lease',
-  'the new row names the old one in supersedes_id, keeps its key and source, and is confirmed by the editor with the note');
+  'true confirmed state staff_entry "OK" true moved: checked against the new lease',
+  'the new row names the old one in supersedes_id, keeps its key, is a staff entry and is confirmed by the editor with the note');
 select throws_ok($$select grant_fact_edit(pg_temp.id('A'), 'Based in Kansas', '"KS"', 'checked')$$, '23505', null,
   'a row is superseded once: the next edit is of its newest version');
 
@@ -181,9 +189,20 @@ select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, sour
   '23514', null, 'a confirmed fact always names its confirmer and note');
 select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, extraction_confidence) select f, pg_temp.id('Wx'), 'x', 'staff_entry', 0.9 from fx$$,
   '23514', null, 'an extraction confidence belongs to an extraction run');
+select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, supersedes_id) select f, pg_temp.id('Wy'), 'x', 'staff_entry', pg_temp.id('B') from fx$$,
+  '23503', null, 'a row of Wy cannot supersede a fact of Wx');
 
--- the extraction's save (Task 7's worker, the service role)
-select is(private.grant_facts_save_extracted(77, jsonb_build_array(
+-- the extraction's save (Task 7's worker): public and the service role's, and the service role reaches it (no usage on private, ruling P7)
+select is((select has_schema_privilege('service_role', 'public', 'usage') and not has_schema_privilege('service_role', 'private', 'usage')
+                  and (select array_agg(p.pronamespace::regnamespace::text order by p.proname) from pg_proc p
+                       where p.proname in ('grant_facts_save_extracted', 'grant_facts_expire')) = array['public', 'public']),
+  true, 'the worker''s two functions are in public, the schema the service role reaches (it has no usage on private)');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$select grant_facts_save_extracted(77, '[]')$$, '42501', null, 'an owner cannot call the extraction''s save');
+select throws_ok($$select grant_facts_expire()$$, '42501', null, '... nor the expiry');
+set local role service_role;
+select is(grant_facts_save_extracted(77, jsonb_build_array(
     jsonb_build_object('workspace_id', pg_temp.id('Wx'), 'document_id', (select dx from fx), 'field_key', 'employees', 'claim', 'Twelve staff',
                        'value', jsonb_build_object('count', 12, 'basis', 'payroll'), 'location', 'page 2', 'quote', 'We employ 12 people.',
                        'extraction_confidence', 0.8),
@@ -196,13 +215,13 @@ select is((select array_agg(t.s order by t.s)
                  from grant_facts where ai_run_id = 77) t),
   array['unconfirmed document 77 - - true', 'unconfirmed document 77 employees 0.8 true'], 'each waits unconfirmed, from the document, with its run');
 insert into ids select 'E', id from grant_facts where ai_run_id = 77 and field_key = 'employees';
-select throws_ok($$select private.grant_facts_save_extracted(78, jsonb_build_array(jsonb_build_object('workspace_id', pg_temp.id('Wx'),
+select throws_ok($$select grant_facts_save_extracted(78, jsonb_build_array(jsonb_build_object('workspace_id', pg_temp.id('Wx'),
   'document_id', (select dy from fx), 'claim', 'Twelve staff', 'location', 'page 1', 'quote', 'We employ 12 people.')))$$,
   '23503', null, 'an extraction cannot cite Dy into Wx');
-select throws_ok($$select private.grant_facts_save_extracted(78, jsonb_build_array(jsonb_build_object('workspace_id', pg_temp.id('Wx'),
+select throws_ok($$select grant_facts_save_extracted(78, jsonb_build_array(jsonb_build_object('workspace_id', pg_temp.id('Wx'),
   'document_id', (select dx from fx), 'claim', 'Twelve staff', 'location', 'page 1')))$$,
   '23514', null, '... nor save a fact without its quote');
-select throws_ok($$select private.grant_facts_save_extracted(78, '{}')$$, '22023', null, 'the facts come as an array');
+select throws_ok($$select grant_facts_save_extracted(78, '{}')$$, '22023', null, 'the facts come as an array');
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -211,17 +230,19 @@ select lives_ok($$insert into ids select 'E2', grant_fact_edit(pg_temp.id('E'), 
 select is((select source || ' ' || (document_id = (select dx from fx)) || ' ' || location || ' ' || quote || ' ' || (ai_run_id is null) || ' '
                   || (extraction_confidence is null)
            from grant_facts where id = pg_temp.id('E2')),
-  'document true page 2 We employ 12 people. true true', 'the correction keeps the citation; the run and its confidence stay on the old row');
+  'staff_entry true page 2 We employ 12 people. true true',
+  'a corrected reading is a staff entry that keeps the document, location and quote it corrected; the run and its confidence stay on the old row');
 
 -- ---------------------------------------------------------------- expiry (the daily job, Task 18)
 
 reset role;
 update grant_facts set valid_until = current_date - 1 where id in (pg_temp.id('R'), pg_temp.id('C'));
 update grant_facts set valid_until = current_date where id = pg_temp.id('B');
-select is(private.grant_facts_expire(), 1, 'grant_facts_expire() flips a fact past valid_until to expired and returns 1');
+set local role service_role;
+select is(grant_facts_expire(), 1, 'grant_facts_expire() flips a fact past valid_until to expired and returns 1');
 select is((select array_agg(state order by id) from grant_facts where id in (pg_temp.id('B'), pg_temp.id('C'), pg_temp.id('R'))),
   array['confirmed', 'rejected', 'expired'], 'a fact on its last day holds, and a rejected one stays rejected');
-select is(private.grant_facts_expire(), 0, 'running it again changes nothing');
+select is(grant_facts_expire(), 0, 'running it again changes nothing');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_fact_confirm(pg_temp.id('R'), 'checked')$$, '22023', null, 'an expired fact is not confirmed: a new one is added');
@@ -243,11 +264,12 @@ reset role;
 
 select is((select array_agg(action order by id) from audit_log where action like 'grant\_fact.%'),
   array['grant_fact.add', 'grant_fact.add', 'grant_fact.add', 'grant_fact.add', 'grant_fact.add', 'grant_fact.add', 'grant_fact.add',
-        'grant_fact.confirm', 'grant_fact.reject', 'grant_fact.edit', 'grant_fact.extract', 'grant_fact.edit', 'grant_fact.expire'],
+        'grant_fact.confirm', 'grant_fact.reject', 'grant_fact.reject', 'grant_fact.edit', 'grant_fact.extract', 'grant_fact.edit', 'grant_fact.expire'],
   'every add, confirm, reject, edit, extraction and expiry is audited once; a refused call leaves nothing');
 select is((select string_agg(object_type || ':' || object_id, ',' order by id) from audit_log
            where action in ('grant_fact.confirm', 'grant_fact.reject', 'grant_fact.edit')),
-  'grant_fact:' || pg_temp.id('A') || ',grant_fact:' || pg_temp.id('C') || ',grant_fact:' || pg_temp.id('A2') || ',grant_fact:' || pg_temp.id('E2'),
+  'grant_fact:' || pg_temp.id('A') || ',grant_fact:' || pg_temp.id('C') || ',grant_fact:' || pg_temp.id('G') || ',grant_fact:' || pg_temp.id('A2')
+    || ',grant_fact:' || pg_temp.id('E2'),
   'confirm and reject name the fact; an edit names the new row');
 select is((select (after ->> 'supersedes_id')::bigint from audit_log where action = 'grant_fact.edit' and object_id = pg_temp.id('A2')::text),
   pg_temp.id('A'), '... and the row it supersedes');
@@ -265,13 +287,13 @@ select is((select count(*) from audit_log
 select is((select array_agg(f || ' ' || r order by f collate "C", r)
            from unnest(array['public.grant_fact_add(bigint, text, text, jsonb, text, boolean, text)', 'public.grant_fact_confirm(bigint, text)',
                              'public.grant_fact_reject(bigint, text)', 'public.grant_fact_edit(bigint, text, jsonb, text)',
-                             'private.grant_facts_save_extracted(bigint, jsonb)', 'private.grant_facts_expire()',
+                             'public.grant_facts_save_extracted(bigint, jsonb)', 'public.grant_facts_expire()',
                              'private.grant_fact_valid_until(text, jsonb)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
-  array['private.grant_facts_expire() service_role', 'private.grant_facts_save_extracted(bigint, jsonb) service_role',
-        'public.grant_fact_add(bigint, text, text, jsonb, text, boolean, text) authenticated', 'public.grant_fact_confirm(bigint, text) authenticated',
-        'public.grant_fact_edit(bigint, text, jsonb, text) authenticated', 'public.grant_fact_reject(bigint, text) authenticated'],
+  array['public.grant_fact_add(bigint, text, text, jsonb, text, boolean, text) authenticated', 'public.grant_fact_confirm(bigint, text) authenticated',
+        'public.grant_fact_edit(bigint, text, jsonb, text) authenticated', 'public.grant_fact_reject(bigint, text) authenticated',
+        'public.grant_facts_expire() service_role', 'public.grant_facts_save_extracted(bigint, jsonb) service_role'],
   'the staff functions are for authenticated only; the extraction save and the expiry for the service role only; the date rule for no API role');
 select is((select count(*) from pg_proc p
            where p.proname in ('grant_fact_add', 'grant_fact_confirm', 'grant_fact_reject', 'grant_fact_edit', 'grant_facts_save_extracted', 'grant_facts_expire')

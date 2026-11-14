@@ -1966,17 +1966,17 @@ isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
     },{
-      foreignKeyName: "grant_facts_supersedes_id_fkey"
-      columns: ["supersedes_id"]
-isOneToOne: true
-      referencedRelation: "grant_facts"
-      referencedColumns: ["id"]
-    },{
       foreignKeyName: "grant_facts_workspace_id_document_id_fkey"
       columns: ["workspace_id","document_id"]
 isOneToOne: false
       referencedRelation: "grant_documents"
       referencedColumns: ["workspace_id","vault_document_id"]
+    },{
+      foreignKeyName: "grant_facts_workspace_id_supersedes_id_fkey"
+      columns: ["workspace_id","supersedes_id"]
+isOneToOne: true
+      referencedRelation: "grant_facts"
+      referencedColumns: ["workspace_id","id"]
     }
                   ]
                 },"grant_settings": {
@@ -5796,6 +5796,12 @@ isOneToOne: false
                            },
 "grant_fact_reject":
 { Args: { "p_fact_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_facts_expire":
+{ Args: Record<PropertyKey, never>; Returns: number
+                           },
+"grant_facts_save_extracted":
+{ Args: { "p_facts": Json,"p_run_id": number }; Returns: number
                            },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined

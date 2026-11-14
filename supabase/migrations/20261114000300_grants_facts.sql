@@ -2,12 +2,12 @@
 -- facts read from documents, with its source and its verification state. The eligibility engine decides only on confirmed facts.
 --  * grant_facts: one row per claim. A document fact has its document, location and quote, and the document is linked to the fact's own
 --    workspace (a composite foreign key, R1). A confirmed fact has its confirmer, time and note. An edit writes a new row that supersedes
---    the old one, which is kept. Values are checked by the key's zod schema in TypeScript (src/lib/grants/facts.ts) and again when the
+--    the old one, which is kept; the new row is a staff entry that keeps the old one's document reference (ruling T3-a). Values are checked by the key's zod schema in TypeScript (src/lib/grants/facts.ts) and again when the
 --    profile is built; here the key list, the shape rules and the sizes.
 --  * grant_fact_add, grant_fact_confirm, grant_fact_reject, grant_fact_edit: owners, admins and the workspace's staff (the reach rule of
 --    private.grant_workspace_ids()), each audited with ids and codes only.
---  * private.grant_facts_save_extracted (Task 7's extraction worker) and private.grant_facts_expire (the daily job, Task 18): the service
---    role's, audited per workspace.
+--  * grant_facts_save_extracted (Task 7's extraction worker) and grant_facts_expire (the daily job, Task 18): public, so the worker reaches
+--    them (the service role has no usage on schema private, ruling P7), and executable by the service role only; audited per workspace.
 --  * private.grant_fact_valid_until: the day a fact stops holding, from its value (facts.ts `expires` mirrors it).
 -- ai_run_id stays a plain column: Task 7 makes grant_ai_runs and adds the foreign key.
 
@@ -19,7 +19,7 @@ create table public.grant_facts (
   workspace_id bigint not null,
   field_key text, -- null: a free claim, which has no typed value
   claim text not null check (char_length(claim) between 1 and 1000),
-  value jsonb,
+  value jsonb constraint grant_facts_value_size_check check (pg_column_size(value) <= 16384),
   source text not null check (source in ('staff_entry', 'document', 'client_statement')),
   document_id bigint, -- the vault document; with location and quote when source = 'document'
   location text check (char_length(location) <= 200),
@@ -35,7 +35,7 @@ create table public.grant_facts (
   reject_note text check (char_length(reject_note) <= 500),
   checked_on date,
   valid_until date, -- the last day it holds
-  supersedes_id bigint references public.grant_facts (id),
+  supersedes_id bigint,
   created_by uuid,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -52,8 +52,12 @@ create table public.grant_facts (
     state <> 'confirmed' or (confirmed_by is not null and confirmed_at is not null and coalesce(char_length(btrim(confirm_note)), 0) > 0)),
   constraint grant_facts_rejected_check check (state <> 'rejected' or (rejected_by is not null and rejected_at is not null)),
   constraint grant_facts_confidence_check check (extraction_confidence is null or ai_run_id is not null),
-  -- one edit per row, so the versions form a line: the next edit is of the newest
-  constraint grant_facts_supersedes_id_key unique (supersedes_id),
+  -- one edit per row, so the versions form a line: the next edit is of the newest (a row's id is in one workspace only, so this is unique per
+  -- row); it is also the index of the key below
+  constraint grant_facts_workspace_supersedes_id_key unique (workspace_id, supersedes_id),
+  constraint grant_facts_workspace_id_id_key unique (workspace_id, id), -- target of the supersede key
+  -- an edit supersedes a row of its own workspace
+  foreign key (workspace_id, supersedes_id) references public.grant_facts (workspace_id, id),
   foreign key (client_id, workspace_id) references public.grant_workspaces (client_id, id) on delete cascade,
   -- R1: a fact cites only a document linked to its own workspace; a link with facts on it stays (no action)
   foreign key (workspace_id, document_id) references public.grant_documents (workspace_id, vault_document_id)
@@ -180,8 +184,9 @@ begin
 end;
 $$;
 
--- Rejects an unconfirmed or confirmed fact, with a reason when given. 42501 for a fact the caller does not reach (or none), 22023 for an
--- archived workspace and a fact already rejected or expired. Audited.
+-- Rejects an unconfirmed or confirmed fact; a confirmed one needs a reason, an unconfirmed one may have one. 42501 for a fact the caller
+-- does not reach (or none), 22023 for an archived workspace, a fact already rejected or expired and a confirmed fact without a reason.
+-- Audited.
 create function public.grant_fact_reject(p_fact_id bigint, p_note text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -189,6 +194,7 @@ declare
   v_client bigint;
   v_state text;
   v_status text;
+  v_note text := nullif(btrim(p_note), '');
 begin
   select f.client_id, f.state, w.status into v_client, v_state, v_status
   from public.grant_facts f join public.grant_workspaces w on w.id = f.workspace_id
@@ -203,18 +209,21 @@ begin
   if v_state not in ('unconfirmed', 'confirmed') then
     raise exception 'Only an unconfirmed or confirmed fact can be rejected.' using errcode = '22023';
   end if;
+  if v_state = 'confirmed' and v_note is null then
+    raise exception 'Say why a confirmed fact is wrong to reject it.' using errcode = '22023';
+  end if;
 
   update public.grant_facts f
-  set state = 'rejected', rejected_by = (select auth.uid()), rejected_at = now(), reject_note = nullif(btrim(p_note), '')
+  set state = 'rejected', rejected_by = (select auth.uid()), rejected_at = now(), reject_note = v_note
   where f.id = p_fact_id;
   perform private.audit((select c.agency_id from public.clients c where c.id = v_client), v_client, 'grant_fact.reject', 'grant_fact',
     p_fact_id::text, jsonb_build_object('state', v_state), '{"state": "rejected"}', (select auth.uid()));
 end;
 $$;
 
--- Edits a fact: a new row with the new claim and value supersedes it, and the old row is kept as it was. The new row keeps the key, the
--- source and the citation (document, location, quote), and is confirmed by the editor with the note, so it takes the old one's place in the
--- profile (the newest confirmed fact). Returns the new id. 42501 for a fact the caller does not reach (or none), 22023 for an archived
+-- Edits a fact: a new row with the new claim and value supersedes it, and the old row is kept as it was. The new row keeps the key, is a
+-- staff entry that keeps the document, location and quote as the reference that was corrected (ruling T3-a), and is confirmed by the editor
+-- with the note, so it takes the old one's place in the profile (which never counts a superseded row again). Returns the new id. 42501 for a fact the caller does not reach (or none), 22023 for an archived
 -- workspace and a missing note, 23505 for a row already superseded (edit its newest version), 23514 as grant_fact_add. Audited.
 create function public.grant_fact_edit(p_fact_id bigint, p_claim text, p_value jsonb, p_note text) returns bigint
 language plpgsql security definer set search_path = ''
@@ -243,7 +252,7 @@ begin
 
   insert into public.grant_facts (client_id, workspace_id, field_key, claim, value, source, document_id, location, quote, state, confirmed_by,
                                   confirmed_at, confirm_note, checked_on, valid_until, supersedes_id, created_by)
-  values (v_old.client_id, v_old.workspace_id, v_old.field_key, btrim(p_claim), v_value, v_old.source, v_old.document_id, v_old.location,
+  values (v_old.client_id, v_old.workspace_id, v_old.field_key, btrim(p_claim), v_value, 'staff_entry', v_old.document_id, v_old.location,
           v_old.quote, 'confirmed', (select auth.uid()), now(), v_note, current_date, private.grant_fact_valid_until(v_old.field_key, v_value),
           v_old.id, (select auth.uid()))
   returning id into v_id;
@@ -261,13 +270,14 @@ grant execute on function public.grant_fact_add(bigint, text, text, jsonb, text,
   public.grant_fact_reject(bigint, text), public.grant_fact_edit(bigint, text, jsonb, text) to authenticated;
 
 -- ---------------------------------------------------------------- the service role: the extraction's save and the daily expiry
+-- In public, as ai_usage_add and statement_read_claim: the worker's client reaches no private function (ruling P7).
 
 -- Saves an extraction run's facts, each unconfirmed from its document: p_facts is an array of {workspace_id, document_id, field_key, claim,
 -- value, location, quote, extraction_confidence}. Returns how many were saved. 22023 for a missing run id or facts that are not an array,
 -- 23502 for a workspace that does not exist, 23503 for a document not linked to the fact's workspace, 23514 as the table's checks (a
 -- missing location or quote, a key not in the catalogue). The worker checks each value with its key's schema first (Task 7). Audited once
 -- per workspace.
-create function private.grant_facts_save_extracted(p_run_id bigint, p_facts jsonb) returns int
+create function public.grant_facts_save_extracted(p_run_id bigint, p_facts jsonb) returns int
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -301,7 +311,7 @@ $$;
 
 -- Sets every unconfirmed or confirmed fact past its valid_until to expired and returns how many (the daily job; its notice and the
 -- re-checks are Task 18's and Task 20's). Audited once per workspace.
-create function private.grant_facts_expire() returns int
+create function public.grant_facts_expire() returns int
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -323,6 +333,5 @@ begin
 end;
 $$;
 
-revoke execute on function private.grant_facts_save_extracted(bigint, jsonb), private.grant_facts_expire()
-  from public, anon, authenticated, service_role;
-grant execute on function private.grant_facts_save_extracted(bigint, jsonb), private.grant_facts_expire() to service_role;
+revoke execute on function public.grant_facts_save_extracted(bigint, jsonb), public.grant_facts_expire() from public, anon, authenticated;
+grant execute on function public.grant_facts_save_extracted(bigint, jsonb), public.grant_facts_expire() to service_role;

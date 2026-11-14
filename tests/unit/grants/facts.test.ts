@@ -14,6 +14,12 @@ describe("FACT_CATALOGUE", () => {
     expect(FACT_CATALOGUE.state.schema.safeParse("TX").success).toBe(true);
   });
 
+  it("takes the states, DC and the five inhabited territories", () => {
+    for (const code of ["PR", "GU", "VI", "AS", "MP", "DC", "WY"]) expect(FACT_CATALOGUE.state.schema.safeParse(code).success, code).toBe(true);
+    expect(FACT_CATALOGUE.state.schema.safeParse("XX").success).toBe(false);
+    expect(FACT_CATALOGUE.service_area.schema.safeParse(["PR", "VI"]).success).toBe(true);
+  });
+
   it("types the size keys: counts with their basis, cents with their years, and a cited size standard", () => {
     expect(FACT_CATALOGUE.employees.schema.safeParse({ count: 12, basis: "average of the last 24 months" }).success).toBe(true);
     expect(FACT_CATALOGUE.employees.schema.safeParse({ count: -1, basis: "payroll" }).success).toBe(false);
@@ -50,14 +56,14 @@ describe("the database's copies of the keys", () => {
   const sql = readFileSync(MIGRATION, "utf8");
 
   it("grant_facts.field_key's check lists exactly the catalogue's keys, in order", () => {
-    const lists = [...sql.matchAll(/-- the fact keys\n\s*constraint grant_facts_field_key_check check \(field_key in \(([^)]*)\)\)/g)].map((m) => keysIn(m[1]!));
+    const lists = [...sql.matchAll(/-- the fact keys\r?\n\s*constraint grant_facts_field_key_check check \(field_key in \(([^)]*)\)\)/g)].map((m) => keysIn(m[1]!));
     expect(lists, "the migration holds the key list once").toHaveLength(1);
     expect(lists[0]).toEqual(Object.keys(FACT_CATALOGUE));
   });
 
-  it("private.grant_fact_valid_until derives an end for exactly the keys that expire, by the same rule", () => {
+  it("private.grant_fact_valid_until's two key lists equal the catalogue's keys with expires fiscal_year and date_field, in order", () => {
     const rule = (kind: string) => {
-      const m = sql.match(new RegExp(`-- expires: ${kind}\\n\\s*when p_key in \\(([^)]*)\\)`));
+      const m = sql.match(new RegExp(`-- expires: ${kind}\\r?\\n\\s*when p_key in \\(([^)]*)\\)`));
       expect(m, kind).not.toBeNull();
       return keysIn(m![1]!);
     };

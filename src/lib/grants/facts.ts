@@ -3,7 +3,6 @@
 // grant_facts.field_key check list, and `expires` mirrors private.grant_fact_valid_until (tests/unit/grants/facts.test.ts keeps all three
 // equal). No SSN, EIN, UEI or account number is collected (spec §4.2.1).
 import { z } from "zod";
-import { STATES } from "@/lib/funding/intake";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 
 export type WizardStep = "organization" | "financial" | "goals" | "capacity";
@@ -13,6 +12,13 @@ export const ENTITY_TYPES = [
   "tribal_government", "tribal_org", "government", "school_district", "college_public", "college_private", "individual", "other",
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
+
+// the states, DC and the five inhabited territories, all eligible for federal grants
+export const STATES = [
+  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS",
+  "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI",
+  "WY", "PR", "GU", "VI", "AS", "MP",
+] as const;
 
 const text = z.string().trim().min(1).max(4000);
 const short = z.string().trim().min(1).max(200);
@@ -98,4 +104,5 @@ export type FactRow = {
   state: "unconfirmed" | "confirmed" | "rejected" | "expired";
   created_at: string;
   valid_until: string | null;
+  supersedes_id: number | null; // the row this one replaced by an edit; that row never counts again
 };

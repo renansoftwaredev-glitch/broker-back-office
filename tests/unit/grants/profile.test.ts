@@ -4,9 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { FactRow } from "@/lib/grants/facts";
 import { buildProfile } from "@/lib/grants/profile";
 
-const f = (id: number, field_key: FactRow["field_key"], value: unknown, state: FactRow["state"], created_at: string, valid_until: string | null = null): FactRow => ({
-  id, field_key, value, state, created_at, valid_until,
-});
+const f = (id: number, field_key: FactRow["field_key"], value: unknown, state: FactRow["state"], created_at: string, valid_until: string | null = null,
+           supersedes_id: number | null = null): FactRow => ({ id, field_key, value, state, created_at, valid_until, supersedes_id });
 
 describe("buildProfile", () => {
   it("prefers the newest confirmed fact and ignores rejected and expired", () => {
@@ -29,6 +28,15 @@ describe("buildProfile", () => {
   it("breaks a tie in time by the newer id", () => {
     const p = buildProfile([f(7, "state", "TX", "confirmed", "2026-02-01T10:00:00+00:00"), f(8, "state", "OK", "confirmed", "2026-02-01T10:00:00+00:00")], "2026-11-13");
     expect(p.get("state")?.factId).toBe(8);
+  });
+
+  it("never brings back a row an edit superseded, even when the edit is rejected", () => {
+    // confirmed A ("TX") edited into A2 ("OK"), then A2 rejected: no state, not A's
+    const edited = [f(1, "state", "TX", "confirmed", "2026-01-01"), f(2, "state", "OK", "rejected", "2026-02-01", null, 1)];
+    expect(buildProfile(edited, "2026-11-13").has("state")).toBe(false);
+    // an older row nobody superseded still counts
+    const p = buildProfile([f(5, "state", "NV", "unconfirmed", "2025-12-01"), ...edited], "2026-11-13");
+    expect(p.get("state")).toEqual({ key: "state", factId: 5, value: "NV", confirmed: false });
   });
 
   it("skips a value its key's schema refuses, as if it were missing", () => {

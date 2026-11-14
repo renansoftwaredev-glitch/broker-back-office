@@ -1,6 +1,7 @@
 // Grant intelligence Task 3 (spec §5.1, §7.1, F1): the Grants.gov applicant codes, and the applicant's own codes from its entity type alone.
 // codes lists every category the type may fall in. A program that allows only some of them needs another check to decide: for a for-profit,
 // 22 or 23 is settled only by the small_business_size comparator (Task 19) against the program's rule. Nothing here reads a size fact.
+// forProfit is null for `other`: whether such an organization is a for-profit is not known.
 import type { EntityType, FactKey } from "./facts";
 import type { ProfileEntry } from "./profile";
 
@@ -46,9 +47,9 @@ const BY_TYPE: Record<EntityType, string[]> = {
   other: ["25"],
 };
 
-export function applicantCodesFor(profile: Map<FactKey, ProfileEntry>): { codes: string[]; forProfit: boolean; factIds: number[]; confirmed: boolean } | null {
+export function applicantCodesFor(profile: Map<FactKey, ProfileEntry>): { codes: string[]; forProfit: boolean | null; factIds: number[]; confirmed: boolean } | null {
   const entry = profile.get("entity_type");
   const codes = entry && typeof entry.value === "string" && Object.hasOwn(BY_TYPE, entry.value) ? BY_TYPE[entry.value as EntityType] : undefined;
   if (!entry || !codes) return null;
-  return { codes: [...codes], forProfit: codes === FOR_PROFIT, factIds: [entry.factId], confirmed: entry.confirmed };
+  return { codes: [...codes], forProfit: entry.value === "other" ? null : codes === FOR_PROFIT, factIds: [entry.factId], confirmed: entry.confirmed };
 }
