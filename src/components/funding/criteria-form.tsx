@@ -10,7 +10,7 @@ import { saveCriteria } from "@/lib/actions/lenders";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { CRITERIA, type CriterionKey, type CriterionValue, criterionFormValue, criterionWords, dayWords, ENTITY_TYPES } from "@/lib/funding/lenders";
 import { isRecord } from "@/lib/record";
-import { CLASS_LABELS, VAULT_CLASSES } from "@/lib/vault/files";
+import { CLASS_LABELS, OFFERED_CLASSES } from "@/lib/vault/files";
 
 // A lender's criteria per product (Funding Task 21, spec §5.3; FR41): each stated criterion with where it comes from and the day it was
 // checked (DL §9.3), and the form for one product, which asks for both beside every criterion it states.
@@ -150,7 +150,7 @@ function CriteriaForm({ clientId, lenderId, row: r, products }: { clientId: numb
         const named = (label: string) => ({ label, "aria-label": `${label} (${c.label})` });
         let input;
         if (c.kind === "entity") input = checks(c.key, ENTITY_TYPES, (o) => o);
-        else if (c.kind === "documents") input = checks(c.key, VAULT_CLASSES, (o) => CLASS_LABELS[o as keyof typeof CLASS_LABELS]);
+        else if (c.kind === "documents") input = checks(c.key, OFFERED_CLASSES, (o) => CLASS_LABELS[o as keyof typeof CLASS_LABELS]);
         else if (c.kind === "choice")
           input = (
             <SelectField {...named("Value")} id={id} error={valueError} defaultValue={value as string}>

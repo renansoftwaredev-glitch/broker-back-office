@@ -8,7 +8,7 @@ import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 import { fromBase64, seal } from "@/lib/vault/crypto";
-import { CLASS_LABELS, documentContext, isPlainText, sniffType, VAULT_CLASSES, type VaultClass } from "@/lib/vault/files";
+import { CLASS_LABELS, documentContext, isPlainText, OFFERED_CLASSES, sniffType, type VaultClass } from "@/lib/vault/files";
 
 // Moved to lib/vault/files so pure code can use it; other forms still import it from here.
 export { CLASS_LABELS };
@@ -35,7 +35,7 @@ export function VaultUpload({
   contactId,
   opportunityId,
   lenderId,
-  classes = VAULT_CLASSES,
+  classes = OFFERED_CLASSES,
 }: {
   clientId: number;
   contactId: number | null;

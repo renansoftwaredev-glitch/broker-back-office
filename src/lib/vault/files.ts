@@ -21,6 +21,9 @@ export const VAULT_CLASSES = [
   "grant_evidence", // grants Task 2: a grant upload, bound to its workspace's company (retention from the grant policies, not a period)
 ] as const;
 export type VaultClass = (typeof VAULT_CLASSES)[number];
+// The classes the general vault upload and the lender checklist offer. Grant evidence is uploaded only from a grant workspace, which
+// binds it to the workspace's company (grants Task 11); a general upload would have no company and no grant retention.
+export const OFFERED_CLASSES: readonly VaultClass[] = VAULT_CLASSES.filter((c) => c !== "grant_evidence");
 
 // What each class is called to staff and clients; lives here, not in the upload form, so pure code (lender matching) can use it too.
 export const CLASS_LABELS: Record<VaultClass, string> = {

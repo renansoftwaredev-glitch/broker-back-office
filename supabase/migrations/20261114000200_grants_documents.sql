@@ -5,8 +5,9 @@
 --  * grant_documents: a vault document linked to a workspace. Two composite foreign keys carry the company, so the workspace and the
 --    document are the same company's for every writer, the superuser included. Members read the links of the workspaces they reach.
 --  * grant_settings: one row per agency, its rule for files not scanned for malware (no row: ask).
---  * grant_document_link ("Use as grant evidence"), private.grant_document_bind_upload (the upload path, Task 11),
---    grant_document_read_unscanned ("Read it anyway") and grant_settings_save (owners and admins, GR004), each audited.
+--  * grant_document_link ("Use as grant evidence"; an existing document needs the vault power and a class that may be grant evidence,
+--    fix round 1, ruling T2-a), private.grant_document_bind_upload (the upload path, Task 11), grant_document_read_unscanned ("Read it
+--    anyway") and grant_settings_save (owners and admins, GR004), each audited.
 --  * private.grant_document_reachable and vault_open: staff open the documents linked to the workspaces they reach. Shared vault code:
 --    flagged for the merge with the funding lanes.
 
@@ -124,27 +125,37 @@ revoke execute on function private.grant_document_reachable(bigint) from public,
 -- ---------------------------------------------------------------- linking
 
 -- "Use as grant evidence": links a vault document of the workspace's company and returns the link's id. 42501 for a workspace the caller
--- does not reach (or none). GR001 for a document of another client (or none), one bound to another company, one whose contact or deal is
--- another company's, and one that names no company at all (no contact, no deal, no upload binding). 23505 when it is linked already,
--- 23514 for a kind not on the list. A document with no company yet takes the workspace's. Audited.
+-- does not reach (or none), and for an existing document when the caller has no vault power over the client (owners, admins and staff
+-- with the vault grant; ruling T2-a), because a link opens the document to every staff member of the workspace. A grant_evidence upload
+-- that grant_document_bind_upload bound to this company needs none. GR001 for a document of another client (or none), one bound to
+-- another company, one whose contact or deal is another company's, and one that names no company at all (no contact, no deal, no upload
+-- binding). 22023 for an archived workspace, a disposed document and the classes that are never grant evidence. 23505 when it is linked
+-- already, 23514 for a kind not on the list. A document with no company yet takes the workspace's. Audited.
 create function public.grant_document_link(p_workspace_id bigint, p_vault_document_id bigint, p_kind text) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_client bigint;
   v_company bigint;
+  v_workspace_status text;
+  v_class text;
+  v_status text;
   v_doc_company bigint;
   v_contact_company bigint;
   v_deal_company bigint;
   v_id bigint;
 begin
-  select w.client_id, w.company_id into v_client, v_company
+  select w.client_id, w.company_id, w.status into v_client, v_company, v_workspace_status
   from public.grant_workspaces w where w.id = p_workspace_id and w.id in (select private.grant_workspace_ids());
   if not found then
     raise exception 'workspace not found' using errcode = '42501';
   end if;
+  if v_workspace_status <> 'active' then
+    raise exception 'This grant workspace is archived.' using errcode = '22023';
+  end if;
 
-  select d.company_id, k.company_id, o.company_id into v_doc_company, v_contact_company, v_deal_company
+  select d.class, d.status, d.company_id, k.company_id, o.company_id
+    into v_class, v_status, v_doc_company, v_contact_company, v_deal_company
   from public.vault_documents d
   left join public.contacts k on k.client_id = d.client_id and k.id = d.contact_id
   left join public.opportunities o on o.client_id = d.client_id and o.id = d.opportunity_id
@@ -157,6 +168,19 @@ begin
      or coalesce(v_deal_company, v_company) <> v_company
      or num_nonnulls(v_doc_company, v_contact_company, v_deal_company) = 0 then
     raise exception 'This document belongs to another company or to none.' using errcode = 'GR001';
+  end if;
+  if v_status = 'disposed' then
+    raise exception 'This document has been disposed of.' using errcode = '22023';
+  end if;
+  -- a person's identity and credit records, and the credit repair files, never go to a grant workspace (ruling T2-a)
+  if v_class in ('identity', 'credit_report', 'croa_document', 'dispute_letter', 'consent_record') then
+    raise exception 'This kind of document cannot be used as grant evidence.' using errcode = '22023';
+  end if;
+  -- (is not distinct from: an unbound upload, company null, is an existing document like any other)
+  if not (v_class = 'grant_evidence' and v_doc_company is not distinct from v_company)
+     and v_client not in (select private.vault_client_ids()) then
+    raise exception 'Only owners, admins and staff with the vault grant can use an existing vault document as grant evidence.'
+      using errcode = '42501';
   end if;
 
   update public.vault_documents d set company_id = v_company where d.id = p_vault_document_id and d.company_id is null;
@@ -220,22 +244,33 @@ revoke execute on function private.grant_document_bind_upload(bigint, bigint) fr
 -- ---------------------------------------------------------------- files not scanned for malware (F3)
 
 -- "Read it anyway" on a linked document that has not been scanned. 42501 for a link of a workspace the caller does not reach (or none);
--- GR010 when the agency's rule is block; 22023 for a file that is not unscanned (an infected or failed scan is never read, a clean one
--- needs no choice). Otherwise records who chose and when, once, audited with the rule it was made under.
+-- 22023 for an archived workspace or a disposed document; GR010 when the agency's rule is block; 22023 for a file that is not unscanned
+-- (an infected or failed scan is never read, a clean one needs no choice). Otherwise records who chose and when, once, audited with the
+-- rule it was made under.
 create function public.grant_document_read_unscanned(p_grant_document_id bigint) returns void
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_client bigint;
   v_scan text;
+  v_workspace_status text;
+  v_status text;
   v_policy text;
 begin
-  select g.client_id, g.scan_status into v_client, v_scan
+  select g.client_id, g.scan_status, w.status, d.status into v_client, v_scan, v_workspace_status, v_status
   from public.grant_documents g
+  join public.grant_workspaces w on w.id = g.workspace_id
+  join public.vault_documents d on d.id = g.vault_document_id
   where g.id = p_grant_document_id and g.workspace_id in (select private.grant_workspace_ids())
-  for update;
+  for update of g;
   if not found then
     raise exception 'document not found' using errcode = '42501';
+  end if;
+  if v_workspace_status <> 'active' then
+    raise exception 'This grant workspace is archived.' using errcode = '22023';
+  end if;
+  if v_status = 'disposed' then
+    raise exception 'This document has been disposed of.' using errcode = '22023';
   end if;
   v_policy := coalesce((select s.unscanned_policy from public.grant_settings s join public.clients c on c.agency_id = s.agency_id
                         where c.id = v_client), 'ask');

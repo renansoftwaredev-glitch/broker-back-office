@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(64);
+select plan(76);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -16,24 +16,28 @@ end $$;
 
 -- Grant intelligence Task 2 (spec §4.3, §7.2, §8, §11; R1, F3): vault documents bound to one company, linked to that company's grant
 -- workspace, opened by the workspace's staff, and the agency's rule for files not scanned for malware. Fixtures (superuser; rolled back):
--- agency 1: O owner, S1 and S2 staff assigned to client F (funding pack); companies X and Y in F with contacts cX and cY, a deal of X
--- with no contact and a deal of Y whose contact is cX. Agency 2: O2 owner of client G, with company Z. F's vault documents: Dx (cX,
--- stored, with its secret row), Dy (cY), Dn (no contact, no deal), Dd (X's deal), Dxy (cX on Y's deal); and a value whose id is Dx's
--- id. Workspaces Wx (S1) and Wy (S2).
+-- agency 1: O owner, S1 and S2 staff assigned to client F (funding pack), S3 staff on F with F's vault grant; companies X and Y in F
+-- with contacts cX and cY, a deal of X with no contact and a deal of Y whose contact is cX. Agency 2: O2 owner of client G, with company
+-- Z. F's vault documents: Dx (cX, stored, with its secret row), Dy (cY), Dn (no contact, no deal), Dd (X's deal), Dxy (cX on Y's deal),
+-- and cX's identity document Di, bank statement Db and disposed document Dp; and a value whose id is Dx's id. Workspaces Wx (S1, S3)
+-- and Wy (S2).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
-  ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666');
+  ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a
   join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
                ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+               ('agency-1', '55555555-5555-5555-5555-555555555555', 'staff'),
                ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
                ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name, pack_key)
   select a.id, v.c, 'funding' from agencies a join (values ('agency-1', 'F'), ('agency-2', 'G')) v (n, c) on v.n = a.name;
 insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, v.u::uuid from clients c,
-    (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) v (u) where c.name = 'F';
+    (values ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666')) v (u)
+  where c.name = 'F';
+insert into client_grants (client_id, user_id, kind) select id, '55555555-5555-5555-5555-555555555555', 'vault' from clients where name = 'F';
 insert into companies (client_id, name) select c.id, v.n from clients c, (values ('X'), ('Y')) v (n) where c.name = 'F';
 insert into companies (client_id, name) select id, 'Z' from clients where name = 'G';
 insert into contacts (client_id, company_id, first_name) select client_id, id, 'c' || name from companies where name in ('X', 'Y');
@@ -52,6 +56,12 @@ insert into vault_documents (client_id, contact_id, opportunity_id, class, file_
     (4, null, (select id from opportunities where name = 'deal X')),
     (5, (select id from contacts where first_name = 'cX'), (select id from opportunities where name = 'deal Y'))) v (n, contact, deal)
   where c.name = 'F';
+insert into vault_documents (client_id, contact_id, class, file_name, mime, size_bytes, status, disposed_at, source, storage_path)
+  select k.client_id, k.id, v.class, v.name, 'application/pdf', 10, v.status, case when v.status = 'disposed' then now() end, 'staff',
+         k.client_id || '/' || gen_random_uuid()
+  from contacts k, (values ('identity', 'identity-1.pdf', 'stored'), ('bank_statement', 'bank-statement-1.pdf', 'stored'),
+                           ('business_document', 'business-document-6.pdf', 'disposed')) v (class, name, status)
+  where k.first_name = 'cX';
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version)
   select client_id, id, '\x01aa', 'v1' from vault_documents where file_name = 'business-document-1.pdf';
 insert into vault_values (id, client_id, contact_id, kind, last4) overriding system value
@@ -66,7 +76,10 @@ select (select id from clients where name = 'F') as f, (select agency_id from cl
        (select id from vault_documents where file_name = 'business-document-2.pdf') as dy,
        (select id from vault_documents where file_name = 'business-document-3.pdf') as dn,
        (select id from vault_documents where file_name = 'business-document-4.pdf') as dd,
-       (select id from vault_documents where file_name = 'business-document-5.pdf') as dxy;
+       (select id from vault_documents where file_name = 'business-document-5.pdf') as dxy,
+       (select id from vault_documents where file_name = 'identity-1.pdf') as di,
+       (select id from vault_documents where file_name = 'bank-statement-1.pdf') as db,
+       (select id from vault_documents where file_name = 'business-document-6.pdf') as dp;
 grant select on fx to authenticated;
 -- the workspaces and links the tests make, by name
 create temp table ids (name text, id bigint);
@@ -87,12 +100,18 @@ $$;
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-insert into ids select 'Wx', grant_workspace_create(f, x, cx, array['44444444-4444-4444-4444-444444444444']::uuid[]) from fx;
+insert into ids select 'Wx', grant_workspace_create(f, x, cx, array['44444444-4444-4444-4444-444444444444', '55555555-5555-5555-5555-555555555555']::uuid[])
+  from fx;
 insert into ids select 'Wy', grant_workspace_create(f, y, cy, array['66666666-6666-6666-6666-666666666666']::uuid[]) from fx;
 
 -- ---------------------------------------------------------------- "Use as grant evidence": only the workspace's own company (R1)
 
+-- ruling T2-a: a link opens the document to the workspace's staff, so an existing document is linked only with the vault power
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dx from fx), 'business_plan')$$, '42501',
+  'Only owners, admins and staff with the vault grant can use an existing vault document as grant evidence.',
+  'a staffer without the vault grant cannot link an existing document of X');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$insert into ids select 'gDx', grant_document_link(pg_temp.id('Wx'), (select dx from fx), 'business_plan')$$,
   'X doc links to X workspace');
 select lives_ok($$insert into ids select 'gDd', grant_document_link(pg_temp.id('Wx'), (select dd from fx), 'project_budget')$$,
@@ -104,12 +123,20 @@ select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dxy from
   'X''s contact on Y''s deal is refused: the deal makes it Y''s too');
 select throws_ok($$select grant_document_link(pg_temp.id('Wx'), -1, 'other')$$, 'GR001', null, 'a document that does not exist reads the same');
 select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dx from fx), 'other')$$, '23505', null, 'a document links to a workspace once');
-select is((select scan_status || ' ' || text_status || ' ' || kind || ' ' || (linked_by = '44444444-4444-4444-4444-444444444444')
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select di from fx), 'other')$$, '22023',
+  'This kind of document cannot be used as grant evidence.', 'an owner cannot use an identity document');
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dp from fx), 'other')$$, '22023', 'This document has been disposed of.',
+  'nor a disposed one');
+select is((select scan_status || ' ' || text_status || ' ' || kind || ' ' || (linked_by = '11111111-1111-1111-1111-111111111111')
            || ' ' || (unscanned_ack_at is null) from grant_documents where vault_document_id = (select dx from fx)),
   'unscanned pending business_plan true true', 'new link is unscanned, never clean; its text waits; it says who linked it');
 select is((select company_id from vault_documents where id = (select dx from fx)), (select x from fx), 'the link binds the document to X');
-select is((select array_agg(vault_document_id order by id) from grant_documents), array[(select dx from fx), (select dd from fx)],
-  'S1 sees the two links of X''s workspace');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$insert into ids select 'gDb', grant_document_link(pg_temp.id('Wx'), (select db from fx), 'financial_statement')$$,
+  'a staffer with the vault grant links a bank statement');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is((select array_agg(vault_document_id order by id) from grant_documents),
+  array[(select dx from fx), (select dd from fx), (select db from fx)], 'S1 sees the links of X''s workspace');
 select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), dn, 'other' from fx$$,
   '42501', null, 'members write links only through the functions');
 
@@ -123,12 +150,13 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
 select throws_ok($$select grant_document_link(pg_temp.id('Wy'), (select dy from fx), 'other')$$, '42501', null, 'nor an owner without MFA');
 reset role;
 select is((select array_agg(action || ' ' || (after ->> 'vault_document_id') order by id) from audit_log where object_type = 'grant_document'),
-  array['grant_document.link ' || (select dx from fx), 'grant_document.link ' || (select dd from fx)], 'each link is audited');
+  array['grant_document.link ' || (select dx from fx), 'grant_document.link ' || (select dd from fx), 'grant_document.link ' || (select db from fx)],
+  'each link is audited');
 
 -- ---------------------------------------------------------------- the keys hold for every writer (as superuser)
 
 select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), dy, 'other' from fx$$,
-  '23503', null, 'FK refuses a raw insert across companies');
+  '23503', null, 'FK refuses a raw insert across companies'); -- Dy has no company yet here
 select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wy'), dd, 'other' from fx$$,
   '23503', null, 'FK refuses a raw insert into another company''s workspace');
 select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, null, pg_temp.id('Wx'), dn, 'other' from fx$$,
@@ -138,6 +166,10 @@ select throws_ok($$update vault_documents set company_id = (select y from fx) wh
 select throws_ok($$update vault_documents set company_id = null where id = (select dx from fx)$$, 'GR002', null, '... nor lose it');
 select lives_ok($$update vault_documents set company_id = (select y from fx) where id = (select dy from fx)$$,
   'an unlinked document''s company can be set');
+select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), dy, 'other' from fx$$,
+  '23503', null, 'Dy now bound to Y: a raw insert naming X finds no X document');
+select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, y, pg_temp.id('Wx'), dy, 'other' from fx$$,
+  '23503', null, '... and naming Y finds no Y workspace');
 select throws_ok($$update vault_documents set company_id = (select id from companies where name = 'Z') where id = (select dn from fx)$$,
   '23503', null, 'a document''s company is a company of its own client');
 
@@ -189,6 +221,10 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$select grant_settings_save((select agency from fx), 'block')$$, 'an owner chooses block');
 select throws_ok($$select grant_settings_save((select agency from fx), 'sometimes')$$, '23514', null, 'a rule not on the list is refused');
 select throws_ok($$update grant_settings set unscanned_policy = 'allow'$$, '42501', null, 'the rule changes only through grant_settings_save');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
+select throws_ok($$select grant_settings_save((select agency from fx), 'allow')$$, '42501', null, 'nor an owner without MFA');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select is((select count(*) from grant_settings), 0::bigint, 'another agency does not read this agency''s rule');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is((select unscanned_policy || ' ' || (updated_by = '11111111-1111-1111-1111-111111111111') from grant_settings), 'block true',
   'staff read the rule and who set it');
@@ -207,7 +243,13 @@ select is((select (unscanned_ack_by = '44444444-4444-4444-4444-444444444444') ||
 reset role;
 update grant_documents set scan_status = 'infected' where id = pg_temp.id('gDd');
 set local role authenticated;
-select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDd'))$$, '22023', null, 'an infected file is never read');
+select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDd'))$$, '22023', 'only an unscanned file is read this way',
+  'an infected file is never read');
+reset role;
+update vault_documents set status = 'disposed', disposed_at = now() where id = (select db from fx);
+set local role authenticated;
+select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDb'))$$, '22023', 'This document has been disposed of.',
+  'nor a disposed one');
 reset role;
 select is((select array_agg(action || ' ' || coalesce(before::text, '-') || ' ' || after::text order by id) from audit_log
            where action in ('grant_settings.save', 'grant_document.read_unscanned')),
@@ -225,6 +267,10 @@ insert into vault_documents (client_id, contact_id, class, file_name, mime, size
   select f, cy, 'grant_evidence', 'grant-evidence-2.pdf', 'application/pdf', 10, 'pending', 'staff', f || '/' || gen_random_uuid() from fx;
 insert into ids select 'Du', id from vault_documents where file_name = 'grant-evidence-1.docx';
 insert into ids select 'Du2', id from vault_documents where file_name = 'grant-evidence-2.pdf';
+-- a grant_evidence row on cX that no binding gave a company
+insert into vault_documents (client_id, contact_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select f, cx, 'grant_evidence', 'grant-evidence-4.pdf', 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid() from fx;
+insert into ids select 'Du3', id from vault_documents where file_name = 'grant-evidence-4.pdf';
 select throws_ok($$insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select f, 'grant_evidence', 'grant-evidence-3.docm', 'application/vnd.ms-word.document.macroEnabled.12', 10, 'pending', 'staff',
          f || '/' || gen_random_uuid() from fx$$, '23514', null, 'but not a macro-enabled one');
@@ -236,13 +282,27 @@ select lives_ok($$select private.grant_document_bind_upload(pg_temp.id('Wx'), pg
   'an upload with no contact takes the workspace''s company');
 select is((select company_id from vault_documents where id = pg_temp.id('Du')), (select x from fx), '... X');
 select lives_ok($$insert into ids select 'gDu', grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du'), 'registration')$$,
-  'and then links as X''s');
+  'and then any staff of the workspace links it, without the vault grant');
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du3'), 'other')$$, '42501', null,
+  'but a grant_evidence row no binding gave a company is an existing document: it needs the vault grant');
 select throws_ok($$select private.grant_document_bind_upload(pg_temp.id('Wx'), pg_temp.id('Du2'))$$, 'GR001', null,
   'an upload on Y''s contact is refused');
 select throws_ok($$select private.grant_document_bind_upload(pg_temp.id('Wx'), (select dn from fx))$$, 'GR001', null,
   'an existing document of another class is refused: it links instead');
 select is((select array_agg(action || ' ' || object_id order by id) from audit_log where action = 'grant_document.upload'),
   array['grant_document.upload ' || pg_temp.id('Du')], 'the binding is audited');
+
+-- ---------------------------------------------------------------- an archived workspace takes no link and reads nothing
+
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_workspace_archive(pg_temp.id('Wx'));
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dn from fx), 'other')$$, '22023', 'This grant workspace is archived.',
+  'an archived workspace takes no link');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDx'))$$, '22023', 'This grant workspace is archived.',
+  'and reads no unscanned file');
+reset role;
 
 -- ---------------------------------------------------------------- privileges
 
