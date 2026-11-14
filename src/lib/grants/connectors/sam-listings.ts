@@ -25,25 +25,26 @@ const INSTRUMENT_OF: Readonly<Record<string, Instrument | null>> = {
   F008: "other", F009: "other", F010: "other",
   N001: null, N002: null, N003: null, N004: null, N005: null, N006: null, N007: null,
 };
-/** The assistance type codes that are grants: F001 Grant and F002 Cooperative Agreement (the table's is_grant counts both). Never a loan, payment or service. */
-export const SAM_GRANT_TYPES: readonly string[] = ["F001", "F002"];
+/** The assistance type codes that are grants: those the mapper turns into "grant" or "cooperative_agreement" (the table's is_grant counts both), so the two never differ. */
+export const SAM_GRANT_TYPES: readonly string[] = Object.keys(INSTRUMENT_OF).filter((c) => INSTRUMENT_OF[c] === "grant" || INSTRUMENT_OF[c] === "cooperative_agreement");
 
 /**
  * The docs' "Eligible Award Applicant Types" (44 entity-type codes) to Grants.gov's two-digit applicant codes (spec §5.1). Only a clear
- * counterpart maps to a specific code; a nonprofit or a for-profit may hold either narrower Grants.gov status, so it maps to both; a type with
+ * counterpart maps to a specific code; a nonprofit or a for-profit may hold either narrower Grants.gov status, so it maps to both (a nonprofit
+ * may also be a private university, 20, and a state agency a public university, 06: Grants.gov's 12 and 13 exclude higher education); a type with
  * no counterpart (federal, territory, interstate, foreign, "Local", "State"...) is 25, "Others: see the eligibility text", so the hard
  * applicant rule built from these codes never rejects an applicant on a guess.
  */
 export const SAM_APPLICANT_TO_CODE: Readonly<Record<string, readonly string[]>> = {
   ET11010: ["99"], ET11020: ["99"],
   ET21010: ["25"],
-  ET22010: ["00"], ET22020: ["25"], ET22030: ["00"], ET22040: ["25"], ET22050: ["25"],
+  ET22010: ["00"], ET22020: ["25"], ET22030: ["00", "06"], ET22040: ["25"], ET22050: ["25"],
   ET23010: ["07"], ET23020: ["11"], ET23030: ["08"],
   ET24010: ["02"], ET24020: ["01"], ET24030: ["05"], ET24040: ["05"], ET24050: ["25"],
   ET25010: ["08"], ET25020: ["04"], ET25030: ["04"], ET25040: ["04"], ET25050: ["04"], ET25060: ["04"], ET25070: ["04"],
   ET26010: ["25"], ET26020: ["25"], ET26030: ["25"], ET26040: ["25"],
   ET31010: ["25"], ET32010: ["25"], ET32020: ["25"], ET32030: ["25"], ET33010: ["25"],
-  ET41010: ["12", "13"], ET41020: ["12", "13"], ET41030: ["22", "23"],
+  ET41010: ["12", "13", "20"], ET41020: ["12", "13", "20"], ET41030: ["22", "23"],
   ET51060: ["25"], ET51100: ["21"], ET51120: ["23"],
   ET59010: ["21"], ET59020: ["25"], ET59060: ["21"], ET59070: ["21"], ET59080: ["21"], ET59999: ["25"],
 };
@@ -52,19 +53,17 @@ export const SAM_APPLICANT_TO_CODE: Readonly<Record<string, readonly string[]>> 
 // change on SAM.gov's side never blanks a stored value or drops a rule (Task 16 review 1, Important 1).
 const opt = <T extends z.ZodType>(t: T) => t.nullish();
 const str = (max: number) => opt(z.string().max(max));
-const award = opt(z.number().nonnegative().max(1e12));
 const Listing = z.object({
   assistanceListingId: z.string().regex(/^\d{2}\.[0-9A-Za-z]{2,6}$/),
   status: z.enum(["Active", "Inactive"]),
   title: z.string().max(1000).refine((s) => s.trim() !== ""),
-  programId: opt(z.string().regex(/^[0-9A-Za-z-]{8,64}$/)), // the id of the listing's own page (the docs' example: a 32-character hex id)
+  programId: z.string().regex(/^[0-9A-Za-z-]{8,64}$/), // the id of the listing's own page (the docs' example: a 32-character hex id); without it there is no page to link, so the listing is skipped
   publishedDate: opt(z.string()),
   programWebPage: opt(z.string()),
   federalOrganization: opt(z.object({ department: str(500), departmentCode: str(100), agency: str(500), agencyCode: str(100) })),
   overview: opt(z.object({ objective: opt(z.string()), assistanceListingDescription: opt(z.string()) })),
   financialInformation: opt(z.object({
     obligations: opt(z.array(z.object({ assistanceType: opt(z.object({ code: z.enum(Object.keys(INSTRUMENT_OF) as [string, ...string[]]) })) }))),
-    rangeAndAverageAssistance: opt(z.array(z.object({ fiscalYear: z.number().int(), minimumAwardAmount: award, maximumAwardAmount: award }))),
   })),
   criteriaForApplying: opt(z.object({
     applicant: opt(z.object({
@@ -88,7 +87,6 @@ const Envelope = z.object({
 const given = (s: string | null | undefined): s is string => s != null && s.trim() !== "";
 const text = (s: string | null | undefined): string | null => (given(s) ? s : null);
 const https = (u: string | null | undefined): string | null => (/^https:\/\/\S+$/.test(u?.trim() ?? "") && u!.trim().length <= 2000 ? u!.trim() : null);
-const cents = (n: number | null | undefined): number | null => (n == null ? null : Math.round(n * 100));
 
 /** One listing as the full normalized program record, or null when it does not parse. */
 export function mapListing(data: unknown): NormalizedOpportunity | null {
@@ -98,22 +96,20 @@ export function mapListing(data: unknown): NormalizedOpportunity | null {
   const id = l.assistanceListingId;
   const org = l.federalOrganization;
   const updated = l.publishedDate ? Date.parse(l.publishedDate) : NaN;
-  // the latest fiscal year that states any amount (the docs' example: 2026 is all null, 2025 has the range)
-  const range = [...(l.financialInformation?.rangeAndAverageAssistance ?? [])].sort((a, b) => b.fiscalYear - a.fiscalYear)
-    .find((r) => r.minimumAwardAmount != null || r.maximumAwardAmount != null);
   const instruments = [...new Set((l.financialInformation?.obligations ?? []).flatMap((o) => INSTRUMENT_OF[o.assistanceType?.code ?? ""] ?? []))].sort();
   return {
     source_key: "sam_listings", source_id: id, record_type: "program", backend: null, simpler_id: null, opportunity_number: null,
     title: l.title.trim(), funder_name: text(org?.agency) ?? text(org?.department), funder_code: text(org?.agencyCode) ?? text(org?.departmentCode),
-    // The docs name no page address. SAM.gov's own listing page is /fal/<programId>/view, UNVERIFIED until a record is opened; without a programId, the id.
-    official_url: `https://sam.gov/fal/${l.programId ?? id}/view`, additional_info_url: https(l.programWebPage),
+    // The docs name no page address. SAM.gov's own listing page is /fal/<programId>/view, UNVERIFIED until a record is opened (Task 26).
+    official_url: `https://sam.gov/fal/${l.programId}/view`, additional_info_url: https(l.programWebPage),
     instruments, source_status: l.status.toLowerCase(),
     open_date: null, // publishedDate is when the listing was published, not an application opening
     // a program has no deadline: the close fields travel together (T15-c)
     close_date: null, close_at: null, close_tz: null, close_time_basis: "unknown",
     close_date_text: text(l.assistanceApplication?.deadlines?.description),
     rolling: false, archive_date: null,
-    award_floor_cents: cents(range?.minimumAwardAmount), award_ceiling_cents: cents(range?.maximumAwardAmount),
+    // rangeAndAverageAssistance is the range of PAST awards, not an award floor or ceiling, and a rule would cite a field SAM does not have (T17-b)
+    award_floor_cents: null, award_ceiling_cents: null,
     total_funding_cents: null, expected_awards: null, // obligations are per assistance type and year, not one program total
     cost_sharing: null, // the docs' matching flags are not a stated requirement (the example has isApplicable false and matching true)
     applicant_codes: [...new Set((l.criteriaForApplying?.applicant?.types ?? []).flatMap((t) => SAM_APPLICANT_TO_CODE[t.code]!))].sort(),
@@ -122,6 +118,7 @@ export function mapListing(data: unknown): NormalizedOpportunity | null {
     description: text(l.overview?.objective) ?? text(l.overview?.assistanceListingDescription),
     activities: null, submission_text: text(l.assistanceApplication?.applicationProcedure?.description),
     attachments: [],
+    // outside the content hash and only describes the source, so an unparseable date is null, not a shape error (T17-a)
     source_updated_at: Number.isNaN(updated) ? null : new Date(updated).toISOString(),
     // the listing as received, without its contacts (people's names, emails and phone numbers are not needed to show a program)
     raw: capRaw(Object.fromEntries(Object.entries(data as object).filter(([k]) => k !== "contacts"))),
@@ -143,7 +140,8 @@ export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fe
   // The parsed JSON body of a 200 answer. providerFetch turns any other status into a ProviderError (code and status only).
   async function call(n: number, deadline: number | undefined): Promise<unknown> {
     // URLSearchParams percent-encodes the key; the URL lives only in this frame and is never passed to anything that logs or throws it
-    const query = new URLSearchParams({ api_key: key, pageSize: String(PAGE_SIZE), pageNumber: String(n), status: "Active" });
+    // api_key last: a log that truncates the URL would then cut the key off, not print its start
+    const query = new URLSearchParams({ pageSize: String(PAGE_SIZE), pageNumber: String(n), status: "Active", api_key: key });
     const url = `${testBase("SAM_BASE_URL") ?? ORIGIN}/assistance-listings/v1/search?${query}`; // refused in production when set (Task 89)
     for (let attempt = 0; ; attempt++) {
       try {
@@ -159,7 +157,8 @@ export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fe
           throw new ProviderError("SAM_SHAPE", response.status, true, null); // read in full but not JSON: a shape change
         }
       } catch (error) {
-        const wait = error instanceof ProviderError && error.code.endsWith("_SHAPE") ? null : retryWait(error, attempt, deadline);
+        // never a 429 (a daily quota does not clear in seconds) and never a shape error; anything else retries at most 3 times, so one page() makes at most 4 calls
+        const wait = error instanceof ProviderError && (error.code.endsWith("_SHAPE") || error.status === 429) ? null : retryWait(error, attempt, deadline);
         if (wait === null) throw error;
         await new Promise((resolve) => setTimeout(resolve, wait));
       }
@@ -171,10 +170,13 @@ export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fe
     async page(n, deadline) {
       if (!Number.isSafeInteger(n) || n < 1) throw new RangeError("Pages start at 1.");
       const envelope = Envelope.safeParse(await call(n, deadline));
-      // The docs disagree on whether pageNumber starts at 0 or 1 (table: 0; OpenAPI file and examples: 1), so the answer must be the page asked for:
-      // a mismatch would otherwise skip or repeat a page without a sound.
-      if (!envelope.success || envelope.data.pageNumber !== n) throw new ProviderError("SAM_SHAPE", 200, true, null);
-      const { assistanceListingsData: data, totalPages } = envelope.data;
+      if (!envelope.success) throw new ProviderError("SAM_SHAPE", 200, true, null);
+      const { assistanceListingsData: data, totalPages, totalRecords, pageSize } = envelope.data;
+      // The docs disagree on whether pageNumber starts at 0 or 1 (table: 0; OpenAPI file and examples: 1), and an API that is 0-based echoes the
+      // number it was sent. So the answer must echo the page asked for, state the size asked for (no silent cap), and hold exactly the records
+      // that page holds in a 1-based list (a full page before the last, the rest on the last): a 0-based API serves a short page 2 and fails here.
+      const expected = Math.min(pageSize, Math.max(0, totalRecords - (n - 1) * pageSize));
+      if (envelope.data.pageNumber !== n || pageSize !== PAGE_SIZE || (n <= totalPages && data.length !== expected)) throw new ProviderError("SAM_SHAPE", 200, true, null);
       const records = data.map(mapListing).filter((r) => r !== null);
       return { records, totalPages, skipped: data.length - records.length };
     },

@@ -31,9 +31,9 @@ export default defineConfig({
       DNS_BASE_URL: "http://127.0.0.1:9", // Task R6c-2: a test that checks a domain's records starts mocks/dns.ts and points this there
       GRANTS_GOV_BASE_URL: "http://127.0.0.1:9", // grants Task 15: the connector's tests hand it fetchImpl with the recorded fixtures
       SIMPLER_GRANTS_API_KEY: "", // a key in the terminal must never switch a test to the Simpler backend
-      SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9",
+      SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9", // grants Task 16: same for the Simpler backend (fixtures built from the docs)
       SAM_BASE_URL: "http://127.0.0.1:9", // grants Task 17: and SAM.gov (fixture built from the docs)
-      SAM_API_KEY: "", // a key in the terminal must never reach a test // grants Task 16: same for the Simpler backend (fixtures built from the docs)
+      SAM_API_KEY: "", // a key in the terminal must never reach a test
     },
   },
 });

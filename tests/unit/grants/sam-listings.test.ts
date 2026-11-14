@@ -28,7 +28,7 @@ const available = (key: string | null, fetchImpl?: typeof fetch) => {
   if (!sam.available) throw new Error("expected an available connector");
   return sam;
 };
-const page1 = (b: Json = body()): Json => ({ ...b, pageNumber: 1 });
+const page1 = (b: Json = body()): Json => ({ ...b, pageNumber: 1, pageSize: 1000 });
 
 describe("samListings without a key", () => {
   it.each([null, "", "   "])("is unavailable for %j, and makes no request", (key) => {
@@ -55,7 +55,7 @@ describe("the mapper", () => {
       official_url: "https://sam.gov/fal/18aa264962af4fa0b73c40ab1f2f9202/view", source_status: "active",
       additional_info_url: null, // the docs' example gives an http address, and the table takes https only
       instruments: ["grant"], rolling: false, open_date: null, archive_date: null, cost_sharing: null, expected_awards: null, total_funding_cents: null,
-      award_floor_cents: 20_000, award_ceiling_cents: 300_000, applicant_codes: ["25"], assistance_listings: ["10.080"],
+      award_floor_cents: null, award_ceiling_cents: null, applicant_codes: ["25"], assistance_listings: ["10.080"],
       close_date_text: "Please contact the program contact listed in the Information Contacts section below.",
       description: expect.stringMatching(/^To maintain and expand existing markets for dairy/), eligibility_text: expect.stringMatching(/^To be eligible, dairy producers must:/),
       locations: null, activities: null, submission_text: null, attachments: [], source_updated_at: "2025-11-07T18:56:43.719Z",
@@ -66,12 +66,11 @@ describe("the mapper", () => {
     expect(mapListing(listing())).toMatchObject({ close_date: null, close_at: null, close_tz: null, close_time_basis: "unknown" });
   });
 
-  it("falls back to the id's own address when the response has no programId, and to the department when it has no agency", () => {
+  it("falls back to the department when the response has no agency", () => {
     const l = listing();
-    delete l.programId;
     delete l.federalOrganization.agency;
     delete l.federalOrganization.agencyCode;
-    expect(mapListing(l)).toMatchObject({ official_url: "https://sam.gov/fal/10.080/view", funder_name: "AGRICULTURE, DEPARTMENT OF", funder_code: "1200" });
+    expect(mapListing(l)).toMatchObject({ funder_name: "AGRICULTURE, DEPARTMENT OF", funder_code: "1200" });
   });
 
   it("an https program page becomes additional_info_url", () => {
@@ -87,6 +86,11 @@ describe("the mapper", () => {
       return mapListing(l)!;
     };
     it("lists the two official grant-type codes: Grant and Cooperative Agreement", () => expect([...SAM_GRANT_TYPES]).toEqual(["F001", "F002"]));
+    it("is what the mapper reads: the codes that map to grant or cooperative_agreement are exactly SAM_GRANT_TYPES", () => {
+      for (const code of ["F001", "F002", "F003", "F004", "F005", "F006", "F007", "F008", "F009", "F010", "N001", "N002", "N003", "N004", "N005", "N006", "N007"]) {
+        expect(withTypes(code).instruments.some((i) => i === "grant" || i === "cooperative_agreement"), code).toBe(SAM_GRANT_TYPES.includes(code));
+      }
+    });
     it("F001 is a grant", () => expect(withTypes("F001").instruments).toEqual(["grant"]));
     it("F002 is a cooperative agreement, which the table's is_grant counts as a grant too", () => expect(withTypes("F002").instruments).toEqual(["cooperative_agreement"]));
     it("a listing with grant and other financial types keeps all of them, sorted", () => expect(withTypes("F003", "F001", "F001").instruments).toEqual(["grant", "loan"]));
@@ -105,14 +109,10 @@ describe("the mapper", () => {
     });
   });
 
-  it("the award range is the latest fiscal year that states one, in cents", () => {
+  it("leaves the award floor and ceiling null: the range is that of past awards, not an award floor or ceiling (T17-b)", () => {
     const l = listing();
-    l.financialInformation.rangeAndAverageAssistance = [
-      { fiscalYear: 2024, minimumAwardAmount: 1, maximumAwardAmount: 2 },
-      { fiscalYear: 2026, minimumAwardAmount: null, maximumAwardAmount: 1234.56 },
-      { fiscalYear: 2027, minimumAwardAmount: null, maximumAwardAmount: null },
-    ];
-    expect(mapListing(l)).toMatchObject({ award_floor_cents: null, award_ceiling_cents: 123_456 });
+    l.financialInformation.rangeAndAverageAssistance = [{ fiscalYear: 2026, minimumAwardAmount: 5, maximumAwardAmount: 1234.56 }];
+    expect(mapListing(l)).toMatchObject({ award_floor_cents: null, award_ceiling_cents: null });
   });
 
   describe("applicant codes (SAM_APPLICANT_TO_CODE)", () => {
@@ -122,13 +122,15 @@ describe("the mapper", () => {
       return mapListing(l)!.applicant_codes;
     };
     it("maps the clear one-to-one types onto Grants.gov's codes, sorted, without repeats", () => {
-      expect(codes("ET24020", "ET22010", "ET22030", "ET11010")).toEqual(["00", "01", "99"]);
+      expect(codes("ET24020", "ET22010", "ET22030", "ET11010")).toEqual(["00", "01", "06", "99"]);
       expect(codes("ET23010")).toEqual(["07"]);
     });
     it("a nonprofit or a for-profit may or may not hold the narrower status: both Grants.gov codes", () => {
-      expect(codes("ET41010")).toEqual(["12", "13"]);
+      expect(codes("ET41010")).toEqual(["12", "13", "20"]); // a nonprofit may be a private university: 20 too
+      expect(codes("ET41020")).toEqual(["12", "13", "20"]);
       expect(codes("ET41030")).toEqual(["22", "23"]);
     });
+    it("a state agency may be a public university: 06 as well as 00", () => expect(codes("ET22030")).toEqual(["00", "06"]));
     it("a type with no Grants.gov counterpart is code 25, so the eligibility text decides", () => expect(codes("ET21010", "ET24020")).toEqual(["01", "25"]));
     it("no types is no codes, so no hard rule is built", () => {
       const l = listing();
@@ -185,8 +187,8 @@ describe("the mapper", () => {
       ["an obligation list that is not a list", (l) => { l.financialInformation.obligations = {}; }],
       ["an unknown applicant type code", (l) => { l.criteriaForApplying.applicant.types[0].code = "ET00000"; }],
       ["an eligibility text of the wrong type", (l) => { l.criteriaForApplying.applicant.description = 7; }],
-      ["an award amount of the wrong type", (l) => { l.financialInformation.rangeAndAverageAssistance[0].maximumAwardAmount = "3000"; }],
-      ["a negative award amount", (l) => { l.financialInformation.rangeAndAverageAssistance[0].minimumAwardAmount = -1; }],
+      ["no programId (the listing's own page cannot be linked)", (l) => { delete l.programId; }],
+      ["a null programId", (l) => { l.programId = null; }],
       ["a federal organization that is a string", (l) => { l.federalOrganization = "USDA"; }],
       ["a funder name over 500 characters", (l) => { l.federalOrganization.agency = "x".repeat(501); }],
       ["a program page of the wrong type", (l) => { l.programWebPage = 5; }],
@@ -199,10 +201,10 @@ describe("the mapper", () => {
       expect(mapListing(_name === "a listing that is not an object" ? "x" : l)).toBeNull();
     });
     it("a field that is really not there is just not stated", () => {
-      const l = { assistanceListingId: "10.080", status: "Active", title: "A program" };
+      const l = { assistanceListingId: "10.080", status: "Active", title: "A program", programId: "18aa264962af4fa0b73c40ab1f2f9202" };
       expect(mapListing(l)).toMatchObject({
         source_id: "10.080", title: "A program", funder_name: null, funder_code: null, instruments: [], applicant_codes: [], award_floor_cents: null,
-        eligibility_text: null, description: null, source_updated_at: null, official_url: "https://sam.gov/fal/10.080/view",
+        eligibility_text: null, description: null, source_updated_at: null, official_url: "https://sam.gov/fal/18aa264962af4fa0b73c40ab1f2f9202/view",
       });
     });
     it("a published date that does not parse reads as not stated", () => {
@@ -221,6 +223,7 @@ describe("page()", () => {
     const url = new URL(calls[0]!.url);
     expect(`${url.origin}${url.pathname}`).toBe("http://127.0.0.1:9/assistance-listings/v1/search"); // the test override, never the real API
     expect(Object.fromEntries(url.searchParams)).toEqual({ api_key: KEY, pageSize: "1000", pageNumber: "1", status: "Active" });
+    expect([...url.searchParams.keys()].at(-1)).toBe("api_key"); // last, so a log that truncates the URL never prints its start
     expect(calls[0]!.init.method).toBe("GET");
     const headers = new Headers(calls[0]!.init.headers);
     expect(headers.get("authorization")).toBeNull();
@@ -239,10 +242,9 @@ describe("page()", () => {
 
   it("asks for the page number it is given, and checks the answer is that page", async () => {
     const b = body();
-    b.pageNumber = 3;
-    b.totalPages = 4;
+    Object.assign(b, { pageNumber: 3, pageSize: 1000, totalPages: 3, totalRecords: 2001 }); // the last page holds the one record left
     const { fetchImpl, calls } = stub(b);
-    expect((await available(KEY, fetchImpl).page(3)).totalPages).toBe(4);
+    expect((await available(KEY, fetchImpl).page(3)).totalPages).toBe(3);
     expect(new URL(calls[0]!.url).searchParams.get("pageNumber")).toBe("3");
     const wrong = await available(KEY, stub(page1()).fetchImpl).page(2).then(() => null, (e: unknown) => e); // the answer says page 1
     expect(wrong).toMatchObject({ code: "SAM_SHAPE" });
@@ -254,11 +256,48 @@ describe("page()", () => {
     expect(calls).toHaveLength(0);
   });
 
+  describe("the page's own counts, so a wrong page base or a silent size cap fails loudly (review 1, Important 1)", () => {
+    // A fake API that is 0-based: it echoes the number it was sent and serves records [n * size, (n + 1) * size) of 2,300 (page 0 = the first 1,000)
+    const zeroBased = (): { fetchImpl: typeof fetch; calls: string[] } => {
+      const calls: string[] = [];
+      const fetchImpl = (async (url: string) => {
+        calls.push(url);
+        const n = Number(new URL(url).searchParams.get("pageNumber"));
+        const count = Math.max(0, Math.min(1000, 2300 - n * 1000));
+        return new Response(JSON.stringify({ totalRecords: 2300, pageSize: 1000, pageNumber: n, totalPages: 3, assistanceListingsData: Array.from({ length: count }, () => listing()) }), { status: 200 });
+      }) as unknown as typeof fetch;
+      return { fetchImpl, calls };
+    };
+    it("a 0-based API is caught on the second page, never read as if it were 1-based", async () => {
+      const { fetchImpl } = zeroBased();
+      const sam = available(KEY, fetchImpl);
+      expect((await sam.page(1)).records).toHaveLength(1000); // looks right: a full page of 1000
+      await expect(sam.page(2)).rejects.toMatchObject({ code: "SAM_SHAPE" }); // 300 records where a 1-based page 2 holds 1000
+    });
+    it("a page before the last holds exactly pageSize records and the last holds the rest", async () => {
+      const mk = (n: number, count: number) => ({ totalRecords: 2300, pageSize: 1000, pageNumber: n, totalPages: 3, assistanceListingsData: Array.from({ length: count }, () => listing()) });
+      expect((await available(KEY, stub(mk(2, 1000)).fetchImpl).page(2)).records).toHaveLength(1000);
+      expect((await available(KEY, stub(mk(3, 300)).fetchImpl).page(3)).records).toHaveLength(300);
+      for (const [n, count] of [[1, 999], [2, 1001], [3, 299], [3, 0]] as const) {
+        await expect(available(KEY, stub(mk(n, count)).fetchImpl).page(n), `page ${n} with ${count}`).rejects.toMatchObject({ code: "SAM_SHAPE" });
+      }
+    });
+    it("a silent size cap (an answer whose pageSize is not the one asked for) is a shape error", async () => {
+      const capped = { ...page1(), pageSize: 100, totalRecords: 1 };
+      await expect(available(KEY, stub(capped).fetchImpl).page(1)).rejects.toMatchObject({ code: "SAM_SHAPE" });
+    });
+    it("a page past the last one, which holds nothing, is not an error", async () => {
+      const past = { totalRecords: 2300, pageSize: 1000, pageNumber: 4, totalPages: 3, assistanceListingsData: [] };
+      expect(await available(KEY, stub(past).fetchImpl).page(4)).toEqual({ records: [], totalPages: 3, skipped: 0 });
+    });
+  });
+
   it("skips and counts a listing that does not parse, and keeps the rest", async () => {
     const b = page1();
     const bad = { ...listing(), assistanceListingId: "43.008", status: "Weird" };
     const other = { ...listing(), assistanceListingId: "43.009" };
     b.assistanceListingsData = [listing(), bad, other, "x"];
+    b.totalRecords = 4;
     const result = await available(KEY, stub(b).fetchImpl).page(1);
     expect(result.records.map((r) => r.source_id)).toEqual(["10.080", "43.009"]);
     expect(result.skipped).toBe(2);
@@ -272,6 +311,12 @@ describe("page()", () => {
     }
     const { fetchImpl, calls } = stub({ status: 200, body: "<html>maintenance</html>" });
     await expect(available(KEY, fetchImpl).page(1)).rejects.toMatchObject({ code: "SAM_SHAPE" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("never retries a 429: a daily quota does not clear in seconds, and each call spends one of 10 a day", async () => {
+    const { fetchImpl, calls } = stub({ status: 429, headers: { "retry-after": "0" } });
+    await expect(available(KEY, fetchImpl).page(1)).rejects.toMatchObject({ code: "SAM_HTTP_429", status: 429 });
     expect(calls).toHaveLength(1);
   });
 
