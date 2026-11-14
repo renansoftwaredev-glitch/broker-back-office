@@ -231,3 +231,17 @@ Rulings:
 - Task 8: fix round 1/5 (3 addressed, 0 open; commits f4f99b57..4da11006). Re-review (sonnet): all addressed; layout.tsx:50-53 computes admin per client agency, fails closed.
 - Task 8: minor (deferred to Task 25): no test drives the sidebar with a multi-agency user (palette path tested; sidebar wiring correct by inspection); Task 25's journey checks an admin-of-A/staff-of-B menu.
 - Task 8: complete (commits a7d0abb7..4da11006, review clean)
+- Ruling T9-a: Task 1's deferred minors land in migration 20261114000900 (defaults null for p_primary_contact_id/p_staff; contact change re-checks the company; unarchive for owners/admins; staff_set on archived raises 22023) with pgTAP — cost if wrong: none.
+- Ruling T9-f: the workspace tabs link to the future routes of Tasks 10, 11, 21, 23; no placeholder pages — cost if wrong: dead tabs until those tasks land on this branch.
+- Task 9: dispatched (BASE 71cc36f8, implementer opus)
+- Task 9: implementer DONE (commit ebd5c1c7). unit 10,629 pass (only P5), test:db 243 files/13,342 pass (new pgTAP 30), typecheck/lint 0, gen:types committed, e2e 4/4 under lock (one of three runs failed on a dev-server stall at first sidebar click). Concerns: orphan company/contact if create fails after making them; company picker first 1,000 by name; no open-applications count until Task 20; overview controls without e2e. Screens in workspace screens/.
+- Task 9: review 1 dispatched (opus)
+- Task 9: review 1 (opus): spec compliant, Approved; 0 Critical, 0 Important, 7 Minor. IDOR, authorization, T9-a SQL and the S2 not-found page hold.
+- Ruling T9-g: fix Minors 1-5 now (archive/restore focus per subscription-list pattern; pre-check staff ids against client_assignments before createCompany plus compensating delete on a coded refusal; the current primary contact is always offered and the 200 caps carry shortcut comments; requireClientAdmin in workspaceClient per spec §8; Add customer submit waits for the picked company's contacts) and check the ⚠️ required-custom-fields case — cheap, and 2/3 lose or duplicate data — cost if wrong: one fix round.
+- Task 9: minor (deferred to final review): the customers list loads every fact of every workspace (data.ts:29); move counts to SQL or narrow the select.
+- Task 9: minor (deferred to Task 25): overview settings controls (staff, contact, archive, restore) have no e2e.
+- Task 9: carried to Task 20/23: the customers list "open applications" column (spec §10) and the overview count.
+- Task 9: fix round 1 dispatched (FIX_BASE ebd5c1c7)
+- Task 9: fix round 1 done (commit d26baa80); npm test only P5, typecheck/lint clean, e2e 4/4 under lock (11:34:50Z-11:35:52Z). Required custom fields broke the new-company path; fixed by loading and showing the client's required company/contact fields (~30 lines). Re-review dispatched (sonnet).
+- Task 9: fix round 1/5 (6 addressed incl. required custom fields, 0 open; commits ebd5c1c7..d26baa80). Re-review (sonnet): all addressed; compensating delete only touches ids made in the same call; custom fields validated server-side. Controller checked client_assignments_select: rows visible for any accessible client, so admins never get a false GR005.
+- Task 9: complete (commits 71cc36f8..d26baa80, review clean)
