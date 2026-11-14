@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireModule } from "@/lib/plans/entitlements";
 import { isRecord } from "@/lib/record";
-import { attempt, begin, dbFailure, email, fail, phone, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, customInput, dbFailure, email, fail, phone, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
 import { createCompany } from "./companies";
 import { createContact } from "./contacts";
 import type { ActionResult } from "./result";
@@ -21,13 +21,16 @@ const existingSchema = z.object({
 });
 const newSchema = z.object({
   client_id: recordId(),
+  // custom: the client's own required fields of each record (Settings, Fields), checked by createCompany and createContact
   company: z.object({
     name: requiredText("Enter the company's name"),
+    custom: customInput,
     contact: z.object({
       first_name: requiredText("Enter the contact's first name", 100),
       last_name: requiredText("Enter the contact's last name", 100),
       email,
       phone,
+      custom: customInput,
     }),
   }),
   staff: staffList,
@@ -52,19 +55,18 @@ export async function createGrantWorkspace(input: CreateWorkspaceInput): Promise
     const { data, supabase, userId } = await begin(existing ? existingSchema : newSchema, input);
     await requireModule(data.client_id, "grant_desk");
     await requireClientAdmin(supabase, userId, data.client_id); // before a company is made, so staff never leave one behind
+    await requireAssigned(supabase, data.client_id, data.staff); // the database's GR005, asked before a company is made (fix round 1, M2)
     let companyId: number;
     let contactId: number | undefined;
     if ("id" in data.company) {
       companyId = data.company.id;
       contactId = "primary_contact_id" in data ? data.primary_contact_id : undefined;
     } else {
-      const company = await createCompany({ client_id: data.client_id, name: data.company.name });
+      const company = await createCompany({ client_id: data.client_id, name: data.company.name, custom: data.company.custom });
       if (!company.ok) return under(company, "company.");
       const contact = await createContact({ client_id: data.client_id, company_id: company.data.id, ...data.company.contact });
       if (!contact.ok) {
-        // the new company goes again, so a second try does not make a second one
-        const { error } = await supabase.from("companies").delete().eq("client_id", data.client_id).eq("id", company.data.id);
-        if (error) console.error("could not remove the new company", { code: error.code });
+        await removeMade(supabase, data.client_id, { companyId: company.data.id });
         if (contact.duplicate !== undefined) {
           return {
             ok: false,
@@ -83,6 +85,8 @@ export async function createGrantWorkspace(input: CreateWorkspaceInput): Promise
       ...(contactId !== undefined && { p_primary_contact_id: contactId }),
       p_staff: data.staff,
     });
+    // a refusal (it has a code) wrote nothing, so a new company and contact go again; without a code the call may have gone through
+    if (error?.code && !("id" in data.company)) await removeMade(supabase, data.client_id, { companyId, contactId });
     if (error?.code === "23505") throw fail("This company already has a grant workspace. Open it from Grant customers.");
     if (error?.code === "23503") throw fail("Choose a company of this client, and a primary contact who works at it.");
     if (error) throw dbFailure(error, "start the grant workspace");
@@ -90,12 +94,34 @@ export async function createGrantWorkspace(input: CreateWorkspaceInput): Promise
   });
 }
 
-// The workspace's own client, read through row-level security, must have the grant desk on its plan.
-async function workspaceClient(supabase: Supabase, workspaceId: number): Promise<void> {
+// GR005 in words when one of `staff` is not assigned to the client (read through row-level security, as checkTeam reads it).
+async function requireAssigned(supabase: Supabase, clientId: number, staff: string[]): Promise<void> {
+  if (staff.length === 0) return;
+  const { data, error } = await supabase.from("client_assignments").select("user_id").eq("client_id", clientId).in("user_id", staff);
+  if (error) throw dbFailure(error, "check the staff");
+  const assigned = new Set((data ?? []).map((a) => a.user_id));
+  if (staff.some((id) => !assigned.has(id))) throw fail(CODE_MESSAGES.GR005!);
+}
+
+// The company (and contact) this action just made, removed again so a second try does not make a second one: the contact first, as its
+// company's delete would only unlink it. A failure is logged by its code and the action's own refusal still stands.
+async function removeMade(supabase: Supabase, clientId: number, made: { companyId: number; contactId?: number }): Promise<void> {
+  if (made.contactId !== undefined) {
+    const { error } = await supabase.from("contacts").delete().eq("client_id", clientId).eq("id", made.contactId);
+    if (error) console.error("could not remove the new contact", { code: error.code });
+  }
+  const { error } = await supabase.from("companies").delete().eq("client_id", clientId).eq("id", made.companyId);
+  if (error) console.error("could not remove the new company", { code: error.code });
+}
+
+// The workspace's own client, read through row-level security, must have the grant desk on its plan, and the caller must own or administer
+// its agency (spec §8: checked here too, before the function, which refuses anyone else with GR004).
+async function workspaceClient(supabase: Supabase, userId: string, workspaceId: number): Promise<void> {
   const { data, error } = await supabase.from("grant_workspaces").select("client_id").eq("id", workspaceId).maybeSingle();
   if (error) throw dbFailure(error, "read the grant workspace");
   if (!data) throw fail(NOT_FOUND);
   await requireModule(data.client_id, "grant_desk");
+  await requireClientAdmin(supabase, userId, data.client_id);
 }
 
 const workspaceOnly = z.object({ workspace_id: recordId() });
@@ -105,8 +131,8 @@ const contactSchema = z.object({ workspace_id: recordId(), contact_id: recordId(
 // Makes `staff` the workspace's whole staff list (owners and admins); each person added is told.
 export async function setWorkspaceStaff(input: z.input<typeof staffSchema>): Promise<ActionResult<{ workspace_id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(staffSchema, input);
-    await workspaceClient(supabase, data.workspace_id);
+    const { data, supabase, userId } = await begin(staffSchema, input);
+    await workspaceClient(supabase, userId, data.workspace_id);
     const { error } = await supabase.rpc("grant_workspace_staff_set", { p_workspace_id: data.workspace_id, p_staff: data.staff });
     if (error?.code === "22023") throw fail(ARCHIVED);
     if (error) throw dbFailure(error, "change who works on the grant workspace");
@@ -118,8 +144,8 @@ export async function setWorkspaceStaff(input: z.input<typeof staffSchema>): Pro
 // The person tasks for this customer go to (null: none), a contact of the workspace's company (owners and admins).
 export async function setPrimaryContact(input: z.input<typeof contactSchema>): Promise<ActionResult<{ workspace_id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(contactSchema, input);
-    await workspaceClient(supabase, data.workspace_id);
+    const { data, supabase, userId } = await begin(contactSchema, input);
+    await workspaceClient(supabase, userId, data.workspace_id);
     const { error } = await supabase.rpc("grant_workspace_contact_set", {
       p_workspace_id: data.workspace_id,
       ...(data.contact_id !== null && { p_contact_id: data.contact_id }), // left out: none (the function's default)
@@ -134,8 +160,8 @@ export async function setPrimaryContact(input: z.input<typeof contactSchema>): P
 
 export async function archiveWorkspace(input: z.input<typeof workspaceOnly>): Promise<ActionResult<{ workspace_id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(workspaceOnly, input);
-    await workspaceClient(supabase, data.workspace_id);
+    const { data, supabase, userId } = await begin(workspaceOnly, input);
+    await workspaceClient(supabase, userId, data.workspace_id);
     const { error } = await supabase.rpc("grant_workspace_archive", { p_workspace_id: data.workspace_id });
     if (error) throw dbFailure(error, "archive the grant workspace");
     refresh();
@@ -145,8 +171,8 @@ export async function archiveWorkspace(input: z.input<typeof workspaceOnly>): Pr
 
 export async function unarchiveWorkspace(input: z.input<typeof workspaceOnly>): Promise<ActionResult<{ workspace_id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(workspaceOnly, input);
-    await workspaceClient(supabase, data.workspace_id);
+    const { data, supabase, userId } = await begin(workspaceOnly, input);
+    await workspaceClient(supabase, userId, data.workspace_id);
     const { error } = await supabase.rpc("grant_workspace_unarchive", { p_workspace_id: data.workspace_id });
     if (error) throw dbFailure(error, "restore the grant workspace");
     refresh();

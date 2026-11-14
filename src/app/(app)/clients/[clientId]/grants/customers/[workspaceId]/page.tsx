@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { CompletenessPanel, ONBOARDING_STEPS, stepOf } from "@/components/grants/completeness-panel";
-import { ArchiveControl, PrimaryContactForm, RestoreButton, StaffForm } from "@/components/grants/workspace-settings";
+import { ArchiveControl, PrimaryContactForm, RefocusAfterChange, RestoreButton, StaffForm } from "@/components/grants/workspace-settings";
 import { NotInPlan } from "@/components/not-in-plan";
 import { buttonVariants } from "@/components/ui/button";
 import { contactName } from "@/lib/contacts/phone";
@@ -36,6 +36,8 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
   const workspace = await getWorkspace(parseId(workspaceId));
   if (!workspace || workspace.clientId !== client.id) notFound();
   const supabase = await createServerSupabase();
+  // shortcut: the company's first 200 contacts by id are offered as primary contact (the current one always is, below); a company with more
+  // needs a search picker here
   const [facts, documents, contactRows, team] = await Promise.all([
     loadFacts(supabase, workspace.id),
     supabase.from("grant_documents").select("id", { count: "exact", head: true }).eq("workspace_id", workspace.id),
@@ -50,9 +52,16 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
   const documentCount = documents.count ?? 0;
   const next = nextStep({ base, company: workspace.company, started: facts.length > 0, missing, unconfirmed: unconfirmed.length });
   const moved = workspace.contact !== null && !workspace.contact.atCompany ? workspace.contact : null;
+  // fix round 1 (M3): the current primary contact is always offered, so a save never clears it by accident (one who left the company is
+  // not: the notice above asks for another)
+  const companyContacts = (contactRows ? rows(contactRows, "load the company's contacts") : []).map((c) => ({ id: c.id, name: contactName(c) }));
+  const current = workspace.contact?.atCompany ? workspace.contact : null;
+  const contactChoices = current && !companyContacts.some((c) => c.id === current.id) ? [...companyContacts, { id: current.id, name: current.name }] : companyContacts;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
+      {/* remounts when the archived state flips, to focus the control that took the pressed one's place (fix round 1, M1) */}
+      <RefocusAfterChange key={workspace.archived ? "archived" : "active"} />
       {workspace.archived && (
         <Section id="archived" title="This workspace is archived">
           <p className="text-sm">Its facts and documents are kept and can be read. Nothing in it changes until an owner or admin restores it.</p>
@@ -74,7 +83,7 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
             <p className="max-w-[65ch] text-sm text-muted-foreground">{next.text}</p>
           </div>
           <div>
-            <Link href={next.href} className={buttonVariants()}>
+            <Link id="next-step-action" href={next.href} className={buttonVariants()}>
               {next.action}
             </Link>
           </div>
@@ -100,7 +109,7 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
             <StaffForm workspaceId={workspace.id} staff={team.filter((m) => m.role === "staff").map((m) => ({ userId: m.userId, email: m.email }))} chosen={workspace.staff} />
             <PrimaryContactForm
               workspaceId={workspace.id}
-              contacts={(contactRows ? rows(contactRows, "load the company's contacts") : []).map((c) => ({ id: c.id, name: contactName(c) }))}
+              contacts={contactChoices}
               current={workspace.contact?.id ?? null}
             />
           </div>

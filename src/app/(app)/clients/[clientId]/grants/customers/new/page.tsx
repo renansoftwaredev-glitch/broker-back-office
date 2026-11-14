@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/page-header";
 import { contactName } from "@/lib/contacts/phone";
 import { canManageBilling, getClient, getMemberRoles, param, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
+import { toFieldDefs } from "@/lib/fields/form";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -29,13 +30,18 @@ export default async function AddCustomerPage({ params, searchParams }: PageProp
   const supabase = await createServerSupabase();
   const mine = { client_id: client.id };
   const asked = positiveInt(param((await searchParams).company));
-  const [companyRows, workspaceRows, team, askedRow, contactRows] = await Promise.all([
+  // shortcut: the chosen company's first 200 contacts by id are offered as primary contact; a company with more needs a search picker here
+  const [companyRows, workspaceRows, team, askedRow, contactRows, fieldRows] = await Promise.all([
     supabase.from("companies").select("id, name").match(mine).order("name").order("id").limit(COMPANY_LIMIT),
     supabase.from("grant_workspaces").select("id, company_id").match(mine), // owners and admins read every one
     getClientTeam(client.id),
     asked ? supabase.from("companies").select("id, name").match({ ...mine, id: asked }).maybeSingle() : null,
     asked ? supabase.from("contacts").select("id, first_name, last_name, email, phone").match({ ...mine, company_id: asked }).order("id").limit(200) : null,
+    // the client's own required fields of a company and a contact (Settings, Fields), asked when the form makes them (as FUND/apply, C453)
+    supabase.from("field_definitions").select("object, key, label, type, options, required").match({ ...mine, required: true }).in("object", ["company", "contact"]).order("position"),
   ]);
+  const defs = rows(fieldRows, "load the custom fields");
+  const fields = { company: toFieldDefs(defs.filter((d) => d.object === "company")), contact: toFieldDefs(defs.filter((d) => d.object === "contact")) };
   const workspaceOf = new Map(rows(workspaceRows, "load the grant workspaces").map((w) => [w.company_id, w.id]));
   const companies = rows(companyRows, "load the companies").filter((c) => !workspaceOf.has(c.id));
   const found = askedRow ? row(askedRow, "load the company") : null;
@@ -61,7 +67,7 @@ export default async function AddCustomerPage({ params, searchParams }: PageProp
           {taken.name} already has a grant workspace. <AppLink href={`${base}/${taken.workspaceId}`}>Open its workspace</AppLink>
         </p>
       )}
-      <AddCustomerForm clientId={client.id} companies={offered} chosen={chosen} staff={staff} />
+      <AddCustomerForm clientId={client.id} companies={offered} chosen={chosen} staff={staff} fields={fields} />
     </div>
   );
 }

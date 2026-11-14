@@ -3,10 +3,12 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { CustomFieldInput } from "@/components/custom-field-input";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { createGrantWorkspace } from "@/lib/actions/grant-workspaces";
+import type { FieldDef } from "@/lib/fields/form";
 
 export type StaffOption = { userId: string; email: string };
 type Option = { id: number; name: string };
@@ -43,14 +45,23 @@ const FIELDS = ["company.id", "primary_contact_id", "company.name", "company.con
 
 // Add customer (spec §9.1): a company already in the CRM (with one of its contacts as the primary contact) or a new company and its contact,
 // then the staff. `chosen`: the company of `?company=` (the contact page's Grants card) or the one picked here, with its contacts; picking
-// another company reloads the page with it, so its contacts come from the server. On success the workspace's overview opens.
-export function AddCustomerForm({ clientId, companies, chosen, staff }: { clientId: number; companies: Option[]; chosen: (Option & { contacts: Option[] }) | null; staff: StaffOption[] }) {
+// another company reloads the page with it, so its contacts come from the server; until they arrive the form says so and cannot be sent.
+// `fields`: the client's own required fields of a company and a contact, asked for a new one (named as the action names their refusals).
+// On success the workspace's overview opens.
+export function AddCustomerForm({ clientId, companies, chosen, staff, fields }: {
+  clientId: number;
+  companies: Option[];
+  chosen: (Option & { contacts: Option[] }) | null;
+  staff: StaffOption[];
+  fields: { company: FieldDef[]; contact: FieldDef[] };
+}) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [mode, setMode] = useState<"existing" | "new">(chosen ? "existing" : "new");
   const [picked, setPicked] = useState(chosen ? String(chosen.id) : "");
   const [duplicate, setDuplicate] = useState<number | null>(null);
   const loaded = chosen !== null && String(chosen.id) === picked; // its contacts are on the page
+  const loading = mode === "existing" && picked !== "" && !loaded; // fix round 1 (M5)
 
   function pick(id: string) {
     setPicked(id);
@@ -63,6 +74,8 @@ export function AddCustomerForm({ clientId, companies, chosen, staff }: { client
     const text = (name: string) => String(form.get(name) ?? "");
     const people = form.getAll("staff").map(String);
     const contact = text("primary_contact_id");
+    const custom = (prefix: string, defs: FieldDef[]) =>
+      Object.fromEntries(defs.map((d) => [d.key, d.type === "multi-select" ? form.getAll(`${prefix}custom.${d.key}`) : text(`${prefix}custom.${d.key}`)]));
     const created = await submit(async () => {
       const result = await createGrantWorkspace(
         mode === "existing"
@@ -71,7 +84,14 @@ export function AddCustomerForm({ clientId, companies, chosen, staff }: { client
               client_id: clientId,
               company: {
                 name: text("company.name"),
-                contact: { first_name: text("company.contact.first_name"), last_name: text("company.contact.last_name"), email: text("company.contact.email"), phone: text("company.contact.phone") },
+                custom: custom("company.", fields.company),
+                contact: {
+                  first_name: text("company.contact.first_name"),
+                  last_name: text("company.contact.last_name"),
+                  email: text("company.contact.email"),
+                  phone: text("company.contact.phone"),
+                  custom: custom("company.contact.", fields.contact),
+                },
               },
               staff: people,
             },
@@ -82,8 +102,9 @@ export function AddCustomerForm({ clientId, companies, chosen, staff }: { client
     if (created) router.push(`/clients/${clientId}/grants/customers/${created.workspace_id}`);
   }
 
-  // a field error with no field of its own here (a custom field the client requires) is said with the form's error
-  const others = Object.entries(fieldErrors).filter(([key]) => !FIELDS.includes(key) && !key.startsWith("staff")).map(([, words]) => words);
+  // a field error with no field of its own here (a field the client made required after the page loaded) is said with the form's error
+  const shown = [...FIELDS, ...fields.company.map((d) => `company.custom.${d.key}`), ...fields.contact.map((d) => `company.contact.custom.${d.key}`)];
+  const others = Object.entries(fieldErrors).filter(([key]) => !shown.includes(key) && !key.startsWith("staff")).map(([, words]) => words);
   const staffError = Object.entries(fieldErrors).find(([key]) => key.startsWith("staff"))?.[1];
 
   return (
@@ -110,6 +131,11 @@ export function AddCustomerForm({ clientId, companies, chosen, staff }: { client
                 </option>
               ))}
             </SelectField>
+            {loading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Loading contacts…
+              </p>
+            )}
             {loaded &&
               (chosen.contacts.length > 0 ? (
                 <SelectField
@@ -136,6 +162,9 @@ export function AddCustomerForm({ clientId, companies, chosen, staff }: { client
         ) : (
           <>
             <TextField label="Company name (required)" id="company.name" autoComplete="off" required error={fieldErrors["company.name"]} />
+            {fields.company.map((def) => (
+              <CustomFieldInput key={def.key} def={def} idPrefix="company." error={fieldErrors[`company.custom.${def.key}`]} />
+            ))}
             <fieldset className="flex min-w-0 flex-col gap-4">
               <legend className="mb-1 text-sm font-medium">Contact at the company</legend>
               <p className="-mt-2 text-sm text-muted-foreground">The primary contact: tasks about this customer&apos;s grants go to this person.</p>
@@ -145,6 +174,9 @@ export function AddCustomerForm({ clientId, companies, chosen, staff }: { client
                 <TextField label="Email (optional)" id="company.contact.email" type="email" autoComplete="off" error={fieldErrors["company.contact.email"]} />
                 <TextField label="Phone (optional)" id="company.contact.phone" type="tel" autoComplete="off" error={fieldErrors["company.contact.phone"]} />
               </div>
+              {fields.contact.map((def) => (
+                <CustomFieldInput key={def.key} def={def} idPrefix="company.contact." error={fieldErrors[`company.contact.custom.${def.key}`]} />
+              ))}
             </fieldset>
           </>
         )}
@@ -161,7 +193,7 @@ export function AddCustomerForm({ clientId, companies, chosen, staff }: { client
         </div>
       )}
       <div>
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy || loading}>
           {busy ? "Adding…" : "Add customer"}
         </Button>
       </div>

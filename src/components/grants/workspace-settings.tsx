@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { FormError, SelectField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
@@ -74,14 +74,52 @@ export function PrimaryContactForm({ workspaceId, contacts, current }: { workspa
   );
 }
 
-// Two steps, inline: Archive workspace, then the question with Archive and Keep it.
+// Fix round 1 (M1, WCAG 2.4.3): archiving or restoring swaps the part of the page the pressed button sat in, so the button goes. The id of
+// the control to focus once the refreshed page shows it is kept here, set before the action runs (the page can come back before the action's
+// answer does), and RefocusAfterChange focuses it when it mounts again; the overview gives it a key that changes with the archived state.
+// Ids: "restore-workspace" (the Restore button the archived notice shows) and "next-step-action" (the Next step's link after a restore).
+let pendingFocus: string | null = null;
+
+export function RefocusAfterChange() {
+  useEffect(() => {
+    const target = pendingFocus && document.getElementById(pendingFocus);
+    if (!target) return;
+    pendingFocus = null;
+    target.focus();
+  });
+  return null;
+}
+
+// Two steps, inline: Archive workspace, then the question with Archive and Keep it. The question takes focus when it opens; Keep it gives
+// it back to Archive workspace; a refused archive leaves it on the question, under which the reason shows.
 export function ArchiveControl({ workspaceId, company }: { workspaceId: number; company: string }) {
   const { busy, error, submit } = useSubmit();
   const [asking, setAsking] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const question = useRef<HTMLParagraphElement>(null);
+  const refocus = useRef<"opener" | "question" | null>(null);
+  useEffect(() => {
+    const target = refocus.current;
+    if (target === null) return;
+    refocus.current = null;
+    (target === "opener" ? opener.current : question.current)?.focus();
+  });
+  const show = (open: boolean) => {
+    setAsking(open);
+    refocus.current = open ? "question" : "opener";
+  };
+
+  async function archive() {
+    pendingFocus = "restore-workspace";
+    if (await submit(() => archiveWorkspace({ workspace_id: workspaceId }))) return;
+    pendingFocus = null;
+    question.current?.focus(); // the pressed button was disabled while busy, which dropped the focus
+  }
+
   if (!asking) {
     return (
       <div>
-        <Button type="button" variant="outline" onClick={() => setAsking(true)}>
+        <Button ref={opener} type="button" variant="outline" onClick={() => show(true)}>
           Archive workspace
         </Button>
       </div>
@@ -89,16 +127,16 @@ export function ArchiveControl({ workspaceId, company }: { workspaceId: number; 
   }
   return (
     <div role="group" aria-labelledby="archive-question" className="flex flex-col gap-3">
-      <p id="archive-question" className="text-sm">
+      <p ref={question} id="archive-question" tabIndex={-1} className="text-sm focus:outline-none">
         Archive {company}&apos;s workspace? Its facts and documents are kept and can still be read; nothing in it changes until an owner or admin
         restores it.
       </p>
       <FormError id="archive-error" message={error} />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="destructive" disabled={busy} onClick={() => submit(() => archiveWorkspace({ workspace_id: workspaceId }))}>
+        <Button type="button" variant="destructive" disabled={busy} onClick={archive}>
           {busy ? "Archiving…" : "Archive"}
         </Button>
-        <Button type="button" variant="ghost" disabled={busy} onClick={() => setAsking(false)}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => show(false)}>
           Keep it
         </Button>
       </div>
@@ -106,12 +144,28 @@ export function ArchiveControl({ workspaceId, company }: { workspaceId: number; 
   );
 }
 
+// Restore, in the archived notice. After it the notice goes, and the Next step's link takes the focus.
 export function RestoreButton({ workspaceId }: { workspaceId: number }) {
   const { busy, error, submit } = useSubmit();
+  const button = useRef<HTMLButtonElement>(null);
+  // a refused restore gives the focus back to the button once it is enabled again (it was disabled while busy, which dropped the focus)
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (busy || !refocus.current) return;
+    refocus.current = false;
+    button.current?.focus();
+  }, [busy]);
+
+  async function restore() {
+    pendingFocus = "next-step-action";
+    refocus.current = true;
+    if (await submit(() => unarchiveWorkspace({ workspace_id: workspaceId }))) refocus.current = false;
+    else pendingFocus = null;
+  }
   return (
     <div className="flex flex-col gap-2">
       <div>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => submit(() => unarchiveWorkspace({ workspace_id: workspaceId }))}>
+        <Button ref={button} id="restore-workspace" type="button" variant="outline" disabled={busy} onClick={restore} aria-describedby={error ? "restore-error" : undefined}>
           {busy ? "Restoring…" : "Restore workspace"}
         </Button>
       </div>

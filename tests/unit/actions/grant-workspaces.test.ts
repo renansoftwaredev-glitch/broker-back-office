@@ -23,6 +23,7 @@ beforeEach(() => {
   fake.ok("agency_members.select", { role: "owner" });
   fake.ok("grant_workspaces.select", { client_id: 7 });
   fake.ok("rpc.grant_workspace_create", 31);
+  fake.ok("client_assignments.select", [{ user_id: S1 }]);
 });
 
 test("an existing company: its workspace with the primary contact and staff chosen", async () => {
@@ -133,4 +134,58 @@ test("an archived workspace, a contact of another company and the codes come bac
   for (const name of ["grant_workspace_archive", "grant_workspace_unarchive"]) fake.fail(`rpc.${name}`, failure("GR004"));
   expect(await archiveWorkspace({ workspace_id: 31 })).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
   expect(await unarchiveWorkspace({ workspace_id: 31 })).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
+});
+
+// Fix round 1 (ruling T9-g)
+
+test("M2: staff not assigned to the client are refused before a company is made", async () => {
+  fake.ok("client_assignments.select", []);
+  expect(await createGrantWorkspace({ client_id: 7, company: newCompany, staff: [S1] })).toEqual({ ok: false, error: CODE_MESSAGES.GR005 });
+  expect(fake.one("client_assignments.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "user_id", [S1]]]));
+  expect(fake.all("companies.insert")).toHaveLength(0);
+  expect(fake.all("rpc.grant_workspace_create")).toHaveLength(0);
+});
+
+test("M2: a coded refusal of the new workspace takes the new contact, then the new company, away again", async () => {
+  fake.ok("companies.insert", [{ id: 40 }]);
+  fake.ok("contacts.insert", [{ id: 90 }]);
+  fake.fail("rpc.grant_workspace_create", failure("GR005"));
+  expect(await createGrantWorkspace({ client_id: 7, company: newCompany, staff: [S1] })).toEqual({ ok: false, error: CODE_MESSAGES.GR005 });
+  const writes = fake.calls.filter((c) => c.key.endsWith(".delete")).map((c) => [c.key, c.filters]);
+  expect(writes).toEqual([
+    ["contacts.delete", [["eq", "client_id", 7], ["eq", "id", 90]]],
+    ["companies.delete", [["eq", "client_id", 7], ["eq", "id", 40]]],
+  ]);
+});
+
+test("M2: an answer with no code (the call may have gone through) removes nothing, and an existing company is never removed", async () => {
+  fake.ok("companies.insert", [{ id: 40 }]);
+  fake.ok("contacts.insert", [{ id: 90 }]);
+  fake.fail("rpc.grant_workspace_create", failure(""));
+  expect(await createGrantWorkspace({ client_id: 7, company: newCompany, staff: [] })).toMatchObject({ ok: false });
+  fake.fail("rpc.grant_workspace_create", failure("GR005"));
+  await createGrantWorkspace({ client_id: 7, company: { id: 4 }, staff: [] });
+  expect(fake.calls.filter((c) => c.key.endsWith(".delete"))).toHaveLength(0);
+});
+
+test("M4: staff, contact, archive and restore check for an owner or admin before any function runs", async () => {
+  fake.ok("agency_members.select", { role: "staff" });
+  for (const run of [() => setWorkspaceStaff({ workspace_id: 31, staff: [] }), () => setPrimaryContact({ workspace_id: 31, contact_id: null }), () => archiveWorkspace({ workspace_id: 31 }), () => unarchiveWorkspace({ workspace_id: 31 })]) {
+    expect(await run()).toEqual({ ok: false, error: "Only owners and admins can do this." });
+  }
+  expect(fake.calls.filter((c) => c.key.startsWith("rpc.grant_workspace_"))).toHaveLength(0);
+  expect(fake.all("clients.select")[0]!.filters).toContainEqual(["eq", "id", 7]); // the workspace's own client
+});
+
+test("the client's own required company and contact fields are asked, and refused on the form's own field names", async () => {
+  fake.ok("field_definitions.select", [{ key: "region", type: "text", required: true }]);
+  fake.ok("companies.insert", [{ id: 40 }]);
+  fake.ok("contacts.insert", [{ id: 90 }]);
+  const refused = (await createGrantWorkspace({ client_id: 7, company: newCompany, staff: [] })) as { fieldErrors?: object };
+  expect(refused.fieldErrors).toEqual({ "company.custom.region": "Required" });
+  expect(fake.all("companies.insert")).toHaveLength(0);
+  const filled = { name: "Test Co (synthetic)", custom: { region: "West" }, contact: { ...newCompany.contact, custom: { region: "North" } } };
+  expect(await createGrantWorkspace({ client_id: 7, company: filled, staff: [] })).toEqual({ ok: true, data: { workspace_id: 31 } });
+  expect(fake.one("companies.insert").payload).toMatchObject({ custom: { region: "West" } });
+  expect(fake.one("contacts.insert").payload).toMatchObject({ custom: { region: "North" } });
 });
