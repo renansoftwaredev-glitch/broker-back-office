@@ -140,3 +140,25 @@ Rulings:
 - Task 3: minor (deferred to Task 4): verbatim quotes on facts outlive document disposal; Task 4's disposal blanks `quote` on facts citing the disposed document.
 - Task 3: minor (deferred): the F1 guard in codes.test.ts is a word grep; a key-recording Map proxy would be stronger.
 - Task 3: fix round 1 dispatched (FIX_BASE fed58b8a)
+- Task 3: fix round 1/5 (9 addressed, 0 open; commits fed58b8a..02f22a10). Re-review (sonnet): all addressed, no new breakage.
+- Task 3: complete (commits db7efd88..02f22a10, review clean)
+- Task 4: dispatched (BASE 5320676f, implementer opus)
+- Task 4: review 1 (opus): F5 holds on every path; Needs fixes: 1 Important (stored retain_until drifts/shrinks on protected docs), 10 Minor.
+- Ruling T4-a: approve deviation 1 — a grant_documents link is refused deletion while its document is protected, not always — the literal rule would block every later workspace/company/client delete forever because facts reference the link — cost if wrong: none found; F5 still holds.
+- Ruling T4-b: approve deviation 2 — vault_dispose_due skips protected documents (not all grant documents) so an approved disposal's file is still removed — cost if wrong: none.
+- Ruling T4-c: approve deviation 3 — only truncate is revoked; service_role keeps delete on vault_documents (signing store needs it) and guard 1 covers it — cost if wrong: none while guard 1 stands.
+- Ruling T4-d: carry deviation 4 to Task 20 — retention `applies_to` by application stage and application-level assignments land with grant_applications.
+- Ruling T4-e (Important 1): fix by trigger — after update of retain_until, received_on, contact_id, opportunity_id on vault_documents, recompute while the document is protected, so the stored date stays the effective date and never shrinks — cost if wrong: one more trigger on a shared table, flagged for merge.
+- Ruling T4-f: the disposal note stays in the audit row (an approval reason is the record) — cost if wrong: free text in audit.
+- Task 4: minor (deferred to Task 11): pending grant_evidence uploads whose file never arrived are protected forever; Task 11 cleans abandoned unlinked pending uploads inside the disposal flag or un-protects them.
+- Task 4: minor (deferred to Task 25): any seed writing grant documents breaks pgTAP/e2e cleanups that `delete from public.agencies`; seeds must dispose through the flag or the cleanup must.
+- Task 4: merge watch: vault_dispose_due, signing_written_sweep, vault_document_company_kept, purge_deleted_clients edits are silently lost if a funding/signing lane re-creates them later.
+- Task 4: note for final security review: Storage-API deletes of vault bucket objects are outside the five guards; check bucket policies.
+- Task 4: fix round 1 dispatched (FIX_BASE 27a67c25)
+- Task 4: fix round 1/5 (5 addressed, 1 new Important — restore-on-null lets a document on a reopened deal be disposed once its restored date passes; commits 27a67c25..5239375b).
+- Ruling T4-g: option (b) — keep the restore (date only grows) and make grant_dispose_confirm also refuse (GR003) a non-grant_evidence document while its live vault basis (private.vault_basis) is null, i.e. in use again — satisfies both "only grows" and "unknown keeps" — cost if wrong: an in-use loan document waits until its deal closes before it can be disposed.
+- Task 4: fix round 2 dispatched (FIX_BASE 5239375b)
+- Task 4: fix round 2/5 (3 addressed, 0 open; commits 5239375b..c28da051). Re-review (sonnet): all addressed, no new breakage; implementer's two over-keep cases accepted (unknown keeps).
+- Task 4: minor (deferred to final review): the UPDATE privilege test on grant_documents uses has_table_privilege, which misses column-level grants; use has_any_column_privilege.
+- Task 4: note for Renan's report: a linked lender agreement or a never-received loan document with no contact/deal is kept until its vault basis is known (safe over-keep).
+- Task 4: complete (commits 5320676f..c28da051, review clean)
