@@ -526,15 +526,41 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
   "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",
   "src/lib/grants/jobs/extract-document.ts: storage (not a literal name)",
+  // Task 18: the public grant data the syncs write. Every record goes through grant_opportunity_upsert (saveRecord, service role only); a
+  // source's own row through sources.ts; the queue through enqueueGrantJob. The reads are of public records only (no client's data).
+  "src/lib/grants/jobs/fetch-detail.ts: from grant_opportunities", // the job's one record: its source and source id
+  "src/lib/grants/jobs/fetch-detail.ts: handed to saveRecord",
+  "src/lib/grants/jobs/fetch-detail.ts: handed to sourceCloseDefault",
+  "src/lib/grants/jobs/handlers.ts: rpc grant_facts_expire", // the daily expiry (service role only; it tells each workspace's people)
   "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
+  "src/lib/grants/jobs/sync-grants-gov.ts: from grant_opportunities", // the last page: public Grants.gov records this run did not see
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a changed record's re-check (saveRecord)
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // the next page
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a missing record's detail fetch
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to saveRecord",
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to setSourceState",
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceCloseDefault",
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceFailed",
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceRecords",
+  "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_opportunity_upsert", // the worker's only record writer (saveRecord)
+  "src/lib/grants/jobs/sync-sam.ts: handed to saveRecord",
+  "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // no key: unavailable
+  "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // the run's end: available
+  "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed",
+  "src/lib/grants/jobs/sync-sam.ts: handed to sourceRecords",
   "src/lib/grants/jobs/worker.ts: ShorthandPropertyAssignment", // the handler's context ({ admin, deadline }) for the job it claimed
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
+  // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
+  "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
+  "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
+  "src/lib/grants/sources.ts: from grant_sources", // its cited default closing time (sourceCloseDefault)
+  "src/lib/grants/sources.ts: handed to setSourceState", // sourceFailed
 ];
 
 test("the grant job worker calls the service-role client directly only for the queue's definers and hands it only to the job's handler", () => {
-  const files = ["src/app/api/grants/worker/route.ts", ...globSync("src/lib/grants/jobs/*.ts").map((f) => f.replaceAll("\\", "/"))];
+  const files = ["src/app/api/grants/worker/route.ts", "src/lib/grants/sources.ts", ...globSync("src/lib/grants/jobs/*.ts").map((f) => f.replaceAll("\\", "/"))];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(GRANT_WORKER_DIRECT_CALLS);
 });
 

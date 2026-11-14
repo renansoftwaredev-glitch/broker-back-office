@@ -474,6 +474,10 @@ Each job is listed once, `active` = `true`:
 | `funding-abandoned-sweep` | `29 * * * *` | Online applications left before Submitted with no action for 60 days close as Did not finish; the owners get the count (Task F1-2a) |
 | `funding-intake-trim` | `43 3 * * *` | Portal link tokens 30 days past their expiry and identity numbers left in review 30 days go (Task F1-2a) |
 | `estimate-expiry` | `13 * * * *` | Open estimates past their last valid day (the client's own date) expire and start the "Estimate expired" workflows |
+| `grants-expire-daily` | `0 6 * * *` | Queues the day's grant fact expiry: facts past their valid date expire and each workspace's people are told how many (grants Task 18) |
+| `grants-jobs-trim` | `30 5 * * *` | Finished grant jobs (done or failed) over 30 days old go (grants Task 18) |
+| `grants-sam-daily` | `30 7 * * *` | Queues the day's SAM.gov Assistance Listings sync; without `SAM_API_KEY` the source shows Unavailable, "Key not set" (grants Task 18) |
+| `grants-sync-daily` | `0 7 * * *` | Queues page 1 of the day's Grants.gov sync; each page queues the next, and the last one re-reads records that left the search (grants Task 18) |
 | `grants-worker` | `* * * * *` | Runs the grant jobs that are due (fact extraction, the Grants.gov and SAM.gov syncs), only while one is due (section 3; grants Task 5) |
 | `health-check` | `*/15 * * * *` | The health check of step (h) |
 | `invoice-catch-up` | `23 * * * *` | Starts a switched-on "Invoice sent" workflow that asks for it for the invoices already sent and still open, in the 2 days after it is switched on, hourly at :23 (Task 101) |

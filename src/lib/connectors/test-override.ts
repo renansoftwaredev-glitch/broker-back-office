@@ -63,7 +63,7 @@ export const isProduction = (): boolean => process.env.NODE_ENV === "production"
 const originOf = (value: string): string | null => (URL.canParse(value) ? new URL(value).origin : null);
 
 // The vendor's own address only when the whole value is that origin (a path after it is not the vendor's root either).
-const isVendor = (name: OverrideName, base: string): boolean =>
+export const isVendor = (name: OverrideName, base: string): boolean =>
   (TEST_OVERRIDES[name].origins as readonly string[]).includes(originOf(base) ?? "") && originOf(base) === base;
 
 const words = (name: OverrideName) =>
