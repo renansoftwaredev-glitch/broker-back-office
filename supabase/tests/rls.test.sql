@@ -340,6 +340,10 @@ insert into outreach_source_stops (client_id, address_source, reason) select dis
 -- Task R6e-1: a weekly suggestion (written by the grading job and its definers only)
 insert into outreach_suggestions (client_id, run_id, step, phrase, counts, sample_now, sample_suggested, week)
   select client_id, id, 1, 'offer_booking', '{}', 'Now', 'Suggested', '2026-10-26' from outbound_runs;
+-- Grant intelligence Task 1: a company's grant workspace and its assigned staff (written by the grant_workspace_* functions only)
+insert into grant_workspaces (client_id, company_id) select client_id, id from companies;
+insert into grant_workspace_staff (client_id, workspace_id, user_id)
+  select w.client_id, w.id, a.user_id from grant_workspaces w join client_assignments a on a.client_id = w.client_id;
 
 create temp table fx as
 select
@@ -663,6 +667,7 @@ select is(
                                  'demo_prospects', -- DS-2: written by demo_prospect_save and demo_prospect_live only
                                  'vault_value_reviews', -- F1-2a: written by link_vault_value_set and vault_value_review_decide only
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
+                                 'grant_workspaces', 'grant_workspace_staff', -- grants Task 1: written by the grant_workspace_* functions only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

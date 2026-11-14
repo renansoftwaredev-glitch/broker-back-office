@@ -179,6 +179,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "appointment.recorded": "Recorded a past visit",
   // Task R5c-1 fix round 1: appointment_reassign (who had it, who has it; for Assign anyway, the reason and the rule)
   "appointment.reassigned": "Reassigned an appointment",
+  // grant workspaces (grants Task 1): grant_workspace_create, grant_workspace_staff_set (staff by user id) and grant_workspace_archive
+  "grant_workspace.create": "Started a grant workspace",
+  "grant_workspace.staff": "Changed who works on a grant workspace",
+  "grant_workspace.archive": "Archived a grant workspace",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

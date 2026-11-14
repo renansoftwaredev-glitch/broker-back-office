@@ -204,7 +204,8 @@ const NOT_REASONS: Record<string, string> = {
 // RC (Task RXa-1, the receptionist: a session's hand-off and an owner's refusal) codes are CODE_MESSAGES too; no run meets them
 // Task RXc-1 fix round 1: the knowledge save's BA002 (a site that asked not to be read) is the audit's CODE_MESSAGES code; no run meets it
 // DM (Task DS-2, the demo line: an owner's refusal, a typed chat's begin and message) codes are CODE_MESSAGES; no run meets them
-const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK|RC|BA|DM)\d{3}$/.test(code);
+// GR (grants Task 1 on: a member's refusal in the grant functions) codes are CODE_MESSAGES; no run meets them
+const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK|RC|BA|DM|GR)\d{3}$/.test(code);
 
 function engineSources(): { file: string; text: string; sql: boolean }[] {
   const ts = (dir: string): string[] =>

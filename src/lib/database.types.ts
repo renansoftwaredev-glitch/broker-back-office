@@ -1921,6 +1921,64 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_workspace_staff": {
+                  Row: {
+                    "assigned_by": string | null,"client_id": number,"created_at": string,"id": number,"updated_at": string,"user_id": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "assigned_by"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"updated_at"?: string,"user_id": string,"workspace_id": number
+                  }
+                  Update: {
+                    "assigned_by"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"updated_at"?: string,"user_id"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_workspace_staff_client_id_user_id_fkey"
+      columns: ["client_id","user_id"]
+isOneToOne: false
+      referencedRelation: "client_assignments"
+      referencedColumns: ["client_id","user_id"]
+    },{
+      foreignKeyName: "grant_workspace_staff_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"grant_workspaces": {
+                  Row: {
+                    "archived_at": string | null,"client_id": number,"company_id": number,"created_at": string,"created_by": string | null,"id": number,"primary_contact_id": number | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"client_id": number,"company_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"primary_contact_id"?: number | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"client_id"?: number,"company_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"primary_contact_id"?: number | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_workspaces_client_id_company_id_fkey"
+      columns: ["client_id","company_id"]
+isOneToOne: false
+      referencedRelation: "companies"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_workspaces_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_workspaces_client_id_primary_contact_id_fkey"
+      columns: ["client_id","primary_contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"health_problems": {
                   Row: {
                     "alerted_at": string | null,"created_at": string,"id": number,"key": string,"opened_at": string,"resolved_at": string | null,"seen_at": string,"todo": string,"updated_at": string,"words": string
@@ -5639,6 +5697,15 @@ isOneToOne: false
                            },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined
+                           },
+"grant_workspace_archive":
+{ Args: { "p_workspace_id": number }; Returns: undefined
+                           },
+"grant_workspace_create":
+{ Args: { "p_client_id": number,"p_company_id": number,"p_primary_contact_id": number,"p_staff": (string)[] }; Returns: number
+                           },
+"grant_workspace_staff_set":
+{ Args: { "p_staff": (string)[],"p_workspace_id": number }; Returns: undefined
                            },
 "health_problem_done":
 { Args: { "p_id": number }; Returns: boolean

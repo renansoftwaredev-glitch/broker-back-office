@@ -321,6 +321,9 @@ insert into outreach_suggestions (client_id, run_id, step, phrase, counts, sampl
   select client_id, id, 1, 'offer_booking', '{}', 'Now', 'Suggested', '2026-10-26' from outbound_runs;
 -- Task DS-2: a demo prospect per client (written by demo_prospect_save only; owners read it)
 insert into demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Prospect ' || id, 'hvac' from clients;
+-- grants Task 1: a grant workspace per client's company (written by the grant_workspace_* functions only); its staff rows come after
+-- the assignments below
+insert into grant_workspaces (client_id, company_id) select client_id, id from companies;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -453,6 +456,9 @@ insert into client_grants (client_id, user_id, kind)
   select a, s2, 'money' from fx
   union all select b, s2, 'money' from fx
   union all select c, m2, 'vault' from fx;
+-- grant_workspace_staff rows need their assignment too (and go with it): each assignment above, on its client's workspace
+insert into grant_workspace_staff (client_id, workspace_id, user_id)
+  select w.client_id, w.id, a.user_id from grant_workspaces w join client_assignments a on a.client_id = w.client_id;
 
 select is(pg_temp.tables_without_fixture(), '{}'::text[], 'every client table has a fixture row for A, B and C');
 

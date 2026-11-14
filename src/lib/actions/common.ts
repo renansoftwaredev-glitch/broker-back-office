@@ -387,6 +387,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   DM002: "This client has no demo line.",
   DM003: "This call already took a message.",
   DM004: "This demo has used its 100 chats. Start a new prospect for more.",
+  // grant workspaces (grants Task 1): the grant_workspace_* functions
+  GR004: "Only owners and admins can do this for grants.",
+  GR005: "This person is not assigned to this client account.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
