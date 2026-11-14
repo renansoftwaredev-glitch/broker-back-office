@@ -8,6 +8,10 @@ import base from "./playwright.config";
 export default defineConfig({
   ...base,
   testMatch: /[\\/](signing-writer|signing|signing-fields|signing-write)\.spec\.ts$/,
+  // budgets for a loaded PC (EN844: a game keeps the CPU at 100% during gates); a spec's own longer test timeout stays
+  timeout: 120_000,
+  expect: { ...base.expect, timeout: 15_000 },
+  use: { ...base.use, actionTimeout: 45_000, navigationTimeout: 45_000 },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
     { name: "firefox", use: { browserName: "firefox" } },

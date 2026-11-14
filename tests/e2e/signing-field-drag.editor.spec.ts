@@ -37,7 +37,7 @@ test.describe("the signing field editor", () => {
   });
 
   test("a field dragged onto a page, moved by the pointer and the keys, saved, in the same place after a reload", async ({ page, browserName }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/documents/templates/new`);

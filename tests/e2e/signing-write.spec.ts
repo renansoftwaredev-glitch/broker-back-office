@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Write your own document, and photos of the pages (engine Task 88, EN176): an owner writes a document in the template page (a heading, bold
@@ -163,7 +163,7 @@ test.describe.serial("write your own document", () => {
 
     await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").check();
     await page.getByRole("button", { name: "Save template" }).click();
-    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: PAGE_LOAD_MS });
     templatePath = new URL(page.url()).pathname;
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(TEMPLATE);
     await expect(page.getByText("Version 1. Documents already sent keep the version they were sent with.")).toBeVisible();
@@ -248,7 +248,7 @@ test.describe.serial("write your own document", () => {
       { name: "IMG_0001.jpg", mimeType: "image/jpeg", buffer: turned(PAGE_JPEG) },
       { name: "IMG_0002.jpg", mimeType: "image/jpeg", buffer: PAGE_JPEG },
     ]);
-    await expect(page.getByText("Made a 2-page PDF from your photos. Place the fields on its pages below.")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Made a 2-page PDF from your photos. Place the fields on its pages below.")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(page.getByText("Page 2 of 2")).toBeVisible();
     // the camera's turn is applied: page 1 is portrait, page 2 (a wide photo) landscape
     const pages = page.getByRole("list", { name: "Pages of the document" }).locator("li > div");
@@ -262,14 +262,14 @@ test.describe.serial("write your own document", () => {
     await page.getByRole("button", { name: "Add field" }).click();
     await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").check();
     await page.getByRole("button", { name: "Save template" }).click();
-    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: PAGE_LOAD_MS });
     await expect(page.getByText("Fields placed: 1 of at most 100")).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/clients/${clientId}/documents/templates/new`);
     await hydrated(page);
     await page.getByLabel("Or photos or scans of the pages").setInputFiles([{ name: "IMG_0003.jpg", mimeType: "image/jpeg", buffer: turned(PAGE_JPEG) }]);
-    await expect(page.getByText("Page 1 of 1")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Page 1 of 1")).toBeVisible({ timeout: PAGE_LOAD_MS });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await shot(page, "photo-upload-390");
   });

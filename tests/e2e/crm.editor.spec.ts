@@ -50,7 +50,7 @@ async function tabTo(page: Page, target: Locator) {
 
 test.describe("CRM editors", () => {
   // each test signs in and loads a page or two on next dev; under a full three-browser run's load one passed the default 30 s
-  test.describe.configure({ timeout: 60_000 });
+  test.describe.configure({ timeout: 120_000 });
   test.beforeAll(async () => {
     test.setTimeout(120_000);
     await deleteClientsNamed(CLIENT); // left by an interrupted run

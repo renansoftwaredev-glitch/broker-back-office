@@ -12,8 +12,9 @@ export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", 
 
 // Task 92-12: the time a wait for a page to arrive gets, where a timeout is the cause. `next dev` renders a page unoptimized, and under a
 // full run's load (CPU at 100%) a page's data after a click, a sign-in, or a page made by a heavy server step went past the 5 s an
-// assertion gets. Only for a wait on a page load, never on a UI change.
-export const PAGE_LOAD_MS = 20_000;
+// assertion gets. Only for a wait on a page load, never on a UI change. 45 s, the navigation budget of the editors and writer configs (EN844:
+// a game keeps the CPU at 100% during gates); 20 s ran out there. In the main config the test's timeout (30 s by default) can end it first.
+export const PAGE_LOAD_MS = 45_000;
 
 // Runs one of the real admin scripts against the local database.
 export const script = (name: string, ...args: string[]) =>

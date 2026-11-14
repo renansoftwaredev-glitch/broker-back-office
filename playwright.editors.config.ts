@@ -7,8 +7,11 @@ import base from "./playwright.config";
 export default defineConfig({
   ...base,
   testMatch: /\.editor\.spec\.ts$/,
+  // budgets for a loaded PC (EN844: a game keeps the CPU at 100% during gates); a spec's own longer test timeout stays
+  timeout: 120_000,
+  expect: { ...base.expect, timeout: 15_000 },
   // a failure keeps its trace (test-results/), so a load flake shows why: AUT-026 once in Firefox (QF-7 review Minor 6)
-  use: { ...base.use, trace: "retain-on-failure" },
+  use: { ...base.use, trace: "retain-on-failure", actionTimeout: 45_000, navigationTimeout: 45_000 },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
     { name: "firefox", use: { browserName: "firefox" } },

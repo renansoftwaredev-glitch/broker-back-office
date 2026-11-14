@@ -91,7 +91,7 @@ test.describe.serial("signing for staff", () => {
   });
 
   test("the deal shows Signed within a tick and the owner opens the signed copy with fresh MFA", async ({ page }) => {
-    test.setTimeout(90_000); // it signs in and downloads (Task 34a review carry)
+    test.setTimeout(120_000); // it signs in and downloads (Task 34a review carry)
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
     const row = signingSection(page).getByRole("row").filter({ hasText: TITLE });
