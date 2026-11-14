@@ -8,6 +8,7 @@
 --    `id = any (array(select private.grant_workspace_ids()))`.
 --  * grant_workspace_create, grant_workspace_staff_set, grant_workspace_archive: owners and admins only (GR004), each audited
 --    (grant_workspace.create, .staff, .archive); each newly assigned person is told through private.grant_notify.
+--  * private.outbound_finder_company_remove keeps a company that has a grant workspace.
 -- Not to confuse with client_grants / grant_set: those are staff access powers (money, vault).
 
 -- ---------------------------------------------------------------- tables
@@ -116,8 +117,9 @@ as $$
   where s.workspace_id = p_workspace_id;
 $$;
 
--- One alert per person, keyed p_key:<user id>; the same key again counts a repeat and makes it unread again. The text is redacted as
--- notification_add's is (never an SSN, a card number or a link token). No API role calls it.
+-- One alert per person, keyed p_key:<user id>; the same key again counts a repeat, takes the new text and link and makes it unread again.
+-- As notification_add (20261013094433_team_alerts_fixes.sql): nothing for a Deleted client or a person who does not reach the client, and
+-- the text redacted (never an SSN, a card number or a link token). No API role calls it.
 create function private.grant_notify(p_client_id bigint, p_user_ids uuid[], p_text text, p_link text, p_key text) returns void
 language sql security definer set search_path = ''
 as $$
@@ -125,7 +127,10 @@ as $$
   select p_client_id, x.u, left(btrim(private.redact_text(p_text)), 300), p_link, p_key || ':' || x.u
   from (select distinct unnest(p_user_ids) as u) x
   where x.u is not null
-  on conflict (client_id, engine_key) do update set repeats = n.repeats + 1, read_at = null, last_at = now();
+    and exists (select 1 from public.clients c where c.id = p_client_id and c.deleted_at is null)
+    and p_client_id in (select private.client_ids_of(x.u))
+  on conflict (client_id, engine_key) do update
+    set text = excluded.text, link = excluded.link, repeats = n.repeats + 1, read_at = null, last_at = now();
 $$;
 
 revoke execute on function private.grant_admins(bigint), private.grant_workspace_audience(bigint),
@@ -145,6 +150,10 @@ begin
   perform private.require_client_access(p_client_id);
   if not private.is_client_admin(p_client_id) then
     raise exception 'Only owners and admins can do this for grants.' using errcode = 'GR004';
+  end if;
+  -- before the insert: its unique check (23505) would tell another agency's company id from one that does not exist
+  if not exists (select 1 from public.companies k where k.client_id = p_client_id and k.id = p_company_id) then
+    raise exception 'This company is not in this client account.' using errcode = '23503';
   end if;
   if p_primary_contact_id is not null and not exists (
        select 1 from public.contacts k where k.client_id = p_client_id and k.id = p_primary_contact_id and k.company_id = p_company_id) then
@@ -249,3 +258,28 @@ revoke execute on function public.grant_workspace_create(bigint, bigint, bigint,
   public.grant_workspace_archive(bigint) from public, anon;
 grant execute on function public.grant_workspace_create(bigint, bigint, bigint, uuid[]), public.grant_workspace_staff_set(bigint, uuid[]),
   public.grant_workspace_archive(bigint) to authenticated;
+
+-- ---------------------------------------------------------------- the finder's company clean-up keeps a grant customer
+
+-- As in 20261027102233_prospecting_screens.sql (its newest body), and a company with a grant workspace stays (`grant_workspace`): its
+-- delete would take the workspace with it, unaudited. Every other line is unchanged; the revoke is restated.
+create or replace function private.outbound_finder_company_remove(p_client_id bigint, p_company_id bigint) returns text
+language plpgsql set search_path = ''
+as $$
+declare
+  v_why text;
+begin
+  v_why := case
+    when exists (select 1 from public.contacts k where k.client_id = p_client_id and k.company_id = p_company_id) then 'contact'
+    when exists (select 1 from public.opportunities o where o.client_id = p_client_id and o.company_id = p_company_id) then 'deal'
+    when exists (select 1 from public.business_audits a where a.client_id = p_client_id and a.company_id = p_company_id and a.mode = 'full') then 'audit'
+    when exists (select 1 from public.outbound_leads l where l.client_id = p_client_id and l.company_id = p_company_id) then 'other_lead'
+    when exists (select 1 from public.grant_workspaces w where w.client_id = p_client_id and w.company_id = p_company_id) then 'grant_workspace'
+  end;
+  if v_why is null then
+    delete from public.companies c where c.client_id = p_client_id and c.id = p_company_id;
+  end if;
+  return v_why;
+end;
+$$;
+revoke execute on function private.outbound_finder_company_remove(bigint, bigint) from public, anon, authenticated, service_role;
