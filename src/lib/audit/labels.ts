@@ -183,6 +183,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_workspace.create": "Started a grant workspace",
   "grant_workspace.staff": "Changed who works on a grant workspace",
   "grant_workspace.archive": "Archived a grant workspace",
+  // grant documents (grants Task 2): grant_document_link, the upload binding, grant_document_read_unscanned and grant_settings_save
+  "grant_document.link": "Linked a document to a grant workspace",
+  "grant_document.upload": "Tied an upload to a grant customer's company",
+  "grant_document.read_unscanned": "Chose to read a file not scanned for malware",
+  "grant_settings.save": "Changed the rule for files not scanned for malware",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

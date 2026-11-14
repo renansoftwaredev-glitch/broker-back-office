@@ -1921,6 +1921,52 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_documents": {
+                  Row: {
+                    "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"company_id": number,"created_at"?: string,"doc_date"?: string | null,"id"?: never,"kind": string,"linked_by"?: string | null,"pages"?: number | null,"scan_status"?: string,"text_status"?: string,"unscanned_ack_at"?: string | null,"unscanned_ack_by"?: string | null,"updated_at"?: string,"valid_until"?: string | null,"vault_document_id": number,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"company_id"?: number,"created_at"?: string,"doc_date"?: string | null,"id"?: never,"kind"?: string,"linked_by"?: string | null,"pages"?: number | null,"scan_status"?: string,"text_status"?: string,"unscanned_ack_at"?: string | null,"unscanned_ack_by"?: string | null,"updated_at"?: string,"valid_until"?: string | null,"vault_document_id"?: number,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_documents_client_id_company_id_vault_document_id_fkey"
+      columns: ["client_id","company_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","company_id","id"]
+    },{
+      foreignKeyName: "grant_documents_client_id_company_id_workspace_id_fkey"
+      columns: ["client_id","company_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","company_id","id"]
+    }
+                  ]
+                },"grant_settings": {
+                  Row: {
+                    "agency_id": number,"created_at": string,"unscanned_policy": string,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"created_at"?: string,"unscanned_policy"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "agency_id"?: number,"created_at"?: string,"unscanned_policy"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_settings_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: true
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_workspace_staff": {
                   Row: {
                     "assigned_by": string | null,"client_id": number,"created_at": string,"id": number,"updated_at": string,"user_id": string,"workspace_id": number
@@ -4527,17 +4573,23 @@ isOneToOne: false
                   ]
                 },"vault_documents": {
                   Row: {
-                    "class": string,"client_id": number,"contact_id": number | null,"created_at": string,"disposed_at": string | null,"doc_date": string | null,"file_name": string,"id": number,"legal_hold": boolean,"lender_id": number | null,"mime": string,"opportunity_id": number | null,"received_on": string | null,"retain_until": string | null,"size_bytes": number,"source": string,"status": string,"storage_path": string,"updated_at": string,"uploaded_by": string | null
+                    "class": string,"client_id": number,"company_id": number | null,"contact_id": number | null,"created_at": string,"disposed_at": string | null,"doc_date": string | null,"file_name": string,"id": number,"legal_hold": boolean,"lender_id": number | null,"mime": string,"opportunity_id": number | null,"received_on": string | null,"retain_until": string | null,"size_bytes": number,"source": string,"status": string,"storage_path": string,"updated_at": string,"uploaded_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "class": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name": string,"id"?: never,"legal_hold"?: boolean,"lender_id"?: number | null,"mime": string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes": number,"source": string,"status"?: string,"storage_path": string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "class": string,"client_id": number,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name": string,"id"?: never,"legal_hold"?: boolean,"lender_id"?: number | null,"mime": string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes": number,"source": string,"status"?: string,"storage_path": string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Update: {
-                    "class"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name"?: string,"id"?: never,"legal_hold"?: boolean,"lender_id"?: number | null,"mime"?: string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes"?: number,"source"?: string,"status"?: string,"storage_path"?: string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "class"?: string,"client_id"?: number,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name"?: string,"id"?: never,"legal_hold"?: boolean,"lender_id"?: number | null,"mime"?: string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes"?: number,"source"?: string,"status"?: string,"storage_path"?: string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "vault_documents_client_id_company_id_fkey"
+      columns: ["client_id","company_id"]
+isOneToOne: false
+      referencedRelation: "companies"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "vault_documents_client_id_contact_id_fkey"
       columns: ["client_id","contact_id"]
 isOneToOne: false
@@ -5695,8 +5747,17 @@ isOneToOne: false
               "appointment_id": number,"client_id": number,"client_zone": string,"ends_at": string,"event_id": string,"event_user": string,"first_name": string,"gen": number,"holder_on": boolean,"invite": boolean,"location": string,"locked_until": string,"meeting_url": string,"own": boolean,"person": string,"person_email": string,"service": string,"starts_at": string,"status": string,"target_on": boolean,"time_zone": string,"tries": number,"video": boolean,"writer": string
             }[]
                            },
+"grant_document_link":
+{ Args: { "p_kind": string,"p_vault_document_id": number,"p_workspace_id": number }; Returns: number
+                           },
+"grant_document_read_unscanned":
+{ Args: { "p_grant_document_id": number }; Returns: undefined
+                           },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined
+                           },
+"grant_settings_save":
+{ Args: { "p_agency_id": number,"p_unscanned_policy": string }; Returns: undefined
                            },
 "grant_workspace_archive":
 { Args: { "p_workspace_id": number }; Returns: undefined

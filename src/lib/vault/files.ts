@@ -18,6 +18,7 @@ export const VAULT_CLASSES = [
   "lender_agreement",
   "broker_kit",
   "contract", // Task 84a: a document sent for signature, and its signed copy (no retention date: kept until the client is deleted)
+  "grant_evidence", // grants Task 2: a grant upload, bound to its workspace's company (retention from the grant policies, not a period)
 ] as const;
 export type VaultClass = (typeof VAULT_CLASSES)[number];
 
@@ -37,6 +38,7 @@ export const CLASS_LABELS: Record<VaultClass, string> = {
   lender_agreement: "Lender agreement",
   broker_kit: "Broker kit",
   contract: "Contract",
+  grant_evidence: "Grant evidence",
 };
 
 // The classes a client is asked to upload through a document link (Task 13); the others are staff's own records.
@@ -74,7 +76,8 @@ export const VALUE_LABELS: Record<ValueKind, string> = { ssn: "SSN", itin: "ITIN
 export const vaultActor = (userId: string | null, emails: Map<string, string>): string =>
   userId === null ? "Client link" : emails.get(userId) || "Former team member";
 
-export const UPLOAD_TYPES = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic" } as const;
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export const UPLOAD_TYPES = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", [DOCX]: "docx" } as const;
 
 const ascii = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
 const PDF = ascii("%PDF-");
@@ -82,14 +85,17 @@ const JPEG = [0xff, 0xd8, 0xff];
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const FTYP = ascii("ftyp");
 const HEIC_BRANDS = ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].map(ascii);
+const ZIP = [0x50, 0x4b, 0x03, 0x04];
 const has = (head: Uint8Array, magic: number[], at = 0) => magic.every((b, i) => head[at + i] === b);
 
-// The upload's type from its first bytes (16 are enough), never from its name or the browser's MIME guess.
-export function sniffType(head: Uint8Array): keyof typeof UPLOAD_TYPES | null {
+// The upload's type from its first bytes (16 are enough), never from its name or the browser's MIME guess. A DOCX is a zip, so its
+// header counts only when the upload is declared a DOCX: a zip never passes as any other type (what it holds is checked when its text is read).
+export function sniffType(head: Uint8Array, declared?: string): keyof typeof UPLOAD_TYPES | null {
   if (has(head, PDF)) return "application/pdf";
   if (has(head, JPEG)) return "image/jpeg";
   if (has(head, PNG)) return "image/png";
   if (has(head, FTYP, 4) && HEIC_BRANDS.some((brand) => has(head, brand, 8))) return "image/heic";
+  if (declared === DOCX && has(head, ZIP)) return DOCX;
   return null;
 }
 

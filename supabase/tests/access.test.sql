@@ -324,6 +324,13 @@ insert into demo_prospects (agency_id, client_id, business_name, trade) select a
 -- grants Task 1: a grant workspace per client's company (written by the grant_workspace_* functions only); its staff rows come after
 -- the assignments below
 insert into grant_workspaces (client_id, company_id) select client_id, id from companies;
+-- grants Task 2: each client's first vault document as grant evidence of its first company's workspace (written by the grant_document_*
+-- functions only)
+update vault_documents d set company_id = w.company_id
+  from (select distinct on (client_id) client_id, company_id from grant_workspaces order by client_id, id) w
+  where w.client_id = d.client_id and d.id = (select min(x.id) from vault_documents x where x.client_id = d.client_id);
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select w.client_id, w.company_id, w.id, d.id, 'other' from grant_workspaces w join vault_documents d on d.client_id = w.client_id and d.company_id = w.company_id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

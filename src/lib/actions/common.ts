@@ -390,6 +390,12 @@ export const CODE_MESSAGES: Record<string, string> = {
   // grant workspaces (grants Task 1): the grant_workspace_* functions
   GR004: "Only owners and admins can do this for grants.",
   GR005: "This person is not assigned to this client account.",
+  // grant documents (grants Task 2): grant_document_link and the upload binding, the company trigger, the unscanned-file rule (GR009 is
+  // the documents tab's own refusal, Task 11)
+  GR001: "This document belongs to another company or to none.",
+  GR002: "A document linked to a grant workspace cannot change company.",
+  GR009: "This file has not been scanned for malware. Choose Read it anyway to continue.",
+  GR010: "Your agency does not read files that have not been scanned for malware.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

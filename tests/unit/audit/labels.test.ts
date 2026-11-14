@@ -58,6 +58,7 @@ const CODES = [
   "appointment.reassigned", // Task R5c-1 fix round 1: appointment_reassign (who had it, who has it; for Assign anyway, the reason and the rule)
   "business_audit.deleted", "audit_optout.added", "audit_optout.removed", // Audit Task 3: business_audit_delete and business_audit_optout_set
   "grant_workspace.create", "grant_workspace.staff", "grant_workspace.archive", // grants Task 1: the grant_workspace_* functions
+  "grant_document.link", "grant_document.upload", "grant_document.read_unscanned", "grant_settings.save", // grants Task 2
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

@@ -344,6 +344,15 @@ insert into outreach_suggestions (client_id, run_id, step, phrase, counts, sampl
 insert into grant_workspaces (client_id, company_id) select client_id, id from companies;
 insert into grant_workspace_staff (client_id, workspace_id, user_id)
   select w.client_id, w.id, a.user_id from grant_workspaces w join client_assignments a on a.client_id = w.client_id;
+-- grants Task 2: each client's first vault document as grant evidence of its first company's workspace (written by the grant_document_*
+-- functions only)
+update vault_documents d set company_id = w.company_id
+  from (select distinct on (client_id) client_id, company_id from grant_workspaces order by client_id, id) w
+  where w.client_id = d.client_id and d.id = (select min(x.id) from vault_documents x where x.client_id = d.client_id);
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select w.client_id, w.company_id, w.id, d.id, 'other' from grant_workspaces w join vault_documents d on d.client_id = w.client_id and d.company_id = w.company_id;
+-- grants Task 2: each agency's rule for unscanned files (written by grant_settings_save only)
+insert into grant_settings (agency_id) select id from agencies;
 
 create temp table fx as
 select
@@ -433,7 +442,8 @@ select is(
   (select string_agg(tablename, ',' order by tablename) from pg_tables
    where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
                                                      'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars',
-                                                     'user_call_settings', 'user_alert_settings', 'business_audit_optouts', 'business_audit_usage')),
+                                                     'user_call_settings', 'user_alert_settings', 'business_audit_optouts', 'business_audit_usage',
+                                                     'grant_settings')), -- grants Task 2: an agency's row, no client_id
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -668,6 +678,7 @@ select is(
                                  'vault_value_reviews', -- F1-2a: written by link_vault_value_set and vault_value_review_decide only
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
                                  'grant_workspaces', 'grant_workspace_staff', -- grants Task 1: written by the grant_workspace_* functions only
+                                 'grant_documents', 'grant_settings', -- grants Task 2: written by the grant_document_* functions and grant_settings_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
