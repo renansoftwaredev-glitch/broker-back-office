@@ -353,6 +353,8 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
   select w.client_id, w.company_id, w.id, d.id, 'other' from grant_workspaces w join vault_documents d on d.client_id = w.client_id and d.company_id = w.company_id;
 -- grants Task 2: each agency's rule for unscanned files (written by grant_settings_save only)
 insert into grant_settings (agency_id) select id from agencies;
+-- grants Task 3: a fact in each workspace (written by the grant_fact_* functions and the service role's save only)
+insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
 
 create temp table fx as
 select
@@ -679,6 +681,7 @@ select is(
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
                                  'grant_workspaces', 'grant_workspace_staff', -- grants Task 1: written by the grant_workspace_* functions only
                                  'grant_documents', 'grant_settings', -- grants Task 2: written by the grant_document_* functions and grant_settings_save only
+                                 'grant_facts', -- grants Task 3: written by the grant_fact_* functions and the service role's save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

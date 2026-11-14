@@ -188,6 +188,14 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_document.upload": "Tied an upload to a grant customer's company",
   "grant_document.read_unscanned": "Chose to read a file not scanned for malware",
   "grant_settings.save": "Changed the rule for files not scanned for malware",
+  // grant facts (grants Task 3): grant_fact_add, _confirm, _reject, _edit (a new row supersedes the old), the extraction's save and the
+  // daily expiry (both per workspace, with the fact ids)
+  "grant_fact.add": "Added a grant fact",
+  "grant_fact.confirm": "Confirmed a grant fact",
+  "grant_fact.reject": "Rejected a grant fact",
+  "grant_fact.edit": "Corrected a grant fact",
+  "grant_fact.extract": "Read facts from a grant document",
+  "grant_fact.expire": "Marked grant facts expired",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

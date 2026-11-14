@@ -1947,6 +1947,38 @@ isOneToOne: false
       referencedColumns: ["client_id","company_id","id"]
     }
                   ]
+                },"grant_facts": {
+                  Row: {
+                    "ai_run_id": number | null,"checked_on": string | null,"claim": string,"client_id": number,"confirm_note": string | null,"confirmed_at": string | null,"confirmed_by": string | null,"created_at": string,"created_by": string | null,"document_id": number | null,"extraction_confidence": number | null,"field_key": string | null,"id": number,"location": string | null,"quote": string | null,"reject_note": string | null,"rejected_at": string | null,"rejected_by": string | null,"source": string,"state": string,"supersedes_id": number | null,"updated_at": string,"valid_until": string | null,"value": Json | null,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "ai_run_id"?: number | null,"checked_on"?: string | null,"claim": string,"client_id": number,"confirm_note"?: string | null,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"document_id"?: number | null,"extraction_confidence"?: number | null,"field_key"?: string | null,"id"?: never,"location"?: string | null,"quote"?: string | null,"reject_note"?: string | null,"rejected_at"?: string | null,"rejected_by"?: string | null,"source": string,"state"?: string,"supersedes_id"?: number | null,"updated_at"?: string,"valid_until"?: string | null,"value"?: Json | null,"workspace_id": number
+                  }
+                  Update: {
+                    "ai_run_id"?: number | null,"checked_on"?: string | null,"claim"?: string,"client_id"?: number,"confirm_note"?: string | null,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"document_id"?: number | null,"extraction_confidence"?: number | null,"field_key"?: string | null,"id"?: never,"location"?: string | null,"quote"?: string | null,"reject_note"?: string | null,"rejected_at"?: string | null,"rejected_by"?: string | null,"source"?: string,"state"?: string,"supersedes_id"?: number | null,"updated_at"?: string,"valid_until"?: string | null,"value"?: Json | null,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_facts_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_facts_supersedes_id_fkey"
+      columns: ["supersedes_id"]
+isOneToOne: true
+      referencedRelation: "grant_facts"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_facts_workspace_id_document_id_fkey"
+      columns: ["workspace_id","document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    }
+                  ]
                 },"grant_settings": {
                   Row: {
                     "agency_id": number,"created_at": string,"unscanned_policy": string,"updated_at": string,"updated_by": string | null
@@ -5752,6 +5784,18 @@ isOneToOne: false
                            },
 "grant_document_read_unscanned":
 { Args: { "p_grant_document_id": number }; Returns: undefined
+                           },
+"grant_fact_add":
+{ Args: { "p_claim": string,"p_confirm": boolean,"p_field_key": string,"p_note": string,"p_source": string,"p_value": Json,"p_workspace_id": number }; Returns: number
+                           },
+"grant_fact_confirm":
+{ Args: { "p_fact_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_fact_edit":
+{ Args: { "p_claim": string,"p_fact_id": number,"p_note": string,"p_value": Json }; Returns: number
+                           },
+"grant_fact_reject":
+{ Args: { "p_fact_id": number,"p_note": string }; Returns: undefined
                            },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined

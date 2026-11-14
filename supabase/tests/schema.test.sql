@@ -162,7 +162,8 @@ select is(
                                  'demo_prospects', -- DS-2: written by demo_prospect_save and demo_prospect_live only, the service role included
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only, the service role included
                                  'grant_workspaces', 'grant_workspace_staff', -- grants Task 1: written by the grant_workspace_* functions only, the service role included
-                                 'grant_documents', 'grant_settings') -- grants Task 2: written by the grant_document_* functions and grant_settings_save only, the service role included
+                                 'grant_documents', 'grant_settings', -- grants Task 2: written by the grant_document_* functions and grant_settings_save only, the service role included
+                                 'grant_facts') -- grants Task 3: written by the grant_fact_* functions and private.grant_facts_save_extracted only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname in ('receptionist_sessions', -- RXa-1 fix m8: members read every column but key_sha256, turns and caller_sha256
                                  'vault_value_reviews') -- F1-2a: members read every column but the sealed ones (C1, §13.4)
