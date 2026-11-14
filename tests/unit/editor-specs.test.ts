@@ -34,6 +34,11 @@ const METHODS = new Set([
   // data in Node: dates, numbers, strings, arrays, regular expressions, buffers, and the PDFs a spec makes to upload
   ...["now", "parse", "UTC", "getUTCDay", "toISOString", "format", "max", "concat", "map", "slice", "split", "replace", "trim", "at"],
   ...["exec", "test", "from", "alloc", "all", "create", "addPage", "drawText", "save"],
+  // QF-6's editor specs (after the rebase onto feat 8b0d3cc7): a touch tap, screenshots, a second browser context, expect.soft, Node data,
+  // the Resend mock's accounts, and HTTP the spec sends itself (a step's answers as setup, or a request a route must refuse); none reaches
+  // the editor under test
+  ...["tap", "screenshot", "count", "newContext", "close", "soft", "toBeEnabled", "push", "add", "includes", "entries", "stringify", "match"],
+  ...["addAccount", "post", "ok", "status", "json", "text"],
 ]);
 // why a name that is not on METHODS does not drive the page as a person does
 const WHY: Record<string, string> = {
@@ -56,11 +61,11 @@ const CONSTRUCTORS = new Set(["Date", "Error", "RegExp", "Intl.DateTimeFormat"])
 const PAGE_READS = new Set(["getAttribute", "closest", "querySelector", "querySelectorAll", "matches", "contains", "getBoundingClientRect", "trim", "keys", "some", "every", "startsWith"]);
 const IN_PAGE = new Set(["evaluate", "waitForFunction"]);
 // the packages an editor spec may import from, by name (a type-only import does nothing at run time and is not checked)
-const MODULES: Record<string, string[]> = { "@playwright/test": ["expect", "test"], "@pdfme/pdf-lib": ["PDFDocument"] };
+const MODULES: Record<string, string[]> = { "@playwright/test": ["expect", "test"], "@pdfme/pdf-lib": ["PDFDocument"], "node:fs": ["mkdirSync"] };
 // The names an editor spec, or a helper it reads, may import from the repo:
 // - "read": its declaration is read and checked by these same rules;
-// - "data": it reads or writes the database and never gets the page (checked: each parameter has a type, and none is a page, a locator or
-//   the like);
+// - "data": it runs in Node (the database, or a mock mail or Stripe server) and never gets the page (checked: each parameter has a type,
+//   and none is a page, a locator or the like);
 // - "sign-in": it signs in through the sign-in page and its code, before an editor is reached; no editor spec tests that page.
 const IMPORTS: Record<string, "read" | "data" | "sign-in"> = {
   hydrated: "read",
@@ -68,9 +73,17 @@ const IMPORTS: Record<string, "read" | "data" | "sign-in"> = {
   PDF: "read",
   LINK_COPY: "read",
   loginWithMfa: "sign-in",
+  // QF-6's editor specs
+  ...Object.fromEntries(
+    ["headerPanel", "openPhase", "expectInvoiceRow", "RESEND_MOCK_PORT", "STRIPE_MOCK_PORT", "parsePort", "STRIPE_TEST", "LINK_TEXTS", "INTAKE_WORDS", "AUTH_KIND_LABELS"].map(
+      (name) => [name, "read" as const],
+    ),
+  ),
   ...Object.fromEntries(
     ["localQuery", "signedUp", "createPackClient", "createClientAsAdmin", "deleteClientsNamed", "deleteUserByEmail", "addContact", "contactTags"]
       .concat(["seedComposer", "seedOpenDeal", "seedTeamInbox", "seedSigningRequest", "signingMethods", "seedDocumentLink"])
+      .concat(["deleteE2eAuthorizations", "createMember", "enrollTotp", "seedSigningSender", "sealVaultFile", "connectStripeAccount"])
+      .concat(["startResendMock", "startStripeMock"])
       .map((name) => [name, "data" as const]),
   ),
 };
