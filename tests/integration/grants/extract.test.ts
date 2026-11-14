@@ -5,6 +5,8 @@
 // through extractDocumentWith's test seam (production registers extractDocument, whose scanFile says "unscanned" until one is connected).
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -92,7 +94,7 @@ const link = async (id: number) => ok(await admin.from("grant_documents").select
 const facts = async (vaultDoc: number) =>
   ok(await admin.from("grant_facts").select("field_key, claim, value, source, state, location, quote, extraction_confidence, ai_run_id").eq("document_id", vaultDoc).order("id"), "read the facts");
 const runs = async (vaultDoc: number) =>
-  ok(await admin.from("grant_ai_runs").select("id, workflow, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, unsupported, facts").eq("document_id", vaultDoc).order("id"), "read the runs");
+  ok(await admin.from("grant_ai_runs").select("id, workflow, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, unsupported, withheld, facts").eq("document_id", vaultDoc).order("id"), "read the runs");
 const jobs = async (grantDoc: number) => ok(await admin.from("grant_jobs").select("id, status, last_error_code, payload, client_id").eq("dedupe_key", `extract_document:${grantDoc}`).order("id"), "read the jobs");
 const told = async (grantDoc: number) =>
   ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", clientId).like("engine_key", `grant_document:${grantDoc}:extract:%`).order("id"), "read the notifications");
@@ -187,7 +189,7 @@ it("acknowledged under ask: one call at high effort, only the quoted facts saved
 
   expect(await link(grantDoc)).toMatchObject({ text_status: "read", scan_status: "unscanned", pages: 2, unscanned_ack_by: staff.id });
   const [run] = await runs(vaultDoc);
-  expect(run).toEqual({ id: expect.any(Number), workflow: "document_facts", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, unsupported: 1, facts: 4 });
+  expect(run).toEqual({ id: expect.any(Number), workflow: "document_facts", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, unsupported: 1, withheld: 1, facts: 4 });
   expect(await facts(vaultDoc)).toEqual([
     { field_key: "legal_name", claim: "The organization's legal name is Sunrise Bakery LLC.", value: "Sunrise Bakery LLC", source: "document", state: "unconfirmed", location: "page 1", quote: "Sunrise Bakery LLC is a family bakery", extraction_confidence: 0.95, ai_run_id: run!.id },
     { field_key: "employees", claim: "The bakery employs 12 people.", value: { count: 12, basis: "stated in the business plan" }, source: "document", state: "unconfirmed", location: "page 1", quote: "employ 12 people", extraction_confidence: 0.9, ai_run_id: run!.id },
@@ -285,6 +287,70 @@ it("an overloaded model is tried again later and the document waits", async () =
   expect(await told(grantDoc)).toEqual([]);
 });
 
+// T7-j: a call with no answer is billed at its most (the estimate the cap check used), as the statement reader's; a second such call for
+// the same document ends it. (The mock's 200 with no content is an answer-less call, as a timeout is, without waiting 240 s.)
+it("a call with no answer counts its estimate and is tried again; a second one ends the document failed with the notice", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await policy("allow");
+  claude.reply = () => ({ status: 200, body: { id: "msg_cut", type: "message" } });
+  const { grantDoc, vaultDoc } = await linked(await pdfOf(PAGES));
+  const before = await used();
+  await work();
+  const [first] = await runs(vaultDoc);
+  expect(first).toMatchObject({ outcome: "http_error", error_code: "AI_NO_ANSWER", model: "claude-opus-5-5", output_tokens: 20_000 });
+  expect(first!.cost_microcents).toBeGreaterThan(0);
+  expect(await used()).toBe(before + first!.cost_microcents);
+  expect(await link(grantDoc)).toMatchObject({ text_status: "pending" });
+  expect((await jobs(grantDoc)).map((j) => [j.status, j.last_error_code])).toEqual([["queued", "AI_NO_ANSWER"]]);
+  expect(await told(grantDoc)).toEqual([]);
+
+  ok(await admin.from("grant_jobs").update({ run_after: new Date().toISOString() }).eq("dedupe_key", `extract_document:${grantDoc}`).select("id"), "make it due");
+  await work();
+  const all = await runs(vaultDoc);
+  expect(all.map((r) => [r.error_code, r.cost_microcents > 0])).toEqual([["AI_NO_ANSWER", true], ["AI_NO_ANSWER", true]]);
+  expect(await used()).toBe(before + all[0]!.cost_microcents + all[1]!.cost_microcents);
+  expect(await link(grantDoc)).toMatchObject({ text_status: "failed" });
+  expect((await told(grantDoc)).map((n) => n.text)).toEqual([`Could not read the facts of ${label}: try again or enter them by hand.`]);
+  expect((await jobs(grantDoc)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "AI_NO_ANSWER"]]);
+});
+
+it("an API that cannot be reached is not billed and is not counted as an answer-less call", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await policy("allow");
+  // a port that was free a moment ago: the connection is refused (port 9 would not do: fetch refuses it as a bad port before connecting)
+  const closed = await new Promise<number>((resolve) => {
+    const server = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+  vi.stubEnv("ANTHROPIC_BASE_URL", `http://127.0.0.1:${closed}`);
+  const { grantDoc, vaultDoc } = await linked(await pdfOf(PAGES));
+  const before = await used();
+  await work();
+  ok(await admin.from("grant_jobs").update({ run_after: new Date().toISOString() }).eq("dedupe_key", `extract_document:${grantDoc}`).select("id"), "make it due");
+  await work();
+  expect((await runs(vaultDoc)).map((r) => [r.error_code, r.cost_microcents])).toEqual([["AI_NO_ANSWER", 0], ["AI_NO_ANSWER", 0]]);
+  expect(await used()).toBe(before);
+  expect(await link(grantDoc)).toMatchObject({ text_status: "pending" });
+  expect((await jobs(grantDoc)).map((j) => j.status)).toEqual(["queued"]);
+});
+
+// T7-m: any failure on the last try ends the document, so it never waits for a job that will not run again
+it("a Storage failure on the last try leaves the document failed with one notice", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await policy("allow");
+  const { grantDoc, vaultDoc } = await linked(await pdfOf(PAGES));
+  const path = ok(await admin.from("vault_documents").select("storage_path").eq("id", vaultDoc).single(), "read the path").storage_path;
+  ok(await admin.storage.from("vault").remove([path]), "remove the file");
+  ok(await admin.from("grant_jobs").update({ attempts: 5 }).eq("dedupe_key", `extract_document:${grantDoc}`).select("id"), "five tries made");
+  await work();
+  expect(claude.requests).toEqual([]);
+  expect(await link(grantDoc)).toMatchObject({ text_status: "failed" });
+  expect((await told(grantDoc)).map((n) => n.text)).toEqual([`Could not read the facts of ${label}: try again or enter them by hand.`]);
+  expect((await jobs(grantDoc)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "storage"]]);
+});
+
 it("cap reached: no call reaches the model, the run is cap_reached, and owners and admins are told", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   await policy("allow");
@@ -326,7 +392,7 @@ it("grant_facts_save_extracted (T7-c): idempotent per run, at most 60 facts, a r
   expect((await save(2_000_000_000, [fact])).error?.code).toBe("23503"); // no such run
   // a refused run saves nothing
   const addRun = async (grantDoc: number, outcome: string) =>
-    ok(await admin.rpc("grant_ai_run_add", { p_client_id: clientId, p_grant_document_id: grantDoc, p_model: "claude-opus-5-5", p_input_tokens: 1, p_output_tokens: 1, p_cost_microcents: 1, p_outcome: outcome, p_error_code: null as unknown as string, p_unsupported: 0 }), "add a run");
+    ok(await admin.rpc("grant_ai_run_add", { p_client_id: clientId, p_grant_document_id: grantDoc, p_model: "claude-opus-5-5", p_input_tokens: 1, p_output_tokens: 1, p_cost_microcents: 1, p_outcome: outcome, p_error_code: null as unknown as string, p_unsupported: 0, p_withheld: 0 }), "add a run");
   const other = await linked(await pdfOf(PAGES));
   expect((await save(await addRun(other.grantDoc, "refused"), [fact])).error?.code).toBe("22023");
   // a disposed document
@@ -343,5 +409,5 @@ it("grant_facts_save_extracted (T7-c): idempotent per run, at most 60 facts, a r
   expect((await save(archivedRun, [fact])).error?.code).toBe("22023");
   expect((await facts(archived.vaultDoc)).length).toBe(0);
   // a run is made only for a document of the job's own client
-  expect((await admin.rpc("grant_ai_run_add", { p_client_id: clientId + 1_000_000, p_grant_document_id: archived.grantDoc, p_model: "m", p_input_tokens: 0, p_output_tokens: 0, p_cost_microcents: 0, p_outcome: "ok", p_error_code: null as unknown as string, p_unsupported: 0 })).data).toBeNull();
+  expect((await admin.rpc("grant_ai_run_add", { p_client_id: clientId + 1_000_000, p_grant_document_id: archived.grantDoc, p_model: "m", p_input_tokens: 0, p_output_tokens: 0, p_cost_microcents: 0, p_outcome: "ok", p_error_code: null as unknown as string, p_unsupported: 0, p_withheld: 0 })).data).toBeNull();
 });

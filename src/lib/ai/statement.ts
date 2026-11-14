@@ -210,9 +210,9 @@ export function timeoutUsage(pageCount: number, model: StatementModel = STATEMEN
 // outage cannot use up the monthly limit): refused, no such host, the name not resolved, or unreachable. The codes are Node's, found
 // anywhere down the error's causes (the SDK wraps fetch's "fetch failed").
 // shortcut: a connect timeout still charges the estimate (the SDK throws it as APIConnectionTimeoutError and drops its cause, fix round 1
-// M1); upgrade with our own fetch or dispatcher if outages eat the limit
+// M1); upgrade with our own fetch or dispatcher if outages eat the limit. Exported for the grant extraction's estimate (grants Task 7, T7-j).
 const NEVER_OPENED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
-function neverOpened(error: unknown): boolean {
+export function neverOpened(error: unknown): boolean {
   for (let e = error, depth = 0; typeof e === "object" && e !== null && depth < 5; e = (e as { cause?: unknown }).cause, depth += 1) {
     const code = (e as { code?: unknown }).code;
     if (typeof code === "string" && NEVER_OPENED.has(code)) return true;

@@ -1,7 +1,8 @@
 -- Grant intelligence Task 7 (spec §4.5, §7.2, §9.3, §11; F3): document fact extraction's database side.
 --  * grant_ai_runs: one row per model call on a document (or the stop before one at the monthly AI limit): the model, tokens, cost, outcome
---    and code, how many facts had no matching quote, and how many were saved. Members read the runs of the workspaces they reach; only
---    grant_ai_run_add writes. grant_facts.ai_run_id gets its foreign key: a fact cites a run of its own workspace.
+--    and code, how many facts had no matching quote, how many held an ID number (withheld, never saved), and how many were saved. Members
+--    read the runs of the workspaces they reach; only grant_ai_run_add writes. grant_facts.ai_run_id gets its foreign key: a fact cites a
+--    run of its own workspace.
 --  * grant_facts_save_extracted again (T7-c): the run gives the workspace and the document; once per run (a second save of it saves nothing
 --    and returns 0); at most 60 facts (EXTRACT_MAX_FACTS); refused for a run that did not answer, an archived workspace and a document no
 --    longer stored. Still public and the service role's only (ruling P7).
@@ -28,6 +29,7 @@ create table public.grant_ai_runs (
   outcome text not null check (outcome in ('ok', 'refused', 'bad_output', 'http_error', 'cap_reached')),
   error_code text check (char_length(error_code) <= 40),
   unsupported int not null default 0 check (unsupported >= 0), -- proposed facts whose quote is not in the document
+  withheld int not null default 0 check (withheld >= 0), -- proposed facts holding an ID number (T7-l), never saved
   facts int check (facts >= 0), -- the facts saved; null until grant_facts_save_extracted saves them (once)
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -120,14 +122,15 @@ $$;
 
 -- One run on a linked document of this client: what the call cost and how it ended. Returns its id, null for a document not of this client.
 create function public.grant_ai_run_add(p_client_id bigint, p_grant_document_id bigint, p_model text, p_input_tokens bigint,
-                                        p_output_tokens bigint, p_cost_microcents bigint, p_outcome text, p_error_code text, p_unsupported int)
+                                        p_output_tokens bigint, p_cost_microcents bigint, p_outcome text, p_error_code text, p_unsupported int,
+                                        p_withheld int)
 returns bigint
 language sql security definer set search_path = ''
 as $$
   insert into public.grant_ai_runs (client_id, workspace_id, document_id, model, input_tokens, output_tokens, cost_microcents, outcome,
-                                    error_code, unsupported)
+                                    error_code, unsupported, withheld)
   select g.client_id, g.workspace_id, g.vault_document_id, p_model, coalesce(p_input_tokens, 0), coalesce(p_output_tokens, 0),
-         coalesce(p_cost_microcents, 0), p_outcome, p_error_code, coalesce(p_unsupported, 0)
+         coalesce(p_cost_microcents, 0), p_outcome, p_error_code, coalesce(p_unsupported, 0), coalesce(p_withheld, 0)
   from public.grant_documents g
   where g.id = p_grant_document_id and g.client_id = p_client_id
   returning id;
@@ -198,10 +201,10 @@ end;
 $$;
 
 revoke execute on function public.grant_extraction_open(bigint, bigint),
-  public.grant_ai_run_add(bigint, bigint, text, bigint, bigint, bigint, text, text, int),
+  public.grant_ai_run_add(bigint, bigint, text, bigint, bigint, bigint, text, text, int, int),
   public.grant_extraction_status(bigint, bigint, text, text, int, int, text) from public, anon, authenticated;
 grant execute on function public.grant_extraction_open(bigint, bigint),
-  public.grant_ai_run_add(bigint, bigint, text, bigint, bigint, bigint, text, text, int),
+  public.grant_ai_run_add(bigint, bigint, text, bigint, bigint, bigint, text, text, int, int),
   public.grant_extraction_status(bigint, bigint, text, text, int, int, text) to service_role;
 
 -- ---------------------------------------------------------------- the extraction's save (T7-c)

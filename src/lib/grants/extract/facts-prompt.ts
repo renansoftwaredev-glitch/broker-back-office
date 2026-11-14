@@ -85,7 +85,11 @@ export const FACTS_SYSTEM = [
   ...EXTRACT_KEYS.map((key) => `- ${key}: ${FACT_CATALOGUE[key].label}; ${FORMS[key]}`),
 ].join("\n");
 
-/** The document's pages as the model reads them: inside <document> delimiters, each page after its "[page n]" marker. */
+/**
+ * The document's pages as the model reads them, each after its "[page n]" marker, inside <document> delimiters. The wrapper is only a
+ * reading aid: the boundary is runAiStructured's input tags, which the document cannot close because step.ts escapes every "<" in the
+ * input (this wrapper's own tags included).
+ */
 export function factsInput(pages: readonly PageText[]): string {
   return `<document>\n${pages.map((p) => `[page ${p.page}]\n${p.text}`).join("\n\n")}\n</document>`;
 }

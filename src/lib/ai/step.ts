@@ -233,7 +233,8 @@ async function ask(p: { client?: Anthropic; model: string; system: string; data:
       stream: false,
     }, p.timeoutMs === undefined ? undefined : { timeout: p.timeoutMs, maxRetries: 0 }); // Task R6b-3: a caller's own time limit, never retried
   } catch (error) {
-    throw apiFailure(error);
+    // grants Task 7 (T7-j): the error itself as the cause, so a caller can tell a connection that never opened from a billed timeout
+    throw Object.assign(apiFailure(error), { cause: error });
   }
   if (!("content" in message)) throw new AiError("AI_NO_ANSWER");
   // Review M7: the model that served the turn (a fallback may have), for the log and the price of a hop that names none

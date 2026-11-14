@@ -1923,14 +1923,14 @@ isOneToOne: true
                   ]
                 },"grant_ai_runs": {
                   Row: {
-                    "client_id": number,"cost_microcents": number,"created_at": string,"document_id": number,"error_code": string | null,"facts": number | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"unsupported": number,"updated_at": string,"workflow": string,"workspace_id": number
+                    "client_id": number,"cost_microcents": number,"created_at": string,"document_id": number,"error_code": string | null,"facts": number | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"unsupported": number,"updated_at": string,"withheld": number,"workflow": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"cost_microcents"?: number,"created_at"?: string,"document_id": number,"error_code"?: string | null,"facts"?: number | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome": string,"output_tokens"?: number,"unsupported"?: number,"updated_at"?: string,"workflow"?: string,"workspace_id": number
+                    "client_id": number,"cost_microcents"?: number,"created_at"?: string,"document_id": number,"error_code"?: string | null,"facts"?: number | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome": string,"output_tokens"?: number,"unsupported"?: number,"updated_at"?: string,"withheld"?: number,"workflow"?: string,"workspace_id": number
                   }
                   Update: {
-                    "client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"document_id"?: number,"error_code"?: string | null,"facts"?: number | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome"?: string,"output_tokens"?: number,"unsupported"?: number,"updated_at"?: string,"workflow"?: string,"workspace_id"?: number
+                    "client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"document_id"?: number,"error_code"?: string | null,"facts"?: number | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome"?: string,"output_tokens"?: number,"unsupported"?: number,"updated_at"?: string,"withheld"?: number,"workflow"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -5884,7 +5884,7 @@ isOneToOne: false
             }[]
                            },
 "grant_ai_run_add":
-{ Args: { "p_client_id": number,"p_cost_microcents": number,"p_error_code": string,"p_grant_document_id": number,"p_input_tokens": number,"p_model": string,"p_outcome": string,"p_output_tokens": number,"p_unsupported": number }; Returns: number
+{ Args: { "p_client_id": number,"p_cost_microcents": number,"p_error_code": string,"p_grant_document_id": number,"p_input_tokens": number,"p_model": string,"p_outcome": string,"p_output_tokens": number,"p_unsupported": number,"p_withheld": number }; Returns: number
                            },
 "grant_dispose_confirm":
 { Args: { "p_document_id": number,"p_note": string }; Returns: undefined

@@ -1,5 +1,5 @@
 {
-  "recorded": "Hand-written to factsAnswerSchema (src/lib/grants/extract/facts-prompt.ts) on 2026-11-14, not recorded from a real model call: no test calls the real model or a paid API. Its quotes come from the two-page PDF that tests/integration/grants/extract.test.ts builds: four are on its pages (one with a bad typed value, kept as a free claim) and one is invented, so it is dropped as unsupported.",
+  "recorded": "Hand-written to factsAnswerSchema (src/lib/grants/extract/facts-prompt.ts) on 2026-11-14, not recorded from a real model call: no test calls the real model or a paid API. Its quotes come from the two-page PDF that tests/integration/grants/extract.test.ts builds: four are on its pages (one with a bad typed value, kept as a free claim), one is invented, so it is dropped as unsupported, and one holds an EIN, so it is withheld.",
   "answer": {
     "facts": [
       {
@@ -36,6 +36,13 @@
         "value": "\"many\"",
         "quote": "a family bakery in   AUSTIN, Texas",
         "confidence": 0.6
+      },
+      {
+        "field_key": null,
+        "claim": "The bakery's EIN is 12-3456789.",
+        "value": null,
+        "quote": "Our EIN is 12-3456789",
+        "confidence": 0.7
       }
     ]
   }
