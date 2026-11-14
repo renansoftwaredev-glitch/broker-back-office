@@ -71,6 +71,8 @@ export default defineConfig({
       // grants Task 16: nor Simpler.Grants.gov
       SIMPLER_GRANTS_API_KEY: "",
       SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9",
+      SAM_API_KEY: "",
+      SAM_BASE_URL: "http://127.0.0.1:9",
       // Task R6c-2: an outreach domain's records are the DNS stand-in's (outreach-sending.spec.ts), and the outreach workspace's own app is the
       // Google mock's test-only client too, never real keys
       DNS_BASE_URL: DNS_MOCK_URL,

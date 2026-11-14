@@ -42,6 +42,8 @@ export default defineConfig({
       GRANTS_GOV_BASE_URL: "http://127.0.0.1:9", // grants Task 15: no test reaches Grants.gov; Task 18's sync test points it at its mock
       SIMPLER_GRANTS_API_KEY: "", // .env.local or the terminal may hold Renan's key: tests use the legacy backend unless one sets its own
       SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9", // grants Task 16: and no test reaches Simpler.Grants.gov either
+      SAM_BASE_URL: "http://127.0.0.1:9", // grants Task 17: nor SAM.gov
+      SAM_API_KEY: "", // .env.local or the terminal may hold Renan's key: no integration test uses it
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",
     },
