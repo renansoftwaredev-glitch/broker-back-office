@@ -103,3 +103,15 @@ Rulings:
 - Ruling P4: the ledger stays tracked in git (force-added by name) because the session brief asks for a ledger in the worktree; briefs, reports and review packages stay ignored scratch — cost if wrong: one extra tracked doc file.
 - Baseline test:db: Files=238, Tests=13009, 1 failed: supabase/tests/funding_f1_hq.test.sql test 47 (Alpha Capital "sent" have 4, want 3; likely a calendar-date dependency on 2026-11-14). Pre-existing funding test, not grant code; left for the funding lanes and named in the final report.
 - Ruling P6: grant tasks treat funding_f1_hq #47 as known baseline; any other pgTAP failure is real — cost if wrong: a grant change that breaks HQ counts would hide behind it (the reviewer compares the failing set, not just the count).
+- Task 1: dispatched (BASE e79e912b, implementer opus)
+- Task 1: controller check: `supabase db reset` replays all migrations incl. 20261114000100 (exit 0); grants_workspaces.test.sql PASS after reset.
+- Task 1: review 1 (opus): spec ✅, quality Approved, 0 Critical, 0 Important, 8 Minor, 3 ⚠️.
+- Ruling T1-a: Minor 1 (no two-workspace test in one client) is a confirmed spec gap, not a minor: spec R1 requires automated tests of company isolation inside one client account — enters fix round 1 with the ⚠️ partner case — cost if wrong: one extra test round.
+- Ruling T1-b: Minors 2 (company-id existence oracle), 3 (outbound_finder_company_remove can cascade a workspace away), 6 (grant_notify skips reach/Deleted checks and keeps stale text) and 8 (privilege assertion gaps) go into fix round 1 because later tasks build on them and each fix is small — cost if wrong: a slightly larger round.
+- Task 1: minor (deferred to Task 9): 4 primary contact can drift to another company after create; Task 9 re-checks on change and the overview flags a mismatch.
+- Task 1: minor (deferred to Task 9): 5 `p_primary_contact_id` typed number; Task 9 adds `default null` (and a `p_staff` default) via create or replace.
+- Task 1: minor (deferred to Task 9): 7 archive is one-way and staff_set still runs on archived; Task 9 adds unarchive and freezes staff_set on archived (22023).
+- Ruling T1-c: ⚠️ workspaces not limited to funding-pack clients in SQL; the grant_desk module and funding menu gate it (Tasks 8-9), the DB keeps the same isolation for any client — cost if wrong: a workspace on a non-funding client via direct RPC, with no leak.
+- Task 1: fix round 1 dispatched (FIX_BASE 53dd410b): items 1-5 above.
+- Task 1: fix round 1/5 (5 addressed, 0 open — isolation test, oracle, finder cascade + words, grant_notify house rule, privilege test; commits 53dd410b..e42fff53). Controller checks: db reset replay exit 0; grants_workspaces + prospecting_screens PASS; typecheck exit 0.
+- Task 1: complete (commits e79e912b..e42fff53, review clean)
