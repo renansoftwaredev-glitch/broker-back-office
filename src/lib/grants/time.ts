@@ -21,7 +21,8 @@ export function unknownTimeWindow(closeDate: string): { start: Date; end: Date }
 export function zonedWords(at: Date, tz: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "shortGeneric" })
     .format(at)
-    .replace(/[  ]/g, " ");
+    .replace(/[  ]/g, " ")
+    .replace(/GMT\+0$/, "UTC"); // a UTC zone has no short name of its own
 }
 
 // "Nov 20, 2026" for a YYYY-MM-DD date.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deadlineWords, grantStatus, readiness, STATUS_WORDS, unknownTimeWindow, zonedInstant, type StatusInput } from "@/lib/grants/status";
+import { deadlineWords, effectiveDeadline, grantStatus, readiness, STATUS_WORDS, unknownTimeWindow, zonedInstant, type StatusInput } from "@/lib/grants/status";
 
 const now = new Date("2026-11-13T12:00:00Z");
 const iso = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
@@ -103,6 +103,48 @@ describe("readiness", () => {
   });
   it("counts to the start of the unknown-time window", () => expect(readiness({ close_date: "2026-12-01", close_at: null, close_time_basis: "unknown" }, 21, now).daysLeft).toBe(17));
   it("a passed deadline has no level", () => expect(readiness(d("2026-11-01"), 21, now).level).toBeNull());
+});
+
+describe("fix round 1", () => {
+  const closeAt = "2026-11-20T22:00:00.000Z"; // 17:00 ET
+  const r17 = () => posted({ close_date: "2026-11-20", close_at: closeAt });
+  it("the exact deadline instant is Closed, the millisecond before is Open", () => {
+    expect(at(r17(), "2026-11-20T22:00:00.000Z").shown).toBe("closed");
+    expect(at(r17(), "2026-11-20T21:59:59.999Z").shown).toBe("open");
+  });
+  it("an unparseable deadline is never Open", () => {
+    expect(grantStatus(posted({ close_at: "garbage" }), now).shown).toBe("closed");
+    expect(grantStatus(posted({ reviewed_deadline: { at: "x", tz: "America/New_York" } }), now).shown).toBe("closed");
+  });
+  it("the unknown-time window: start instant is closes-today, one ms before is Open, end is still unverified, end + 1 ms is Closed", () => {
+    expect(at(posted(unknown), "2026-11-19T13:59:59.999Z").shown).toBe("open");
+    expect(at(posted(unknown), "2026-11-19T14:00:00.000Z").verification).toBe("closes_today_time_unknown");
+    expect(at(posted(unknown), "2026-11-21T10:59:59.999Z").shown).toBe("unverified");
+    expect(at(posted(unknown), "2026-11-21T11:00:00.000Z").shown).toBe("closed");
+  });
+  it("an unrecognised source status is Unverified over a closed underlying", () =>
+    expect(grantStatus(posted({ source_key: "state_portal", source_status: "Open" }), now)).toMatchObject({ shown: "unverified", underlying: "closed", reason: "status not recognised" }));
+  it("an approved staff record with no re-check date is due a re-check", () =>
+    expect(grantStatus(staff({ recheck_due: null }), now)).toMatchObject({ shown: "unverified", verification: "unreviewed" }));
+  it("an unparseable last_verified_at is stale", () => expect(grantStatus(posted({ last_verified_at: "x" }), now)).toMatchObject({ shown: "unverified", verification: "stale" }));
+  it("deadlineWords and readiness follow the reviewed deadline like grantStatus", () => {
+    const row = { ...d("2026-11-30"), close_tz: "America/New_York", reviewed_deadline: { at: zonedInstant("2026-11-20", "17:00", "America/Chicago").toISOString(), tz: "America/Chicago" } };
+    expect(deadlineWords(row, "Grants.gov")).toBe("Closes Nov 20, 2026, 5:00 PM CT (stated by the funder)");
+    expect(readiness(row, 21, now).daysLeft).toBe(7);
+    expect(effectiveDeadline(row)).toMatchObject({ tz: "America/Chicago", basis: "stated" });
+    expect(effectiveDeadline(d(null))).toBeNull();
+  });
+  it("says Rolling deadline for a rolling record with no close date", () => expect(deadlineWords({ ...NO_DATE, rolling: true }, "Grants.gov")).toBe("Rolling deadline"));
+  it("prints UTC for a UTC zone", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: "2026-11-20T17:00:00.000Z", close_tz: "UTC", close_time_basis: "stated" }, "Grants.gov")).toBe("Closes Nov 20, 2026, 5:00 PM UTC (stated by the funder)"));
+  it("zonedInstant across DST: the skipped hour is the change moment, the repeated hour is the first", () => {
+    expect(zonedInstant("2026-03-08", "02:30", "America/New_York").toISOString()).toBe("2026-03-08T07:00:00.000Z");
+    expect(zonedInstant("2026-11-01", "01:30", "America/New_York").toISOString()).toBe("2026-11-01T05:30:00.000Z");
+  });
+  it("a stated 17:00 ET deadline on the day clocks go back closes at 17:00 EST", () => {
+    const row = posted({ close_date: "2026-11-01", close_at: zonedInstant("2026-11-01", "17:00", "America/New_York").toISOString() });
+    expect(at(row, "2026-11-01T21:59:00Z").shown).toBe("open");
+    expect(at(row, "2026-11-01T22:00:00Z").shown).toBe("closed");
+  });
 });
 
 describe("STATUS_WORDS", () => {
