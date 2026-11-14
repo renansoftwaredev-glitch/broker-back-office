@@ -1,17 +1,12 @@
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { Chip } from "@/components/ui/chip";
-import { ELIGIBILITY_KEYS, FACT_CATALOGUE, type FactKey, type WizardStep } from "@/lib/grants/facts";
+import { ELIGIBILITY_KEYS, FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { completeness, type ProfileEntry } from "@/lib/grants/profile";
+import { wizardSteps } from "@/lib/grants/wizard";
 
-// The onboarding wizard's five steps (spec §9.2; Task 10 builds them at /onboarding/<key>), in order.
-export const ONBOARDING_STEPS: { key: WizardStep | "documents"; words: string }[] = [
-  { key: "organization", words: "Organization" },
-  { key: "financial", words: "Financial and operational" },
-  { key: "goals", words: "Funding goals" },
-  { key: "capacity", words: "Eligibility and capacity" },
-  { key: "documents", words: "Documents" },
-];
+// The onboarding wizard's five steps (spec §9.2; Task 10's pages at /onboarding/<key>, step 5 the Documents tab), in order.
+export const ONBOARDING_STEPS = wizardSteps();
 export const stepOf = (key: FactKey) => ONBOARDING_STEPS.findIndex((s) => s.key === FACT_CATALOGUE[key].step);
 
 // "Needed for eligibility checks" (spec §9.2): the facts that most often decide eligibility, each confirmed, entered but not confirmed, or

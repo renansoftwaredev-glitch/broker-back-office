@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
-import { allRows, one, row } from "@/lib/data/load";
+import { allRows, one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import type { FactRow } from "./facts";
 
@@ -83,6 +83,35 @@ export async function loadWorkspace(supabase: Supabase, workspaceId: number): Pr
 
 // The layout and the page of one render share the read.
 export const getWorkspace = cache(async (workspaceId: number) => loadWorkspace(await createServerSupabase(), workspaceId));
+
+export type FactRecord = FactRow & {
+  claim: string;
+  source: "staff_entry" | "document" | "client_statement";
+  document_id: number | null;
+  location: string | null;
+  quote: string | null;
+  extraction_confidence: number | null;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  confirm_note: string | null;
+  rejected_by: string | null;
+  rejected_at: string | null;
+  reject_note: string | null;
+  created_by: string | null;
+};
+const RECORD_COLUMNS = `${FACT_COLUMNS}, claim, source, document_id, location, quote, extraction_confidence, confirmed_by, confirmed_at, confirm_note, rejected_by, rejected_at, reject_note, created_by`;
+
+// Task 10: every fact of the workspace with its source and who confirmed or rejected it, oldest first, and the file names of the vault
+// documents they cite (metadata only, which every member reaching the client reads).
+export async function loadFactRecords(supabase: Supabase, workspaceId: number): Promise<{ facts: FactRecord[]; documents: Map<number, string> }> {
+  const facts = (await allRows(
+    (from, to) => supabase.from("grant_facts").select(RECORD_COLUMNS).eq("workspace_id", workspaceId).order("id").range(from, to),
+    "load the grant facts",
+  )) as FactRecord[];
+  const ids = [...new Set(facts.flatMap((f) => (f.document_id === null ? [] : [f.document_id])))];
+  const found = ids.length > 0 ? rows(await supabase.from("vault_documents").select("id, file_name").in("id", ids), "load the documents the facts cite") : [];
+  return { facts, documents: new Map(found.map((d) => [d.id, d.file_name])) };
+}
 
 // Every fact of the workspace, oldest first (paged past the API's row cap).
 export async function loadFacts(supabase: Supabase, workspaceId: number): Promise<FactRow[]> {
