@@ -921,5 +921,5 @@ No key is ever pasted into chat, committed or printed. The Sources page shows wh
 | Bulk find | 500 records per run; Finder pages of 50 |
 | Failed-source notification | Once a day per source |
 | Change notification | Once per change per workspace |
-| Financial facts | Valid for 12 months after their fiscal year ends |
+| Financial facts | Valid for 12 months after their fiscal year ends. When only the fiscal year is known, it is taken to end on December 31. |
 | Self-review | An owner or admin may approve a grant or rule they entered themselves (small team); the review still records who checked the official page |
