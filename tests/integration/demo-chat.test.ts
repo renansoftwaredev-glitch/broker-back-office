@@ -129,7 +129,7 @@ describe("the typed demo chat", () => {
     const visits = (await admin.from("appointments").select("id, contact_id, calendar_id, booked_via, location_text").eq("client_id", demo.clientId)).data!;
     expect(visits).toEqual([{ id: row.appointment_id, contact_id: row.contact_id, calendar_id: demo.calendarId, booked_via: "ai", location_text: "12 Main Street, Allentown" }]);
     expect(row).toMatchObject({ outcome: "booked", life_safety: false, brain: null, ended_at: expect.any(String) });
-    expect(row.ai_cost_microcents).toBeGreaterThan(0);
+    expect(row.ai_cost_microcents).toBe(0); // DS-8: code reads the times, takes the pick and the yes; no model turn
     const call = ok(await admin.from("calls").select("provider, direction, outcome, duration_seconds, call_transcripts(origin, body, summary)").eq("id", row.call_id!).single(), "read the call");
     expect(call).toMatchObject({ provider: "demo", direction: "in", outcome: "booked", call_transcripts: [{ origin: "receptionist" }] });
     const transcript = call.call_transcripts[0]!;
@@ -138,7 +138,7 @@ describe("the typed demo chat", () => {
     expect(transcript.summary!.split("\n")).toHaveLength(3);
     // §4.6: every model call counted on the demo client's month
     expect(ok(await admin.from("ai_usage").select("cost_microcents").eq("client_id", demo.clientId).single(), "read the AI use").cost_microcents).toBeGreaterThan(0);
-    expect(streamedCalls()).toBe(2);
+    expect(streamedCalls()).toBe(0); // DS-8: no model turn (the summary is not streamed)
     // D-g: no message of any channel for the client (a booking's own events start nothing: the pack's workflows are off)
     expect(await sends(demo.clientId)).toBe(0);
     // an ended chat answers its panel again, and refuses another line
@@ -194,7 +194,7 @@ describe("the typed demo chat", () => {
     const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit" }).format(new Date())}-01`;
     ok(await admin.from("ai_usage").upsert({ client_id: demo.clientId, month, cost_microcents: 1_000_000_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "spend the cap");
     const chat = await start(demo);
-    await expect(say(demo, chat, "Can someone come look at my water heater next week?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiCap });
+    await expect(say(demo, chat, "Which brands do you recommend?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiCap });
     expect(streamedCalls()).toBe(0);
     expect(((await sessionOf(chat.session)).brain as { state: { callerTurns: number } }).state.callerTurns).toBe(0);
     expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([LINES.feeQuote({ cents: 8_900, label: "diagnostic" })]);
@@ -218,12 +218,12 @@ describe("the typed demo chat", () => {
     claude.reply = (body) =>
       body.stream === true ? { status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "This API key is not scoped to a workspace." } } } : null;
     try {
-      expect(data(await say(demo, chat, "Can someone come look at my water heater next week?"))).toEqual({ said: [typed], cards: [], ended: true });
+      expect(data(await say(demo, chat, "Which brands do you recommend?"))).toEqual({ said: [typed], cards: [], ended: true });
       const text = JSON.stringify(logged.mock.calls);
       expect(text).toContain("This API key is not scoped to a workspace.");
       expect(text).toContain("AI_HTTP_400");
       expect(text).not.toContain("integration-test-key");
-      expect(text).not.toContain("water heater");
+      expect(text).not.toContain("brands");
     } finally {
       claude.reply = receptionistModel;
       logged.mockRestore();

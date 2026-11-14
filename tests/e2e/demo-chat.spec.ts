@@ -39,6 +39,7 @@ async function checks(page: Page, what: string) {
   await axe(page);
 }
 async function tabTo(page: Page, target: Locator) {
+  await expect(target).toBeEnabled(); // DS-7: Start chat is disabled while Try it loads; Tab presses before that ran out under load
   for (let i = 0; i < 80 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(target).toBeFocused();
 }
@@ -49,7 +50,7 @@ const open = async (page: Page) => {
 };
 const log = (page: Page) => page.getByRole("log");
 // a line typed and sent (Enter), and the receptionist's answer in the log
-async function say(page: Page, text: string, answer: string) {
+async function say(page: Page, text: string, answer: string | RegExp) {
   const box = page.getByLabel(DEMO_WORDS.line);
   await box.fill("");
   await box.pressSequentially(text);
@@ -93,7 +94,7 @@ test.describe.serial("the typed demo chat", () => {
     await say(page, "how much to fix a furnace?", FEE);
     await expect(log(page)).not.toContainText(LINES.urgentOffer);
     await say(page, "are you a robot?", LINES.ai(BUSINESS));
-    await say(page, "Can someone come look at my water heater next week?", "Sure, I can help with that.");
+    await say(page, "Can someone come look at my water heater next week?", /I have \w+day at \d/); // DS-8: code reads the times for a visit line
     await say(page, "I'd like a tune-up on my AC", "Sure, I can help with that.");
     await expect(log(page)).not.toContainText(LINES.urgentOffer); // the sales script's booking lines (C514)
 
@@ -119,6 +120,7 @@ test.describe.serial("the typed demo chat", () => {
     await expect(page.getByText(NO_LIVE)).toBeVisible();
     await expect(page.getByRole("button", { name: /^Call / })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Send a message" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Make a call" })).toHaveCount(0); // nor the top bar's phone button
     await shot(page, browserName, "contact-typed-demo-1440");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByText(/^Typed demo, \d+ (sec|min)$/).first()).toBeVisible();
@@ -215,6 +217,7 @@ test.describe.serial("the typed demo chat", () => {
     await hydrated(page);
     await expect(page.getByRole("button", { name: /^Call / })).toBeVisible();
     await expect(page.getByRole("button", { name: "Send a message" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Make a call" })).toBeVisible();
     await expect(page.getByText(NO_LIVE)).toHaveCount(0);
   });
 });
