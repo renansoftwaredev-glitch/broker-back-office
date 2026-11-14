@@ -1,6 +1,8 @@
 # Grant intelligence platform: design
 
-Date: 2026-11-13. Status: for Renan's review. Base: f4ee0f35 (branch `claude/grant-intelligence-8d6ac1`).
+Date: 2026-11-13. Base: f4ee0f35 (branch `claude/grant-intelligence-8d6ac1`).
+
+**Status: design approved by Renan (D8, D9). Phases 1–2 are planned, not built. No live API verification has been done yet.** Each "done" statement below is a target the build must meet. The progress ledger, `.superpowers/sdd/2026-11-13-grant-intelligence/progress.md`, records what has actually been built and tested.
 
 Short names: **DIR** Renan's Master Build Directive "AI Grant Intelligence & Writing Platform" (2026-11-13), cited by section, e.g. DIR §7; **FS** the funding and credit pack spec `2026-10-09-funding-credit-pack-design.md`; **API** the API research notes `side-session-notes/local_ea775373-…/grant-api-research-2026-11-13.md` (copied into §5 below). **[A]** marks an assumption: a default Renan can change.
 
@@ -20,7 +22,14 @@ The directive's fixed rules (DIR §2):
 
 Renan's own rules apply too. Every feature is a complete flow, with a known place for each result, a person who is told and a next step. Client-facing words promise no results and name no AI vendor. Nothing claims proof Trifecta does not have.
 
-**Done for Phases 1 and 2.** Staff add a grant customer and complete the onboarding. They upload documents and review the facts read from them. They search real Grants.gov and SAM.gov records, plus staff-entered grants that an owner or admin has approved. Each check returns ELIGIBLE, INELIGIBLE or NEEDS VERIFICATION, with a cited reason for every requirement. ELIGIBLE also needs a reviewed, complete set of requirements. Opportunity status and preparation readiness show beside the decision and never change it. Tests prove the isolation between customers (down to the company), the status rules and the eligibility rules. A live smoke run against the real Grants.gov API has passed and is on record.
+**When Phases 1 and 2 count as done** (targets; none is met yet):
+- Staff can add a grant customer and complete the onboarding.
+- They can upload documents and review the facts read from them.
+- They can search real Grants.gov and SAM.gov records, plus staff-entered grants that an owner or admin has approved.
+- Each check returns ELIGIBLE, INELIGIBLE or NEEDS VERIFICATION, with a cited reason for every requirement. ELIGIBLE also needs a reviewed, complete set of requirements.
+- Opportunity status and preparation readiness show beside the decision and never change it.
+- Tests prove the isolation between customers (down to the company), the status rules and the eligibility rules.
+- A live smoke run, made by an authorized request to the real Grants.gov API, has passed, and its report is committed.
 
 Phases 1–2 are the foundation, not the product. The product is the grant intelligence and writing system of Phases 3–4 (§7.3).
 
@@ -36,6 +45,15 @@ Phases 1–2 are the foundation, not the product. The product is the grant intel
 | D6 | AI in Phases 1–2 | Only document fact extraction. Eligibility stays rule-based. |
 | D7 | Sections 1–5 of the design | Approved in chat, one at a time. |
 | D8 | Spec review (Renan, 2026-11-13) | Approved, with seven required refinements, R1–R7 below, folded into this version. |
+| D9 | Plan review (Renan, 2026-11-13) | Plan approved and build authorized once the release-1 lock is free, with six final requirements, F1–F6 below, folded into this version. |
+
+**Renan's final requirements (F1–F6):**
+- **F1 Small-business size.** There is no single 500-employee cutoff. The program's own definition applies, or the industry size standard it points to. Employees, revenue and affiliates count where that standard counts them. When the standard cannot be verified, the result is NEEDS VERIFICATION (§7.1).
+- **F2 Deadlines.** Each funder's stated deadline is kept with its time and time zone. A source-wide default time is used only where the source's own official instructions state it. An unknown time is shown as unknown (§4.4, §6).
+- **F3 Document security.** An unscanned document is never treated as clean. DOCX is read by a well-tested library inside an isolated, resource-limited worker, not by a hand-written parser (§7.2, §11).
+- **F4 Test data.** Simulated responses, recorded fixtures and synthetic grants can never show as verified live opportunities. Only an authorized request to the real source produces a live record (§4.4, §6).
+- **F5 Retention.** No company delete, client delete, cascade or direct delete can remove a grant document that a policy, a legal hold or a pending disposal approval still protects (§4.3.2).
+- **F6 Honest status.** This spec describes planned work. The ledger records what is actually built.
 
 **Renan's refinements (R1–R7):**
 - **R1 Company isolation.** A workspace document can come only from the workspace's own company. Matching the Trifecta Funding account is not enough. Database constraints, authorization checks and tests enforce it (§4.3, §8, §13).
@@ -163,11 +181,11 @@ The **profile** is computed, not stored. For each `field_key` it is the newest c
 | Wizard step | Keys |
 |---|---|
 | Organization | `legal_name`, `entity_type` (sole proprietorship, LLC, S corp, C corp, partnership, cooperative, nonprofit 501(c)(3), nonprofit other, tribal government, tribal organization, state/local government, school district, college public, college private, individual, other), `state`, `city`, `service_area` (states or "national"), `naics` (2–6 digits), `founded_on`, `website`, `activities` |
-| Financial and operational | `annual_revenue` (cents and fiscal year), `employees` (count), `budget_capacity`, `matching_funds` (cents available), `financial_history`, `existing_funding` |
+| Financial and operational | `annual_revenue` (cents and fiscal year), `average_annual_receipts` (cents and the years averaged), `employees` (count and its basis, e.g. "average of the last 24 months"), `has_affiliates` (yes/no), `affiliate_employees`, `affiliate_receipts` (cents), `budget_capacity`, `matching_funds` (cents available), `financial_history`, `existing_funding` |
 | Funding goals | `desired_amount` (cents), `intended_use`, `project_summary`, `project_start`, `project_end`, `expected_outcomes`, `beneficiaries`, `impact` |
-| Eligibility and capacity | `registrations` (SAM.gov active and its expiry, Grants.gov registered, state good standing: yes/no with dates, no ID numbers), `certifications` (woman-owned, minority-owned, veteran-owned, service-disabled veteran-owned, SBA 8(a), HUBZone, DBE: each yes/no with expiry), `past_grants`, `staff_experience`, `prior_outcomes`, `resources` |
+| Eligibility and capacity | `registrations` (SAM.gov active and its expiry, Grants.gov registered, state good standing: yes/no with dates, no ID numbers), `certifications` (woman-owned, minority-owned, veteran-owned, service-disabled veteran-owned, SBA 8(a), HUBZone, DBE: each yes/no with expiry), `size_standard` (the SBA size standard for the customer's primary NAICS: code, basis, limit, effective date and source URL, looked up and cited by staff), `past_grants`, `staff_experience`, `prior_outcomes`, `resources` |
 
-The applicant category used against Grants.gov codes (§7.1) is derived from `entity_type`, `employees` and `annual_revenue`. No SSN, EIN, UEI or account number is collected (DIR §17: avoid unnecessary sensitive identifiers).
+The applicant category used against Grants.gov codes (§7.1) comes from `entity_type`. It never decides on its own whether a for-profit is a small business: that is a separate size check against the program's standard (§7.1, F1). No SSN, EIN, UEI or account number is collected (DIR §17: avoid unnecessary sensitive identifiers).
 
 ### 4.3 Documents
 
@@ -184,9 +202,12 @@ The existing vault holds every file. Three changes:
 - `foreign key (client_id, company_id, vault_document_id) references vault_documents (client_id, company_id, id)`: the document must belong to the same company. A document whose `company_id` is null or names another company cannot be linked. Both keys are plain database constraints, so no code path can get around them.
 - `kind`: `business_plan`, `financial_statement`, `project_budget`, `registration`, `past_application`, `award_notice`, `impact_report`, `support_letter`, `other`
 - `doc_date`, `valid_until`
-- `text_status`: `pending`, `read`, `no_text`, `too_large`, `failed`
-- `pages`, `scan_status` (`unscanned` today, see §11)
+- `text_status`: `pending`, `awaiting_ack` (unscanned, waiting for a person's "Read it anyway"), `blocked` (unscanned under the `block` policy, or infected), `read`, `no_text`, `too_large`, `failed`. The malware check runs inside the extraction job, after the server decrypts the file. The browser encrypts uploads, so the server never sees a file's bytes before that point.
+- `pages`, `scan_status` (`unscanned`, `clean`, `infected`, `scan_failed`; see §11)
+- `unscanned_ack_by`, `unscanned_ack_at`: who chose to read an unscanned file, and when (F3)
 - `linked_by`, `created_at`
+
+**`grant_settings`**: one row per agency, holding `unscanned_policy` (`ask` default, `block`, `allow`), `updated_by` and `updated_at`. Owners and admins change it on the Sources page, and each change writes `audit_log`.
 
 How a document gets its company:
 - **New grant upload.** The upload sets `company_id` to the workspace's company and `contact_id` to its primary contact, in the same function that creates the vault row.
@@ -214,6 +235,15 @@ Retention is configured, not fixed. Several rules can apply to one document at o
 
 **Effective date.** A document's effective keep-until is the latest date among all its applicable policies, plus the vault class's own retention when the document is a linked loan document. While any applicable event date is unknown, the keep-until is unknown, and the document is kept. A vault `legal_hold` stops disposal whatever the dates say. The computed date is written to `vault_documents.retain_until`. A linked loan document's date can only grow, never shrink.
 
+**Protection against deletes (F5).** A protected document is one that is linked to a workspace or in the `grant_evidence` class, and is not yet disposed through an approved disposal. Five guards keep it:
+1. A `before delete` trigger on `vault_documents` refuses to delete a protected row (`GR003`). Postgres fires row triggers for cascaded deletes too, so this also stops a cascade from `clients` (a client account delete) from removing it.
+2. A `before delete` trigger on `grant_documents` refuses unless the delete runs inside `grant_dispose_confirm`, which sets a transaction-local flag only it can set.
+3. `before delete` triggers on `grant_workspaces`, `companies` and `clients` refuse while the row owns a protected document, so the person sees GR003 and its reason before any cascade starts.
+4. Storage removal is queued only by the approved disposal. The vault's removal job ignores a protected document's object.
+5. No API role has `delete` or `truncate` on these tables. Only the database owner could truncate, and the app never connects as the owner.
+
+pgTAP tests each guard: a direct delete, a company delete, a client delete, a workspace delete, a contact delete (which sets the document's contact to null, so the document stays), and disposal before the date or under a hold.
+
 **Disposal.** The vault's automatic disposal job skips the `grant_evidence` class and any document linked to a workspace. When the effective date passes, the document appears on the Review page under "Due for disposal", with every policy that applied. Only an owner or admin can confirm disposal, and the confirmation is logged. Phase 1 ships no default policies with legal weight. It seeds one editable example, an agency rule marked "example: confirm before use", and the federal award rule (2 CFR 200.334, record keeping for federal awards) goes on the lawyer packet for counsel to confirm before it is turned on.
 
 ### 4.4 Grant data
@@ -225,6 +255,7 @@ Retention is configured, not fixed. Several rules can apply to one document at o
 - `retrieval`: `official_api`, `open_data`, `bulk_file`, `watched_page`, `licensed_feed`, `staff_entry`
 - `terms_url`, `license_note`, `approved_by`, `approved_at`: a source is used only after an owner or admin records that its terms allow this use
 - `backend`: `legacy` or `simpler` for Grants.gov
+- `default_close_time`, `default_close_tz`, `default_close_citation_url`: set only after the source's own official instructions are read and cited (Task 15 checks Grants.gov's applicant guidance). Until then they stay null and every record of that source without its own stated time has `close_time_basis = 'unknown'`.
 - `status`: `available`, `unavailable`, `failing`, plus `status_reason`
 - `last_attempt_at`, `last_success_at`, `last_error_code`, `records`
 
@@ -236,14 +267,15 @@ Only the service role writes it; owners and admins read it.
 |---|---|
 | `source_key`, `source_id` | Unique together. Grants.gov: the numeric opportunity id, from both backends (Simpler returns it as `legacy_opportunity_id`). SAM.gov: the Assistance Listing number (e.g. `10.080`). Staff: a generated id. |
 | `owner_agency_id` | Null for public records. Set for staff-entered ones, which only that agency sees. |
-| `data_origin` | `live` (fetched from the source by the worker, or entered by staff from an official page) or `fixture` (recorded test data). Fixture rows are written only by test and demo seed scripts, never by the worker or a server action, and show a "Test data" badge on every screen (R5). |
+| `data_origin`, `retrieved_from` | `live`, `simulated` or `fixture` (§6, F4), and the origin the record was fetched from. Only the worker sets `simulated`, and only when a test override is active. Only the seed scripts write `fixture`. Neither can ever be verified or shown as a real opportunity. |
 | `record_type` | `opportunity` or `program` (SAM.gov listings) |
 | `opportunity_number`, `simpler_id`, `backend` | Grants.gov identifiers and which backend fetched it |
 | `title`, `funder_name`, `funder_code` | |
 | `official_url`, `additional_info_url` | https only |
 | `instruments` | Normalized: `grant`, `cooperative_agreement`, `procurement_contract`, `loan`, `direct_payment`, `insurance`, `other`. A generated `is_grant` is true only for grant and cooperative agreement. |
 | `source_status` | As the source states it: Grants.gov `forecasted`/`posted`/`closed`/`archived`; SAM.gov `active`/`inactive`; staff `open`/`upcoming`/`closed` |
-| `open_date`, `close_date`, `close_date_text`, `rolling`, `archive_date` | |
+| `open_date`, `close_date`, `close_date_text`, `rolling`, `archive_date` | `close_date_text` keeps the source's own deadline words unchanged |
+| `close_at`, `close_tz`, `close_time_basis` | The deadline instant and the funder's IANA time zone (F2). `close_time_basis`: `stated` (the record or its official documents give the time and zone; `close_at` set), `source_default` (the source's official instructions state a default time for every opportunity; `close_at` set; the citation sits on `grant_sources.default_close_time` and its URL), or `unknown` (`close_at` null). |
 | `award_floor_cents`, `award_ceiling_cents`, `total_funding_cents`, `expected_awards` | |
 | `cost_sharing` | true/false/null (null = not stated) |
 | `applicant_codes`, `eligibility_text` | Grants.gov two-digit codes (§5.1) and the funder's own eligibility words |
@@ -266,7 +298,7 @@ Only the service role writes it; owners and admins read it.
 |---|---|
 | `opportunity_id` | |
 | `owner_agency_id` | Null when derived from an official field. Set when written by the agency's staff. |
-| `kind` | `applicant_type`, `for_profit`, `location`, `naics`, `max_employees`, `min_years`, `min_revenue`, `max_revenue`, `certification`, `registration`, `cost_share`, `request_range`, `other`. The close date is not a requirement: it decides the opportunity status (R3, §6). |
+| `kind` | `applicant_type`, `small_business_size`, `for_profit`, `location`, `naics`, `max_employees`, `min_years`, `min_revenue`, `max_revenue`, `certification`, `registration`, `cost_share`, `request_range`, `other`. The close date is not a requirement: it decides the opportunity status (R3, §6). |
 | `rule` | Typed parameters per kind, checked by zod |
 | `requirement_text` | The exact words of the source |
 | `citation_url`, `citation_section` | e.g. "Grants.gov field: Eligible Applicants", or "NOFO p. 12, C.1" |
@@ -427,9 +459,10 @@ UNVERIFIED: the full assistance-type and applicant-type code lists. They are rea
 
 | Shown | Rule |
 |---|---|
-| Open | Grants.gov `posted`, and the close date is today or later, or the record states a rolling deadline; or a staff `open` with an approved review |
+| Open | Grants.gov `posted` (or a staff `open` with an approved review), and one of: `close_at` is still ahead; or the time is `unknown` and the close date has not yet begun in the earliest US zone; or the record states a rolling deadline. The deadline shows as the source states it, e.g. "Closes Nov 20, 2026, 5:00 PM ET (stated by the funder)", "Closes Nov 20, 2026, 11:59 PM ET (Grants.gov default, cited)" or "Closes Nov 20, 2026; time not stated". |
 | Upcoming | Grants.gov `forecasted`; staff `upcoming` |
-| Closed | `closed`, or the close date has passed. A close date with no time runs to the end of that day in US Eastern time [A], so a grant closing today stays Open until midnight Eastern. |
+| Closed | `closed`; or `close_at` has passed (time `stated` or `source_default`); or, with time `unknown`, the close date has ended in every US time zone (after 23:59:59 on that date in `Pacific/Pago_Pago`, the latest US zone), so a grant is never called Closed while it might still be open. |
+| Unverified, "closes today, time unknown" | Time `unknown`, and now falls between the close date's start in the earliest US zone (`Pacific/Guam`) and its end in the latest. The grant may already be closed, so it is never shown as Open. |
 | Historical | `archived`, or the archive date has passed |
 | Program only | A SAM.gov listing. It never says "accepting applications". When a Grants.gov opportunity shares its Assistance Listing number, the listing links to it. |
 | Unverified | Shown in place of the above when API data was last verified more than 72 hours ago [A], or a staff record is pending, rejected or past its 30-day re-check. The underlying status shows second, e.g. "Unverified (last seen Open, Nov 10)". |
@@ -441,7 +474,17 @@ The close date decides status only (R3). Once it passes, the record is **Closed*
 - every open application before `submitted` shows "Closed on <date>: the deadline has passed" and offers Withdraw
 - the eligibility decision still shows, because it helps with the funder's next cycle, but it never reads as a chance to apply
 
-**Live and test data (R5).** Every record shows where it came from. Live records carry the source line. Fixture records carry a "Test data" badge and never appear unless the database was seeded for tests or demos. The Sources page warns when any fixture row exists in a database that also has live rows.
+**Live and test data (R5, F4).** `data_origin` has three values:
+- `live`: fetched by an authorized request to the source's real origin (the connector was not pointed at a mock), or entered by staff from the official page
+- `simulated`: fetched from a mock or test server. The worker sets this itself whenever a test base-URL override is active.
+- `fixture`: written by a seed script from recorded files
+
+Only `live` records can be verified. For `simulated` and `fixture` records:
+- `last_verified_at` stays null
+- `grantStatus` returns `shown = "test_data"`, with the words "Test data: not a real funding opportunity", in place of any other status
+- every page that shows the record carries the same banner, eligibility results included
+
+A test can still exercise the eligibility rules on them, but no screen calls them Open or verified. The seed script refuses any database that is not local. Each live record keeps `retrieved_from`, the origin it was fetched from, for audit. The Sources page warns when any non-live row exists in a database that also has live rows.
 
 Records whose `is_grant` is false are hidden from the Grant Finder by default. A "Show other funding types" filter shows them, labelled "Not a grant: loan" (or contract, and so on).
 
@@ -469,7 +512,8 @@ Records whose `is_grant` is false are hidden from the Grant Finder by default. A
 
 | Kind | Comparison |
 |---|---|
-| `applicant_type` | The derived applicant category is in the allowed codes. Codes 25 and 99 send the check to the eligibility text. |
+| `applicant_type` | The applicant category from `entity_type` is in the allowed codes. Codes 25 and 99 send the check to the eligibility text. For a for-profit: if the codes allow both 22 and 23, size does not matter. If they allow only 23 (small businesses) or only 22, the finding depends on a `small_business_size` requirement; with none in the reviewed rules it is `unknown`, "the program's size standard is not identified" (F1). |
+| `small_business_size` | The rule names the standard: `program` (the funder's own limits, with their basis) or `sba_naics` (the SBA size standard for the customer's NAICS, which the program points to). It also says whether affiliates count, and which basis applies: employees with their averaging period, average annual receipts with the years, or both. For `sba_naics`, the limit comes from a confirmed workspace fact `size_standard`, which staff look up and cite: NAICS code, basis, limit, effective date and source URL. A full shared table of SBA standards is a Phase 3 reference import (§7.3). The comparison uses the confirmed facts on the rule's basis, adding `affiliate_employees` or `affiliate_receipts` when affiliates count. Any missing or unconfirmed input, or an unknown `has_affiliates` when affiliates count, gives `unknown`, so the decision is NEEDS VERIFICATION. No employee count is assumed. |
 | `for_profit` | Derived from `entity_type` |
 | `location` | `state` or `service_area` against the listed states |
 | `naics` | Prefix match |
@@ -526,10 +570,22 @@ An owner or admin approves the review, and every customer reuses the rules for t
 
 ### 7.2 Document facts (Phase 1): one model call per document
 
-1. **Trigger.** A document linked to a workspace queues `extract_document`.
-2. **Read.** The worker decrypts the file through the vault's server path, which logs an access row with reason "Grant fact extraction".
-   - PDF text comes from `pdfjs-dist` (installed) one page at a time.
-   - DOCX text comes from `word/document.xml`, through a small zip reader with limits: 20 MB unpacked, 2,000 entries [A]. No new dependency.
+1. **Trigger.** A document linked to a workspace runs the malware check first (§11).
+   - A `clean` result queues `extract_document`.
+   - An `unscanned` result follows the agency's unscanned-file policy (`grant_settings.unscanned_policy`):
+     - `ask` (the default): the document waits with "Not scanned for malware. Read it anyway?", and a person's click is recorded (`unscanned_ack_by`, `unscanned_ack_at`, audit row) before the job is queued
+     - `block`: never read
+     - `allow`: an owner or admin chose to read unscanned files, and the document is still labelled "Not scanned"
+   - An `infected` result is never read.
+
+   An unscanned document is never shown or treated as clean (F3).
+2. **Read.** The worker decrypts the file through the vault's server path, which logs an access row with reason "Grant fact extraction". Parsing runs in a `node:worker_threads` worker with `resourceLimits` (heap 256 MB [A]) and a hard 20-second timeout that terminates it. Only bytes go in and only page text comes out. A crash or timeout becomes `failed`, never a hung job.
+   - PDF text comes from `pdfjs-dist`, already used and guarded by `src/lib/funding/statement-scan.ts` (scripting off, no eval, scan deadline), one page at a time.
+   - DOCX is read with maintained, widely used libraries, not hand-written ZIP or XML code (F3):
+     - `yauzl`, a ZIP reader built to resist zip bombs: it checks each entry's real inflated size against its declared size, and the reader stops past 20 MB unpacked or 2,000 entries [A]
+     - `saxes`, a strict streaming XML parser, reading only `word/document.xml` text runs and paragraph breaks
+     - any DTD or entity declaration is refused, as is a macro-enabled content type
+     - exact versions are chosen at build time after checking the npm registry and the GitHub advisory database, and recorded in the ledger
    - No text layer means `text_status = 'no_text'` and the message "No readable text. Enter the facts by hand." Phase 1 has no OCR.
    - More than 150 pages or 400,000 characters means `too_large` [A].
 3. **Call.** One call through the existing `runAiStructured` with a new kind `grant_facts` on `claude-opus-5-5`, effort `high` [A], and the server-side refusal fallback the step already uses.
@@ -565,6 +621,7 @@ Every workflow is a fixed, code-driven sequence of single structured calls, not 
 | Comparable awards | Rules and filters first (same program, similar recipient type, size and place), then the model writes the comparison. Facts and interpretation sit in separate fields. |
 | Application examples | `grant_examples`: only examples with a recorded right to use them, such as a funder-published sample, an example a funder or author permits for study, or a customer's own past application, which serves that customer only. Each has a licence record (source, permission, allowed use, date). Copyrighted text is never bulk-loaded without permission. Where no example can be used, official reviewer guidance stands in. |
 | Evidence retrieval (per customer) | pgvector over confirmed facts and approved document chunks, inside the workspace RLS (DIR §3) |
+| Size standards reference | A shared, versioned import of the SBA Table of Size Standards (13 CFR 121.201) by NAICS, from the official eCFR or SBA source, so staff no longer look up `size_standard` by hand. The rules of F1 still apply: program definitions win where they differ, and affiliates count where the standard says. |
 | Strategy brief (per customer) | The 14 sections of DIR §8: an evidence-to-requirement matrix, strengths, gaps, positioning, evidence still needed, budget guidance, risks and next actions, each claim cited. It states its limits when research is thin, and recommends NO-GO when work would be wasted (DIR §10). |
 | Matching and readiness (per customer) | Three separate indicators: match, application readiness and research confidence. Weights are documented and tunable by an admin. They never override eligibility and never give a win probability (DIR §9). |
 | Source expansion | Business grant coverage: §7.5 |
@@ -672,7 +729,7 @@ Each flow states where it starts, what it creates, where the result shows, who i
 
 ### 9.3 Document to facts
 - **Starts**: an upload on the workspace Documents tab (into the vault, class `grant_evidence`, bound to the workspace's company), or "Use as grant evidence" on an existing vault document of the same company. The picker lists only documents whose contact or deal belongs to that company. A document of another company, or of none, cannot be picked, and the database refuses it too (§4.3.1).
-- **Creates**: `grant_documents`, a queued `extract_document` job, then `grant_ai_runs` and unconfirmed facts.
+- **Creates**: `grant_documents` and the malware check result. Then, under the agency's unscanned-file policy (by default after a person clicks "Read it anyway", which is recorded), an `extract_document` job. That job produces `grant_ai_runs` and unconfirmed facts.
 - **Shows**:
   - the Documents tab (status: reading / N facts found / no readable text / failed)
   - the evidence library filtered to that document, each fact with its quote and page
@@ -752,16 +809,22 @@ Labels (DIR §16): **Verified**, **Provisional** (staff-entered and approved, or
 - **Job retries.** Each job retries up to 5 times with exponential backoff (1, 2, 4, 8, 16 minutes) plus jitter. A 429 waits for Retry-After. After the last try the job is `failed`, owners and admins are notified once a day per source [A], and the Sources page shows it.
 - **Worker.** Each run has a 35-second budget inside a 60-second function (house pattern). A job that runs past `locked_until` can be claimed again, and a handler must be safe to run twice.
 - **Logging.** Logs hold codes and ids only, never document text, prompts, outputs or customer facts, as the AI step already does.
-- **Malware scanning boundary.** Uploads keep the vault's type and size checks (25 MB). `scan_status` is `unscanned` until a scanner is connected; the interface is `scanFile(bytes) → clean | infected | unscanned`, and a document marked `infected` is never parsed or opened. No file content is ever run. PDF parsing uses pdf.js with scripting off. The DOCX reader enforces its unpacked-size and entry limits.
+- **Malware scanning boundary (F3).**
+  - Uploads keep the vault's type and size checks (25 MB) and magic-byte sniffing. DOCX must carry the standard main-document content type, so macro-enabled files are refused.
+  - The scanner interface is `scanFile(bytes) → clean | infected | unscanned | scan_failed`. No scanner is connected in Phases 1–2, so every document is `unscanned`. Connecting one (a self-hosted ClamAV service or a commercial scanning API) is a configuration step for Renan (§14).
+  - An `unscanned` document shows "Not scanned for malware" wherever it appears, including the vault open dialog, which also warns before opening. Its text is read only under the agency's policy (§7.2).
+  - `infected` and `scan_failed` documents are never parsed or opened.
+  - No file content is ever run. Parsing is isolated in a resource-limited worker thread.
+  - The risk that remains, recorded for Renan: an unscanned file that staff choose to open in their own software could carry malware. The warning says so, and connecting a scanner closes this gap.
 - **Cost tracking.** `grant_ai_runs` per customer and workflow, and `ai_usage` per client account and month. The Sources page shows this month's runs and cost per customer. API calls to Grants.gov and SAM.gov are free; their counts are on `grant_sources`.
-- **Retention.** Archiving a workspace keeps its records. Grant documents are kept until the latest date of every policy that applies, and a legal hold keeps them regardless (§4.3.2). Disposal needs an owner or admin's confirmation, and nothing in the grant class is disposed automatically. A company with linked grant documents cannot be deleted while any of them is still within retention or on hold: the delete is refused with `GR003` and the reason. That prevents a cascade from removing records a policy says to keep. The retention defaults go on the lawyer packet for counsel.
+- **Retention.** Archiving a workspace keeps its records. Grant documents are kept until the latest date of every policy that applies, and a legal hold keeps them regardless (§4.3.2). Disposal needs an owner or admin's confirmation, and nothing in the grant class is disposed automatically. Company, client, workspace and direct deletes cannot remove a protected grant document: the five guards of §4.3.2 refuse with `GR003` and the reason. The retention defaults go on the lawyer packet for counsel.
 
 ## 12. Implementation milestones
 
 | Phase | Ships | Gate before the next phase |
 |---|---|---|
 | 1 Foundation | Workspaces and staff assignment; `grant_workspace_ids` RLS; company-bound document links; fact catalogue and evidence library; onboarding wizard; vault `grant_evidence` class, DOCX and workspace document access; retention policies; document fact extraction with the quote check; job queue and worker; notifications and audit labels; module `grant_desk` and the menu | pgTAP isolation suite green, including company isolation inside one client account; extraction tested on recorded answers; a design pass on every screen |
-| 2 Discovery and eligibility | Sources, opportunities (live and fixture marked apart), changes, requirements, requirement reviews; Grants.gov legacy and Simpler backends; SAM.gov connector; daily sync cron; display status; Grant Finder and detail pages; staff-entered grants and the review queue; eligibility engine with the three separate results; applications and checks; bulk find; re-check on change; Sources page | Status and eligibility suites green; the eligibility benchmark run and recorded; the e2e journey green; **live verification (R5)**: the real Grants.gov legacy API checked field by field against the mappers, then the authorized smoke run of §13.1 passed and its report committed. Simpler and SAM.gov smoke runs follow when Renan's keys exist; until then the report says "not run: key not set" and Phase 2 is reported as complete for the keyless backend only. |
+| 2 Discovery and eligibility | Sources, opportunities (live, simulated and fixture marked apart; deadlines with time and zone), changes, requirements, requirement reviews; Grants.gov legacy and Simpler backends; SAM.gov connector; daily sync cron; display status; Grant Finder and detail pages; staff-entered grants and the review queue; eligibility engine with the three separate results; applications and checks; bulk find; re-check on change; Sources page | Status and eligibility suites green; the eligibility benchmark run and recorded; the e2e journey green; **live verification (R5)**: the real Grants.gov legacy API checked field by field against the mappers, then the authorized smoke run of §13.1 passed and its report committed. Simpler and SAM.gov smoke runs follow when Renan's keys exist; until then the report says "not run: key not set" and Phase 2 is reported as complete for the keyless backend only. |
 | 3 Grant intelligence | §7.3, §7.5 | Own spec and plan |
 | 4 Proposal creation | §7.3 | Own spec and plan |
 | 5 Agency operations | §7.3 | Own spec and plan |
@@ -774,8 +837,8 @@ No test calls the model or a paid API. Connector fixtures are recorded once from
 
 | Suite | Proves |
 |---|---|
-| Unit (`vitest`) | `grantStatus` for every row of §6, including the edge cases: no close date, close date today, archived with a future close date, stale, staff pending. Each comparator and the decision rule, including "missing is never met", "not met on an unconfirmed fact is NEEDS VERIFICATION", "adjustable never decides", "no disqualifier but no approved complete review is NEEDS VERIFICATION", "a review listing missing documents is NEEDS VERIFICATION", "a changed record voids the review", "a short preparation window changes readiness, never the decision" and "a passed close date is Closed". The applicant-code map and the Simpler-to-code map. The connector mappers on fixtures, including malformed records. The content hash. PDF and DOCX page text, including the zip limits. The quote check, which drops an invented quote. AI failures: refusal, cut-off answer, bad JSON, schema miss, cap reached. |
-| Database (`supabase test db`, pgTAP) | Staff not assigned to a workspace read no workspace, fact, document link, application or check of it. Staff assigned to workspace A cannot read workspace B in the same client account, or open B's documents. Partners and anonymous users read nothing. Staff losing their client assignment lose the workspace. Only the service role writes public grant tables. Another agency's staff-entered rows are invisible. Owners and admins see every workspace. A finding cannot cite a missing requirement or fact. A confirmed fact needs its confirmer. A document fact needs its quote. Company isolation (R1): linking a document of another company in the same client account fails; linking a document with no company fails; changing a linked document's company fails; a fact citing a document of another workspace fails; staff assigned only to company A's workspace cannot open company B's documents through `vault_open`. Retention (R4): the effective date is the latest of the applicable policies; a legal hold blocks disposal; grant documents are skipped by automatic disposal; deleting a company with documents still in retention is refused. Only seed roles can write `data_origin = 'fixture'` (R5). |
+| Unit (`vitest`) | `grantStatus` for every row of §6, including the edge cases: no close date, a stated close time and zone, a cited source default, an unknown time on the close day in different US zones, archived with a future close date, stale, staff pending, and simulated or fixture records always showing "Test data". Each comparator and the decision rule, including "missing is never met", "not met on an unconfirmed fact is NEEDS VERIFICATION", "adjustable never decides", "no disqualifier but no approved complete review is NEEDS VERIFICATION", "a review listing missing documents is NEEDS VERIFICATION", "a changed record voids the review", "a short preparation window changes readiness, never the decision", "a passed close date is Closed", "size never defaults: only-23 codes with no size rule, or a size rule with affiliates unknown, is NEEDS VERIFICATION" and "an SBA NAICS standard is used only from a confirmed, cited size_standard fact". The applicant-code map and the Simpler-to-code map. The connector mappers on fixtures, including malformed records. The content hash. PDF and DOCX page text, including the zip limits. The quote check, which drops an invented quote. AI failures: refusal, cut-off answer, bad JSON, schema miss, cap reached. |
+| Database (`supabase test db`, pgTAP) | Staff not assigned to a workspace read no workspace, fact, document link, application or check of it. Staff assigned to workspace A cannot read workspace B in the same client account, or open B's documents. Partners and anonymous users read nothing. Staff losing their client assignment lose the workspace. Only the service role writes public grant tables. Another agency's staff-entered rows are invisible. Owners and admins see every workspace. A finding cannot cite a missing requirement or fact. A confirmed fact needs its confirmer. A document fact needs its quote. Company isolation (R1): linking a document of another company in the same client account fails; linking a document with no company fails; changing a linked document's company fails; a fact citing a document of another workspace fails; staff assigned only to company A's workspace cannot open company B's documents through `vault_open`. Retention (R4): the effective date is the latest of the applicable policies; a legal hold blocks disposal; grant documents are skipped by automatic disposal; deleting a company, a client account, a workspace or the vault row itself cannot remove a protected grant document, cascades included (F5). Only seed roles can write `data_origin = 'fixture'`, only the worker writes `simulated`, and neither can get `last_verified_at` (R5, F4). |
 | Integration (`vitest` integration) | Job claim with two workers (no double claim), retry and backoff, reclaim after `locked_until`. Sync upsert and change detection on fixture pairs, with the re-check queued. Extraction end to end on a recorded model answer against the local stack. |
 | E2E (Playwright and axe) | The journey of §9.1–9.4 with clearly labelled synthetic customer data and fixture grants marked "Test data": owner adds a customer, completes onboarding, uploads a document (recorded model answer), confirms facts, finds a grant, gets NEEDS VERIFICATION with the task, confirms the missing fact, and gets ELIGIBLE. Plus staff isolation through the UI, and the review flow for a staff-entered grant. Each page passes axe. |
 | Benchmark | `tests/grants/benchmark/v1/`: a fixed set of synthetic customers × grants (real recorded Grants.gov records plus staff-entered ones) with hand-set expected decisions and findings, versioned. It reports eligibility precision and recall per decision, and runs in CI. Extraction accuracy needs live model calls: a separate script, run only after Renan approves a cost estimate. |
@@ -827,7 +890,8 @@ The checks in each task: `npm run typecheck`, `npm run lint`, `npm test`, `npm r
    3. Reveal or generate the key. SAM.gov emails a one-time code.
    4. Add `SAM_API_KEY` in Vercel.
    With no SAM.gov role the key allows 10 calls a day, which is enough for the daily refresh.
-3. **Nothing else.** The worker reuses the existing `WORKER_SECRET` and its pg_cron Vault secret, and AI calls use the existing Anthropic key.
+3. **A malware scanner (recommended).** Until one is connected, every upload shows "Not scanned for malware", and reading its facts needs a person's click (the `ask` policy). The choice of scanner is yours: a self-hosted ClamAV service or a commercial scanning API. Wiring it in is one adapter behind `scanFile`.
+4. **Local and staging configuration.** On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing Anthropic key.
 
 No key is ever pasted into chat, committed or printed. The Sources page shows whether each key is present (yes or no), never its value.
 
@@ -848,7 +912,7 @@ No key is ever pasted into chat, committed or printed. The Sources page shows wh
 | Stale after | 72 hours for API data; 30 days for staff-entered grants |
 | Preparation days (readiness warning only) | 21; "tight" from half of that |
 | Grant evidence retention | No legal default; policies are configured per agency and confirmed by counsel (§4.3.2) |
-| Small business for Grants.gov code 23 | Fewer than 500 employees, confirmed; the finding asks staff to check the program's own size standard |
+| Small business for Grants.gov code 23 | No default. The program's own standard, or the SBA NAICS standard it points to, from reviewed rules and confirmed facts; otherwise NEEDS VERIFICATION (F1) |
 | Launch-state city programs | The five largest cities of each launch state (Phase 3) |
 | Extraction limits | 150 pages or 400,000 characters; 60 facts per document |
 | Extraction effort | `high` on Opus 5.5 |

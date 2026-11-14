@@ -54,3 +54,4 @@ API research notes: `C:\Users\Renan\AppData\Roaming\Claude\side-session-notes\lo
 - Grant record retention defaults, including 2 CFR 200.334 for federal awards (spec §4.3.2).
 
 ## Log
+- G6 (2026-11-13): Renan approved the plan and authorized the build once the release-1 lock is free, with final requirements F1-F6 (no 500-employee default, the program's size standard or NAICS standard with affiliates, else NEEDS VERIFICATION; deadlines with stated time and zone, cited source default only, unknown shown as unknown; no unscanned-as-clean, DOCX through yauzl + saxes in an isolated worker; simulated and fixture data never shown as verified live; delete guards so no cascade removes protected documents; spec wording says planned, not built). Folded into spec and plan. Execution: subagent-driven development, no further approvals for ordinary technical decisions. Not started: lock still names release-1.
