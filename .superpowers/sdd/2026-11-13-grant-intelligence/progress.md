@@ -162,3 +162,19 @@ Rulings:
 - Task 4: minor (deferred to final review): the UPDATE privilege test on grant_documents uses has_table_privilege, which misses column-level grants; use has_any_column_privilege.
 - Task 4: note for Renan's report: a linked lender agreement or a never-received loan document with no contact/deal is kept until its vault basis is known (safe over-keep).
 - Task 4: complete (commits 5320676f..c28da051, review clean)
+- Task 5: dispatched (BASE 3d06e95a, implementer opus)
+- Task 5: implementer DONE_WITH_CONCERNS (commit aaedb803). jobs.test.ts 13/13, test:db pass, npm test only P5 failures, typecheck/lint/gen:types clean. test:int 11 failures in 4 files (stripe-platform, demo-prospects, outreach-fact-check, reply-suggest) from packs missing after db reset; those 4 files 33/33 after `npm run seed:packs`.
+- Task 5: review 1 dispatched (opus)
+- Task 5: review 1 (opus): spec compliant, Approved; 0 Critical, 0 Important, 6 Minor. Concerns 1-5 judged sound (6 tries = plan; no lock token safe while lock 90 s > maxDuration 60 s; purge later; notice Task 18; extra edits needed).
+- Ruling T5-a: fix Minors 1, 2, 3, 5a, 5b now (Retry-After must be finite and > 0 else backoff; worker stops claiming when under 10 s of budget remain; column comment on max_attempts; route 500 status asserted; grant_job_status admin case) — they bite the handler tasks (15, 17, 18) if left — cost if wrong: one short fix round.
+- Ruling T5-b: Minor 4 carried to Task 18 — the final-failure notice goes in the worker/SQL finish path (covers lock_expired and no_handler), not in each handler; Task 18 also adds a grants-jobs-trim cron and a row limit on grant_job_status.
+- Ruling T5-c: Minor 6 — the Phase 1 gate runs `npm run seed:packs` before the full test:int, and records the full result.
+- Task 5: minor (deferred to Task 15/17/18 dispatch): admin-client-guard glob covers jobs/*.ts only; handler files in other folders must be added.
+- Task 5: minor (accepted): claim's fail-update does not skip locked rows; negligible wait.
+- Task 5: fix round 1 dispatched (FIX_BASE aaedb803)
+- Task 5: fix round 1/5 (5 addressed, 0 open; commits aaedb803..78a5c16f). backoff 4/4, jobs.test.ts 14/14, test:db pass. Re-review (sonnet): all addressed, no new breakage.
+- Task 5: complete (commits 3d06e95a..78a5c16f, review clean)
+- Ruling T6-a: Task 6 limits live in the file that applies them (EXTRACT_MAX_PAGES/EXTRACT_MAX_CHARS exported from extract/text.ts, DOCX_MAX_UNPACKED/DOCX_MAX_ENTRIES from extract/docx-text.ts), as JOB_MAX_ATTEMPTS lives in backoff.ts — no shared constants file — cost if wrong: a later import move.
+- Ruling T6-b: the `__test_hang` hook must be inert outside tests (accepted only when the parent passes a test flag that production code never sets) — a reachable hang is a denial of service — cost if wrong: none.
+- Ruling T6-c: the implementer records the yauzl/saxes registry and advisory findings in its report; the controller copies them here (implementers never stage progress.md).
+- Task 6: dispatched (BASE 78a5c16f, implementer opus)
