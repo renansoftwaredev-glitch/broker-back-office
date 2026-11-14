@@ -38,15 +38,32 @@ export const SIMPLER_APPLICANT_TO_CODE: Readonly<Record<string, string>> = {
   other: "25",
   unrestricted: "99",
 };
-const INSTRUMENTS: readonly string[] = ["grant", "cooperative_agreement", "procurement_contract"]; // any other value is "other"
+// OpportunitySummaryV1Schema.funding_categories (28 values) to the description the legacy backend writes into activities. Only Health and
+// Energy are confirmed (recorded fetchOpportunity responses: {"id":"HL","description":"Health"}, {"id":"EN","description":"Energy"}); the other
+// categories are accepted but give no text until the smoke run confirms their legacy descriptions (search2's facet labels are a likely source).
+const CATEGORY_DESCRIPTION: Readonly<Record<string, string | null>> = {
+  ...Object.fromEntries(
+  [
+    "recovery_act", "agriculture", "arts", "business_and_commerce", "community_development", "consumer_protection", "disaster_prevention_and_relief",
+    "education", "employment_labor_and_training", "environment", "food_and_nutrition", "housing", "humanities", "infrastructure_investment_and_jobs_act",
+    "information_and_statistics", "income_security_and_social_services", "law_justice_and_legal_services", "natural_resources", "opportunity_zone_benefits",
+    "regional_development", "science_technology_and_other_research_and_development", "transportation", "affordable_care_act", "other",
+    "energy_infrastructure_and_critical_mineral_and_materials", "recreation_and_tourism",
+  ].map((c) => [c, null]),
+  ),
+  energy: "Energy",
+  health: "Health",
+};
 
-// A field that is missing, null or the wrong type reads as not stated; only the identity fields below refuse a record.
-const opt = <T extends z.ZodType>(t: T) => t.nullish().catch(undefined);
+// A field may be missing or null (not stated), but a wrong type or an unknown value is a shape change: the search skips and counts the item
+// and a detail throws, so a change on Simpler's side never blanks a stored value or drops a rule (review 1, Important 1; legacy does the same).
+// Only a date that does not parse reads as not stated (Review Focus 1).
+const opt = <T extends z.ZodType>(t: T) => t.nullish();
 const dollars = opt(z.number().int().nonnegative());
 const Summary = z.object({
   additional_info_url: opt(z.string()),
   applicant_eligibility_description: opt(z.string()),
-  applicant_types: opt(z.array(z.string())),
+  applicant_types: opt(z.array(z.enum(Object.keys(SIMPLER_APPLICANT_TO_CODE) as [string, ...string[]]))),
   archive_date: opt(z.string()),
   award_ceiling: dollars,
   award_floor: dollars,
@@ -55,7 +72,8 @@ const Summary = z.object({
   close_date: opt(z.string()),
   close_date_description: opt(z.string()),
   forecasted_close_date_description: opt(z.string()),
-  funding_instruments: opt(z.array(z.string())),
+  funding_instruments: opt(z.array(z.enum(["grant", "cooperative_agreement", "procurement_contract", "other"]))),
+  funding_categories: opt(z.array(z.enum(Object.keys(CATEGORY_DESCRIPTION) as [string, ...string[]]))),
   is_cost_sharing: opt(z.boolean()),
   is_forecast: opt(z.boolean()),
   post_date: opt(z.string()),
@@ -76,6 +94,9 @@ const Item = z.object({
   attachments: z.array(z.unknown()).optional(), // the detail only; each is parsed alone (attachmentsOf)
 });
 const Attachment = z.object({ file_name: z.string().min(1), download_path: z.string(), mime_type: opt(z.string()), file_size_bytes: opt(z.number().int().nonnegative()) });
+// The API's own not-found answer (ErrorResponseSchema with status_code 404): any other 404 is a misrouted call, not a missing record
+const NOT_FOUND = "SIMPLER_GRANTS_GOV_NOT_FOUND";
+const NotFoundBody = z.object({ status_code: z.literal(404) });
 const SearchResponse = z.object({
   data: z.array(z.unknown()),
   pagination_info: z.object({ total_pages: z.number().int().nonnegative(), total_records: z.number().int().nonnegative() }),
@@ -108,7 +129,7 @@ function build(data: unknown, closeDefault: CloseDefault): { record: NormalizedO
     source_key: "grants_gov", source_id: id, record_type: "opportunity", backend: "simpler", simpler_id: i.opportunity_id,
     opportunity_number: text(i.opportunity_number), title: i.opportunity_title, funder_name: text(i.agency_name), funder_code: text(i.agency_code),
     official_url: `https://grants.gov/search-results-detail/${id}`, additional_info_url: https(s.additional_info_url),
-    instruments: [...new Set((s.funding_instruments ?? []).map((f) => (INSTRUMENTS.includes(f) ? f : "other")))].sort() as Instrument[],
+    instruments: [...new Set(s.funding_instruments ?? [])].sort() as Instrument[],
     source_status: i.opportunity_status,
     open_date: given(s.post_date) ? parseSourceDate(s.post_date) : null,
     // a forecast's close date is an estimate and Simpler sets close_date only for a posted record: it stays null in both, like the legacy mapper
@@ -118,12 +139,12 @@ function build(data: unknown, closeDefault: CloseDefault): { record: NormalizedO
     archive_date: given(s.archive_date) ? parseSourceDate(s.archive_date) : null,
     award_floor_cents: cents(s.award_floor), award_ceiling_cents: cents(s.award_ceiling), total_funding_cents: cents(s.estimated_total_program_funding),
     expected_awards: s.expected_number_of_awards ?? null, cost_sharing: s.is_cost_sharing ?? null,
-    applicant_codes: [...new Set((s.applicant_types ?? []).flatMap((t) => SIMPLER_APPLICANT_TO_CODE[t] ?? []))].sort(),
+    applicant_codes: [...new Set((s.applicant_types ?? []).map((t) => SIMPLER_APPLICANT_TO_CODE[t]!))].sort(),
     eligibility_text: text(s.applicant_eligibility_description),
     locations: null, // not stated by Simpler
     assistance_listings: [...new Set((i.opportunity_assistance_listings ?? []).map((l) => l.assistance_listing_number?.trim()).filter((n): n is string => !!n))].sort(),
     description: text(s.summary_description),
-    activities: null, // Simpler gives funding categories as codes, not the legacy backend's descriptions: left unset rather than flipped by the backend
+    activities: text((s.funding_categories ?? []).flatMap((c) => CATEGORY_DESCRIPTION[c] ?? []).join("; ")), // as the legacy backend writes it, so a switch keeps it
     submission_text: null, // not stated by Simpler
     attachments: [], raw: null,
     source_updated_at: Number.isNaN(updated) ? null : new Date(updated).toISOString(),
@@ -162,7 +183,8 @@ export function mapSearchItem(data: unknown, closeDefault: CloseDefault): Search
 /** The Simpler backend. `closeDefault` is grant_sources.default_close_* for grants_gov (null when Grants.gov states none). */
 export function simplerBackend(apiKey: string, opts: { fetchImpl?: typeof fetch; closeDefault?: CloseDefault } = {}): GrantsGovBackend {
   const key = apiKey.trim();
-  if (!key) throw new RangeError("A Simpler.Grants.gov key is required.");
+  // visible ASCII only, so the runtime never refuses it as a header (which would read as a retryable network failure); the message never quotes it
+  if (!/^[!-~]+$/.test(key)) throw new RangeError("A Simpler.Grants.gov key is required, in visible ASCII.");
   const closeDefault = opts.closeDefault ?? null;
   const headers = { "Content-Type": "application/json", "User-Agent": "TrifectaCRM-grants/1.0", "X-API-Key": key };
 
@@ -171,7 +193,7 @@ export function simplerBackend(apiKey: string, opts: { fetchImpl?: typeof fetch;
     const url = `${testBase("SIMPLER_GRANTS_BASE_URL") ?? ORIGIN}${path}`; // refused in production when set (Task 89)
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await providerFetch("simpler.grants.gov", url, { method, headers, body: body && JSON.stringify(body), cache: "no-store" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl });
+        const response = await providerFetch("simpler.grants.gov", url, { method, headers, body: body && JSON.stringify(body), cache: "no-store" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl, mapError: (status, body) => (status === 404 && NotFoundBody.safeParse(body).success ? NOT_FOUND : null) });
         // a body that stops part-way (a timeout or a reset connection) is a network failure like any other, never a shape change
         const received = await response.text().catch((error: unknown) => {
           const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
@@ -210,7 +232,7 @@ export function simplerBackend(apiKey: string, opts: { fetchImpl?: typeof fetch;
       try {
         body = await call("GET", `/v1/opportunities/${Number(sourceId)}`, undefined, deadline);
       } catch (error) {
-        if (error instanceof ProviderError && error.status === 404) return null; // the docs' answer for an id Simpler does not have
+        if (error instanceof ProviderError && error.code === NOT_FOUND) return null; // the docs' answer for an id Simpler does not have
         throw error;
       }
       const response = DetailResponse.safeParse(body);

@@ -40,6 +40,7 @@ export default defineConfig({
       LICENCE_BASE_URL: "http://127.0.0.1:9", // Task R6a-2: and this at its licence-file mock
       DNS_BASE_URL: "http://127.0.0.1:9", // Task R6c-2: outreach-mailboxes.test.ts points it at its DNS stand-in (mocks/dns.ts)
       GRANTS_GOV_BASE_URL: "http://127.0.0.1:9", // grants Task 15: no test reaches Grants.gov; Task 18's sync test points it at its mock
+      SIMPLER_GRANTS_API_KEY: "", // .env.local or the terminal may hold Renan's key: tests use the legacy backend unless one sets its own
       SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9", // grants Task 16: and no test reaches Simpler.Grants.gov either
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",

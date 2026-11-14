@@ -87,7 +87,7 @@ describe("the detail mapper (GET /v1/opportunities/{legacy_opportunity_id})", ()
       archive_date: "2027-01-15", rolling: false, award_floor_cents: 1_000_000, award_ceiling_cents: 10_000_000, total_funding_cents: 1_000_000_000,
       expected_awards: 10, cost_sharing: false, assistance_listings: ["43.012"], eligibility_text: "All types of domestic applicants are eligible to apply",
       description: "This opportunity aims to unravel the mysteries of the universe.", source_updated_at: "2026-10-01T15:00:00.000Z",
-      locations: null, submission_text: null, activities: null,
+      locations: null, submission_text: null, activities: null, // the fixture's one category (environment) has no confirmed legacy description
     });
     expect(r.applicant_codes).toEqual(["00", "01", "02", "04", "05", "06", "07", "08", "11", "12", "13", "20", "21", "22", "23", "25", "99"]);
   });
@@ -144,11 +144,48 @@ describe("the detail mapper (GET /v1/opportunities/{legacy_opportunity_id})", ()
     expect(mapDetail({ ...detail(), summary: undefined }, null)).toBeNull();
   });
 
-  it("an unknown applicant type is left out, and a wrong-typed amount reads as not stated", () => {
+  // Review Important 1: a wrong-typed or unknown value is a shape change, never "not stated" (it would blank stored fields and drop rules)
+  const BAD: [string, (d: Json) => void][] = [
+    ["a string amount", (d) => (d.summary.award_ceiling = "100000")],
+    ["a fractional amount", (d) => (d.summary.award_floor = 10.5)],
+    ["a null in the applicant list", (d) => (d.summary.applicant_types = ["small_businesses", null])],
+    ["an unknown applicant type", (d) => (d.summary.applicant_types = ["small_businesses", "martians"])],
+    ["an unknown instrument", (d) => (d.summary.funding_instruments = ["loan"])],
+    ["an unknown funding category", (d) => (d.summary.funding_categories = ["martian_affairs"])],
+    ["a wrong-typed flag", (d) => (d.summary.is_cost_sharing = "no")],
+    ["a wrong-typed description", (d) => (d.summary.summary_description = 5)],
+    ["a number for the listings", (d) => (d.opportunity_assistance_listings = 3)],
+  ];
+  it.each(BAD)("%s: the detail throws a shape error and the search skips and counts the item", async (_, damage) => {
     const d = detail();
-    d.summary.applicant_types = ["small_businesses", "martians"];
-    d.summary.award_ceiling = "lots";
-    expect(mapDetail(d, null)).toMatchObject({ applicant_codes: ["23"], award_ceiling_cents: null, award_floor_cents: 1_000_000 });
+    damage(d);
+    expect(mapDetail(d, null)).toBeNull();
+    expect(mapSearchItem(d, null)).toBeNull();
+    await expect(simplerBackend(KEY, { fetchImpl: stub({ data: d, message: "Success" }).fetchImpl }).fetch("900001")).rejects.toMatchObject({ code: "SIMPLER_GRANTS_GOV_SHAPE" });
+    const page = fixture("search");
+    damage(page.data[0]);
+    expect(await simplerBackend(KEY, { fetchImpl: stub(page).fetchImpl }).search(1)).toMatchObject({ skipped: 2 }); // that one and the item with no legacy id
+  });
+
+  it("a bad attachment is dropped and the rest of the detail is kept", () => {
+    const d = detail();
+    d.attachments.push("not an attachment", { file_name: 5, download_path: "https://files.example.gov/x.pdf" }, { file_name: "ok.pdf", download_path: "https://files.example.gov/ok.pdf" });
+    const r = mapDetail(d, null)!;
+    expect(r.attachments.map((a) => a.name)).toEqual(["my_NOFO.pdf", "ok.pdf"]);
+  });
+
+  it("funding categories read as the legacy backend's descriptions, joined with \"; \" (Health and Energy are the two confirmed live); one without a confirmed description is left out", () => {
+    const withCategories = (c: string[]) => {
+      const d = detail();
+      d.summary.funding_categories = c;
+      return d;
+    };
+    expect(mapDetail(withCategories(["health"]), null)!.activities).toBe("Health");
+    expect(mapDetail(withCategories(["energy", "health"]), null)!.activities).toBe("Energy; Health");
+    expect(mapDetail(withCategories(["energy", "environment"]), null)!.activities).toBe("Energy");
+    expect(mapDetail(withCategories(["environment"]), null)!.activities).toBeNull();
+    expect(mapSearchItem(withCategories(["health"]), null)).toMatchObject({ activities: "Health" });
+    expect(mapSearchItem(withCategories(["environment"]), null)).not.toHaveProperty("activities");
   });
 });
 
@@ -156,7 +193,7 @@ describe("the search mapper", () => {
   it("carries only the keys the search response gives with a value, never a null placeholder (T15-b, T15-h)", () => {
     const r = mapSearchItem(items()[0]!, null)! as Json;
     expect(r).toMatchObject({ source_id: "900001", simpler_id: "123e4567-e89b-12d3-a456-426614174000", backend: "simpler", close_date: "2026-12-15", close_at: null, close_time_basis: "unknown" });
-    for (const key of ["rolling", "attachments", "raw", "locations", "submission_text", "activities"]) expect(r, key).not.toHaveProperty(key);
+    for (const key of ["rolling", "attachments", "raw", "locations", "submission_text"]) expect(r, key).not.toHaveProperty(key);
     // close_at and close_tz are the explicit nulls: the close group travels together (T15-c)
     expect(Object.keys(r).filter((k) => r[k] === null)).toEqual(["close_at", "close_tz"]);
   });
@@ -233,9 +270,14 @@ describe("simplerBackend", () => {
     expect(r).toMatchObject({ source_id: "900001", backend: "simpler", close_time_basis: "source_default" });
   });
 
-  it("fetch: a 404 is null, and a bad id is refused before any call", async () => {
-    const { fetchImpl, calls } = stub({ status: 404 });
+  it("fetch: the API's own not-found body is null, any other 404 throws, and a bad id is refused before any call", async () => {
+    const notFound = { status: 404, body: JSON.stringify({ data: {}, errors: [], message: "Not Found", status_code: 404 }) };
+    const { fetchImpl, calls } = stub(notFound);
     expect(await simplerBackend(KEY, { fetchImpl }).fetch("1")).toBeNull();
+    // a gateway page, an empty body or another status_code is a misrouted call, never "no such record"
+    for (const body of ["<html>not found</html>", "{}", JSON.stringify({ status_code: 500 })]) {
+      await expect(simplerBackend(KEY, { fetchImpl: stub({ status: 404, body }).fetchImpl }).fetch("1")).rejects.toMatchObject({ code: "SIMPLER_GRANTS_GOV_HTTP_404", status: 404 });
+    }
     await expect(simplerBackend(KEY, { fetchImpl }).fetch("abc")).rejects.toThrow(RangeError);
     expect(calls).toHaveLength(1);
   });
@@ -261,6 +303,15 @@ describe("simplerBackend", () => {
     const { fetchImpl, calls } = stub(fixture("search"));
     await expect(simplerBackend(KEY, { fetchImpl }).search(1, Date.now() - 1)).rejects.toBeInstanceOf(ProviderError);
     expect(calls).toHaveLength(0);
+  });
+
+  it("refuses a key with a character a header cannot hold, without quoting it", () => {
+    for (const bad of ["abc def", "key\nX-Evil: 1", "k\u00e9y-secret", "a\u0000b"]) {
+      const error = (() => { try { simplerBackend(bad); } catch (e) { return e; } })();
+      expect(error).toBeInstanceOf(RangeError);
+      expect((error as Error).message).not.toContain(bad.trim());
+    }
+    expect(() => grantsGovBackend({ SIMPLER_GRANTS_API_KEY: "kéy" })).toThrow(RangeError);
   });
 
   describe("the key never leaves in an error", () => {
