@@ -43,7 +43,9 @@ const uploadSchema = z
     size: z.int({ error: "Choose a file" }).min(1, "This file is empty").max(LINK_MAX_FILE_BYTES, `Files can be at most ${MB} MB`),
   })
   // FC49: a dispute letter is plain text (checked with isPlainText in the browser); nothing else is
-  .refine((v) => v.mime !== "text/plain" || v.class === "dispute_letter", { path: ["mime"], message: "Plain text is only for dispute letters" });
+  .refine((v) => v.mime !== "text/plain" || v.class === "dispute_letter", { path: ["mime"], message: "Plain text is only for dispute letters" })
+  // grants Task 2: grant evidence is bound to its workspace's company, so only the grant workspace's own upload makes it (Task 11)
+  .refine((v) => v.class !== "grant_evidence", { path: ["class"], message: "Upload grant evidence from the grant workspace's Documents tab." });
 
 // Starts an upload: the document's row (pending) with its data key wrapped by the KEK, then a signed upload URL for its path. Returns
 // the data key, which the browser seals the file with (under documentContext(id, class)) before it uploads it.

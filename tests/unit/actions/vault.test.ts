@@ -112,6 +112,15 @@ test("beginVaultUpload ties a lender agreement to the lender it was uploaded for
   });
 });
 
+// grants Task 2 fix round 1: grant evidence is bound to a grant workspace's company, so only that workspace's own upload makes it
+test("beginVaultUpload refuses grant evidence before any call", async () => {
+  const upload = { client_id: 7, contact_id: 3, opportunity_id: null, mime: "application/pdf", size: 10 };
+  expect(await beginVaultUpload({ ...upload, class: "grant_evidence" })).toMatchObject({
+    ok: false, fieldErrors: { class: "Upload grant evidence from the grant workspace's Documents tab." },
+  });
+  expect(fake.calls).toEqual([]);
+});
+
 test("beginVaultUpload refuses a type off the list, an empty file and one over 25 MB before any call", async () => {
   const upload = { client_id: 7, contact_id: 3, opportunity_id: null, class: "identity" as const };
   expect(await beginVaultUpload({ ...upload, mime: "text/html", size: 10 })).toMatchObject({ ok: false, fieldErrors: { mime: "Upload a PDF, JPEG, PNG or HEIC file" } });

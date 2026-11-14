@@ -261,6 +261,10 @@ describe("saveCriteria", () => {
 
   test("entity types are only the funding pack's six; states are real two-letter codes; the smallest amount is not above the largest", async () => {
     expect(await saveCriteria(criteria({ values: { entity_types: ["LLC", "Trust"] } }))).toMatchObject({ fieldErrors: { "values.entity_types": "Choose entity types from the list" } });
+    // grants Task 2 fix round 1: grant evidence is never a lender's required document (the checklist does not offer it either)
+    expect(await saveCriteria(criteria({ values: { required_documents: ["bank_statement", "grant_evidence"] } }))).toMatchObject({
+      fieldErrors: { "values.required_documents": "Choose documents from the list" },
+    });
     expect(await saveCriteria(criteria({ values: { excluded_states: "NV, Nevada" } }))).toMatchObject({ fieldErrors: { "values.excluded_states": "Use two-letter state codes, such as NV, ND" } });
     const sourced = { source: "Agreement §3", verified_on: "2026-10-01" };
     expect(await saveCriteria(criteria({ values: { min_amount_cents: "50000", max_amount_cents: "5000" }, sources: { min_amount_cents: sourced, max_amount_cents: sourced } }))).toMatchObject({

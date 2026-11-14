@@ -14,7 +14,7 @@ import { isState } from "@/lib/funding/rules";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { cleanFigure } from "@/lib/proposals/figure";
 import { addDays, localDate } from "@/lib/time";
-import { VAULT_CLASSES } from "@/lib/vault/files";
+import { OFFERED_CLASSES } from "@/lib/vault/files";
 import { requireFundingClient as requirePack } from "@/lib/data/lenders";
 import { requireModule } from "@/lib/plans/entitlements";
 import {
@@ -317,8 +317,8 @@ const VALUE_FIELDS = {
   documents: () =>
     z
       .array(z.string())
-      .refine((list) => list.every((c) => (VAULT_CLASSES as readonly string[]).includes(c)), "Choose documents from the list")
-      .transform((list) => blankList(VAULT_CLASSES.filter((c) => list.includes(c)))),
+      .refine((list) => list.every((c) => (OFFERED_CLASSES as readonly string[]).includes(c)), "Choose documents from the list") // never grant evidence
+      .transform((list) => blankList(OFFERED_CLASSES.filter((c) => list.includes(c)))),
 } as const;
 
 const valueField = (c: (typeof CRITERIA)[number]) => {
