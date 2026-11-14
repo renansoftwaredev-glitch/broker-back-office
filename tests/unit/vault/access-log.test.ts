@@ -93,3 +93,10 @@ test("a statement read (machine_read) shows in plain words", () => {
   expect(read.reason).toBe("Review");
   expect(claimProblems(read.action)).toEqual([]);
 });
+
+// Grants Task 7 (spec §7.2 step 2): the extraction job's read of a grant document, for the person who linked it or chose Read it anyway
+test("a grant fact extraction's read shows as the system's read with that reason", () => {
+  const read = words({ action: "machine_read", reason: "grant_extraction", item_class: "business_document", item_number: 1 });
+  expect([read.action, read.reason, read.who]).toEqual(["Read by the system", "Grant fact extraction", "owner@example.com"]);
+  expect(claimProblems(`${read.action}\n${read.reason}`)).toEqual([]);
+});

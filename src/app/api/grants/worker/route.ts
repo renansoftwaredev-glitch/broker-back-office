@@ -5,8 +5,9 @@ import { bearerMatches, failureCode } from "@/lib/sync/worker";
 
 // The grant job worker (grant intelligence Task 5, spec §11). pg_cron calls it every minute (migration grants_jobs, job grants-worker) with
 // `Authorization: Bearer <WORKER_SECRET>`. It is outside the proxy's session check (src/proxy.ts leaves every api/ path out), so the secret
-// is the only thing that guards it, as every worker route. One run uses a 35-second budget (worker.ts GRANT_WORKER_BUDGET_MS) inside the 60 s.
-export const maxDuration = 60;
+// is the only thing that guards it, as every worker route. One run starts jobs for 35 s (worker.ts GRANT_WORKER_BUDGET_MS); a job started
+// then may run on, and a fact extraction's call takes up to 240 s (Task 7 ruling T7-a, as the statement worker's 300 s).
+export const maxDuration = 300;
 
 const reply = (error: string, status: number) => Response.json({ error }, { status });
 

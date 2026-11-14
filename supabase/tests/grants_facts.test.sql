@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(81);
+select plan(85);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -197,30 +197,36 @@ select is((select has_schema_privilege('service_role', 'public', 'usage') and no
                   and (select array_agg(p.pronamespace::regnamespace::text order by p.proname) from pg_proc p
                        where p.proname in ('grant_facts_save_extracted', 'grant_facts_expire')) = array['public', 'public']),
   true, 'the worker''s two functions are in public, the schema the service role reaches (it has no usage on private)');
+-- Task 7: a run reads a document linked to its own workspace (R1), and a fact names a real run (T7-c); runs 77 and 78 read Dx in Wx
+select throws_ok($$insert into grant_ai_runs (client_id, workspace_id, document_id, outcome) select f, pg_temp.id('Wx'), dy, 'ok' from fx$$,
+  '23503', null, 'a run of Wx cannot read Dy');
+insert into grant_ai_runs (id, client_id, workspace_id, document_id, outcome) overriding system value
+  select r, f, pg_temp.id('Wx'), dx, 'ok' from fx, (values (77), (78)) v (r);
+select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, ai_run_id) select f, pg_temp.id('Wx'), 'x', 'staff_entry', 79 from fx$$,
+  '23503', null, 'a fact cannot name a run that does not exist');
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$select grant_facts_save_extracted(77, '[]')$$, '42501', null, 'an owner cannot call the extraction''s save');
 select throws_ok($$select grant_facts_expire()$$, '42501', null, '... nor the expiry');
 set local role service_role;
 select is(grant_facts_save_extracted(77, jsonb_build_array(
-    jsonb_build_object('workspace_id', pg_temp.id('Wx'), 'document_id', (select dx from fx), 'field_key', 'employees', 'claim', 'Twelve staff',
-                       'value', jsonb_build_object('count', 12, 'basis', 'payroll'), 'location', 'page 2', 'quote', 'We employ 12 people.',
-                       'extraction_confidence', 0.8),
-    jsonb_build_object('workspace_id', pg_temp.id('Wx'), 'document_id', (select dx from fx), 'claim', 'Owns two vans', 'location', 'page 3',
-                       'quote', 'our two vans'))),
-  2, 'the extraction saves its facts and says how many');
+    jsonb_build_object('field_key', 'employees', 'claim', 'Twelve staff', 'value', jsonb_build_object('count', 12, 'basis', 'payroll'),
+                       'location', 'page 2', 'quote', 'We employ 12 people.', 'extraction_confidence', 0.8),
+    jsonb_build_object('claim', 'Owns two vans', 'location', 'page 3', 'quote', 'our two vans'))),
+  2, 'the extraction saves its facts, from its run''s document into its run''s workspace, and says how many');
+select is(grant_facts_save_extracted(77, jsonb_build_array(jsonb_build_object('claim', 'Owns two vans', 'location', 'page 3', 'quote', 'our two vans'))),
+  0, 'a second save of the same run saves nothing (T7-c)');
 select is((select array_agg(t.s order by t.s)
            from (select state || ' ' || source || ' ' || ai_run_id || ' ' || coalesce(field_key, '-') || ' ' || coalesce(extraction_confidence::text, '-')
                         || ' ' || (created_by is null) as s
                  from grant_facts where ai_run_id = 77) t),
   array['unconfirmed document 77 - - true', 'unconfirmed document 77 employees 0.8 true'], 'each waits unconfirmed, from the document, with its run');
 insert into ids select 'E', id from grant_facts where ai_run_id = 77 and field_key = 'employees';
-select throws_ok($$select grant_facts_save_extracted(78, jsonb_build_array(jsonb_build_object('workspace_id', pg_temp.id('Wx'),
-  'document_id', (select dy from fx), 'claim', 'Twelve staff', 'location', 'page 1', 'quote', 'We employ 12 people.')))$$,
-  '23503', null, 'an extraction cannot cite Dy into Wx');
-select throws_ok($$select grant_facts_save_extracted(78, jsonb_build_array(jsonb_build_object('workspace_id', pg_temp.id('Wx'),
-  'document_id', (select dx from fx), 'claim', 'Twelve staff', 'location', 'page 1')))$$,
-  '23514', null, '... nor save a fact without its quote');
+select throws_ok($$select grant_facts_save_extracted(78, (select jsonb_agg(jsonb_build_object('claim', 'x', 'location', 'page 1', 'quote', 'x'))
+  from generate_series(1, 61)))$$, '22023', null, 'a run saves at most 60 facts (EXTRACT_MAX_FACTS)');
+select throws_ok($$select grant_facts_save_extracted(78, jsonb_build_array(jsonb_build_object('claim', 'Twelve staff', 'location', 'page 1')))$$,
+  '23514', null, 'an extraction cannot save a fact without its quote');
+select throws_ok($$select grant_facts_save_extracted(79, '[]')$$, '23503', null, '... nor save for a run that does not exist');
 select throws_ok($$select grant_facts_save_extracted(78, '{}')$$, '22023', null, 'the facts come as an array');
 
 set local role authenticated;

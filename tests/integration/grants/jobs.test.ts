@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { GET, POST } from "@/app/api/grants/worker/route";
+import { GET, maxDuration, POST } from "@/app/api/grants/worker/route";
 import { enqueueGrantJob, JobError } from "@/lib/grants/jobs/queue";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { Fixture, localAdmin, ok, superuserQuery } from "../db";
@@ -43,7 +43,7 @@ it("two workers never claim the same job", async () => {
   expect(ids).toHaveLength(3);
   for (const job of [...a, ...b]) {
     expect([job.status, job.attempts]).toEqual(["running", 1]);
-    expect(Date.parse(job.locked_until!) - Date.now()).toBeGreaterThan(80_000); // 90 seconds
+    expect(Date.parse(job.locked_until!) - Date.now()).toBeGreaterThan(350_000); // 6 minutes (T7-a: longer than the route's 300 s)
   }
   expect(await claim(5)).toEqual([]);
 });
@@ -165,7 +165,8 @@ it("POST /api/grants/worker: 500 unconfigured, 401 without the secret, 405 on GE
   const id = await enqueue();
   const response = await call(`Bearer ${SECRET}`);
   expect([response.status, await response.json()]).toEqual([200, { processed: 1 }]);
-  expect(await row(id)).toMatchObject({ status: "failed", last_error_code: "no_handler" }); // the registry starts empty
+  expect(await row(id)).toMatchObject({ status: "failed", last_error_code: "no_handler" }); // recheck has no handler yet
+  expect(maxDuration).toBe(300); // T7-a: a fact extraction's call runs up to 240 s
 });
 
 it("owners and admins read job codes, never payloads; staff get GR004", async () => {

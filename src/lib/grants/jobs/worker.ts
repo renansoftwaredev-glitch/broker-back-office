@@ -1,10 +1,11 @@
 import "server-only";
 // Grant intelligence Task 5 (spec §11): the grant job worker. POST /api/grants/worker runs it once a minute (pg_cron grants-worker). A run
-// claims one due job at a time (grant_jobs_claim: skip locked, a 90-second lock) and runs its kind's handler, until less than 10 s of the
+// claims one due job at a time (grant_jobs_claim: skip locked, a 6-minute lock) and runs its kind's handler, until less than 10 s of the
 // 35-second budget is left or nothing is due. The job then ends through grant_job_finish: done; queued again at nextRunAt (a retryable JobError, or any other
 // error, with the backoff or the JobError's Retry-After); or failed (a JobError that is not retryable, no retry left, or no handler).
 // How long a run can take: the budget, then the handler that is running when it ends (it is given the deadline), then one write: inside
-// the route's 60 s and the 90-second lock. A job whose lock runs out (a crashed run) is claimed again; handlers must be safe to run twice.
+// the route's 300 s (a fact extraction's call takes up to 240 s, Task 7 ruling T7-a) and the 6-minute lock. A job whose lock runs out (a
+// crashed run) is claimed again; handlers must be safe to run twice.
 // Logs hold codes and ids only, never a payload.
 import type { Database } from "@/lib/database.types";
 import { failureCode } from "@/lib/sync/worker";

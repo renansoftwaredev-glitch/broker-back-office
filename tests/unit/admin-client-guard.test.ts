@@ -522,11 +522,15 @@ test("the statement worker calls the service-role client directly only for the c
 // Grants Task 5: the grant job worker's service-role uses. The route hands the client to runGrantWorker; the queue's own definers (service
 // role only) and each claimed job's handler get it. Each task that adds a handler adds that handler's own lines.
 const GRANT_WORKER_DIRECT_CALLS = [
+  // Task 7: the extraction's save, by its run (the definer takes the workspace and document from the run, service role only); and the
+  // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
+  "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",
+  "src/lib/grants/jobs/extract-document.ts: storage (not a literal name)",
   "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
   "src/lib/grants/jobs/worker.ts: ShorthandPropertyAssignment", // the handler's context ({ admin, deadline }) for the job it claimed
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
-  "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 90-second lock; never a client in Deleted)
+  "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
 ];
 
 test("the grant job worker calls the service-role client directly only for the queue's definers and hands it only to the job's handler", () => {

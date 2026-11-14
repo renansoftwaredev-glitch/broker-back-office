@@ -1,0 +1,42 @@
+{
+  "recorded": "Hand-written to factsAnswerSchema (src/lib/grants/extract/facts-prompt.ts) on 2026-11-14, not recorded from a real model call: no test calls the real model or a paid API. Its quotes come from the two-page PDF that tests/integration/grants/extract.test.ts builds: four are on its pages (one with a bad typed value, kept as a free claim) and one is invented, so it is dropped as unsupported.",
+  "answer": {
+    "facts": [
+      {
+        "field_key": "legal_name",
+        "claim": "The organization's legal name is Sunrise Bakery LLC.",
+        "value": "\"Sunrise Bakery LLC\"",
+        "quote": "Sunrise Bakery LLC is a family bakery",
+        "confidence": 0.95
+      },
+      {
+        "field_key": "employees",
+        "claim": "The bakery employs 12 people.",
+        "value": "{\"count\": 12, \"basis\": \"stated in the business plan\"}",
+        "quote": "employ 12 people",
+        "confidence": 0.9
+      },
+      {
+        "field_key": "annual_revenue",
+        "claim": "Annual revenue in 2025 was 850,000 dollars.",
+        "value": "{\"cents\": 85000000, \"fiscal_year\": 2025}",
+        "quote": "Our annual revenue in 2025 was $850,000.",
+        "confidence": 0.9
+      },
+      {
+        "field_key": "annual_revenue",
+        "claim": "Revenue was 9 million dollars in 2024.",
+        "value": "{\"cents\": 900000000, \"fiscal_year\": 2024}",
+        "quote": "Revenue of $9M in 2024",
+        "confidence": 0.4
+      },
+      {
+        "field_key": "employees",
+        "claim": "The bakery is a family business in Austin, Texas.",
+        "value": "\"many\"",
+        "quote": "a family bakery in   AUSTIN, Texas",
+        "confidence": 0.6
+      }
+    ]
+  }
+}

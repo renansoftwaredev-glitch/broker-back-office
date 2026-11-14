@@ -30,6 +30,9 @@ import { aiCostMicrocents } from "./prices";
 // Task DS-1 (demo spec §4.5, §7): "site_facts" reads a demo prospect's own website pages (hours, services, area) for the setup form's
 // pre-fill (DS-4) on Claude Haiku 5.5 (verified current 2026-11-13 in the claude-api skill's model table), through runAiStructured only
 // (not an AiKind: no workflow step runs it).
+// Grants Task 7 (spec §7.2 step 3): "grant_facts" reads a grant customer's document for facts on Claude Opus 5.5 at high effort (the spec's
+// assumption; model and effort shape verified 2026-11-14 in the claude-api skill and the installed SDK's output_config.effort type), through
+// runAiStructured only, with the server-side fallback Opus already gets.
 export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply" | "autopilot" | "outreach_draft" | "fact_check";
 export const AI_MODELS = {
   classify: "claude-haiku-5-5",
@@ -41,6 +44,7 @@ export const AI_MODELS = {
   outreach_draft: "claude-sonnet-5-5",
   fact_check: "claude-haiku-5-5",
   site_facts: "claude-haiku-5-5",
+  grant_facts: "claude-opus-5-5",
   // Task RXa-2 (spec rx-receptionist-spec.md §7.4, §8.2): the receptionist's streaming call, its own function (streamReceptionist), not
   // an AiKind (runAiStep's calls are structured and not streamed)
   receptionist: "claude-haiku-5-5",
@@ -214,7 +218,7 @@ export function anthropic(given?: Anthropic): Anthropic {
 // One call with structured output (the documented form: output_config.format from the zod schema, no beta header for it): the answer's JSON,
 // not yet checked against the schema, and what the call cost. A refusal (stop_reason first), a cut-off or unreadable answer and an API
 // failure throw AiError, with the usage of a billed call.
-async function ask(p: { client?: Anthropic; model: string; system: string; data: string; schema: z.ZodType; maxTokens: number; timeoutMs?: number }): Promise<Answered> {
+async function ask(p: { client?: Anthropic; model: string; system: string; data: string; schema: z.ZodType; maxTokens: number; timeoutMs?: number; effort?: Effort }): Promise<Answered> {
   const client = anthropic(p.client);
   let message: Awaited<ReturnType<Anthropic["beta"]["messages"]["create"]>>;
   try {
@@ -224,7 +228,7 @@ async function ask(p: { client?: Anthropic; model: string; system: string; data:
       system: p.system,
       // Review M1: "<" escaped (JSON keeps its meaning), so a value that types </input> never closes the data tag
       messages: [{ role: "user", content: `<input>\n${p.data.replace(/</g, "\\u003c")}\n</input>` }],
-      output_config: { effort: "low", format: betaZodOutputFormat(p.schema) },
+      output_config: { effort: p.effort ?? "low", format: betaZodOutputFormat(p.schema) },
       ...(p.model !== "claude-haiku-5-5" && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       stream: false,
     }, p.timeoutMs === undefined ? undefined : { timeout: p.timeoutMs, maxRetries: 0 }); // Task R6b-3: a caller's own time limit, never retried
@@ -247,20 +251,25 @@ async function ask(p: { client?: Anthropic; model: string; system: string; data:
 
 // Task R6b-2 (EN428 C11): a prospecting email's structure is the longest answer (up to 20 sentences); room for it after the low-effort thinking
 const STRUCTURED_MAX_TOKENS = 8_192;
+// Grants Task 7: up to 60 facts with their quotes after high-effort thinking over a long document [A]. Below 21,333, so the SDK's
+// non-streaming guard (an expected time over 10 minutes at 128,000 tokens an hour) never refuses the call, whatever timeout the client has.
+export const GRANT_FACTS_MAX_TOKENS = 20_000;
+type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
- * The outreach kinds (Task R6b-2) and the demo's site_facts (DS-1): one call on Trifecta's key whose answer is the caller's schema (outreach_draft: R6b-1's draft structure;
+ * The outreach kinds (Task R6b-2), the demo's site_facts (DS-1) and a grant document's facts (grants Task 7): one call on Trifecta's key whose answer is the caller's schema (outreach_draft: R6b-1's draft structure;
  * fact_check: R6b-3's verdicts), validated here before it is used (AI_BAD_OUTPUT otherwise, its cost kept on the error). The caller writes the
  * whole system prompt; `input` is the data, JSON, sent inside input tags. `timeoutMs` (R6b-3): that call's own time limit, with no retry,
- * whichever client makes it (a timeout is AI_NO_ANSWER). Nothing is logged here.
+ * whichever client makes it (a timeout is AI_NO_ANSWER). `effort`: low unless the caller says (grant_facts: high). Nothing is logged here.
  */
-export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check" | "site_facts"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number }): Promise<{
+export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check" | "site_facts" | "grant_facts"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number; effort?: Effort }): Promise<{
   output: T;
   model: string;
   tokens: { input: number; output: number };
   costMicrocents: number;
 }> {
-  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data: step.input, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs });
+  const maxTokens = step.kind === "grant_facts" ? GRANT_FACTS_MAX_TOKENS : STRUCTURED_MAX_TOKENS;
+  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data: step.input, schema: step.schema, maxTokens, timeoutMs: step.timeoutMs, effort: step.effort });
   const parsed = step.schema.safeParse(answered.raw);
   if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);
   return { ...answered.out, output: parsed.data };

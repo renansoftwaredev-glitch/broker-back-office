@@ -85,8 +85,12 @@ const nextConfig: NextConfig = {
   // Node's own require, and only inside the import (src/lib/outreach/sources/overture.ts)
   serverExternalPackages: ["@duckdb/node-api"],
   // Task F1-3b (C404): the statement worker's scan opens each PDF in a worker thread whose code is a string (src/lib/funding/statement-scan.ts),
-  // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route
-  outputFileTracingIncludes: { "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"] },
+  // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route. Grants Task 7: the grant worker's
+  // fact extraction reads PDFs through the same scan (src/lib/grants/extract/text.ts), so its route lists them too
+  outputFileTracingIncludes: {
+    "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"],
+    "/api/grants/worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"],
+  },
   turbopack: {
     rules: {
       "*.css": {

@@ -3,7 +3,7 @@
 --    syncs). The dedupe key is unique only while the job is queued or running. Service role only (ruling P7): members never read it.
 --  * private.grant_job_enqueue for SQL callers (later functions and triggers) and public.grant_job_enqueue, its wrapper for the worker's
 --    TypeScript (the service role has no usage on schema private). A dedupe key that is taken returns the job that holds it.
---  * grant_jobs_claim (for update skip locked, a 90-second lock, attempts + 1) and grant_job_finish (done, queued again at a time, or
+--  * grant_jobs_claim (for update skip locked, a 6-minute lock, attempts + 1) and grant_job_finish (done, queued again at a time, or
 --    failed), service role only. A job runs at most 1 + max_attempts times (src/lib/grants/jobs/backoff.ts nextRunAt: 5 retries, 1 to 16
 --    minutes apart); a lock that runs out is claimed again while tries are left, else the job fails with lock_expired.
 --  * grant_job_status: owners and admins read a client's jobs as codes and times (GR004 for staff), never the payload.
@@ -78,7 +78,8 @@ $$;
 
 -- ---------------------------------------------------------------- the worker's claim and finish
 
--- Up to p_limit due jobs, oldest due first, each locked for 90 seconds: queued ones past run_after, and running ones whose lock ran out
+-- Up to p_limit due jobs, oldest due first, each locked for 6 minutes (Task 7 ruling T7-a: longer than the route's 300 s, so a fact
+-- extraction's call of up to 240 s is never run twice by a second worker): queued ones past run_after, and running ones whose lock ran out
 -- with tries left. A running job whose lock ran out on its last try fails (lock_expired). Never a job of a client in Deleted.
 create function public.grant_jobs_claim(p_limit int)
 returns setof public.grant_jobs
@@ -101,7 +102,7 @@ begin
     for update of j skip locked
   )
   update public.grant_jobs j
-  set status = 'running', locked_until = now() + interval '90 seconds', attempts = j.attempts + 1, started_at = now()
+  set status = 'running', locked_until = now() + interval '6 minutes', attempts = j.attempts + 1, started_at = now()
   from due d
   where j.id = d.id
   returning j.*;
@@ -161,7 +162,7 @@ grant execute on function public.grant_job_status(bigint) to authenticated;
 -- ---------------------------------------------------------------- the cron job
 
 -- As private.call_statement_worker (20261109080316_funding_f1_statements_fix.sql): the Vault secrets grants_worker_url and worker_secret,
--- trimmed, and a 60-second timeout (the route's maxDuration). Nothing is called while no job is due or either secret is missing.
+-- trimmed, and a 300-second timeout (the route's maxDuration, Task 7 ruling T7-a). Nothing is called while no job is due or either secret is missing.
 create function private.call_grants_worker() returns bigint
 language plpgsql security definer set search_path = ''
 as $$
@@ -183,7 +184,7 @@ begin
     url := v_url,
     headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_secret),
     body := '{}'::jsonb,
-    timeout_milliseconds := 60000);
+    timeout_milliseconds := 300000);
 end;
 $$;
 revoke execute on function private.call_grants_worker() from public, anon, authenticated, service_role;

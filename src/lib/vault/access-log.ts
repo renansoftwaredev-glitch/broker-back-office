@@ -58,7 +58,13 @@ const REFUSALS: Record<string, string> = {
   DISPOSED: "already disposed of",
   PENDING: "the upload had not finished",
 };
-const REASONS: Record<string, string> = { review: "Review", submission: "Submission to a lender", client_request: "Client request", other: "Other" };
+const REASONS: Record<string, string> = {
+  review: "Review",
+  submission: "Submission to a lender",
+  client_request: "Client request",
+  other: "Other",
+  grant_extraction: "Grant fact extraction", // grants Task 7: the extraction job read a grant document a person linked or chose to read
+};
 
 const known = (list: Record<string, string>, key: string | null) => (key !== null && Object.hasOwn(list, key) ? list[key]! : null);
 
@@ -77,6 +83,7 @@ function where(row: AccessLogRow): string {
 
 function action(row: AccessLogRow): string {
   if (row.action === "failed_attempt") return `Refused: ${known(REFUSALS, row.refusal) ?? "not opened"}`;
+  if (row.action === "machine_read" && row.reason === "grant_extraction") return "Read by the system"; // not a statement (grants Task 7)
   return known(ACTIONS, row.action) ?? row.action;
 }
 

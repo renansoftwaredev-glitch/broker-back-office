@@ -1921,6 +1921,32 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_ai_runs": {
+                  Row: {
+                    "client_id": number,"cost_microcents": number,"created_at": string,"document_id": number,"error_code": string | null,"facts": number | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"unsupported": number,"updated_at": string,"workflow": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"cost_microcents"?: number,"created_at"?: string,"document_id": number,"error_code"?: string | null,"facts"?: number | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome": string,"output_tokens"?: number,"unsupported"?: number,"updated_at"?: string,"workflow"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"document_id"?: number,"error_code"?: string | null,"facts"?: number | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome"?: string,"output_tokens"?: number,"unsupported"?: number,"updated_at"?: string,"workflow"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_ai_runs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_ai_runs_workspace_id_document_id_fkey"
+      columns: ["workspace_id","document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    }
+                  ]
                 },"grant_documents": {
                   Row: {
                     "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
@@ -1965,6 +1991,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_facts_workspace_ai_run_fkey"
+      columns: ["workspace_id","ai_run_id"]
+isOneToOne: false
+      referencedRelation: "grant_ai_runs"
+      referencedColumns: ["workspace_id","id"]
     },{
       foreignKeyName: "grant_facts_workspace_id_document_id_fkey"
       columns: ["workspace_id","document_id"]
@@ -5851,6 +5883,9 @@ isOneToOne: false
               "appointment_id": number,"client_id": number,"client_zone": string,"ends_at": string,"event_id": string,"event_user": string,"first_name": string,"gen": number,"holder_on": boolean,"invite": boolean,"location": string,"locked_until": string,"meeting_url": string,"own": boolean,"person": string,"person_email": string,"service": string,"starts_at": string,"status": string,"target_on": boolean,"time_zone": string,"tries": number,"video": boolean,"writer": string
             }[]
                            },
+"grant_ai_run_add":
+{ Args: { "p_client_id": number,"p_cost_microcents": number,"p_error_code": string,"p_grant_document_id": number,"p_input_tokens": number,"p_model": string,"p_outcome": string,"p_output_tokens": number,"p_unsupported": number }; Returns: number
+                           },
 "grant_dispose_confirm":
 { Args: { "p_document_id": number,"p_note": string }; Returns: undefined
                            },
@@ -5859,6 +5894,14 @@ isOneToOne: false
                            },
 "grant_document_read_unscanned":
 { Args: { "p_grant_document_id": number }; Returns: undefined
+                           },
+"grant_extraction_open":
+{ Args: { "p_client_id": number,"p_grant_document_id": number }; Returns: {
+              "acked": boolean,"class": string,"kek_version": string,"mime": string,"policy": string,"storage_path": string,"vault_document_id": number,"workspace_id": number,"wrapped_key": string
+            }[]
+                           },
+"grant_extraction_status":
+{ Args: { "p_client_id": number,"p_code": string,"p_facts": number,"p_grant_document_id": number,"p_pages": number,"p_scan_status": string,"p_text_status": string }; Returns: string
                            },
 "grant_fact_add":
 { Args: { "p_claim": string,"p_confirm": boolean,"p_field_key": string,"p_note": string,"p_source": string,"p_value": Json,"p_workspace_id": number }; Returns: number
