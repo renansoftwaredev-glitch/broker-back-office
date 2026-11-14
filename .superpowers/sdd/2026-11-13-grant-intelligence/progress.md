@@ -115,3 +115,18 @@ Rulings:
 - Task 1: fix round 1 dispatched (FIX_BASE 53dd410b): items 1-5 above.
 - Task 1: fix round 1/5 (5 addressed, 0 open — isolation test, oracle, finder cascade + words, grant_notify house rule, privilege test; commits 53dd410b..e42fff53). Controller checks: db reset replay exit 0; grants_workspaces + prospecting_screens PASS; typecheck exit 0.
 - Task 1: complete (commits e79e912b..e42fff53, review clean)
+- Task 2: dispatched (BASE c9f38565, implementer opus)
+- Task 2: vault_open changed (staff branch + grant_document_reachable): flag for merge with the funding lanes. funding_f1_hq #47 passed in Task 2's run: it is date-dependent, not a stable failure.
+- Task 2: review 1 (opus): spec ✅ with ⚠️; quality Needs fixes: 1 Important (plan-mandated), 8 Minor.
+- Ruling T2-a (Important 1, plan-mandated): linking an EXISTING vault document requires the caller to hold vault access to the client (`private.vault_client_ids()`: owners, admins, staff with the vault grant), and the classes identity, credit_report, croa_document, dispute_letter and consent_record can never be linked as grant evidence; a fresh `grant_evidence` upload bound by `grant_document_bind_upload` stays open to workspace staff — spec §8 says other vault access still follows the vault grant, so whoever shares a loan document into a workspace must already be allowed to open it, and personal-credit classes have no grant use — cost if wrong: a staffer without the vault grant asks an admin to link a document.
+- Ruling T2-b: Minors 1 (binary bytes in files.test.ts), 2 (grant_evidence in generic class pickers escapes retention), 4 (link into archived workspace / disposed document), 5 (cross-company raw-insert test on the wrong case), 6 (grant_settings cross-agency and no-MFA tests) join fix round 1 — small and later tasks rely on them.
+- Task 2: minor (deferred to Task 11): 3 DOCX accepted by the TS type map before vault `*_begin` accepts it (22023 instead of the type message; zod words list old types).
+- Task 2: minor (deferred to Task 11): 7 `grant_document_bind_upload` does not set `contact_id` to the primary contact (spec §4.3.1).
+- Task 2: minor (deferred to Task 11): 8 vault_open still opens linked documents marked infected or scan_failed (spec §11); Task 11 adds the refusal with the open-dialog change.
+- Task 2: fix round 1 dispatched (FIX_BASE 681173e3)
+- Task 2: fix round 1/5 (6 addressed + server-side refusals, 0 open; commits 681173e3..75166ff4). Re-review (opus): all addressed, no new breakage beyond 2 minors.
+- Task 2: minor (deferred to Task 11): the vault-power skip in grant_document_link keys on "grant_evidence bound to this company", not "bound here by bind_upload"; bind_upload does not require a pending new row — Task 11's upload path must create the row and bind it in one call.
+- Task 2: minor (deferred): test :288 pins code 42501 without the message.
+- Task 2: deferred to Task 11 (real gap at the DB boundary): `vault_document_begin` RPC still accepts class grant_evidence for any writer; Task 11 must refuse grant_evidence there and give grant uploads their own begin function that binds company and primary contact.
+- Task 2: deferred to Task 11: the 42501 vault-power refusal reads as "Sign in again with MFA" through dbFailure; Task 11's action gives it and the 22023 refusals their own words.
+- Task 2: complete (commits c9f38565..75166ff4, review clean)
