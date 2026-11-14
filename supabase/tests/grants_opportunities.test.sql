@@ -88,9 +88,10 @@ select is((select jsonb_build_object('needs_key', needs_key, 'backend', backend,
   '{"needs_key": false, "backend": "legacy", "coverage": "federal", "retrieval": "official_api", "terms_url": "https://www.grants.gov/api"}'::jsonb,
   'Grants.gov: keyless, legacy backend, federal, official API, its terms page');
 select is((select needs_key from grant_sources where key = 'sam_listings'), true, 'SAM.gov needs a key');
-select is((select count(*) from grant_sources
+select is((select array_agg(key || ' ' || default_close_time || ' ' || default_close_tz || ' ' || default_close_citation_url) from grant_sources
            where default_close_time is not null or default_close_tz is not null or default_close_citation_url is not null),
-  0::bigint, 'no source has a default close time until its official instructions are cited (F2)');
+  array['grants_gov 23:59:59.999 America/New_York https://a.storyblok.grants.gov/f/21/x/9d7010c620/release-notes_r2026-01-5-search-time-zone.pdf'],
+  'only Grants.gov has a default close time: the end of the closing day in ET, citing its own release notes (F2, Task 15)');
 
 -- ---------------------------------------------------------------- the worker's upsert (service role)
 
@@ -200,6 +201,8 @@ select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9
   '23514', null, 'the deadline falls on the close date in its zone');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "close_time_basis": "stated", "close_at": "2026-12-01T17:00:00", "close_tz": "America/New_York"}'))$$,
   '22023', null, 'an instant without its offset is refused, never read in the session''s zone');
+-- a source without a cited default (Task 15's migration cites Grants.gov's; it is restored below)
+update grant_sources set default_close_time = null, default_close_tz = null, default_close_citation_url = null where key = 'grants_gov';
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "close_time_basis": "source_default", "close_at": "2026-12-01T23:59:00-05:00", "close_tz": "America/New_York"}'))$$,
   '22023', null, 'a source default time is refused while the source has no cited default (F2)');
 select throws_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9010", "official_url": "http://grants.gov/x"}'))$$,
@@ -214,11 +217,11 @@ select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "90
   'the seed scripts write a fixture');
 select set_config('app.grants_seed', '', true);
 select is((select last_verified_at from grant_opportunities where source_id = '9005'), null, 'a fixture is never verified (F4)');
--- Task 15 sets a cited default when Grants.gov's own instructions state one
-update grant_sources set default_close_time = '23:59', default_close_tz = 'America/New_York',
-  default_close_citation_url = 'https://www.grants.gov/applicants/encountering-problems' where key = 'grants_gov';
-select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9012", "close_time_basis": "source_default", "close_at": "2026-12-01T23:59:00-05:00", "close_tz": "America/New_York"}'))$$,
-  'with a cited default, a record may use it');
+-- Task 15's cited default (its migration's values); the instant its mapper computes, 2026-12-01 23:59:59.999 EST, is on the close date
+update grant_sources set default_close_time = '23:59:59.999', default_close_tz = 'America/New_York',
+  default_close_citation_url = 'https://a.storyblok.grants.gov/f/21/x/9d7010c620/release-notes_r2026-01-5-search-time-zone.pdf' where key = 'grants_gov';
+select lives_ok($$select grant_opportunity_upsert(pg_temp.rec('{"source_id": "9012", "close_time_basis": "source_default", "close_at": "2026-12-02T04:59:59.999Z", "close_tz": "America/New_York"}'))$$,
+  'with a cited default, a record may use it, and the end-of-day instant is on the close date');
 update grant_sources set default_close_time = null, default_close_tz = null, default_close_citation_url = null where key = 'grants_gov';
 select throws_ok($$update grant_opportunities set last_verified_at = now() where source_id = '9002'$$, '23514', null,
   'a simulated record with last_verified_at is refused, whoever writes');

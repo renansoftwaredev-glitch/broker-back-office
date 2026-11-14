@@ -1,0 +1,881 @@
+{"recorded": "live api.grants.gov 2026-11-14T21:52:33Z by grant-intelligence Task 15",
+  "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+  "request": {
+    "opportunityId": 329436
+  },
+  "status": 200,
+  "response": {
+    "errorcode": 0,
+    "msg": "Webservice Succeeds",
+    "token": "<redacted: a per-response token, not used>",
+    "data": {
+      "id": 329436,
+      "revision": 6,
+      "opportunityNumber": "DE-FOA-0002265",
+      "opportunityTitle": "University Nuclear Leadership Program&ndash; Scholarship and Fellowship Support",
+      "owningAgencyCode": "DOE-ID",
+      "listed": "L",
+      "publisherUid": "Fordaj",
+      "modifiedComments": "Change to University Nuclear Leadership Program – Scholarship and Fellowship Support",
+      "flag2006": "N",
+      "opportunityCategory": {
+        "category": "D",
+        "description": "Discretionary"
+      },
+      "synopsis": {
+        "opportunityId": 329436,
+        "version": 8,
+        "agencyCode": "DOE-ID",
+        "agencyName": "Andrew J Ford\nGrantor",
+        "agencyPhone": "208-526-3059",
+        "agencyAddressDesc": "Email",
+        "agencyDetails": {
+          "code": "ID",
+          "seed": "DOE-ID",
+          "agencyName": "Idaho Field Office",
+          "agencyCode": "DOE-ID",
+          "topAgencyCode": "DOE"
+        },
+        "topAgencyDetails": {
+          "code": "DOE",
+          "seed": "DOE",
+          "agencyName": "Department of Energy",
+          "agencyCode": "DOE",
+          "topAgencyCode": "DOE"
+        },
+        "agencyContactPhone": "208-526-3059",
+        "agencyContactName": "Andrew J Ford\nGrantor",
+        "agencyContactDesc": "Andrew J Ford\r\nGrantor\r\nPhone 208-526-3059",
+        "agencyContactEmail": "fordaj@id.doe.gov",
+        "agencyContactEmailDesc": "Email",
+        "synopsisDesc": "<p><strong>A. STATEMENT OF OBJECTIVES</strong></p><p>This Funding Opportunity Announcement (FOA) is to award multiple cooperative agreements to accredited United States (U.S.) two- and four-year colleges and universities (Institutions of Higher Education (IHEs)) to receive and administer scholarship and fellowship funding—provided through the University Nuclear Leadership Program (UNLP) and as administered by the Department of Energy, Office of Nuclear Energy (DOE-NE)—on behalf of selected students attending these U.S. IHEs. The selection of students to receive scholarships and fellowships through the program will occur via a separate DOE-NE process.</p><p><br></p><p><strong>A.1 BACKGROUND AND OBJECTIVES</strong></p><p>UNLP works to attract qualified nuclear science and engineering students (NS&amp;E) to nuclear energy professions by providing undergraduate level scholarships and graduate level fellowships. The scholarships and fellowships are focused on two-, four-year, and graduate programs in science and engineering disciplines related to nuclear energy such as nuclear engineering, mechanical engineering, electrical engineering, chemistry, health physics, nuclear materials science, radiochemistry, applied nuclear physics, nuclear policy, radiation protection technology, nuclear power technology, nuclear maintenance technology, nuclear engineering technology, computer science, cybersecurity, nuclear safety, nuclear operations, mechanical and electrical maintenance, and radiation protection.</p><p><br></p><p>NE’s mission is to advance nuclear energy science and technology to meet U.S. energy, environmental, and economic needs. NE has identified the following goals to address challenges in the nuclear energy sector, help realize the potential of advanced technology, and leverage the unique role of the government in spurring innovation:</p><p><br></p><p>• Keep existing U.S. nuclear reactors operating</p><p>• Deploy new nuclear reactors</p><p>• Secure and sustain our nuclear fuel cycle</p><p>• Expand international nuclear energy cooperation</p><p><br></p><p>Collectively, all NE-sponsored activities support the Department’s priorities to combat the climate crisis, create clean energy jobs with the free and fair chance to join a union and bargain collectively, and promote equity and environmental justice by delivering innovative clean energy technologies for nuclear energy systems.</p><p><br></p><p>UNLP supports NE’s Nuclear Energy University Program (NEUP), which enables outstanding, cutting-edge, and innovative research at U.S. IHEs through the following:</p><p><br></p><p>• Integrating research and development (R&amp;D) at U.S. IHEs, national laboratories, and industry to revitalize nuclear education and support NE’s Programs</p><p>• Attracting the brightest students to the nuclear professions and supporting the nation’s intellectual capital in science and engineering disciplines</p><p>• Improving U.S. IHE’s infrastructure for conducting R&amp;D and educating students</p><p>• Facilitating knowledge transfer to the next generation of workers</p><p><br></p><p>Educating undergraduate and graduate students in NS&amp;E will:</p><p><br></p><p>• Support the ongoing need for personnel who can develop and maintain the nation’s nuclear power technology</p><p>• Enhance the R&amp;D capabilities of U.S. IHEs</p><p>• Fulfill national demand for highly trained scientists and engineers to work in NS&amp;E areas</p><p><br></p><p><br></p>",
+        "responseDate": "Oct 14, 2030 12:00:00 AM EDT",
+        "responseDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+        "fundingDescLinkUrl": "https://neup.inl.gov/SitePages/Home.aspx",
+        "postingDate": "Oct 15, 2020 12:00:00 AM EDT",
+        "archiveDate": "Nov 15, 2030 12:00:00 AM EST",
+        "costSharing": false,
+        "numberOfAwards": "80",
+        "estimatedFunding": "50000000",
+        "estimatedFundingFormatted": "50,000,000",
+        "awardCeiling": "3000000",
+        "awardCeilingFormatted": "3,000,000",
+        "awardFloor": "none",
+        "applicantEligibilityDesc": "",
+        "sendEmail": "Y",
+        "createTimeStamp": "Mar 04, 2025 11:10:38 AM EST",
+        "modComments": "Amendment 004 Released 03/04/2025. \r\n\r\nAmendment 004 Changes:\r\n1.\tSection I A.1:  updated Background and Objectives.\r\n2.\tSection I A.2:  added Statutory Authority.\r\n3.\tSection II C: updated the maximum award size for Fellowship awards, added table.\r\n4.\tSection II D and Section III B: updated link to the approved institutions.\r\n5.\tSection III.A:  updated Eligible Applicants Restricted Eligibility language.\r\n6.\tSection IV C.4: increased the Curriculum Vitae (CV) page limit from 2 to 3. \r\n7.\tSection VI B.2: Removed references to DUNS numbers and replaced them with standard Unique Entity Identifier language. \r\n8.\tAppendix A:  updated to new funding amounts.",
+        "createdDate": "Oct 15, 2020 09:08:49 AM EDT",
+        "lastUpdatedDate": "Mar 04, 2025 11:10:05 AM EST",
+        "applicantTypes": [
+          {
+            "id": "20",
+            "description": "Private institutions of higher education"
+          },
+          {
+            "id": "06",
+            "description": "Public and State controlled institutions of higher education"
+          }
+        ],
+        "fundingInstruments": [
+          {
+            "id": "CA",
+            "description": "Cooperative Agreement"
+          }
+        ],
+        "fundingActivityCategories": [
+          {
+            "id": "EN",
+            "description": "Energy"
+          }
+        ],
+        "responseDateStr": "2030-10-14-00-00-00",
+        "postingDateStr": "2020-10-15-00-00-00",
+        "archiveDateStr": "2030-11-15-00-00-00",
+        "createTimeStampStr": "2025-03-04-11-10-38"
+      },
+      "agencyDetails": {
+        "code": "ID",
+        "seed": "DOE-ID",
+        "agencyName": "Idaho Field Office",
+        "agencyCode": "DOE-ID",
+        "topAgencyCode": "DOE"
+      },
+      "topAgencyDetails": {
+        "code": "DOE",
+        "seed": "DOE",
+        "agencyName": "Department of Energy",
+        "agencyCode": "DOE",
+        "topAgencyCode": "DOE"
+      },
+      "synopsisAttachmentFolders": [
+        {
+          "id": 77330,
+          "opportunityId": 329436,
+          "folderType": "Full Announcement",
+          "folderName": "Amendment 004",
+          "zipLobSize": 360009,
+          "createdDate": "Mar 04, 2025 11:10:21 AM EST",
+          "lastUpdatedDate": "Mar 04, 2025 11:10:38 AM EST",
+          "synopsisAttachments": [
+            {
+              "id": 346954,
+              "opportunityId": 329436,
+              "mimeType": "application/pdf",
+              "fileName": "DE-FOA-0002265 Amend 004_Final.pdf",
+              "fileDescription": "Amendment 004",
+              "fileLobSize": 375042,
+              "createdDate": "Mar 04, 2025 11:10:37 AM EST",
+              "synopsisAttFolderId": 77330
+            }
+          ]
+        },
+        {
+          "id": 48235,
+          "opportunityId": 329436,
+          "folderType": "Full Announcement",
+          "folderName": "FOA",
+          "zipLobSize": 251417,
+          "createdDate": "Oct 15, 2020 11:20:27 AM EDT",
+          "lastUpdatedDate": "Oct 15, 2020 11:20:43 AM EDT",
+          "synopsisAttachments": [
+            {
+              "id": 301714,
+              "opportunityId": 329436,
+              "mimeType": "application/pdf",
+              "fileName": "Integrated University Program_-_DE-FOA-0002265 - 10_15_2020.pdf",
+              "fileDescription": "FOA",
+              "fileLobSize": 292355,
+              "createdDate": "Oct 15, 2020 11:20:43 AM EDT",
+              "synopsisAttFolderId": 48235
+            }
+          ]
+        },
+        {
+          "id": 50167,
+          "opportunityId": 329436,
+          "folderType": "Revised Full Announcement",
+          "folderName": "Amendment 001",
+          "zipLobSize": 263424,
+          "createdDate": "Mar 09, 2021 09:49:21 AM EST",
+          "lastUpdatedDate": "Mar 09, 2021 09:49:46 AM EST",
+          "synopsisAttachments": [
+            {
+              "id": 305221,
+              "opportunityId": 329436,
+              "mimeType": "application/pdf",
+              "fileName": "DE-FOA-0002265 Amend 001.pdf",
+              "fileDescription": "Amendment 001",
+              "fileLobSize": 305512,
+              "createdDate": "Mar 09, 2021 09:49:46 AM EST",
+              "synopsisAttFolderId": 50167
+            }
+          ]
+        },
+        {
+          "id": 69477,
+          "opportunityId": 329436,
+          "folderType": "Revised Full Announcement",
+          "folderName": "Amendment 003",
+          "zipLobSize": 357161,
+          "createdDate": "Dec 20, 2023 03:15:19 PM EST",
+          "lastUpdatedDate": "Dec 20, 2023 03:16:18 PM EST",
+          "synopsisAttachments": [
+            {
+              "id": 334149,
+              "opportunityId": 329436,
+              "mimeType": "application/pdf",
+              "fileName": "DE-FOA-0002265 Amend 003_FINAL.pdf",
+              "fileDescription": "Amendment 003",
+              "fileLobSize": 371942,
+              "createdDate": "Dec 20, 2023 03:16:18 PM EST",
+              "synopsisAttFolderId": 69477
+            }
+          ]
+        },
+        {
+          "id": 53572,
+          "opportunityId": 329436,
+          "folderType": "Revised Full Announcement",
+          "folderName": "Amendment 2",
+          "zipLobSize": 443897,
+          "createdDate": "Sep 23, 2021 03:53:57 PM EDT",
+          "lastUpdatedDate": "Sep 23, 2021 03:54:49 PM EDT",
+          "synopsisAttachments": [
+            {
+              "id": 310799,
+              "opportunityId": 329436,
+              "mimeType": "application/pdf",
+              "fileName": "DE-FOA-0002265 Amend 002 Final.pdf",
+              "fileDescription": "09/23/2021 Release of Amend 2",
+              "fileLobSize": 485374,
+              "createdDate": "Sep 23, 2021 03:54:49 PM EDT",
+              "synopsisAttFolderId": 53572
+            }
+          ]
+        }
+      ],
+      "synopsisDocumentURLs": [],
+      "synAttChangeComments": [
+        {
+          "id": {
+            "opportunityId": 329436,
+            "attType": "D",
+            "createdDate": "Sep 23, 2021 03:55:12 PM EDT",
+            "attTypeDesc": "Related Documents",
+            "commentsDate": "Sep 23, 2021"
+          },
+          "changeComments": "Release of Amendment 2 09/23/2021"
+        },
+        {
+          "id": {
+            "opportunityId": 329436,
+            "attType": "D",
+            "createdDate": "Mar 09, 2021 09:50:57 AM EST",
+            "attTypeDesc": "Related Documents",
+            "commentsDate": "Mar 09, 2021"
+          },
+          "changeComments": "Amendment 001-Issued 03/09/2021"
+        }
+      ],
+      "cfdas": [
+        {
+          "id": 385492,
+          "opportunityId": 329436,
+          "cfdaNumber": "81.121",
+          "programTitle": "Nuclear Energy Research, Development and Demonstration"
+        }
+      ],
+      "opportunityHistoryDetails": [
+        {
+          "oppHistId": {
+            "opportunityId": 329436,
+            "revision": 0
+          },
+          "opportunityId": 329436,
+          "revision": 0,
+          "opportunityNumber": "DE-FOA-0002265",
+          "opportunityTitle": "Integrated University Program &ndash; Scholarship and Fellowship Support",
+          "owningAgencyCode": "DOE-ID",
+          "publisherUid": "Fordaj",
+          "listed": "L",
+          "opportunityCategory": {
+            "category": "D",
+            "description": "Discretionary"
+          },
+          "synopsis": {
+            "id": {
+              "opportunityId": 329436,
+              "revision": 0
+            },
+            "opportunityId": 329436,
+            "revision": 0,
+            "version": 2,
+            "agencyCode": "DOE-ID",
+            "agencyAddressDesc": "Email",
+            "agencyDetails": {
+              "code": "ID",
+              "seed": "DOE-ID",
+              "agencyName": "Idaho Field Office",
+              "agencyCode": "DOE-ID",
+              "topAgencyCode": "DOE"
+            },
+            "agencyContactPhone": "208-526-3059",
+            "agencyContactName": "Andrew J Ford\nGrantor",
+            "agencyContactDesc": "Andrew J Ford\r\nGrantor\r\nPhone 208-526-3059",
+            "agencyContactEmail": "fordaj@id.doe.gov",
+            "agencyContactEmailDesc": "Email",
+            "synopsisDesc": "<p><strong>A. STATEMENT OF OBJECTIVES</strong></p><p>This Funding Opportunity Announcement (FOA) is to award multiple cooperative agreements to accredited United States (U.S.) two- and four-year colleges and universities (Institutions of Higher Education (IHEs)) to receive and administer scholarship and fellowship funding—provided through the Integrated University Program (IUP) and as administered by the Department of Energy, Office of Nuclear Energy (DOE-NE)—on behalf of selected students attending these U.S. IHEs. The selection of students to receive scholarships and fellowships through the program will occur via a separate DOE-NE process.</p><p><strong>A.1 BACKGROUND AND OBJECTIVES</strong></p><p>IUP works to attract qualified nuclear science and engineering students (NS&amp;E) to nuclear energy professions by providing undergraduate level scholarships and graduate level fellowships. The scholarships and fellowships are focused on two-, four-year, and graduate programs in science and engineering disciplines related to nuclear energy such as Nuclear Engineering, Mechanical Engineering, Electrical Engineering, Chemistry, Health Physics, Nuclear Materials Science, Radiochemistry, Applied Nuclear Physics, Nuclear Policy, Radiation Protection Technology, Nuclear Power Technology, Nuclear Maintenance Technology, and Nuclear Engineering Technology at U.S. IHEs.</p><p>DOE-NE’s mission is to encourage development and exploration of advanced nuclear science and technology. DOE-NE promotes nuclear energy as a resource capable of meeting the nation’s energy, environmental, and national security needs by resolving scientific, technical, and regulatory challenges through research, development, and demonstration.</p><p>IUP supports DOE-NE’s Nuclear Energy University Program (NEUP), which enables outstanding, cutting-edge, and innovative research at U.S. IHEs through the following:</p><p>• Integrating research and development (R&amp;D) at U.S. IHEs, national laboratories, and industry to revitalize nuclear education and support NE’sPrograms</p><p>• Attracting the brightest students to the nuclear professions and supporting the nation’s intellectual capital in science and engineering disciplines</p><p>• Improving U.S. IHE’s infrastructure for conducting R&amp;D and educating students</p><p>• Facilitating knowledge transfer to the next generation ofworkers</p><p>Educating undergraduate and graduate students in NS&amp;E will:</p><p>• Support the ongoing need for personnel who can develop and maintain the nation’s nuclear power technology</p><p>• Enhance the R&amp;D capabilities of U.S. IHEs</p><p>• Fulfill national demand for highly trained scientists and engineers to work in NS&amp;E areas</p>",
+            "responseDate": "Dec 02, 2020 12:00:00 AM EST",
+            "responseDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+            "fundingDescLinkUrl": "https://neup.inl.gov/SitePages/Home.aspx",
+            "postingDate": "Oct 15, 2020 12:00:00 AM EDT",
+            "archiveDate": "Nov 15, 2030 12:00:00 AM EST",
+            "costSharing": false,
+            "numberOfAwards": "80",
+            "estimatedFunding": "50000000",
+            "estimatedFundingFormatted": "50,000,000",
+            "awardCeiling": "3000000",
+            "awardCeilingFormatted": "3,000,000",
+            "awardFloor": "none",
+            "createTimeStamp": "Oct 15, 2020 11:24:17 AM EDT",
+            "sendEmail": "Y",
+            "actionType": "U",
+            "actionDate": "Mar 09, 2021 09:48:39 AM EST",
+            "createdDate": "Oct 15, 2020 09:08:49 AM EDT",
+            "lastUpdatedDate": "Oct 15, 2020 11:24:17 AM EDT",
+            "applicantTypes": [
+              {
+                "id": "06",
+                "description": "Public and State controlled institutions of higher education"
+              },
+              {
+                "id": "20",
+                "description": "Private institutions of higher education"
+              }
+            ],
+            "fundingInstruments": [
+              {
+                "id": "CA",
+                "description": "Cooperative Agreement"
+              }
+            ],
+            "fundingActivityCategories": [
+              {
+                "id": "EN",
+                "description": "Energy"
+              }
+            ],
+            "responseDateStr": "2020-12-02-00-00-00",
+            "postingDateStr": "2020-10-15-00-00-00",
+            "archiveDateStr": "2030-11-15-00-00-00",
+            "createTimeStampStr": "2020-10-15-11-24-17"
+          },
+          "cfdas": [
+            {
+              "id": 385492,
+              "opportunityId": 329436,
+              "revision": 5,
+              "cfdaNumber": "81.121",
+              "programTitle": "Nuclear Energy Research, Development and Demonstration"
+            }
+          ],
+          "synopsisModifiedFields": [],
+          "forecastModifiedFields": []
+        },
+        {
+          "oppHistId": {
+            "opportunityId": 329436,
+            "revision": 1
+          },
+          "opportunityId": 329436,
+          "revision": 1,
+          "opportunityNumber": "DE-FOA-0002265",
+          "opportunityTitle": "Integrated University Program &ndash; Scholarship and Fellowship Support",
+          "owningAgencyCode": "DOE-ID",
+          "publisherUid": "Fordaj",
+          "listed": "L",
+          "opportunityCategory": {
+            "category": "D",
+            "description": "Discretionary"
+          },
+          "synopsis": {
+            "id": {
+              "opportunityId": 329436,
+              "revision": 1
+            },
+            "opportunityId": 329436,
+            "revision": 1,
+            "version": 3,
+            "agencyCode": "DOE-ID",
+            "agencyAddressDesc": "Email",
+            "agencyDetails": {
+              "code": "ID",
+              "seed": "DOE-ID",
+              "agencyName": "Idaho Field Office",
+              "agencyCode": "DOE-ID",
+              "topAgencyCode": "DOE"
+            },
+            "agencyContactPhone": "208-526-3059",
+            "agencyContactName": "Andrew J Ford\nGrantor",
+            "agencyContactDesc": "Andrew J Ford\r\nGrantor\r\nPhone 208-526-3059",
+            "agencyContactEmail": "fordaj@id.doe.gov",
+            "agencyContactEmailDesc": "Email",
+            "synopsisDesc": "<p><strong>A. STATEMENT OF OBJECTIVES</strong></p><p>This Funding Opportunity Announcement (FOA) is to award multiple cooperative agreements to accredited United States (U.S.) two- and four-year colleges and universities (Institutions of Higher Education (IHEs)) to receive and administer scholarship and fellowship funding—provided through the Integrated University Program (IUP) and as administered by the Department of Energy, Office of Nuclear Energy (DOE-NE)—on behalf of selected students attending these U.S. IHEs. The selection of students to receive scholarships and fellowships through the program will occur via a separate DOE-NE process.</p><p><strong>A.1 BACKGROUND AND OBJECTIVES</strong></p><p>IUP works to attract qualified nuclear science and engineering students (NS&amp;E) to nuclear energy professions by providing undergraduate level scholarships and graduate level fellowships. The scholarships and fellowships are focused on two-, four-year, and graduate programs in science and engineering disciplines related to nuclear energy such as Nuclear Engineering, Mechanical Engineering, Electrical Engineering, Chemistry, Health Physics, Nuclear Materials Science, Radiochemistry, Applied Nuclear Physics, Nuclear Policy, Radiation Protection Technology, Nuclear Power Technology, Nuclear Maintenance Technology, and Nuclear Engineering Technology at U.S. IHEs.</p><p>DOE-NE’s mission is to encourage development and exploration of advanced nuclear science and technology. DOE-NE promotes nuclear energy as a resource capable of meeting the nation’s energy, environmental, and national security needs by resolving scientific, technical, and regulatory challenges through research, development, and demonstration.</p><p>IUP supports DOE-NE’s Nuclear Energy University Program (NEUP), which enables outstanding, cutting-edge, and innovative research at U.S. IHEs through the following:</p><p>• Integrating research and development (R&amp;D) at U.S. IHEs, national laboratories, and industry to revitalize nuclear education and support NE’sPrograms</p><p>• Attracting the brightest students to the nuclear professions and supporting the nation’s intellectual capital in science and engineering disciplines</p><p>• Improving U.S. IHE’s infrastructure for conducting R&amp;D and educating students</p><p>• Facilitating knowledge transfer to the next generation ofworkers</p><p>Educating undergraduate and graduate students in NS&amp;E will:</p><p>• Support the ongoing need for personnel who can develop and maintain the nation’s nuclear power technology</p><p>• Enhance the R&amp;D capabilities of U.S. IHEs</p><p>• Fulfill national demand for highly trained scientists and engineers to work in NS&amp;E areas</p>",
+            "responseDate": "Oct 14, 2030 12:00:00 AM EDT",
+            "responseDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+            "fundingDescLinkUrl": "https://neup.inl.gov/SitePages/Home.aspx",
+            "postingDate": "Oct 15, 2020 12:00:00 AM EDT",
+            "archiveDate": "Nov 15, 2030 12:00:00 AM EST",
+            "costSharing": false,
+            "numberOfAwards": "80",
+            "estimatedFunding": "50000000",
+            "estimatedFundingFormatted": "50,000,000",
+            "awardCeiling": "3000000",
+            "awardCeilingFormatted": "3,000,000",
+            "awardFloor": "none",
+            "createTimeStamp": "Mar 09, 2021 09:50:58 AM EST",
+            "sendEmail": "Y",
+            "modComments": "Amendment 001 Issued 03/09/2021.",
+            "actionType": "U",
+            "actionDate": "Sep 23, 2021 03:41:28 PM EDT",
+            "createdDate": "Oct 15, 2020 09:08:49 AM EDT",
+            "lastUpdatedDate": "Mar 09, 2021 09:48:39 AM EST",
+            "applicantTypes": [
+              {
+                "id": "06",
+                "description": "Public and State controlled institutions of higher education"
+              },
+              {
+                "id": "20",
+                "description": "Private institutions of higher education"
+              }
+            ],
+            "fundingInstruments": [
+              {
+                "id": "CA",
+                "description": "Cooperative Agreement"
+              }
+            ],
+            "fundingActivityCategories": [
+              {
+                "id": "EN",
+                "description": "Energy"
+              }
+            ],
+            "responseDateStr": "2030-10-14-00-00-00",
+            "postingDateStr": "2020-10-15-00-00-00",
+            "archiveDateStr": "2030-11-15-00-00-00",
+            "createTimeStampStr": "2021-03-09-09-50-58"
+          },
+          "cfdas": [
+            {
+              "id": 385492,
+              "opportunityId": 329436,
+              "revision": 5,
+              "cfdaNumber": "81.121",
+              "programTitle": "Nuclear Energy Research, Development and Demonstration"
+            }
+          ],
+          "synopsisModifiedFields": [
+            "revision",
+            "version",
+            "responseDate",
+            "createTimeStamp"
+          ],
+          "forecastModifiedFields": []
+        },
+        {
+          "oppHistId": {
+            "opportunityId": 329436,
+            "revision": 2
+          },
+          "opportunityId": 329436,
+          "revision": 2,
+          "opportunityNumber": "DE-FOA-0002265",
+          "opportunityTitle": "University Nuclear Leadership Program&ndash; Scholarship and Fellowship Support",
+          "owningAgencyCode": "DOE-ID",
+          "publisherUid": "Fordaj",
+          "listed": "L",
+          "opportunityCategory": {
+            "category": "D",
+            "description": "Discretionary"
+          },
+          "modifiedComments": "Change to University Nuclear Leadership Program – Scholarship and Fellowship Support",
+          "synopsis": {
+            "id": {
+              "opportunityId": 329436,
+              "revision": 2
+            },
+            "opportunityId": 329436,
+            "revision": 2,
+            "version": 4,
+            "agencyCode": "DOE-ID",
+            "agencyAddressDesc": "Email",
+            "agencyDetails": {
+              "code": "ID",
+              "seed": "DOE-ID",
+              "agencyName": "Idaho Field Office",
+              "agencyCode": "DOE-ID",
+              "topAgencyCode": "DOE"
+            },
+            "agencyContactPhone": "208-526-3059",
+            "agencyContactName": "Andrew J Ford\nGrantor",
+            "agencyContactDesc": "Andrew J Ford\r\nGrantor\r\nPhone 208-526-3059",
+            "agencyContactEmail": "fordaj@id.doe.gov",
+            "agencyContactEmailDesc": "Email",
+            "synopsisDesc": "<p><strong>A. STATEMENT OF OBJECTIVES</strong></p><p>This Funding Opportunity Announcement (FOA) is to award multiple cooperative agreements to accredited United States (U.S.) two- and four-year colleges and universities (Institutions of Higher Education (IHEs)) to receive and administer scholarship and fellowship funding—provided through the Integrated University Program (IUP) and as administered by the Department of Energy, Office of Nuclear Energy (DOE-NE)—on behalf of selected students attending these U.S. IHEs. The selection of students to receive scholarships and fellowships through the program will occur via a separate DOE-NE process.</p><p><strong>A.1 BACKGROUND AND OBJECTIVES</strong></p><p>IUP works to attract qualified nuclear science and engineering students (NS&amp;E) to nuclear energy professions by providing undergraduate level scholarships and graduate level fellowships. The scholarships and fellowships are focused on two-, four-year, and graduate programs in science and engineering disciplines related to nuclear energy such as Nuclear Engineering, Mechanical Engineering, Electrical Engineering, Chemistry, Health Physics, Nuclear Materials Science, Radiochemistry, Applied Nuclear Physics, Nuclear Policy, Radiation Protection Technology, Nuclear Power Technology, Nuclear Maintenance Technology, and Nuclear Engineering Technology at U.S. IHEs.</p><p>DOE-NE’s mission is to encourage development and exploration of advanced nuclear science and technology. DOE-NE promotes nuclear energy as a resource capable of meeting the nation’s energy, environmental, and national security needs by resolving scientific, technical, and regulatory challenges through research, development, and demonstration.</p><p>IUP supports DOE-NE’s Nuclear Energy University Program (NEUP), which enables outstanding, cutting-edge, and innovative research at U.S. IHEs through the following:</p><p>• Integrating research and development (R&amp;D) at U.S. IHEs, national laboratories, and industry to revitalize nuclear education and support NE’sPrograms</p><p>• Attracting the brightest students to the nuclear professions and supporting the nation’s intellectual capital in science and engineering disciplines</p><p>• Improving U.S. IHE’s infrastructure for conducting R&amp;D and educating students</p><p>• Facilitating knowledge transfer to the next generation ofworkers</p><p>Educating undergraduate and graduate students in NS&amp;E will:</p><p>• Support the ongoing need for personnel who can develop and maintain the nation’s nuclear power technology</p><p>• Enhance the R&amp;D capabilities of U.S. IHEs</p><p>• Fulfill national demand for highly trained scientists and engineers to work in NS&amp;E areas</p>",
+            "responseDate": "Oct 14, 2030 12:00:00 AM EDT",
+            "responseDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+            "fundingDescLinkUrl": "https://neup.inl.gov/SitePages/Home.aspx",
+            "postingDate": "Oct 15, 2020 12:00:00 AM EDT",
+            "archiveDate": "Nov 15, 2030 12:00:00 AM EST",
+            "costSharing": false,
+            "numberOfAwards": "80",
+            "estimatedFunding": "50000000",
+            "estimatedFundingFormatted": "50,000,000",
+            "awardCeiling": "3000000",
+            "awardCeilingFormatted": "3,000,000",
+            "awardFloor": "none",
+            "createTimeStamp": "Sep 23, 2021 03:41:28 PM EDT",
+            "sendEmail": "Y",
+            "modComments": "Change to University Nuclear Leadership Program &ndash; Scholarship and Fellowship Support",
+            "actionType": "U",
+            "actionDate": "Sep 23, 2021 03:53:30 PM EDT",
+            "createdDate": "Oct 15, 2020 09:08:49 AM EDT",
+            "lastUpdatedDate": "Sep 23, 2021 03:41:28 PM EDT",
+            "applicantTypes": [
+              {
+                "id": "06",
+                "description": "Public and State controlled institutions of higher education"
+              },
+              {
+                "id": "20",
+                "description": "Private institutions of higher education"
+              }
+            ],
+            "fundingInstruments": [
+              {
+                "id": "CA",
+                "description": "Cooperative Agreement"
+              }
+            ],
+            "fundingActivityCategories": [
+              {
+                "id": "EN",
+                "description": "Energy"
+              }
+            ],
+            "responseDateStr": "2030-10-14-00-00-00",
+            "postingDateStr": "2020-10-15-00-00-00",
+            "archiveDateStr": "2030-11-15-00-00-00",
+            "createTimeStampStr": "2021-09-23-15-41-28"
+          },
+          "cfdas": [
+            {
+              "id": 385492,
+              "opportunityId": 329436,
+              "revision": 5,
+              "cfdaNumber": "81.121",
+              "programTitle": "Nuclear Energy Research, Development and Demonstration"
+            }
+          ],
+          "synopsisModifiedFields": [
+            "revision",
+            "version",
+            "opportunityTitle",
+            "createTimeStamp"
+          ],
+          "forecastModifiedFields": []
+        },
+        {
+          "oppHistId": {
+            "opportunityId": 329436,
+            "revision": 3
+          },
+          "opportunityId": 329436,
+          "revision": 3,
+          "opportunityNumber": "DE-FOA-0002265",
+          "opportunityTitle": "University Nuclear Leadership Program&ndash; Scholarship and Fellowship Support",
+          "owningAgencyCode": "DOE-ID",
+          "publisherUid": "Fordaj",
+          "listed": "L",
+          "opportunityCategory": {
+            "category": "D",
+            "description": "Discretionary"
+          },
+          "modifiedComments": "Change to University Nuclear Leadership Program – Scholarship and Fellowship Support",
+          "synopsis": {
+            "id": {
+              "opportunityId": 329436,
+              "revision": 3
+            },
+            "opportunityId": 329436,
+            "revision": 3,
+            "version": 5,
+            "agencyCode": "DOE-ID",
+            "agencyAddressDesc": "Email",
+            "agencyDetails": {
+              "code": "ID",
+              "seed": "DOE-ID",
+              "agencyName": "Idaho Field Office",
+              "agencyCode": "DOE-ID",
+              "topAgencyCode": "DOE"
+            },
+            "agencyContactPhone": "208-526-3059",
+            "agencyContactName": "Andrew J Ford\nGrantor",
+            "agencyContactDesc": "Andrew J Ford\r\nGrantor\r\nPhone 208-526-3059",
+            "agencyContactEmail": "fordaj@id.doe.gov",
+            "agencyContactEmailDesc": "Email",
+            "synopsisDesc": "<p><strong>A. STATEMENT OF OBJECTIVES</strong></p><p>This Funding Opportunity Announcement (FOA) is to award multiple cooperative agreements to accredited United States (U.S.) two- and four-year colleges and universities (Institutions of Higher Education (IHEs)) to receive and administer scholarship and fellowship funding—provided through the University Nuclear Leadership Program (UNLP) and as administered by the Department of Energy, Office of Nuclear Energy (DOE-NE)—on behalf of selected students attending these U.S. IHEs. The selection of students to receive scholarships and fellowships through the program will occur via a separate DOE-NE process.</p><p><br></p><p><strong>A.1 BACKGROUND AND OBJECTIVES</strong></p><p>UNLP works to attract qualified nuclear science and engineering students (NS&amp;E) to nuclear energy professions by providing undergraduate level scholarships and graduate level fellowships. The scholarships and fellowships are focused on two-, four-year, and graduate programs in science and engineering disciplines related to nuclear energy such as Nuclear Engineering, Mechanical Engineering, Electrical Engineering, Chemistry, Health Physics, Nuclear Materials Science, Radiochemistry, Applied Nuclear Physics, Nuclear Policy, Radiation Protection Technology, Nuclear Power Technology, Nuclear Maintenance Technology, Nuclear Engineering Technology, Computer Science, and Cybersecurity&nbsp;at U.S. IHEs.&nbsp;In addition for scholarships, disciplines in support of training nuclear energy-related technicians in areas including, but not limited to, nuclear operations, mechanical and electrical maintenance, and radiation protection, are also applicable.</p><p><br></p><p>DOE-NE’s mission is to encourage development and exploration of advanced nuclear science and technology. DOE-NE promotes nuclear energy as a resource capable of meeting the nation’s energy, environmental, and national security needs by resolving scientific, technical, and regulatory challenges through research, development, and demonstration.</p><p>UNLP&nbsp;supports DOE-NE’s Nuclear Energy University Program (NEUP), which enables outstanding, cutting-edge, and innovative research at U.S. IHEs through the following:</p><p>• Integrating research and development (R&amp;D) at U.S. IHEs, national laboratories, and industry to revitalize nuclear education and support NE’sPrograms</p><p>• Attracting the brightest students to the nuclear professions and supporting the nation’s intellectual capital in science and engineering disciplines</p><p>• Improving U.S. IHE’s infrastructure for conducting R&amp;D and educating students</p><p>• Facilitating knowledge transfer to the next generation of workers</p><p>Educating undergraduate and graduate students in NS&amp;E will:</p><p>• Support the ongoing need for personnel who can develop and maintain the nation’s nuclear power technology</p><p>• Enhance the R&amp;D capabilities of U.S. IHEs</p><p>• Fulfill national demand for highly trained scientists and engineers to work in NS&amp;E areas</p>",
+            "responseDate": "Oct 14, 2030 12:00:00 AM EDT",
+            "responseDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+            "fundingDescLinkUrl": "https://neup.inl.gov/SitePages/Home.aspx",
+            "postingDate": "Oct 15, 2020 12:00:00 AM EDT",
+            "archiveDate": "Nov 15, 2030 12:00:00 AM EST",
+            "costSharing": false,
+            "numberOfAwards": "80",
+            "estimatedFunding": "50000000",
+            "estimatedFundingFormatted": "50,000,000",
+            "awardCeiling": "3000000",
+            "awardCeilingFormatted": "3,000,000",
+            "awardFloor": "none",
+            "createTimeStamp": "Sep 23, 2021 03:55:12 PM EDT",
+            "sendEmail": "Y",
+            "modComments": "See FOA for Amendment 2 released 09/23/2021.",
+            "actionType": "U",
+            "actionDate": "Dec 20, 2023 03:14:53 PM EST",
+            "createdDate": "Oct 15, 2020 09:08:49 AM EDT",
+            "lastUpdatedDate": "Sep 23, 2021 03:53:30 PM EDT",
+            "applicantTypes": [
+              {
+                "id": "06",
+                "description": "Public and State controlled institutions of higher education"
+              },
+              {
+                "id": "20",
+                "description": "Private institutions of higher education"
+              }
+            ],
+            "fundingInstruments": [
+              {
+                "id": "CA",
+                "description": "Cooperative Agreement"
+              }
+            ],
+            "fundingActivityCategories": [
+              {
+                "id": "EN",
+                "description": "Energy"
+              }
+            ],
+            "responseDateStr": "2030-10-14-00-00-00",
+            "postingDateStr": "2020-10-15-00-00-00",
+            "archiveDateStr": "2030-11-15-00-00-00",
+            "createTimeStampStr": "2021-09-23-15-55-12"
+          },
+          "cfdas": [
+            {
+              "id": 385492,
+              "opportunityId": 329436,
+              "revision": 5,
+              "cfdaNumber": "81.121",
+              "programTitle": "Nuclear Energy Research, Development and Demonstration"
+            }
+          ],
+          "synopsisModifiedFields": [
+            "revision",
+            "version",
+            "synopsisDesc"
+          ],
+          "forecastModifiedFields": []
+        },
+        {
+          "oppHistId": {
+            "opportunityId": 329436,
+            "revision": 4
+          },
+          "opportunityId": 329436,
+          "revision": 4,
+          "opportunityNumber": "DE-FOA-0002265",
+          "opportunityTitle": "University Nuclear Leadership Program&ndash; Scholarship and Fellowship Support",
+          "owningAgencyCode": "DOE-ID",
+          "publisherUid": "Fordaj",
+          "listed": "L",
+          "opportunityCategory": {
+            "category": "D",
+            "description": "Discretionary"
+          },
+          "modifiedComments": "Change to University Nuclear Leadership Program – Scholarship and Fellowship Support",
+          "synopsis": {
+            "id": {
+              "opportunityId": 329436,
+              "revision": 4
+            },
+            "opportunityId": 329436,
+            "revision": 4,
+            "version": 6,
+            "agencyCode": "DOE-ID",
+            "agencyAddressDesc": "Email",
+            "agencyDetails": {
+              "code": "ID",
+              "seed": "DOE-ID",
+              "agencyName": "Idaho Field Office",
+              "agencyCode": "DOE-ID",
+              "topAgencyCode": "DOE"
+            },
+            "agencyContactPhone": "208-526-3059",
+            "agencyContactName": "Andrew J Ford\nGrantor",
+            "agencyContactDesc": "Andrew J Ford\r\nGrantor\r\nPhone 208-526-3059",
+            "agencyContactEmail": "fordaj@id.doe.gov",
+            "agencyContactEmailDesc": "Email",
+            "synopsisDesc": "<p><strong>A. STATEMENT OF OBJECTIVES</strong></p><p>This Funding Opportunity Announcement (FOA) is to award multiple cooperative agreements to accredited United States (U.S.) two- and four-year colleges and universities (Institutions of Higher Education (IHEs)) to receive and administer scholarship and fellowship funding—provided through the University Nuclear Leadership Program (UNLP) and as administered by the Department of Energy, Office of Nuclear Energy (DOE-NE)—on behalf of selected students attending these U.S. IHEs. The selection of students to receive scholarships and fellowships through the program will occur via a separate DOE-NE process.</p><p><br></p><p><strong>A.1 BACKGROUND AND OBJECTIVES</strong></p><p>UNLP works to attract qualified nuclear science and engineering students (NS&amp;E) to nuclear energy professions by providing undergraduate level scholarships and graduate level fellowships. The scholarships and fellowships are focused on two-, four-year, and graduate programs in science and engineering disciplines related to nuclear energy such as Nuclear Engineering, Mechanical Engineering, Electrical Engineering, Chemistry, Health Physics, Nuclear Materials Science, Radiochemistry, Applied Nuclear Physics, Nuclear Policy, Radiation Protection Technology, Nuclear Power Technology, Nuclear Maintenance Technology, Nuclear Engineering Technology, Computer Science, and Cybersecurity&nbsp;at U.S. IHEs.&nbsp;In addition for scholarships, disciplines in support of training nuclear energy-related technicians in areas including, but not limited to, nuclear operations, mechanical and electrical maintenance, and radiation protection, are also applicable.</p><p><br></p><p>DOE-NE’s mission is to encourage development and exploration of advanced nuclear science and technology. DOE-NE promotes nuclear energy as a resource capable of meeting the nation’s energy, environmental, and national security needs by resolving scientific, technical, and regulatory challenges through research, development, and demonstration.</p><p>UNLP&nbsp;supports DOE-NE’s Nuclear Energy University Program (NEUP), which enables outstanding, cutting-edge, and innovative research at U.S. IHEs through the following:</p><p>• Integrating research and development (R&amp;D) at U.S. IHEs, national laboratories, and industry to revitalize nuclear education and support NE’sPrograms</p><p>• Attracting the brightest students to the nuclear professions and supporting the nation’s intellectual capital in science and engineering disciplines</p><p>• Improving U.S. IHE’s infrastructure for conducting R&amp;D and educating students</p><p>• Facilitating knowledge transfer to the next generation of workers</p><p>Educating undergraduate and graduate students in NS&amp;E will:</p><p>• Support the ongoing need for personnel who can develop and maintain the nation’s nuclear power technology</p><p>• Enhance the R&amp;D capabilities of U.S. IHEs</p><p>• Fulfill national demand for highly trained scientists and engineers to work in NS&amp;E areas</p>",
+            "responseDate": "Oct 14, 2030 12:00:00 AM EDT",
+            "responseDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+            "fundingDescLinkUrl": "https://neup.inl.gov/SitePages/Home.aspx",
+            "postingDate": "Oct 15, 2020 12:00:00 AM EDT",
+            "archiveDate": "Nov 15, 2030 12:00:00 AM EST",
+            "costSharing": false,
+            "numberOfAwards": "80",
+            "estimatedFunding": "50000000",
+            "estimatedFundingFormatted": "50,000,000",
+            "awardCeiling": "3000000",
+            "awardCeilingFormatted": "3,000,000",
+            "awardFloor": "none",
+            "createTimeStamp": "Dec 20, 2023 03:16:18 PM EST",
+            "sendEmail": "Y",
+            "modComments": "Amendment 3 released: 12-20-2023\r\n\r\n1. Section I.A.1: updated relevant disciplines and the NE mission statement.\r\n2. Section II.B: updated the amount that is expected to be available in any given fiscal year for scholarship and fellowship awards from $5 million to $6 million.\r\n3. Section II.C:\r\n&bull; Updated the maximum total amount for the Graduate Fellowship Program from $161,000 to $169,000.\r\n&bull; Updated the per year maximum from $52,000 to $54,000.\r\n&bull; Updated the additional amount provided to offset the costs of a 10-week minimum internship required of all fellows from $5,000 to $7,000.\r\n&bull; Added the following text: &ldquo;, unless an extension is approved by NE for unused funds.&rdquo;\r\n&bull; Added the following text: &ldquo;An optional United Kingdom (UK) exchange opportunity will begin with FY 2023 fellows. Additional funds will be provided for this opportunity.&rdquo;\r\n4. Section II.D: updated the link to approved institutions on Page 7.\r\n5. Appendix A: updated fellowship amounts to align with changes made to section II.C, language regarding the extension for unused funding, and added an optional UK exchange opportunity.",
+            "actionType": "U",
+            "actionDate": "Dec 20, 2023 03:25:03 PM EST",
+            "createdDate": "Oct 15, 2020 09:08:49 AM EDT",
+            "lastUpdatedDate": "Dec 20, 2023 03:14:53 PM EST",
+            "applicantTypes": [
+              {
+                "id": "06",
+                "description": "Public and State controlled institutions of higher education"
+              },
+              {
+                "id": "20",
+                "description": "Private institutions of higher education"
+              }
+            ],
+            "fundingInstruments": [
+              {
+                "id": "CA",
+                "description": "Cooperative Agreement"
+              }
+            ],
+            "fundingActivityCategories": [
+              {
+                "id": "EN",
+                "description": "Energy"
+              }
+            ],
+            "responseDateStr": "2030-10-14-00-00-00",
+            "postingDateStr": "2020-10-15-00-00-00",
+            "archiveDateStr": "2030-11-15-00-00-00",
+            "createTimeStampStr": "2023-12-20-15-16-18"
+          },
+          "cfdas": [
+            {
+              "id": 385492,
+              "opportunityId": 329436,
+              "revision": 5,
+              "cfdaNumber": "81.121",
+              "programTitle": "Nuclear Energy Research, Development and Demonstration"
+            }
+          ],
+          "synopsisModifiedFields": [
+            "revision",
+            "version",
+            "createTimeStamp"
+          ],
+          "forecastModifiedFields": []
+        },
+        {
+          "oppHistId": {
+            "opportunityId": 329436,
+            "revision": 5
+          },
+          "opportunityId": 329436,
+          "revision": 5,
+          "opportunityNumber": "DE-FOA-0002265",
+          "opportunityTitle": "University Nuclear Leadership Program&ndash; Scholarship and Fellowship Support",
+          "owningAgencyCode": "DOE-ID",
+          "publisherUid": "Fordaj",
+          "listed": "L",
+          "opportunityCategory": {
+            "category": "D",
+            "description": "Discretionary"
+          },
+          "modifiedComments": "Change to University Nuclear Leadership Program – Scholarship and Fellowship Support",
+          "synopsis": {
+            "id": {
+              "opportunityId": 329436,
+              "revision": 5
+            },
+            "opportunityId": 329436,
+            "revision": 5,
+            "version": 7,
+            "agencyCode": "DOE-ID",
+            "agencyAddressDesc": "Email",
+            "agencyDetails": {
+              "code": "ID",
+              "seed": "DOE-ID",
+              "agencyName": "Idaho Field Office",
+              "agencyCode": "DOE-ID",
+              "topAgencyCode": "DOE"
+            },
+            "agencyContactPhone": "208-526-3059",
+            "agencyContactName": "Andrew J Ford\nGrantor",
+            "agencyContactDesc": "Andrew J Ford\r\nGrantor\r\nPhone 208-526-3059",
+            "agencyContactEmail": "fordaj@id.doe.gov",
+            "agencyContactEmailDesc": "Email",
+            "synopsisDesc": "<p><strong>A. STATEMENT OF OBJECTIVES</strong></p><p>This Funding Opportunity Announcement (FOA) is to award multiple cooperative agreements to accredited United States (U.S.) two- and four-year colleges and universities (Institutions of Higher Education (IHEs)) to receive and administer scholarship and fellowship funding—provided through the University Nuclear Leadership Program (UNLP) and as administered by the Department of Energy, Office of Nuclear Energy (DOE-NE)—on behalf of selected students attending these U.S. IHEs. The selection of students to receive scholarships and fellowships through the program will occur via a separate DOE-NE process.</p><p><br></p><p><strong>A.1 BACKGROUND AND OBJECTIVES</strong></p><p>UNLP works to attract qualified nuclear science and engineering students (NS&amp;E) to nuclear energy professions by providing undergraduate level scholarships and graduate level fellowships. The scholarships and fellowships are focused on two-, four-year, and graduate programs in science and engineering disciplines related to nuclear energy such as nuclear engineering, mechanical engineering, electrical engineering, chemistry, health physics, nuclear materials science, radiochemistry, applied nuclear physics, nuclear policy, radiation protection technology, nuclear power technology, nuclear maintenance technology, nuclear engineering technology, computer science, cybersecurity, nuclear safety, nuclear operations, mechanical and electrical maintenance, and radiation protection.</p><p><br></p><p>NE’s mission is to advance nuclear energy science and technology to meet U.S. energy, environmental, and economic needs. NE has identified the following goals to address challenges in the nuclear energy sector, help realize the potential of advanced technology, and leverage the unique role of the government in spurring innovation:</p><p><br></p><p>• Keep existing U.S. nuclear reactors operating</p><p>• Deploy new nuclear reactors</p><p>• Secure and sustain our nuclear fuel cycle</p><p>• Expand international nuclear energy cooperation</p><p><br></p><p>Collectively, all NE-sponsored activities support the Department’s priorities to combat the climate crisis, create clean energy jobs with the free and fair chance to join a union and bargain collectively, and promote equity and environmental justice by delivering innovative clean energy technologies for nuclear energy systems.</p><p><br></p><p>UNLP supports NE’s Nuclear Energy University Program (NEUP), which enables outstanding, cutting-edge, and innovative research at U.S. IHEs through the following:</p><p><br></p><p>• Integrating research and development (R&amp;D) at U.S. IHEs, national laboratories, and industry to revitalize nuclear education and support NE’s Programs</p><p>• Attracting the brightest students to the nuclear professions and supporting the nation’s intellectual capital in science and engineering disciplines</p><p>• Improving U.S. IHE’s infrastructure for conducting R&amp;D and educating students</p><p>• Facilitating knowledge transfer to the next generation of workers</p><p><br></p><p>Educating undergraduate and graduate students in NS&amp;E will:</p><p><br></p><p>• Support the ongoing need for personnel who can develop and maintain the nation’s nuclear power technology</p><p>• Enhance the R&amp;D capabilities of U.S. IHEs</p><p>• Fulfill national demand for highly trained scientists and engineers to work in NS&amp;E areas</p><p><br></p><p><br></p>",
+            "responseDate": "Oct 14, 2030 12:00:00 AM EDT",
+            "responseDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+            "fundingDescLinkUrl": "https://neup.inl.gov/SitePages/Home.aspx",
+            "postingDate": "Oct 15, 2020 12:00:00 AM EDT",
+            "archiveDate": "Nov 15, 2030 12:00:00 AM EST",
+            "costSharing": false,
+            "numberOfAwards": "80",
+            "estimatedFunding": "50000000",
+            "estimatedFundingFormatted": "50,000,000",
+            "awardCeiling": "3000000",
+            "awardCeilingFormatted": "3,000,000",
+            "awardFloor": "none",
+            "createTimeStamp": "Dec 20, 2023 03:25:03 PM EST",
+            "sendEmail": "N",
+            "modComments": "Updated description.",
+            "actionType": "U",
+            "actionDate": "Mar 04, 2025 11:10:05 AM EST",
+            "createdDate": "Oct 15, 2020 09:08:49 AM EDT",
+            "lastUpdatedDate": "Dec 20, 2023 03:25:03 PM EST",
+            "applicantTypes": [
+              {
+                "id": "06",
+                "description": "Public and State controlled institutions of higher education"
+              },
+              {
+                "id": "20",
+                "description": "Private institutions of higher education"
+              }
+            ],
+            "fundingInstruments": [
+              {
+                "id": "CA",
+                "description": "Cooperative Agreement"
+              }
+            ],
+            "fundingActivityCategories": [
+              {
+                "id": "EN",
+                "description": "Energy"
+              }
+            ],
+            "responseDateStr": "2030-10-14-00-00-00",
+            "postingDateStr": "2020-10-15-00-00-00",
+            "archiveDateStr": "2030-11-15-00-00-00",
+            "createTimeStampStr": "2023-12-20-15-25-03"
+          },
+          "cfdas": [
+            {
+              "id": 385492,
+              "opportunityId": 329436,
+              "revision": 5,
+              "cfdaNumber": "81.121",
+              "programTitle": "Nuclear Energy Research, Development and Demonstration"
+            }
+          ],
+          "synopsisModifiedFields": [
+            "revision",
+            "version",
+            "synopsisDesc"
+          ],
+          "forecastModifiedFields": []
+        }
+      ],
+      "opportunityPkgs": [],
+      "closedOpportunityPkgs": [],
+      "originalDueDate": "Dec 02, 2020 12:00:00 AM EST",
+      "originalDueDateDesc": "Initial Application due date of 12/02/2020.The FOA will be open continuously through October 14, 2030.",
+      "synopsisModifiedFields": [
+        "revision",
+        "version",
+        "applicantEligibilityDesc",
+        "createTimeStamp"
+      ],
+      "forecastModifiedFields": [],
+      "errorMessages": [],
+      "synPostDateInPast": true,
+      "docType": "synopsis",
+      "forecastHistCount": 0,
+      "synopsisHistCount": 6,
+      "assistCompatible": false,
+      "assistURL": "",
+      "relatedOpps": [],
+      "draftMode": "N",
+      "ost": "POSTED"
+    }
+  }
+}

@@ -66,6 +66,8 @@ export default defineConfig({
       // the lead engine's imports (Task R6a-2): no e2e run imports Overture or a licence file; a port where nothing listens
       OVERTURE_BASE_URL: "http://127.0.0.1:9",
       LICENCE_BASE_URL: "http://127.0.0.1:9",
+      // grants Task 15: no e2e run reaches Grants.gov; a port where nothing listens until Task 25 adds its mock
+      GRANTS_GOV_BASE_URL: "http://127.0.0.1:9",
       // Task R6c-2: an outreach domain's records are the DNS stand-in's (outreach-sending.spec.ts), and the outreach workspace's own app is the
       // Google mock's test-only client too, never real keys
       DNS_BASE_URL: DNS_MOCK_URL,

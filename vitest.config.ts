@@ -29,6 +29,7 @@ export default defineConfig({
       OVERTURE_BASE_URL: "http://127.0.0.1:9", // Task R6a-2: the import's tests point it at a local folder (mocks/outreach-data.ts)
       LICENCE_BASE_URL: "http://127.0.0.1:9",
       DNS_BASE_URL: "http://127.0.0.1:9", // Task R6c-2: a test that checks a domain's records starts mocks/dns.ts and points this there
+      GRANTS_GOV_BASE_URL: "http://127.0.0.1:9", // grants Task 15: the connector's tests hand it fetchImpl with the recorded fixtures
     },
   },
 });

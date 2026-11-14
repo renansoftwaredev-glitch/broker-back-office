@@ -49,6 +49,8 @@ export const TEST_OVERRIDES = {
   // Task R6c-2: an outreach domain's records are looked up through node:dns in production (no address to name here); tests and the e2e run
   // point the check at a stand-in that answers as Google Public DNS's JSON API (tests/integration/mocks/dns.ts)
   DNS_BASE_URL: { vendor: "DNS record check", origins: [] },
+  // grant intelligence Task 15: Grants.gov's keyless legacy API (search2, fetchOpportunity)
+  GRANTS_GOV_BASE_URL: { vendor: "Grants.gov", origins: ["https://api.grants.gov"] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;
 export type OverrideName = keyof typeof TEST_OVERRIDES;
 

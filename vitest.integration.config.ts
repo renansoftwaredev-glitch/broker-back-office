@@ -39,6 +39,7 @@ export default defineConfig({
       OVERTURE_BASE_URL: "http://127.0.0.1:9", // Task R6a-2: outreach-imports.test.ts points it at a local folder (mocks/outreach-data.ts)
       LICENCE_BASE_URL: "http://127.0.0.1:9", // Task R6a-2: and this at its licence-file mock
       DNS_BASE_URL: "http://127.0.0.1:9", // Task R6c-2: outreach-mailboxes.test.ts points it at its DNS stand-in (mocks/dns.ts)
+      GRANTS_GOV_BASE_URL: "http://127.0.0.1:9", // grants Task 15: no test reaches Grants.gov; Task 18's sync test points it at its mock
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",
     },
