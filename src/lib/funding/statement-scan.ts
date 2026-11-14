@@ -81,8 +81,8 @@ let step = "load";
   }
   if (!(doc.numPages >= 1)) return post({ refusal: "unreadable", failed: failure("open", { name: "NoPages", message: "the file has no page" }) });
   if (doc.numPages > workerData.maxPages) return post({ refusal: "pages" });
-  // a page's text items, each handed to \`each\`; false past the caps per page. C487: no reader.cancel() (pdfjs-dist threw "cancel must
-  // have a valid reason", so the cap answered from the outer catch); the worker is terminated on its answer
+  // a page's text items, each handed to \`each\`; false past the caps per page, or when \`each\` answers false. C487: no reader.cancel()
+  // (pdfjs-dist threw "cancel must have a valid reason", so the cap answered from the outer catch); the worker is terminated on its answer
   const readPage = async (page, each) => {
     let items = 0;
     let chars = 0;
@@ -95,18 +95,25 @@ let step = "load";
         chars += item.str.length;
         if (items >= workerData.maxItems || chars > workerData.maxChars) return false;
         items += 1;
-        each(item);
+        if (each(item) === false) return false;
       }
     }
   };
   const tooMuch = () => post({ refusal: "unreadable", failed: failure(step, { name: "TooMuchText", message: "more text than a statement page prints" }) });
   if (workerData.text) {
-    // Grants Task 6: each page's text only, a line break where the page ends a line (no metadata, no notes)
+    // Grants Task 6: each page's text only, a line break where the page ends a line (no metadata, no notes), and no more collected past
+    // the document's char cap (fix round 1)
     const texts = [];
+    let total = 0;
     for (let n = 1; n <= doc.numPages; n += 1) {
       step = "page " + n;
       let pageText = "";
-      if (!(await readPage(await doc.getPage(n), (item) => (pageText += item.str + (item.hasEOL ? "\\n" : ""))))) return tooMuch();
+      const read = await readPage(await doc.getPage(n), (item) => {
+        pageText += item.str + (item.hasEOL ? "\\n" : "");
+        return total + pageText.length <= workerData.maxTotalChars;
+      });
+      if (!read) return tooMuch();
+      total += pageText.length;
       texts.push(pageText);
     }
     return post({ texts });
@@ -148,13 +155,20 @@ const unreadable = (step: string, name: string, message: string): WorkerAnswer =
 const isPdf = (bytes: Uint8Array) => new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-");
 
 /** The PDF opened in a worker thread: its one answer, or "unreadable" with why when it ran past the deadline or its memory, or failed. */
-function openInWorker(bytes: Uint8Array, deadlineMs: number, mode: { maxPages: number; text: boolean }): Promise<WorkerAnswer> {
+function openInWorker(bytes: Uint8Array, deadlineMs: number, mode: { maxPages: number; text: boolean; maxTotalChars?: number }): Promise<WorkerAnswer> {
   return new Promise((resolve) => {
     const startRss = process.memoryUsage.rss();
     const worker = new Worker(WORKER, {
       eval: true,
       env: {}, // fix round 2 M-9: the parser of an untrusted file sees no key
-      workerData: { bytes: new Uint8Array(bytes), maxPages: mode.maxPages, maxItems: MAX_PAGE_ITEMS, maxChars: MAX_PAGE_CHARS, text: mode.text },
+      workerData: {
+        bytes: new Uint8Array(bytes),
+        maxPages: mode.maxPages,
+        maxItems: MAX_PAGE_ITEMS,
+        maxChars: MAX_PAGE_CHARS,
+        text: mode.text,
+        maxTotalChars: mode.maxTotalChars ?? Infinity,
+      },
       resourceLimits: LIMITS,
     });
     let ended = false;
@@ -215,12 +229,12 @@ export async function checkPdf(bytes: Uint8Array, opts: { deadlineMs?: number } 
 /**
  * Grants Task 6 (grant spec §7.2, Review Focus 3): each page's text, opened as checkPdf opens it (the same worker, open call, limits and
  * deadline). Codes: pdf_invalid (not a PDF), pdf_locked, too_many_pages (over `maxPages`, before any page is read), too_many_chars (a page
- * past the worker's caps per page), parse_timeout, parse_crashed (its memory, or the worker stopped), pdf_scanner (the PDF library did not
- * load), pdf_unreadable.
+ * past the worker's caps per page, or the document past `maxChars`, where the worker stops collecting), parse_timeout, parse_crashed (its
+ * memory, or the worker stopped), pdf_scanner (the PDF library did not load), pdf_unreadable.
  */
-export async function pdfPageTexts(bytes: Uint8Array, opts: { deadlineMs?: number; maxPages?: number } = {}): Promise<PageTextResult> {
+export async function pdfPageTexts(bytes: Uint8Array, opts: { deadlineMs?: number; maxPages?: number; maxChars?: number } = {}): Promise<PageTextResult> {
   if (!isPdf(bytes)) return { status: "failed", code: "pdf_invalid" };
-  const read = await openInWorker(bytes, opts.deadlineMs ?? SCAN_DEADLINE_MS, { maxPages: opts.maxPages ?? MAX_PAGES, text: true });
+  const read = await openInWorker(bytes, opts.deadlineMs ?? SCAN_DEADLINE_MS, { maxPages: opts.maxPages ?? MAX_PAGES, text: true, maxTotalChars: opts.maxChars });
   if ("texts" in read) return { status: "read", pages: read.texts.map((text, i) => ({ page: i + 1, text })) };
   if (!("refusal" in read)) return { status: "failed", code: "pdf_unreadable" }; // not this mode's answer
   if (read.refusal === "locked") return { status: "failed", code: "pdf_locked" };

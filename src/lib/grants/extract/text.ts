@@ -42,14 +42,21 @@ function docxInWorker(bytes: Uint8Array): Promise<PageTextResult> {
       worker.removeAllListeners();
     });
     const copy = new Uint8Array(bytes);
-    worker.postMessage({ bytes: copy }, [copy.buffer]);
+    worker.postMessage({ bytes: copy, maxChars: EXTRACT_MAX_CHARS }, [copy.buffer]);
   });
 }
 
-/** The document's text by page, with EXTRACT_MAX_PAGES and EXTRACT_MAX_CHARS applied; a type other than PDF or DOCX starts no worker. */
+/**
+ * The document's text by page, with EXTRACT_MAX_PAGES and EXTRACT_MAX_CHARS applied (each worker also stops collecting past the char cap,
+ * so a small file that inflates to megabytes of text never ships them here); a type other than PDF or DOCX starts no worker.
+ */
 export async function documentPages(bytes: Uint8Array, mime: string): Promise<PageTextResult> {
   const read =
-    mime === PDF ? await pdfPageTexts(bytes, { maxPages: EXTRACT_MAX_PAGES }) : mime === DOCX ? await docxInWorker(bytes) : failed("unsupported_type");
+    mime === PDF
+      ? await pdfPageTexts(bytes, { maxPages: EXTRACT_MAX_PAGES, maxChars: EXTRACT_MAX_CHARS }).catch(() => failed("parse_crashed")) // fix round 1: never a throw
+      : mime === DOCX
+        ? await docxInWorker(bytes)
+        : failed("unsupported_type");
   if (read.status !== "read") return read;
   if (read.pages.length > EXTRACT_MAX_PAGES) return { status: "too_large", code: "too_many_pages" };
   if (read.pages.reduce((sum, page) => sum + page.text.length, 0) > EXTRACT_MAX_CHARS) return { status: "too_large", code: "too_many_chars" };

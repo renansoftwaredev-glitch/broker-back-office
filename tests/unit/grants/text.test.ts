@@ -6,23 +6,44 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
 import sax from "sax";
 import { describe, expect, it, vi } from "vitest";
+import { pdfPageTexts } from "@/lib/funding/statement-scan";
 import { DOCX_MAX_ENTRIES, DOCX_MAX_UNPACKED, docxText } from "@/lib/grants/extract/docx-text";
 import { documentPages, EXTRACT_MAX_CHARS, EXTRACT_MAX_PAGES } from "@/lib/grants/extract/text";
 
 // The real Worker, watched. Only the parse worker (started from a file URL) is touched; the PDF scan's worker is code text and runs as is.
-// `flag` passes the test-only workerData flag, `hang` posts "__test_hang" before the job, `replace` starts other code in its place.
-const watch = vi.hoisted(() => ({ flag: false, hang: false, replace: null as URL | null, started: 0, exited: 0, options: [] as unknown[] }));
+// `flag` passes the test-only workerData flag, `hang` posts "__test_hang" before the job, `replace` starts other code in its place,
+// `fail` makes every Worker constructor throw. `jobs` keeps the char cap each parse job was sent, `pdfCaps` the PDF worker's caps.
+const watch = vi.hoisted(() => ({
+  flag: false,
+  hang: false,
+  fail: false,
+  replace: null as URL | null,
+  started: 0,
+  exited: 0,
+  options: [] as unknown[],
+  jobs: [] as unknown[],
+  pdfCaps: [] as unknown[],
+}));
 vi.mock("node:worker_threads", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:worker_threads")>();
   class Watched extends real.Worker {
     constructor(file: string | URL, options: WorkerOptions) {
+      if (watch.fail) throw new Error("no threads");
       const parse = file instanceof URL;
       super(parse && watch.replace ? watch.replace : file, parse && watch.flag ? { ...options, workerData: { testHooks: true } } : options);
-      if (!parse) return;
+      if (!parse) {
+        const data = options.workerData as { maxPages: number; maxTotalChars: number };
+        watch.pdfCaps.push({ maxPages: data.maxPages, maxTotalChars: data.maxTotalChars });
+        return;
+      }
       watch.started += 1;
       watch.options.push(options);
       this.once("exit", () => (watch.exited += 1));
       if (watch.hang) this.postMessage("__test_hang");
+    }
+    override postMessage(value: unknown, transferList?: Parameters<InstanceType<typeof real.Worker>["postMessage"]>[1]) {
+      if (typeof value === "object" && value) watch.jobs.push((value as { maxChars?: unknown }).maxChars);
+      super.postMessage(value, transferList);
     }
   }
   return { ...real, default: { ...real, Worker: Watched }, Worker: Watched };
@@ -167,7 +188,8 @@ describe("documentPages", { timeout: LOADED_MS }, () => {
   });
 
   it("an honest entry over DOCX_MAX_UNPACKED returns failed, code docx_too_big, and stops reading at the limit", async () => {
-    const bytes = docxOf(documentXml(paragraphs(["a".repeat(DOCX_MAX_UNPACKED * 2)])));
+    // whitespace outside any w:t: no text is collected, so the char cap does not end the read first
+    const bytes = docxOf(documentXml(`<w:p>${" ".repeat(DOCX_MAX_UNPACKED * 2)}</w:p>`));
     expect(await documentPages(bytes, DOCX)).toEqual(failed("docx_too_big"));
     // here in this thread: the XML parser is handed no more than the limit
     let written = 0;
@@ -258,6 +280,90 @@ describe("documentPages", { timeout: LOADED_MS }, () => {
       watch.hang = false;
     }
   }, 10_000);
+
+  // Fix round 1
+  it("an unclosed DOCTYPE subset never lets the body through: failed, code docx_dtd", async () => {
+    const body = paragraphs(["Hello"]);
+    expect(await documentPages(docxOf(documentXml(body, "<!DOCTYPE w:document [")), DOCX)).toEqual(failed("docx_dtd"));
+    expect(await documentPages(docxOf(documentXml(body, `<!DOCTYPE w:document [<!ENTITY a "lol">`)), DOCX)).toEqual(failed("docx_dtd"));
+    expect(await docxText(docxOf(documentXml(body, "<!DOCTYPE w:document [")))).toEqual(failed("docx_dtd"));
+  });
+
+  it("w:tab, w:br and w:cr in a run become a tab and line breaks; a tab stop's w:tab adds nothing", async () => {
+    const body =
+      '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>' +
+      "<w:r><w:t>Name:</w:t><w:tab/><w:t>Acme</w:t><w:br/><w:t>LLC</w:t><w:cr/><w:t>Inc</w:t></w:r></w:p>";
+    expect(await documentPages(docxOf(documentXml(body)), DOCX)).toEqual({ status: "read", pages: [{ page: 1, text: "Name:\tAcme\nLLC\nInc\n" }] });
+  });
+
+  it("text inside mc:Fallback is skipped, so a text box's text from mc:Choice is read once", async () => {
+    const box = (text: string) => `<w:txbxContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:txbxContent>`;
+    const body =
+      `<w:p><w:r><w:t>Before</w:t></w:r><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">` +
+      `<mc:Choice Requires="wps">${box("Box text")}</mc:Choice><mc:Fallback>${box("Box text")}</mc:Fallback></mc:AlternateContent></w:r>` +
+      `<w:r><w:tab/><w:t>After</w:t></w:r></w:p>`;
+    expect(await documentPages(docxOf(documentXml(body)), DOCX)).toEqual({ status: "read", pages: [{ page: 1, text: "BeforeBox text\n\tAfter\n" }] });
+  });
+
+  it("each worker stops collecting past the char cap: the DOCX worker and the PDF text mode are sent EXTRACT_MAX_CHARS", async () => {
+    const [jobs, caps] = [watch.jobs.length, watch.pdfCaps.length];
+    expect(await documentPages(docxOf(documentXml(paragraphs(["Hello"]))), DOCX)).toMatchObject({ status: "read" });
+    expect(await documentPages(await pdfOf([["Hello"]]), PDF)).toMatchObject({ status: "read" });
+    expect(watch.jobs.slice(jobs)).toEqual([EXTRACT_MAX_CHARS]);
+    expect(watch.pdfCaps.slice(caps)).toEqual([{ maxPages: EXTRACT_MAX_PAGES, maxTotalChars: EXTRACT_MAX_CHARS }]);
+    // here in this thread, a small cap
+    expect(await docxText(docxOf(documentXml(paragraphs(["a".repeat(5_000)]))), 1_000)).toEqual({ status: "too_large", code: "too_many_chars" });
+    expect(await docxText(docxOf(documentXml(paragraphs(["a".repeat(999)]))), 1_000)).toMatchObject({ status: "read" });
+    expect(await pdfPageTexts(await pdfOf([["Acme Farms Cooperative"], ["Annual budget"]]), { maxChars: 10 })).toEqual({ status: "too_large", code: "too_many_chars" });
+  });
+
+  it("a PDF over EXTRACT_MAX_CHARS returns too_large; a DOCX of exactly EXTRACT_MAX_CHARS reads", async () => {
+    // 5 pages of 900 lines of 100 characters in 2-point type (the PDF library reads only text inside the page): about 90,900 each
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const lines = Array.from({ length: 900 }, () => "a".repeat(100)).join("\n");
+    for (let i = 0; i < 5; i++) doc.addPage([612, 792]).drawText(lines, { x: 20, y: 780, size: 2, lineHeight: 0.8, font });
+    expect(await documentPages(await doc.save(), PDF)).toEqual({ status: "too_large", code: "too_many_chars" });
+    const read = await documentPages(docxOf(documentXml(paragraphs(["a".repeat(EXTRACT_MAX_CHARS - 1)]))), DOCX);
+    expect(read.status === "read" && read.pages.reduce((sum, page) => sum + page.text.length, 0)).toBe(EXTRACT_MAX_CHARS);
+  });
+
+  it("a DOCX page is cut after a line break or a space near the 3,000th character, and never inside a surrogate pair", async () => {
+    const words = "abcdef ".repeat(1_000); // 7,000 characters, the last space before the 3,000th at index 2,995
+    const read = await documentPages(docxOf(documentXml(paragraphs([words]))), DOCX);
+    expect(read.status).toBe("read");
+    if (read.status !== "read") return;
+    expect(read.pages.map((p) => p.text).join("")).toBe(`${words}\n`);
+    expect(read.pages[0]!.text.length).toBe(2_996);
+    expect(read.pages.slice(0, -1).every((p) => p.text.endsWith(" "))).toBe(true);
+    expect(read.pages.slice(1).every((p) => p.text.startsWith("abcdef"))).toBe(true);
+
+    const lines = await documentPages(docxOf(documentXml(paragraphs(["a".repeat(2_800), `${"b".repeat(150)} ${"c".repeat(500)}`]))), DOCX);
+    expect(lines.status === "read" && lines.pages[0]!.text).toBe(`${"a".repeat(2_800)}\n`); // the line break wins over the later space
+
+    const emoji = await documentPages(docxOf(documentXml(paragraphs([`${"a".repeat(2_999)}😀${"b".repeat(100)}`]))), DOCX);
+    expect(emoji.status === "read" && emoji.pages.map((p) => p.text.length)).toEqual([2_999, 103]);
+    expect(emoji.status === "read" && emoji.pages[1]!.text.startsWith("😀")).toBe(true);
+  });
+
+  it("documentPages never throws: a Worker that cannot start returns failed, code parse_crashed, for a PDF and a DOCX", async () => {
+    const [pdf, docx] = [await pdfOf([["Hello"]]), docxOf(documentXml(paragraphs(["Hello"])))];
+    watch.fail = true;
+    try {
+      expect(await documentPages(pdf, PDF)).toEqual(failed("parse_crashed"));
+      expect(await documentPages(docx, DOCX)).toEqual(failed("parse_crashed"));
+    } finally {
+      watch.fail = false;
+    }
+  });
+
+  it("a declared size larger than the real one returns docx_size_mismatch; CDATA inside w:t is text", async () => {
+    expect(await documentPages(docxOf(documentXml(paragraphs(["Hello"])), { declared: 100_000 }), DOCX)).toEqual(failed("docx_size_mismatch"));
+    expect(await documentPages(docxOf(documentXml("<w:p><w:r><w:t><![CDATA[a < b & c]]></w:t></w:r></w:p>")), DOCX)).toEqual({
+      status: "read",
+      pages: [{ page: 1, text: "a < b & c\n" }],
+    });
+  });
 
   it("a parse that runs past 20 s is terminated and returns failed, code parse_timeout, and the process is still healthy afterwards", async () => {
     const [started, exited] = [watch.started, watch.exited];
