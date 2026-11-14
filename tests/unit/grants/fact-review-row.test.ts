@@ -22,7 +22,7 @@ afterEach(() => {
 const view = (over: Partial<FactView> = {}): FactView => ({
   id: 3, supersedesId: null, key: "employees", title: "Employees", step: "Financial and operational", value: "12 (payroll)",
   claim: "The company had 12 employees.", state: "unconfirmed", source: "Read from grant-evidence-1.pdf, page 3",
-  quote: "We employ <b>12</b> people.<script>alert(1)</script>", confidence: "Extraction confidence 82%", checked: null, note: null,
+  quote: "We employ <b>12</b> people.<script>alert(1)</script>", confidence: "Extraction confidence 82%", checks: [],
   form: { "employees.count": "12", "employees.basis": "payroll" }, actions: ["confirm", "edit", "reject"], ...over,
 });
 // the page's parts, each its own list (a fact that changes state moves to another, so its row mounts again)
@@ -44,7 +44,7 @@ const type = (input: HTMLInputElement, text: string) => {
 };
 
 test("the quote and the note are text, never markup", () => {
-  const host = render(page({ confirmed: [view({ state: "confirmed", checked: "Confirmed by s1@example.com on Nov 14, 2026", note: "<i>payroll</i>", actions: [] })] }));
+  const host = render(page({ confirmed: [view({ state: "confirmed", checks: ["Confirmed by s1@example.com on Nov 14, 2026: <i>payroll</i>"], actions: [] })] }));
   expect(host.querySelector("blockquote")?.textContent).toBe("We employ <b>12</b> people.<script>alert(1)</script>");
   expect(host.querySelectorAll("blockquote b, blockquote script, i")).toHaveLength(0);
   expect(host.textContent).toContain("Confirmed by s1@example.com on Nov 14, 2026: <i>payroll</i>");
@@ -91,7 +91,8 @@ test("after an edit the new version has the focus; the edit sends the typed valu
   type(document.getElementById("fact-3-note") as HTMLInputElement, "the 2025 payroll");
   actions.editFact.mockResolvedValueOnce({ ok: true, data: { fact_id: 9 } });
   await press(button(host, "Save edit: Employees"));
-  expect(actions.editFact).toHaveBeenLastCalledWith({ fact_id: 3, claim: "Employees: 14 (payroll)", value: { count: 14, basis: "payroll" }, note: "the 2025 payroll" });
+  // the value only: the server makes the claim from it (T10-h)
+  expect(actions.editFact).toHaveBeenLastCalledWith({ fact_id: 3, value: { count: 14, basis: "payroll" }, note: "the 2025 payroll" });
   act(() => root!.render(page({ "to-confirm": [], confirmed: [view({ id: 9, supersedesId: 3, value: "14 (payroll)", state: "confirmed" })] }, [view({ state: "superseded", actions: [] })])));
   expect(document.activeElement?.id).toBe("fact-9");
 });

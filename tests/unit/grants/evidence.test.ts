@@ -1,5 +1,6 @@
-// Grant intelligence Task 10 (spec §9.3; ruling T10-b): the evidence library's rows. Grouped by state, the current facts first; an edit's
-// old row is Replaced and a rejected one Rejected, both in the history; each row says where the fact came from and who confirmed it.
+// Grant intelligence Task 10 (spec §9.3; rulings T10-b, T10-h): the evidence library's rows. Grouped by state, the current facts first; an
+// edit's old row is Replaced and a rejected one Rejected, both in the history; each row says where the fact came from and who confirmed
+// and who rejected it.
 import { expect, test } from "vitest";
 import type { FactRecord } from "@/lib/grants/data";
 import { evidenceGroups, factViews } from "@/lib/grants/evidence";
@@ -11,7 +12,9 @@ const fact = (over: Partial<FactRecord> & Pick<FactRecord, "id">): FactRecord =>
   confirmed_by: null, confirmed_at: null, confirm_note: null, rejected_by: null, rejected_at: null, reject_note: null, created_by: S1,
   ...over,
 });
-const options = { documents: new Map([[70, "grant-evidence-1.pdf"]]), emails: new Map([[S1, "s1@example.com"]]), timeZone: "America/Chicago", archived: false };
+const options = {
+  documents: new Map([[70, "grant-evidence-1.pdf"]]), emails: new Map([[S1, "s1@example.com"]]), timeZone: "America/Chicago", archived: false, today: "2026-11-14",
+};
 
 const facts = [
   fact({ id: 1, field_key: "city", value: "Austin", claim: "City: Austin" }),
@@ -38,16 +41,46 @@ test("each row: value and claim, the source with the document, page and quote, w
   expect(views.get(3)).toMatchObject({
     title: "Employees", step: "Financial and operational", value: "12 (payroll)", claim: "The company had 12 employees on its 2025 payroll.",
     source: "Read from grant-evidence-1.pdf, page 3", quote: "We employ <b>12</b> people.", confidence: "Extraction confidence 82%",
-    checked: null, actions: ["confirm", "edit", "reject"], form: { "employees.count": "12", "employees.basis": "payroll" },
+    checks: [], actions: ["confirm", "edit", "reject"], form: { "employees.count": "12", "employees.basis": "payroll" },
   });
   expect(views.get(2)).toMatchObject({
-    value: "Dallas", claim: null, source: "Edited by s1@example.com on Nov 14, 2026", checked: "Confirmed by s1@example.com on Nov 14, 2026", note: "the lease",
+    value: "Dallas", claim: null, source: "Edited by s1@example.com on Nov 14, 2026", checks: ["Confirmed by s1@example.com on Nov 14, 2026: the lease"],
     actions: ["edit", "reject"],
   });
   expect(views.get(1)).toMatchObject({ state: "superseded", source: "Entered by staff: s1@example.com on Nov 14, 2026", actions: [] });
-  expect(views.get(4)).toMatchObject({ checked: "Rejected by a former team member on Nov 14, 2026", actions: [] });
+  expect(views.get(4)).toMatchObject({ checks: ["Rejected by a former team member on Nov 14, 2026"], actions: [] });
   expect(views.get(5)).toMatchObject({ title: "Other fact", value: null, claim: "Serves three counties.", form: null, source: expect.stringMatching(/^Stated by the client/) });
   expect(views.get(6)).toMatchObject({ actions: ["edit"] });
   // an archived workspace's facts can be read, not changed
   expect(factViews(facts, { ...options, archived: true }).flatMap((v) => v.actions)).toEqual([]);
+});
+
+test("T10-h: a fact confirmed and then rejected shows both, the confirmation and the rejection", () => {
+  const [view] = factViews(
+    [fact({ id: 7, state: "rejected", confirmed_by: S1, confirmed_at: "2026-11-13T16:00:00Z", confirm_note: "the registry", rejected_by: S1, rejected_at: "2026-11-14T16:00:00Z", reject_note: "they moved" })],
+    options,
+  );
+  expect(view!.checks).toEqual(["Confirmed by s1@example.com on Nov 13, 2026: the registry", "Rejected by s1@example.com on Nov 14, 2026: they moved"]);
+});
+
+test("T10-h: a fact past its last day is expired, as the profile reads it; an expired one goes to the history once its key has a current fact", () => {
+  const groups = evidenceGroups(
+    factViews(
+      [
+        fact({ id: 1, field_key: "annual_revenue", value: { cents: 100, fiscal_year: 2024 }, valid_until: "2025-12-31", state: "confirmed", confirmed_by: S1, confirmed_at: "2026-01-02T00:00:00Z", confirm_note: "x" }),
+        fact({ id: 2, field_key: "employees", value: { count: 3, basis: "now" }, valid_until: "2026-11-14" }), // its last day: it holds
+        fact({ id: 3, field_key: "registrations", value: {}, state: "expired" }),
+        fact({ id: 4, field_key: "registrations", value: { sam_gov: { yes: true, expires_on: null } } }),
+      ],
+      options,
+    ),
+  );
+  expect(groups.expired.map((v) => [v.id, v.state, v.actions])).toEqual([[1, "expired", ["edit"]]]);
+  expect(groups.toConfirm.map((v) => v.id)).toEqual([2, 4]);
+  expect(groups.history.map((v) => [v.id, v.state, v.actions])).toEqual([[3, "expired", []]]);
+});
+
+test("T10-h: a fact whose value its key refuses is not offered for confirming, only for editing or rejecting", () => {
+  const [view] = factViews([fact({ id: 8, field_key: "state", value: "Texas", claim: "Based in Texas" })], options);
+  expect(view).toMatchObject({ value: "Not a valid value", claim: "Based in Texas", actions: ["edit", "reject"], form: {} });
 });

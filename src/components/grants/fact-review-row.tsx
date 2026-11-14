@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { confirmFact, editFact, rejectFact } from "@/lib/actions/grant-facts";
 import type { FactAction, FactState, FactView } from "@/lib/grants/evidence";
-import { claimFor, readAnswer } from "@/lib/grants/wizard";
+import { readAnswer } from "@/lib/grants/wizard";
 import { FactField } from "./fact-field";
 
 const STATE: Record<FactState, { words: string; tone: ChipTone }> = {
@@ -77,8 +77,7 @@ export function FactReviewRow({ fact }: { fact: FactView }) {
       if (open === "confirm") return confirmFact({ fact_id: fact.id, note });
       if (open === "reject") return rejectFact({ fact_id: fact.id, note });
       if (fact.key === null) return editFact({ fact_id: fact.id, claim: get("claim"), value: null, note });
-      const value = readAnswer(fact.key, get);
-      return editFact({ fact_id: fact.id, claim: claimFor(fact.key, value), value, note });
+      return editFact({ fact_id: fact.id, value: readAnswer(fact.key, get), note });
     });
     if (!done) pendingFocus = null;
   }
@@ -99,12 +98,11 @@ export function FactReviewRow({ fact }: { fact: FactView }) {
         <blockquote className="border-l-2 pl-3 text-sm text-muted-foreground italic [overflow-wrap:anywhere] whitespace-pre-line">{fact.quote}</blockquote>
       )}
       {fact.confidence !== null && <p className="text-xs text-muted-foreground">{fact.confidence}</p>}
-      {fact.checked !== null && (
-        <p className="text-sm [overflow-wrap:anywhere]">
-          {fact.checked}
-          {fact.note && <>: <span className="whitespace-pre-line">{fact.note}</span></>}
+      {fact.checks.map((check) => (
+        <p key={check} className="text-sm [overflow-wrap:anywhere] whitespace-pre-line">
+          {check}
         </p>
-      )}
+      ))}
       {fact.actions.length > 0 && !open && (
         <div className="flex flex-wrap gap-2 pt-1.5">
           {fact.actions.map((action) => (

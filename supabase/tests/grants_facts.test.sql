@@ -292,13 +292,13 @@ select is((select count(*) from audit_log
 
 select is((select array_agg(f || ' ' || r order by f collate "C", r)
            from unnest(array['public.grant_fact_add(bigint, text, text, jsonb, text, boolean, text)', 'public.grant_fact_confirm(bigint, text)',
-                             'public.grant_fact_reject(bigint, text)', 'public.grant_fact_edit(bigint, text, jsonb, text)',
+                             'public.grant_fact_reject(bigint, text)', 'public.grant_fact_edit(bigint, text, jsonb, text, boolean)',
                              'public.grant_facts_save_extracted(bigint, jsonb)', 'public.grant_facts_expire()',
                              'private.grant_fact_valid_until(text, jsonb)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   array['public.grant_fact_add(bigint, text, text, jsonb, text, boolean, text) authenticated', 'public.grant_fact_confirm(bigint, text) authenticated',
-        'public.grant_fact_edit(bigint, text, jsonb, text) authenticated', 'public.grant_fact_reject(bigint, text) authenticated',
+        'public.grant_fact_edit(bigint, text, jsonb, text, boolean) authenticated', 'public.grant_fact_reject(bigint, text) authenticated',
         'public.grant_facts_expire() service_role', 'public.grant_facts_save_extracted(bigint, jsonb) service_role'],
   'the staff functions are for authenticated only; the extraction save and the expiry for the service role only; the date rule for no API role');
 select is((select count(*) from pg_proc p

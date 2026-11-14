@@ -263,9 +263,19 @@ export function claimFor(key: FactKey, value: unknown): string {
 // ---------------------------------------------------------------- which answers write
 
 export type Answer = { value: unknown; confirmed?: boolean; note?: string };
-// add: a key with no fact yet (grant_fact_add, a staff entry); edit: a changed value (grant_fact_edit, which supersedes the saved fact and
-// is confirmed by the editor, ruling T3-a); confirm: Confirmed ticked on an unchanged, unconfirmed answer (grant_fact_confirm).
-export type Change = { key: FactKey; kind: "add" | "edit" | "confirm"; factId: number | null; value: unknown; confirmed: boolean; note: string };
+// add: a key with no fact yet (grant_fact_add, a staff entry); edit: a changed value (grant_fact_edit, which supersedes the saved fact);
+// confirm: Confirmed ticked on an unchanged, unconfirmed answer (grant_fact_confirm). `confirmed`: what is written. A new or changed answer
+// is confirmed when ticked, and a changed one also when the saved fact is confirmed, since a confirmed answer is only replaced by a checked
+// one (ruling T10-g; `savedConfirmed` says so).
+export type Change = {
+  key: FactKey;
+  kind: "add" | "edit" | "confirm";
+  factId: number | null;
+  value: unknown;
+  confirmed: boolean;
+  note: string;
+  savedConfirmed: boolean;
+};
 
 // Key order does not make two values differ.
 const canonical = (value: unknown): string =>
@@ -281,24 +291,22 @@ export function diffAnswers(profile: ReadonlyMap<FactKey, ProfileEntry>, answers
     const answer = answers[key];
     if (!answer || answer.value === null || answer.value === undefined) continue;
     const saved = profile.get(key);
-    const base = { key, value: answer.value, confirmed: answer.confirmed === true, note: answer.note?.trim() ?? "" };
+    const base = { key, value: answer.value, confirmed: answer.confirmed === true, note: answer.note?.trim() ?? "", savedConfirmed: saved?.confirmed === true };
     if (!saved) changes.push({ ...base, kind: "add", factId: null });
-    else if (canonical(saved.value) !== canonical(answer.value)) changes.push({ ...base, kind: "edit", factId: saved.factId });
+    else if (canonical(saved.value) !== canonical(answer.value)) changes.push({ ...base, kind: "edit", factId: saved.factId, confirmed: base.confirmed || saved.confirmed });
     else if (base.confirmed && !saved.confirmed) changes.push({ ...base, kind: "confirm", factId: saved.factId });
   }
   return changes;
 }
 
 export const NOTE_NEEDED = "Say how you checked it, such as against the 2025 tax return";
-const EDIT_NOTE_NEEDED = "Say how you checked the new answer. It replaces the saved one and counts as confirmed by you";
+const EDIT_NOTE_NEEDED = "Say how you checked the new answer. It replaces a confirmed one, so it is saved as confirmed by you";
 
-// A confirmation needs its note, and so does an edit (grant_fact_edit confirms the new row with it): the field errors, by "<key>.note".
+// Whatever is written confirmed needs its note: the field errors, by "<key>.note".
 export function noteErrors(changes: readonly Change[]): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const change of changes) {
-    if (change.note) continue;
-    if (change.kind === "edit") errors[`${change.key}.note`] = EDIT_NOTE_NEEDED;
-    else if (change.confirmed) errors[`${change.key}.note`] = NOTE_NEEDED;
+    if (change.confirmed && !change.note) errors[`${change.key}.note`] = change.kind === "edit" && change.savedConfirmed ? EDIT_NOTE_NEEDED : NOTE_NEEDED;
   }
   return errors;
 }

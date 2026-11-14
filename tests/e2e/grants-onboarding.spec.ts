@@ -111,6 +111,9 @@ test.describe.serial("grant onboarding and evidence", () => {
     await axe(page);
 
     await note.fill("Checked against the articles of organization (synthetic)");
+    // T10-g: a changed answer, not ticked, replaces the saved one and stays unconfirmed (no note asked)
+    await page.getByLabel("Founded on", { exact: true }).fill("2019-03-02");
+    await expect(page.getByLabel("How you checked it: Founded on")).toHaveCount(0);
     await page.getByRole("button", { name: "Save and continue" }).click();
     await expect(page).toHaveURL(new RegExp(`${base}/onboarding/financial$`));
 
@@ -123,6 +126,10 @@ test.describe.serial("grant onboarding and evidence", () => {
     await expect(legal).toContainText("Checked against the articles of organization (synthetic)");
     await expect(legal).toContainText(s1Email);
     await expect(row(page, /^To confirm/, "State")).toContainText("Entered by staff");
+    const founded = row(page, /^To confirm/, "Founded on");
+    await expect(founded).toContainText("2019-03-02");
+    await expect(founded).toContainText("Not confirmed");
+    await expect(founded).toContainText(`Edited by ${s1Email}`);
     await axe(page);
     await shots(page, "evidence");
   });
@@ -151,7 +158,8 @@ test.describe.serial("grant onboarding and evidence", () => {
     await expect(row(page, /^History/, "NAICS code")).toContainText("Rejected");
     await expect(row(page, /^History/, "City")).toContainText("Austin");
     await expect(row(page, /^History/, "City")).toContainText("Replaced");
-    await expect(history.getByRole("listitem")).toHaveCount(2);
+    await expect(row(page, /^History/, "Founded on")).toContainText("2019-03-01");
+    await expect(history.getByRole("listitem")).toHaveCount(3);
     await axe(page);
     await shots(page, "evidence-history");
   });

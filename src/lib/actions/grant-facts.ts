@@ -17,13 +17,14 @@ import type { ActionResult } from "./result";
 // Grant intelligence Task 10 (spec §9.2, §9.3, §8; ruling T10-a): the onboarding answers and the evidence library's confirm, reject and
 // edit. Anyone who reaches the workspace may: owners and admins on every workspace, staff on the ones they are assigned to (spec §8, read
 // here through row-level security, private.grant_workspace_ids(), and checked again by the grant_fact_* functions). Every answer is checked
-// against its key's schema before anything is read; a note a confirmation or an edit needs is asked for at its field before any write; each
-// refusal is said in the house words, never the database's text.
+// against its key's schema before anything is read; the note whatever is written confirmed needs is asked for at its field before any
+// write; each refusal is said in the house words, never the database's text. A changed answer stays unconfirmed unless ticked (T10-g).
 
 const NOT_FOUND = "This grant workspace was not found. Open Grant customers again.";
 const ARCHIVED = "This grant workspace is archived, so its facts cannot change. An owner or admin can restore it.";
 const FACT_NOT_FOUND = "This fact was not found. Open Evidence again.";
 const CHANGED = "This fact changed meanwhile, or the workspace was archived. Open Evidence again to see it.";
+const REPLACED = "This fact was replaced by a newer version. Open Evidence again to see it.";
 
 const keys = Object.keys(FACT_CATALOGUE) as [FactKey, ...FactKey[]];
 const stepSchema = z.object({
@@ -87,7 +88,9 @@ export async function saveWizardStep(input: SaveStepInput): Promise<ActionResult
 function write(supabase: Supabase, workspaceId: number, change: Change) {
   const value = change.value as Json;
   if (change.kind === "confirm") return supabase.rpc("grant_fact_confirm", { p_fact_id: change.factId!, p_note: change.note });
-  if (change.kind === "edit") return supabase.rpc("grant_fact_edit", { p_fact_id: change.factId!, p_claim: claimFor(change.key, value), p_value: value, p_note: change.note });
+  if (change.kind === "edit") {
+    return supabase.rpc("grant_fact_edit", { p_fact_id: change.factId!, p_claim: claimFor(change.key, value), p_value: value, p_note: change.note, p_confirm: change.confirmed });
+  }
   return supabase.rpc("grant_fact_add", {
     p_workspace_id: workspaceId,
     p_field_key: change.key,
@@ -99,18 +102,25 @@ function write(supabase: Supabase, workspaceId: number, change: Change) {
   });
 }
 
-// The fact through row-level security, its workspace active and on the plan.
+// The fact through row-level security, not replaced by an edit (ruling T10-h; the grant_fact_* functions refuse it too), its workspace
+// active and on the plan. One read finds the fact and the row that replaced it, if any.
 async function reachableFact(supabase: Supabase, factId: number) {
-  const { data, error } = await supabase.from("grant_facts").select("id, workspace_id, field_key, state").eq("id", factId).maybeSingle();
+  const { data, error } = await supabase
+    .from("grant_facts")
+    .select("id, workspace_id, field_key, state, supersedes_id")
+    .or(`id.eq.${factId},supersedes_id.eq.${factId}`);
   if (error) throw dbFailure(error, "read the fact");
-  if (!data) throw fail(FACT_NOT_FOUND);
-  await activeWorkspace(supabase, data.workspace_id);
-  return data;
+  const fact = data.find((f) => f.id === factId);
+  if (!fact) throw fail(FACT_NOT_FOUND);
+  if (data.some((f) => f.supersedes_id === factId)) throw fail(REPLACED);
+  await activeWorkspace(supabase, fact.workspace_id);
+  return fact;
 }
 
 const confirmSchema = z.object({ fact_id: recordId(), note: requiredText(NOTE_NEEDED, 500) });
 const rejectSchema = z.object({ fact_id: recordId(), note: blankText(500) });
-const editSchema = z.object({ fact_id: recordId(), claim: requiredText("Say the fact in one sentence", 1000), value: z.unknown(), note: requiredText(NOTE_NEEDED, 500) });
+// claim: a free claim's sentence; a catalogue key's claim is made here from its value (ruling T10-h)
+const editSchema = z.object({ fact_id: recordId(), claim: blankText(1000).optional(), value: z.unknown(), note: requiredText(NOTE_NEEDED, 500) });
 
 // Confirms a fact waiting for review, with how it was checked (spec §9.3).
 export async function confirmFact(input: z.input<typeof confirmSchema>): Promise<ActionResult<{ fact_id: number }>> {
@@ -139,8 +149,9 @@ export async function rejectFact(input: z.input<typeof rejectSchema>): Promise<A
   });
 }
 
-// Writes a new version of a fact that supersedes it (kept in the history), confirmed by the editor with the note (ruling T3-a). A fact of
-// a catalogue key needs a value its key's schema takes; a free claim has none. Returns the new row's id.
+// Writes a new version of a fact that supersedes it (kept in the history), confirmed by the editor with the note (T3-a; p_confirm). A fact
+// of a catalogue key needs a value its key's schema takes, and its claim is made from it; a free claim has its sentence and no value.
+// Returns the new row's id.
 export async function editFact(input: z.input<typeof editSchema>): Promise<ActionResult<{ fact_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(editSchema, input);
@@ -149,7 +160,15 @@ export async function editFact(input: z.input<typeof editSchema>): Promise<Actio
     const parsed = key ? FACT_CATALOGUE[key].schema.safeParse(data.value) : null;
     if (parsed && !parsed.success) throw invalid({ value: FIELD_ERRORS[FIELDS[key!].kind] });
     if (!key && data.value !== null && data.value !== undefined) throw invalid({ value: "A fact with no question has no value" });
-    const { data: id, error } = await supabase.rpc("grant_fact_edit", { p_fact_id: data.fact_id, p_claim: data.claim, p_value: (parsed?.data ?? null) as Json, p_note: data.note });
+    const claim = key ? claimFor(key, parsed!.data) : data.claim;
+    if (!claim) throw invalid({ claim: "Say the fact in one sentence" });
+    const { data: id, error } = await supabase.rpc("grant_fact_edit", {
+      p_fact_id: data.fact_id,
+      p_claim: claim,
+      p_value: (parsed?.data ?? null) as Json,
+      p_note: data.note,
+      p_confirm: true,
+    });
     if (error?.code === "23505") throw fail("Someone changed this fact meanwhile. Open Evidence again to see the newest version.");
     if (error?.code === "22023") throw fail(CHANGED);
     if (error) throw dbFailure(error, "save the edit");

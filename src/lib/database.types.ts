@@ -5910,7 +5910,7 @@ isOneToOne: false
 { Args: { "p_fact_id": number,"p_note": string }; Returns: undefined
                            },
 "grant_fact_edit":
-{ Args: { "p_claim": string,"p_fact_id": number,"p_note": string,"p_value": Json }; Returns: number
+{ Args: { "p_claim": string,"p_confirm"?: boolean,"p_fact_id": number,"p_note": string,"p_value": Json }; Returns: number
                            },
 "grant_fact_reject":
 { Args: { "p_fact_id": number,"p_note": string }; Returns: undefined

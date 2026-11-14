@@ -62,23 +62,27 @@ export function WizardForm({ workspaceId, step, keys, saved, next, archived }: {
   );
 }
 
-// One question. Confirmed shows once it has an answer (saved or typed), unless its fact is confirmed already. The note shows once
-// Confirmed is ticked, and once a saved answer is changed: the change replaces the saved fact and is recorded as confirmed by the person
-// who made it (grant_fact_edit), so it needs the note too.
+// One question. Confirmed shows once it has an answer (saved or typed), unless its fact is confirmed already; ticked, the note says how it
+// was checked. A changed answer replaces the saved fact (grant_fact_edit) and stays unconfirmed unless ticked; but a confirmed answer is
+// only replaced by a checked one, so changing it asks for the note and saves the new answer as confirmed by you (ruling T10-g). Changing
+// the value back to the saved one undoes the change, note and all (T10-h).
 function FactAnswer({ factKey, saved, errors }: { factKey: FactKey; saved: SavedAnswer | null; errors: Record<string, string> }) {
   const [ticked, setTicked] = useState(false);
   const [changed, setChanged] = useState(false);
   const { label } = FACT_CATALOGUE[factKey];
   const note = `${factKey}.note`;
   const box = `${factKey}.confirmed`;
-  const editing = saved !== null && changed;
+  const offer = !saved?.confirmed && (saved !== null || changed);
+  const replacingConfirmed = saved?.confirmed === true && changed;
 
   return (
     <div
       className="flex min-w-0 flex-col gap-2.5 border-b py-5 first:pt-0 last:border-b-0 last:pb-0"
       onChange={(event) => {
         const { name } = event.target as HTMLInputElement;
-        if (name !== note && name !== box) setChanged(true);
+        if (name === note || name === box) return;
+        const inputs = event.currentTarget.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea");
+        setChanged([...inputs].some((input) => input.name !== note && input.name !== box && input.value !== (saved?.form[input.name] ?? "")));
       }}
     >
       <FactField factKey={factKey} values={saved?.form ?? {}} error={errors[factKey]} />
@@ -89,20 +93,20 @@ function FactAnswer({ factKey, saved, errors }: { factKey: FactKey; saved: Saved
         </p>
       )}
       {/* a question with no answer has nothing to confirm */}
-      {!saved?.confirmed && (saved !== null || changed) && (
+      {offer && (
         <label className="flex min-h-8 w-fit items-center gap-2 text-sm">
           <input type="checkbox" id={box} name={box} checked={ticked} onChange={(event) => setTicked(event.target.checked)} aria-label={`Confirmed: ${label}`} className="size-4 shrink-0" />
           Confirmed
         </label>
       )}
-      {(ticked || editing || Boolean(errors[note])) && (
+      {((offer && ticked) || replacingConfirmed || Boolean(errors[note])) && (
         <TextField
           label={`How you checked it: ${label}`}
           id={note}
           autoComplete="off"
           maxLength={500}
           error={errors[note]}
-          hint={editing ? "You changed a saved answer. The new one replaces it and counts as confirmed by you." : "Such as: checked against the 2025 tax return."}
+          hint={replacingConfirmed ? "This answer was confirmed, so the new one is saved as confirmed by you." : "Such as: checked against the 2025 tax return."}
         />
       )}
     </div>

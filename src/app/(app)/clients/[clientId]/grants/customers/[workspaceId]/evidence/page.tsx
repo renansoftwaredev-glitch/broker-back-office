@@ -11,6 +11,7 @@ import { getWorkspace, loadFactRecords } from "@/lib/grants/data";
 import { evidenceGroups, type FactView, factViews } from "@/lib/grants/evidence";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
 
 export async function generateMetadata({ params }: PageProps<"/clients/[clientId]/grants/customers/[workspaceId]/evidence">) {
   const workspace = await getWorkspace(parseId((await params).workspaceId));
@@ -30,7 +31,8 @@ export default async function EvidencePage({ params }: PageProps<"/clients/[clie
   if (!workspace || workspace.clientId !== client.id) notFound();
   const [{ facts, documents }, team] = await Promise.all([loadFactRecords(await createServerSupabase(), workspace.id), getClientTeam(client.id)]);
   const base = `/clients/${client.id}/grants/customers/${workspace.id}`;
-  const views = factViews(facts, { documents, emails: new Map(team.map((m) => [m.userId, m.email])), timeZone: client.timezone, archived: workspace.archived });
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const views = factViews(facts, { documents, emails, timeZone: client.timezone, archived: workspace.archived, today: localDate(new Date(), client.timezone) });
   const { toConfirm, confirmed, expired, history } = evidenceGroups(views);
 
   if (views.length === 0) {

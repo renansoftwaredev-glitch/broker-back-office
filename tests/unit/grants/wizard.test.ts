@@ -107,28 +107,39 @@ test("diffAnswers returns only the changed keys: a new answer, a changed one, a 
     entity_type: { value: null }, // blank
   });
   expect(changes.map((c) => c.key)).toEqual(["city"]);
-  expect(changes[0]).toEqual({ key: "city", kind: "add", factId: null, value: "Austin", confirmed: false, note: "" });
+  expect(changes[0]).toEqual({ key: "city", kind: "add", factId: null, value: "Austin", confirmed: false, note: "", savedConfirmed: false });
 
-  expect(diffAnswers(profile, { legal_name: { value: "Test Co LLC", note: " checked the articles " } })).toEqual([
-    { key: "legal_name", kind: "edit", factId: 1, value: "Test Co LLC", confirmed: false, note: "checked the articles" },
-  ]);
   expect(diffAnswers(profile, { legal_name: { value: "Test Co", confirmed: true, note: "articles" } })).toEqual([
-    { key: "legal_name", kind: "confirm", factId: 1, value: "Test Co", confirmed: true, note: "articles" },
+    { key: "legal_name", kind: "confirm", factId: 1, value: "Test Co", confirmed: true, note: "articles", savedConfirmed: false },
   ]);
   expect(diffAnswers(profile, { legal_name: { value: "Test Co" }, state: { value: "TX" } })).toEqual([]);
 });
 
-test("Confirmed needs a note, and so does a change to a saved answer (it replaces it, confirmed)", () => {
+test("T10-g: a changed answer is confirmed only when ticked, or when it replaces a confirmed one", () => {
+  // the saved legal name is not confirmed: unticked, its replacement is not either
+  expect(diffAnswers(profile, { legal_name: { value: "Test Co LLC", note: " checked the articles " } })).toEqual([
+    { key: "legal_name", kind: "edit", factId: 1, value: "Test Co LLC", confirmed: false, note: "checked the articles", savedConfirmed: false },
+  ]);
+  expect(diffAnswers(profile, { legal_name: { value: "Test Co LLC", confirmed: true, note: "articles" } })[0]).toMatchObject({ kind: "edit", confirmed: true });
+  // the saved state is confirmed: its replacement is confirmed, ticked or not
+  expect(diffAnswers(profile, { state: { value: "OK", note: "the lease" } })[0]).toMatchObject({ kind: "edit", factId: 2, confirmed: true, savedConfirmed: true });
+});
+
+test("a note is needed when Confirmed is ticked, and when a confirmed answer is changed; an unticked change of an unconfirmed one needs none", () => {
   const changes = diffAnswers(profile, {
     legal_name: { value: "Test Co", confirmed: true, note: " " }, // confirm, no note
-    state: { value: "OK" }, // edit, no note
+    state: { value: "OK" }, // replaces a confirmed answer, no note
+    employees: { value: { count: 14, basis: "now" } }, // replaces an unconfirmed answer, unticked: no note needed
     city: { value: "Austin", confirmed: true }, // add confirmed, no note
     naics: { value: "5415" }, // add unconfirmed: no note needed
   });
   expect(noteErrors(changes)).toEqual({
     "legal_name.note": expect.stringMatching(/^Say how you checked it/),
-    "state.note": expect.stringMatching(/^Say how you checked the new answer/),
+    "state.note": expect.stringMatching(/^Say how you checked the new answer. It replaces a confirmed one/),
     "city.note": expect.stringMatching(/^Say how you checked it/),
+  });
+  expect(noteErrors(diffAnswers(profile, { employees: { value: { count: 14, basis: "now" }, confirmed: true } }))).toEqual({
+    "employees.note": expect.stringMatching(/^Say how you checked it/),
   });
   expect(noteErrors(diffAnswers(profile, { state: { value: "OK", note: "the 2025 return" } }))).toEqual({});
 });

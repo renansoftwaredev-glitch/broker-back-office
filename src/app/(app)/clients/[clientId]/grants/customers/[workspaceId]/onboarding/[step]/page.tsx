@@ -37,10 +37,10 @@ export default async function OnboardingStepPage({ params }: Props) {
   if (!workspace || workspace.clientId !== client.id) notFound();
   const [{ facts, documents }, team] = await Promise.all([loadFactRecords(await createServerSupabase(), workspace.id), getClientTeam(client.id)]);
   const base = `/clients/${client.id}/grants/customers/${workspace.id}`;
-  const profile = buildProfile(facts, localDate(new Date(), client.timezone));
-  const views = new Map(
-    factViews(facts, { documents, emails: new Map(team.map((m) => [m.userId, m.email])), timeZone: client.timezone, archived: workspace.archived }).map((v) => [v.id, v]),
-  );
+  const today = localDate(new Date(), client.timezone);
+  const profile = buildProfile(facts, today);
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const views = new Map(factViews(facts, { documents, emails, timeZone: client.timezone, archived: workspace.archived, today }).map((v) => [v.id, v]));
   const steps = wizardSteps();
   const at = steps.findIndex((s) => s.key === step);
   const current = steps[at]!;
@@ -50,7 +50,7 @@ export default async function OnboardingStepPage({ params }: Props) {
     const entry = profile.get(key);
     const view = entry && views.get(entry.factId);
     if (!entry || !view) continue;
-    saved[key] = { form: formValues(key, entry.value), confirmed: entry.confirmed, line: view.checked ? `${view.checked}${view.note ? `: ${view.note}` : ""}` : view.source };
+    saved[key] = { form: formValues(key, entry.value), confirmed: entry.confirmed, line: view.checks[0] ?? view.source };
   }
 
   return (
@@ -85,8 +85,8 @@ export default async function OnboardingStepPage({ params }: Props) {
           </h2>
           <p className="max-w-[65ch] text-sm text-muted-foreground">
             Answer what you know and leave the rest blank. Each answer is saved as a fact in <AppLink href={`${base}/evidence`}>Evidence</AppLink>, not
-            confirmed until you tick Confirmed and say how you checked it. Eligibility checks use confirmed facts only. Never type an SSN, EIN, UEI
-            or bank account number.
+            confirmed until you tick Confirmed and say how you checked it. Changing a confirmed answer asks for that note too, and the new answer is
+            saved as confirmed by you. Eligibility checks use confirmed facts only. Never type an SSN, EIN, UEI or bank account number.
           </p>
           {workspace.archived && <p className="text-sm font-medium">This workspace is archived: its answers can be read, not changed.</p>}
         </div>
