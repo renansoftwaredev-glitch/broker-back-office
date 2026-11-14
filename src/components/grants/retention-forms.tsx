@@ -80,7 +80,8 @@ export function PolicyForm({ clientId, policy }: { clientId: number; policy?: Re
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-2xl flex-col gap-3">
       {policy && <p className="text-sm text-muted-foreground">{AGENCY_WIDE}</p>}
       <TextField label="Name" id={id("name")} defaultValue={policy?.name ?? ""} maxLength={200} error={fieldErrors.name} hint="For example, the funder's award terms for this program." />
-      <div className="grid gap-3 sm:grid-cols-2">
+      {/* one column: in the half-width Add a rule card, two columns cut the select text ("Choose where the rule cc") */}
+      <div className="grid gap-3">
         <SelectField label="Comes from" id={id("basis")} defaultValue={policy?.basis ?? ""} error={fieldErrors.basis}>
           <option value="" disabled>
             Choose where the rule comes from

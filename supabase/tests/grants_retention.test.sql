@@ -102,6 +102,8 @@ set local role service_role;
 select is((select array_agg(id order by id) from vault_dispose_due(100) where kind = 'document'), (select array[dn] from fx),
   'the automatic disposal lists no grant evidence and no linked document, only the ordinary one');
 reset role;
+-- other runs' queued removals (e2e disposals) are not this test's: the queue starts empty here, as in vault_removals.test.sql
+delete from private.vault_removals;
 insert into private.vault_removals (storage_path, client_id) select storage_path, client_id from vault_documents where id = (select de from fx);
 set local role service_role;
 select is((select count(*) from vault_removals_due(100)), 0::bigint, 'the removal queue skips a protected document''s object');
