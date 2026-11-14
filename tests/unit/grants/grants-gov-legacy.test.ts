@@ -193,6 +193,11 @@ describe("the search mapper (search2)", () => {
     }
   });
 
+  it("a search date that does not parse is left out too, never sent as null (T15-h)", () => {
+    const r = mapSearchHit({ ...hits().find((h) => h.id === "357305")!, openDate: "TBD", closeDate: "See announcement" }, ET_DEFAULT)!;
+    expect(["open_date", "close_date", "close_at", "close_tz", "close_time_basis"].filter((k) => k in r)).toEqual([]);
+  });
+
   it("no field search2 sends as an empty string reaches a search record, on every recorded hit (T15-h)", () => {
     const FIELD: Record<string, string> = { number: "opportunity_number", agency: "funder_name", agencyCode: "funder_code", openDate: "open_date", closeDate: "close_date", cfdaList: "assistance_listings" };
     const all = [...hits(), ...(fixture("search2-posted-page2").data.oppHits as Json[])];

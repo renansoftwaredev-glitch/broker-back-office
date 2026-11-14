@@ -122,8 +122,11 @@ export function mapSearchHit(hit: unknown, closeDefault: CloseDefault): SearchOp
   if (given(h.number)) r.opportunity_number = h.number;
   if (given(h.agency)) r.funder_name = h.agency;
   if (given(h.agencyCode)) r.funder_code = h.agencyCode;
-  if (given(h.openDate)) r.open_date = parseSourceDate(h.openDate);
-  if (given(h.closeDate)) Object.assign(r, closeFields(parseSourceDate(h.closeDate), closeDefault));
+  // a date that does not parse is left out like "", so only the detail fetch decides it
+  const open = given(h.openDate) ? parseSourceDate(h.openDate) : null;
+  if (open) r.open_date = open;
+  const close = given(h.closeDate) ? parseSourceDate(h.closeDate) : null;
+  if (close) Object.assign(r, closeFields(close, closeDefault));
   const listings = set(h.cfdaList ?? []);
   if (listings.length > 0) r.assistance_listings = listings;
   return r;
