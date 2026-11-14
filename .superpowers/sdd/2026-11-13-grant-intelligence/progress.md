@@ -1,4 +1,6 @@
-# Grant intelligence: progress ledger
+# SDD ledger — plan: docs/superpowers/plans/2026-11-13-grant-intelligence.md
+
+Grant intelligence progress ledger.
 
 Branch `claude/grant-intelligence-8d6ac1`, worktree `.claude/worktrees/grant-intelligence-8d6ac1`. Base f4ee0f35.
 Spec: `docs/superpowers/specs/2026-11-13-grant-intelligence-design.md`. Plan: `docs/superpowers/plans/2026-11-13-grant-intelligence.md`.
@@ -55,3 +57,41 @@ API research notes: `C:\Users\Renan\AppData\Roaming\Claude\side-session-notes\lo
 
 ## Log
 - G6 (2026-11-13): Renan approved the plan and authorized the build once the release-1 lock is free, with final requirements F1-F6 (no 500-employee default, the program's size standard or NAICS standard with affiliates, else NEEDS VERIFICATION; deadlines with stated time and zone, cited source default only, unknown shown as unknown; no unscanned-as-clean, DOCX through yauzl + saxes in an isolated worker; simulated and fixture data never shown as verified live; delete guards so no cascade removes protected documents; spec wording says planned, not built). Folded into spec and plan. Execution: subagent-driven development, no further approvals for ordinary technical decisions. Not started: lock still names release-1.
+
+## Pre-flight scan (2026-11-13, before Task 1)
+
+| Pair / task | Produces vs consumes | Finding |
+|---|---|---|
+| T1-T2 | `grant_workspaces unique (client_id, company_id, id)` -> T2 composite FK | agrees |
+| T2-T3 | `grant_documents unique (workspace_id, vault_document_id)` -> T3 fact FK | agrees |
+| T2-T5-T7 | T2 leaves `-- Task 7: enqueue` in `grant_document_link` and `grant_document_read_unscanned`; T5 makes `private.grant_job_enqueue`; T7 re-creates both functions with the call | agrees (order 2, 5, 7) |
+| T2-T4 | T2 GR002 trigger on `vault_documents.company_id`; T4 delete guards on the same table | no overlap (update vs delete) |
+| T3-T19 | `FactKey`, `buildProfile`, `applicantCodesFor` (codes 22+23, `forProfit`); T19 also needs `size_standard`, `has_affiliates`, `affiliate_*`, `average_annual_receipts` | agrees: T3 takes keys from spec §4.2.1, which lists them |
+| T5-T7/T18/T20 | `GrantJobHandler`, `handlers.ts`, kinds incl. `recheck`, `expire_facts` | agrees |
+| T6-T7 | `documentPages` -> `PageText[]` | agrees |
+| T7-step.ts | `runAiStructured` kind union + optional `effort` | agrees |
+| T8-T9 | menu hrefs `/grants`, `/grants/customers`, review, sources | agrees |
+| T12-T22 | `loadDueForDisposal` | agrees |
+| T13-T14 | columns `data_origin`, `close_at`, `close_tz`, `close_time_basis`, review `deadline_at/tz` -> `StatusInput` | agrees |
+| T13-T15-T18 | `private.grant_opportunity_upsert(jsonb)` takes `NormalizedOpportunity` + `data_origin`/`retrieved_from` | **conflict P1**: T15's `NormalizedOpportunity` lacks `close_at`, `close_tz`, `close_time_basis`, yet T15's tests map them |
+| T14-T20 | SQL mirror of the closed rule for GR006 | agrees; pgTAP pins boundaries |
+| T15-T16 | `GrantsGovBackend` | agrees |
+| T19-T13 | requirement kinds incl. `small_business_size` | agrees (spec §4.4 list) |
+| T19-T20/T23 | `checkEligibility`, `EligibilityInput.review` from `grant_requirement_reviews` | agrees |
+| T21-T14 | `STATUS_WORDS`, `deadlineWords` | agrees |
+| T24-T2 | `grant_settings_save` | agrees |
+| T25-T13 | `app.grants_seed` | agrees |
+| T26-T18 | `originFor`, override refusal | agrees |
+| T1 self | tests vs code: no update grant -> 42501; contact/company -> 23503 | agrees |
+| T2 self | GR009 listed in Global Constraints but no T2 path raises it | **gap P3** |
+| T3 self | codes test now `["22","23"]`, interface "entity_type only" | agrees |
+| T4 self | guards + tests incl. privilege-aware delete test | agrees |
+| T6 self | new deps, worker bundling check, `npm run build` | agrees |
+| T7 self | vault access log reason "Grant fact extraction" | **risk P2**: `vault_access_log` reason may be a fixed list |
+| T9-T12 self | pages vs actions vs e2e | agree |
+| T13-T26 self | files, tests, interfaces | agree, except P1 |
+
+Rulings:
+- Ruling P1: `NormalizedOpportunity` (T15) gains `close_at: string | null; close_tz: string | null; close_time_basis: "stated" | "source_default" | "unknown"` — spec §4.4 has the columns and T15's own tests map them — cost if wrong: a type field renamed later.
+- Ruling P2: if `vault_access_log`'s reason check does not allow a system extraction read, T7's migration adds one value (`grant_extraction`) the same way the statement reader logs (or does not log) its reads; the implementer reads `statement_read_key` first and mirrors it — cost if wrong: one extra reason value in a shared table, flagged for merge.
+- Ruling P3: GR009 is raised by a T11 server action `retryExtraction` when the policy is `ask` and the document has no acknowledgement; T2 maps its words — cost if wrong: an unused message.
