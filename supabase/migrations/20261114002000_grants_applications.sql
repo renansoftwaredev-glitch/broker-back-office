@@ -53,9 +53,9 @@ create table public.grant_applications (
   client_id bigint not null,
   workspace_id bigint not null,
   opportunity_id bigint not null references public.grant_opportunities (id) on delete cascade,
-  -- [A] the 13 stages (DIR §14 is not in the repo; names chosen here, ruling in task-20-report.md)
-  stage text not null default 'discovered' check (stage in ('discovered', 'eligibility_review', 'client_information_needed', 'strategy_research',
-    'planning', 'drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted', 'awarded', 'declined', 'withdrawn')),
+  -- the 13 stages of DIR §14 (ruling T20-a)
+  stage text not null default 'discovered' check (stage in ('discovered', 'eligibility_review', 'client_information_needed', 'strategy_in_progress',
+    'strategy_approval', 'drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted', 'awarded', 'declined', 'withdrawn')),
   eligibility_decision text check (eligibility_decision in ('eligible', 'ineligible', 'needs_verification')),
   latest_check_id bigint,
   prep_days int not null default 21 check (prep_days between 1 and 365), -- DEFAULT_PREP_DAYS; drives the readiness warning only (R3)
@@ -79,9 +79,9 @@ create table public.grant_application_events (
   application_id bigint not null,
   at timestamptz not null default now(),
   actor uuid, -- null: the worker's re-check
-  from_stage text check (from_stage in ('discovered', 'eligibility_review', 'client_information_needed', 'strategy_research', 'planning',
+  from_stage text check (from_stage in ('discovered', 'eligibility_review', 'client_information_needed', 'strategy_in_progress', 'strategy_approval',
     'drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted', 'awarded', 'declined', 'withdrawn')),
-  to_stage text not null check (to_stage in ('discovered', 'eligibility_review', 'client_information_needed', 'strategy_research', 'planning',
+  to_stage text not null check (to_stage in ('discovered', 'eligibility_review', 'client_information_needed', 'strategy_in_progress', 'strategy_approval',
     'drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted', 'awarded', 'declined', 'withdrawn')),
   note text check (char_length(note) <= 500),
   created_at timestamptz not null default now(),
@@ -682,7 +682,7 @@ $$;
 -- ---------------------------------------------------------------- retention by application stage and per application (ruling T4-d)
 
 alter table public.grant_retention_policies add column applies_stage text check (applies_stage in ('discovered', 'eligibility_review',
-  'client_information_needed', 'strategy_research', 'planning', 'drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted',
+  'client_information_needed', 'strategy_in_progress', 'strategy_approval', 'drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted',
   'awarded', 'declined', 'withdrawn'));
 alter table public.grant_retention_policies drop constraint grant_retention_policies_applies_to_check,
   add constraint grant_retention_policies_applies_to_check check (applies_to in ('all', 'kind', 'stage')),

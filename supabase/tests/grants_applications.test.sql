@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(95);
+select plan(97);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -520,6 +520,14 @@ select is((select array_agg(application_id order by id) from grant_retention_ass
   array[null::bigint], 'removing the application''s assignment keeps the workspace''s');
 select is((select (after ->> 'application_id')::bigint from audit_log where action = 'grant_retention.assign' order by id desc limit 1 offset 1),
   pg_temp.id('appX'), 'the assignment''s audit names the application');
+
+-- ---------------------------------------------------------------- the 13 stages of DIR §14 (ruling T20-a)
+
+select lives_ok($$update grant_applications set stage = 'strategy_in_progress' where id = pg_temp.id('appZ');
+                  update grant_applications set stage = 'strategy_approval' where id = pg_temp.id('appZ')$$,
+  'the directive''s strategy stages are stages');
+select throws_ok($$update grant_applications set stage = 'strategy_research' where id = pg_temp.id('appZ')$$, '23514', null,
+  'a stage the directive does not name is refused');
 
 -- ---------------------------------------------------------------- who calls what
 
