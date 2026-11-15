@@ -60,7 +60,8 @@ export function FilterForm({ action, label, filtered = false, result = "", quiet
           onClick={() => {
             clearTimeout(timer.current);
             const fields = [...(form.current?.querySelectorAll<Field>("input:not([type=hidden]), select") ?? [])];
-            for (const field of fields) field.value = "";
+            // a checkbox is unticked, never emptied: its value is what it sends when ticked (the Grant Finder's status boxes, Task 21)
+            for (const field of fields) if (field instanceof HTMLInputElement && (field.type === "checkbox" || field.type === "radio")) field.checked = false; else field.value = "";
             fields[0]?.focus(); // this button goes once nothing is filtered, so focus waits in the first field (WCAG 2.4.3)
             send();
           }}

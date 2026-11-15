@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, type NavItem } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, menuHome, type NavItem } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
@@ -107,22 +107,25 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
     refreshedFor.add(named);
     router.refresh();
   }, [named, client, clients, readFor.id, router]);
+  // Inside a client: its groups, each with only what the client's plan holds (clientNav); a group left empty is not drawn.
+  const menu =
+    id === undefined
+      ? agencyMenu({ offer, owner })
+      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true, grants: client?.packKey === "funding", grantAdmin: client?.admin === true })
+          .map((g) => ({ label: g.label, items: clientNav(g.items, client) }));
+  const footer = id === undefined ? [] : clientFooter(id);
+  // only the page's menu home is marked, the most specific item (Task 21: Grant customers, not also the Grant Finder above it)
+  const home = menuHome(pathname, [...menu.flatMap((g) => g.items), ...footer]);
   const draw = (item: NavItem): Item => ({
     href: item.href,
     label: item.label,
     icon: item.icon,
-    current: currentOf(item, pathname),
+    current: item.href === home?.href ? currentOf(item, pathname) : undefined,
     count: item.count === "approvals" ? (client?.approvals ?? 0) : item.count === "attention" ? attentionCount : item.count === "unread" ? unreadCount
       : item.count === "prospecting" ? prospectingCount : 0,
     countWords: item.count === "attention" ? "need attention" : item.count === "unread" ? "unread" : "waiting",
   });
-  // Inside a client: its groups, each with only what the client's plan holds (clientNav); a group left empty is not drawn.
-  const groups =
-    id === undefined
-      ? agencyMenu({ offer, owner }).map((g) => ({ label: g.label, items: g.items.map(draw) }))
-      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true, grants: client?.packKey === "funding", grantAdmin: client?.admin === true })
-          .map((g) => ({ label: g.label, items: clientNav(g.items, client).map(draw) }))
-          .filter((g) => g.items.length > 0);
+  const groups = menu.map((g) => ({ label: g.label, items: g.items.map(draw) })).filter((g) => g.items.length > 0);
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
       <Logo rail={rail} />
@@ -142,7 +145,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
         {/* Pinned at the bottom of a client's menu, outside the scroll (QA-1 G3): its Settings, and Agency HQ, which leaves the client. */}
         {id !== undefined && (
           <div className={cn("relative shrink-0 border-t border-sidebar-border pt-3", rail && "max-xl:pt-4")}>
-            <NavGroupList label="Settings and agency" quiet items={clientFooter(id).map(draw)} rail={rail} />
+            <NavGroupList label="Settings and agency" quiet items={footer.map(draw)} rail={rail} />
           </div>
         )}
       </nav>

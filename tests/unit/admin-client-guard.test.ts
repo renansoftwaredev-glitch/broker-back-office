@@ -150,6 +150,10 @@ const ALLOWED = [
   // and starts it (grant_application_start checks the reach again, and that the grant is not closed); only then does the check run with the
   // service role for that one application (runCheck: its reads, and grant_check_save, service role only)
   "src/lib/actions/grant-applications.ts",
+  // Grants Task 21 (spec §9.4, ruling T21-d): a grant's page reads its record with the member's own session (row-level security) and, after the
+  // page is sent, asks for that one public record's detail again: grant_jobs (service role only) for a fetch_detail job of its key in the last
+  // DETAIL_MAX_AGE_HOURS, then enqueueGrantJob; pinned in GRANT_WORKER_DIRECT_CALLS
+  "src/lib/grants/detail-fetch.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -526,6 +530,9 @@ test("the statement worker calls the service-role client directly only for the c
 // Grants Task 5: the grant job worker's service-role uses. The route hands the client to runGrantWorker; the queue's own definers (service
 // role only) and each claimed job's handler get it. Each task that adds a handler adds that handler's own lines.
 const GRANT_WORKER_DIRECT_CALLS = [
+  // Task 21: a grant page's detail fetch, once per record per DETAIL_MAX_AGE_HOURS (public records only: the job's key and the record id)
+  "src/lib/grants/detail-fetch.ts: from grant_jobs",
+  "src/lib/grants/detail-fetch.ts: handed to enqueueGrantJob",
   // Task 7: the extraction's save, by its run (the definer takes the workspace and document from the run, service role only); and the
   // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
   "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",
@@ -572,7 +579,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
 ];
 
 test("the grant job worker calls the service-role client directly only for the queue's definers and hands it only to the job's handler", () => {
-  const files = ["src/app/api/grants/worker/route.ts", "src/lib/grants/sources.ts", ...globSync("src/lib/grants/jobs/*.ts").map((f) => f.replaceAll("\\", "/"))];
+  const files = ["src/app/api/grants/worker/route.ts", "src/lib/grants/detail-fetch.ts", "src/lib/grants/sources.ts", ...globSync("src/lib/grants/jobs/*.ts").map((f) => f.replaceAll("\\", "/"))];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(GRANT_WORKER_DIRECT_CALLS);
 });
 

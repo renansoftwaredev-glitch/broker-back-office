@@ -1,0 +1,285 @@
+// Grant intelligence Task 21 (spec §6, §10; F2, F4, R3; rulings T13-j, T15 Minor 7, T21-a, T21-b): the Grant Finder's query, and the
+// words the Finder and a grant's page show.
+//  * finderQuerySchema reads the Finder's address: q trimmed and capped, each filter checked, other funding types off by default.
+//  * searchOpportunities runs it through row-level security: public records and the agency's own, full-text search on `search`
+//    (websearch_to_tsquery), FINDER_PAGE a page. A status filter filters on the shown status (grantStatus, the one authority), so test
+//    data never counts as Open (F4): the database narrows the rows to those that can have it, then each is decided here (T21-b).
+//  * Funding known not to be a grant is hidden unless asked for; an opportunity whose type is not stated yet stays shown (T21-a).
+//  * Text from a source is shown as plain text: entities read, tags and scripts dropped, paragraphs kept (parse5, already installed);
+//    never as HTML. Only https addresses become links.
+// Source names are this file's own words: staff cannot read grant_sources (T13-j).
+import { type DefaultTreeAdapterTypes as T, parseFragment } from "parse5";
+import { z } from "zod";
+import type { Supabase } from "@/lib/actions/common";
+import { allRows } from "@/lib/data/load";
+import { formatMoneyShort, MAX_VALUE_CENTS } from "@/lib/money";
+import { addDays, localDate } from "@/lib/time";
+import { APPLICANT_CODES } from "./codes";
+import { deadlineWords, grantStatus, type StatusInput } from "./status";
+
+export const FINDER_PAGE = 50;
+export const DETAIL_MAX_AGE_HOURS = 24;
+const Q_MAX = 200;
+
+export const SOURCE_NAMES: Readonly<Record<string, string>> = {
+  grants_gov: "Grants.gov",
+  sam_listings: "SAM.gov Assistance Listings",
+  staff: "Entered by staff",
+};
+export const sourceName = (key: string): string => SOURCE_NAMES[key] ?? "Another source";
+
+export const INSTRUMENTS = ["grant", "cooperative_agreement", "procurement_contract", "loan", "direct_payment", "insurance", "other"] as const;
+export type Instrument = (typeof INSTRUMENTS)[number];
+export const INSTRUMENT_WORDS: Readonly<Record<Instrument, string>> = {
+  grant: "Grant", cooperative_agreement: "Cooperative agreement", procurement_contract: "Contract", loan: "Loan", direct_payment: "Direct payment",
+  insurance: "Insurance", other: "Other funding",
+};
+
+// The statuses a person can filter on, in the order the Finder lists them
+export const FINDER_STATUSES = ["open", "upcoming", "unverified", "closed", "historical", "program_only", "test_data"] as const;
+export type FinderStatus = (typeof FINDER_STATUSES)[number];
+
+// ---------------------------------------------------------------- the query
+
+const blank = (v: unknown) => (v === "" ? undefined : v);
+const list = (v: unknown) => [...new Set((v === undefined ? [] : Array.isArray(v) ? v : [v]).filter((x) => x !== ""))];
+const text = (max: number) => z.string().optional().transform((s) => (s ?? "").trim().slice(0, max));
+const dollars = (what: string) =>
+  z.preprocess(blank, z.coerce.number({ error: `Enter the ${what} amount in whole dollars` }).int(`Enter the ${what} amount in whole dollars`).min(0, `Enter the ${what} amount in whole dollars`)
+    .max(MAX_VALUE_CENTS / 100, `Enter a ${what} amount up to $1,000,000,000`).optional());
+
+export const finderQuerySchema = z
+  .object({
+    q: text(Q_MAX),
+    status: z.preprocess(list, z.array(z.enum(FINDER_STATUSES))),
+    applicant: z.preprocess(list, z.array(z.enum(Object.keys(APPLICANT_CODES) as [string, ...string[]]))),
+    instrument: z.preprocess(blank, z.enum(INSTRUMENTS).optional()),
+    funder: text(Q_MAX),
+    closes_within_days: z.preprocess(blank, z.coerce.number().int().min(1).max(365).optional()),
+    amount_min: dollars("lowest"),
+    amount_max: dollars("highest"),
+    cost_sharing: z.preprocess(blank, z.enum(["required", "none"]).optional()),
+    aln: z.preprocess(blank, z.string().trim().regex(/^\d{2}\.[0-9A-Za-z]{3}$/).optional()),
+    source: z.preprocess(blank, z.enum(["grants_gov", "sam_listings", "staff"]).optional()),
+    other_types: z.preprocess((v) => v === "on" || v === "true" || v === "1" || v === true, z.boolean()),
+    page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
+  })
+  .superRefine((d, ctx) => {
+    if (d.amount_min !== undefined && d.amount_max !== undefined && d.amount_min > d.amount_max) {
+      ctx.addIssue({ code: "custom", path: ["amount_max"], message: "The highest amount is less than the lowest" });
+    }
+  });
+export type FinderQuery = z.output<typeof finderQuerySchema>;
+
+const LISTS = new Set(["status", "applicant"]);
+const TYPED = new Set(["amount_min", "amount_max"]); // what a person types: a problem with it is said; any other bad value is dropped quietly
+
+/** The Finder's address as its query. A field that does not parse is left out of the search; for the amounts a person typed, it says so. */
+export function parseFinderQuery(params: Record<string, string | string[] | undefined>): { query: FinderQuery; problems: string[] } {
+  const input: Record<string, unknown> = {};
+  for (const key of Object.keys(finderQuerySchema.shape)) {
+    const value = params[key];
+    input[key] = LISTS.has(key) || !Array.isArray(value) ? value : value[0];
+  }
+  const problems: string[] = [];
+  for (;;) {
+    const parsed = finderQuerySchema.safeParse(input);
+    if (parsed.success) return { query: parsed.data, problems };
+    const bad = [...new Set(parsed.error.issues.map((i) => String(i.path[0])))].filter((key) => input[key] !== undefined);
+    if (bad.length === 0) return { query: finderQuerySchema.parse({}), problems };
+    for (const issue of parsed.error.issues) if (TYPED.has(String(issue.path[0]))) problems.push(`${issue.message}. It is left out of the search.`);
+    for (const key of bad) delete input[key];
+  }
+}
+
+// ---------------------------------------------------------------- the search
+
+const LIST_COLUMNS =
+  "id, source_key, record_type, data_origin, title, funder_name, instruments, is_grant, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, award_floor_cents, award_ceiling_cents, last_verified_at, retrieved_at, review_state, recheck_due, content_hash";
+
+export type GrantStatus = ReturnType<typeof grantStatus>;
+export type FinderRow = {
+  id: number;
+  title: string;
+  funder: string | null;
+  status: GrantStatus;
+  deadline: string;
+  award: string;
+  funding: string | null; // "Not a grant: loan"; null for a grant
+  sourceKey: string;
+  retrievedAt: string;
+  lastVerifiedAt: string | null;
+};
+
+// A superset in SQL of the records each shown status can come from (grantStatus decides each one exactly afterwards).
+const LIVE_OPPORTUNITY = "data_origin.eq.live,record_type.eq.opportunity";
+const SUPERSET: Readonly<Record<FinderStatus, string>> = {
+  test_data: "data_origin.neq.live",
+  program_only: "and(data_origin.eq.live,record_type.eq.program)",
+  historical: `and(${LIVE_OPPORTUNITY},or(source_status.eq.archived,archive_date.not.is.null))`,
+  upcoming: `and(${LIVE_OPPORTUNITY},source_status.in.(forecasted,upcoming))`,
+  open: `and(${LIVE_OPPORTUNITY},source_status.in.(posted,open))`,
+  closed: `and(${LIVE_OPPORTUNITY},source_status.in.(closed,posted,open))`,
+  unverified: `and(${LIVE_OPPORTUNITY},source_status.not.in.(closed,archived))`,
+};
+const superset = (statuses: readonly FinderStatus[]) => (Object.keys(SUPERSET) as FinderStatus[]).filter((s) => statuses.includes(s)).map((s) => SUPERSET[s]).join(",");
+
+type ListRecord = { id: number; content_hash: string } & Record<string, unknown>;
+type Reviewed = Map<string, { at: string; tz: string }>;
+
+// The funder's stated deadlines from the agency's approved requirement reviews, by record and version (spec §4.4: a new version voids one).
+export async function reviewedDeadlines(supabase: Supabase, agencyId: number): Promise<Reviewed> {
+  const found = await allRows(
+    (from, to) =>
+      supabase.from("grant_requirement_reviews").select("id, opportunity_id, content_hash, deadline_at, deadline_tz").eq("owner_agency_id", agencyId)
+        .not("approved_at", "is", null).not("deadline_at", "is", null).order("id").range(from, to),
+    "load the reviewed deadlines",
+  );
+  return new Map(found.flatMap((r) => (r.deadline_at && r.deadline_tz ? [[`${r.opportunity_id}:${r.content_hash}`, { at: r.deadline_at, tz: r.deadline_tz }] as const] : [])));
+}
+
+/** The record as grantStatus and deadlineWords read it, with the reviewed deadline of its current version when there is one. */
+export const statusInput = (r: ListRecord, reviewed: Reviewed): StatusInput =>
+  ({ ...r, reviewed_deadline: reviewed.get(`${r.id}:${r.content_hash}`) ?? null }) as unknown as StatusInput; // the table's checks hold these unions
+
+/** Searches the grants (see the top of this file). `now` decides each status; the deadline window counts from today in New York. */
+export async function searchOpportunities(supabase: Supabase, q: FinderQuery, { agencyId, now = new Date() }: { agencyId: number; now?: Date }): Promise<{ rows: FinderRow[]; total: number }> {
+  const today = localDate(now, "America/New_York");
+  const filtered = (count: boolean) => {
+    let query = supabase.from("grant_opportunities").select(LIST_COLUMNS, { count: count ? "exact" : undefined })
+      .or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`); // a member of two agencies sees only this client's agency's own records
+    if (!q.other_types && !q.instrument) query = query.or("is_grant.eq.true,and(instruments.eq.{},record_type.eq.opportunity)");
+    if (q.q) query = query.textSearch("search", q.q, { type: "websearch", config: "english" });
+    if (q.applicant.length > 0) query = query.overlaps("applicant_codes", q.applicant);
+    if (q.instrument) query = query.contains("instruments", [q.instrument]);
+    if (q.funder) query = query.ilike("funder_name", `%${q.funder}%`);
+    if (q.closes_within_days) query = query.gte("close_date", today).lte("close_date", addDays(today, q.closes_within_days));
+    if (q.cost_sharing) query = query.eq("cost_sharing", q.cost_sharing === "required");
+    if (q.aln) query = query.contains("assistance_listings", [q.aln]);
+    if (q.source) query = query.eq("source_key", q.source);
+    if (q.amount_min !== undefined) {
+      const c = q.amount_min * 100;
+      query = query.or(`award_ceiling_cents.gte.${c},and(award_ceiling_cents.is.null,award_floor_cents.gte.${c})`);
+    }
+    if (q.amount_max !== undefined) {
+      const c = q.amount_max * 100;
+      query = query.or(`award_floor_cents.lte.${c},and(award_floor_cents.is.null,award_ceiling_cents.lte.${c})`);
+    }
+    if (q.status.length > 0) query = query.or(superset(q.status));
+    return query.order("open_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false });
+  };
+  const from = (q.page - 1) * FINDER_PAGE;
+
+  if (q.status.length === 0) {
+    const { data, count, error } = await filtered(true).range(from, from + FINDER_PAGE - 1);
+    if (error) throw new Error(`Could not search the grants (database error ${error.code ?? "unknown"})`);
+    const found = (data ?? []) as unknown as ListRecord[];
+    const reviewed = found.length > 0 ? await reviewedDeadlines(supabase, agencyId) : new Map();
+    return { rows: found.map((r) => finderRow(r, reviewed, now)), total: count ?? 0 };
+  }
+  // shortcut: every row the database narrows to is read and decided here, then paged; past a few thousand records, move grantStatus into SQL
+  const found = (await allRows((a, b) => filtered(false).range(a, b), "search the grants")) as unknown as ListRecord[];
+  const reviewed = found.length > 0 ? await reviewedDeadlines(supabase, agencyId) : new Map();
+  const matching = found.map((r) => finderRow(r, reviewed, now)).filter((r) => (q.status as readonly string[]).includes(r.status.shown));
+  return { rows: matching.slice(from, from + FINDER_PAGE), total: matching.length };
+}
+
+function finderRow(r: ListRecord, reviewed: Reviewed, now: Date): FinderRow {
+  const input = statusInput(r, reviewed);
+  const s = r as unknown as {
+    source_key: string; record_type: string; title: string; funder_name: string | null; instruments: string[]; is_grant: boolean; award_floor_cents: number | null;
+    award_ceiling_cents: number | null; retrieved_at: string; last_verified_at: string | null;
+  };
+  return {
+    id: r.id,
+    title: plainText(s.title),
+    funder: s.funder_name ? plainText(s.funder_name) || null : null,
+    status: grantStatus(input, now),
+    deadline: s.record_type === "program" ? "A program: no deadline of its own" : deadlineWords(input, sourceName(s.source_key)),
+    award: awardWords(s.award_floor_cents, s.award_ceiling_cents),
+    funding: fundingLabel(s.instruments, s.is_grant, s.record_type),
+    sourceKey: s.source_key,
+    retrievedAt: s.retrieved_at,
+    lastVerifiedAt: s.last_verified_at,
+  };
+}
+
+// ---------------------------------------------------------------- words
+
+const NOT_GRANT: Readonly<Record<string, string>> = {
+  procurement_contract: "contract", loan: "loan", direct_payment: "direct payment", insurance: "insurance", other: "other funding",
+};
+
+/** "Not a grant: loan" for funding known not to be a grant; "Funding type not stated" for an opportunity that states none; null for a grant. */
+export function fundingLabel(instruments: readonly string[], isGrant: boolean, recordType: string): string | null {
+  if (isGrant) return null;
+  const other = instruments.find((i) => Object.hasOwn(NOT_GRANT, i));
+  if (other) return `Not a grant: ${NOT_GRANT[other]}`;
+  return recordType === "opportunity" ? "Funding type not stated" : "Not a grant: no funding type stated";
+}
+
+export function awardWords(floor: number | null, ceiling: number | null): string {
+  if (floor !== null && ceiling !== null) return floor === ceiling ? formatMoneyShort(floor) : `${formatMoneyShort(floor)} to ${formatMoneyShort(ceiling)}`;
+  if (ceiling !== null) return `Up to ${formatMoneyShort(ceiling)}`;
+  if (floor !== null) return `From ${formatMoneyShort(floor)}`;
+  return "Not stated";
+}
+
+/** A Grants.gov record read in full more than DETAIL_MAX_AGE_HOURS ago (or never) is read again; test data and other sources never are (F4). */
+export function detailDue(r: { source_key: string; data_origin: string; detail_retrieved_at: string | null }, now: Date): boolean {
+  if (r.source_key !== "grants_gov" || r.data_origin !== "live") return false;
+  return r.detail_retrieved_at === null || !(now.getTime() - new Date(r.detail_retrieved_at).getTime() < DETAIL_MAX_AGE_HOURS * 3_600_000);
+}
+
+/** The address when it is https (the only kind a source's link is shown as), else null. */
+export function httpsUrl(value: unknown): string | null {
+  return typeof value === "string" && /^https:\/\/[^\s]+$/.test(value) && URL.canParse(value) ? value : null;
+}
+
+// ---------------------------------------------------------------- source text
+
+const MAX_HTML = 200_000; // RAW_MAX_BYTES: no stored field is longer
+const SKIP = new Set(["script", "style", "template", "noscript", "head", "iframe", "object", "svg", "math"]);
+const BLOCK = new Set(["address", "article", "blockquote", "br", "dd", "div", "dl", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre",
+  "section", "table", "td", "th", "tr", "ul"]);
+const squash = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * A source's text (Grants.gov sends titles with entities and descriptions as HTML) as plain paragraphs: entities read, tags dropped,
+ * scripts and styles dropped with their content, a paragraph per block element, <br> and blank line. Walked with a stack, so deep nesting
+ * cannot exhaust the call stack.
+ */
+export function sourceText(html: string | null | undefined): string[] {
+  if (!html) return [];
+  const lines: string[] = [];
+  let line = "";
+  const flush = () => {
+    const t = squash(line);
+    if (t) lines.push(t);
+    line = "";
+  };
+  const stack: (T.ChildNode | "end")[] = [...parseFragment(html.slice(0, MAX_HTML)).childNodes].reverse();
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node === "end") flush();
+    else if (node.nodeName === "#text") {
+      const parts = (node as T.TextNode).value.split(/\n[^\S\n]*\n/); // a blank line in plain text is a paragraph break
+      parts.forEach((part, i) => {
+        if (i > 0) flush();
+        line += part;
+      });
+    } else if ("tagName" in node && !SKIP.has(node.tagName)) {
+      if (BLOCK.has(node.tagName)) {
+        flush();
+        stack.push("end");
+      }
+      for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]!);
+    }
+  }
+  flush();
+  return lines;
+}
+
+/** A source's short text (a title, a funder) on one line, entities read and tags dropped. */
+export const plainText = (html: string | null | undefined): string => sourceText(html).join(" ");
+

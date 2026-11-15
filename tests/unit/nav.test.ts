@@ -144,6 +144,10 @@ describe("menuHome", () => {
   it("picks the most specific item", () => {
     expect(menuHome("/clients/1/funding/lenders/4", clientItems)?.label).toBe("Lenders");
     expect(menuHome("/clients/1/funding", clientItems)?.label).toBe("Funding HQ");
+    // grant Task 21: a grant's page is under the Grant Finder; the pages under Grant customers and Retention are theirs alone
+    expect(menuHome("/clients/1/grants/2", clientItems)?.label).toBe("Grant Finder");
+    expect(menuHome("/clients/1/grants/customers/2/evidence", clientItems)?.label).toBe("Grant customers");
+    expect(menuHome("/clients/1/grants/retention", clientItems)?.label).toBe("Retention");
     expect(menuHome("/clients/1/settings/tags", clientItems)?.label).toBe("Settings");
     expect(menuHome("/alerts", agencyItems)?.label).toBe("HQ");
   });

@@ -60,8 +60,8 @@ const registry: Record<ModuleKey, ModuleEntry> = {
   // Shipped with the funding work's lender phase (F2, Funding Task 25). Phase labels and "pack" are internal words, so they stay out of
   // `roadmap`. GoHighLevel has no lender side.
   lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts", ghl: "extra" },
-  // Grant research and eligibility (grant intelligence, Task 8). Planned until Task 9 ships its overview page (src/app/(app)/clients/[clientId]/grants/page.tsx), which becomes the live evidence.
-  grant_desk: { name: "Grant research and eligibility", roadmap: "grant research", status: "planned", delivered_on: null, evidence: null, ghl: "extra" },
+  // Grant research and eligibility (grant intelligence, Task 8). Live since Task 21 ships the Grant Finder (ruling T8-b), its evidence.
+  grant_desk: { name: "Grant research and eligibility", roadmap: "grant research", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/grants/page.tsx", ghl: "extra" },
   // Beyond what GoHighLevel includes for a sub-account (FR67, FR74). Its add-on price is seeded in DEFAULT_SETUP (FR81 decision 16); no
   // plan includes it, and it cannot be taken before the white-label pull request makes it live.
   white_label: { name: "White-label: your brand and web address in the app", roadmap: "white-label per client", status: "planned", delivered_on: null, evidence: null, ghl: "extra" },

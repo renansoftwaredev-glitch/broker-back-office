@@ -62,7 +62,7 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
           {
             label: "Grants",
             items: [
-              { href: `${base}/grants`, label: "Grant Finder", icon: Search, module: "grant_desk" as const },
+              { href: `${base}/grants`, label: "Grant Finder", icon: Search, below: true, module: "grant_desk" as const }, // a grant's page is under it (Task 21)
               { href: `${base}/grants/customers`, label: "Grant customers", icon: Briefcase, below: true, module: "grant_desk" as const },
               ...(grantAdmin
                 ? [

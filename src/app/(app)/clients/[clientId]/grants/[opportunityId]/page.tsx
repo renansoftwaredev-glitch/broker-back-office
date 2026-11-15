@@ -1,0 +1,267 @@
+import { ExternalLink, FlaskConical } from "lucide-react";
+import { notFound } from "next/navigation";
+import { after } from "next/server";
+import type { ReactNode } from "react";
+import { cache } from "react";
+import { AppLink } from "@/components/app-link";
+import { Details, Section } from "@/components/contact-sections";
+import { CheckForCustomer } from "@/components/grants/check-for-customer";
+import { SourceLine } from "@/components/grants/source-line";
+import { StatusBadge } from "@/components/grants/status-badge";
+import { NotInPlan } from "@/components/not-in-plan";
+import { PageHeader } from "@/components/page-header";
+import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { dayIn, formatCount, formatMoneyShort, humanize } from "@/lib/format";
+import { whatChanged } from "@/lib/grants/check-service";
+import { APPLICANT_CODES } from "@/lib/grants/codes";
+import { loadGrant, loadWorkspaceNames } from "@/lib/grants/data";
+import { queueDetailFetch } from "@/lib/grants/detail-fetch";
+import { awardWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, plainText, sourceName, sourceText } from "@/lib/grants/search";
+import { deadlineWords, effectiveDeadline, grantStatus, type StatusInput, STATUS_WORDS } from "@/lib/grants/status";
+import { dateWords } from "@/lib/grants/time";
+import { moduleOn } from "@/lib/plans/entitlements";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
+
+const getGrant = cache(async (opportunityId: number, agencyId: number, clientId: number) => loadGrant(await createServerSupabase(), opportunityId, { agencyId, clientId }));
+
+export async function generateMetadata({ params }: PageProps<"/clients/[clientId]/grants/[opportunityId]">) {
+  const { clientId, opportunityId } = await params;
+  const client = await getClient(parseId(clientId));
+  const grant = client.pack_key === "funding" ? await getGrant(parseId(opportunityId), client.agency_id, client.id) : null;
+  return { title: grant ? plainText(grant.record.title) || "Grant" : "Grant" };
+}
+
+const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineligible: "Ineligible", needs_verification: "Needs verification" };
+const yesNo = (v: boolean | null, yes: string, no: string) => (v === null ? "Not stated" : v ? yes : no);
+
+// A grant's page (grant spec §6, §9.4, §10; F2, F4, R1, R3; rulings T13-j, T15 Minor 7, T21-c, T21-d): its status with the reason, its
+// deadline as deadlineWords gives it (the agency's approved review's stated deadline first), where it comes from, every field, the
+// source's text as plain paragraphs, its attachments and links (https only, opening apart from the app), the requirements with their
+// citations, the eligibility text with its review state, the change history, and the customers checked that the viewer reaches. "Check
+// eligibility for" lists only the workspaces the viewer reaches and starts an application; a closed grant shows "Closed on <date>" instead.
+// Test data carries a banner and never says Open or verified (F4). A live Grants.gov record read in full over 24 hours ago is read again
+// after the page is sent (after(): the render never writes). A record the caller does not read, or another agency's, is the house 404.
+export default async function GrantPage({ params }: PageProps<"/clients/[clientId]/grants/[opportunityId]">) {
+  const { clientId, opportunityId } = await params;
+  const client = await getClient(parseId(clientId));
+  if (client.pack_key !== "funding") notFound();
+  const admin = canManageBilling(await getMemberRoles(), client.agency_id);
+  if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
+  const grant = await getGrant(parseId(opportunityId), client.agency_id, client.id);
+  if (!grant) notFound();
+  const { record: r, requirements, changes, review, applications, related } = grant;
+  const now = new Date();
+  if (detailDue(r, now)) after(() => queueDetailFetch(r.id, now));
+  const workspaces = await loadWorkspaceNames(await createServerSupabase(), client.id);
+
+  const reviewed = review?.approved_at && review.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null;
+  const input = { ...r, reviewed_deadline: reviewed } as unknown as StatusInput; // the table's checks hold these unions
+  const status = grantStatus(input, now);
+  const testData = r.data_origin !== "live";
+  const program = r.record_type === "program";
+  // as grant_application_start refuses it (private.grant_opportunity_closed): archived or past its archive date, closed, or posted past its deadline
+  const closed = !program && (status.underlying === "historical" || (status.underlying === "closed" && ["closed", "posted", "open"].includes(r.source_status)));
+  const due = effectiveDeadline(input);
+  const closedOn = due ? dateWords(localDate(due.at, due.tz ?? "America/New_York")) : r.close_date ? dateWords(r.close_date) : null;
+  const source = sourceName(r.source_key);
+  const official = httpsUrl(r.official_url);
+  const moreInfo = httpsUrl(r.additional_info_url);
+  const attachments = (Array.isArray(r.attachments) ? r.attachments : []).map((a) => {
+    const item = (a !== null && typeof a === "object" && !Array.isArray(a) ? a : {}) as Record<string, unknown>;
+    return { name: typeof item.name === "string" && item.name.trim() ? plainText(item.name) : "Attachment", url: httpsUrl(item.url) };
+  });
+  const description = sourceText(r.description);
+  const eligibility = sourceText(r.eligibility_text);
+  const companyOf = new Map(workspaces.map((w) => [w.id, w.company]));
+  const choices = workspaces.filter((w) => !w.archived);
+  const base = `/clients/${client.id}/grants`;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader
+        back={{ href: base, label: "Grant Finder" }}
+        title={plainText(r.title)}
+        intro={[plainText(r.funder_name), r.opportunity_number && `Opportunity ${r.opportunity_number}`].filter(Boolean).join(" · ") || undefined}
+        meta={<SourceLine sourceKey={r.source_key} retrievedAt={r.retrieved_at} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />}
+      />
+      {testData && (
+        <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+          <FlaskConical aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>
+            <strong className="font-semibold">{STATUS_WORDS.test_data}.</strong> This record comes from{" "}
+            {r.data_origin === "simulated" ? "a test server" : "recorded test files"}, not from {source} itself. It is never checked against the source,
+            and no screen shows it as a live opportunity.
+          </span>
+        </p>
+      )}
+
+      <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Section id="status" title="Status and deadline">
+          <StatusBadge status={status} />
+          <p className="text-sm">{program ? "A program, not an opportunity: it has no deadline of its own." : deadlineWords(input, source)}</p>
+          {r.close_date_text && <p className="text-sm text-muted-foreground">The source&apos;s own words: “{plainText(r.close_date_text)}”</p>}
+          <div className="border-t pt-4">
+            {closed ? (
+              <div className="flex flex-col gap-1">
+                <p className="font-medium">{closedOn ? `Closed on ${closedOn}` : "This grant is closed."}</p>
+                <p className="text-sm text-muted-foreground">No new application can start on a closed grant. Customers already checked keep their result.</p>
+              </div>
+            ) : choices.length > 0 ? (
+              <CheckForCustomer opportunityId={r.id} workspaces={choices.map((w) => ({ id: w.id, company: w.company }))} />
+            ) : admin ? (
+              <p className="text-sm text-muted-foreground">
+                No grant customer to check yet. Add one under <AppLink href={`${base}/customers/new`}>Grant customers</AppLink>, then check it here.
+              </p>
+            ) : (
+              <p className="text-sm text-muted-foreground">No grant workspace is assigned to you. An owner or admin assigns staff to a customer&apos;s workspace.</p>
+            )}
+          </div>
+        </Section>
+
+        <Section id="checked" title="Customers checked">
+          {applications.length > 0 ? (
+            <ul className="flex flex-col">
+              {applications.map((a) => (
+                <li key={a.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                  <span className="font-medium [overflow-wrap:anywhere]">{companyOf.get(a.workspace_id) ?? "A grant customer"}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {a.eligibility_decision ? DECISION[a.eligibility_decision] : "Not checked yet"} · {humanize(a.stage)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No customer you work with is checked against this grant yet.</p>
+          )}
+        </Section>
+      </div>
+
+      <Section id="about" title="About this grant">
+        <Details
+          items={[
+            ["Funder", plainText(r.funder_name) || "Not stated"],
+            ["Funding type", r.instruments.length > 0 ? r.instruments.map((i) => INSTRUMENT_WORDS[i as Instrument] ?? "Other funding").join(", ") : "Not stated"],
+            ["Award range", awardWords(r.award_floor_cents, r.award_ceiling_cents)],
+            ["Total funding", r.total_funding_cents === null ? "Not stated" : formatMoneyShort(r.total_funding_cents)],
+            ["Expected awards", r.expected_awards === null ? "Not stated" : formatCount(r.expected_awards)],
+            ["Cost sharing", yesNo(r.cost_sharing, "Required", "Not required")],
+            ["Posting date", r.open_date ? dateWords(r.open_date) : "Not stated"],
+            ["Locations", r.locations === null ? "Not stated" : r.locations.length > 0 ? r.locations.join(", ") : "None listed"],
+            ["Assistance Listings", r.assistance_listings.length > 0 ? r.assistance_listings.join(", ") : "None listed"],
+          ]}
+        />
+        {description.length > 0 && <Paragraphs title="Description" lines={description} />}
+        {attachments.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <h3 className="text-sm font-medium">Attachments</h3>
+            <ul className="flex flex-col gap-1 text-sm">
+              {attachments.map((a, i) => (
+                <li key={i} className="[overflow-wrap:anywhere]">{a.url ? <SourceLink href={a.url}>{a.name}</SourceLink> : <>{a.name} <span className="text-muted-foreground">(no secure link from the source)</span></>}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {(official || moreInfo) && (
+          <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
+            {official && <SourceLink href={official}>The record on {source}</SourceLink>}
+            {moreInfo && <SourceLink href={moreInfo}>More from the funder</SourceLink>}
+          </div>
+        )}
+      </Section>
+
+      {program && (
+        <Section id="opportunities" title="Opportunities under this listing">
+          {related.length > 0 ? (
+            <ul className="flex flex-col gap-1 text-sm">
+              {related.map((o) => (
+                <li key={o.id}><AppLink href={`${base}/${o.id}`}>{plainText(o.title)}</AppLink></li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No opportunity in the Grant Finder shares this listing&apos;s number.</p>
+          )}
+        </Section>
+      )}
+
+      <Section id="eligibility" title="Eligibility">
+        <Details items={[["Eligible applicants", r.applicant_codes.length > 0 ? r.applicant_codes.map((c) => APPLICANT_CODES[c] ?? `Code ${c}`).join("; ") : "Not stated"]]} />
+        {eligibility.length > 0 ? <Paragraphs title="The funder's eligibility text" lines={eligibility} /> : <p className="text-sm text-muted-foreground">The source gives no eligibility text.</p>}
+        <p className="text-sm text-muted-foreground">
+          {review === null
+            ? "The official requirements are not reviewed for this version yet. Until an owner or admin approves a complete review, no check returns Eligible."
+            : review.approved_at
+              ? `Requirements reviewed for this version${review.reviewed_at ? ` on ${dayIn(review.reviewed_at, client.timezone)}` : ""}, approved on ${dayIn(review.approved_at, client.timezone)}${review.outcome === "complete" ? "" : " as incomplete"}.`
+              : `A requirements review of this version is saved${review.reviewed_at ? ` (${dayIn(review.reviewed_at, client.timezone)})` : ""} and waits for an owner's or admin's approval.`}
+        </p>
+      </Section>
+
+      <Section id="requirements" title="Requirements">
+        {requirements.length > 0 ? (
+          <ul className="flex flex-col">
+            {requirements.map((q) => {
+              const cite = httpsUrl(q.citation_url);
+              const state = q.origin === "source_field" ? `From the ${source} record's own fields`
+                : q.review_state === "pending" ? "Entered by staff, waiting for review"
+                : q.approved_hash === r.content_hash ? "Entered by staff, approved" : "Entered by staff, approved for an earlier version: waiting for review again";
+              return (
+                <li key={q.id} className="flex min-w-0 flex-col gap-1 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
+                  <p className="text-sm font-medium [overflow-wrap:anywhere]">{q.requirement_text}</p>
+                  <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                    {q.severity === "adjustable" ? "Can be adjusted" : "Must be met"} · {state} · Citation:{" "}
+                    {cite ? <SourceLink href={cite}>{q.citation_section || "the source"}</SourceLink> : q.citation_section || "not given"}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No requirement is recorded from the source&apos;s fields yet. The funder&apos;s eligibility text above still applies.</p>
+        )}
+      </Section>
+
+      <Section id="history" title="Change history">
+        {changes.length > 0 ? (
+          <ul className="flex flex-col">
+            {changes.map((c) => (
+              <li key={c.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <p className="text-sm">{whatChanged("opportunity_change", { fields: c.fields, detected_at: c.detected_at, source })}</p>
+                {c.fields.includes("close_date") && (
+                  <p className="text-sm text-muted-foreground">
+                    Close date: {c.before_close ? dateWords(c.before_close) : "not stated"} to {c.after_close ? dateWords(c.after_close) : "not stated"}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No change recorded since {source} first gave this record.</p>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function Paragraphs({ title, lines }: { title: string; lines: string[] }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h3 className="text-sm font-medium">{title}</h3>
+      <div className="flex max-w-[75ch] flex-col gap-2 text-sm [overflow-wrap:anywhere]">
+        {lines.map((line, i) => (
+          <p key={i}>{line}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// A source's own link: https only (httpsUrl), in a new tab, telling the other site nothing about this one
+function SourceLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
+      {children}
+      <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
+}

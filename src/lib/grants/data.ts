@@ -277,3 +277,55 @@ export async function loadRetention(supabase: Supabase, clientId: number, agency
     documents,
   };
 }
+
+// ---------------------------------------------------------------- Task 21: a grant's page
+
+const GRANT_COLUMNS =
+  "id, source_key, record_type, data_origin, opportunity_number, title, funder_name, official_url, additional_info_url, instruments, is_grant, source_status, open_date, close_date, close_date_text, rolling, archive_date, close_at, close_tz, close_time_basis, award_floor_cents, award_ceiling_cents, total_funding_cents, expected_awards, cost_sharing, applicant_codes, eligibility_text, locations, assistance_listings, description, attachments, content_hash, retrieved_at, detail_retrieved_at, last_verified_at, review_state, recheck_due";
+
+// One grant record as its page shows it (spec §10), or null when the caller does not read it (row-level security: public records for any
+// agency member, an agency's own records for its members) or it is another agency's: then the page is the house 404. With its rules (not
+// rejected ones; the public ones and this agency's), its changes newest first (the close date before and after, never the whole record),
+// the agency's requirement review of its current version, the client's applications on it the caller reaches (private.grant_workspace_ids)
+// and, for a SAM.gov listing, the opportunities that share its Assistance Listing numbers.
+export async function loadGrant(supabase: Supabase, opportunityId: number, { agencyId, clientId }: { agencyId: number; clientId: number }) {
+  const mine = `owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`;
+  const record = row(await supabase.from("grant_opportunities").select(GRANT_COLUMNS).eq("id", opportunityId).or(mine).maybeSingle(), "load the grant");
+  if (!record) return null;
+  const [requirements, changes, review, applications, related] = await Promise.all([
+    allRows(
+      (from, to) =>
+        supabase.from("grant_requirements").select("id, kind, requirement_text, citation_url, citation_section, severity, origin, review_state, approved_hash")
+          .eq("opportunity_id", record.id).neq("review_state", "rejected").or(mine).order("id").range(from, to),
+      "load the grant's requirements",
+    ),
+    supabase.from("grant_opportunity_changes").select("id, detected_at, fields, before_close:before->>close_date, after_close:after->>close_date")
+      .eq("opportunity_id", record.id).order("detected_at", { ascending: false }).order("id", { ascending: false }).limit(50)
+      .then((r) => rows(r, "load the grant's changes")),
+    supabase.from("grant_requirement_reviews").select("id, outcome, reviewed_at, approved_at, deadline_at, deadline_tz")
+      .eq("opportunity_id", record.id).eq("owner_agency_id", agencyId).eq("content_hash", record.content_hash).maybeSingle()
+      .then((r) => row(r, "load the grant's requirement review")),
+    allRows(
+      (from, to) =>
+        supabase.from("grant_applications").select("id, workspace_id, stage, eligibility_decision").eq("opportunity_id", record.id).eq("client_id", clientId).order("id").range(from, to),
+      "load the customers checked",
+    ),
+    record.record_type === "program" && record.assistance_listings.length > 0
+      ? supabase.from("grant_opportunities").select("id, title").eq("record_type", "opportunity").overlaps("assistance_listings", record.assistance_listings).or(mine)
+          .order("id", { ascending: false }).limit(20).then((r) => rows(r, "load the listing's opportunities"))
+      : [],
+  ]);
+  return { record, requirements, changes, review, applications, related };
+}
+
+// The client's workspaces the caller reaches (row-level security, as loadWorkspaces), each with its company, active first, then by name:
+// "Check eligibility for" and the Customers checked list on a grant's page (R1).
+export async function loadWorkspaceNames(supabase: Supabase, clientId: number): Promise<RetentionWorkspace[]> {
+  const found = await allRows(
+    (from, to) => supabase.from("grant_workspaces").select("id, status, companies(name)").eq("client_id", clientId).order("id").range(from, to),
+    "load the grant customers",
+  );
+  return found
+    .map((w): RetentionWorkspace => ({ id: w.id, company: one(w.companies)?.name ?? "", archived: w.status === "archived" }))
+    .sort((a, b) => Number(a.archived) - Number(b.archived) || a.company.localeCompare(b.company, "en"));
+}
