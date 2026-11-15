@@ -20,8 +20,8 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-import { CODE_MESSAGES } from "@/lib/actions/common";
-import { linkVaultDocument, readUnscanned, retryExtraction, startGrantUpload } from "@/lib/actions/grant-documents";
+import { ADMIN_ONLY, CODE_MESSAGES } from "@/lib/actions/common";
+import { linkVaultDocument, readUnscanned, retryExtraction, saveUnscannedPolicy, startGrantUpload } from "@/lib/actions/grant-documents";
 import { failure, fake } from "./fake-supabase";
 
 const KEK = generateDataKey();
@@ -149,4 +149,31 @@ test("T11-f: Try again re-queues through grant_document_retry; GR009 asks for Re
   expect(CODE_MESSAGES.GR011).toBe("This upload has not finished. If it stopped, upload the file again.");
   fake.failOnce("rpc.grant_document_retry", failure("22023", "nothing to read again"));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This document has nothing to read again. Open Documents again to see where it stands." });
+});
+
+// Task 24 fix round 1 (review 1, Minor 1): the Sources page's rule for unscanned files reaches grant_settings_save with the client's agency
+// and the rule chosen; staff and an off-list rule are refused before any call.
+test("saveUnscannedPolicy: an owner's Never read is saved for the client's agency", async () => {
+  fake.ok("clients.select", { agency_id: 4 });
+  fake.ok("agency_members.select", { role: "owner" });
+  fake.ok("rpc.grant_settings_save", null);
+  expect(await saveUnscannedPolicy({ client_id: 7, policy: "block" })).toEqual({ ok: true, data: { policy: "block" } });
+  expect(fake.one("rpc.grant_settings_save").payload).toEqual({ p_agency_id: 4, p_unscanned_policy: "block" });
+});
+
+test("saveUnscannedPolicy: staff are refused in code, and GR004 from the database reads in its words", async () => {
+  fake.ok("clients.select", { agency_id: 4 });
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await saveUnscannedPolicy({ client_id: 7, policy: "allow" })).toEqual({ ok: false, error: ADMIN_ONLY });
+  expect(fake.all("rpc.grant_settings_save")).toEqual([]);
+  fake.ok("agency_members.select", { role: "admin" });
+  fake.fail("rpc.grant_settings_save", failure("GR004", "raw"));
+  expect(await saveUnscannedPolicy({ client_id: 7, policy: "allow" })).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
+});
+
+test("saveUnscannedPolicy: a rule not on the list is a field error, with no call", async () => {
+  expect(await saveUnscannedPolicy({ client_id: 7, policy: "scan" as never })).toEqual({
+    ok: false, error: expect.any(String), fieldErrors: { policy: "Choose what happens to files not scanned for malware" },
+  });
+  expect(fake.all("rpc.grant_settings_save")).toEqual([]);
 });

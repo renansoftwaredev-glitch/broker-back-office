@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { nextStep, SETUP_RULE, SETUP_STEPS, setupMarkdown } from "@/lib/grants/setup-steps";
+import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, setupMarkdown } from "@/lib/grants/setup-steps";
 
 // Grant intelligence Task 24 (spec §14; rulings T24-b, Task 18 carry): the Sources page and docs/grants/setup.md render the same steps from
 // one constant, which keeps spec §14 word for word but step 2's last sentence (T24-b), names the real worker route and its function
@@ -44,6 +44,12 @@ describe("the setup steps", () => {
 
   test("no step holds a key value: only the variables' names", () => {
     expect(setupMarkdown()).not.toMatch(/(SAM_API_KEY|SIMPLER_GRANTS_API_KEY)\s*=/);
+  });
+
+  test("ruling T24-c: no AI vendor or model is named; step 4 says the existing AI provider key", () => {
+    expect(setupMarkdown()).not.toMatch(/anthropic|claude|openai|\bopus\b|\bsonnet\b|\bhaiku\b|\bgpt/i);
+    expect(SETUP_STEPS[3]!.lead).toContain("AI calls use the existing AI provider key.");
+    expect(PLATFORM_TEAM_LINE).toBe("Sources and their keys are set up by the platform team. If a source stays unavailable, contact support.");
   });
 });
 

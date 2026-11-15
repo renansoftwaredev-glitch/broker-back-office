@@ -12,7 +12,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { formatCount, formatDateTime, plural } from "@/lib/format";
 import { costWords } from "@/lib/grants/costs";
 import { loadSourcesView, type SourceView } from "@/lib/grants/data";
-import { nextStep, SETUP_RULE, SETUP_STEPS } from "@/lib/grants/setup-steps";
+import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS } from "@/lib/grants/setup-steps";
 import { errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -54,10 +54,10 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
-function SourceCard({ s, timeZone }: { s: SourceView; timeZone: string }) {
+function SourceCard({ s, timeZone, operator }: { s: SourceView; timeZone: string; operator: boolean }) {
   const staff = s.retrieval === "staff_entry";
   const state = sourceStateView(s, { needsKey: s.needsKey, keyPresent: s.keyPresent });
-  const step = nextStep(s.key as SourceKey | "staff", { keyPresent: s.keyPresent, errorCode: s.errorCode });
+  const step = operator ? nextStep(s.key as SourceKey | "staff", { keyPresent: s.keyPresent, errorCode: s.errorCode }) : null; // T24-d
   const when = (iso: string | null) => (iso ? formatDateTime(iso, timeZone) : "Never");
   const test = s.rows.fixture + s.rows.simulated;
   return (
@@ -73,7 +73,10 @@ function SourceCard({ s, timeZone }: { s: SourceView; timeZone: string }) {
       {s.rows.live > 0 && test > 0 && (
         <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <span>Live records and test data are both stored for this source. Test data always shows as Test data and is never verified, but remove it before customers rely on this source.</span>
+          <span>
+            Live records and test data are both stored for this source. Test data always shows as Test data and is never verified
+            {operator ? ", but remove it before customers rely on this source." : "."}
+          </span>
         </p>
       )}
       <dl className="flex flex-col">
@@ -104,6 +107,13 @@ function SourceCard({ s, timeZone }: { s: SourceView; timeZone: string }) {
             NO_DEFAULT
           )}
         </Row>
+        {!staff && (
+          // review 1, Minor 4: read only; recording an approval is the platform owner's, and nothing writes one yet (carried)
+          <Row term="Terms">
+            {s.terms.url ? <SourceLink href={s.terms.url}>{s.terms.url}</SourceLink> : "No terms page recorded"}
+            {s.terms.approvedAt ? `, approved ${formatDateTime(s.terms.approvedAt, timeZone)}` : ", approval not recorded"}
+          </Row>
+        )}
       </dl>
     </Section>
   );
@@ -114,14 +124,16 @@ function SourceCard({ s, timeZone }: { s: SourceView; timeZone: string }) {
 // attempt and success, its records and last error, whether its key is set (yes or no: the value never leaves the server), its live and test
 // records with a warning when both are stored, and its default closing time with its citation or none. The failed grant jobs, public ones
 // too (grant_failed_jobs, codes only); this month's AI cost per customer; the malware scanner (none) and the agency's rule for unscanned
-// files; and the setup steps, which a failing or unavailable source and the source notices point to.
+// files; and the setup steps, which a failing or unavailable source and the source notices point to. Ruling T24-d (fix round 1): the setup
+// steps, their links, the deployment words and the advice to remove test data are the platform operator's only (an owner of the platform's
+// own agency, public.is_platform_owner()); every other owner or admin sees the platform-team line instead.
 export default async function SourcesPage({ params }: PageProps<"/clients/[clientId]/grants/sources">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const admin = canManageBilling(await getMemberRoles(), client.agency_id);
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
-  const { sources, failedJobs, costs, policy } = await loadSourcesView(await createServerSupabase(), client.id, client.agency_id);
+  const { sources, failedJobs, costs, policy, operator } = await loadSourcesView(await createServerSupabase(), client.id, client.agency_id);
   const attention = sources.filter((s) => ["warning", "danger"].includes(sourceStateView(s, s).tone)).length;
   const total = costs.reduce((sum, c) => sum + c.microcents, 0);
   const failures = groupFailures(failedJobs);
@@ -130,18 +142,19 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Sources"
-        intro="Where the grants come from and whether each source works: its last sync, its key (set or not, never its value), its records and errors, and the setup each one needs."
+        intro={`Where the grants come from and whether each source works: its last sync, its key (set or not, never its value), its records and errors${operator ? ", and the setup each one needs" : ""}.`}
         meta={attention > 0 ? `${plural(attention, "source")} need${attention === 1 ? "s" : ""} attention` : undefined}
       />
+      {!operator && <p className="rounded-lg bg-info-soft px-4 py-3 text-sm text-info">{PLATFORM_TEAM_LINE}</p>}
 
       {sources.map((s) => (
-        <SourceCard key={s.key} s={s} timeZone={client.timezone} />
+        <SourceCard key={s.key} s={s} timeZone={client.timezone} operator={operator} />
       ))}
 
       <Section id="failed-jobs" title="Failed jobs">
         <p className="text-sm text-muted-foreground">
-          Background jobs that stopped after their last try, from the newest 50 of the last 30 days: the source syncs and record reads every client
-          shares, and this client&apos;s own. Repeats of one failure are counted on one line.
+          Background jobs of the last 30 days that stopped after their last try: up to the newest 50 that every client shares (the source syncs and
+          record reads) and up to 50 of this client&apos;s own. Repeats of one failure are counted on one line.
         </p>
         {failures.length === 0 ? (
           <p className="text-sm text-muted-foreground">No grant job has failed.</p>
@@ -186,36 +199,44 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
       <Section id="malware" title="Malware scanning">
         <p className="text-sm">
           <span className="font-medium">No malware scanner connected.</span> Every file shows Not scanned for malware. One opened in other software could still carry malware;
-          connecting a scanner (<a href="#setup-scanner" className="underline underline-offset-2">setup step 3</a>) closes that gap.
+          {operator ? (
+            <>
+              {" "}connecting a scanner (<a href="#setup-scanner" className="underline underline-offset-2">setup step 3</a>) closes that gap.
+            </>
+          ) : (
+            " a connected scanner closes that gap, and the platform team sets one up."
+          )}
         </p>
         <UnscannedPolicyForm clientId={client.id} policy={policy} />
       </Section>
 
-      <Section id="setup" title="Setup steps">
-        <p className="text-sm text-muted-foreground">Done by whoever runs this deployment. Keys are typed into Vercel or a terminal session, never into this page.</p>
-        <ol className="flex list-decimal flex-col gap-4 pl-5">
-          {SETUP_STEPS.map((step) => (
-            <li key={step.id} id={`setup-${step.id}`} className="scroll-mt-24 text-sm">
-              <span className="font-medium">{step.title}</span> <SetupText text={step.lead} />
-              {step.items.length > 0 && (
-                <ol className="mt-2 flex list-decimal flex-col gap-1 pl-5">
-                  {step.items.map((item) => (
-                    <li key={item}>
-                      <SetupText text={item} />
-                    </li>
-                  ))}
-                </ol>
-              )}
-              {step.note && (
-                <p className="mt-2">
-                  <SetupText text={step.note} />
-                </p>
-              )}
-            </li>
-          ))}
-        </ol>
-        <p className="text-sm font-medium">{SETUP_RULE}</p>
-      </Section>
+      {operator && (
+        <Section id="setup" title="Setup steps">
+          <p className="text-sm text-muted-foreground">Done by whoever runs this deployment. Keys are typed into Vercel or a terminal session, never into this page.</p>
+          <ol className="flex list-decimal flex-col gap-4 pl-5">
+            {SETUP_STEPS.map((step) => (
+              <li key={step.id} id={`setup-${step.id}`} className="scroll-mt-24 text-sm">
+                <span className="font-medium">{step.title}</span> <SetupText text={step.lead} />
+                {step.items.length > 0 && (
+                  <ol className="mt-2 flex list-decimal flex-col gap-1 pl-5">
+                    {step.items.map((item) => (
+                      <li key={item}>
+                        <SetupText text={item} />
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {step.note && (
+                  <p className="mt-2">
+                    <SetupText text={step.note} />
+                  </p>
+                )}
+              </li>
+            ))}
+          </ol>
+          <p className="text-sm font-medium">{SETUP_RULE}</p>
+        </Section>
+      )}
     </div>
   );
 }

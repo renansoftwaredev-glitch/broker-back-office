@@ -9,17 +9,25 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // listed without its payload, and this spec's customer's AI run this month shows its cost. The unscanned-file rule is saved as it is
 // ("Ask first", the suite's agency is shared, so it is never changed here). Staff get the house 404. Every state passes axe; screenshots
 // go to the plan's own folder (git-ignored, never staged).
+// Fix round 1 (ruling T24-d; review 1, Minors 3, 4): the setup steps, their links, the Vercel and Vault words and the advice to remove test
+// data are the platform operator's, an owner of the platform's own agency (public.is_platform_owner()). The suite's agency is first not the
+// platform's (private.platform_settings.own_agency_id null): its admin A1 sees each source's state, whether its key is set, the terms row and
+// the platform-team line, and no setup. Then the suite's agency is made the platform's own and its owner sees the setup too. The setting is
+// put back afterwards. A public job naming a record that does not exist is never listed (Minor 3); the one naming the live record is.
 const ownerEmail = "e2e-grant-sources-owner@example.com";
+const a1Email = "e2e-grant-sources-a1@example.com";
 const s1Email = "e2e-grant-sources-s1@example.com";
 const CLIENT = "E2E Grant Sources";
 const COMPANY = "Sources Bakery Co (synthetic)";
 const FAKE_KEY = "e2e-simpler-key-xyz";
-const PAYLOAD_ID = 987654321; // the failed job's payload: never on the page
+const PAYLOAD_ID = 987654321; // a failed job's payload naming no record: the job is never listed, and the id never on the page
+const PLATFORM_TEAM = "Sources and their keys are set up by the platform team. If a source stays unavailable, contact support.";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 let owner: Credentials;
 let s1: Credentials;
+let a1: Credentials;
 let clientId = 0;
-let jobId = 0;
+let platformBefore: number | null = null;
 let base = "";
 
 async function open(page: Page, path: string) {
@@ -47,7 +55,7 @@ async function removeAll() {
              where c.id = d.client_id and c.name = '${CLIENT}' and d.status <> 'disposed'; end $$`);
   await deleteClientsNamed(CLIENT);
   superuser(`delete from public.grant_opportunities where source_id like 'e2e-sources-%'`);
-  superuser(`delete from public.grant_jobs where kind = 'fetch_detail' and payload ->> 'opportunity_id' = '${PAYLOAD_ID}'`);
+  superuser(`delete from public.grant_jobs where kind = 'fetch_detail' and last_error_code in ('http_418', 'http_419')`);
 }
 
 test.describe.serial("grant sources", () => {
@@ -56,6 +64,9 @@ test.describe.serial("grant sources", () => {
     owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     s1 = await signedUp(s1Email, { role: "staff", clientIds: [clientId] });
+    a1 = await signedUp(a1Email, { role: "admin" });
+    platformBefore = localQuery<{ own_agency_id: number | null }>("select own_agency_id from private.platform_settings")[0]?.own_agency_id ?? null;
+    superuser("update private.platform_settings set own_agency_id = null"); // no platform agency yet: the suite's is another agency
     // a customer with one stored document and one AI run on it this month ($12.34)
     localQuery(`
       with k as (insert into companies (client_id, name) values (${clientId}, '${COMPANY}') returning client_id, id),
@@ -73,19 +84,47 @@ test.describe.serial("grant sources", () => {
     superuser(`do $$ begin perform public.grant_opportunity_upsert('${record({ source_id: "e2e-sources-live", data_origin: "live", title: "Sources Live Grant (synthetic e2e)", official_url: "https://grants.gov/search-results-detail/e2e-sources-live" })}'::jsonb); end $$`);
     superuser(`do $$ begin perform set_config('app.grants_seed', 'on', true);
       perform public.grant_opportunity_upsert('${record({ source_id: "e2e-sources-fixture", data_origin: "fixture", title: "Sources Fixture Grant (synthetic e2e)", official_url: "https://grants.gov/search-results-detail/e2e-sources-fixture" })}'::jsonb); end $$`);
-    // a public job (client_id null) that failed for good; its payload names a record and is never shown
-    const [job] = localQuery<{ id: number }>(`insert into grant_jobs (kind, payload, status, attempts, last_error_code, finished_at)
-      values ('fetch_detail', '{"opportunity_id": ${PAYLOAD_ID}}', 'failed', 6, 'http_418', now()) returning id`);
-    jobId = job!.id;
+    // public jobs (client_id null) that failed for good: one reading the live record again, listed; one naming no record, never listed
+    localQuery(`insert into grant_jobs (kind, payload, status, attempts, last_error_code, finished_at)
+      select 'fetch_detail', jsonb_build_object('opportunity_id', o.id), 'failed', 6, 'http_418', now() from grant_opportunities o where o.source_id = 'e2e-sources-live'
+      union all select 'fetch_detail', '{"opportunity_id": ${PAYLOAD_ID}}', 'failed', 6, 'http_419', now() returning id`);
     base = `/clients/${clientId}/grants/sources`;
   });
   test.afterAll(async () => {
+    superuser(`update private.platform_settings set own_agency_id = ${platformBefore ?? "null"}`);
     await removeAll();
-    for (const email of [s1Email, ownerEmail]) await deleteUserByEmail(email);
+    for (const email of [a1Email, s1Email, ownerEmail]) await deleteUserByEmail(email);
   });
 
-  test("each source's health, the setup steps, failed jobs and this month's AI cost, and never a key's value", async ({ page }) => {
+  test("T24-d: an admin of an agency that is not the platform's sees each source's state and key, never the operator's setup", async ({ page }) => {
+    test.setTimeout(90_000); // screenshots at two widths
+    await loginWithMfa(page, a1);
+    await open(page, base);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sources");
+    await expect(page.getByText(PLATFORM_TEAM)).toBeVisible();
+    const sam = page.getByRole("region", { name: "SAM.gov Assistance Listings" });
+    await expect(sam).toContainText("Unavailable: key not set");
+    await expect(sam.getByRole("definition").filter({ hasText: /^Not set$/ })).toHaveCount(1);
+    const gov = page.getByRole("region", { name: "Grants.gov" });
+    await expect(gov).toContainText("Set: the sync uses the Simpler.Grants.gov API");
+    await expect(gov.getByRole("note")).toHaveText("Live records and test data are both stored for this source. Test data always shows as Test data and is never verified.");
+    // Minor 4: the terms, read only
+    const terms = gov.getByRole("definition").filter({ hasText: "approval not recorded" });
+    await expect(terms.getByRole("link", { name: /^https:\/\/www\.grants\.gov\/api/ })).toHaveAttribute("href", "https://www.grants.gov/api");
+    await expect(page.getByRole("region", { name: "Setup steps" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /setup step/i })).toHaveCount(0);
+    const text = await page.innerText("main");
+    for (const word of ["Vercel", "grants_worker_url", "WORKER_SECRET", "SAM_MAX_PAGES", "remove it", "Anthropic"]) expect(text).not.toContain(word);
+    const failed = page.getByRole("region", { name: /^Failed jobs/ });
+    await expect(failed.getByRole("listitem").filter({ hasText: "http_418" })).toContainText("Grants.gov record read again");
+    await expect(failed.getByRole("listitem").filter({ hasText: "http_419" })).toHaveCount(0); // Minor 3: its record does not exist
+    await axe(page);
+    await shots(page, "sources-agency");
+  });
+
+  test("the platform owner: each source's health, the setup steps, failed jobs and this month's AI cost, and never a key's value", async ({ page }) => {
     test.setTimeout(90_000); // one journey with screenshots at two widths
+    superuser(`update private.platform_settings set own_agency_id = (select agency_id from clients where id = ${clientId})`);
     const bodies: Promise<string>[] = [];
     page.on("response", (response) => {
       if (["document", "fetch", "xhr", "script"].includes(response.request().resourceType())) bodies.push(response.text().catch(() => ""));
@@ -110,6 +149,8 @@ test.describe.serial("grant sources", () => {
     await expect(gov).toContainText("Set: the sync uses the Simpler.Grants.gov API");
     await expect(gov.getByRole("definition").filter({ hasText: /^1 live · \d+ test data/ })).toHaveCount(1);
     await expect(gov.getByRole("note")).toContainText("Live records and test data are both stored for this source.");
+    await expect(gov.getByRole("note")).toContainText("remove it before customers rely on this source");
+    await expect(page.getByText(PLATFORM_TEAM)).toHaveCount(0);
     await expect(gov).toContainText("No official default: times not stated are shown as unknown");
     await expect(sam.getByRole("note")).toHaveCount(0);
 
@@ -120,6 +161,8 @@ test.describe.serial("grant sources", () => {
     await expect(setup.locator("#setup-sam")).toContainText("SAM_MAX_PAGES in the code must be raised.");
     await expect(setup).toContainText("/api/grants/worker");
     await expect(setup).toContainText("No key is ever pasted into chat, committed or printed.");
+    await expect(setup).toContainText("AI calls use the existing AI provider key."); // T24-c
+    expect(await page.innerText("main")).not.toContain("Anthropic");
 
     // a failed public job, without its payload
     const failed = page.getByRole("region", { name: /^Failed jobs/ });
@@ -148,7 +191,6 @@ test.describe.serial("grant sources", () => {
     expect(await page.content()).not.toContain(FAKE_KEY);
     for (const body of await Promise.all(bodies)) expect(body).not.toContain(FAKE_KEY);
     expect(await page.content()).not.toContain(String(PAYLOAD_ID));
-    expect(jobId).toBeGreaterThan(0);
   });
 
   test("staff have no Sources link, and its address is the house 404", async ({ page }) => {

@@ -529,6 +529,7 @@ export type SourceView = {
   keyPresent: boolean; // Grants.gov: the optional Simpler.Grants.gov key; SAM.gov: its key; staff entry: none
   rows: { live: number; simulated: number; fixture: number };
   closeDefault: { time: string; tz: string; citation: string } | null;
+  terms: { url: string | null; approvedAt: string | null }; // read only (review 1, Minor 4): nothing records an approval yet
 };
 
 // A key counts as set when its variable holds more than spaces (as the connectors trim it). Only this yes or no leaves the server: never
@@ -537,16 +538,18 @@ const keySet = (value: string | undefined) => (value?.trim() ?? "") !== "";
 
 // Spec §10, §11 (rulings T13-j, Task 18 carry): each source with its state, key, rows by origin and default closing time; the failed jobs,
 // public ones too (grant_failed_jobs: codes only); this month's AI cost per customer; the agency's rule for unscanned files. Owners and
-// admins only: the page checks the role before calling this, and grant_sources and grant_failed_jobs refuse anyone else.
+// admins only: the page checks the role before calling this, and grant_sources and grant_failed_jobs refuse anyone else. `operator`: the
+// caller owns the platform's own agency (public.is_platform_owner(), as Agency HQ's System health), the one person who can take the setup
+// steps (ruling T24-d); every other owner or admin sees no setup.
 export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number) {
   const keys: Readonly<Record<string, boolean>> = {
     grants_gov: keySet(process.env.SIMPLER_GRANTS_API_KEY),
     sam_listings: keySet(process.env.SAM_API_KEY),
   };
-  const [sources, counts, failedJobs, costs, workspaces, policy] = await Promise.all([
+  const [sources, counts, failedJobs, costs, workspaces, policy, operator] = await Promise.all([
     supabase
       .from("grant_sources")
-      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url")
+      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at")
       .order("key")
       .then((r) => rows(r, "load the grant sources")),
     supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
@@ -554,6 +557,10 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     loadMonthCosts(supabase, clientId),
     loadWorkspaceNames(supabase, clientId),
     loadUnscannedPolicy(supabase, agencyId),
+    supabase.rpc("is_platform_owner").then(({ data, error }) => {
+      if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);
+      return data === true;
+    }),
   ]);
   const count = (key: string, origin: string) => Number(counts.find((c) => c.source_key === key && c.data_origin === origin)?.n ?? 0);
   const company = new Map(workspaces.map((w) => [w.id, w.company]));
@@ -564,9 +571,11 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
       rows: { live: count(s.key, "live"), simulated: count(s.key, "simulated"), fixture: count(s.key, "fixture") },
       closeDefault: s.default_close_time && s.default_close_tz && s.default_close_citation_url
         ? { time: s.default_close_time, tz: s.default_close_tz, citation: s.default_close_citation_url } : null,
+      terms: { url: s.terms_url, approvedAt: s.approved_at },
     })),
     failedJobs: failedJobs as FailedJobRow[], // finished_at and last_error_code: null for a job that never ran (the generated types say string)
     costs: costs.map((c) => ({ ...c, company: company.get(c.workspaceId) ?? "" })),
     policy,
+    operator,
   };
 }

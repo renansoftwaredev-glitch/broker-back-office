@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(16);
+select plan(17);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -22,7 +22,7 @@ end $$;
 -- Grant intelligence Task 24 (spec §8, §10, §11; F4; rulings T13-j, Task 18 carry): the Sources page's reads. Fixtures (superuser; rolled
 -- back): agency 1 with O owner, A admin and S staff (assigned to client F), agency 2 with O2 owner of client G. Agency 1 has two staff-entered
 -- grants and agency 2 one; one public live and one public fixture Grants.gov record. Jobs: two public ones failed (a fetch_detail whose
--- payload names a record, a re-check), F's failed extraction, G's failed extraction, and a public queued and a done one.
+-- payload names the public live record, a re-check of it), F's failed extraction, G's failed extraction, and a public queued and a done one.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('33333333-3333-3333-3333-333333333333'),
   ('44444444-4444-4444-4444-444444444444'), ('22222222-2222-2222-2222-222222222222');
 insert into agencies (name) values ('agency-1'), ('agency-2');
@@ -61,8 +61,8 @@ grant execute on function pg_temp.as_user(text, text) to authenticated;
 
 insert into grant_jobs (kind, payload, client_id, status, attempts, last_error_code, finished_at)
 select v.kind, v.payload::jsonb, case v.who when 'F' then (select f from fx) when 'G' then (select g from fx) end, v.status, 6, v.code, now() - v.ago * interval '1 minute'
-from (values ('fetch_detail', '{"opportunity_id": 424242}', null, 'failed', 'http_500', 3),
-             ('recheck', '{"opportunity_id": 434343}', null, 'failed', 'DB_57014', 2),
+from (values ('fetch_detail', '{"opportunity_id": ' || (select id from grant_opportunities where source_id = 'sp-live') || '}', null, 'failed', 'http_500', 3),
+             ('recheck', '{"opportunity_id": ' || (select id from grant_opportunities where source_id = 'sp-live') || '}', null, 'failed', 'DB_57014', 2),
              ('extract_document', '{"grant_document_id": 1}', 'F', 'failed', 'storage', 1),
              ('extract_document', '{"grant_document_id": 2}', 'G', 'failed', 'vault_key', 0),
              ('sync_grants_gov', '{"page": 1}', null, 'queued', null, 0),
@@ -119,8 +119,10 @@ reset role;
 insert into grant_jobs (kind, status, attempts, last_error_code, finished_at) select 'fetch_detail', 'failed', 6, 'timeout', now() - n * interval '1 second' from generate_series(1, 60) n;
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is((select count(*)::int from grant_failed_jobs((select f from fx))), 50, 'at most the newest 50');
+select is((select count(*)::int from grant_failed_jobs((select f from fx)) where not client_job), 50, 'at most the newest 50 public jobs');
 select is((select count(*)::int from grant_failed_jobs((select f from fx)) where last_error_code = 'timeout'), 50, '... the newest');
+select is((select count(*)::int from grant_failed_jobs((select f from fx)) where client_job), 1,
+  'and the client''s own still show, never pushed out by public ones (fix round 1, Minor 2)');
 reset role;
 
 select * from finish();

@@ -1,5 +1,5 @@
-// Grant intelligence Task 24 (spec §14; rulings T24-b, Task 18 carry): the setup done by whoever runs the deployment, keys typed by that
-// person only. The Sources page renders these, and docs/grants/setup.md holds setupMarkdown() (tests/unit/grants/setup-steps.test.ts checks
+// Grant intelligence Task 24 (spec §14; rulings T24-b, T24-c, T24-d, Task 18 carry): the setup done by the platform operator, keys typed by
+// that person only. The Sources page renders these, and docs/grants/setup.md holds setupMarkdown() (tests/unit/grants/setup-steps.test.ts checks
 // the file, spec §14 word for word but step 2's last sentence, and the worker route and its maxDuration). Text in backticks is code.
 import type { SourceKey } from "./sources";
 
@@ -39,11 +39,14 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   {
     id: "worker",
     title: "Local and staging configuration.",
-    lead: "On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing Anthropic key.",
+    lead: "On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.",
     items: [],
     note: "In Vercel, the worker runs for up to 300 seconds (`maxDuration` in its route), so the project's function duration limit must allow 300 seconds.",
   },
 ];
+
+// Ruling T24-d: what every agency but the platform's own sees instead of the steps (and its source notices say, 20261114002410)
+export const PLATFORM_TEAM_LINE = "Sources and their keys are set up by the platform team. If a source stays unavailable, contact support.";
 
 export const SETUP_RULE = "No key is ever pasted into chat, committed or printed. The Sources page shows whether each key is present (yes or no), never its value.";
 

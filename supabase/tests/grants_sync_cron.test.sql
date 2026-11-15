@@ -27,6 +27,9 @@ end $$;
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('33333333-3333-3333-3333-333333333333'),
   ('44444444-4444-4444-4444-444444444444'), ('22222222-2222-2222-2222-222222222222');
 insert into agencies (name) values ('agency-1'), ('agency-2');
+-- Task 24 fix round 1 (T24-d): agency 1 is the platform's own, so its owners and admins get the setup-steps wording (the other agencies'
+-- wording is grants_sources_operator.test.sql's)
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a
   join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),

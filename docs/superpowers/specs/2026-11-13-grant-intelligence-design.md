@@ -891,7 +891,7 @@ The checks in each task: `npm run typecheck`, `npm run lint`, `npm test`, `npm r
    4. Add `SAM_API_KEY` in Vercel.
    With no SAM.gov role the key allows 10 calls a day, which is enough for the daily refresh.
 3. **A malware scanner (recommended).** Until one is connected, every upload shows "Not scanned for malware", and reading its facts needs a person's click (the `ask` policy). The choice of scanner is yours: a self-hosted ClamAV service or a commercial scanning API. Wiring it in is one adapter behind `scanFile`.
-4. **Local and staging configuration.** On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing Anthropic key.
+4. **Local and staging configuration.** On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.
 
 No key is ever pasted into chat, committed or printed. The Sources page shows whether each key is present (yes or no), never its value.
 
