@@ -360,7 +360,6 @@ test.describe.serial("find your way", () => {
   });
 
   test("Getting started reflects the client's own data and goes when done; Hide for now is for that user only", async ({ page, browser }) => {
-    test.setTimeout(90_000); // three people sign in
     await loginWithMfa(page);
     await page.goto(`/clients/${clientId}`);
     await expect(steps(page)).toHaveCount(5);

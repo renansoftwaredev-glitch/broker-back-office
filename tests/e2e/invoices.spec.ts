@@ -104,9 +104,6 @@ test.describe.serial("invoices", () => {
   });
 
   test("an owner gives the contact an address, then makes, changes and sends an invoice; the customer's page shows it", async ({ page, browser }) => {
-    // a stated budget (C140): settings, an address, the editor, a change, Send and the customer's page with axe, then a reload loop for
-    // "Invoice N opened"; under load (100% CPU from apps outside the build) that last loop ran out of the default 30 s once
-    test.setTimeout(60_000);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
     const details = page.getByRole("region", { name: "Details" });
@@ -463,9 +460,6 @@ test.describe.serial("invoices", () => {
   // Task 35: Repeat shows the next invoices' dates and amounts before sending; the list says how often and when the next is due, and it
   // can be stopped.
   test("an owner repeats an invoice every month, sees the next invoices before sending, then stops it", async ({ page }) => {
-    // a stated budget (Task 92-12 fix round 2): two deliberate 5 s holds of the editor's options (the C99 checks at 390 and 1440) plus
-    // the page builds of a run under load; at about 98% CPU it ran out of the default 30 s once
-    test.setTimeout(60_000);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
     // C99: with two tax rates, which wrap beside "Prices include tax" on a phone, then on a computer. The helper also waits for the editor's

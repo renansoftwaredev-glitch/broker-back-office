@@ -54,6 +54,9 @@ test.describe("sealed uploads", () => {
     const item = (title: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: title }) });
     const statements = item("Bank statements");
     const file = statements.getByLabel(LINK_COPY.uploadLabel);
+    // C553: after each upload the page draws itself again (router.refresh(): GET /d/<token>?_rsc=...). The test waits for that request to end
+    // before it goes on: a reload that cancels it makes Next.js navigate on its own, and Firefox then aborts the reload (NS_BINDING_ABORTED)
+    const redrawn = () => page.waitForEvent("requestfinished", (request) => request.url().includes(`/d/${seeded.token}?_rsc=`));
 
     await pick(page, file, { name: "photo.gif", mimeType: "image/gif", buffer: GIF });
     await statements.getByRole("button", { name: /^Upload/ }).click();
@@ -61,12 +64,16 @@ test.describe("sealed uploads", () => {
     await expect(file).toBeFocused();
 
     await pick(page, file, { name: "Chase statement March 2026.pdf", mimeType: "application/pdf", buffer: PDF });
+    let redraw = redrawn();
     await statements.getByRole("button", { name: /^Upload/ }).click();
     await expect(statements.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS }); // a seal, an upload and a check
+    await redraw;
     const id = item("A government ID");
     await pick(page, id.getByLabel(LINK_COPY.uploadLabel), { name: "IMG_0042.HEIC", mimeType: "image/heic", buffer: HEIC });
+    redraw = redrawn();
     await id.getByRole("button", { name: /^Upload/ }).click();
     await expect(id.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS });
+    await redraw;
 
     await page.reload();
     await hydrated(page);
