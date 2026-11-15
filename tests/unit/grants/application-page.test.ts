@@ -53,6 +53,16 @@ describe("FindingsTable fact state (Minor 5)", () => {
   it("shows the state the check read", () => expect(table("unconfirmed", "unconfirmed")).toContain("(not confirmed)"));
   it("says when the fact changed after the check", () => expect(table("confirmed", "unconfirmed")).toContain("(not confirmed when checked; confirmed now)"));
   it("a fact the check did not list reads as it is now", () => expect(table("confirmed", undefined)).toContain("(confirmed)"));
+  // Task 25 (T25-c): a staff entry's claim already starts with its question (claimFor), so the question is said once
+  it("names the fact's question once", () => {
+    const named = (claim: string) =>
+      text(renderToStaticMarkup(createElement(FindingsTable, {
+        findings: [finding], facts: new Map([[7, { id: 7, field_key: "state", claim, state: "confirmed" }]]), checkedStates: new Map(), links: { workspace: "/w", requirements: "/r" },
+      })));
+    expect(named("State: TX")).toContain("State: TX (confirmed)");
+    expect(named("State: TX")).not.toContain("State: State:");
+    expect(named("Based in Texas")).toContain("State: Based in Texas (confirmed)");
+  });
 });
 
 // Task 23b (ruling T23-e): an `other` rule is judged by hand on the page; the finding names its staff judgement and points to it

@@ -69,7 +69,9 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
             const state = then === fact.state ? stateWords(then) : `${stateWords(then)} when checked; ${stateWords(fact.state)} now`;
             // T23-e: a judgement's note is already the explanation's
             if (f.kind === "other") return <span>Staff judgement <span className="text-muted-foreground">({state})</span></span>;
-            return <span className="[overflow-wrap:anywhere]">{label}: {fact.claim} <span className="text-muted-foreground">({state})</span></span>;
+            // a staff entry's claim already starts with its question (claimFor); a document's is a sentence that needs it
+            const words = fact.claim.startsWith(`${label}: `) ? fact.claim : `${label}: ${fact.claim}`;
+            return <span className="[overflow-wrap:anywhere]">{words} <span className="text-muted-foreground">({state})</span></span>;
           },
         },
         { header: "Explanation", phone: "below", className: "md:min-w-56", cell: (f) => <span className="[overflow-wrap:anywhere]">{f.explanation}</span> },
