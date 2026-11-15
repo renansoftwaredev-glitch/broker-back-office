@@ -58,10 +58,14 @@ describe("filterEntries", () => {
   it("shows the things to do with no text, and nothing else", () => {
     expect(new Set(filterEntries(entries, "").map((e) => e.group))).toEqual(new Set(["Do something"]));
   });
-  it("always offers the things to do, those that match first", () => {
-    const found = filterEntries(entries, "mar").filter((e) => e.group === "Do something").map((e) => e.label);
-    expect(found).toContain("New workflow");
-    expect(filterEntries(entries, "import").filter((e) => e.group === "Do something")[0]!.label).toBe("Import contacts");
+  // UI-1 (EN858): typed words filter the things to do too; "lender" offers no unrelated action
+  it("offers only the things to do that match the words typed", () => {
+    const actions = (text: string) => filterEntries(entries, text).filter((e) => e.group === "Do something").map((e) => e.label);
+    expect(actions("lender")).toEqual([]);
+    expect(actions("mar")).toEqual([]);
+    expect(actions("import")).toEqual(["Import contacts"]);
+    expect(actions("workflow")).toEqual(["New workflow"]);
+    expect(actions("twilio")).toEqual(["Set up texting"]); // by another word for it
   });
 });
 

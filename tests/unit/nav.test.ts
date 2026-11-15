@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, menuHome, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, hasAudits, menuHome, NAV_COOKIE, navCookie, readNavCookie, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
 
 const labels = (groups: ReturnType<typeof clientMenu>) => groups.flatMap((g) => g.items.map((i) => i.label));
 
@@ -174,5 +174,33 @@ describe("settings", () => {
     expect(slugs(false)).not.toContain("data-sources");
     expect(slugs(true, false)).toEqual(expect.arrayContaining(["sending", "data-sources"]));
     expect(settingsFor({ admin: true, packKey: "ai-agency", own: true }).find((g) => g.label === "Prospecting")!.pages.map((p) => p.slug)).toEqual(["sending", "data-sources"]);
+  });
+});
+
+// UI-1 (EN858): the menu's groups fold and remember it, and a long client menu starts with Automate and Get paid folded, so a funding
+// client's whole menu fits a 1366x768 laptop without scrolling
+describe("folding the menu's groups", () => {
+  const links = (groups: ReturnType<typeof clientMenu>) => groups.reduce((n, g) => n + g.items.length, 0);
+  it("a long client menu (a funding client's, Trifecta's own) starts with Automate and Get paid folded; a shorter one starts open", () => {
+    const funding = clientMenu(7, { funding: true });
+    expect(links(funding)).toBe(17);
+    const open = (groups: ReturnType<typeof clientMenu>) => groups.filter((g) => g.label).map((g) => [g.label, groupOpen(g.label!, {}, links(groups), false)]);
+    expect(open(funding)).toEqual([["Funding", true], ["Customers", true], ["Automate", false], ["Get paid", false]]);
+    expect(open(clientMenu(7, { funding: false, audits: true, prospecting: true })).filter(([, o]) => !o).map(([l]) => l)).toEqual(["Automate", "Get paid"]);
+    expect(open(clientMenu(7, { funding: false })).every(([, o]) => o)).toBe(true);
+    expect(open(clientMenu(7, { funding: false, audits: true })).every(([, o]) => o)).toBe(true);
+    expect(agencyMenu({ offer: true, owner: true }).filter((g) => g.label).every((g) => groupOpen(g.label!, {}, links(agencyMenu({ offer: true, owner: true })), false))).toBe(true);
+  });
+  it("a group holding the page opens; the person's own choice wins over both", () => {
+    expect(groupOpen("Get paid", {}, 17, true)).toBe(true);
+    expect(groupOpen("Get paid", { "Get paid": true }, 17, false)).toBe(true);
+    expect(groupOpen("Customers", { Customers: false }, 12, true)).toBe(false);
+  });
+  it("keeps the choices in one cookie, and reads back only what it wrote", () => {
+    const cookie = navCookie({ Automate: true, "Get paid": false });
+    expect(cookie).toMatch(new RegExp(`^${NAV_COOKIE}=[^;]+; Path=/; Max-Age=31536000; SameSite=Lax$`));
+    expect(readNavCookie(decodeURIComponent(cookie.split(";")[0]!.slice(NAV_COOKIE.length + 1)))).toEqual({ Automate: true, "Get paid": false });
+    for (const raw of [undefined, "", "not json", "[1,2]", '{"Automate":"yes"}', "null"]) expect(readNavCookie(raw), String(raw)).toEqual({});
+    expect(readNavCookie('{"Automate":true,"x":1}')).toEqual({ Automate: true });
   });
 });

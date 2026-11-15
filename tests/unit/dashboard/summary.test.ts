@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { type DashboardInput, googleRatings, summarizeDashboard } from "@/lib/dashboard/summary";
 
-const p1 = { id: 1, name: "Service" };
-const p2 = { id: 2, name: "Install" };
+const p1 = { id: 1, name: "Service", key: "service" };
+const p2 = { id: 2, name: "Install", key: "install" };
 const stage = (id: number, pipeline_id: number, kind = "open") => ({ id, name: `Stage ${id}`, kind, pipeline_id });
 const s1 = stage(10, 1);
 const s2 = stage(11, 1);
-const empty: DashboardInput = { pipelines: [p1], stages: [s1, s2], openDeals: [], wonValues: [], leadSources: [] };
+const empty: DashboardInput = { pipelines: [p1], stages: [s1, s2], openDeals: [], wonValues: [], leadSources: [], packKey: "hvac" };
 const deal = (pipeline_id: number, stage_id: number, value_cents: number) => ({ pipeline_id, stage_id, value_cents });
 
 describe("summarizeDashboard", () => {
@@ -56,11 +56,25 @@ describe("summarizeDashboard", () => {
       name: "Service",
       deals: 3,
       valueCents: 450,
+      others: 1,
       stages: [
         { id: 10, name: "Stage 10", deals: 1, valueCents: 100 },
         { id: 11, name: "Stage 11", deals: 2, valueCents: 350 },
       ],
     });
+  });
+
+  // UI-1 (EN858): a funding client's card is Business funding, and the card says how many open deals sit in other pipelines, so it adds
+  // up to the open deals counted above it
+  it("a funding client's stage panel is Business funding, with the open deals of its other pipelines counted beside it", () => {
+    const sales = { id: 1, name: "Sales", key: "sales" };
+    const funding = { id: 3, name: "Business funding", key: "business_funding" };
+    const stages = [stage(10, 1), stage(30, 3), stage(31, 3)];
+    const input = { ...empty, packKey: "funding", pipelines: [sales, funding], stages, openDeals: [deal(3, 30, 5000), deal(3, 31, 2500), deal(1, 10, 100)] };
+    const summary = summarizeDashboard(input);
+    expect(summary.pipeline).toMatchObject({ id: 3, name: "Business funding", deals: 2, valueCents: 7500, others: 1 });
+    expect(summary.open.deals).toBe(summary.pipeline!.deals + summary.pipeline!.others);
+    expect(summarizeDashboard({ ...input, packKey: "hvac" }).pipeline).toMatchObject({ id: 1, name: "Sales", deals: 1, others: 2 });
   });
 });
 

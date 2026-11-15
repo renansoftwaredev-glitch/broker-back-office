@@ -101,6 +101,15 @@ describe("the header and the headline card", () => {
     expect(facts[0]!.filter((p) => p.strong).map((p) => p.text)).toEqual(["20 files", "$1,320,000"]);
   });
 
+  // UI-1 (EN858): "1 file is open" opens the open files (the board it is given); no files, no link
+  test("the open files' count links to them", () => {
+    const board = "/clients/7/pipelines?pipeline=3";
+    expect(headlineFacts(7, ROUTE, board)[0]![0]).toEqual({ text: "20 files", strong: true, href: board });
+    expect(headlineFacts(7, { ...STAFF, open: { files: 1, asked_cents: 0 }, stuck: { files: 0, oldest: null } }, board)[0]![0]).toEqual({ text: "1 file", strong: true, href: board });
+    expect(headlineFacts(7, { ...STAFF, open: { files: 0, asked_cents: 0 }, stuck: { files: 0, oldest: null } }, board)[0]!.some((p) => p.href)).toBe(false);
+    expect(headlineFacts(7, ROUTE).flat().some((p) => p.href)).toBe(false);
+  });
+
   test("C437: 'sat N days' only when the stage is a reason; else that reason's words from the needs-you card", () => {
     const decision: HqRoute = {
       ...ROUTE,
@@ -387,5 +396,6 @@ test("fix round 1's words pass the claims check", () => {
     HQ_WORDS.join,
     HQ_WORDS.joinLead,
   ];
+  expect(HQ_WORDS.joinLead).toBe("Its requirements match your broker profile."); // UI-1: no "entry gates"
   for (const line of lines) expect(claimProblems(line), line).toEqual([]);
 });

@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadBroker } from "@/lib/data/lenders";
 import type { Database } from "@/lib/database.types";
-import { figureWords } from "@/lib/funding/lenders";
+import { figureItems } from "@/lib/funding/lenders";
 import type { MarkFundedSummary } from "@/lib/funding/money";
 import { localDate } from "@/lib/time";
 import { Fixture, localAdmin, ok, removeUser, signedInMember } from "./db";
@@ -118,5 +118,5 @@ test("concurrent Mark funded calls create one fee line", async () => {
   // carry 3: the broker profile counts it, in dollars
   const { figures } = await loadBroker(admin, clientId, today);
   expect(figures.funded30dCents).toBe(5_000_000);
-  expect(figureWords(figures)).toContain("Funded in the last 30 days $50,000 · in 90 days $50,000");
+  expect(figureItems(figures).slice(1, 3)).toEqual([["Funded, last 30 days", "$50,000"], ["Funded, last 90 days", "$50,000"]]);
 });

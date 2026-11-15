@@ -10,6 +10,7 @@ import {
   freeName,
   BOARD_WORDS,
   bookedWords,
+  cardDetail,
   cellPreset,
   freeCells,
   lanes,
@@ -143,6 +144,21 @@ describe("calendar board", () => {
     expect(appointmentName({ ...a, left: true })).toBe("Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, assigned to someone who left this account, booked");
     // Task R5d-4: its status as the client says it (one of its own, or a renamed main status)
     expect(appointmentName({ ...a, statusName: "On the way" })).toBe("Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, on the way");
+  });
+
+  // UI-1 (EN858): a card names the service and the contact, never the person's email; the filter's choice says what it means
+  it("a card's line beside the time is the service, else the title under the contact's name", () => {
+    const base = { title: "Furnace tune-up", contact: { id: 1, name: "Terrence Sandoval", phone: null, email: null }, service: null };
+    expect(cardDetail({ ...base, service: { id: 4, name: "Diagnostic visit", price: "$89" } })).toBe("Diagnostic visit");
+    expect(cardDetail(base)).toBe("Furnace tune-up");
+    expect(cardDetail({ ...base, contact: null })).toBeNull(); // the title already leads the card
+    const a = {
+      title: "Furnace tune-up", status: "booked", statusName: "Booked", day: "2026-10-22", when: "8:00 to 9:00 AM", startsAt: "2026-10-22T13:00:00.000Z",
+      contact: base.contact, calendar: { id: 2, name: "Service menu", color: "blue" }, person: { userId: "m", email: "marcus@example.test" },
+      service: { id: 4, name: "Diagnostic visit", price: "$89" },
+    };
+    expect(appointmentName(a)).toBe("Terrence Sandoval, Diagnostic visit, Service menu, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, booked");
+    expect(BOARD_WORDS.noCalendar).toBe("Not on a calendar");
   });
 
   it("reads ids in chunks, and says when a view stopped at its cap (fix round 1, M5)", () => {

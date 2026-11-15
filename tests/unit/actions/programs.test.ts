@@ -16,7 +16,7 @@ import { type ProgramCardData, ProgramRow } from "@/components/funding/program-c
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { type BrokerProfileInput, markProgramSubmitted, openLastFour, saveBrokerProfile, startProgram } from "@/lib/actions/programs";
 import { claimProblems } from "@/lib/funding/claims";
-import { FUNDED_30D_LABEL, figureWords, followUpWords, NOT_ON_FILE, PACK_FROM, packAnswers, PROGRAM_WORDS, PRODUCTS_HEADING, replyWords } from "@/lib/funding/lenders";
+import { FUNDED_30D_LABEL, figureItems, followUpWords, NOT_ON_FILE, PACK_FROM, packAnswers, PROGRAM_WORDS, PRODUCTS_HEADING, replyWords } from "@/lib/funding/lenders";
 import { NO_REPLY_BUSINESS_DAYS } from "@/lib/funding/thresholds";
 import { type BrokerFigures, DIRECTORY } from "@/lib/funding/programs";
 import { fake, failure } from "./fake-supabase";
@@ -257,11 +257,16 @@ describe("packAnswers", () => {
     expect(packAnswers(ameris.questions, facts).map((a) => a.kind)).toEqual(["kit", "kit", "kit"]);
   });
 
-  test("figures in words, and the reply time as stated or not stated", () => {
-    expect(figureWords(figures)).toBe(
-      "Months in business 7 · Funded in the last 30 days $120,000 · in 90 days $300,000 · Submissions in the last 30 days 4 · Lender relationships 2",
-    );
-    expect(figureWords({ ...figures, monthsInBusiness: null })).toMatch(/^Months in business not on file · /);
+  // UI-1 (EN858): the figures as one compact summary row, each a label and its value
+  test("figures as labels and values, and the reply time as stated or not stated", () => {
+    expect(figureItems(figures)).toEqual([
+      ["Months in business", "7"],
+      ["Funded, last 30 days", "$120,000"],
+      ["Funded, last 90 days", "$300,000"],
+      ["Submissions, last 30 days", "4"],
+      ["Lender relationships", "2"],
+    ]);
+    expect(figureItems({ ...figures, monthsInBusiness: null })[0]).toEqual(["Months in business", "Not on file"]);
     expect(replyWords(null, "1 business day")).toBe("1 business day");
     expect(replyWords(4, "4 hours")).toBe("4 hours");
     expect(replyWords(48, null)).toBe("48 hours");
