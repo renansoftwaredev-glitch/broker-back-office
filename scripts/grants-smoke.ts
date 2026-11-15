@@ -1,0 +1,543 @@
+// Usage: npx tsx --conditions=react-server scripts/grants-smoke.ts --target local
+// LOCAL ONLY. Grant intelligence Task 26 (spec §13.1; R5, F4): the live smoke run, run by hand. It checks the real Grants.gov legacy API
+// against the mappers and one real sync page against this worktree's local database, then writes docs/grants/smoke/<UTC date>.md.
+// (--conditions=react-server: the sync job imports "server-only", which throws outside a server build.)
+//  * Refuses, before any client exists and before any request: unless NEXT_PUBLIC_SUPABASE_URL (and SUPABASE_URL when set) is a local
+//    address; then while any grants base-URL override is set, even to the vendor's own origin (F4: a live run reaches only the real
+//    origin); then unless localServiceClient confirms the API port of supabase/config.toml and the running stack's own key.
+//  * Every request passes a guard that allows only the legacy API's search2 and fetchOpportunity, the details call grants.gov's record page
+//    makes for a numeric id (Task 15 report), the record pages, Simpler's search and detail, SAM.gov's search and listing pages, and the
+//    local Supabase API. An attachment file is never requested.
+//  * Writes only what one syncGrantsGov page writes (live rows from https://api.grants.gov). The page-2 job that page queues is removed
+//    when this run queued it, so the local worker reads no more pages.
+//  * Simpler.Grants.gov and SAM.gov run only when their key is set (SIMPLER_GRANTS_API_KEY, SAM_API_KEY, after .env.local), with at most
+//    3 SAM.gov API calls (10 a day without a SAM.gov role). No model is called.
+//  * No env value is printed or written: the report is refused if it would hold a key-like value from the environment.
+// Exit: 0 when no check failed, 1 when one did (the report is written either way), 2 on a bad argument or a refusal (nothing was called).
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { mapDetail, mapSearchHit } from "@/lib/grants/connectors/grants-gov-legacy";
+import { mapDetail as mapSimplerDetail, simplerBackend } from "@/lib/grants/connectors/grants-gov-simpler";
+import type { NormalizedOpportunity, SearchOpportunity } from "@/lib/grants/connectors/normalized";
+import { mapListing } from "@/lib/grants/connectors/sam-listings";
+import type { Admin } from "@/lib/grants/jobs/queue";
+import { syncGrantsGov } from "@/lib/grants/jobs/sync-grants-gov";
+import { isLocalUrl, localServiceClient } from "./shared";
+
+export const COMMAND = "npx tsx --conditions=react-server scripts/grants-smoke.ts --target local";
+const LEGACY = "https://api.grants.gov";
+const SIMPLER = "https://api.simpler.grants.gov";
+const SAM = "https://api.sam.gov";
+// The call grants.gov's record page makes for a numeric id (its own script, Task 15 report): the page itself is a shell that answers 200
+const DETAILS = "https://apply07.grants.gov/grantsws/rest/opportunity/details";
+const UA = { "User-Agent": "TrifectaCRM-grants/1.0" };
+const GRANTS_OVERRIDES = ["GRANTS_GOV_BASE_URL", "SIMPLER_GRANTS_BASE_URL", "SAM_BASE_URL"] as const;
+// Task 15 review Minors 2 and 3: a posted hit whose search closeDate was "" (tests/fixtures/grants/grants-gov/search2-posted-page2.json)
+const EMPTY_CLOSE = { id: "103313", number: "NOAA-OAR-CPO-2012-2003041" };
+const FIVE_MINUTES = 5 * 60_000;
+const TIMEOUT_MS = 60_000;
+const MIGRATION = "supabase/migrations/20261114001300_grants_opportunities.sql";
+const ALLOWED: readonly (readonly [string, RegExp])[] = [
+  [LEGACY, /^\/v1\/api\/(search2|fetchOpportunity)$/],
+  ["https://apply07.grants.gov", /^\/grantsws\/rest\/opportunity\/details$/],
+  ["https://grants.gov", /^\/search-results-detail\/\d{1,12}$/],
+  [SIMPLER, /^\/v1\/opportunities\/(search|\d{1,12})$/],
+  [SAM, /^\/assistance-listings\/v1\/search$/],
+  ["https://sam.gov", /^\/fal\/[0-9A-Za-z-]{8,64}\/view$/],
+];
+
+type Env = Readonly<Record<string, string | undefined>>;
+export type Check = { name: string; result: "pass" | "fail" | "not run" | "owed"; detail: string };
+export type Call = { step: string; method: string; endpoint: string; at: string; status: number | string };
+export type Coverage = { id: string; from: string; present: string[]; missing: string[] };
+export type Run = { date: string; startedAt: string; finishedAt: string; checks: Check[]; calls: Call[]; coverage: Coverage[]; notes: string[] };
+export type SyncRow = { source_id: string; data_origin: string; retrieved_from: string | null; retrieved_at: string };
+
+// ---------------------------------------------------------------- pure parts (tests/unit/grants/smoke-report.test.ts)
+
+const empty = (v: unknown): boolean => v == null || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** The grants base-URL overrides that are set (blank reads as unset); a live run refuses to start while any is. */
+export const refusedOverrides = (env: Env): string[] => GRANTS_OVERRIDES.filter((name) => !empty(env[name]));
+
+/** A key from the environment, trimmed; null when unset or blank. */
+export const keyOf = (env: Env, name: string): string | null => env[name]?.trim() || null;
+
+/** Every key-like value in the environment (a name with KEY, SECRET, TOKEN or PASSWORD, 8 characters or more), trimmed. */
+export const secretValues = (env: Env): string[] =>
+  Object.entries(env).flatMap(([name, v]) => (/KEY|SECRET|TOKEN|PASSWORD/i.test(name) && (v?.trim().length ?? 0) >= 8 ? [v!.trim()] : []));
+
+/** Throws, quoting nothing, when the text holds one of the values. */
+export function assertNoSecrets(text: string, secrets: readonly string[]): void {
+  if (secrets.some((s) => text.includes(s))) throw new Error("The text holds a key value from the environment, so it is not written or printed.");
+}
+
+/** Whether the smoke run may request this address: the listed endpoints and pages, and the local Supabase API (exact origin). */
+export function allowedRequest(url: string, localOrigin: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const u = new URL(url);
+  return u.origin === localOrigin || ALLOWED.some(([origin, path]) => u.origin === origin && path.test(u.pathname));
+}
+
+/** private.grant_opportunity_fields() as the migration states it: the fields every source record maps to. */
+export function opportunityFields(sql: string): string[] {
+  const body = /create function private\.grant_opportunity_fields\(\)[\s\S]*?select array\[([\s\S]*?)\];/.exec(sql)?.[1];
+  if (!body) throw new Error(`Could not read private.grant_opportunity_fields() from ${MIGRATION}`);
+  return [...body.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!);
+}
+
+/** The fields a record states (false and 0 included) and the ones it does not (null, blank, an empty list or left out), in `fields` order. */
+export function fieldCoverage(record: Readonly<Record<string, unknown>>, fields: readonly string[]): { present: string[]; missing: string[] } {
+  return { present: fields.filter((f) => !empty(record[f])), missing: fields.filter((f) => empty(record[f])) };
+}
+
+/**
+ * A search record against the detail of the same record, over `fields`: blanked (the search carries an empty value where the detail states
+ * one: the T15-h rule says never), differs (the daily search and the detail fetch would overwrite each other) and omitted (the search
+ * leaves the key out, so the stored detail value stays). A field neither states is not listed.
+ */
+export function compareSearchDetail(search: Readonly<Record<string, unknown>>, detail: Readonly<Record<string, unknown>>, fields: readonly string[]) {
+  const out = { blanked: [] as string[], differs: [] as string[], omitted: [] as string[] };
+  for (const f of fields) {
+    if (!(f in search)) {
+      if (!empty(detail[f])) out.omitted.push(f);
+    } else if (empty(search[f])) {
+      if (!empty(detail[f])) out.blanked.push(f);
+    } else if (!same(search[f], detail[f])) out.differs.push(f);
+  }
+  return out;
+}
+
+/** What is wrong with the rows the sync page wrote: each id needs a live row from the legacy origin, retrieved within 5 minutes of `now`. */
+export function checkSyncRows(ids: readonly string[], rows: readonly SyncRow[], now: number): string[] {
+  if (ids.length === 0) return ["the sync page returned no record to check"];
+  const byId = new Map(rows.map((r) => [r.source_id, r]));
+  return ids.flatMap((id) => {
+    const r = byId.get(id);
+    if (!r) return [`${id}: no row`];
+    const out: string[] = [];
+    if (r.data_origin !== "live") out.push(`${id}: data_origin is ${r.data_origin}, not live`);
+    if (r.retrieved_from !== LEGACY) out.push(`${id}: retrieved_from is ${r.retrieved_from}, not ${LEGACY}`);
+    if (!(Math.abs(now - Date.parse(r.retrieved_at)) <= FIVE_MINUTES)) out.push(`${id}: retrieved_at ${r.retrieved_at} is not within 5 minutes of the check`);
+    return out;
+  });
+}
+
+const cell = (s: string | number): string => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+const row = (cells: (string | number)[]): string => `| ${cells.map(cell).join(" | ")} |`;
+
+/** The report as markdown: header and counts, one row per check, every endpoint called, and the fields present and missing per record. */
+export function renderReport(run: Run): string {
+  const count = (r: Check["result"]) => run.checks.filter((c) => c.result === r).length;
+  const result = (c: Check) => (c.result === "fail" ? "FAIL" : c.result === "not run" ? `not run: ${c.detail}` : c.result);
+  return [
+    `# Grants smoke run, ${run.date}`,
+    "",
+    `- Command: \`${COMMAND}\``,
+    `- Started ${run.startedAt}, finished ${run.finishedAt} (UTC).`,
+    "- Database: this worktree's local Supabase stack (the local-only guard passed first).",
+    `- Result: ${count("pass")} pass, ${count("fail")} fail, ${count("not run")} not run, ${count("owed")} owed.`,
+    "- No key value is written here: keys are reported only as set or not set.",
+    "",
+    "## Checks",
+    "",
+    row(["#", "Check", "Result", "Detail"]),
+    row(["---", "---", "---", "---"]),
+    ...run.checks.map((c, i) => row([i + 1, c.name, result(c), c.result === "not run" ? "" : c.detail])),
+    "",
+    "## Endpoints called",
+    "",
+    ...(run.calls.length === 0
+      ? ["No endpoint was called."]
+      : [row(["Step", "Method", "Endpoint", "Time (UTC)", "HTTP"]), row(["---", "---", "---", "---", "---"]), ...run.calls.map((c) => row([c.step, c.method, c.endpoint, c.at, c.status]))]),
+    "",
+    "## Fields per record",
+    "",
+    row(["Record", "From", "Fields present", "Present", "Missing"]),
+    row(["---", "---", "---", "---", "---"]),
+    ...run.coverage.map((c) => row([c.id, c.from, c.present.length, c.present.join(", ") || "none", c.missing.join(", ") || "none"])),
+    "",
+    ...(run.notes.length > 0 ? ["## Notes", "", ...run.notes.map((n) => `- ${n.replace(/\r?\n/g, " ")}`), ""] : []),
+  ].join("\n");
+}
+
+// ---------------------------------------------------------------- the live run
+
+class Refusal extends Error {}
+class RefusedRequest extends Error {}
+type Ctx = { run: Run; step: string; tap: string[] | null; refused: string[] };
+type Answer = { status: number | string; text: string; json: unknown; headers: Headers | null };
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+// origin and path only, never the query: SAM.gov's key travels in it
+const endpointOf = (url: string): string => (URL.canParse(url) ? `${new URL(url).origin}${new URL(url).pathname}` : "an address that is not a URL");
+const failureOf = (error: unknown): string =>
+  error instanceof RefusedRequest ? "refused by the smoke run's list"
+    : error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError") ? "timeout" : "network error";
+const show = (v: unknown): string => {
+  const s = JSON.stringify(v) ?? "undefined";
+  return s.length > 80 ? `${s.slice(0, 77)}...` : s;
+};
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
+
+const LegacyEnvelope = z.object({ errorcode: z.number(), data: z.unknown() });
+const SearchData = z.object({
+  hitCount: z.number(), oppHits: z.array(z.unknown()), fundingCategories: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+});
+const Categories = z.object({ fundingActivityCategories: z.array(z.object({ id: z.string(), description: z.string().optional() })).optional() });
+const DetailCategories = z.object({ docType: z.string().optional(), synopsis: Categories.optional(), forecast: Categories.optional() });
+const HitClose = z.object({ id: z.string(), closeDate: z.unknown() });
+const SimplerSearch = z.object({ data: z.array(z.object({ summary: z.object({ funding_categories: z.array(z.string()).nullish() }).nullish() }).passthrough()) });
+const SimplerRaw = z.object({
+  agency_code: z.string().nullish(),
+  attachments: z.array(z.object({ download_path: z.string().nullish() }).passthrough()).nullish(),
+  summary: z.object({ funding_categories: z.array(z.string()).nullish() }).passthrough().nullish(),
+}).passthrough();
+const SamEnvelope = z.object({ totalRecords: z.number(), pageSize: z.number(), pageNumber: z.number(), assistanceListingsData: z.array(z.unknown()) });
+
+/** Every request from here on passes allowedRequest; the ones outside the local database are logged (origin and path, time, status). */
+function guardFetch(ctx: Ctx, localOrigin: string): void {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!allowedRequest(url, localOrigin)) {
+      ctx.refused.push(endpointOf(url));
+      throw new RefusedRequest(`Refused a request outside the smoke run's list: ${endpointOf(url)}`);
+    }
+    if (new URL(url).origin === localOrigin) return real(input, init);
+    const call: Call = { step: ctx.step, method: init?.method ?? (input instanceof Request ? input.method : "GET"), endpoint: endpointOf(url), at: new Date().toISOString(), status: "no answer" };
+    ctx.run.calls.push(call);
+    try {
+      const response = await real(input, init);
+      call.status = response.status;
+      if (ctx.tap) ctx.tap.push(await response.clone().text()); // a connector's own call, read here as well (the sync's search2, Simpler's search)
+      return response;
+    } catch (error) {
+      call.status = failureOf(error);
+      throw error;
+    }
+  }) as typeof fetch;
+}
+
+async function request(ctx: Ctx, step: string, url: string, init: { method?: "GET" | "POST"; body?: string; headers?: Record<string, string> } = {}): Promise<Answer> {
+  ctx.step = step;
+  try {
+    const response = await fetch(url, { method: init.method ?? "GET", headers: { ...UA, ...init.headers }, body: init.body, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const text = await response.text();
+    return { status: response.status, text, json: parseJson(text), headers: response.headers };
+  } catch (error) {
+    return { status: failureOf(error), text: "", json: undefined, headers: null };
+  }
+}
+
+/** A legacy call's `data` when its own error code says it worked, else undefined. */
+async function legacy(ctx: Ctx, step: string, path: "search2" | "fetchOpportunity", body: object): Promise<{ answer: Answer; data: unknown }> {
+  const answer = await request(ctx, step, `${LEGACY}/v1/api/${path}`, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+  const envelope = LegacyEnvelope.safeParse(answer.json);
+  return { answer, data: answer.status === 200 && envelope.success && envelope.data.errorcode === 0 ? envelope.data.data : undefined };
+}
+
+async function smoke(ctx: Ctx, admin: Admin, keys: { simpler: string | null; sam: string | null }): Promise<void> {
+  const { run } = ctx;
+  const check = (name: string, ok: boolean, detail: string) => run.checks.push({ name, result: ok ? "pass" : "fail", detail });
+  const notRun = (name: string, reason: string) => run.checks.push({ name, result: "not run", detail: reason });
+  const fields = opportunityFields(readFileSync(MIGRATION, "utf8"));
+  const cover = (id: string, from: string, record: Readonly<Record<string, unknown>>) => run.coverage.push({ id, from, ...fieldCoverage(record, fields) });
+  run.notes.push(`SIMPLER_GRANTS_API_KEY ${keys.simpler ? "set" : "not set"}; SAM_API_KEY ${keys.sam ? "set" : "not set"}.`);
+
+  // 1. One real sync page into the local database, on the legacy backend (its origin is the one checked; Simpler is checked on its own below)
+  ctx.step = "sync page 1";
+  const since = new Date().toISOString();
+  const nextKey = `sync_grants_gov:${since.slice(0, 10)}:2`;
+  const held = await admin.from("grant_jobs").select("id").eq("dedupe_key", nextKey).in("status", ["queued", "running"]).limit(1);
+  if (held.error) throw dbError("read the job queue", held.error);
+  const simplerKey = process.env.SIMPLER_GRANTS_API_KEY;
+  delete process.env.SIMPLER_GRANTS_API_KEY;
+  ctx.tap = [];
+  let syncError: string | null = null;
+  try {
+    await syncGrantsGov({ id: 0, kind: "sync_grants_gov", payload: { page: 1, since }, client_id: null, attempts: 0 }, { admin, deadline: Date.now() + 35_000 });
+  } catch (error) {
+    syncError = messageOf(error);
+  } finally {
+    if (simplerKey !== undefined) process.env.SIMPLER_GRANTS_API_KEY = simplerKey;
+  }
+  const tapped = ctx.tap.at(-1); // the last search2 answer, after any retry
+  ctx.tap = null;
+  check("syncGrantsGov page 1 into the local database (legacy backend)", syncError === null, syncError ?? "finished");
+  if (held.data.length > 0) run.notes.push(`Page 2's job (${nextKey}) was queued before this run; it was left as it is.`);
+  else {
+    const removed = await admin.from("grant_jobs").delete().eq("dedupe_key", nextKey).eq("status", "queued").select("id");
+    if (removed.error) throw dbError("remove the page-2 job", removed.error);
+    if (removed.data.length > 0) run.notes.push(`The sync page queued page 2 (${nextKey}); this run removed that job, so the local worker reads no more pages.`);
+  }
+
+  // 2. The sync's own search2 call (posted and forecasted, 25 rows) is the run's search: the rows checked are exactly the ones it wrote
+  const envelope = LegacyEnvelope.safeParse(parseJson(tapped ?? ""));
+  const page = envelope.success && envelope.data.errorcode === 0 ? SearchData.safeParse(envelope.data.data).data : undefined;
+  const hits = page?.oppHits ?? [];
+  const searchRecords = hits.map((h) => mapSearchHit(h, null)).filter((r) => r !== null);
+  check("search2, posted and forecasted, 25 rows (the sync's own call)", !!page && hits.length === Math.min(25, page.hitCount) && hits.length > 0 && searchRecords.length === hits.length,
+    page ? `hitCount ${page.hitCount}, ${hits.length} hits, ${searchRecords.length} mapped, ${hits.length - searchRecords.length} skipped` : "no search2 answer was read");
+  for (const r of searchRecords) cover(r.source_id, "search2 hit (sync page 1)", r);
+
+  const ids = searchRecords.map((r) => r.source_id);
+  let rows: (SyncRow & { official_url: string })[] = [];
+  if (ids.length > 0) {
+    const read = await admin.from("grant_opportunities").select("source_id, data_origin, retrieved_from, retrieved_at, official_url").eq("source_key", "grants_gov").in("source_id", ids);
+    if (read.error) throw dbError("read the synced rows", read.error);
+    rows = read.data;
+  }
+  const rowFailures = checkSyncRows(ids, rows, Date.now());
+  check(`every synced row is live, retrieved_from ${LEGACY}, retrieved within 5 minutes`, rowFailures.length === 0,
+    rowFailures.length > 0 ? rowFailures.join("; ") : `${rows.length} rows: ${ids.join(", ")}`);
+
+  // 3. Three fetchOpportunity calls: a posted hit of the page, a closed record (T15 Minor 3) and 103313, whose search closeDate was "" (T15-h)
+  const closedSearch = await legacy(ctx, "closed record: search2", "search2", { oppStatuses: "closed", rows: 1 });
+  const closedHit = SearchData.safeParse(closedSearch.data).data?.oppHits[0];
+  const emptySearch = await legacy(ctx, `${EMPTY_CLOSE.id}: search2`, "search2", { keyword: EMPTY_CLOSE.number, oppStatuses: "forecasted|posted|closed|archived", rows: 25 });
+  const emptyHit = SearchData.safeParse(emptySearch.data).data?.oppHits.find((h) => HitClose.safeParse(h).data?.id === EMPTY_CLOSE.id);
+  const closed = closedHit === undefined ? null : mapSearchHit(closedHit, null);
+  const emptyRecord = emptyHit === undefined ? null : mapSearchHit(emptyHit, null);
+  const posted = searchRecords.find((r) => r.source_status === "posted" && r.close_date) ?? null;
+  const targets: { label: string; id: string | null; search: SearchOpportunity | null; status?: string; why: string }[] = [
+    { label: "posted, from the sync page", id: posted?.source_id ?? null, search: posted, why: "no posted hit with a close date on the page" },
+    { label: "closed", id: closed?.source_id ?? null, search: closed, status: "closed", why: `closed search2: HTTP ${closedSearch.answer.status}, no hit that maps` },
+    { label: 'search closeDate ""', id: EMPTY_CLOSE.id, search: emptyRecord, why: `search2 for ${EMPTY_CLOSE.number} did not return ${EMPTY_CLOSE.id}` },
+  ];
+  const keySet = [...fields, "source_key", "source_id", "raw"].sort();
+  const details: NormalizedOpportunity[] = [];
+  const categoryWords: { record: string; id: string; description: string }[] = [];
+  const blanked: string[] = [];
+  const omissions: string[] = [];
+  let compared = 0;
+  for (const t of targets) {
+    if (t.id === null) {
+      notRun(`fetchOpportunity (${t.label})`, t.why);
+      continue;
+    }
+    const fetched = await legacy(ctx, `${t.id}: fetchOpportunity`, "fetchOpportunity", { opportunityId: Number(t.id) });
+    const detail = fetched.data === undefined ? null : mapDetail(fetched.data, null);
+    const keysOk = detail !== null && same(Object.keys(detail).sort(), keySet);
+    check(`fetchOpportunity ${t.id} (${t.label}) maps, with every upsert field${t.status ? `, status ${t.status}` : ""}`,
+      detail?.source_id === t.id && keysOk && (!t.status || detail.source_status === t.status),
+      `HTTP ${fetched.answer.status}${detail ? `, source_status ${detail.source_status}, ${fieldCoverage(detail, fields).present.length} of ${fields.length} fields stated${keysOk ? "" : ", keys differ from the upsert's"}` : ", did not map"}`);
+    if (!detail) continue;
+    details.push(detail);
+    cover(t.id, "fetchOpportunity", detail);
+    const d = DetailCategories.safeParse(fetched.data).data;
+    for (const c of (d?.docType === "forecast" ? d.forecast : d?.synopsis)?.fundingActivityCategories ?? []) {
+      if (c.description) categoryWords.push({ record: t.id, id: c.id, description: c.description });
+    }
+    if (!t.search) {
+      notRun(`search and detail agree: ${t.id}`, t.why);
+      continue;
+    }
+    compared++;
+    if (t.search !== posted) cover(t.id, "search2 hit", t.search); // the page's own hits are covered above
+    const c = compareSearchDetail(t.search, detail, fields);
+    const differs = c.differs.map((f) => `${f}: search ${show(t.search![f as keyof SearchOpportunity])}, detail ${show(detail[f as keyof NormalizedOpportunity])}`);
+    check(`search and detail agree: ${t.id} (${t.label})`, c.differs.length === 0,
+      `${differs.length > 0 ? `differs: ${differs.join("; ")}; ` : ""}left out by the search: ${c.omitted.join(", ") || "none"}`);
+    if (c.blanked.length > 0) blanked.push(`${t.id} blanks ${c.blanked.join(", ")}`);
+    if (t.id === EMPTY_CLOSE.id) {
+      omissions.push(`${t.id}: search closeDate ${show(HitClose.safeParse(emptyHit).data?.closeDate)}, the search record ${"close_date" in t.search ? `carries close_date ${show(t.search.close_date)}` : "leaves close_date out"}, the detail's close_date is ${show(detail.close_date)}`);
+    }
+  }
+  if (compared === 0) notRun("a search never blanks a detail value (T15-h)", "no search and detail pair to compare");
+  else check("a search never blanks a detail value (T15-h)", blanked.length === 0, [`${compared} pairs compared`, ...blanked, ...omissions].join("; "));
+
+  // 4. The official pages, and the details call the record page makes (the page is a shell: a 200 alone proves little)
+  const pages = [...new Set([...rows.map((r) => r.official_url), ...details.map((d) => d.official_url)])];
+  const badPages: string[] = [];
+  for (const url of pages) {
+    const a = await request(ctx, "official pages", url);
+    if (a.status !== 200) badPages.push(`${url}: HTTP ${a.status}`);
+  }
+  check("each record's official_url answers HTTP 200", pages.length > 0 && badPages.length === 0,
+    badPages.length > 0 ? badPages.join("; ") : `${pages.length} of ${pages.length} pages answered 200`);
+  for (const d of details) {
+    const a = await request(ctx, `${d.source_id}: record page's details call`, DETAILS, {
+      method: "POST", body: new URLSearchParams({ oppId: d.source_id }).toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+    const body = z.object({ id: z.union([z.number(), z.string()]), opportunityNumber: z.string().nullish() }).safeParse(a.json).data;
+    check(`the record page's details call returns record ${d.source_id}`, a.status === 200 && String(body?.id) === d.source_id,
+      `HTTP ${a.status}${body ? `, id ${body.id}, number ${body.opportunityNumber ?? "none"} (fetchOpportunity: ${d.opportunity_number ?? "none"})` : ", no record id in the answer"}`);
+  }
+
+  // 5. Funding-category words: fetchOpportunity's descriptions against search2's facet labels, which name every category
+  const labels = new Map((page?.fundingCategories ?? []).map((c) => [c.value, c.label]));
+  if (labels.size > 0) run.notes.push(`search2's funding-category labels (code: label): ${[...labels].map(([v, l]) => `${v}: ${l}`).join("; ")}.`);
+  if (categoryWords.length === 0 || labels.size === 0) notRun("fetchOpportunity's funding-category words equal search2's labels", "no category words or no facet labels this run");
+  else {
+    const off = categoryWords.filter((w) => labels.get(w.id) !== w.description);
+    check("fetchOpportunity's funding-category words equal search2's labels", off.length === 0,
+      categoryWords.map((w) => `${w.record} ${w.id} "${w.description}"${labels.get(w.id) === w.description ? "" : ` (label ${show(labels.get(w.id) ?? null)})`}`).join("; "));
+  }
+
+  // 6. Simpler.Grants.gov, only with its key
+  const SIMPLER_CHECKS = ["Simpler search page", "Simpler detail", "Simpler agency_code has the legacy form", "Simpler download_path shape (read from JSON, never fetched)",
+    "Simpler funding-category words", "Simpler updated_at across two days"];
+  if (!keys.simpler) for (const name of SIMPLER_CHECKS) notRun(name, "key not set");
+  else {
+    ctx.step = "Simpler search";
+    ctx.tap = [];
+    let found: SearchOpportunity[] = [];
+    try {
+      const result = await simplerBackend(keys.simpler).search(1); // the connector's own request (page 1, 100 rows, posted and forecasted)
+      found = result.records;
+      check(SIMPLER_CHECKS[0]!, result.records.length > 0 && result.skipped === 0, `total ${result.total}, ${result.records.length} mapped, ${result.skipped} skipped`);
+    } catch (error) {
+      check(SIMPLER_CHECKS[0]!, false, messageOf(error));
+    }
+    const pageCodes = (SimplerSearch.safeParse(parseJson(ctx.tap.at(-1) ?? "")).data?.data ?? []).flatMap((i) => i.summary?.funding_categories ?? []);
+    ctx.tap = null;
+    const legacyPosted = details.find((d) => d.source_id === posted?.source_id);
+    if (!legacyPosted) for (const name of SIMPLER_CHECKS.slice(1, 5)) notRun(name, "no posted record was fetched from the legacy API to compare with");
+    else {
+      const id = legacyPosted.source_id;
+      const a = await request(ctx, `${id}: Simpler detail`, `${SIMPLER}/v1/opportunities/${id}`, { headers: { Accept: "application/json", "X-API-Key": keys.simpler } });
+      const data = z.object({ data: z.unknown() }).safeParse(a.json).data?.data;
+      const record = data === undefined ? null : mapSimplerDetail(data, null);
+      const raw = SimplerRaw.safeParse(data).data;
+      check(`${SIMPLER_CHECKS[1]} ${id}`, a.status === 200 && record?.source_id === id, `HTTP ${a.status}${record ? "" : ", did not map"}`);
+      if (record) cover(id, "Simpler detail", record);
+      check(SIMPLER_CHECKS[2]!, !!raw && raw.agency_code === legacyPosted.funder_code, `Simpler ${show(raw?.agency_code ?? null)}, legacy owningAgencyCode ${show(legacyPosted.funder_code)}`);
+      const paths = (raw?.attachments ?? []).flatMap((x) => (x.download_path ? [x.download_path] : []));
+      if (paths.length === 0) notRun(SIMPLER_CHECKS[3]!, `record ${id} has no attachments`);
+      else {
+        const shape = (p: string) => (URL.canParse(p) ? `${new URL(p).origin}${new URL(p).pathname}${new URL(p).search ? " with a query string" : ""}` : "not a URL");
+        check(SIMPLER_CHECKS[3]!, paths.every((p) => p.startsWith("https://")), `${paths.length} attachments; ${paths.slice(0, 3).map(shape).join("; ")}`);
+      }
+      const codes = raw?.summary?.funding_categories ?? [];
+      check(SIMPLER_CHECKS[4]!, !!record && record.activities === legacyPosted.activities,
+        `${id}: Simpler codes ${codes.join(", ") || "none"} give ${show(record?.activities ?? null)}; legacy words ${show(legacyPosted.activities)}`);
+      run.notes.push(`Simpler funding_categories seen on the search page and detail: ${[...new Set([...pageCodes, ...codes])].sort().join(", ") || "none"}. The connector words only health and energy.`);
+    }
+    run.checks.push({ name: SIMPLER_CHECKS[5]!, result: "owed", detail: `a keyed run on another day compares summary.updated_at for: ${found.slice(0, 5).map((r) => `${r.source_id} ${r.source_updated_at ?? "none"}`).join("; ") || "no record this run"}` });
+  }
+
+  // 7. SAM.gov, only with its key: at most 3 API calls, stopping at a 429 or a quota answer
+  const SAM_CHECKS = ["SAM.gov paging base (pageNumber=1 against no pageNumber)", "SAM.gov pageSize 1000", "SAM.gov quota", "SAM.gov listing page"];
+  if (!keys.sam) for (const name of SAM_CHECKS) notRun(name, "key not set");
+  else {
+    const key = keys.sam;
+    const plan: { label: string; query: Record<string, string> }[] = [
+      { label: "no pageNumber", query: { pageSize: "10", status: "Active" } },
+      { label: "pageNumber=1", query: { pageSize: "10", pageNumber: "1", status: "Active" } },
+      { label: "pageSize=1000", query: { pageSize: "1000", pageNumber: "1", status: "Active" } },
+    ];
+    const quota = (a: Answer) => a.status === 429 || (a.status !== 200 && /OVER_RATE_LIMIT|quota|rate limit/i.test(a.text));
+    const words = (a: Answer) => a.text.replaceAll(key, "[key]").replace(/\s+/g, " ").slice(0, 300);
+    const answers: Answer[] = [];
+    for (const p of plan) {
+      // api_key last, as the connector sends it; the URL is never logged with its query
+      const a = await request(ctx, `SAM.gov search, ${p.label}`, `${SAM}/assistance-listings/v1/search?${new URLSearchParams({ ...p.query, api_key: key })}`, { headers: { Accept: "application/json" } });
+      answers.push(a);
+      if (quota(a)) break;
+    }
+    const pages3 = answers.map((a) => (a.status === 200 ? SamEnvelope.safeParse(a.json).data : undefined));
+    const firstId = (n: number) => show((pages3[n]?.assistanceListingsData[0] as { assistanceListingId?: unknown } | undefined)?.assistanceListingId ?? null);
+    if (answers.length < 2) notRun(SAM_CHECKS[0]!, "stopped at the quota");
+    else check(SAM_CHECKS[0]!, !!pages3[0] && !!pages3[1] && firstId(0) === firstId(1) && firstId(0) !== "null",
+      plan.slice(0, 2).map((p, n) => {
+        const got = pages3[n];
+        return `${p.label}: HTTP ${answers[n]!.status}${got ? `, pageNumber echoed ${got.pageNumber}, first ${firstId(n)}` : ""}`;
+      }).join("; "));
+    const big = answers[2];
+    const bigPage = pages3[2];
+    if (!big) notRun(SAM_CHECKS[1]!, "stopped at the quota");
+    else if (bigPage) {
+      const accepted = bigPage.pageSize === 1000 && bigPage.assistanceListingsData.length === Math.min(1000, bigPage.totalRecords);
+      check(SAM_CHECKS[1]!, accepted, `${accepted ? "accepted" : "capped"}: pageSize echoed ${bigPage.pageSize}, ${bigPage.assistanceListingsData.length} listings of totalRecords ${bigPage.totalRecords}`);
+    } else check(SAM_CHECKS[1]!, false, `refused: HTTP ${big.status}: ${words(big)}`);
+    const stopped = answers.find(quota);
+    const remaining = answers.at(-1)?.headers?.get("x-ratelimit-remaining");
+    check(SAM_CHECKS[2]!, !stopped, stopped
+      ? `HTTP ${stopped.status} on call ${answers.indexOf(stopped) + 1} (the daily quota is 10 calls without a SAM.gov role): ${words(stopped)}; no more SAM.gov calls this run`
+      : `no 429 in ${answers.length} calls${remaining ? `; X-RateLimit-Remaining ${remaining}` : ""}`);
+    const listing = (pages3[0] ?? pages3[1])?.assistanceListingsData.map(mapListing).find((l) => l !== null);
+    if (!listing) notRun(SAM_CHECKS[3]!, "no listing that maps was read");
+    else {
+      cover(listing.source_id, "SAM.gov listing", listing);
+      const a = await request(ctx, `${listing.source_id}: SAM.gov listing page`, listing.official_url);
+      check(SAM_CHECKS[3]!, a.status === 200, `${listing.official_url}: HTTP ${a.status}`);
+    }
+  }
+
+  // 8. The guard's own record: nothing outside the list was asked for, and so no attachment file
+  check("no attachment and no address outside the list was requested", ctx.refused.length === 0 && !run.calls.some((c) => c.endpoint.includes("/att/download/")),
+    ctx.refused.length > 0 ? `refused: ${ctx.refused.join(", ")}` : `${run.calls.length} calls, all on the list`);
+}
+
+async function main(): Promise<number> {
+  let target: string | undefined;
+  try {
+    target = parseArgs({ options: { target: { type: "string" } }, strict: true }).values.target;
+  } catch {
+    target = undefined;
+  }
+  if (target !== "local") throw new Refusal(`Usage: ${COMMAND}`);
+  try {
+    process.loadEnvFile(".env.local");
+  } catch {
+    // no .env.local: the environment only
+  }
+  const env = process.env;
+  // 1. local only, before anything else: no client exists and no request has been made yet
+  for (const name of ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL"]) {
+    if ((name === "NEXT_PUBLIC_SUPABASE_URL" || !empty(env[name])) && !isLocalUrl(env[name] ?? "")) {
+      throw new Refusal(`Refusing to run: ${name} is not a local address (localhost, 127.0.0.1 or [::1]). This script runs only against this worktree's local Supabase. Nothing was called.`);
+    }
+  }
+  // 2. F4: a live run reaches only the real origin
+  const overrides = refusedOverrides(env);
+  if (overrides.length > 0) {
+    throw new Refusal(`Refusing to run: ${overrides.join(", ")} set. A live run must reach the real origin only: unset ${overrides.length === 1 ? "it" : "them"} in the terminal and .env.local. Nothing was called.`);
+  }
+  const keys = { simpler: keyOf(env, "SIMPLER_GRANTS_API_KEY"), sam: keyOf(env, "SAM_API_KEY") };
+  const secrets = secretValues(env);
+  const startedAt = new Date().toISOString();
+  const ctx: Ctx = { run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [] }, step: "start", tap: null, refused: [] };
+  guardFetch(ctx, new URL(env.NEXT_PUBLIC_SUPABASE_URL!).origin);
+  let admin: Admin;
+  try {
+    admin = localServiceClient(); // the API port of supabase/config.toml and the running local stack's own key
+  } catch (error) {
+    throw new Refusal(messageOf(error));
+  }
+  try {
+    await smoke(ctx, admin, keys);
+  } catch (error) {
+    ctx.run.checks.push({ name: "the run finished", result: "fail", detail: `stopped at "${ctx.step}": ${messageOf(error)}` });
+  }
+  ctx.run.finishedAt = new Date().toISOString();
+  const report = renderReport(ctx.run);
+  assertNoSecrets(report, secrets);
+  const file = `docs/grants/smoke/${ctx.run.date}.md`;
+  mkdirSync("docs/grants/smoke", { recursive: true });
+  writeFileSync(file, report);
+  const failed = ctx.run.checks.filter((c) => c.result === "fail").length;
+  console.log(`Wrote ${file}: ${ctx.run.checks.length} checks, ${failed} failed.`);
+  return failed > 0 ? 1 : 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().then(
+    (code) => process.exit(code),
+    (error: unknown) => {
+      console.error(messageOf(error)); // the script's own words: variable names and rules, never a value
+      process.exit(error instanceof Refusal ? 2 : 1);
+    },
+  );
+}

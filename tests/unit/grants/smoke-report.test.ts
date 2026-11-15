@@ -1,0 +1,186 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  allowedRequest, assertNoSecrets, checkSyncRows, compareSearchDetail, fieldCoverage, keyOf, opportunityFields, refusedOverrides, renderReport,
+  secretValues, type Run, type SyncRow,
+} from "../../../scripts/grants-smoke";
+
+// Grant intelligence Task 26 (spec §13.1; R5, F4): the smoke run's pure parts. The live run itself is never part of a test.
+const LOCAL = "http://127.0.0.1:58321";
+
+describe("the guards", () => {
+  it("refuses any grants base-URL override that is set, the vendor's own origin included; blank reads as unset", () => {
+    expect(refusedOverrides({})).toEqual([]);
+    expect(refusedOverrides({ GRANTS_GOV_BASE_URL: "", SIMPLER_GRANTS_BASE_URL: "  " })).toEqual([]);
+    expect(refusedOverrides({ GRANTS_GOV_BASE_URL: "https://api.grants.gov", SAM_BASE_URL: "http://127.0.0.1:9", GHL_BASE_URL: "http://127.0.0.1:9" }))
+      .toEqual(["GRANTS_GOV_BASE_URL", "SAM_BASE_URL"]);
+    expect(refusedOverrides({ SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9" })).toEqual(["SIMPLER_GRANTS_BASE_URL"]);
+  });
+
+  it("a key is present only when set and not blank, and is used trimmed", () => {
+    expect(keyOf({ SAM_API_KEY: "  abc123  " }, "SAM_API_KEY")).toBe("abc123");
+    expect(keyOf({ SAM_API_KEY: " \t " }, "SAM_API_KEY")).toBeNull();
+    expect(keyOf({}, "SAM_API_KEY")).toBeNull();
+  });
+
+  it.each([
+    "https://api.grants.gov/v1/api/search2",
+    "https://api.grants.gov/v1/api/fetchOpportunity",
+    "https://apply07.grants.gov/grantsws/rest/opportunity/details",
+    "https://grants.gov/search-results-detail/357305",
+    "https://api.simpler.grants.gov/v1/opportunities/search",
+    "https://api.simpler.grants.gov/v1/opportunities/357305",
+    "https://api.sam.gov/assistance-listings/v1/search?pageSize=10&status=Active",
+    "https://sam.gov/fal/0123456789abcdef0123456789abcdef/view",
+    `${LOCAL}/rest/v1/grant_opportunities?select=source_id`,
+  ])("allows %s", (url) => {
+    expect(allowedRequest(url, LOCAL)).toBe(true);
+  });
+
+  it.each([
+    "https://apply07.grants.gov/grantsws/rest/opportunity/att/download/123", // an attachment file: never
+    "https://api.grants.gov/v1/api/fetchOpportunityX",
+    "http://api.grants.gov/v1/api/search2",
+    "https://api.grants.gov.example.com/v1/api/search2",
+    "https://www.grants.gov/search-results-detail/357305",
+    "https://grants.gov/search-results-detail/abc",
+    "https://api.simpler.grants.gov/v1/opportunities/357305/attachments",
+    "https://sam.gov/api/prod/fh/v1/programs",
+    "https://example.org/test-data/grants/fixture-grant-1", // a fixture's page
+    "http://127.0.0.1:58322/", // the database port, not the API
+    "not a url",
+  ])("refuses %s", (url) => {
+    expect(allowedRequest(url, LOCAL)).toBe(false);
+  });
+
+  it("collects every key-like value from the environment, trimmed, but not short values or addresses", () => {
+    const secrets = secretValues({
+      SAM_API_KEY: "abcdefgh12", SIMPLER_GRANTS_API_KEY: " xyz123456 ", SUPABASE_SERVICE_ROLE_KEY: "eyJhbGciOiJIUzI1NiJ9.x.y",
+      WORKER_SECRET: "s3cr3t-value", GITHUB_TOKEN: "ghp_0123456789", NEXT_PUBLIC_SUPABASE_URL: LOCAL, OTHER_KEY: "abc", EMPTY_KEY: "",
+    });
+    expect(secrets.sort()).toEqual(["abcdefgh12", "eyJhbGciOiJIUzI1NiJ9.x.y", "ghp_0123456789", "s3cr3t-value", "xyz123456"]);
+  });
+
+  it("refuses to pass a text that holds a key value, without quoting it", () => {
+    expect(() => assertNoSecrets("# report\nno keys here", ["abcdefgh12"])).not.toThrow();
+    const attempt = () => assertNoSecrets("endpoint ?api_key=abcdefgh12", ["abcdefgh12"]);
+    expect(attempt).toThrow(/key value/);
+    try {
+      attempt();
+    } catch (error) {
+      expect(String(error)).not.toContain("abcdefgh12");
+      expect(String(error)).not.toContain("abcd");
+    }
+  });
+});
+
+describe("the field-coverage table", () => {
+  it("reads the upsert's 33 fields from the migration", () => {
+    const fields = opportunityFields(readFileSync("supabase/migrations/20261114001300_grants_opportunities.sql", "utf8"));
+    expect(fields).toHaveLength(33);
+    expect(fields.slice(0, 2)).toEqual(["record_type", "backend"]);
+    expect(fields).toContain("close_at");
+    expect(() => opportunityFields("-- no such function")).toThrow();
+  });
+
+  const FIELDS = ["title", "close_date", "applicant_codes", "eligibility_text", "cost_sharing", "rolling"];
+
+  it("a stated value is present (false included); null, blank, an empty list or a key left out is missing", () => {
+    expect(fieldCoverage({ title: "A", close_date: null, applicant_codes: [], eligibility_text: " ", cost_sharing: false, rolling: false }, FIELDS))
+      .toEqual({ present: ["title", "cost_sharing", "rolling"], missing: ["close_date", "applicant_codes", "eligibility_text"] });
+    expect(fieldCoverage({ title: "A" }, FIELDS)).toEqual({ present: ["title"], missing: ["close_date", "applicant_codes", "eligibility_text", "cost_sharing", "rolling"] });
+  });
+
+  it("compares a search record with its detail: blanked (an empty value over a stated one), differs, and left out", () => {
+    const fields = ["title", "open_date", "close_date", "funder_name", "assistance_listings", "description"];
+    const detail = { title: "T", open_date: "2011-07-06", close_date: "2026-12-01", funder_name: "Department of Commerce", assistance_listings: ["11.431"], description: null };
+    // the T15-h rule: the search leaves out what it lacks, so nothing is blanked
+    expect(compareSearchDetail({ title: "T", open_date: "2011-07-06" }, detail, fields))
+      .toEqual({ blanked: [], differs: [], omitted: ["close_date", "funder_name", "assistance_listings"] });
+    expect(compareSearchDetail({ title: "T2", close_date: null, funder_name: "", assistance_listings: [], description: null }, detail, fields))
+      .toEqual({ blanked: ["close_date", "funder_name", "assistance_listings"], differs: ["title"], omitted: ["open_date"] });
+    // arrays compare by value; a field neither states is not listed
+    expect(compareSearchDetail({ title: "T", assistance_listings: ["11.431"] }, { ...detail, open_date: null, close_date: null, funder_name: null }, fields))
+      .toEqual({ blanked: [], differs: [], omitted: [] });
+  });
+});
+
+describe("the sync rows check", () => {
+  const now = Date.parse("2026-11-15T12:00:00.000Z");
+  const row = (source_id: string, over: Partial<SyncRow> = {}): SyncRow => ({
+    source_id, data_origin: "live", retrieved_from: "https://api.grants.gov", retrieved_at: "2026-11-15T11:58:00+00:00", ...over,
+  });
+
+  it("passes rows that are live, from the real origin and retrieved within 5 minutes", () => {
+    expect(checkSyncRows(["1", "2"], [row("1"), row("2", { retrieved_at: "2026-11-15T11:55:00.000Z" })], now)).toEqual([]);
+  });
+
+  it("names each row that is not live, from another origin, too old or missing", () => {
+    expect(checkSyncRows(["1", "2", "3", "4", "5"], [
+      row("1"),
+      row("2", { data_origin: "simulated" }),
+      row("3", { retrieved_from: "http://127.0.0.1:9" }),
+      row("4", { retrieved_at: "2026-11-15T11:54:59.000Z" }),
+    ], now)).toEqual([
+      "2: data_origin is simulated, not live",
+      "3: retrieved_from is http://127.0.0.1:9, not https://api.grants.gov",
+      "4: retrieved_at 2026-11-15T11:54:59.000Z is not within 5 minutes of the check",
+      "5: no row",
+    ]);
+    expect(checkSyncRows(["1"], [row("1", { retrieved_at: "2026-11-15T12:05:01.000Z" })], now)).toEqual([
+      "1: retrieved_at 2026-11-15T12:05:01.000Z is not within 5 minutes of the check",
+    ]);
+  });
+
+  it("fails a page with no record", () => {
+    expect(checkSyncRows([], [], now)).toEqual(["the sync page returned no record to check"]);
+  });
+});
+
+describe("the report", () => {
+  const run: Run = {
+    date: "2026-11-15",
+    startedAt: "2026-11-15T12:00:00.000Z",
+    finishedAt: "2026-11-15T12:03:10.000Z",
+    checks: [
+      { name: "search2 page 1 (the sync's)", result: "pass", detail: "hitCount 1428, 25 hits, 25 mapped" },
+      { name: "search and detail agree: 103313", result: "fail", detail: "differs: title (a | b)\nsecond line" },
+      { name: "Simpler search page", result: "not run", detail: "key not set" },
+      { name: "Simpler updated_at across two days", result: "owed", detail: "compare 357305 on another day" },
+    ],
+    calls: [{ step: "sync page 1", method: "POST", endpoint: "https://api.grants.gov/v1/api/search2", at: "2026-11-15T12:00:01.000Z", status: 200 }],
+    coverage: [
+      { id: "103313", from: "fetchOpportunity", present: ["title", "close_date"], missing: ["award_floor_cents"] },
+      { id: "357305", from: "search2 hit", present: ["title"], missing: [] },
+    ],
+    notes: ["The sync queued page 2; this run removed that job."],
+  };
+  const report = renderReport(run);
+
+  it("heads with the date, the command, the UTC times and the counts, and names no address or key", () => {
+    expect(report.startsWith("# Grants smoke run, 2026-11-15\n")).toBe(true);
+    expect(report).toContain("`npx tsx --conditions=react-server scripts/grants-smoke.ts --target local`");
+    expect(report).toContain("Started 2026-11-15T12:00:00.000Z, finished 2026-11-15T12:03:10.000Z (UTC).");
+    expect(report).toContain("Database: this worktree's local Supabase stack (the local-only guard passed first).");
+    expect(report).toContain("Result: 1 pass, 1 fail, 1 not run, 1 owed.");
+    expect(report).toContain("No key value is written here");
+  });
+
+  it("writes one row per check, with not-run reasons in the result and cells kept on one line", () => {
+    expect(report).toContain("| 1 | search2 page 1 (the sync's) | pass | hitCount 1428, 25 hits, 25 mapped |");
+    expect(report).toContain("| 2 | search and detail agree: 103313 | FAIL | differs: title (a \\| b) second line |");
+    expect(report).toContain("| 3 | Simpler search page | not run: key not set |  |");
+    expect(report).toContain("| 4 | Simpler updated_at across two days | owed | compare 357305 on another day |");
+  });
+
+  it("lists every endpoint called and the fields present and missing per record", () => {
+    expect(report).toContain("| sync page 1 | POST | https://api.grants.gov/v1/api/search2 | 2026-11-15T12:00:01.000Z | 200 |");
+    expect(report).toContain("| 103313 | fetchOpportunity | 2 | title, close_date | award_floor_cents |");
+    expect(report).toContain("| 357305 | search2 hit | 1 | title | none |");
+    expect(report).toContain("- The sync queued page 2; this run removed that job.");
+  });
+
+  it("says so when no endpoint was called", () => {
+    expect(renderReport({ ...run, calls: [] })).toContain("No endpoint was called.");
+  });
+});
