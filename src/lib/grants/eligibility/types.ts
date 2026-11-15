@@ -40,7 +40,8 @@ export type ReviewSummary = { approved: boolean; complete: boolean; missingSourc
 export type EligibilityInput = {
   requirements: readonly Requirement[]; profile: Map<FactKey, ProfileEntry>; status: ReturnType<typeof grantStatus>;
   review: ReviewSummary | null;
-  record: { official_url: string; eligibility_text: string | null; applicant_codes: string[] }; today: string;
+  record: { official_url: string; eligibility_text: string | null; applicant_codes: string[] };
+  today: string; // YYYY-MM-DD; a longer ISO value is cut to its date
 };
 
 // reasons is empty unless the decision is needs_verification

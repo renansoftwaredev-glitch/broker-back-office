@@ -1,6 +1,7 @@
 // Grant intelligence Task 19 (spec §7.1, F1): one comparator per requirement kind. Each reads its rule through its kind's schema and
-// returns the outcome with words that state the requirement and the customer's fact. A missing or expired fact is `unknown`, never `met`;
-// an unconfirmed one is judged but marked unconfirmed (the size check, F1, does not judge it at all). Pure: `today` is passed in.
+// returns the outcome with words that state the requirement and the customer's fact. A missing, unconfirmed or expired fact is never
+// `met`: missing and expired are `unknown`, unconfirmed is `unknown` unless the comparison fails, which is shown as `not_met` with
+// "Confirm this fact" (fix round 1, I-1). The size check (F1) does not judge an unconfirmed input at all. Pure: `today` is passed in.
 import { z } from "zod";
 import { formatMoney } from "@/lib/money";
 import { APPLICANT_CODES, applicantCodesFor } from "../codes";
@@ -9,8 +10,10 @@ import type { ProfileEntry } from "../profile";
 import { ENTITY_WORDS, FLAG_PARTS } from "../wizard";
 import type { NvReason, Requirement, RequirementKind, SizeRule } from "./types";
 
+// requirements: every rule of the check, sorted by id (checkEligibility sorts them), so linked rules never depend on input order
 export type CompareContext = { profile: Map<FactKey, ProfileEntry>; today: string; requirements: readonly Requirement[]; textResolved: boolean };
-type Words = { explanation: string; fact_id: number | null; missing: string | null; action: string | null };
+// adjustable: the finding rests on a value from an adjustable rule, so it shows as adjustable and never decides (ruling T19-a)
+type Words = { explanation: string; fact_id: number | null; missing: string | null; action: string | null; adjustable?: true };
 // cause: the NEEDS VERIFICATION reason an unknown hard finding gives. confirmed: every fact the judgement used is confirmed.
 export type Comparison = Words & ({ outcome: "unknown"; cause: NvReason; confirmed: false } | { outcome: "met" | "not_met"; cause: null; confirmed: boolean });
 
@@ -25,56 +28,93 @@ const missingFact = (key: FactKey, need: string): Comparison =>
   unknown(`${need}; not on file: ${label(key)}`, "missing_facts", label(key), `Add ${label(key)} to the customer's profile`);
 const toConfirm = (fact: ProfileEntry, need: string): Comparison =>
   unknown(`${need}; ${label(fact.key)} is on file but not confirmed`, "facts_to_confirm", null, "Confirm this fact", fact);
-// a rule that does not say enough to decide: the funder's words are not fully turned into rules
+// a rule that does not say enough to decide: the funder's words are not fully turned into rules (agency work)
 const ruleGap = (explanation: string, missing: string | null, action: string): Comparison => unknown(explanation, "text_unresolved", missing, action);
-function judged(met: boolean, explanation: string, used: ProfileEntry[]): Extract<Comparison, { cause: null }> {
+function judged(met: boolean, explanation: string, used: ProfileEntry[]): Comparison {
   const confirmed = used.every((f) => f.confirmed);
+  if (met && !confirmed) return unknown(`${explanation} (not confirmed yet)`, "facts_to_confirm", null, "Confirm this fact", used.find((f) => !f.confirmed));
   return { outcome: met ? "met" : "not_met", cause: null, confirmed, explanation, fact_id: used[0]?.factId ?? null, missing: null, action: confirmed ? null : "Confirm this fact" };
+}
+// Several linked rules that must all hold: a miss decides, then an unknown, else all are met.
+function allOf(results: Comparison[]): Comparison {
+  return results.find((r) => r.outcome === "not_met") ?? results.find((r) => r.outcome === "unknown")
+    ?? { ...results[0]!, explanation: results.map((r) => r.explanation).join("; ") };
 }
 const usd = (cents: number) => formatMoney(cents);
 const list = (items: readonly string[]) => items.join(", ");
 
 // --- applicant_type: the codes from entity_type against the allowed codes (spec §5.1, §7.1; Task 3: a partial overlap is unknown) ---
 const codeWords = (codes: readonly string[]) => list(codes.map((c) => `${APPLICANT_CODES[c] ?? "Unknown code"} (${c})`));
+const CodesSchema = z.object({ codes: z.array(z.string().regex(/^\d{2}$/)).min(1) });
+
+// The customer against the listed codes, leaving 25 and 99 aside; null for an organization of type other, which no code names.
+function byCodes(codes: readonly string[], entity: ProfileEntry, mine: { codes: string[]; forProfit: boolean | null }, ctx: CompareContext): Comparison | null {
+  const allowed = new Set(codes);
+  const need = `Eligible applicants: ${codeWords(codes)}`;
+  const who = `this customer's type is ${ENTITY_WORDS[entity.value as EntityType]}`;
+  if (mine.forProfit === true && allowed.has("22") !== allowed.has("23")) return bySize(allowed.has("23"), entity, ctx);
+  if (mine.codes[0] === "25") return null;
+  const hits = mine.codes.filter((c) => allowed.has(c));
+  if (hits.length === mine.codes.length) return judged(true, `${need}; ${who}`, [entity]);
+  if (hits.length > 0) {
+    return unknown(`${need}; ${who}, and only some kinds of it may apply`, "missing_facts",
+      "Which level of government the customer is (state, county, city, special district or housing authority)", "Check which level of government the customer is against the eligible applicants", entity);
+  }
+  return judged(false, `${need}; ${who}`, [entity]);
+}
+
+const notNamed = (need: string, who: string, entity: ProfileEntry) =>
+  unknown(`${need}; ${who}`, "missing_facts", "A more specific type of organization", "Record a more specific type of organization, or check the eligible applicants by hand", entity);
 
 function applicantType(r: { codes: string[] }, ctx: CompareContext): Comparison {
   const need = `Eligible applicants: ${codeWords(r.codes)}`;
   const entity = ctx.profile.get("entity_type");
   const mine = applicantCodesFor(ctx.profile);
   if (!entity || !mine) return missingFact("entity_type", need);
-  const allowed = new Set(r.codes);
-  const who = `this customer is ${ENTITY_WORDS[entity.value as EntityType]}`;
-
-  let direct: Comparison | null = null; // null: no code can match an organization of type other
-  if (mine.forProfit === true && allowed.has("22") !== allowed.has("23")) direct = bySize(allowed.has("23"), entity, ctx);
-  else if (mine.codes[0] !== "25") {
-    const hits = mine.codes.filter((c) => allowed.has(c));
-    if (hits.length === mine.codes.length) direct = judged(true, `${need}; ${who}`, [entity]);
-    else if (hits.length > 0) {
-      direct = unknown(`${need}; ${who}, and only some kinds of it may apply`, "missing_facts",
-        "Which level of government the customer is (state, county, city, special district or housing authority)", "Check which level of government the customer is against the eligible applicants", entity);
-    } else direct = judged(false, `${need}; ${who}`, [entity]);
-  }
-  // Codes 25 and 99 send the check to the eligibility text; once a current review resolves it into rules, those rules decide. An unknown
-  // (partial overlap, size) stays unknown: the text does not settle it.
-  if ((direct === null || direct.outcome === "not_met") && (allowed.has("25") || allowed.has("99"))) {
+  const who = `this customer's type is ${ENTITY_WORDS[entity.value as EntityType]}`;
+  const direct = byCodes(r.codes, entity, mine, ctx);
+  // Codes 25 and 99 send the check to the eligibility text, for a customer the listed codes do not cover. An unknown (partial overlap,
+  // size) stays unknown: the text does not settle it.
+  if (direct !== null && direct.outcome !== "not_met") return direct;
+  if (r.codes.includes("99")) {
+    // unrestricted: anyone the resolved text does not restrict
     return ctx.textResolved
-      ? judged(true, `${need}; ${who}, and the funder's eligibility text, resolved into the reviewed rules, decides`, [entity])
+      ? judged(true, `${need}; ${who}, and the funder's eligibility text, resolved into the reviewed rules, does not restrict it`, [entity])
       : unknown(`${need}; ${who}, so the funder's eligibility text decides, and it is not yet resolved into rules`, "text_unresolved", null,
         "Turn each eligibility sentence into a rule, or mark it as no requirement", entity);
   }
-  return direct ?? unknown(`${need}; ${who}`, "missing_facts", "A more specific type of organization", "Record a more specific type of organization, or check the eligible applicants by hand", entity);
+  if (!r.codes.includes("25")) return direct ?? notNamed(need, who, entity);
+  // Others (C-1): admitted only by an approved hard applicant rule that lists types itself (no 25 or 99). A sentence marked
+  // "no requirement" admits nobody.
+  const lists = ctx.requirements.flatMap((q) => {
+    const parsed = q.kind === "applicant_type" && q.approved && q.severity === "hard" ? CodesSchema.safeParse(q.rule) : null;
+    return parsed?.success && !parsed.data.codes.some((c) => c === "25" || c === "99") ? [parsed.data.codes] : [];
+  });
+  if (lists.length === 0) {
+    return ctx.textResolved
+      ? unknown(`${need}; ${who}, and the funder's eligibility text, as reviewed, does not name this type of organization`, "text_unresolved", null,
+        "Add an applicant rule listing every type of applicant the grant admits, including those its eligibility text names", entity)
+      : unknown(`${need}; ${who}, so the funder's eligibility text decides, and it is not yet resolved into rules`, "text_unresolved", null,
+        "Turn each eligibility sentence into a rule, or mark it as no requirement", entity);
+  }
+  const named = allOf(lists.map((codes) => byCodes(codes, entity, mine, ctx) ?? notNamed(`Eligible applicants: ${codeWords(codes)}`, who, entity)));
+  return { ...named, explanation: `${need}; the reviewed applicant rule decides: ${named.explanation}` };
 }
 
-// Only 23 (small businesses) or only 22 (for-profits other than small businesses): the program's approved size rule decides (F1).
+// Only 23 (small businesses) or only 22 (for-profits other than small businesses): every approved size rule, of either severity, is the
+// definition of small the hard applicant finding uses (ruling T19-a). With none it stays unknown (F1); definitions that disagree are unknown.
 function bySize(onlySmall: boolean, entity: ProfileEntry, ctx: CompareContext): Comparison {
   const head = onlySmall ? "Only small businesses may apply (code 23)" : "Only for-profits other than small businesses may apply (code 22)";
-  const rule = ctx.requirements.find((q) => q.kind === "small_business_size" && q.approved);
-  if (!rule) return { ...ruleGap(`${head}; the program's size standard is not identified`, "The program's size standard", "Add the program's size standard as a requirement, from the funding announcement"), fact_id: entity.factId };
-  const size = compare(rule, ctx);
-  if (size.outcome === "unknown") return { ...size, explanation: `${head}; ${size.explanation}` };
-  const result = judged((size.outcome === "met") === onlySmall, `${head}; ${size.explanation}`, [entity]);
-  return size.confirmed ? result : { ...result, confirmed: false, action: "Confirm this fact" };
+  const rules = ctx.requirements.filter((q) => q.kind === "small_business_size" && q.approved);
+  if (rules.length === 0) return { ...ruleGap(`${head}; the program's size standard is not identified`, "The program's size standard", "Add the program's size standard as a requirement, from the funding announcement"), fact_id: entity.factId };
+  const sizes = rules.map((q) => compare(q, ctx));
+  const gap = sizes.find((s) => s.outcome === "unknown");
+  if (gap) return { ...gap, explanation: `${head}; ${gap.explanation}` };
+  if (sizes.some((s) => s.outcome !== sizes[0]!.outcome)) {
+    return { ...ruleGap(`${head}; the program's size standards on file disagree: ${sizes.map((s) => s.explanation).join("; ")}`, "One size standard for the program",
+      "Keep the size standard the funding announcement states and reject the others"), fact_id: entity.factId };
+  }
+  return judged((sizes[0]!.outcome === "met") === onlySmall, `${head}; ${sizes.map((s) => s.explanation).join("; ")}`, [entity]);
 }
 
 // --- small_business_size (F1): confirmed facts only, affiliates added when they count, nothing assumed ---
@@ -107,8 +147,11 @@ function size(r: SizeRule, ctx: CompareContext): Comparison {
     if (s.effective_on > ctx.today) {
       return unknown(`The size standard on file takes effect on ${s.effective_on}`, "missing_facts", "The SBA size standard in effect today", "Look up and cite the size standard in effect today", std);
     }
-    // the cited SBA standard sets the basis and the limit for this NAICS
-    return limit(s.basis, s.limit, `SBA size standard for NAICS ${s.naics} (${s.source_url})`, r, ctx, [std, naics]);
+    // The cited SBA standard sets the basis and the limit for this NAICS. Whether a newer standard replaced it cannot be told from the
+    // fact (it has no end date): staff re-check it, and the explanation shows its date.
+    const out = limit(s.basis, s.limit, `SBA size standard for NAICS ${s.naics}, in effect since ${s.effective_on} (${s.source_url})`, r, ctx, [std, naics]);
+    const otherBasis = (r.basis === "employees" || r.basis === "receipts") && r.basis !== s.basis;
+    return otherBasis ? { ...out, explanation: `${out.explanation}; the rule names ${r.basis}, but the SBA standard for this NAICS code counts ${s.basis}, so the SBA standard is used` } : out;
   }
   if (r.basis === "employees" || r.basis === "receipts") return limit(r.basis, (r.basis === "employees" ? r.max_employees : r.max_receipts_cents)!, "Program size standard", r, ctx, []);
   const parts = [limit("employees", r.max_employees!, "Program size standard", r, ctx, []), limit("receipts", r.max_receipts_cents!, "Program size standard", r, ctx, [])];
@@ -167,7 +210,7 @@ function forProfit(r: { for_profit: boolean }, ctx: CompareContext): Comparison 
   const entity = ctx.profile.get("entity_type");
   const mine = applicantCodesFor(ctx.profile);
   if (!entity || !mine) return missingFact("entity_type", need);
-  const who = `this customer is ${ENTITY_WORDS[entity.value as EntityType]}`;
+  const who = `this customer's type is ${ENTITY_WORDS[entity.value as EntityType]}`;
   if (mine.forProfit === null) return unknown(`${need}; ${who}, so whether it is a for-profit is not known`, "missing_facts", "Whether the organization is a for-profit", "Record a more specific type of organization", entity);
   return judged(mine.forProfit === r.for_profit, `${need}; ${who}`, [entity]);
 }
@@ -244,11 +287,13 @@ function flag(key: "certifications" | "registrations") {
 
 function costShare(r: { share_pct?: number }, ctx: CompareContext): Comparison {
   if (r.share_pct === undefined) {
-    // an official field says only that a match is required: an approved rule that states the share decides
-    const stated = ctx.requirements.find((q) => q.kind === "cost_share" && q.approved && typeof (q.rule as { share_pct?: unknown })?.share_pct === "number");
-    if (!stated) return ruleGap("Cost sharing is required; the share the funder requires is not identified", "The required matching share", "Add the matching share as a requirement, from the funding announcement");
-    const share = compare(stated, ctx);
-    return { ...share, explanation: `Cost sharing is required. ${share.explanation}` };
+    // An official field says only that a match is required: every approved rule that states the share must hold. When one of them is
+    // adjustable, this finding rests on its value and takes the adjustable severity (ruling T19-a).
+    const stated = ctx.requirements.filter((q) => q.kind === "cost_share" && q.approved && typeof (q.rule as { share_pct?: unknown } | null)?.share_pct === "number");
+    if (stated.length === 0) return ruleGap("Cost sharing is required; the share the funder requires is not identified", "The required matching share", "Add the matching share as a requirement, from the funding announcement");
+    const share = allOf(stated.map((q) => compare(q, ctx)));
+    const result: Comparison = { ...share, explanation: `Cost sharing is required. ${share.explanation}` };
+    return stated.some((q) => q.severity === "adjustable") ? { ...result, adjustable: true } : result;
   }
   const need = `Needs matching funds of ${r.share_pct}% of the amount wanted`;
   const wanted = plain(ctx, "desired_amount", need);
@@ -270,8 +315,8 @@ function requestRange(r: { floor_cents?: number | null; ceiling_cents?: number |
   return judged((floor === null || v >= floor) && (ceiling === null || v <= ceiling), `${need}; this customer wants ${usd(v)}`, [wanted]);
 }
 
-// Staff judge it by hand and store the judgement as a confirmed fact (spec §7.1); until that reaches the engine it stays unknown.
-const other = (): Comparison => unknown("Staff judge this requirement by hand against the customer's facts", "missing_facts",
+// Staff judge it by hand (spec §7.1). Until a judgement reaches the engine (carried to Task 22) it stays unknown, as agency work (M-4).
+const other = (): Comparison => unknown("Staff judge this requirement by hand against the customer's facts", "text_unresolved",
   "A staff judgement of this requirement, citing the fact it rests on", "Judge this requirement and record the judgement as a confirmed fact");
 
 const cents = z.number().int().min(0);

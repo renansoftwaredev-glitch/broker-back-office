@@ -1,7 +1,8 @@
 // Grant intelligence Task 19 (spec §7.1, R2, R3): the eligibility decision. INELIGIBLE needs a hard, approved rule not met on confirmed
 // facts of a verified record. ELIGIBLE needs an approved complete review of this version, every hard rule met on confirmed facts and a
 // verified record; finding no disqualifier is never enough. Anything else is NEEDS VERIFICATION, with its reasons. The opportunity status
-// (open, closed, program only) and preparation readiness are separate results: only the record's verification is read here. Pure.
+// (open, closed, program only) and preparation readiness are separate results: only the record's verification is read here. Pure, and
+// independent of input order: requirements are read and returned by id (fix round 1, I-3).
 import type { Verification } from "../status";
 import { compare } from "./comparators";
 import { NV_REASONS, type EligibilityInput, type EligibilityResult, type Finding, type NvReason } from "./types";
@@ -16,7 +17,9 @@ const SOURCE_ACTION: Record<Exclude<Verification, "verified">, string> = {
 };
 
 export function checkEligibility(input: EligibilityInput): EligibilityResult {
-  const { requirements, profile, status, review, record, today } = input;
+  const { profile, status, review, record } = input;
+  const requirements = [...input.requirements].sort((a, b) => a.id - b.id);
+  const today = input.today.slice(0, 10); // a full ISO timestamp reads as its date (M-6)
   const current = review !== null && review.hashMatches; // a review of another version is void
   const textResolved = current && review.textResolved;
   const verified = status.verification === "verified";
@@ -31,9 +34,9 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
       review !== null && !review.hashMatches ? "This grant changed after its requirements were reviewed, so that review no longer applies" : "The full eligibility rules of this grant have not been reviewed yet",
       null, "Review the official requirements");
   }
-  if (current && review.missingSources > 0) {
+  if (current && review.missingSources !== 0) { // a count that is not a plain zero (NaN, negative) is never read as none (M-1)
     reasons.add("missing_documents");
-    note("review", "Every official document on eligibility is read", "Requirement review", `${review.missingSources} official document${review.missingSources === 1 ? "" : "s"} on eligibility not yet read`,
+    note("review", "Every official document on eligibility is read", "Requirement review", `${Number.isInteger(review.missingSources) && review.missingSources > 0 ? `${review.missingSources} official document${review.missingSources === 1 ? "" : "s"}` : "Official documents"} on eligibility not yet read`,
       "The official documents the review could not get", "Get the missing official documents and finish the review");
   }
   if (record.eligibility_text?.trim() && !textResolved) {
@@ -48,17 +51,29 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
       null, SOURCE_ACTION[status.verification]);
   }
 
+  // the record's applicant codes always come with their rule; without it they are never read as no restriction (M-2)
+  if (record.applicant_codes.length > 0 && !requirements.some((q) => q.kind === "applicant_type")) {
+    reasons.add("source_stale");
+    findings.push({
+      requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: `Eligible applicant codes: ${record.applicant_codes.join(", ")}`,
+      citation_url: record.official_url, citation_section: "Eligible applicants", fact_id: null,
+      explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: null, action: SOURCE_ACTION.stale,
+    });
+  }
+
   let ineligible = false;
   const ctx = { profile, today, requirements, textResolved };
   for (const req of requirements) {
     const c = compare(req, ctx);
+    // request_range is adjustable whatever the row says (spec §7.1, I-2); so is a finding resting on an adjustable rule's value (T19-a)
+    const severity = req.kind === "request_range" || c.adjustable ? "adjustable" : req.severity;
     findings.push({
-      requirement_id: req.id, kind: req.kind, outcome: c.outcome, severity: req.severity, requirement_text: req.requirement_text, citation_url: req.citation_url,
+      requirement_id: req.id, kind: req.kind, outcome: c.outcome, severity, requirement_text: req.requirement_text, citation_url: req.citation_url,
       citation_section: req.citation_section, fact_id: c.fact_id, explanation: c.explanation, missing: c.missing,
       action: [req.approved ? null : "Approve or reject this rule", c.action].filter(Boolean).join("; ") || null,
     });
     if (!req.approved) reasons.add("rule_pending");
-    if (req.severity !== "hard") continue; // adjustable findings are shown and never decide
+    if (severity !== "hard") continue; // adjustable findings are shown and never decide
     if (c.outcome === "unknown") reasons.add(c.cause);
     else if (!c.confirmed) reasons.add("facts_to_confirm");
     else if (c.outcome === "not_met" && req.approved && verified) ineligible = true;

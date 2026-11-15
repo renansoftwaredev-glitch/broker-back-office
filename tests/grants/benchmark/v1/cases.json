@@ -38,12 +38,14 @@
       "expected": { "decision": "needs_verification", "reasons": ["not_reviewed", "text_unresolved"] }
     },
     {
-      "id": "B06", "why": "Staff grant open to state governments only; a state or local government customer overlaps partly (its level is not recorded), so unknown, never met",
-      "customer": { "facts": { "entity_type": "government" } },
-      "record": { "staff": { "official_url": "https://www.example.gov/energy/state-planning-grant", "eligibility_text": null, "close_date": "2026-12-31" } },
-      "requirements": [{ "kind": "applicant_type", "rule": { "codes": ["00"] }, "requirement_text": "Eligible applicants are State governments." }],
-      "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "needs_verification", "reasons": ["missing_facts"] }
+      "id": "B06", "why": "Staff grant open to state governments only; a state or local government customer overlaps partly (its level is not recorded), so unknown, never met (Task 3 ruling: a partial government overlap is unknown, with reason missing_facts)",
+      "customer": {"facts": {"entity_type": "government"}},
+      "record": {"staff": {"official_url": "https://www.example.gov/energy/state-planning-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["00"]}, "requirement_text": "Eligible applicants are State governments."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["missing_facts"]}
     },
     {
       "id": "B07", "why": "The OMH forecast allows no for-profit code and no code 25: a confirmed LLC fails an approved hard rule on a verified record",
@@ -96,28 +98,36 @@
       "expected": { "decision": "eligible", "reasons": [] }
     },
     {
-      "id": "B14", "why": "SAM.gov program under code 25 with the text resolved into an other rule (dairy producers who marketed milk) that staff have not judged yet",
-      "customer": { "facts": { "entity_type": "llc" } },
-      "record": { "fixture": "sam/search#0" },
-      "requirements": [{ "kind": "other", "rule": {}, "requirement_text": "Dairy producers must have produced milk in the United States and commercially marketed it." }],
-      "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "needs_verification", "reasons": ["missing_facts"] }
+      "id": "B14", "why": "SAM.gov program under code 25 only: an approved applicant rule admits for-profits (C-1), but the other rule (dairy producers who marketed milk) is not judged yet, which is agency work (controller ruling M-4: text_unresolved)",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"fixture": "sam/search#0"},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["22", "23"]}, "requirement_text": "For-profit businesses may apply."},
+        {"kind": "other", "rule": {}, "requirement_text": "Dairy producers must have produced milk in the United States and commercially marketed it."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
-      "id": "B15", "why": "Same program with the text resolved into a NAICS rule the dairy farm meets: Program only is a status, not an eligibility input",
-      "customer": { "facts": { "entity_type": "llc", "naics": "112120" } },
-      "record": { "fixture": "sam/search#0" },
-      "requirements": [{ "kind": "naics", "rule": { "prefixes": ["11212"] }, "requirement_text": "Applicants must be dairy producers." }],
-      "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "eligible", "reasons": [] }
+      "id": "B15", "why": "Same program with the text resolved into an applicant rule admitting for-profits (C-1) and a NAICS rule the dairy farm meets: Program only is a status, not an eligibility input",
+      "customer": {"facts": {"entity_type": "llc", "naics": "112120"}},
+      "record": {"fixture": "sam/search#0"},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["22", "23"]}, "requirement_text": "For-profit businesses may apply."},
+        {"kind": "naics", "rule": {"prefixes": ["11212"]}, "requirement_text": "Applicants must be dairy producers."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
     },
     {
-      "id": "B16", "why": "Small businesses only (code 23) and no size rule: the program's size standard is not identified, so size never defaults (F1)",
-      "customer": { "facts": { "entity_type": "llc", "employees": { "count": 12, "basis": "average of the last 12 months" } } },
-      "record": { "staff": { "official_url": "https://www.example.gov/innovation/small-business-grant", "eligibility_text": null, "close_date": "2026-12-31" } },
-      "requirements": [{ "kind": "applicant_type", "rule": { "codes": ["23"] }, "requirement_text": "Small businesses may apply." }],
-      "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "needs_verification", "reasons": ["text_unresolved"] }
+      "id": "B16", "why": "Small businesses only (code 23) and no size rule: the program's size standard is not identified, so size never defaults (F1) (implementer ruling, kept in review 1: a rule gap gives text_unresolved)",
+      "customer": {"facts": {"entity_type": "llc", "employees": {"count": 12, "basis": "average of the last 12 months"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/innovation/small-business-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Small businesses may apply."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
       "id": "B17", "why": "Program standard of 500 employees with affiliates counted: 300 own plus 250 at affiliates is 550, not small, on confirmed facts",
@@ -248,6 +258,127 @@
       ],
       "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
       "expected": { "decision": "eligible", "reasons": [] }
+    },
+    {
+      "id": "B30", "why": "NIH 357305 under code 25 with the text resolved (its permissive sentence marked no requirement): it never names individuals, so an individual is not admitted (C-1)",
+      "customer": {"facts": {"entity_type": "individual"}},
+      "record": {"fixture": "grants-gov/fetch-357305"},
+      "requirements": [],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B31", "why": "Same NIH record and review with an organization of type other: no code or rule names it (C-1)",
+      "customer": {"facts": {"entity_type": "other"}},
+      "record": {"fixture": "grants-gov/fetch-357305"},
+      "requirements": [],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B32", "why": "Code 25 plus an approved hard applicant rule naming individuals, from text that admits individual artists: the rule admits the individual (C-1)",
+      "customer": {"facts": {"entity_type": "individual"}},
+      "record": {"staff": {"official_url": "https://www.example.org/arts/fellowship", "eligibility_text": "Other eligible applicants include individual artists.", "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["12", "25"]}, "requirement_text": "Nonprofits and others; see the eligibility text."},
+        {"kind": "applicant_type", "rule": {"codes": ["12", "21"]}, "requirement_text": "Nonprofits and individual artists may apply."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B33", "why": "Only 22 (for-profits other than small businesses) with an approved adjustable size definition of 500 employees: 900 confirmed employees is not small, so the applicant rule is met; the adjustable size finding never decides (T19-a)",
+      "customer": {"facts": {"entity_type": "c_corp", "employees": {"count": 900, "basis": "average of the last 24 months"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/industry/large-manufacturer-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["22"]}, "requirement_text": "For-profit organizations other than small businesses."},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 500, "include_affiliates": false}, "requirement_text": "A small business has no more than 500 employees.", "severity": "adjustable"}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B34", "why": "Only 23 with a program standard on either basis: 150 employees is over 100, but $8M average receipts is under $10M, so the business is small",
+      "customer": {"facts": {"entity_type": "llc", "employees": {"count": 150, "basis": "average of the last 12 months"}, "average_annual_receipts": {"cents": 800000000, "years": [2025]}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/innovation/small-business-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Small businesses may apply."},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "either", "max_employees": 100, "max_receipts_cents": 1000000000, "include_affiliates": false}, "requirement_text": "A small business has at most 100 employees or at most $10 million in average annual receipts."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B35", "why": "Same facts with the standard on both bases: 150 employees fails the 100 limit, so the business is not small",
+      "customer": {"facts": {"entity_type": "llc", "employees": {"count": 150, "basis": "average of the last 12 months"}, "average_annual_receipts": {"cents": 800000000, "years": [2025]}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/innovation/small-business-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Small businesses may apply."},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "both", "max_employees": 100, "max_receipts_cents": 1000000000, "include_affiliates": false}, "requirement_text": "A small business has at most 100 employees and at most $10 million in average annual receipts."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "ineligible", "reasons": []}
+    },
+    {
+      "id": "B36", "why": "The OMH forecast allows all five government codes (00, 01, 02, 04, 08), so a state or local government is met whatever its level",
+      "customer": {"facts": {"entity_type": "government"}},
+      "record": {"fixture": "grants-gov/fetch-355824"},
+      "requirements": [],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B37", "why": "Service-area rule for Alaska; a nonprofit that serves the whole country serves Alaska",
+      "customer": {"facts": {"entity_type": "nonprofit_501c3", "service_area": "national"}},
+      "record": {"staff": {"official_url": "https://www.example.org/foundation/alaska-health-fund", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "location", "rule": {"states": ["AK"], "basis": "service_area"}, "requirement_text": "Projects must serve Alaska residents."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B38", "why": "INELIGIBLE does not wait for the review: a confirmed LLC fails the OMH forecast's approved applicant codes on a verified record",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"fixture": "grants-gov/fetch-355824"},
+      "requirements": [],
+      "review": null,
+      "expected": {"decision": "ineligible", "reasons": []}
+    },
+    {
+      "id": "B39", "why": "A staff award range entered as hard is still adjustable (I-2, spec 7.1): $90,000 above the $50,000 ceiling is a warning only",
+      "customer": {"facts": {"entity_type": "llc", "desired_amount": 9000000}},
+      "record": {"staff": {"official_url": "https://www.example.com/corporate/growth-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "for_profit", "rule": {"for_profit": true}, "requirement_text": "For-profit businesses may apply."},
+        {"kind": "request_range", "rule": {"ceiling_cents": 5000000}, "requirement_text": "Awards up to $50,000."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B40", "why": "Cost sharing required (hard) with its 50% share entered as adjustable: the unmet match takes the adjustable severity and never decides (T19-a)",
+      "customer": {"facts": {"entity_type": "llc", "desired_amount": 1000000, "matching_funds": 1000}},
+      "record": {"staff": {"official_url": "https://www.example.gov/county/storefront-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "for_profit", "rule": {"for_profit": true}, "requirement_text": "For-profit businesses may apply."},
+        {"kind": "cost_share", "rule": {"required": true}, "requirement_text": "Cost sharing or matching is required."},
+        {"kind": "cost_share", "rule": {"share_pct": 50}, "requirement_text": "A 50% match is expected and can be discussed.", "severity": "adjustable"}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B41", "why": "Only 23 with two approved size definitions (500 and 100 employees) that disagree on 300 employees: unknown, in any order (I-3)",
+      "customer": {"facts": {"entity_type": "llc", "employees": {"count": 300, "basis": "average of the last 12 months"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/innovation/small-business-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Small businesses may apply."},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 500, "include_affiliates": false}, "requirement_text": "Section C: no more than 500 employees.", "severity": "adjustable"},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 100, "include_affiliates": false}, "requirement_text": "FAQ: no more than 100 employees.", "severity": "adjustable"}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     }
   ]
 }

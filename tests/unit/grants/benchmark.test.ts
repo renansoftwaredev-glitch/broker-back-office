@@ -81,7 +81,7 @@ describe("eligibility benchmark v1", () => {
     expect(new Set(cases.map((c) => c.id)).size).toBe(cases.length);
     expect(new Set(cases.flatMap((c) => c.expected.reasons))).toEqual(new Set(NV_REASONS));
     const hardKinds = new Set(cases.flatMap((c) => [...(c.record.fixture ? sourceRules(fixture(c.record.fixture)) : []), ...c.requirements]
-      .filter((q) => (q.severity ?? "hard") === "hard").map((q) => q.kind)));
+      .filter((q) => (q.severity ?? "hard") === "hard" && q.kind !== "request_range").map((q) => q.kind))); // request_range is always adjustable (I-2)
     expect([...hardKinds].sort()).toEqual(["applicant_type", "certification", "cost_share", "for_profit", "location", "max_employees", "max_revenue", "min_revenue",
       "min_years", "naics", "other", "registration", "small_business_size"]);
   });

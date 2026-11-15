@@ -53,6 +53,10 @@ describe("checkEligibility: §7.1 decision rules", () => {
 
   it("review with missing documents is NEEDS VERIFICATION with missing_documents", () => expect(check({ review: rv({ missingSources: 1 }) }).reasons).toContain("missing_documents"));
 
+  it("a missing-documents count that is not a plain zero is never read as none (M-1)", () => {
+    for (const missingSources of [Number.NaN, -1, 0.5]) expect(check({ review: rv({ missingSources }) }).reasons, String(missingSources)).toContain("missing_documents");
+  });
+
   it("changed record voids the review", () => expect(check({ review: rv({ hashMatches: false }) }).reasons).toContain("not_reviewed"));
 
   it("missing fact is unknown, never met", () => {
@@ -67,8 +71,10 @@ describe("checkEligibility: §7.1 decision rules", () => {
     expect(r).toMatchObject({ decision: "needs_verification", reasons: ["facts_to_confirm"] });
   });
 
-  it("met on an unconfirmed fact is not enough for ELIGIBLE", () => {
-    expect(check({ profile: profileOf({ entity_type: "llc" }, ["entity_type"]) })).toMatchObject({ decision: "needs_verification", reasons: ["facts_to_confirm"] });
+  it("met on an unconfirmed fact is not enough for ELIGIBLE, and the finding is unknown, never met (I-1)", () => {
+    const r = check({ profile: profileOf({ entity_type: "llc" }, ["entity_type"]) });
+    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["facts_to_confirm"] });
+    expect(r.findings[0]).toMatchObject({ outcome: "unknown", fact_id: 1, action: "Confirm this fact" });
   });
 
   it("not met on a confirmed fact with an approved rule on a verified record is INELIGIBLE", () => {
@@ -86,6 +92,28 @@ describe("checkEligibility: §7.1 decision rules", () => {
     expect(r).toMatchObject({ decision: "needs_verification", reasons: ["rule_pending"] });
     expect(r.findings.find((f) => f.kind === "max_employees")?.action).toBe("Approve or reject this rule");
     expect(check({ requirements: [FOR_PROFITS, req("request_range", { ceiling_cents: 100 }, { approved: false, severity: "adjustable" })] }).reasons).toEqual(["rule_pending"]);
+  });
+
+  it("a request_range entered as hard is still adjustable (I-2)", () => {
+    const r = check({ requirements: [FOR_PROFITS, req("request_range", { ceiling_cents: 50_000_00 })], profile: profileOf({ entity_type: "llc", desired_amount: 90_000_00 }) });
+    expect(r.decision).toBe("eligible");
+    expect(r.findings.find((f) => f.kind === "request_range")).toMatchObject({ outcome: "not_met", severity: "adjustable" });
+  });
+
+  it("an adjustable rule never decides through a hard rule linked to it (T19-a)", () => {
+    const r = check({
+      requirements: [FOR_PROFITS, req("cost_share", { required: true }), req("cost_share", { share_pct: 50 }, { severity: "adjustable" })],
+      profile: profileOf({ entity_type: "llc", desired_amount: 10_000_00, matching_funds: 10_00 }),
+    });
+    expect(r.decision).toBe("eligible");
+    expect(r.findings.filter((f) => f.kind === "cost_share").map((f) => [f.outcome, f.severity])).toEqual([["not_met", "adjustable"], ["not_met", "adjustable"]]);
+  });
+
+  it("under only 22 or only 23, an approved size rule of either severity defines small for the hard applicant finding (T19-a)", () => {
+    const size = req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false }, { severity: "adjustable" });
+    const only22 = req("applicant_type", { codes: ["22"] });
+    expect(check({ requirements: [only22, size], profile: profileOf({ entity_type: "c_corp", employees: emp(90) }) }).decision).toBe("ineligible");
+    expect(check({ requirements: [only22, size], profile: profileOf({ entity_type: "c_corp", employees: emp(900) }) }).decision).toBe("eligible");
   });
 
   it("request above the ceiling is adjustable and does not decide", () => {
@@ -147,6 +175,52 @@ describe("checkEligibility: §7.1 decision rules", () => {
       expect(r.reasons).toContain("text_unresolved");
       expect(r.findings).toContainEqual(expect.objectContaining({ kind: "eligibility_text", requirement_text: record.eligibility_text, outcome: "unknown" }));
       expect(check({ record, requirements: [req("applicant_type", { codes: ["12", code] })], profile: profileOf({ entity_type: "individual" }), review: null }).reasons).toContain("text_unresolved");
+    }
+  });
+
+  it("under code 25 a resolved text admits nobody by itself: an individual, an LLC or a large company outside the codes is not ELIGIBLE (C-1)", () => {
+    const record = { official_url: URL, eligibility_text: "Other eligible applicants include faith-based organizations.", applicant_codes: ["12", "25"] };
+    const others = req("applicant_type", { codes: ["12", "25"] });
+    for (const entity_type of ["individual", "llc", "other"]) {
+      expect(check({ record, requirements: [others], profile: profileOf({ entity_type }) }), entity_type).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
+    }
+    const smallOnly = req("applicant_type", { codes: ["23", "25"] });
+    const size = req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false }, { severity: "adjustable" });
+    expect(check({ record: { ...record, applicant_codes: ["23", "25"] }, requirements: [smallOnly, size], profile: profileOf({ entity_type: "c_corp", employees: emp(900) }) }).decision)
+      .toBe("needs_verification");
+    // an approved hard rule naming who the text admits decides
+    const named = req("applicant_type", { codes: ["12", "21"] });
+    expect(check({ record, requirements: [others, named], profile: profileOf({ entity_type: "individual" }) }).decision).toBe("eligible");
+  });
+
+  it("record applicant codes with no applicant rule passed are never read as no restriction (M-2)", () => {
+    const r = check({ requirements: [], record: { official_url: URL, eligibility_text: null, applicant_codes: ["12"] } });
+    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["source_stale"] });
+    expect(r.findings).toContainEqual(expect.objectContaining({ kind: "applicant_type", requirement_id: null, outcome: "unknown" }));
+  });
+
+  it("today as a full timestamp reads as its date (M-6)", () => {
+    const cert = req("certification", { name: "woman_owned" });
+    const profile = profileOf({ entity_type: "llc", certifications: { woman_owned: { yes: true, expires_on: "2026-11-14" } } });
+    expect(check({ requirements: [FOR_PROFITS, cert], profile, today: "2026-11-14T22:00:00Z" }).decision).toBe("eligible");
+  });
+
+  it("the same input in any order gives the identical result, findings sorted by requirement id (I-3)", () => {
+    const requirements = [
+      req("applicant_type", { codes: ["23"] }),
+      req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false }, { severity: "adjustable" }),
+      req("small_business_size", { standard: "program", basis: "employees", max_employees: 100, include_affiliates: false }, { severity: "adjustable" }),
+      req("cost_share", { required: true }), req("cost_share", { share_pct: 25 }), req("cost_share", { share_pct: 50 }),
+      req("max_employees", { max: 400 }), req("request_range", { ceiling_cents: 10_000_00 }),
+    ];
+    const profile = profileOf({ entity_type: "llc", employees: emp(300), desired_amount: 20_000_00, matching_funds: 12_000_00 });
+    const base = check({ requirements, profile });
+    expect(base.findings.map((f) => f.requirement_id)).toEqual(requirements.map((q) => q.id));
+    expect(base).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
+    let seed = 7;
+    for (let n = 0; n < 20; n++) {
+      const shuffled = [...requirements].sort(() => ((seed = (seed * 48271) % 2147483647) % 3) - 1);
+      expect(check({ requirements: shuffled, profile })).toEqual(base);
     }
   });
 

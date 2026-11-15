@@ -26,7 +26,7 @@ describe("applicant_type", () => {
     expect(run(req("applicant_type", { codes: ["12", "13"] }), ctx({ entity_type: "nonprofit_501c3" }))).toMatchObject({ outcome: "met", fact_id: 1, confirmed: true });
     const miss = run(req("applicant_type", { codes: ["06", "20"] }), ctx({ entity_type: "nonprofit_501c3" }));
     expect(miss).toMatchObject({ outcome: "not_met", fact_id: 1 });
-    expect(miss.explanation).toContain("Nonprofit, 501(c)(3)");
+    expect(miss.explanation).toContain("this customer's type is Nonprofit, 501(c)(3)");
   });
 
   it("a government customer is met only when all five government codes are allowed; a partial overlap is unknown, never met", () => {
@@ -34,11 +34,34 @@ describe("applicant_type", () => {
     expect(run(req("applicant_type", { codes: ["00", "12"] }), ctx({ entity_type: "government" }))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
   });
 
-  it("codes 25 and 99 send the check to the eligibility text: unknown until it is resolved, then the reviewed rules decide", () => {
+  it("codes 25 and 99 send the check to the eligibility text: unknown until it is resolved", () => {
     for (const open of ["25", "99"]) {
       expect(run(req("applicant_type", { codes: ["12", open] }), ctx({ entity_type: "individual" }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
-      expect(run(req("applicant_type", { codes: ["12", open] }), ctx({ entity_type: "individual" }, { textResolved: true })).outcome).toBe("met");
     }
+  });
+
+  it("code 99 (unrestricted) is met once a current review has resolved the text", () => {
+    expect(run(req("applicant_type", { codes: ["12", "99"] }), ctx({ entity_type: "individual" }, { textResolved: true })).outcome).toBe("met");
+  });
+
+  it("code 25 (others) admits a customer the listed codes miss only through an approved hard applicant rule that names its type (C-1)", () => {
+    const others = req("applicant_type", { codes: ["12", "25"] });
+    const facts = { entity_type: "individual" };
+    // the text resolved and marked "no requirement" admits nobody by itself
+    const none = compare(others, ctx(facts, { textResolved: true, requirements: [others] }));
+    expect(none).toMatchObject({ outcome: "unknown", cause: "text_unresolved", action: expect.stringContaining("applicant rule") });
+    expect(none.explanation).toContain("does not name");
+    const names = req("applicant_type", { codes: ["12", "21"] });
+    expect(compare(others, ctx(facts, { textResolved: true, requirements: [others, names] })).outcome).toBe("met");
+    expect(compare(others, ctx(facts, { textResolved: true, requirements: [others, { ...names, approved: false }] })).outcome).toBe("unknown");
+    expect(compare(others, ctx(facts, { textResolved: true, requirements: [others, { ...names, severity: "adjustable" }] })).outcome).toBe("unknown");
+    expect(compare(others, ctx(facts, { textResolved: true, requirements: [others, req("applicant_type", { codes: ["12", "20"] })] })).outcome).toBe("not_met");
+    // an organization of type other is never named by a code
+    expect(compare(others, ctx({ entity_type: "other" }, { textResolved: true, requirements: [others, names] })).outcome).toBe("unknown");
+    // a large for-profit under 23 and 25 that the size definition finds not small is not admitted by 25 alone
+    const smallOnly = req("applicant_type", { codes: ["23", "25"] });
+    const size = req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false }, { severity: "adjustable" });
+    expect(compare(smallOnly, ctx({ entity_type: "c_corp", employees: emp(900) }, { textResolved: true, requirements: [smallOnly, size] })).outcome).toBe("unknown");
   });
 
   it("an organization of type other is never matched by a code: unknown, or the text decides", () => {
@@ -46,9 +69,26 @@ describe("applicant_type", () => {
     expect(run(req("applicant_type", { codes: ["25"] }), ctx({ entity_type: "other" }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
   });
 
-  it("no entity type is unknown and names the fact; an unconfirmed one is judged but marked unconfirmed", () => {
+  it("no entity type is unknown and names the fact; an unconfirmed one is never met (I-1), but a miss on it is shown", () => {
     expect(run(req("applicant_type", { codes: ["12"] }), ctx({}))).toMatchObject({ outcome: "unknown", cause: "missing_facts", missing: "Type of organization" });
-    expect(run(req("applicant_type", { codes: ["12"] }), ctx({ entity_type: "nonprofit_501c3" }, { unconfirmed: ["entity_type"] }))).toMatchObject({ outcome: "met", confirmed: false, action: "Confirm this fact" });
+    expect(run(req("applicant_type", { codes: ["12"] }), ctx({ entity_type: "nonprofit_501c3" }, { unconfirmed: ["entity_type"] })))
+      .toMatchObject({ outcome: "unknown", cause: "facts_to_confirm", fact_id: 1, action: "Confirm this fact" });
+    expect(run(req("applicant_type", { codes: ["06"] }), ctx({ entity_type: "nonprofit_501c3" }, { unconfirmed: ["entity_type"] }))).toMatchObject({ outcome: "not_met", confirmed: false });
+  });
+
+  it("no kind gives met on an unconfirmed fact (I-1)", () => {
+    const cases: [Requirement, Partial<Record<FactKey, unknown>>, FactKey][] = [
+      [req("for_profit", { for_profit: true }), { entity_type: "llc" }, "entity_type"],
+      [req("location", { states: ["TX"] }), { state: "TX" }, "state"],
+      [req("naics", { prefixes: ["54"] }), { naics: "541511" }, "naics"],
+      [req("max_employees", { max: 50 }), { employees: emp(5) }, "employees"],
+      [req("min_years", { years: 1 }), { founded_on: "2020-01-01" }, "founded_on"],
+      [req("min_revenue", { cents: 1 }), { annual_revenue: { cents: 5, fiscal_year: 2025 } }, "annual_revenue"],
+      [req("certification", { name: "woman_owned" }), { certifications: { woman_owned: { yes: true, expires_on: null } } }, "certifications"],
+      [req("cost_share", { share_pct: 10 }), { matching_funds: 100, desired_amount: 100 }, "matching_funds"],
+      [req("request_range", { ceiling_cents: 100 }), { desired_amount: 50 }, "desired_amount"],
+    ];
+    for (const [r, facts, key] of cases) expect(run(r, ctx(facts, { unconfirmed: [key] })), r.kind).toMatchObject({ outcome: "unknown", cause: "facts_to_confirm" });
   });
 
   it("a for-profit under only 22 is met when the size rule finds it is not small", () => {
@@ -56,6 +96,17 @@ describe("applicant_type", () => {
     const codes = req("applicant_type", { codes: ["22"] });
     expect(compare(codes, ctx({ entity_type: "c_corp", employees: emp(900) }, { requirements: [codes, size] })).outcome).toBe("met");
     expect(compare(codes, ctx({ entity_type: "c_corp", employees: emp(90) }, { requirements: [codes, size] })).outcome).toBe("not_met");
+  });
+
+  it("several approved size definitions: all agreeing decide, disagreeing ones are unknown, in any order (I-3)", () => {
+    const codes = req("applicant_type", { codes: ["23"] });
+    const big = req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false }, { severity: "adjustable" });
+    const small = req("small_business_size", { standard: "program", basis: "employees", max_employees: 100, include_affiliates: false }, { severity: "adjustable" });
+    for (const requirements of [[codes, big, small], [codes, small, big]]) {
+      expect(compare(codes, ctx({ entity_type: "llc", employees: emp(300) }, { requirements }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
+      expect(compare(codes, ctx({ entity_type: "llc", employees: emp(50) }, { requirements })).outcome).toBe("met");
+      expect(compare(codes, ctx({ entity_type: "llc", employees: emp(600) }, { requirements })).outcome).toBe("not_met");
+    }
   });
 
   it("a size rule that awaits approval does not settle 22 or 23", () => {
@@ -98,6 +149,15 @@ describe("small_business_size (F1)", () => {
     expect(run(program({ basis: "employees" }), ctx({ employees: emp(12) }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
   });
 
+  it("an SBA standard says when it took effect, and says so when the rule names another basis (M-5)", () => {
+    const r = req("small_business_size", { standard: "sba_naics", basis: "employees", include_affiliates: false });
+    const std = { naics: "541511", basis: "receipts", limit: 34_000_000_00, effective_on: "2023-03-17", source_url: "https://www.sba.gov/document/support-table-size-standards" };
+    const out = run(r, ctx({ naics: "541511", size_standard: std, average_annual_receipts: { cents: 1_00, years: [2025] } }));
+    expect(out.outcome).toBe("met");
+    expect(out.explanation).toContain("in effect since 2023-03-17");
+    expect(out.explanation).toContain("the rule names employees, but the SBA standard for this NAICS code counts receipts");
+  });
+
   it("an SBA size standard that is not yet in effect is unknown", () => {
     const r = req("small_business_size", { standard: "sba_naics", basis: "employees", include_affiliates: false });
     const std = { naics: "333111", basis: "employees", limit: 1000, effective_on: "2027-01-01", source_url: "https://www.sba.gov/document/support-table-size-standards" };
@@ -107,7 +167,8 @@ describe("small_business_size (F1)", () => {
 });
 
 describe("for_profit", () => {
-  it("is derived from entity_type; type other is unknown", () => {
+  it("is derived from entity_type, in plain words; type other is unknown", () => {
+    expect(run(req("for_profit", { for_profit: false }), ctx({ entity_type: "individual" })).explanation).toContain("this customer's type is Individual");
     expect(run(req("for_profit", { for_profit: true }), ctx({ entity_type: "llc" })).outcome).toBe("met");
     expect(run(req("for_profit", { for_profit: false }), ctx({ entity_type: "llc" })).outcome).toBe("not_met");
     expect(run(req("for_profit", { for_profit: true }), ctx({ entity_type: "other" }))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
@@ -182,6 +243,21 @@ describe("cost_share", () => {
     expect(run(r, ctx({ desired_amount: 400_000_00 }))).toMatchObject({ outcome: "unknown", missing: "Matching funds available" });
   });
 
+  it("required with no share stated combines every approved share rule: any miss decides, in any order (I-3)", () => {
+    const bare = req("cost_share", { required: true });
+    const low = req("cost_share", { share_pct: 25 });
+    const high = req("cost_share", { share_pct: 50 });
+    const facts = { desired_amount: 100_000_00, matching_funds: 30_000_00 };
+    for (const requirements of [[bare, low, high], [bare, high, low]]) expect(compare(bare, ctx(facts, { requirements })).outcome).toBe("not_met");
+  });
+
+  it("required with no share stated takes the adjustable severity when a share it uses is adjustable (T19-a)", () => {
+    const bare = req("cost_share", { required: true });
+    const share = req("cost_share", { share_pct: 50 }, { severity: "adjustable" });
+    expect(compare(bare, ctx({ desired_amount: 100_000_00, matching_funds: 1_00 }, { requirements: [bare, share] }))).toMatchObject({ outcome: "not_met", adjustable: true });
+    expect(compare(bare, ctx({ desired_amount: 100_000_00, matching_funds: 1_00 }, { requirements: [bare, { ...share, severity: "hard" }] })).adjustable).toBeUndefined();
+  });
+
   it("required with no share stated is unknown, unless an approved rule states the share", () => {
     const bare = req("cost_share", { required: true });
     const share = req("cost_share", { share_pct: 50 });
@@ -204,8 +280,8 @@ describe("request_range", () => {
 });
 
 describe("other and unreadable rules", () => {
-  it("other is judged by staff by hand: unknown until then", () => {
-    expect(run(req("other", {}), ctx({ entity_type: "llc" }))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
+  it("other is judged by staff by hand: unknown until then, as agency work (M-4)", () => {
+    expect(run(req("other", {}), ctx({ entity_type: "llc" }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
   });
 
   it("a rule its kind's schema refuses is unknown, never met", () => {
