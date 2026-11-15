@@ -364,6 +364,17 @@ test.describe.serial("find your way", () => {
     await expect(nav.getByRole("link", { name: "Deals", exact: true })).toHaveAttribute("aria-current", "page");
     await visit("");
     await expect(group("Customers")).toHaveAttribute("aria-expanded", "false");
+    // fix round 2 (EN862, N1): folded on its own page, then away and back inside the app, the holding group opens on arrival again
+    await visit("/contacts");
+    await group("Customers").click();
+    await expect(group("Customers")).toHaveAttribute("aria-expanded", "false");
+    await nav.getByRole("link", { name: "Home", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}$`));
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/contacts$`));
+    await expect(group("Customers")).toHaveAttribute("aria-expanded", "true");
+    await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
+    await visit("");
     // opened on Home, Automate stays open on other pages and after a reload
     await group("Automate").click();
     await visit("/contacts");

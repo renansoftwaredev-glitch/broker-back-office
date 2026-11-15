@@ -84,6 +84,24 @@ describe("filterEntries", () => {
     const funding = pageEntries({ clientId: 5, funding: true, admin: true, packKey: "funding", offer: false, owner: false, access: { all: true, modules: [] } });
     expect(filterEntries(funding, "lender").map((e) => e.label)).toEqual(["Lenders"]);
   });
+  // fix round 2 (EN862, N2): Enter opens the first option, so it must be the thing asked for. A page's sentence is read by whole words, and
+  // only when nothing else matches; a page's other words (its synonyms) count for every query
+  it("puts the thing asked for first, finds pages by their other words, and reads a page's sentence only as a last resort", () => {
+    const funding = pageEntries({ clientId: 5, funding: true, admin: true, packKey: "funding", offer: false, owner: false, access: { all: true, modules: [] } });
+    const first = (list: typeof entries, text: string) => groupEntries(filterEntries(list, text)).flatMap((g) => g.entries)[0]?.label;
+    const labels = (list: typeof entries, text: string) => filterEntries(list, text).map((e) => e.label);
+    for (const list of [entries, funding]) {
+      expect(first(list, "add")).toBe("Add a contact");
+      expect(first(list, "new")).toBe("New workflow");
+      expect(labels(list, "new")).not.toEqual(expect.arrayContaining(["State registrations"]));
+      expect(labels(list, "new")).not.toEqual(expect.arrayContaining(["Phone numbers"]));
+      expect(labels(list, "add")).not.toEqual(expect.arrayContaining(["Locations"]));
+      for (const text of ["connect google", "email settings", "text messages"]) expect(labels(list, text), text).toContain("Connections");
+      expect(labels(list, "sales pipeline")).toContain("Deals");
+      expect(labels(list, "holidays")).toEqual(["Closed days"]); // nothing else matches, so the page's sentence does, by its whole word
+      expect(labels(list, "holi")).toEqual([]); // never part of a sentence's word
+    }
+  });
 });
 
 describe("clientEntries and groupEntries", () => {
