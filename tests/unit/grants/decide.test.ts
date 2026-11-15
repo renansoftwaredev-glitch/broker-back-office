@@ -106,7 +106,44 @@ describe("checkEligibility: §7.1 decision rules", () => {
       profile: profileOf({ entity_type: "llc", desired_amount: 10_000_00, matching_funds: 10_00 }),
     });
     expect(r.decision).toBe("eligible");
-    expect(r.findings.filter((f) => f.kind === "cost_share").map((f) => [f.outcome, f.severity])).toEqual([["not_met", "adjustable"], ["not_met", "adjustable"]]);
+    // two checks (T19-d): the hard one finds matching funds on file; the adjustable share is a warning
+    expect(r.findings.filter((f) => f.kind === "cost_share").map((f) => [f.outcome, f.severity])).toEqual([["met", "hard"], ["unknown", "adjustable"]]);
+  });
+
+  it("a required cost share with only an adjustable share still needs matching funds on file (T19-d)", () => {
+    const requirements = [FOR_PROFITS, req("cost_share", { required: true }), req("cost_share", { share_pct: 50 }, { severity: "adjustable" })];
+    expect(check({ requirements, profile: profileOf({ entity_type: "llc", desired_amount: 10_000_00 }) })).toMatchObject({ decision: "needs_verification", reasons: ["missing_facts"] });
+    expect(check({ requirements, profile: profileOf({ entity_type: "llc", desired_amount: 10_000_00, matching_funds: 0 }) })).toMatchObject({ decision: "needs_verification", reasons: ["missing_facts"] });
+  });
+
+  it("under codes that allow only 22, a size rule of either severity is only the definition of small and gives no finding (T19-c)", () => {
+    const only22 = req("applicant_type", { codes: ["22"] });
+    const size = req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false });
+    const large = check({ requirements: [only22, size], profile: profileOf({ entity_type: "c_corp", employees: emp(900) }) });
+    expect(large.decision).toBe("eligible");
+    expect(large.findings.map((f) => f.kind)).toEqual(["applicant_type"]);
+    expect(check({ requirements: [only22, size], profile: profileOf({ entity_type: "c_corp", employees: emp(90) }) }).decision).toBe("ineligible");
+    // a size definition that awaits approval still holds the decision, and the applicant finding says so
+    const pending = check({ requirements: [only22, { ...size, approved: false }], profile: profileOf({ entity_type: "c_corp", employees: emp(900) }) });
+    expect(pending).toMatchObject({ decision: "needs_verification", reasons: ["rule_pending"] });
+    expect(pending.findings[0]).toMatchObject({ outcome: "unknown", action: expect.stringContaining("Approve or reject") });
+    // under only 23 a hard size rule keeps its own must-be-small finding
+    expect(check({ requirements: [req("applicant_type", { codes: ["23"] }), size], profile: profileOf({ entity_type: "llc", employees: emp(90) }) }).findings).toHaveLength(2);
+  });
+
+  it("on a record with code 25, a staff applicant rule that leaves out listed codes cannot fail a customer they cover (T19-e)", () => {
+    const record = { official_url: URL, eligibility_text: "Other eligible applicants include individual artists.", applicant_codes: ["12", "25"] };
+    const requirements = [req("applicant_type", { codes: ["12", "25"] }), req("applicant_type", { codes: ["21"] })];
+    const nonprofit = check({ record, requirements, profile: profileOf({ entity_type: "nonprofit_501c3" }) });
+    expect(nonprofit).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
+    expect(nonprofit.findings[1]).toMatchObject({ outcome: "unknown", explanation: expect.stringContaining("leaves out") });
+    expect(check({ record, requirements, profile: profileOf({ entity_type: "individual" }) }).decision).toBe("eligible");
+    expect(check({ record, requirements, profile: profileOf({ entity_type: "llc" }) }).decision).toBe("ineligible");
+  });
+
+  it("only a hard applicant rule counts for the record's codes (Mi-2)", () => {
+    const r = check({ requirements: [req("applicant_type", { codes: ["22", "23"] }, { severity: "adjustable" })], record: { official_url: URL, eligibility_text: null, applicant_codes: ["12"] } });
+    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["source_stale"] });
   });
 
   it("under only 22 or only 23, an approved size rule of either severity defines small for the hard applicant finding (T19-a)", () => {
@@ -262,7 +299,7 @@ describe("checkEligibility: §7.1 decision rules", () => {
 describe("checkEligibility: F1, size never defaults", () => {
   const ONLY_23 = req("applicant_type", { codes: ["23"] });
   const program = (o: object) => req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: true, ...o });
-  const sba = req("small_business_size", { standard: "sba_naics", basis: "receipts", include_affiliates: false });
+  const sba = req("small_business_size", { standard: "sba_naics", basis: "receipts", receipts_years: 5, include_affiliates: false });
   const STD = { naics: "541511", basis: "receipts", limit: 34_000_000_00, effective_on: "2023-03-17", source_url: "https://www.sba.gov/document/support-table-size-standards" };
   const receipts = { cents: 12_000_000_00, years: [2021, 2022, 2023, 2024, 2025] };
 

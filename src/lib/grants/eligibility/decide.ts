@@ -4,7 +4,7 @@
 // (open, closed, program only) and preparation readiness are separate results: only the record's verification is read here. Pure, and
 // independent of input order: requirements are read and returned by id (fix round 1, I-3).
 import type { Verification } from "../status";
-import { compare } from "./comparators";
+import { compare, sizeIsDefinitionOnly } from "./comparators";
 import { NV_REASONS, type EligibilityInput, type EligibilityResult, type Finding, type NvReason } from "./types";
 
 // what staff can do when the record is not verified; test data is never a real opportunity, so it is never decided either
@@ -52,7 +52,7 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
   }
 
   // the record's applicant codes always come with their rule; without it they are never read as no restriction (M-2)
-  if (record.applicant_codes.length > 0 && !requirements.some((q) => q.kind === "applicant_type")) {
+  if (record.applicant_codes.length > 0 && !requirements.some((q) => q.kind === "applicant_type" && q.severity === "hard")) {
     reasons.add("source_stale");
     findings.push({
       requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: `Eligible applicant codes: ${record.applicant_codes.join(", ")}`,
@@ -62,11 +62,16 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
   }
 
   let ineligible = false;
-  const ctx = { profile, today, requirements, textResolved };
+  const ctx = { profile, today, requirements, textResolved, recordCodes: record.applicant_codes };
+  const sizeDefinition = sizeIsDefinitionOnly(requirements);
   for (const req of requirements) {
+    if (req.kind === "small_business_size" && sizeDefinition) {
+      // only the definition of small for the applicant finding, which carries it (T19-c); a pending one still holds the decision
+      if (!req.approved) reasons.add("rule_pending");
+      continue;
+    }
     const c = compare(req, ctx);
-    // request_range is adjustable whatever the row says (spec §7.1, I-2); so is a finding resting on an adjustable rule's value (T19-a)
-    const severity = req.kind === "request_range" || c.adjustable ? "adjustable" : req.severity;
+    const severity = req.kind === "request_range" ? "adjustable" : req.severity; // spec §7.1, I-2: whatever the row says
     findings.push({
       requirement_id: req.id, kind: req.kind, outcome: c.outcome, severity, requirement_text: req.requirement_text, citation_url: req.citation_url,
       citation_section: req.citation_section, fact_id: c.fact_id, explanation: c.explanation, missing: c.missing,

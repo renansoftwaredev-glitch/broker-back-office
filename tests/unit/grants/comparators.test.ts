@@ -16,7 +16,7 @@ const req = (kind: RequirementKind, rule: unknown, o: Partial<Requirement> = {})
   severity: "hard", approved: true, ...o,
 });
 const ctx = (values: Partial<Record<FactKey, unknown>>, o: Partial<CompareContext> & { unconfirmed?: FactKey[] } = {}): CompareContext => ({
-  profile: profileOf(values, o.unconfirmed), today: "2026-11-14", requirements: [], textResolved: false, ...o,
+  profile: profileOf(values, o.unconfirmed), today: "2026-11-14", requirements: [], textResolved: false, recordCodes: [], ...o,
 });
 const run = (r: Requirement, c: CompareContext) => compare(r, { ...c, requirements: c.requirements.length ? c.requirements : [r] });
 const emp = (count: number) => ({ count, basis: "average of the last 12 months" });
@@ -109,10 +109,10 @@ describe("applicant_type", () => {
     }
   });
 
-  it("a size rule that awaits approval does not settle 22 or 23", () => {
+  it("a size rule that awaits approval does not settle 22 or 23: the applicant finding waits for its approval (T19-c)", () => {
     const size = req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false }, { approved: false });
     const codes = req("applicant_type", { codes: ["23"] });
-    expect(compare(codes, ctx({ entity_type: "llc", employees: emp(12) }, { requirements: [codes, size] }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
+    expect(compare(codes, ctx({ entity_type: "llc", employees: emp(12) }, { requirements: [codes, size] }))).toMatchObject({ outcome: "unknown", cause: "rule_pending", action: "Approve or reject the size standard rule" });
   });
 });
 
@@ -150,7 +150,7 @@ describe("small_business_size (F1)", () => {
   });
 
   it("an SBA standard says when it took effect, and says so when the rule names another basis (M-5)", () => {
-    const r = req("small_business_size", { standard: "sba_naics", basis: "employees", include_affiliates: false });
+    const r = req("small_business_size", { standard: "sba_naics", basis: "employees", receipts_years: 1, include_affiliates: false });
     const std = { naics: "541511", basis: "receipts", limit: 34_000_000_00, effective_on: "2023-03-17", source_url: "https://www.sba.gov/document/support-table-size-standards" };
     const out = run(r, ctx({ naics: "541511", size_standard: std, average_annual_receipts: { cents: 1_00, years: [2025] } }));
     expect(out.outcome).toBe("met");
@@ -159,10 +159,35 @@ describe("small_business_size (F1)", () => {
   });
 
   it("an SBA size standard that is not yet in effect is unknown", () => {
-    const r = req("small_business_size", { standard: "sba_naics", basis: "employees", include_affiliates: false });
+    const r = req("small_business_size", { standard: "sba_naics", basis: "employees", employee_period: "average of the last 12 months", include_affiliates: false });
     const std = { naics: "333111", basis: "employees", limit: 1000, effective_on: "2027-01-01", source_url: "https://www.sba.gov/document/support-table-size-standards" };
     expect(run(r, ctx({ naics: "333111", size_standard: std, employees: emp(10) }))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
     expect(run(r, ctx({ naics: "333111", size_standard: { ...std, effective_on: "2023-03-17" }, employees: emp(10) })).outcome).toBe("met");
+  });
+
+  it("compares employees only on the period the standard counts over (NI-3)", () => {
+    const r = req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, employee_period: "Average of the last 24 months", include_affiliates: true });
+    const facts = (basis: string, aff = "average of the last 24 months") =>
+      ({ employees: { count: 480, basis }, has_affiliates: true, affiliate_employees: { count: 10, basis: aff } });
+    expect(run(r, ctx(facts("average of the last 12 months")))).toMatchObject({ outcome: "unknown", cause: "missing_facts", missing: "Employees counted as Average of the last 24 months" });
+    expect(run(r, ctx(facts("headcount today")))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
+    expect(run(r, ctx(facts(" average of the last 24  months ", "headcount today")))).toMatchObject({ outcome: "unknown", missing: "Affiliates' employees counted as Average of the last 24 months" });
+    expect(run(r, ctx(facts(" average of the last 24  months ")))).toMatchObject({ outcome: "met" });
+  });
+
+  it("an SBA standard is compared only when the rule states the period it counts over; the size_standard fact has none (NI-3)", () => {
+    const std = { naics: "333111", basis: "employees", limit: 1000, effective_on: "2023-03-17", source_url: "https://www.sba.gov/document/support-table-size-standards" };
+    const noPeriod = req("small_business_size", { standard: "sba_naics", basis: "employees", include_affiliates: false });
+    expect(run(noPeriod, ctx({ naics: "333111", size_standard: std, employees: emp(990) }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved", missing: expect.stringContaining("period") });
+    const receipts = req("small_business_size", { standard: "sba_naics", basis: "receipts", include_affiliates: false });
+    expect(run(receipts, ctx({ naics: "333111", size_standard: { ...std, basis: "receipts", limit: 1_000_00 }, average_annual_receipts: { cents: 1, years: [2025] } })).outcome).toBe("unknown");
+  });
+
+  it("affiliates' receipts carry no period, so a stated period makes them unknown (NI-3)", () => {
+    const r = req("small_business_size", { standard: "program", basis: "receipts", max_receipts_cents: 1_000_000_00, receipts_years: 3, include_affiliates: true });
+    const facts = { average_annual_receipts: { cents: 100_00, years: [2023, 2024, 2025] }, has_affiliates: true, affiliate_receipts: 50_00 };
+    expect(run(r, ctx(facts))).toMatchObject({ outcome: "unknown", cause: "missing_facts", missing: "Affiliates' receipts averaged over 3 years" });
+    expect(run(r, ctx({ ...facts, has_affiliates: false })).outcome).toBe("met");
   });
 });
 
@@ -239,23 +264,21 @@ describe("cost_share", () => {
   it("compares the share of the request with the matching funds", () => {
     const r = req("cost_share", { required: true, share_pct: 25 });
     expect(run(r, ctx({ desired_amount: 400_000_00, matching_funds: 100_000_00 })).outcome).toBe("met");
-    expect(run(r, ctx({ desired_amount: 400_000_00, matching_funds: 99_999_99 })).outcome).toBe("not_met");
+    // the fact is cash only: a cash shortfall is not proof of a missing match while in-kind contributions are not on file (T19-d)
+    expect(run(r, ctx({ desired_amount: 400_000_00, matching_funds: 99_999_99 }))).toMatchObject({ outcome: "unknown", cause: "missing_facts", missing: "In-kind contributions toward the match" });
     expect(run(r, ctx({ desired_amount: 400_000_00 }))).toMatchObject({ outcome: "unknown", missing: "Matching funds available" });
   });
 
-  it("required with no share stated combines every approved share rule: any miss decides, in any order (I-3)", () => {
-    const bare = req("cost_share", { required: true });
-    const low = req("cost_share", { share_pct: 25 });
-    const high = req("cost_share", { share_pct: 50 });
-    const facts = { desired_amount: 100_000_00, matching_funds: 30_000_00 };
-    for (const requirements of [[bare, low, high], [bare, high, low]]) expect(compare(bare, ctx(facts, { requirements })).outcome).toBe("not_met");
-  });
-
-  it("required with no share stated takes the adjustable severity when a share it uses is adjustable (T19-a)", () => {
+  it("required checks that the customer has matching funds, whatever the stated shares say (T19-d)", () => {
     const bare = req("cost_share", { required: true });
     const share = req("cost_share", { share_pct: 50 }, { severity: "adjustable" });
-    expect(compare(bare, ctx({ desired_amount: 100_000_00, matching_funds: 1_00 }, { requirements: [bare, share] }))).toMatchObject({ outcome: "not_met", adjustable: true });
-    expect(compare(bare, ctx({ desired_amount: 100_000_00, matching_funds: 1_00 }, { requirements: [bare, { ...share, severity: "hard" }] })).adjustable).toBeUndefined();
+    const with_ = (facts: Partial<Record<FactKey, unknown>>, unconfirmed: FactKey[] = []) => compare(bare, ctx(facts, { requirements: [bare, share], unconfirmed }));
+    expect(with_({ desired_amount: 100_000_00, matching_funds: 1_00 }).outcome).toBe("met");
+    expect(with_({ desired_amount: 100_000_00 })).toMatchObject({ outcome: "unknown", cause: "missing_facts", missing: "Matching funds available" });
+    expect(with_({ desired_amount: 100_000_00, matching_funds: 1_00 }, ["matching_funds"])).toMatchObject({ outcome: "unknown", cause: "facts_to_confirm" });
+    // the catalogue's matching funds are the cash on hand: a confirmed $0 says nothing about in-kind contributions
+    expect(with_({ desired_amount: 100_000_00, matching_funds: 0 })).toMatchObject({ outcome: "unknown", cause: "missing_facts", missing: "In-kind contributions toward the match" });
+    expect(FACT_CATALOGUE.matching_funds.label).toBe("Matching funds available");
   });
 
   it("required with no share stated is unknown, unless an approved rule states the share", () => {

@@ -208,12 +208,14 @@
       "expected": { "decision": "ineligible", "reasons": [] }
     },
     {
-      "id": "B24", "why": "A 50% match on $200,000 needs $100,000 and only $50,000 is available, but the staff rule awaits approval, so it cannot decide",
-      "customer": { "facts": { "entity_type": "llc", "desired_amount": 20000000, "matching_funds": 5000000 } },
-      "record": { "staff": { "official_url": "https://www.example.gov/county/main-street-grant", "eligibility_text": null, "close_date": "2026-12-31" } },
-      "requirements": [{ "kind": "cost_share", "rule": { "required": true, "share_pct": 50 }, "requirement_text": "Applicants match 50% of the award.", "approved": false }],
-      "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "needs_verification", "reasons": ["rule_pending"] }
+      "id": "B24", "why": "A 50% match on $200,000 needs $100,000 and $50,000 in cash is on file; in-kind contributions are not, so the share is unknown (T19-d), and the staff rule awaits approval, so it cannot decide",
+      "customer": {"facts": {"entity_type": "llc", "desired_amount": 20000000, "matching_funds": 5000000}},
+      "record": {"staff": {"official_url": "https://www.example.gov/county/main-street-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "cost_share", "rule": {"required": true, "share_pct": 50}, "requirement_text": "Applicants match 50% of the award.", "approved": false}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["missing_facts", "rule_pending"]}
     },
     {
       "id": "B25", "why": "A staff-entered grant still pending its record review is Unverified, even with every rule met",
@@ -376,6 +378,84 @@
         {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Small businesses may apply."},
         {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 500, "include_affiliates": false}, "requirement_text": "Section C: no more than 500 employees.", "severity": "adjustable"},
         {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 100, "include_affiliates": false}, "requirement_text": "FAQ: no more than 100 employees.", "severity": "adjustable"}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B42", "why": "Only 22 with the size standard entered as hard: under only-22 codes a size rule is only the definition of small and gives no finding (T19-c); 900 confirmed employees is not small, so the company 22 admits is eligible",
+      "customer": {"facts": {"entity_type": "c_corp", "employees": {"count": 900, "basis": "average of the last 24 months"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/industry/large-manufacturer-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["22"]}, "requirement_text": "For-profit organizations other than small businesses."},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 500, "include_affiliates": false}, "requirement_text": "A small business has no more than 500 employees."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B43", "why": "Same rules with 90 confirmed employees: small by the definition, so code 22 does not admit it",
+      "customer": {"facts": {"entity_type": "c_corp", "employees": {"count": 90, "basis": "average of the last 24 months"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/industry/large-manufacturer-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["22"]}, "requirement_text": "For-profit organizations other than small businesses."},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 500, "include_affiliates": false}, "requirement_text": "A small business has no more than 500 employees."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "ineligible", "reasons": []}
+    },
+    {
+      "id": "B44", "why": "Cost sharing required (hard) with only an adjustable 50% share, and no matching funds on file: the hard check that the customer has matching funds is unknown (T19-d)",
+      "customer": {"facts": {"entity_type": "llc", "desired_amount": 1000000}},
+      "record": {"staff": {"official_url": "https://www.example.gov/county/storefront-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "for_profit", "rule": {"for_profit": true}, "requirement_text": "For-profit businesses may apply."},
+        {"kind": "cost_share", "rule": {"required": true}, "requirement_text": "Cost sharing or matching is required."},
+        {"kind": "cost_share", "rule": {"share_pct": 50}, "requirement_text": "A 50% match is expected and can be discussed.", "severity": "adjustable"}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["missing_facts"]}
+    },
+    {
+      "id": "B45", "why": "Same with $0 matching funds confirmed: the catalogue's fact is cash only, so in-kind contributions are not on file and the match is unknown, not missing (T19-d)",
+      "customer": {"facts": {"entity_type": "llc", "desired_amount": 1000000, "matching_funds": 0}},
+      "record": {"staff": {"official_url": "https://www.example.gov/county/storefront-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "for_profit", "rule": {"for_profit": true}, "requirement_text": "For-profit businesses may apply."},
+        {"kind": "cost_share", "rule": {"required": true}, "requirement_text": "Cost sharing or matching is required."},
+        {"kind": "cost_share", "rule": {"share_pct": 50}, "requirement_text": "A 50% match is expected and can be discussed.", "severity": "adjustable"}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["missing_facts"]}
+    },
+    {
+      "id": "B46", "why": "The program counts employees as a 24-month average; the count on file is a 12-month average, so it is not compared (NI-3, F1)",
+      "customer": {"facts": {"entity_type": "llc", "employees": {"count": 480, "basis": "average of the last 12 months"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/innovation/small-business-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Small businesses may apply."},
+        {"kind": "small_business_size", "rule": {"standard": "program", "basis": "employees", "max_employees": 500, "employee_period": "average of the last 24 months", "include_affiliates": false}, "requirement_text": "A small business averages no more than 500 employees over the last 24 months."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["missing_facts"]}
+    },
+    {
+      "id": "B47", "why": "SBA standard of 1,000 employees for NAICS 333111, but neither the rule nor the size_standard fact states the period it counts over, so 990 (headcount today) is not compared (NI-3)",
+      "customer": {"facts": {"entity_type": "llc", "naics": "333111", "size_standard": {"naics": "333111", "basis": "employees", "limit": 1000, "effective_on": "2023-03-17", "source_url": "https://www.sba.gov/document/support-table-size-standards"}, "employees": {"count": 990, "basis": "headcount today"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/manufacturing/sbir-style-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Small businesses may apply."},
+        {"kind": "small_business_size", "rule": {"standard": "sba_naics", "basis": "employees", "include_affiliates": false}, "requirement_text": "Applicants must be small under the SBA size standard for their primary NAICS code."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B48", "why": "NIH 357305 (code 25) with a staff rule naming only individuals: it leaves out the listed codes, so it cannot fail a 501(c)(3) that code 12 covers; the rule is incomplete (T19-e)",
+      "customer": {"facts": {"entity_type": "nonprofit_501c3"}},
+      "record": {"fixture": "grants-gov/fetch-357305"},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["21"]}, "requirement_text": "Individuals may apply."}
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}

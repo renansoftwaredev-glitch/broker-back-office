@@ -11,9 +11,11 @@ import { ENTITY_WORDS, FLAG_PARTS } from "../wizard";
 import type { NvReason, Requirement, RequirementKind, SizeRule } from "./types";
 
 // requirements: every rule of the check, sorted by id (checkEligibility sorts them), so linked rules never depend on input order
-export type CompareContext = { profile: Map<FactKey, ProfileEntry>; today: string; requirements: readonly Requirement[]; textResolved: boolean };
-// adjustable: the finding rests on a value from an adjustable rule, so it shows as adjustable and never decides (ruling T19-a)
-type Words = { explanation: string; fact_id: number | null; missing: string | null; action: string | null; adjustable?: true };
+// recordCodes: the record's own applicant codes (Grants.gov codes, §5.1)
+export type CompareContext = {
+  profile: Map<FactKey, ProfileEntry>; today: string; requirements: readonly Requirement[]; textResolved: boolean; recordCodes: readonly string[];
+};
+type Words = { explanation: string; fact_id: number | null; missing: string | null; action: string | null };
 // cause: the NEEDS VERIFICATION reason an unknown hard finding gives. confirmed: every fact the judgement used is confirmed.
 export type Comparison = Words & ({ outcome: "unknown"; cause: NvReason; confirmed: false } | { outcome: "met" | "not_met"; cause: null; confirmed: boolean });
 
@@ -83,7 +85,16 @@ function applicantType(r: { codes: string[] }, ctx: CompareContext): Comparison 
       : unknown(`${need}; ${who}, so the funder's eligibility text decides, and it is not yet resolved into rules`, "text_unresolved", null,
         "Turn each eligibility sentence into a rule, or mark it as no requirement", entity);
   }
-  if (!r.codes.includes("25")) return direct ?? notNamed(need, who, entity);
+  if (!r.codes.includes("25")) {
+    // T19-e: on a record with code 25, a rule that leaves out some of the record's listed codes is incomplete; it cannot fail a customer
+    // the listed codes admit
+    const listed = ctx.recordCodes.filter((c) => c !== "25" && c !== "99");
+    if (ctx.recordCodes.includes("25") && listed.some((c) => !r.codes.includes(c)) && byCodes(listed, entity, mine, ctx)?.outcome === "met") {
+      return unknown(`${need}; ${who}, which the grant's listed codes admit, but this rule leaves out some of those codes, so it is incomplete`, "text_unresolved", null,
+        "Restate this rule with every listed code plus the types the eligibility text names", entity);
+    }
+    return direct ?? notNamed(need, who, entity);
+  }
   // Others (C-1): admitted only by an approved hard applicant rule that lists types itself (no 25 or 99). A sentence marked
   // "no requirement" admits nobody.
   const lists = ctx.requirements.flatMap((q) => {
@@ -92,7 +103,7 @@ function applicantType(r: { codes: string[] }, ctx: CompareContext): Comparison 
   });
   if (lists.length === 0) {
     return ctx.textResolved
-      ? unknown(`${need}; ${who}, and the funder's eligibility text, as reviewed, does not name this type of organization`, "text_unresolved", null,
+      ? unknown(`${need}; ${who}, and the funder's eligibility text, as reviewed, does not name this type of applicant`, "text_unresolved", null,
         "Add an applicant rule listing every type of applicant the grant admits, including those its eligibility text names", entity)
       : unknown(`${need}; ${who}, so the funder's eligibility text decides, and it is not yet resolved into rules`, "text_unresolved", null,
         "Turn each eligibility sentence into a rule, or mark it as no requirement", entity);
@@ -102,10 +113,14 @@ function applicantType(r: { codes: string[] }, ctx: CompareContext): Comparison 
 }
 
 // Only 23 (small businesses) or only 22 (for-profits other than small businesses): every approved size rule, of either severity, is the
-// definition of small the hard applicant finding uses (ruling T19-a). With none it stays unknown (F1); definitions that disagree are unknown.
+// definition of small the hard applicant finding uses (rulings T19-a, T19-c). With none it stays unknown (F1); definitions that disagree
+// are unknown. Under only-22 codes a size rule gives no finding of its own, so this finding carries its approval too.
 function bySize(onlySmall: boolean, entity: ProfileEntry, ctx: CompareContext): Comparison {
   const head = onlySmall ? "Only small businesses may apply (code 23)" : "Only for-profits other than small businesses may apply (code 22)";
   const rules = ctx.requirements.filter((q) => q.kind === "small_business_size" && q.approved);
+  if (rules.length === 0 && ctx.requirements.some((q) => q.kind === "small_business_size")) {
+    return unknown(`${head}; the program's size standard awaits approval`, "rule_pending", null, "Approve or reject the size standard rule", entity);
+  }
   if (rules.length === 0) return { ...ruleGap(`${head}; the program's size standard is not identified`, "The program's size standard", "Add the program's size standard as a requirement, from the funding announcement"), fact_id: entity.factId };
   const sizes = rules.map((q) => compare(q, ctx));
   const gap = sizes.find((s) => s.outcome === "unknown");
@@ -148,7 +163,12 @@ function size(r: SizeRule, ctx: CompareContext): Comparison {
       return unknown(`The size standard on file takes effect on ${s.effective_on}`, "missing_facts", "The SBA size standard in effect today", "Look up and cite the size standard in effect today", std);
     }
     // The cited SBA standard sets the basis and the limit for this NAICS. Whether a newer standard replaced it cannot be told from the
-    // fact (it has no end date): staff re-check it, and the explanation shows its date.
+    // fact (it has no end date): staff re-check it, and the explanation shows its date. The fact states no counting period, so the rule
+    // must (NI-3: never assume a period).
+    if ((s.basis === "employees" ? r.employee_period : r.receipts_years) === undefined) {
+      return ruleGap(`The SBA size standard for NAICS ${s.naics} counts ${s.basis}, but the rule does not state the period it counts them over`,
+        `The period the SBA standard counts ${s.basis} over`, "Add the counting period to the size rule, from the SBA standard");
+    }
     const out = limit(s.basis, s.limit, `SBA size standard for NAICS ${s.naics}, in effect since ${s.effective_on} (${s.source_url})`, r, ctx, [std, naics]);
     const otherBasis = (r.basis === "employees" || r.basis === "receipts") && r.basis !== s.basis;
     return otherBasis ? { ...out, explanation: `${out.explanation}; the rule names ${r.basis}, but the SBA standard for this NAICS code counts ${s.basis}, so the SBA standard is used` } : out;
@@ -172,6 +192,8 @@ function limit(basis: "employees" | "receipts", max: number, standard: string, r
   let words: string;
   if (employees) {
     const v = own.value as Headcount;
+    const off = offPeriod("employees", v, r, need, own);
+    if (off) return off;
     total = v.count;
     words = `${v.count} employees (${v.basis})`;
   } else {
@@ -191,6 +213,11 @@ function limit(basis: "employees" | "receipts", max: number, standard: string, r
     if (has.value === true) {
       const aff = strict(ctx, employees ? "affiliate_employees" : "affiliate_receipts", need);
       if (isGap(aff)) return aff;
+      // affiliates' employees carry their period; affiliates' receipts carry none, so a stated period cannot be checked on them
+      const off = employees ? offPeriod("affiliate_employees", aff.value as Headcount, r, need, aff)
+        : r.receipts_years !== undefined ? unknown(`${need}, averaged over ${r.receipts_years} years; the affiliates' receipts on file state no years`, "missing_facts",
+          `${label("affiliate_receipts")} averaged over ${r.receipts_years} years`, "Update the affiliates' receipts with the years they average", aff) : null;
+      if (off) return off;
       facts.push(aff);
       const add = employees ? (aff.value as Headcount).count : (aff.value as number);
       total += add;
@@ -198,6 +225,13 @@ function limit(basis: "employees" | "receipts", max: number, standard: string, r
     } else words += ", with no affiliates";
   }
   return judged(total <= max, `${need}; this customer has ${words}`, facts);
+}
+
+// A head count is compared only when it is counted the way the rule states (trimmed, case and spacing aside); never assumed (NI-3).
+const sameWords = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/g, " ") === b.trim().toLowerCase().replace(/\s+/g, " ");
+function offPeriod(key: "employees" | "affiliate_employees", v: Headcount, r: SizeRule, need: string, fact: ProfileEntry): Comparison | null {
+  if (r.employee_period === undefined || sameWords(v.basis, r.employee_period)) return null;
+  return unknown(`${need}; the count on file is ${v.basis}`, "missing_facts", `${label(key)} counted as ${r.employee_period}`, `Update ${label(key)} counted as ${r.employee_period}`, fact);
 }
 
 // --- the other kinds ---
@@ -285,24 +319,35 @@ function flag(key: "certifications" | "registrations") {
   };
 }
 
+// The catalogue's matching_funds is the cash on hand for a match ("The cash it has for a cost share"); in-kind contributions are not
+// recorded, so neither $0 nor a cash shortfall proves the match is missing (ruling T19-d).
+const IN_KIND = "In-kind contributions toward the match";
+const IN_KIND_ACTION = "Record the in-kind contributions the customer can count toward the match";
+
+// A required cost share is two checks (ruling T19-d): this one, hard, that the customer has matching funds; and each stated share, its
+// own rule at its own severity. With no approved share rule the share is not identified.
 function costShare(r: { share_pct?: number }, ctx: CompareContext): Comparison {
-  if (r.share_pct === undefined) {
-    // An official field says only that a match is required: every approved rule that states the share must hold. When one of them is
-    // adjustable, this finding rests on its value and takes the adjustable severity (ruling T19-a).
-    const stated = ctx.requirements.filter((q) => q.kind === "cost_share" && q.approved && typeof (q.rule as { share_pct?: unknown } | null)?.share_pct === "number");
-    if (stated.length === 0) return ruleGap("Cost sharing is required; the share the funder requires is not identified", "The required matching share", "Add the matching share as a requirement, from the funding announcement");
-    const share = allOf(stated.map((q) => compare(q, ctx)));
-    const result: Comparison = { ...share, explanation: `Cost sharing is required. ${share.explanation}` };
-    return stated.some((q) => q.severity === "adjustable") ? { ...result, adjustable: true } : result;
-  }
-  const need = `Needs matching funds of ${r.share_pct}% of the amount wanted`;
+  if (r.share_pct !== undefined) return share(r.share_pct, ctx);
+  const need = "Cost sharing is required";
+  const fact = plain(ctx, "matching_funds", need);
+  const funds = isGap(fact) ? fact
+    : (fact.value as number) > 0 ? judged(true, `${need}; this customer has ${usd(fact.value as number)} in cash for a match`, [fact])
+      : fact.confirmed ? unknown(`${need}; this customer has no cash for a match, and in-kind contributions are not on file`, "missing_facts", IN_KIND, IN_KIND_ACTION, fact)
+        : toConfirm(fact, need);
+  const stated = ctx.requirements.some((q) => q.kind === "cost_share" && q.approved && typeof (q.rule as { share_pct?: unknown } | null)?.share_pct === "number");
+  return stated ? funds : allOf([funds, ruleGap(`${need}; the share the funder requires is not identified`, "The required matching share", "Add the matching share as a requirement, from the funding announcement")]);
+}
+
+function share(pct: number, ctx: CompareContext): Comparison {
+  const need = `Needs matching funds of ${pct}% of the amount wanted`;
   const wanted = plain(ctx, "desired_amount", need);
   if (isGap(wanted)) return wanted;
   const matching = plain(ctx, "matching_funds", need);
   if (isGap(matching)) return matching;
-  const required = Math.ceil(((wanted.value as number) * r.share_pct) / 100);
-  return judged((matching.value as number) >= required,
-    `${need} (${usd(required)} on ${usd(wanted.value as number)}); this customer has ${usd(matching.value as number)} available`, [matching, wanted]);
+  const required = Math.ceil(((wanted.value as number) * pct) / 100);
+  const words = `${need} (${usd(required)} on ${usd(wanted.value as number)}); this customer has ${usd(matching.value as number)} in cash`;
+  if ((matching.value as number) >= required) return judged(true, words, [matching, wanted]);
+  return unknown(`${words}, and in-kind contributions are not on file`, "missing_facts", IN_KIND, IN_KIND_ACTION, matching);
 }
 
 function requestRange(r: { floor_cents?: number | null; ceiling_cents?: number | null }, ctx: CompareContext): Comparison {
@@ -342,6 +387,14 @@ const CHECKS: Record<RequirementKind, (rule: unknown, ctx: CompareContext) => Co
   request_range: kind(z.object({ floor_cents: cents.nullish(), ceiling_cents: cents.nullish() }).refine((r) => r.floor_cents != null || r.ceiling_cents != null), requestRange),
   other: kind(z.object({}), other),
 };
+
+// T19-c: a hard applicant rule allowing 22 but not 23 makes every size rule only the definition of small, with no finding of its own
+export function sizeIsDefinitionOnly(requirements: readonly Requirement[]): boolean {
+  return requirements.some((q) => {
+    const parsed = q.kind === "applicant_type" && q.severity === "hard" ? CodesSchema.safeParse(q.rule) : null;
+    return parsed?.success === true && parsed.data.codes.includes("22") && !parsed.data.codes.includes("23");
+  });
+}
 
 export function compare(req: Requirement, ctx: CompareContext): Comparison {
   return Object.hasOwn(CHECKS, req.kind) ? CHECKS[req.kind](req.rule, ctx) : ruleGap("This kind of rule is not known", null, "Correct this rule's kind");
