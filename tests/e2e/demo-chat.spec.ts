@@ -75,14 +75,21 @@ async function noLiveSends(page: Page) {
   await expect(page.getByRole("button", { name: /^Send / })).toHaveCount(0); // DS-9 fix round 1 (EN846 I1): the draft invoice's Send too
 }
 // DS-9 fix round 1 (EN846 I1): the Book dialog opened from `where` books but sends nothing: no one-time link. DS-10 fix round 1 (EN852 R2):
-// and says why only where it took one out; on the receptionist's service menu (no booking page, no deposit) it has none to take out
-async function bookSendsNothing(page: Page, where: Locator) {
+// and says why only where it took one out; on the receptionist's service menu (no booking page, no deposit) it has none to take out. Fix
+// round 2 (re-review m2): from a record (`record`: a contact, a deal, a thread), "Visits", whose page books, would offer the link, so the
+// reason stands in its place: the page told the dialog its client is a demo
+async function bookSendsNothing(page: Page, where: Locator, record: boolean) {
   await where.getByRole("button", { name: "Book appointment" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Calendar").selectOption({ label: "Service visits" }); // a calendar whose page books is added by the test above
+  await dialog.getByLabel("Calendar").selectOption({ label: "Service visits" });
   await expect(dialog.getByRole("button", { name: /^Book/ })).toBeVisible();
   await expect(dialog.getByText(NO_LIVE)).toHaveCount(0);
   await expect(dialog.getByRole("region", { name: "Send a one-time link" })).toHaveCount(0);
+  if (record) {
+    await dialog.getByLabel("Calendar").selectOption({ label: "Visits" });
+    await expect(dialog.getByText(NO_LIVE)).toBeVisible();
+    await expect(dialog.getByRole("region", { name: "Send a one-time link" })).toHaveCount(0);
+  }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 }
@@ -123,6 +130,18 @@ function seedTemplate(id: number) {
          values (${id}, 'contract', 'contract-1.pdf', 'application/pdf', 1000, 'stored', 'staff', '${id}/${randomUUID()}') returning id)
        insert into public.signing_templates (client_id, name, title, document_id, original_sha256, page_count, roles)
        select ${id}, 'Service agreement', 'Service agreement', d.id, decode(repeat('ab', 32), 'hex'), 1, '[{"position": 1, "role": "Client", "signer": "contact"}]' from d returning id`);
+}
+// DS-7 (C536): a calendar whose page books ("Visits", personal, the owner's), made by the first test that needs it. DS-10 fix round 2
+// (re-review m2): so a run of one test (-g) finds it too; not in beforeAll, since the 390 test checks the missed-call text has no link yet
+function visitsCalendar(): number {
+  const made = sql<{ id: number }>(`select id from public.calendars where client_id = ${clientId} and slug = 'visits'`)[0];
+  if (made) return made.id;
+  const visits = sql<{ id: number }>(
+    `insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
+     select client_id, 'Visits', 'visits', 'personal', owner_user_id, 60, 60, 0, 60, 'phone' from public.calendars where client_id = ${clientId} and slug = 'service-visits' returning id`,
+  )[0]!.id;
+  sql(`insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) select client_id, ${visits}, user_id, schedule_id from public.calendar_members where client_id = ${clientId} and calendar_id <> ${visits} limit 1 returning calendar_id`);
+  return visits;
 }
 // DS-9 fix round 1 (EN846 I1): a demo contact with a deal, a draft invoice on that deal and a missed call, whose conversation the inbox opens
 function seedDemoRecords(first: string, phone: string): { contact: number; deal: number; conversation: number } {
@@ -281,11 +300,7 @@ test.describe.serial("the typed demo chat", () => {
   test("once a calendar books online, the missed-call text links its page, and the page opens", async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    const visits = sql<{ id: number }>(
-      `insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
-       select client_id, 'Visits', 'visits', 'personal', owner_user_id, 60, 60, 0, 60, 'phone' from public.calendars where client_id = ${clientId} and slug = 'service-visits' returning id`,
-    )[0]!.id;
-    sql(`insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) select client_id, ${visits}, user_id, schedule_id from public.calendar_members where client_id = ${clientId} and calendar_id <> ${visits} limit 1 returning calendar_id`);
+    visitsCalendar();
     await loginWithMfa(page, owner);
     await open(page);
     await page.getByRole("button", { name: DEMO_WORDS.missedCallButton }).click();
@@ -309,6 +324,7 @@ test.describe.serial("the typed demo chat", () => {
       const first = { owner: "Rae", admin: "Sol", staff: "Ty" }[role];
       const { contact, deal, conversation } = seedDemoRecords(first, { owner: "+16105550187", admin: "+16105550188", staff: "+16105550189" }[role]);
       const books = role !== "staff"; // staff on no calendar book nothing, so they have no Book appointment
+      visitsCalendar(); // DS-10 fix round 2 (re-review m2): the Book dialog's calendar whose page books
       // the owner can call (a Twilio number and their cell), so a call's Call back would show on any other client
       if (role === "owner") {
         await seedCallingClient(clientId, { sid: `AC${"d59".padEnd(32, "0")}`, token: "ds9-e2e-token" }, "+16105550900");
@@ -321,18 +337,18 @@ test.describe.serial("the typed demo chat", () => {
       await noLiveSends(page);
       await axe(page);
       await changeSendsNothing(page);
-      if (books) await bookSendsNothing(page, page.getByRole("region", { name: "Appointments" }));
+      if (books) await bookSendsNothing(page, page.getByRole("region", { name: "Appointments" }), true);
 
       await page.goto(`/clients/${clientId}/opportunities/${deal}`);
       await hydrated(page);
       await expect(page.getByRole("heading", { level: 1, name: `${first} furnace` })).toBeVisible();
       await noLiveSends(page);
-      if (books) await bookSendsNothing(page, page.getByRole("region", { name: "Appointments" }));
+      if (books) await bookSendsNothing(page, page.getByRole("region", { name: "Appointments" }), true);
 
       if (books) {
         await page.goto(`/clients/${clientId}/calendar`);
         await hydrated(page);
-        await bookSendsNothing(page, page.getByRole("main"));
+        await bookSendsNothing(page, page.getByRole("main"), false); // the board: no record, so no link to take out
         // DS-10 (C549): a repeating visit's Cancel in the panel tells no one (a weekday 9 days on, 11 AM or 1 PM in Chicago, either offset)
         const day = new Date(Date.now() + 9 * 86_400_000);
         while (day.getUTCDay() === 0 || day.getUTCDay() === 6) day.setUTCDate(day.getUTCDate() + 1);
@@ -361,7 +377,7 @@ test.describe.serial("the typed demo chat", () => {
       await expect(page.getByRole("radiogroup", { name: "Write as" })).toHaveCount(0); // the composer
       await expect(page.getByText(NO_LIVE)).toHaveCount(2); // in place of Call <first> and of the composer
       await axe(page);
-      if (books) await bookSendsNothing(page, page.getByRole("complementary", { name: `About ${first}` }));
+      if (books) await bookSendsNothing(page, page.getByRole("complementary", { name: `About ${first}` }), true);
     });
   }
 

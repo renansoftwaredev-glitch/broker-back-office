@@ -543,6 +543,79 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     expect(call.said).toEqual([TIMES_READ, [AT_NINE], ["Okay."]]);
     expect(model).toHaveBeenCalledTimes(2);
   });
+
+  // DS-10 fix round 2 (re-review m4): voice too, a new address said with a pick replaces the one held ("Ok, what else do you have?" keeps it)
+  it("voice: a pick line's new address replaces the one held, and is read back", async () => {
+    const { io } = scripted([asks("find_times", { service: "Diagnostic visit" }), says("I also have Friday at 4 PM or Monday at 12 PM.")]);
+    const call = await chat([WATER_HEATER, PICKED, "Ok, what else do you have?", "Monday at 12 PM works, I'm at 14 Oak Drive in Emmaus."], { ...ctx, codeTimes: false }, io, initialState(), NOW);
+    expect(call.said.at(-1)).toEqual(["That's Monday at 12 PM for your Diagnostic visit, at 14 Oak Drive in Emmaus. Should I book it?"]);
+  });
+
+  // DS-10 fix round 2 (re-review m1): one offer can mix visits at the caller's address with visits at the business's place
+  const [FRI, MON9, MON12] = OFFER;
+  const at = (slot: Slot, home: boolean): Slot => ({ ...slot, address: home });
+  it("mixed calendars: a business-place pick with a new address books with that address in its notes, never the kept one", async () => {
+    const { tools, io } = scripted([], [at(FRI!, true), at(MON9!, true), at(MON12!, false)]);
+    const call = await chat([WATER_HEATER, PICKED, "Nope", "Monday at 12 works, I'm at 14 Oak Drive in Emmaus.", "Sure"], ctx, io, initialState(), NOW);
+    expect(call.said.slice(3)).toEqual([["That's Monday at 12 PM for your Diagnostic visit. Should I book it?"], [LINES.booked("Monday at 12 PM")]]);
+    expect(tools.find((r) => r.name === "book")).toMatchObject({ slot: { start: MON12!.start }, address: "14 Oak Drive in Emmaus" });
+    expect(tools.some((r) => r.name === "set_field")).toBe(false); // a business-place visit's read-back held no address
+  });
+
+  it("mixed calendars: a no to a read-back with no address, after the offer, lets the kept address go", async () => {
+    const { tools, io } = scripted([], [at(FRI!, false), at(MON9!, true), at(MON12!, true)]);
+    const call = await chat([WATER_HEATER, PICKED, "No", "The first one", "No"], ctx, io, initialState(), NOW);
+    expect(call.said[3]).toEqual(["That's Friday at 4 PM for your Diagnostic visit. Should I book it?"]);
+    expect(call.state.address).toBeNull();
+    expect(tools.some((r) => r.name === "book" || r.name === "set_field")).toBe(false);
+  });
+});
+
+// DS-10 fix round 2 (EN855): the answer to "What's the address for the visit?" is held, read back and saved without its lead-in words, and a
+// line that also names a time keeps only its address part; anything else stays as typed
+describe("DS-10 fix round 2: the address asked for", () => {
+  const NOW = Date.parse("2026-11-13T19:00:00Z");
+  const OFFER: Slot[] = ["2026-11-13T21:00:00Z", "2026-11-16T14:00:00Z", "2026-11-16T17:00:00Z"].map((start) => ({ start, serviceId: 1, calendarId: 2, fee: false, address: true }));
+  const ctx = demo({ zone: "America/New_York", startedAt: NOW, fee: null, services: [{ id: 1, name: "Diagnostic visit", priceCents: null, deposit: false }] });
+  const WATER_HEATER = "Hi, can someone come look at my water heater next week? It's making a banging noise.";
+  const tools = () => {
+    const sent: ToolRequest[] = [];
+    let clock = NOW;
+    const io: TextIO = { model: vi.fn<TextIO["model"]>(async function* () { throw new Error("the model was not expected here"); }), tool: async (r) => (sent.push(r), r.name === "find_times" ? { ok: true, slots: OFFER } : { ok: true }), now: () => (clock += 100) };
+    return { sent, io };
+  };
+  const readBack = (address: string) => `That's Monday at 9 AM for your Diagnostic visit, at ${address}. Should I book it?`;
+  const asked = async (answer: string) => {
+    const { sent, io } = tools();
+    const call = await chat([WATER_HEATER, "The second one", answer, "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said[1], answer).toEqual([LINES.address]);
+    return { said: call.said[2], book: sent.find((r) => r.name === "book"), field: sent.find((r) => r.name === "set_field") };
+  };
+
+  it("each lead-in is left out of the address read back, booked and saved", async () => {
+    const clean = "3 Pine Road in Emmaus";
+    for (const lead of ["I'm at", "I am at", "It's", "We're at", "My address is", "The address is", "At", "It is"]) {
+      const { said, book, field } = await asked(`${lead} ${clean}`);
+      expect(said, lead).toEqual([LINES.thanks, readBack(clean)]);
+      expect(book, lead).toMatchObject({ address: clean });
+      expect(field, lead).toMatchObject({ input: { key: "contact.service_address", value: clean } });
+    }
+  });
+
+  it("a pick line typed as the answer keeps only its address part", async () => {
+    const { said, book, field } = await asked("Monday at 12 works, I'm at 14 Oak Drive in Emmaus.");
+    expect(said).toEqual([LINES.thanks, readBack("14 Oak Drive in Emmaus")]);
+    expect(book).toMatchObject({ address: "14 Oak Drive in Emmaus" });
+    expect(field).toMatchObject({ input: { value: "14 Oak Drive in Emmaus" } });
+  });
+
+  it("an address with no lead-in, or with no house number, is kept as typed", async () => {
+    for (const typed of ["Apartment 4, 12 Main Street", "The Miller farm on Route 9", "Atlantic Avenue 12"]) {
+      const { said, book } = await asked(typed);
+      expect(said, typed).toEqual([LINES.thanks, readBack(typed)]);
+      expect(book, typed).toMatchObject({ address: typed });
+    }
+  });
 });
 
 describe("site_facts (§4.5)", () => {

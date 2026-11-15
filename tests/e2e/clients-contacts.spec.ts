@@ -136,7 +136,7 @@ test.describe.serial("clients and contacts", () => {
     // Task 98-2a: the search runs as you type (and at once on Enter); there is no Search button. C543: each term is typed until its answer
     // is said. Under next dev, React's Strict Mode runs a new page's effects twice, and the second run's cleanup clears a search typed just
     // before it (WebKit types there most often; a built app runs them once), so that search is typed again. Fix round 1 (review M5): at
-    // most 5 times, so a search that keeps losing what was typed still fails
+    // most 3 times (fix round 2, re-review m3: one open can lose one search), so a search that keeps losing what was typed still fails
     const search = async (term: string, answer: string) => {
       await open(page, contactsUrl);
       const box = page.getByLabel("Search", { exact: true });
@@ -144,7 +144,7 @@ test.describe.serial("clients and contacts", () => {
         await box.fill("");
         await box.fill(term);
         if (await page.getByText(answer, { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false)) return;
-        if (tries === 5) throw new Error(`the search for "${term}" did not answer "${answer}" in ${tries} tries`);
+        if (tries === 3) throw new Error(`the search for "${term}" did not answer "${answer}" in ${tries} tries`);
       }
     };
     await open(page, contactsUrl);
