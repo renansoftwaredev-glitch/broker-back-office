@@ -3,6 +3,7 @@
 // always counts affiliates and a program one says whether they count (F-A7); and the minors: unique receipt years (4), a malformed newest
 // confirmed fact skips its key (9), eligibility text too long to review is flagged, never cut (6), a stated deadline unlike the record's close
 // date warns (8), an unknown origin is test data (1), and a check older than 36 hours may be out of date (F-A4).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkEligibility, type EligibilityInput, type Requirement, type RequirementKind, type ReviewSummary } from "@/lib/grants/eligibility";
 import { compare } from "@/lib/grants/eligibility/comparators";
@@ -10,7 +11,7 @@ import { FACT_CATALOGUE, type FactKey, type FactRow } from "@/lib/grants/facts";
 import { buildJudgements, buildProfile, type JudgementRow, type ProfileEntry } from "@/lib/grants/profile";
 import { ruleSummary, rulesFromFields } from "@/lib/grants/rule-form";
 import { ELIGIBILITY_MAX_CHARS, eligibilityTooLong, reviewSentences } from "@/lib/grants/sentences";
-import { checkedWords } from "@/lib/grants/status";
+import { checkedWords, ENDED_STAGES, neverRechecked } from "@/lib/grants/status";
 import { deadlineMismatch } from "@/lib/grants/time";
 
 const TODAY = "2026-11-14";
@@ -164,6 +165,21 @@ describe("minors", () => {
     expect(checkedWords("2026-11-13T10:00:00Z", now, "America/Chicago").stale).toBe(false); // 36 hours exactly
     expect(checkedWords("2026-11-13T09:59:59Z", now, "America/Chicago")).toEqual({ words: "This result may be out of date", stale: true });
     expect(checkedWords(null, now, "America/Chicago")).toEqual({ words: "Not checked yet", stale: false });
+  });
+
+  it("I-N3: a result the daily re-check leaves alone by design (an ended application, a closed grant) shows its date, never out of date", () => {
+    const now = new Date("2026-11-14T22:00:00Z");
+    expect(checkedWords("2026-11-01T22:00:00Z", now, "America/Chicago", true)).toEqual({ words: "Checked Nov 1, 2026", stale: false });
+    expect(checkedWords("2026-11-01T22:00:00Z", now, "America/Chicago", false).stale).toBe(true);
+    for (const stage of ["submitted", "awarded", "declined", "withdrawn"]) expect(neverRechecked(stage, false), stage).toBe(true);
+    for (const stage of ["discovered", "eligibility_review", "client_information_needed"]) expect(neverRechecked(stage, false), stage).toBe(false);
+    expect(neverRechecked("eligibility_review", true)).toBe(true); // its grant is certainly closed (T23-c)
+  });
+
+  it("I-N3: the ended stages are the ones private.grant_stage_open (the daily re-check's skip) names", () => {
+    const sql = readFileSync("supabase/migrations/20261114002000_grants_applications.sql", "utf8");
+    const listed = sql.match(/grant_stage_open\(p_stage text\)[\s\S]*?not in \(([^)]*)\)/)?.[1];
+    expect(listed?.split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual([...ENDED_STAGES]);
   });
 });
 

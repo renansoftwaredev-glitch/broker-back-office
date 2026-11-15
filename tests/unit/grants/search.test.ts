@@ -1,7 +1,10 @@
 // Grant intelligence Task 21 (spec §6, §10; F4; rulings T13-j, T15 Minor 7, T21-a): the Grant Finder's query and the words the Finder and a
 // grant's page show. The query schema (q trimmed and capped, amounts in order, other funding types off by default), the filters the search
 // sends, source HTML as plain paragraphs, and when a grant's detail is read again.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { DeadlineCitation } from "@/components/grants/source-line";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import {
   awardWords, deadlineSourceWords, detailDue, detailFiltered, FINDER_PAGE, finderQuerySchema, fundingLabel, httpsUrl, originWords, parseFinderQuery, plainText, requirementState, searchOpportunities,
@@ -235,6 +238,25 @@ describe("provenance words (fix round 1, Minors 2, 3, 4)", () => {
     const r = { close_date: "2026-11-20", close_at: "2026-11-20T22:00:00Z", close_tz: "America/New_York", close_time_basis: "source_default" as const };
     for (const data_origin of ["fixture", "simulated"]) expect(deadlineSourceWords(r, { source_key: "grants_gov", data_origin })).not.toMatch(/Grants\.gov/);
     expect(deadlineSourceWords(r, { source_key: "grants_gov", data_origin: "live" })).toMatch(/Grants\.gov default, cited/);
+  });
+  it("P1, P2: every deadline line names who gave it, and test data never says the funder stated it", () => {
+    const unknown = { close_date: "2026-11-20", close_at: null, close_tz: null, close_time_basis: "unknown" as const };
+    const reviewed = { ...unknown, reviewed_deadline: { at: "2026-11-20T22:00:00Z", tz: "America/New_York" } };
+    expect(deadlineSourceWords(unknown, { source_key: "grants_gov", data_origin: "live" })).toBe("Closes Nov 20, 2026 (date given by Grants.gov); time not stated");
+    expect(deadlineSourceWords(unknown, { source_key: "staff", data_origin: "live" })).toBe("Closes Nov 20, 2026 (date given by staff); time not stated");
+    expect(deadlineSourceWords(unknown, { source_key: "sam_listings", data_origin: "live" })).toBe("Closes Nov 20, 2026 (date given by SAM.gov Assistance Listings); time not stated");
+    expect(deadlineSourceWords(reviewed, { source_key: "grants_gov", data_origin: "live" })).toBe("Closes Nov 20, 2026, 5:00 PM ET (stated by the funder)");
+    for (const data_origin of ["fixture", "simulated"]) {
+      expect(deadlineSourceWords(unknown, { source_key: "grants_gov", data_origin })).toBe("Closes Nov 20, 2026 (date in the test data); time not stated");
+      expect(deadlineSourceWords(reviewed, { source_key: "grants_gov", data_origin })).toBe("Closes Nov 20, 2026, 5:00 PM ET (stated in the test data)");
+    }
+  });
+  it("P2: the review-stated deadline shows the review's quote and its official link (https only)", () => {
+    const html = (quote: string, url: unknown) => renderToStaticMarkup(createElement(DeadlineCitation, { quote, url }));
+    expect(html("Applications are due Nov 20 at 5 PM ET.", "https://grants.gov/nofo.pdf")).toMatch(
+      /The approved review quotes: “Applications are due Nov 20 at 5 PM ET\.”.*href="https:\/\/grants\.gov\/nofo\.pdf".*Where it is stated/);
+    expect(html("Due Nov 20.", "http://example.org/x")).not.toContain("href"); // not https: no link
+    expect(html("", "https://grants.gov/nofo.pdf")).toBe(""); // no quote: nothing
   });
   it("says a live record's source, when it was retrieved and last verified", () => {
     expect(sourceLineWords({ source_key: "grants_gov", data_origin: "live", retrieved_at: at, last_verified_at: at }, "America/Chicago")).toBe(

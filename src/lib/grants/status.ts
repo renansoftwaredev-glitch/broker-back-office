@@ -85,10 +85,15 @@ export function grantStatus(r: StatusInput, now: Date): { shown: BaseStatus | "u
   return { shown: unsure ? "unverified" : underlying, underlying, reason: verification ? reason : null, verification: verification ?? "verified" };
 }
 
-export function deadlineWords(r: DeadlineFields, sourceName: string): string {
+// `source`: who gave the record ("Grants.gov", "staff"), or null for test data, which never names a real source or a funder (F4). Every
+// branch says who gave the deadline (foundation check P1, P2).
+export function deadlineWords(r: DeadlineFields, source: string | null): string {
   const e = effectiveDeadline(r);
-  if (e) return `Closes ${zonedWords(e.at, e.tz ?? "America/New_York")} (${e.basis === "stated" ? "stated by the funder" : `${sourceName} default, cited`})`;
-  if (r.close_date) return `Closes ${dateWords(r.close_date)}; time not stated`;
+  if (e) {
+    const basis = e.basis === "stated" ? (source === null ? "stated in the test data" : "stated by the funder") : source === null ? "the test data's default, cited" : `${source} default, cited`;
+    return `Closes ${zonedWords(e.at, e.tz ?? "America/New_York")} (${basis})`;
+  }
+  if (r.close_date) return `Closes ${dateWords(r.close_date)} (${source === null ? "date in the test data" : `date given by ${source}`}); time not stated`;
   return r.rolling ? "Rolling deadline" : "No close date stated";
 }
 
@@ -116,8 +121,13 @@ export function closedOn(r: StatusInput, s: ReturnType<typeof grantStatus>, now:
 // Fix wave A, F-A4 (I-1): a daily job checks every open application again once its check is a day old; a check older than this may no
 // longer hold (a record gone stale, a close day reached, a year in business crossed), so the screens say so instead of its date.
 export const CHECK_STALE_HOURS = 36;
-export function checkedWords(checkedAt: string | null, now: Date, timeZone: string): { words: string; stale: boolean } {
+// The stages that end an application, as private.grant_stage_open names them (decision-safety.test.ts reads the migration to keep them equal)
+export const ENDED_STAGES = ["submitted", "awarded", "declined", "withdrawn"] as const;
+/** Residual I-N3: the daily re-check skips it for good (private.grant_rechecks_daily): its stage ended, or its grant is certainly closed (T23-c). */
+export const neverRechecked = (stage: string, grantClosed: boolean): boolean => grantClosed || (ENDED_STAGES as readonly string[]).includes(stage);
+/** `final`: never checked again by design (neverRechecked), so its result keeps its date and is never called out of date. */
+export function checkedWords(checkedAt: string | null, now: Date, timeZone: string, final = false): { words: string; stale: boolean } {
   if (checkedAt === null) return { words: "Not checked yet", stale: false };
-  if (now.getTime() - Date.parse(checkedAt) > CHECK_STALE_HOURS * 3_600_000) return { words: "This result may be out of date", stale: true };
+  if (!final && now.getTime() - Date.parse(checkedAt) > CHECK_STALE_HOURS * 3_600_000) return { words: "This result may be out of date", stale: true };
   return { words: `Checked ${dateWords(localDate(new Date(checkedAt), timeZone))}`, stale: false };
 }

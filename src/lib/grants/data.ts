@@ -11,6 +11,7 @@ import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
 import type { RetentionRow } from "./retention";
+import { ENDED_STAGES } from "./status";
 
 // Grant intelligence Task 9: the server reads of the grant customer pages, all through row-level security (private.grant_workspace_ids()):
 // owners and admins read every workspace of their agency's clients, staff only the ones they are assigned to. A workspace the caller does
@@ -28,7 +29,6 @@ export type WorkspaceListRow = {
 };
 
 // Task 20: an application is no longer open once submitted, decided by the funder or withdrawn (as private.grant_stage_open)
-const ENDED_STAGES = ["submitted", "awarded", "declined", "withdrawn"] as const;
 const CLOSED_STAGES = new Set<string>(ENDED_STAGES);
 
 // The client's workspaces the caller reaches, active first, then by company name; each with its staff and its facts (for completeness).
@@ -330,7 +330,7 @@ export async function loadGrant(supabase: Supabase, opportunityId: number, { age
     supabase.from("grant_opportunity_changes").select("id, detected_at, fields, before_close:before->>close_date, after_close:after->>close_date")
       .eq("opportunity_id", record.id).order("detected_at", { ascending: false }).order("id", { ascending: false }).limit(50)
       .then((r) => rows(r, "load the grant's changes")),
-    supabase.from("grant_requirement_reviews").select("id, outcome, reviewed_at, approved_at, deadline_at, deadline_tz")
+    supabase.from("grant_requirement_reviews").select("id, outcome, reviewed_at, approved_at, deadline_at, deadline_tz, deadline_citation")
       .eq("opportunity_id", record.id).eq("owner_agency_id", agencyId).eq("content_hash", record.content_hash).maybeSingle()
       .then((r) => row(r, "load the grant's requirement review")),
     allRows(

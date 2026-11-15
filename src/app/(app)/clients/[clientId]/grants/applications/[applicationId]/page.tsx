@@ -16,7 +16,7 @@ import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
 import { getWorkspace, loadApplication } from "@/lib/grants/data";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
-import { checkedWords, closedOn, grantStatus, readiness, type StatusInput } from "@/lib/grants/status";
+import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -35,7 +35,7 @@ const TRIGGER: Readonly<Record<string, string>> = {
   manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
   review_approved: "the grant's rules were reviewed", scheduled: "the daily re-check",
 };
-const ENDED = new Set(["submitted", "awarded", "declined", "withdrawn"]);
+const ENDED = new Set<string>(ENDED_STAGES);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // One grant application (grant spec §7.1, §9.4, §9.6, §10; R1, R2, R3, F4; ruling T23-a): the grant's status, the eligibility decision and
@@ -118,7 +118,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
       <Section id="results" title="Status, decision and preparation time">
         <ThreeResults
           status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} closed={closed.closed} closedOn={closed.on}
-          decision={decision} reasons={reasons} checked={checkedWords(latest?.checked_at ?? null, now, client.timezone)} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
+          decision={decision} reasons={reasons} checked={checkedWords(latest?.checked_at ?? null, now, client.timezone, neverRechecked(app.stage, closed.closed))} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
         />
         {latest && previous && (
           <div className="flex flex-col gap-0.5 text-sm">

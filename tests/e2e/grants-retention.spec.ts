@@ -106,6 +106,7 @@ test.describe.serial("grant retention", () => {
     const dx = docs.getByRole("listitem", { name: "grant-evidence-1.pdf" });
     await expect(dx).toContainText("No retention rule assigned"); // T12-e: no default period, and it is kept
     await expect(dx).toContainText(COMPANY);
+    await expect(dx).toContainText("Not scanned for malware"); // foundation check D3: as the Documents tab and the vault say it
     await expect(dx.getByRole("button", { name: /^Confirm disposal/ })).toHaveCount(0);
     await axe(page);
 

@@ -1,6 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
-import { sourceLineWords } from "@/lib/grants/search";
+import { httpsUrl, sourceLineWords } from "@/lib/grants/search";
 
 // Where a grant record comes from (spec §6, provenance): "From Grants.gov, retrieved Nov 13, 2026, 7:02 AM CST, last verified Nov 13, 2026",
 // in the client's time zone; "Entered by staff on <date>" for a staff record; "Test data, loaded <date>" for test data, which never names a
@@ -24,5 +24,16 @@ export function SourceLink({ href, children }: { href: string; children: ReactNo
       <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="sr-only">(opens in a new tab)</span>
     </a>
+  );
+}
+
+// Foundation check P2: a deadline the approved requirement review states shows the review's quote of it and its official link (https only)
+export function DeadlineCitation({ quote, url }: { quote: string; url: unknown }) {
+  const link = httpsUrl(url);
+  if (!quote.trim()) return null;
+  return (
+    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+      The approved review quotes: “{quote}”{link && <> <SourceLink href={link}>Where it is stated</SourceLink></>}
+    </p>
   );
 }

@@ -214,11 +214,12 @@ select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('elig
   'a check read in the future is refused');
 select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('eligible', now(), '{"checked_at": "2026-11-14 10:00"}'))$$, '22023', null,
   'a time without its offset is refused');
-select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('eligible', now(),
+-- residual E1: these two use Needs verification, as an Eligible check without its review is refused (GR047) before anything is written
+select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('needs_verification', now(),
     jsonb_build_object('findings', jsonb_build_array(jsonb_build_object('requirement_id', 999999999, 'kind', 'applicant_type', 'outcome', 'met',
       'severity', 'hard', 'requirement_text', 'x', 'citation_url', 'https://grants.gov/x', 'explanation', 'x')))))$$, '23503', null,
   'a finding citing a requirement that does not exist is refused (23503)');
-select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('eligible', now(),
+select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('needs_verification', now(),
     jsonb_build_object('findings', jsonb_build_array(jsonb_build_object('requirement_id', null, 'kind', 'for_profit', 'outcome', 'met',
       'severity', 'hard', 'requirement_text', 'x', 'citation_url', 'https://grants.gov/x', 'explanation', 'x', 'fact_id', pg_temp.id('fy1'))))))$$,
   '23503', null, 'a finding citing another workspace''s fact is refused (R1)');
@@ -279,11 +280,22 @@ select is((select array_agg(description) from tasks where title = 'Get missing g
   (select array['3 items are missing. Open the application to see them: /clients/' || f || '/grants/applications/' || pg_temp.id('appX')] from fx),
   'once staff closed it, the next needs-verification result opens a new one, with its own count');
 
--- a re-check that changes the decision: the stage returns, the task stays, the staff are told what changed
+-- a re-check that changes the decision: the stage returns, the task stays, the staff are told what changed. Residual E1: an Eligible check
+-- names agency 1's approved, complete review of the record's current version, read in full (unapproved again after, as the review section
+-- below starts from an unapproved review)
+update grant_opportunities set detail_retrieved_at = now() where id = pg_temp.id('open');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+insert into ids select 'rv_k4', grant_requirement_review_save(jsonb_build_object('agency_id', ag1, 'opportunity_id', pg_temp.id('open'),
+  'content_hash', pg_temp.hash('open'), 'sentences', '["For-profit businesses."]'::jsonb, 'no_requirement', '[{"quote": "For-profit businesses."}]'::jsonb,
+  'sources_read', '[{"url": "https://grants.gov/search-results-detail/a1", "retrieved_on": "2026-11-14"}]'::jsonb, 'missing_sources', '[]'::jsonb)) from fx;
+select grant_requirement_review_approve(pg_temp.id('rv_k4'));
+reset role;
 set local role service_role;
 insert into ids select 'k4', grant_check_save(pg_temp.id('appX'), pg_temp.chk('eligible', now() - interval '30 minutes',
-  '{"trigger": "fact_change", "reasons": []}'));
+  jsonb_build_object('trigger', 'fact_change', 'reasons', '[]'::jsonb, 'requirement_review_id', pg_temp.id('rv_k4'), 'opportunity_hash', pg_temp.hash('open'))));
 reset role;
+update grant_requirement_reviews set approved_at = null, approved_by = null where id = pg_temp.id('rv_k4');
 select is((select row(stage, eligibility_decision, latest_check_id)::text from grant_applications where id = pg_temp.id('appX')),
   row('eligibility_review', 'eligible', pg_temp.id('k4'))::text, 'an eligible re-check returns the stage to eligibility_review');
 select is((select count(*) from tasks t join grant_applications a on a.missing_task_id = t.id where a.id = pg_temp.id('appX') and t.done_at is null),
@@ -373,7 +385,7 @@ select is((select array_agg(after ->> 'completed_task_id') from audit_log where 
 select is((select done_at is not null from tasks where id = pg_temp.id('taskW')), true,
   'withdrawing completes the open missing-information task (M-5)');
 set local role service_role;
-insert into ids select 'kw2', grant_check_save(pg_temp.id('appW'), pg_temp.chk('eligible', now(), '{"trigger": "fact_change", "reasons": []}'));
+insert into ids select 'kw2', grant_check_save(pg_temp.id('appW'), pg_temp.chk('ineligible', now(), '{"trigger": "fact_change", "reasons": []}')); -- E1: not Eligible
 reset role;
 select is((select row(stage, latest_check_id, eligibility_decision, missing_task_id)::text from grant_applications where id = pg_temp.id('appW')),
   row('withdrawn', pg_temp.id('kw'), 'needs_verification', pg_temp.id('taskW'))::text,

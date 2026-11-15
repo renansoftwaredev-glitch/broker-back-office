@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { FocusedError } from "@/components/focused-error";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
@@ -370,6 +371,7 @@ export type RetentionItem = { id: number; fileName: string; company: string; kin
 // above the list says so and takes the focus.
 export function RetentionDocuments({ items }: { items: RetentionItem[] }) {
   const notice = useRef<HTMLParagraphElement>(null);
+  const scans = useScanStatuses(items.map((i) => i.id)); // foundation check D3: each document's malware check, as the other lists say it (wave B)
   const [done, setDone] = useState("");
   useEffect(() => {
     if (done) notice.current?.focus();
@@ -393,6 +395,7 @@ export function RetentionDocuments({ items }: { items: RetentionItem[] }) {
                 <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                   {item.company} · {item.kind}
                 </p>
+                <ScanChip scan={scans[item.id]} />
               </div>
               <p className="font-medium">{item.view.keep}</p>
               {item.view.decidedBy.map((line) => (

@@ -11,7 +11,7 @@ import { canManageBilling, getClient, getMemberRoles, one, parseId } from "@/lib
 import { humanize } from "@/lib/format";
 import { getWorkspace, loadApplications } from "@/lib/grants/data";
 import { deadlineSourceWords, plainText, reviewedDeadlines, statusInput } from "@/lib/grants/search";
-import { checkedWords, closedOn, grantStatus } from "@/lib/grants/status";
+import { checkedWords, closedOn, grantStatus, neverRechecked } from "@/lib/grants/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -45,7 +45,7 @@ export default async function ApplicationsPage({ params }: PageProps<"/clients/[
     return [{
       id: a.id, stage: a.stage, decision: a.eligibility_decision, title: plainText(r.title), funder: r.funder_name ? plainText(r.funder_name) : "", status, lastVerifiedAt: r.last_verified_at,
       deadline: r.record_type === "program" ? "A program: no deadline of its own" : closed.on ? `Closed on ${closed.on}: the deadline has passed` : deadlineSourceWords(input, r),
-      checkedAt: one(a.grant_eligibility_checks)?.checked_at ?? null,
+      checkedAt: one(a.grant_eligibility_checks)?.checked_at ?? null, final: neverRechecked(a.stage, closed.closed),
     }];
   });
   const applications = `/clients/${client.id}/grants/applications`;
@@ -77,8 +77,9 @@ export default async function ApplicationsPage({ params }: PageProps<"/clients/[
             { header: "Decision", phone: "meta", cell: (a) => (a.decision ? DECISION[a.decision] : "Not checked yet") },
             { header: "Grant status", phone: "below", className: "md:max-w-56", cell: (a) => <StatusBadge status={a.status} lastVerifiedAt={a.lastVerifiedAt} timeZone={client.timezone} /> },
             { header: "Deadline", phone: "below", className: "md:min-w-44", cell: (a) => a.deadline },
-            // F-A4: "Checked <date>", or "This result may be out of date" once the check is over 36 hours old
-            { header: "Last checked", phone: "meta", cell: (a) => checkedWords(a.checkedAt, now, client.timezone).words },
+            // F-A4: "Checked <date>", or "This result may be out of date" once the check is over 36 hours old (never for one the daily
+            // re-check leaves alone by design: I-N3)
+            { header: "Last checked", phone: "meta", cell: (a) => checkedWords(a.checkedAt, now, client.timezone, a.final).words },
           ]}
         />
       ) : (

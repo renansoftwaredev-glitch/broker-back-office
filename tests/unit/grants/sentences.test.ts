@@ -56,3 +56,22 @@ test("the sources to read: the record's page, each attachment and the linked pag
     { url: "https://example.org/nofo", name: "The linked eligibility page", link: "https://example.org/nofo" },
   ]);
 });
+
+// Residual I-N2: Word-style list HTML puts a list marker in its own inline element (and wraps it in conditional comments). The page joins
+// inline elements into one line and drops the marker, so the sentences joined have this key; private.grant_text_key must give the same key
+// for the record's text (supabase/tests/grants_residual.test.sql uses this same text and key), or the review can never complete.
+const WORD_LIST_HTML =
+  '<p class="MsoListParagraph"><span>1.</span><span>&nbsp;</span>Nonprofits may apply.</p>' +
+  '<p class="MsoListParagraph"><!--[if !supportLists]--><b>(a)</b><!--[endif]--> Small businesses in Texas.</p>' +
+  '<p><span>2.</span>Joined</p>';
+test("Word-style list HTML: the marker in its own inline element is dropped, and the sentences key as grant_text_key reads the text", () => {
+  const sentences = reviewSentences(WORD_LIST_HTML);
+  expect(sentences).toEqual(["Nonprofits may apply.", "Small businesses in Texas.", "2.Joined"]); // no space after "2.": not a marker
+  // the database's comparison (grant_requirement_review_save): the sentences joined, lower-cased, letters and digits only
+  expect(sentences.join("").toLowerCase().replace(/[^a-z0-9]/g, "")).toBe("nonprofitsmayapplysmallbusinessesintexas2joined");
+  // the other private.grant_text_key cases of grants_residual.test.sql, read the page's way
+  const key = (html: string) => reviewSentences(html).join("").toLowerCase().replace(/[^a-z0-9]/g, "");
+  expect(key("<p>(a) Foo &amp; <b>bar</b>.</p><script>evil()</script><!-- note -->")).toBe("foobar");
+  expect(key("<p>A<span>1.</span> b</p><div>c</div><section>(b) d</section><ul><li><i>e)</i> f</li></ul>")).toBe("a1bcdf");
+  expect(key("a<!-- x -->\n<span></span>\nb) c")).toBe("abc");
+});

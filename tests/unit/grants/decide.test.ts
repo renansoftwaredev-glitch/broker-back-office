@@ -165,7 +165,19 @@ describe("checkEligibility: §7.1 decision rules", () => {
 
   it("only a hard applicant rule counts for the record's codes (Mi-2)", () => {
     const r = check({ requirements: [req("applicant_type", { codes: ["22", "23"] }, { severity: "adjustable" })], record: { official_url: URL, eligibility_text: null, applicant_codes: ["12"] } });
+    // E2 (foundation check): the rule exists but can be adjusted, so the words say that, not "no rule was built", and the reason is the rules'
+    expect(r).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] });
+    expect(r.findings.find((f) => f.requirement_id === null && f.kind === "applicant_type")).toMatchObject({
+      outcome: "unknown", severity: "hard",
+      explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
+      missing: "Who may apply is not recorded as a rule that must be met", action: "Add a rule on who may apply that must be met, quoted from the official documents",
+    });
+  });
+
+  it("with no applicant rule at all, the record's codes still read as no rule built from them (M-2)", () => {
+    const r = check({ requirements: [], record: { official_url: URL, eligibility_text: null, applicant_codes: ["12"] } });
     expect(r).toMatchObject({ decision: "needs_verification", reasons: ["source_stale"] });
+    expect(r.findings.find((f) => f.kind === "applicant_type")).toMatchObject({ explanation: "The record lists eligible applicant codes, but no rule was built from them" });
   });
 
   it("under only 22 or only 23, an approved size rule of either severity defines small for the hard applicant finding (T19-a)", () => {

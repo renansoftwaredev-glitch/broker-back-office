@@ -6,15 +6,16 @@ For whoever merges branch `claude/grant-intelligence-8d6ac1` into the shared lin
 
 - **AI step errors: log the code only.** `src/lib/ai/step.ts` now keeps the provider's own error as `cause` on every failed call (`AiError.cause`). The grant extraction job reads it to tell a call that never connected from a billed timeout. Nothing logs `cause` today. Never log a whole `AiError` or its `cause` (for example `console.error(error)`): the provider error can carry request headers. Log `error.code` and ids only, as the rest of the code does.
 - **No dynamic SQL in a definer function.** The settings `app.grants_seed` and `app.grant_disposing` are safe only because no API role can run raw SQL. Never add a security definer function that builds and runs SQL from its input.
-- **One detector for sensitive numbers.** `findSensitive` (`src/lib/funding/sensitive.ts`) and `private.sensitive_kind` are twins. The grant quote check uses the first, and the `grant_facts` triggers use the second. Change both together, with the shared case table in `supabase/tests/sensitive_guard.test.sql`.
-- **Refusals by code.** The grant actions read a database refusal by its code (SQLSTATE or `GR0xx`), never by its message text. A new refusal that needs its own words gets its own code and its words in `CODE_MESSAGES`. The codes run from `GR001` to `GR028`; the list is in the spec, §11.
+- **One detector for sensitive numbers.** `findSensitive` (`src/lib/funding/sensitive.ts`) and `private.sensitive_kind` are twins. The grant quote check uses the first, and the `grant_facts` triggers use the second through `private.grant_sensitive_kind`, which adds the worker's EIN pattern (`quote-check.ts` `ID_NUMBER`, two digits, a space or dash, seven digits) for grant facts only. Change both together, with the shared case table in `supabase/tests/sensitive_guard.test.sql`; never add EINs to `private.sensitive_kind`, as the funding module stores them.
+- **One reading of the eligibility text.** `private.grant_text_key` and `sourceText` plus `eligibilitySentences` are twins: SQL breaks the text at exactly the `BLOCK` tags of `search.ts` and at blank lines, drops the `SKIP` elements, comments and every other tag without a trace, and strips the same list markers. Change both together, with the shared cases in `tests/unit/grants/sentences.test.ts` and `supabase/tests/grants_residual.test.sql`. A difference leaves a review unable to complete (it fails closed).
+- **Refusals by code.** The grant actions read a database refusal by its code (SQLSTATE or `GR0xx`), never by its message text. A new refusal that needs its own words gets its own code and its words in `CODE_MESSAGES`. The codes run from `GR001` to `GR028`, then `GR047` (`GR029` to `GR046` are held for Phase 3); the list is in the spec, §11.
 
 ## Merge watch: shared files and objects the grant work changed
 
 Database functions and tables shared with the funding and vault lanes (each was re-created with its full body; a later lane's version must keep the grant lines):
 - `vault_dispose_due`, `signing_written_sweep`, `vault_document_company_kept`, `purge_deleted_clients`, `vault_document_begin`, `vault_open`, `grant_document_protected`
 - the `vault_access_log` reason list (adds `grant_extraction`) and its machine-read check
-- `private.reject_sensitive` now also guards `grant_facts` (`claim`, `quote`, `value`, `confirm_note`, `reject_note`); the function itself is unchanged
+- `grant_facts` (`claim`, `quote`, `value`, `confirm_note`, `reject_note`) is guarded by `private.grant_reject_sensitive`, a copy of `private.reject_sensitive` that runs `private.grant_sensitive_kind`; the shared function and `private.sensitive_kind` are unchanged
 - the shared `tasks.description` column (Task 20), guarded by `reject_sensitive`
 
 Code shared with other lanes:

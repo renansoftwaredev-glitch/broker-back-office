@@ -55,11 +55,16 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
 
   // the record's applicant codes always come with their rule; without it they are never read as no restriction (M-2)
   if (record.applicant_codes.length > 0 && !requirements.some((q) => q.kind === "applicant_type" && q.severity === "hard")) {
-    reasons.add("source_stale");
+    // E2 (foundation check): a rule that only can be adjusted is there but never decides, so the rules are what is unresolved
+    const adjustable = requirements.some((q) => q.kind === "applicant_type");
+    reasons.add(adjustable ? "text_unresolved" : "source_stale");
     findings.push({
       requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: `Eligible applicant codes: ${record.applicant_codes.join(", ")}`,
       citation_url: record.official_url, citation_section: "Eligible applicants", fact_id: null,
-      explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: null, action: SOURCE_ACTION.stale,
+      ...(adjustable
+        ? { explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
+            missing: "Who may apply is not recorded as a rule that must be met", action: "Add a rule on who may apply that must be met, quoted from the official documents" }
+        : { explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: null, action: SOURCE_ACTION.stale }),
     });
   } else if (!requirements.some((q) => q.kind === "applicant_type" && q.approved && q.severity === "hard")) {
     // fix wave A, F-A1 (C-1, R2): who may apply is part of every grant's rules; with no approved hard rule saying it (a search-only record

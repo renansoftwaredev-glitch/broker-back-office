@@ -92,7 +92,16 @@ describe("grantStatus: rules", () => {
 });
 
 describe("deadlineWords", () => {
-  it("says when the time is not stated", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: null, close_tz: null, close_time_basis: "unknown" }, "Grants.gov")).toBe("Closes Nov 20, 2026; time not stated"));
+  // P1 (foundation check): the unknown-time line names who gave the date, as the other branches do
+  it("says when the time is not stated, and who gave the date", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: null, close_tz: null, close_time_basis: "unknown" }, "Grants.gov")).toBe("Closes Nov 20, 2026 (date given by Grants.gov); time not stated"));
+  // P1, P2 and F4: test data never names a real source or a funder, on any branch
+  it("words test data as test data on every branch", () => {
+    const at = zonedInstant("2026-11-20", "17:00", "America/New_York").toISOString();
+    expect(deadlineWords({ close_date: "2026-11-20", close_at: null, close_tz: null, close_time_basis: "unknown" }, null)).toBe("Closes Nov 20, 2026 (date in the test data); time not stated");
+    expect(deadlineWords({ close_date: "2026-11-20", close_at: at, close_tz: "America/New_York", close_time_basis: "stated" }, null)).toBe("Closes Nov 20, 2026, 5:00 PM ET (stated in the test data)");
+    expect(deadlineWords({ ...NO_DATE, reviewed_deadline: { at, tz: "America/New_York" } }, null)).toBe("Closes Nov 20, 2026, 5:00 PM ET (stated in the test data)");
+    expect(deadlineWords({ close_date: "2026-11-20", close_at: at, close_tz: "America/New_York", close_time_basis: "source_default" }, null)).toBe("Closes Nov 20, 2026, 5:00 PM ET (the test data's default, cited)");
+  });
   it("words a stated time", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: zonedInstant("2026-11-20", "17:00", "America/New_York").toISOString(), close_tz: "America/New_York", close_time_basis: "stated" }, "Grants.gov")).toBe("Closes Nov 20, 2026, 5:00 PM ET (stated by the funder)"));
   it("words a cited source default", () => expect(deadlineWords({ close_date: "2026-11-20", close_at: zonedInstant("2026-11-20", "23:59", "America/New_York").toISOString(), close_tz: "America/New_York", close_time_basis: "source_default" }, "Grants.gov")).toBe("Closes Nov 20, 2026, 11:59 PM ET (Grants.gov default, cited)"));
   it("says so when there is no close date", () => expect(deadlineWords({ close_date: null, close_at: null, close_tz: null, close_time_basis: "unknown" }, "Grants.gov")).toBe("No close date stated"));

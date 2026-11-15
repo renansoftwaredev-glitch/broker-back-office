@@ -425,6 +425,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR027: "This grant application was not found. Open Retention again.",
   // fix wave C (L5): staff's fourth Try again on one document in a UTC day (grant_document_retry); owners and admins are not capped
   GR028: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow.",
+  // residual E1: grant_check_save (service role only) refuses an Eligible check the engine could not have reached
+  GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

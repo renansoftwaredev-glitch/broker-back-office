@@ -851,6 +851,7 @@ Labels (DIR §16): **Verified**, **Provisional** (staff-entered and approved, or
   | `GR026` | "This document was not found. Open Retention again." |
   | `GR027` | "This grant application was not found. Open Retention again." |
   | `GR028` | Staff's fourth Try again on one document in a UTC day: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow." |
+  | `GR047` | An Eligible check saved without its agency's approved, complete review of the record's current version, without that version, on test data, or on a Grants.gov record never read in full (`grant_check_save`, service role only; residual fix E1): "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again." `GR029` to `GR046` are held for Phase 3. |
 
   A spaced or dashed SSN or card number in a fact's claim, quote, value or notes is refused with the house code `CR020`. During extraction, such a fact is skipped and counted as withheld, so it never stops the run.
 

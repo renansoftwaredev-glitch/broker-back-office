@@ -4,7 +4,7 @@ import { cache } from "react";
 import { AppLink } from "@/components/app-link";
 import { Details, Section } from "@/components/contact-sections";
 import { CheckForCustomer } from "@/components/grants/check-for-customer";
-import { SourceLine, SourceLink } from "@/components/grants/source-line";
+import { DeadlineCitation, SourceLine, SourceLink } from "@/components/grants/source-line";
 import { StatusBadge } from "@/components/grants/status-badge";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
@@ -55,6 +55,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   const workspaces = await loadWorkspaceNames(await createServerSupabase(), client.id);
 
   const reviewed = review?.approved_at && review.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null;
+  const citation = reviewed ? (review?.deadline_citation ?? null) as { quote?: unknown; url?: unknown } | null : null;
   const input = { ...r, reviewed_deadline: reviewed } as unknown as StatusInput; // the table's checks hold these unions
   const status = grantStatus(input, now);
   const program = r.record_type === "program";
@@ -90,6 +91,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         <Section id="status" title="Status and deadline">
           <StatusBadge status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />
           <p className="text-sm">{program ? "A program, not an opportunity: it has no deadline of its own." : deadlineSourceWords(input, r)}</p>
+          {!program && citation && typeof citation.quote === "string" && <DeadlineCitation quote={citation.quote} url={citation.url} />}
           {r.close_date_text && <p className="text-sm text-muted-foreground">The source&apos;s own words: “{plainText(r.close_date_text)}”</p>}
           {r.source_key === "staff" && (
             // Task 22 (spec §9.7): a grant entered by hand, and its owner's or admin's review with the note its author reads

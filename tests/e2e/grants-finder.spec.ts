@@ -130,7 +130,7 @@ test.describe.serial("grant finder", () => {
     await expect(grant).toBeVisible();
     await expect(grant).toContainText(TEST_DATA);
     await expect(grant).toContainText("Department of Synthetic Agriculture & Food"); // entities read (T15 Minor 7)
-    await expect(grant).toContainText(deadlineWords({ close_date: movedClose, close_at: null, close_time_basis: "unknown" }, "Grants.gov"));
+    await expect(grant).toContainText(deadlineWords({ close_date: movedClose, close_at: null, close_time_basis: "unknown" }, null)); // test data (P1, F4)
     await expect(grant).toContainText("time not stated");
     await expect(grant).toContainText("$10,000 to $50,000");
     await expect(grant).toContainText("Test data, loaded"); // never a real source's (fix round 1, Minor 2)
@@ -142,7 +142,7 @@ test.describe.serial("grant finder", () => {
     await search(page, "coastal workforce");
     const simulated = row(page, SIMULATED);
     await expect(simulated).toContainText(TEST_DATA); // simulated is test data too (F4)
-    await expect(simulated).toContainText("Closes Jan 15, 2030, 5:00 PM ET (stated by the funder)");
+    await expect(simulated).toContainText("Closes Jan 15, 2030, 5:00 PM ET (stated in the test data)"); // never "by the funder" on test data (P2)
     await neverLive(simulated);
 
     // the loan stays hidden until other funding types are asked for
@@ -182,7 +182,7 @@ test.describe.serial("grant finder", () => {
     await expect(main).toContainText("Test data, loaded"); // the source line agrees with the banner (fix round 1, Minor 2)
     await expect(main).not.toContainText("From Grants.gov");
     await expect(main.getByRole("link", { name: "The address in the test record" })).toHaveAttribute("href", "https://grants.gov/search-results-detail/e2e-finder-grant");
-    await expect(main).toContainText(deadlineWords({ close_date: movedClose, close_at: null, close_time_basis: "unknown" }, "Grants.gov"));
+    await expect(main).toContainText(deadlineWords({ close_date: movedClose, close_at: null, close_time_basis: "unknown" }, null));
 
     // the source's HTML as plain paragraphs: entities read, tags and the script gone (T15 Minor 7)
     const about = main.getByRole("region", { name: "About this grant" });

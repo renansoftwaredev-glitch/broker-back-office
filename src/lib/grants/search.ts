@@ -263,9 +263,9 @@ export function statusReason(s: GrantStatus, lastVerifiedAt: string | null, time
 
 type Provenance = { source_key: string; data_origin: string };
 
-/** deadlineWords naming the source only for live data: a test record's source default never names a real source (F4; Task 21 re-review 1). */
+/** deadlineWords naming the source only for live data: test data never names a real source or a funder (F4; Task 21 re-review 1; P1, P2). */
 export function deadlineSourceWords(r: Parameters<typeof deadlineWords>[0], p: Provenance): string {
-  return deadlineWords(r, p.data_origin === "live" ? sourceName(p.source_key) : "the test data's");
+  return deadlineWords(r, p.data_origin !== "live" ? null : p.source_key === "staff" ? "staff" : sourceName(p.source_key));
 }
 
 /**
@@ -312,6 +312,7 @@ export function httpsUrl(value: unknown): string | null {
 
 const MAX_HTML = 200_000; // RAW_MAX_BYTES: no stored field is longer
 const SKIP = new Set(["script", "style", "template", "noscript", "head", "iframe", "object", "svg", "math"]);
+// private.grant_text_key (SQL) breaks the text at exactly these tags and drops SKIP's like this walk: change both together (I-N2)
 const BLOCK = new Set(["address", "article", "blockquote", "br", "dd", "div", "dl", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre",
   "section", "table", "td", "th", "tr", "ul"]);
 const squash = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
