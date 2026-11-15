@@ -459,6 +459,17 @@
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B49", "why": "Probe E1, ruling NI2-1: a code-25 record [23, 25] whose staff rule [12] leaves out listed code 23; code 23 may admit the LLC but cannot tell (no size rule), so the listed codes do not give not_met and the incomplete rule cannot fail it: NEEDS VERIFICATION, not INELIGIBLE",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://www.example.gov/state/innovation-voucher", "eligibility_text": "Other eligible applicants include nonprofit organizations.", "close_date": "2026-12-31", "applicant_codes": ["23", "25"]}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23", "25"]}, "requirement_text": "Small businesses and others; see the eligibility text."},
+        {"kind": "applicant_type", "rule": {"codes": ["12"]}, "requirement_text": "Other eligible applicants include nonprofit organizations."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     }
   ]
 }

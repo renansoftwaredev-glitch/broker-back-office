@@ -16,7 +16,7 @@ type Decision = EligibilityResult["decision"];
 type Case = {
   id: string; why: string;
   customer: { facts: Partial<Record<FactKey, unknown>>; unconfirmed?: FactKey[] };
-  record: { fixture?: string; staff?: { official_url: string; eligibility_text: string | null; close_date: string }; status?: Partial<StatusInput> };
+  record: { fixture?: string; staff?: { official_url: string; eligibility_text: string | null; close_date: string; applicant_codes?: string[] }; status?: Partial<StatusInput> };
   requirements: (Pick<Requirement, "kind" | "rule" | "requirement_text"> & Partial<Requirement>)[];
   review: ReviewSummary | null;
   expected: { decision: Decision; reasons: NvReason[] };
@@ -61,7 +61,7 @@ function run(c: Case): EligibilityResult {
       record_type: "opportunity", source_key: "staff", source_status: "open", data_origin: "live", close_date: s.close_date, close_at: null, close_tz: null,
       close_time_basis: "unknown", rolling: false, archive_date: null, last_verified_at: null, review_state: "approved", recheck_due: "2026-12-01T00:00:00Z", ...c.record.status,
     };
-    record = { official_url: s.official_url, eligibility_text: s.eligibility_text, applicant_codes: [] };
+    record = { official_url: s.official_url, eligibility_text: s.eligibility_text, applicant_codes: s.applicant_codes ?? [] };
   }
   const staff = c.requirements.map((q) => ({ citation_url: record.official_url, citation_section: "NOFO p. 4", severity: "hard" as const, approved: true, ...q }));
   const requirements = [...source, ...staff].map((q, i) => ({ id: i + 1, ...q }));

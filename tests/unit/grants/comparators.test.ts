@@ -183,6 +183,15 @@ describe("small_business_size (F1)", () => {
     expect(run(receipts, ctx({ naics: "333111", size_standard: { ...std, basis: "receipts", limit: 1_000_00 }, average_annual_receipts: { cents: 1, years: [2025] } })).outcome).toBe("unknown");
   });
 
+  it("a program rule whose funder states no counting period compares the count as stated, and says so (T19-g)", () => {
+    const out = run(req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false }), ctx({ employees: { count: 480, basis: "headcount today" } }));
+    expect(out).toMatchObject({ outcome: "met", explanation: expect.stringContaining("the funder states no counting period") });
+    const receipts = run(req("small_business_size", { standard: "program", basis: "receipts", max_receipts_cents: 100_00, include_affiliates: false }), ctx({ average_annual_receipts: { cents: 1, years: [2025] } }));
+    expect(receipts).toMatchObject({ outcome: "met", explanation: expect.stringContaining("the funder states no counting period") });
+    const stated = run(req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, employee_period: "headcount today", include_affiliates: false }), ctx({ employees: { count: 480, basis: "headcount today" } }));
+    expect(stated.explanation).not.toContain("states no counting period");
+  });
+
   it("affiliates' receipts carry no period, so a stated period makes them unknown (NI-3)", () => {
     const r = req("small_business_size", { standard: "program", basis: "receipts", max_receipts_cents: 1_000_000_00, receipts_years: 3, include_affiliates: true });
     const facts = { average_annual_receipts: { cents: 100_00, years: [2023, 2024, 2025] }, has_affiliates: true, affiliate_receipts: 50_00 };

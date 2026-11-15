@@ -141,6 +141,28 @@ describe("checkEligibility: §7.1 decision rules", () => {
     expect(check({ record, requirements, profile: profileOf({ entity_type: "llc" }) }).decision).toBe("ineligible");
   });
 
+  it("the T19-e guard fires unless the listed codes give not_met: an unknown cover never lets an incomplete rule fail the customer (NI2-1)", () => {
+    const text = "Other eligible applicants include nonprofit organizations.";
+    const rec2325 = { official_url: URL, eligibility_text: text, applicant_codes: ["23", "25"] };
+    const s2325 = req("applicant_type", { codes: ["23", "25"] });
+    const staff12 = req("applicant_type", { codes: ["12"] });
+    const size = (o: object = {}, q: Partial<Requirement> = {}) => req("small_business_size", { standard: "program", basis: "employees", max_employees: 500, include_affiliates: false, ...o }, q);
+    const cases: [string, EligibilityInput["record"], Requirement[], Map<FactKey, ProfileEntry>][] = [
+      ["E1 no size rule", rec2325, [s2325, staff12], profileOf({ entity_type: "llc" })],
+      ["E2 size on unconfirmed employees", rec2325, [s2325, staff12, size()], profileOf({ entity_type: "llc", employees: emp(50) }, ["employees"])],
+      ["E3 pending size", rec2325, [s2325, staff12, size({}, { approved: false })], profileOf({ entity_type: "llc", employees: emp(50) })],
+      ["E4 size period mismatch", rec2325, [s2325, staff12, size({ employee_period: "average of the last 24 months" })], profileOf({ entity_type: "llc", employees: { count: 50, basis: "headcount today" } })],
+      ["E5 control, confirmed", rec2325, [s2325, staff12, size()], profileOf({ entity_type: "llc", employees: emp(50) })],
+      ["E6 government, level unknown", { ...rec2325, applicant_codes: ["00", "25"] }, [req("applicant_type", { codes: ["00", "25"] }), req("applicant_type", { codes: ["21"] })], profileOf({ entity_type: "government" })],
+    ];
+    for (const [name, record, requirements, profile] of cases) {
+      const r = check({ record, requirements, profile });
+      expect(r.decision, name).toBe("needs_verification");
+      expect(r.reasons, name).toContain("text_unresolved");
+      expect(r.findings.find((f) => f.requirement_id === requirements[1]!.id), name).toMatchObject({ outcome: "unknown", explanation: expect.stringContaining("leaves out") });
+    }
+  });
+
   it("only a hard applicant rule counts for the record's codes (Mi-2)", () => {
     const r = check({ requirements: [req("applicant_type", { codes: ["22", "23"] }, { severity: "adjustable" })], record: { official_url: URL, eligibility_text: null, applicant_codes: ["12"] } });
     expect(r).toMatchObject({ decision: "needs_verification", reasons: ["source_stale"] });

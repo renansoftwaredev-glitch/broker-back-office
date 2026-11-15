@@ -86,11 +86,12 @@ function applicantType(r: { codes: string[] }, ctx: CompareContext): Comparison 
         "Turn each eligibility sentence into a rule, or mark it as no requirement", entity);
   }
   if (!r.codes.includes("25")) {
-    // T19-e: on a record with code 25, a rule that leaves out some of the record's listed codes is incomplete; it cannot fail a customer
-    // the listed codes admit
+    // T19-e, NI2-1: on a record with code 25, a rule that leaves out some of the record's listed codes is incomplete; it cannot fail a
+    // customer the listed codes admit or may admit (any result but not_met, an unknown included)
     const listed = ctx.recordCodes.filter((c) => c !== "25" && c !== "99");
-    if (ctx.recordCodes.includes("25") && listed.some((c) => !r.codes.includes(c)) && byCodes(listed, entity, mine, ctx)?.outcome === "met") {
-      return unknown(`${need}; ${who}, which the grant's listed codes admit, but this rule leaves out some of those codes, so it is incomplete`, "text_unresolved", null,
+    const cover = listed.length > 0 ? byCodes(listed, entity, mine, ctx) : null;
+    if (ctx.recordCodes.includes("25") && listed.some((c) => !r.codes.includes(c)) && cover !== null && cover.outcome !== "not_met") {
+      return unknown(`${need}; ${who}, which the grant's listed codes admit or may admit, but this rule leaves out some of those codes, so it is incomplete`, "text_unresolved", null,
         "Restate this rule with every listed code plus the types the eligibility text names", entity);
     }
     return direct ?? notNamed(need, who, entity);
@@ -185,7 +186,10 @@ function size(r: SizeRule, ctx: CompareContext): Comparison {
 function limit(basis: "employees" | "receipts", max: number, standard: string, r: SizeRule, ctx: CompareContext, used: ProfileEntry[]): Comparison {
   const employees = basis === "employees";
   const amount = (n: number) => (employees ? `${n} employees` : usd(n));
-  const need = `${standard}: at most ${employees ? `${max} employees${r.employee_period ? ` (${r.employee_period})` : ""}` : `${usd(max)} in average annual receipts`}${r.include_affiliates ? ", affiliates counted" : ""}`;
+  const period = employees ? r.employee_period : r.receipts_years !== undefined ? `averaged over ${r.receipts_years} years` : undefined;
+  // T19-g: with no period from the funder the count is compared as stated, and the words say so (the SBA path always has one, NI-3)
+  const counted = period !== undefined ? ` (${period})` : " (the funder states no counting period)";
+  const need = `${standard}: at most ${employees ? `${max} employees` : `${usd(max)} in average annual receipts`}${counted}${r.include_affiliates ? ", affiliates counted" : ""}`;
   const own = strict(ctx, employees ? "employees" : "average_annual_receipts", need);
   if (isGap(own)) return own;
   let total: number;
@@ -199,7 +203,7 @@ function limit(basis: "employees" | "receipts", max: number, standard: string, r
   } else {
     const v = own.value as { cents: number; years: number[] };
     if (r.receipts_years !== undefined && v.years.length !== r.receipts_years) {
-      return unknown(`${need}, averaged over ${r.receipts_years} years; the figure on file covers ${v.years.length}`, "missing_facts",
+      return unknown(`${need}; the figure on file covers ${v.years.length} years`, "missing_facts",
         `Average annual receipts over ${r.receipts_years} years`, "Update average annual receipts", own);
     }
     total = v.cents;
@@ -215,7 +219,7 @@ function limit(basis: "employees" | "receipts", max: number, standard: string, r
       if (isGap(aff)) return aff;
       // affiliates' employees carry their period; affiliates' receipts carry none, so a stated period cannot be checked on them
       const off = employees ? offPeriod("affiliate_employees", aff.value as Headcount, r, need, aff)
-        : r.receipts_years !== undefined ? unknown(`${need}, averaged over ${r.receipts_years} years; the affiliates' receipts on file state no years`, "missing_facts",
+        : r.receipts_years !== undefined ? unknown(`${need}; the affiliates' receipts on file state no years`, "missing_facts",
           `${label("affiliate_receipts")} averaged over ${r.receipts_years} years`, "Update the affiliates' receipts with the years they average", aff) : null;
       if (off) return off;
       facts.push(aff);
