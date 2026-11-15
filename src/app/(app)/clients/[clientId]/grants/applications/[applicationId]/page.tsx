@@ -39,7 +39,7 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // One grant application (grant spec §7.1, §9.4, §9.6, §10; R1, R2, R3, F4; ruling T23-a): the grant's status, the eligibility decision and
 // preparation readiness side by side, each with its own words (a closed grant says "Closed on <date>: the deadline has passed", keeps its
 // decision and still offers Withdraw); what changed at the latest check; the findings with their citations and next steps; and the
-// history. Check eligibility runs the check again; Withdraw asks why. Checked in the house order: the client is a funding client, the grant
+// history. Check eligibility runs the check again, except on a closed grant, which is never checked again (ruling T23-c); Withdraw asks why. Checked in the house order: the client is a funding client, the grant
 // desk is on its plan, and the application is one the viewer reaches (row-level security on its workspace: owners and admins every one of
 // the client's, staff the ones assigned to them), else the house 404.
 export default async function ApplicationPage({ params }: PageProps<"/clients/[clientId]/grants/applications/[applicationId]">) {
@@ -65,6 +65,11 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   const origin = originWords(r);
   const decision = (latest?.decision ?? null) as "eligible" | "ineligible" | "needs_verification" | null;
   const reasons = (latest?.reasons ?? []).filter((x): x is NvReason => (NV_REASONS as readonly string[]).includes(x));
+  // each cited fact's state as the latest check read it (runCheck's facts_used)
+  const checkedStates = new Map((Array.isArray(latest?.facts_used) ? latest.facts_used : []).flatMap((u) => {
+    const f = u as { fact_id?: unknown; state?: unknown };
+    return typeof f.fact_id === "number" && typeof f.state === "string" ? [[f.fact_id, f.state] as const] : [];
+  }));
   const withdrawal = events.find((e) => e.to_stage === "withdrawn");
   const ended = !ENDED.has(app.stage)
     ? null
@@ -116,7 +121,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
           </p>
         )}
         <div className="border-t pt-4">
-          <ApplicationActions workspaceId={workspace.id} opportunityId={r.id} applicationId={app.id} checked={latest !== null} ended={ended} />
+          <ApplicationActions workspaceId={workspace.id} opportunityId={r.id} applicationId={app.id} checked={latest !== null} ended={ended} closed={closed.closed} />
         </div>
       </Section>
 
@@ -129,7 +134,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
               Checked {formatDateTime(latest.checked_at, client.timezone)} ({TRIGGER[latest.trigger] ?? "re-check"}). Each requirement cites where the funder states it.
             </p>
             {findings.length > 0 ? (
-              <FindingsTable findings={findings} facts={facts} links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements` }} />
+              <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements` }} />
             ) : (
               <p className="text-sm text-muted-foreground">This check found nothing to list.</p>
             )}

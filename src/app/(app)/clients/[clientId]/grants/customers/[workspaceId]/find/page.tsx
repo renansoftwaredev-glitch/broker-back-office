@@ -2,6 +2,8 @@ import { SearchCheck } from "lucide-react";
 import Form from "next/form";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { Collapsible } from "@/components/collapsible";
+import { SourceLink } from "@/components/grants/source-line";
 import { SaveApplication } from "@/components/grants/application-actions";
 import { StatusBadge } from "@/components/grants/status-badge";
 import { EmptyState } from "@/components/empty-state";
@@ -12,6 +14,7 @@ import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/l
 import { formatCount, plural } from "@/lib/format";
 import { BULK_MAX, type BulkGroup, bulkCheck, type BulkRow, GROUP_ORDER, REASON_WORDS } from "@/lib/grants/bulk";
 import { getWorkspace } from "@/lib/grants/data";
+import { httpsUrl, plainText } from "@/lib/grants/search";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -23,9 +26,9 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 const GROUPS: readonly BulkGroup[] = ["eligible", ...GROUP_ORDER];
 const groupWords = (g: BulkGroup) => (g === "eligible" ? "Eligible" : REASON_WORDS[g]);
 
-// Find grants for one customer (grant spec §9.5, §10; R2, R3, F4; rulings T21-a, T23-a): "Check all open and upcoming grants" runs the
-// bounded bulk check (bulkCheck) and lists the eligible ones, then those that need verification grouped by why, each once; Ineligible ones
-// are counted, not listed. Nothing is stored until Save starts an application (startApplication), which lands in Applications. The check
+// Find grants for one customer (grant spec §9.5, §10; R2, R3, F4; rulings T21-a, T23-a, T23-b): "Check all open and upcoming grants" runs
+// the bounded bulk check (bulkCheck) and lists the eligible ones, then those that need verification grouped by why, each once; Ineligible
+// ones are counted, and Show ineligible (closed by default) lists them with the rules they fail. Nothing is stored until Save starts an application (startApplication), which lands in Applications. The check
 // runs on this page's address (?check=1), so a Save that refreshes the page shows the grant as saved. The layout checks the same as here.
 export default async function FindGrantsPage({ params, searchParams }: PageProps<"/clients/[clientId]/grants/customers/[workspaceId]/find">) {
   const { clientId, workspaceId } = await params;
@@ -47,8 +50,8 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
         <Form action={`${wsBase}/find`} className="card flex min-w-0 flex-col gap-3 p-5 max-md:p-4">
           <input type="hidden" name="check" value="1" />
           <p className="max-w-[70ch] text-sm text-muted-foreground">
-            Checks every open and upcoming grant that admits {workspace.company}&apos;s confirmed type of organization and state against its facts,
-            up to {formatCount(BULK_MAX)}, closing soonest first. Nothing is saved until you choose Save, which starts the application in Applications.
+            Checks the open and upcoming grants against {workspace.company}&apos;s facts, up to {formatCount(BULK_MAX)}, closing soonest first. Only
+            grants whose listed applicant types certainly leave out its confirmed type of organization are skipped. Nothing is saved until you choose Save, which starts the application in Applications.
           </p>
           <div>
             <Button type="submit">{run ? "Check all open and upcoming grants again" : "Check all open and upcoming grants"}</Button>
@@ -62,21 +65,24 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
             {listed === 0 && result.ineligible === 0
               ? "No open or upcoming grant matched."
               : `${plural(result.groups.eligible.length, "grant")} eligible, ${formatCount(listed - result.groups.eligible.length)} to verify, ${formatCount(result.ineligible)} ineligible.`}
-            {result.ineligible > 0 && ` Ineligible grants fail a rule on ${workspace.company}'s confirmed facts and are not listed.`}
+            {result.ineligible > 0 && ` Ineligible grants fail a rule on ${workspace.company}'s confirmed facts: Show ineligible lists them.`}
             {result.truncated && ` More than ${formatCount(BULK_MAX)} grants matched, so only the ${formatCount(BULK_MAX)} closing soonest were checked.`}
           </p>
-          {listed === 0 ? (
+          {listed === 0 && result.ineligible === 0 ? (
             <EmptyState icon={SearchCheck} title="Nothing to list">
               Confirm more of {workspace.company}&apos;s facts in <AppLink href={`${wsBase}/evidence`}>Evidence</AppLink>, or search the{" "}
               <AppLink href={`/clients/${client.id}/grants`}>Grant Finder</AppLink> for a grant by name.
             </EmptyState>
           ) : (
-            GROUPS.filter((g) => result.groups[g].length > 0).map((g) => (
-              <section key={g} aria-labelledby={`group-${g}-heading`} className="flex min-w-0 flex-col gap-2">
-                <h2 id={`group-${g}-heading`} className="section-title">{groupWords(g)} ({formatCount(result.groups[g].length)})</h2>
-                <GroupList rows={result.groups[g]} group={g} caption={groupWords(g)} workspaceId={workspace.id} clientId={client.id} timeZone={client.timezone} />
-              </section>
-            ))
+            <>
+              {GROUPS.filter((g) => result.groups[g].length > 0).map((g) => (
+                <section key={g} aria-labelledby={`group-${g}-heading`} className="flex min-w-0 flex-col gap-2">
+                  <h2 id={`group-${g}-heading`} className="section-title">{groupWords(g)} ({formatCount(result.groups[g].length)})</h2>
+                  <GroupList rows={result.groups[g]} group={g} caption={groupWords(g)} workspaceId={workspace.id} clientId={client.id} timeZone={client.timezone} />
+                </section>
+              ))}
+              {result.ineligible > 0 && <Ineligible rows={result.ineligibleRows} clientId={client.id} timeZone={client.timezone} />}
+            </>
           )}
         </>
       )}
@@ -117,5 +123,38 @@ function GroupList({ rows, group, caption, workspaceId, clientId, timeZone }: { 
         },
       ]}
     />
+  );
+}
+
+// Show ineligible (ruling T23-b; spec §9.5): closed by default; each grant with every hard rule it fails, its explanation and its citation.
+function Ineligible({ rows, clientId, timeZone }: { rows: BulkRow[]; clientId: number; timeZone: string }) {
+  return (
+    <Collapsible title={`Show ineligible (${formatCount(rows.length)})`}>
+      <ul aria-label="Ineligible grants" className="flex flex-col">
+        {rows.map((r) => (
+          <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
+            <AppLink href={`/clients/${clientId}/grants/${r.id}`} className="w-fit font-medium [overflow-wrap:anywhere]">{r.title}</AppLink>
+            <span className="flex flex-wrap items-start gap-x-4 gap-y-1 text-sm">
+              <StatusBadge status={r.status} lastVerifiedAt={r.lastVerifiedAt} timeZone={timeZone} />
+              <span className="text-muted-foreground">{r.deadline}</span>
+            </span>
+            <ul className="flex flex-col gap-1 text-sm">
+              {r.failed.map((f, i) => {
+                const cite = httpsUrl(f.citation_url);
+                return (
+                  <li key={i} className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
+                    <span><span className="font-medium">Not met:</span> {plainText(f.requirement_text)}</span>
+                    <span className="text-muted-foreground">
+                      {f.explanation}
+                      {(cite || f.citation_section) && <> · {cite ? <SourceLink href={cite}>{f.citation_section || "Citation"}</SourceLink> : f.citation_section}</>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </Collapsible>
   );
 }

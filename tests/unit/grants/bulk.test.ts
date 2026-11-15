@@ -2,7 +2,8 @@
 // same engine input as a stored check (check-service evaluate); each NEEDS VERIFICATION row is listed once, under its reason's group words;
 // INELIGIBLE rows are counted and never listed; only open and upcoming grants are kept; test data shows as test data.
 import { describe, expect, it } from "vitest";
-import { BULK_MAX, GROUP_ORDER, groupChecked, REASON_WORDS } from "@/lib/grants/bulk";
+import { BULK_MAX, codesFilter, GROUP_ORDER, groupChecked, REASON_WORDS } from "@/lib/grants/bulk";
+import { applicantCodesFor } from "@/lib/grants/codes";
 import { buildProfile } from "@/lib/grants/profile";
 import { addDays } from "@/lib/time";
 
@@ -31,10 +32,12 @@ describe("groupChecked", () => {
     expect(Object.values(groups).flat()).toHaveLength(1); // listed once
   });
 
-  it("counts INELIGIBLE rows without listing them", () => {
-    const { groups, ineligible } = groupChecked([record(2), record(1)] as never, data({ rules: new Map([[2, [inTexas]]]) as never }));
+  it("counts INELIGIBLE rows without listing them in the groups, and keeps them with the rules they fail for Show ineligible (T23-b)", () => {
+    const { groups, ineligible, ineligibleRows } = groupChecked([record(2), record(1)] as never, data({ rules: new Map([[2, [inTexas]]]) as never }));
     expect(ineligible).toBe(1);
     expect(Object.values(groups).flat().map((r) => r.id)).toEqual([1]);
+    expect(ineligibleRows.map((r) => [r.id, r.failed.map((f) => f.requirement_text)])).toEqual([[2, ["Applicants must be located in Texas."]]]);
+    expect(ineligibleRows[0]!.failed[0]).toMatchObject({ citation_url: "https://grants.gov/nofo.pdf", explanation: "Needs to be located in TX; this customer is in CA" });
   });
 
   it("lists a row once, under its customer or source work before the rules review (ruling T23-a)", () => {
@@ -67,4 +70,22 @@ describe("groupChecked", () => {
   });
 
   it("checks at most BULK_MAX records", () => expect(BULK_MAX).toBe(500));
+});
+
+describe("codesFilter (review 1: I-1, Minor 1)", () => {
+  const typed = (value: string, state = "confirmed") => applicantCodesFor(buildProfile([fact(9, "entity_type", value, state)], today));
+  it("narrows on codes only for a confirmed type that maps to real codes", () => {
+    expect(codesFilter(typed("other"), now)).toBeNull(); // the engine sends `other` to the eligibility text: never INELIGIBLE by codes
+    expect(codesFilter(typed("llc", "unconfirmed"), now)).toBeNull();
+    expect(codesFilter(null, now)).toBeNull();
+    expect(codesFilter(typed("llc"), now)).toContain("applicant_codes.ov.{22,23,25,99}");
+    expect(codesFilter(typed("nonprofit_501c3"), now)).toContain("applicant_codes.ov.{12,25,99}");
+  });
+  it("keeps every record that may be unverified, which the engine never calls INELIGIBLE", () => {
+    const clauses = codesFilter(typed("llc"), now)!.split(/,(?![^{]*\})/);
+    expect(clauses).toEqual([
+      "applicant_codes.ov.{22,23,25,99}", "applicant_codes.eq.{}", "source_key.eq.staff", "data_origin.neq.live", "last_verified_at.is.null",
+      `last_verified_at.lt."${new Date(now.getTime() - 72 * 3_600_000).toISOString()}"`, "close_date.is.null", `close_date.lte.${addDays(today, 2)}`,
+    ]);
+  });
 });

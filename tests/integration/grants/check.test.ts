@@ -180,7 +180,8 @@ it("Find grants checks the open grants that admit the customer's confirmed type,
   as(staff);
   const stored = async () => (await admin.from("grant_eligibility_checks").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId)).count;
   const before = await stored();
-  const { groups } = await bulkCheck(staff.client, workspaceId);
+  const { groups, truncated } = await bulkCheck(staff.client, workspaceId);
+  expect(truncated).toBe(false); // otherwise this database holds too many open records for these records to be read (review 1, Minor 8)
   const listed = Object.values(groups).flat();
   expect(groups.eligible.find((r) => r.id === openId)).toMatchObject({ applicationId, status: { shown: "open" } });
   expect(listed.find((r) => r.id === retryId)).toMatchObject({ applicationId: null });
@@ -220,7 +221,7 @@ it("two re-checks saved in reverse order leave latest_check_id on the newest rea
   try {
     vi.setSystemTime(Date.now() - 60_000); // this one read its data a minute earlier and saves last
     const older = await runCheck(admin, applicationId, "fact_change", null);
-    expect(older.checkId).toBeGreaterThan(newer.checkId);
+    expect(older.checkId).toBeGreaterThan(newer.checkId!);
   } finally {
     vi.useRealTimers();
   }
@@ -278,4 +279,27 @@ it("a first check that fails and cannot be queued either says so, and how to run
   expect(again).toMatchObject({ ok: true, data: { decision: "needs_verification" } });
   const id = (again as { data: { application_id: number } }).data.application_id;
   expect(ok(await admin.from("grant_eligibility_checks").select("trigger").eq("application_id", id), "read the checks")).toEqual([{ trigger: "manual" }]);
+});
+
+it("an application on a grant that closed is never checked again, by hand or by a trigger, and keeps its result, stage and task (T23-c)", async () => {
+  as(staff);
+  const id = ok(await admin.from("grant_applications").select("id").eq("workspace_id", workspaceId).eq("opportunity_id", unqueuedId).single(), "read the application").id;
+  const before = await (async () => ok(await admin.from("grant_applications").select("stage, eligibility_decision, latest_check_id, missing_task_id").eq("id", id).single(), "read it"))();
+  const checksOf = async () => ok(await admin.from("grant_eligibility_checks").select("id").eq("application_id", id), "read the checks").length;
+  const count = await checksOf();
+  ok(await record(`${STAMP}-unqueued`, { source_status: "closed" }), "close the record at its source");
+  // a trigger: a confirmed fact queues the re-check of every open application of the workspace but this one
+  expect((await staff.client.rpc("grant_fact_add", { p_workspace_id: workspaceId, p_field_key: "state", p_claim: "Based in Iowa", p_value: "IA", p_source: "staff_entry", p_confirm: true, p_note: "Checked the state filing" })).error).toBeNull();
+  const ids = (await queued()).map((j) => (j.payload as { application_id: number }).application_id);
+  const open = ok(await admin.from("grant_applications").select("id").eq("workspace_id", workspaceId).eq("opportunity_id", retryId).single(), "read the open one").id;
+  expect(ids).toContain(open);
+  expect(ids).not.toContain(id);
+  await drain();
+  // the worker's re-check of a job queued before it closed, and a check by hand, save nothing
+  expect(await runCheck(admin, id, "fact_change", null)).toEqual({ checkId: null, decision: null });
+  expect(await startApplication({ workspace_id: workspaceId, opportunity_id: unqueuedId }))
+    .toEqual({ ok: false, error: "This grant is closed, so its eligibility is not checked again. The application keeps its last result." });
+  expect(ok(await admin.from("grant_applications").select("stage, eligibility_decision, latest_check_id, missing_task_id").eq("id", id).single(), "read it")).toEqual(before);
+  expect(await checksOf()).toBe(count);
+  expect(ok(await admin.from("tasks").select("done_at").eq("id", before.missing_task_id!).single(), "read the task").done_at).toBeNull();
 });

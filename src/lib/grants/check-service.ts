@@ -145,8 +145,10 @@ async function changesSince(db: Admin | Supabase, opportunityId: number, previou
 /**
  * Checks one application on the data as stored now and saves the check (see the top of this file). `actor` is the person who asked (null:
  * the worker's re-check). Saving needs the service role: callers authorize the person first, then pass the service-role client.
+ * Ruling T23-c (R3): an application whose grant is certainly closed is never checked again; grant_check_save refuses it (GR006, its own
+ * rule), and the result is { checkId: null, decision: null }, with nothing saved.
  */
-export async function runCheck(db: Admin | Supabase, applicationId: number, trigger: CheckTrigger, actor: string | null): Promise<{ checkId: number; decision: EligibilityResult["decision"] }> {
+export async function runCheck(db: Admin | Supabase, applicationId: number, trigger: CheckTrigger, actor: string | null): Promise<{ checkId: number | null; decision: EligibilityResult["decision"] | null }> {
   const now = new Date(); // when this check reads its data: a check that read earlier and saves later never replaces it
   const { data: app, error } = await db.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, prep_days, latest_check_id").eq("id", applicationId).maybeSingle();
   if (error) throw new Error(`Could not read the grant application (database error ${error.code ?? "unknown"})`);
@@ -179,6 +181,7 @@ export async function runCheck(db: Admin | Supabase, applicationId: number, trig
     findings: result.findings,
     what_changed: whatChanged(trigger, changes.length > 0 ? { fields: changes.flatMap((c) => c.fields), detected_at: changes[0]!.detected_at, source } : null),
   };
-  const checkId = got(await db.rpc("grant_check_save", { p_application_id: app.id, p: p as unknown as Json }), "save the eligibility check");
-  return { checkId, decision: result.decision };
+  const saved = await db.rpc("grant_check_save", { p_application_id: app.id, p: p as unknown as Json });
+  if (saved.error?.code === "GR006") return { checkId: null, decision: null };
+  return { checkId: got(saved, "save the eligibility check"), decision: result.decision };
 }

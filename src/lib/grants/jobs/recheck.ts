@@ -1,7 +1,8 @@
 import "server-only";
 // Grant intelligence Task 20 (spec §9.6; Task 18 handover): the re-check job. Two payloads:
 //  * { application_id, trigger }: queued by the database when a fact, a review, a rule or a staff record changes
-//    (private.grant_recheck_enqueue) and by the daily retry; one check of that application (runCheck), as the worker (no actor).
+//    (private.grant_recheck_enqueue) and by the daily retry; one check of that application (runCheck), as the worker (no actor). One whose
+//    grant closed since it was queued saves nothing and is done (ruling T23-c).
 //  * { opportunity_id }: the sync's, for a record whose fields changed (saveRecord, recheck:<id>); it queues one job per open application on
 //    it (grant_recheck_fanout), so each runs and fails on its own, for its own client.
 // Anything else is a bad payload and fails at once. A failure retries with the backoff; the final one tells the owners and admins

@@ -411,7 +411,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
 // ---------------------------------------------------------------- Task 23a: applications
 
 const APPLICATION_RECORD = "id, source_key, record_type, data_origin, title, funder_name, official_url, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due, content_hash, retrieved_at";
-const CHECK_COLUMNS = "id, decision, reasons, opportunity_status, readiness, days_left, trigger, checked_by, checked_at";
+const CHECK_COLUMNS = "id, decision, reasons, opportunity_status, readiness, days_left, trigger, checked_by, checked_at, facts_used";
 
 // A workspace's applications (spec §10), newest first: each with its grant as the status reads it (row-level security: the caller reaches
 // the workspace, and reads public records and the agency's own) and its latest check's time.

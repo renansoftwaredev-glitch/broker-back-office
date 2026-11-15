@@ -13,8 +13,9 @@ const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineli
 // on the same grant opens this application and checks it, which is also how a first check that did not run is run by hand), and Withdraw
 // asks why, in a note (withdrawApplication; the open missing-information task is completed with it). Once the application has ended, the
 // same place says how; after a withdrawal the focus moves to those words.
-export function ApplicationActions({ workspaceId, opportunityId, applicationId, checked, ended }: {
-  workspaceId: number; opportunityId: number; applicationId: number; checked: boolean; ended: string | null;
+// `closed`: the grant is certainly closed, so it is never checked again (ruling T23-c): no Check eligibility, Withdraw stays.
+export function ApplicationActions({ workspaceId, opportunityId, applicationId, checked, ended, closed }: {
+  workspaceId: number; opportunityId: number; applicationId: number; checked: boolean; ended: string | null; closed: boolean;
 }) {
   const { busy: checking, error: checkError, submit: submitCheck } = useSubmit();
   const { formRef, busy: withdrawing, error: withdrawError, fieldErrors, submit: submitWithdraw } = useSubmit();
@@ -55,15 +56,18 @@ export function ApplicationActions({ workspaceId, opportunityId, applicationId, 
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" focusableWhenDisabled disabled={checking} onClick={() => void run()}>
-          {checking ? "Checking…" : checked ? "Check eligibility again" : "Check eligibility"}
-        </Button>
+        {!closed && (
+          <Button type="button" variant="outline" focusableWhenDisabled disabled={checking} onClick={() => void run()}>
+            {checking ? "Checking…" : checked ? "Check eligibility again" : "Check eligibility"}
+          </Button>
+        )}
         {!asking && (
           <Button ref={opener} type="button" variant="outline" onClick={() => { setAsking(true); refocus.current = "note"; }}>
             Withdraw
           </Button>
         )}
       </div>
+      {closed && <p className="text-sm text-muted-foreground">A closed grant is not checked again, so the decision above stays as it was.</p>}
       <FormError id={`check-${applicationId}-error`} message={checkError} />
       <p role="status" className="text-sm empty:sr-only">{done}</p>
       {asking && (

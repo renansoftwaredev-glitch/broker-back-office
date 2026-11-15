@@ -33,7 +33,9 @@ export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedO
   ready: ReturnType<typeof readiness>; prepDays: number;
 }) {
   const d = DECISION[decision ?? "none"];
-  const level = ready.level ? READY[ready.level] : null;
+  // no time is counted for a grant that is closed, historical or a program (review 1, Minor 3), whatever its close date says
+  const counted = !closed && !["closed", "historical", "program_only"].includes(status.underlying);
+  const level = counted && ready.level ? READY[ready.level] : null;
   return (
     // one row of three on a wide screen, stacked on a phone, divided by rules rather than boxed (the section is the card)
     <dl className="grid min-w-0 divide-y md:grid-cols-3 md:divide-x md:divide-y-0">
@@ -60,11 +62,13 @@ export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedO
         )}
       </Result>
       <Result term="Preparation time">
-        <Chip tone={level?.tone ?? "neutral"} className="w-fit"><Clock aria-hidden="true" />{level?.words ?? (closed ? "Deadline passed" : ready.daysLeft === null ? "No deadline to count from" : "Closes today")}</Chip>
+        <Chip tone={level?.tone ?? "neutral"} className="w-fit"><Clock aria-hidden="true" />{level?.words ?? (!counted ? "Not counted" : ready.daysLeft === null ? "No deadline to count from" : "Closes today")}</Chip>
         <p className="text-sm text-muted-foreground">
           {level && ready.daysLeft !== null
             ? `${plural(ready.daysLeft, "day")} left; this application usually needs ${prepDays}`
-            : closed ? "No time is left to prepare." : ready.daysLeft === null ? "The grant states no close date." : "The closing time is not stated, so no full day is left."}
+            : !counted
+              ? status.underlying === "program_only" ? "A program has no deadline of its own." : "The grant is closed, so no preparation time is counted."
+              : ready.daysLeft === null ? "The grant states no close date." : "The closing time is not stated, so no full day is left."}
         </p>
         <p className="text-xs text-muted-foreground">A warning only: it never changes the eligibility decision.</p>
       </Result>

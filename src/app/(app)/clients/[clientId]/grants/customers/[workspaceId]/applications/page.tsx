@@ -53,8 +53,8 @@ export default async function ApplicationsPage({ params }: PageProps<"/clients/[
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <p className="max-w-[65ch] text-sm text-muted-foreground">
-        Each grant {workspace.company} is pursuing, with its eligibility decision and the grant&apos;s status now. A change to the grant or to the
-        customer&apos;s facts checks it again on its own.
+        Each grant {workspace.company} is pursuing, with its eligibility decision and the grant&apos;s status now. A change to the grant, or a
+        confirmed change to the customer&apos;s facts, checks it again on its own until the grant closes.
       </p>
       {list.length > 0 ? (
         <DataList

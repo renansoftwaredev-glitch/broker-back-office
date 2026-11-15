@@ -8,11 +8,13 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // rulings T20-d, T23-a). This spec's owner, S (staff, assigned to Juniper's workspace) and S2 (staff, assigned to none) join the suite's
 // single agency. Juniper's confirmed facts: an LLC in Texas. Two grants: a synthetic Grants.gov record seeded as the seed scripts write it
 // (app.grants_seed on for their own transaction), test data that never shows as Open (F4); and a staff-entered grant of the agency, approved
-// and so verified, whose only open question is that its rules are not reviewed yet. S runs Find grants: the staff grant is under "No known
-// disqualifier; rules not reviewed yet", the test record under "Source out of date"; Save starts each one's application (stored only then).
+// and so verified, whose only open question is that its rules are not reviewed yet; and a staff grant for California only, whose approved rule
+// Juniper fails. S runs Find grants: the staff grant is under "No known disqualifier; rules not reviewed yet", the test record under "Source
+// out of date", and the California one only under Show ineligible, with the rule it fails (T23-b); Save starts each one's application
+// (stored only then).
 // Applications lists both; the staff grant's page shows its three results, its findings with the next step, its history, and Withdraw asks
 // for a note. When the test record's close date passes, its application shows "Closed on <date>: the deadline has passed", keeps its
-// decision and still offers Withdraw. S2 gets the house 404. Every page passes axe; screenshots go to the plan's own folder (git-ignored,
+// decision, counts no preparation time, offers Withdraw and no Check eligibility (ruling T23-c). S2 gets the house 404. Every page passes axe; screenshots go to the plan's own folder (git-ignored,
 // never staged). Cleanup deletes the applications on these records first (ruling T20-d), then the client, then the records.
 const ownerEmail = "e2e-grant-apps-owner@example.com";
 const staffEmail = "e2e-grant-apps-staff@example.com";
@@ -21,6 +23,8 @@ const CLIENT = "E2E Grant Applications";
 const JUNIPER = "Juniper Tools Co (synthetic)";
 const FIXTURE = "Juniper Equipment Grant (synthetic e2e applications)";
 const STAFF = "Juniper Workforce Grant (synthetic e2e applications)";
+const CALIFORNIA = "Juniper California Grant (synthetic e2e applications)";
+const IN_CALIFORNIA = "Applicants must be located in California.";
 const TEST_DATA = "Test data: not a real funding opportunity";
 const NOTE = "The customer chose a state program instead (synthetic).";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
@@ -86,16 +90,24 @@ test.describe.serial("grant applications", () => {
     seed({ source_status: "posted", title: FIXTURE, funder_name: "Department of Synthetic Tools", official_url: "https://grants.gov/search-results-detail/e2e-apps-fixture",
       instruments: ["grant"], applicant_codes: ["22", "23"], close_date: closes });
     // a staff-entered grant of the agency, approved on its official page: verified until its re-check (as grant_opportunity_review leaves it)
-    const staffGrant = JSON.stringify({ title: STAFF, funder_name: "Synthetic Workforce Foundation", official_url: "https://example.org/grants/e2e-apps-workforce",
-      instruments: ["grant"], source_status: "open", close_date: closes }).replaceAll("'", "''");
-    superuser(`do $$ declare v public.grant_opportunities; begin
-      v := private.grant_opportunity_new('${staffGrant}'::jsonb);
-      v.source_key := 'staff'; v.source_id := 'e2e-apps-staff'; v.owner_agency_id := (select agency_id from public.clients where id = ${clientId});
-      v.data_origin := 'live'; v.retrieved_from := 'https://example.org'; v.review_state := 'approved'; v.reviewed_at := now();
-      v.review_note := 'Checked the official page (synthetic).'; v.recheck_due := now() + interval '30 days'; v.last_verified_at := now();
-      v.content_hash := private.grant_opportunity_hash(v);
-      perform private.grant_opportunity_insert(v);
-    end $$`);
+    for (const [sourceId, title] of [["e2e-apps-staff", STAFF], ["e2e-apps-ca", CALIFORNIA]]) {
+      const staffGrant = JSON.stringify({ title, funder_name: "Synthetic Workforce Foundation", official_url: `https://example.org/grants/${sourceId}`,
+        instruments: ["grant"], source_status: "open", close_date: closes }).replaceAll("'", "''");
+      superuser(`do $$ declare v public.grant_opportunities; begin
+        v := private.grant_opportunity_new('${staffGrant}'::jsonb);
+        v.source_key := 'staff'; v.source_id := '${sourceId}'; v.owner_agency_id := (select agency_id from public.clients where id = ${clientId});
+        v.data_origin := 'live'; v.retrieved_from := 'https://example.org'; v.review_state := 'approved'; v.reviewed_at := now();
+        v.review_note := 'Checked the official page (synthetic).'; v.recheck_due := now() + interval '30 days'; v.last_verified_at := now();
+        v.content_hash := private.grant_opportunity_hash(v);
+        perform private.grant_opportunity_insert(v);
+      end $$`);
+    }
+    // the California grant's rule, approved for its current version: Juniper (Texas, confirmed) fails it, so the grant is Ineligible
+    superuser(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin,
+        review_state, approved_hash, reviewed_at)
+      select o.id, o.owner_agency_id, 'location', '{"states": ["CA"], "basis": "state"}', '${IN_CALIFORNIA}', o.official_url, 'Eligibility', 'hard', 'staff',
+        'approved', o.content_hash, now()
+      from grant_opportunities o where o.source_id = 'e2e-apps-ca'`);
   });
   test.afterAll(async () => {
     await removeAll();
@@ -126,6 +138,13 @@ test.describe.serial("grant applications", () => {
     expect(await fixtureRow.locator("[data-slot=grant-status]").innerText()).not.toMatch(/\bopen\b|\bverified\b/i);
     await expect(row(page, FIXTURE)).toHaveCount(1); // listed once
     expect(application(STAFF)).toBeUndefined(); // the check stores nothing
+    // T23-b: an Ineligible grant is counted, listed only when asked, with the rule it fails
+    await expect(main.getByRole("status").filter({ hasText: /to verify/ })).not.toContainText(/More than \d+ grants matched/); // every grant here was read
+    await expect(row(page, CALIFORNIA)).toHaveCount(0);
+    const ineligible = main.getByRole("list", { name: "Ineligible grants" });
+    await expect(ineligible).toBeHidden();
+    await main.getByText(/^Show ineligible \(\d+\)$/).click();
+    await expect(ineligible.getByRole("listitem").filter({ has: page.getByRole("link", { name: CALIFORNIA, exact: true }) })).toContainText(`Not met: ${IN_CALIFORNIA}`);
     await axe(page);
     await shots(page, "find-grants");
 
@@ -207,7 +226,11 @@ test.describe.serial("grant applications", () => {
     await expect(results).toContainText(`Closed on ${dateWords(closedOn)}: the deadline has passed`);
     await expect(results.locator("[data-slot=grant-status]")).toHaveText(TEST_DATA);
     await expect(results.getByRole("definition").nth(1)).toContainText("Needs verification");
-    await expect(results.getByRole("definition").nth(2)).toContainText("Deadline passed");
+    await expect(results.getByRole("definition").nth(2)).toContainText("Not counted");
+    await expect(results.getByRole("definition").nth(2)).not.toContainText("days left");
+    // T23-c: a closed grant is never checked again; Withdraw stays
+    await expect(results.getByRole("button", { name: /^Check eligibility/ })).toHaveCount(0);
+    await expect(results).toContainText("A closed grant is not checked again");
     await expect(results.getByRole("button", { name: "Withdraw", exact: true })).toBeVisible();
     expect(application(FIXTURE)!.d).toBe("needs_verification");
     await axe(page);

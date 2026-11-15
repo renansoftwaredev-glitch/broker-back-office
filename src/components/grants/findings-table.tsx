@@ -24,10 +24,14 @@ const keyOf = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[
 // The latest check's findings (spec §10): each requirement as the funder words it with its citation, whether it is met, the fact it used,
 // the engine's explanation, what is missing and the next step. A next step that a page does is a link to it (spec §9.4): a missing fact to
 // its onboarding step, a fact to confirm to Evidence, an unreviewed rule set to the requirement review. A fact cited is the workspace's
-// own (the database's foreign key, R1).
-export function FindingsTable({ findings, facts, links }: {
+// own (the database's foreign key, R1). Its state is the one the check read (the check's facts_used, `checkedStates`), and says so when it
+// changed since, as a confirm does in place until the re-check lands (review 1, Minor 5).
+const STATE_WORDS: Readonly<Record<string, string>> = { confirmed: "confirmed", unconfirmed: "not confirmed", rejected: "rejected", expired: "expired" };
+const stateWords = (s: string) => STATE_WORDS[s] ?? "not confirmed";
+export function FindingsTable({ findings, facts, checkedStates, links }: {
   findings: FindingRow[];
   facts: ReadonlyMap<number, CitedFact>;
+  checkedStates: ReadonlyMap<number, string>;
   links: { workspace: string; requirements: string };
 }) {
   return (
@@ -60,7 +64,9 @@ export function FindingsTable({ findings, facts, links }: {
             const fact = f.fact_id === null ? null : facts.get(f.fact_id);
             if (!fact) return <span className="text-muted-foreground">{f.fact_id === null ? "None" : "No longer on file"}</span>;
             const label = fact.field_key && Object.hasOwn(FACT_CATALOGUE, fact.field_key) ? FACT_CATALOGUE[fact.field_key as FactKey].label : "Fact";
-            return <span className="[overflow-wrap:anywhere]">{label}: {fact.claim} <span className="text-muted-foreground">({fact.state === "confirmed" ? "confirmed" : "not confirmed"})</span></span>;
+            const then = checkedStates.get(fact.id) ?? fact.state;
+            const state = then === fact.state ? stateWords(then) : `${stateWords(then)} when checked; ${stateWords(fact.state)} now`;
+            return <span className="[overflow-wrap:anywhere]">{label}: {fact.claim} <span className="text-muted-foreground">({state})</span></span>;
           },
         },
         { header: "Explanation", phone: "below", className: "md:min-w-56", cell: (f) => <span className="[overflow-wrap:anywhere]">{f.explanation}</span> },

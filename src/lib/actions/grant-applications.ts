@@ -22,6 +22,7 @@ const APPLICATION_NOT_FOUND = "This grant application was not found. Open the wo
 const ARCHIVED = "This grant workspace is archived. An owner or admin can restore it.";
 const WITHDRAWN = "This customer withdrew from this grant, so it cannot be started again.";
 const CHECK_FAILED = "The application was started, but its eligibility check could not run. It will run again shortly.";
+const CLOSED_NOT_CHECKED = "This grant is closed, so its eligibility is not checked again. The application keeps its last result.";
 const CHECK_NOT_RUN = "The application was started, but its eligibility check did not run. Open it under the customer's Applications and choose Check eligibility.";
 const NOTE_REFUSED = "Say why the customer is withdrawing, in up to 500 characters and with no ID or card number.";
 
@@ -56,7 +57,7 @@ export async function startApplication(input: z.input<typeof startSchema>): Prom
     if (error?.code === "23505") throw fail(WITHDRAWN);
     if (error) throw dbFailure(error, "start the grant application"); // GR006 reads "This grant is closed."
     const admin = createAdminSupabase();
-    let decision: string;
+    let decision: string | null;
     try {
       ({ decision } = await runCheck(admin, id, "manual", userId));
     } catch (cause) {
@@ -74,6 +75,7 @@ export async function startApplication(input: z.input<typeof startSchema>): Prom
       throw fail(queued ? CHECK_FAILED : CHECK_NOT_RUN);
     }
     refresh();
+    if (decision === null) throw fail(CLOSED_NOT_CHECKED); // ruling T23-c: a certainly closed grant is never checked again
     return { ok: true, data: { application_id: id, decision } };
   });
 }
