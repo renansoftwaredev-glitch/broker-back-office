@@ -2109,14 +2109,14 @@ isOneToOne: false
                   ]
                 },"grant_facts": {
                   Row: {
-                    "ai_run_id": number | null,"checked_on": string | null,"claim": string,"client_id": number,"confirm_note": string | null,"confirmed_at": string | null,"confirmed_by": string | null,"created_at": string,"created_by": string | null,"document_id": number | null,"extraction_confidence": number | null,"field_key": string | null,"id": number,"location": string | null,"quote": string | null,"reject_note": string | null,"rejected_at": string | null,"rejected_by": string | null,"source": string,"state": string,"supersedes_id": number | null,"updated_at": string,"valid_until": string | null,"value": Json | null,"workspace_id": number
+                    "ai_run_id": number | null,"checked_on": string | null,"claim": string,"client_id": number,"confirm_note": string | null,"confirmed_at": string | null,"confirmed_by": string | null,"created_at": string,"created_by": string | null,"document_id": number | null,"extraction_confidence": number | null,"field_key": string | null,"id": number,"location": string | null,"quote": string | null,"reject_note": string | null,"rejected_at": string | null,"rejected_by": string | null,"requirement_id": number | null,"source": string,"state": string,"supersedes_id": number | null,"updated_at": string,"valid_until": string | null,"value": Json | null,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_run_id"?: number | null,"checked_on"?: string | null,"claim": string,"client_id": number,"confirm_note"?: string | null,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"document_id"?: number | null,"extraction_confidence"?: number | null,"field_key"?: string | null,"id"?: never,"location"?: string | null,"quote"?: string | null,"reject_note"?: string | null,"rejected_at"?: string | null,"rejected_by"?: string | null,"source": string,"state"?: string,"supersedes_id"?: number | null,"updated_at"?: string,"valid_until"?: string | null,"value"?: Json | null,"workspace_id": number
+                    "ai_run_id"?: number | null,"checked_on"?: string | null,"claim": string,"client_id": number,"confirm_note"?: string | null,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"document_id"?: number | null,"extraction_confidence"?: number | null,"field_key"?: string | null,"id"?: never,"location"?: string | null,"quote"?: string | null,"reject_note"?: string | null,"rejected_at"?: string | null,"rejected_by"?: string | null,"requirement_id"?: number | null,"source": string,"state"?: string,"supersedes_id"?: number | null,"updated_at"?: string,"valid_until"?: string | null,"value"?: Json | null,"workspace_id": number
                   }
                   Update: {
-                    "ai_run_id"?: number | null,"checked_on"?: string | null,"claim"?: string,"client_id"?: number,"confirm_note"?: string | null,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"document_id"?: number | null,"extraction_confidence"?: number | null,"field_key"?: string | null,"id"?: never,"location"?: string | null,"quote"?: string | null,"reject_note"?: string | null,"rejected_at"?: string | null,"rejected_by"?: string | null,"source"?: string,"state"?: string,"supersedes_id"?: number | null,"updated_at"?: string,"valid_until"?: string | null,"value"?: Json | null,"workspace_id"?: number
+                    "ai_run_id"?: number | null,"checked_on"?: string | null,"claim"?: string,"client_id"?: number,"confirm_note"?: string | null,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"document_id"?: number | null,"extraction_confidence"?: number | null,"field_key"?: string | null,"id"?: never,"location"?: string | null,"quote"?: string | null,"reject_note"?: string | null,"rejected_at"?: string | null,"rejected_by"?: string | null,"requirement_id"?: number | null,"source"?: string,"state"?: string,"supersedes_id"?: number | null,"updated_at"?: string,"valid_until"?: string | null,"value"?: Json | null,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -2125,6 +2125,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_facts_requirement_id_fkey"
+      columns: ["requirement_id"]
+isOneToOne: false
+      referencedRelation: "grant_requirements"
+      referencedColumns: ["id"]
     },{
       foreignKeyName: "grant_facts_workspace_ai_run_fkey"
       columns: ["workspace_id","ai_run_id"]
@@ -6225,6 +6231,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"grant_judgement_add":
+{ Args: { "p_application_id": number,"p_note": string,"p_outcome": string,"p_requirement_id": number }; Returns: number
+                           },
 "grant_opportunity_add_staff":
 { Args: { "p": Json }; Returns: number
                            },

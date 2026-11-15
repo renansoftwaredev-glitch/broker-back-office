@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "note": "Synthetic customers against the Grants.gov and SAM.gov records recorded live for Task 15 (tests/fixtures/grants) and staff-style records. Expected decisions and reasons were set by hand from spec section 7.1, before the engine ran. A fixture record gets the source-field rules the database builds for it (applicant codes, cost sharing when required, award range); `requirements` adds staff rules. Facts are confirmed unless listed in `unconfirmed`. Checked at 2026-11-14T22:00:00Z.",
+  "note": "Synthetic customers against the Grants.gov and SAM.gov records recorded live for Task 15 (tests/fixtures/grants) and staff-style records. Expected decisions and reasons were set by hand from spec section 7.1, before the engine ran. A fixture record gets the source-field rules the database builds for it (applicant codes, cost sharing when required, award range); `requirements` adds staff rules. Facts are confirmed unless listed in `unconfirmed`. `judgements` (Task 23b, ruling T23-e) are staff judgements of `other` rules, each linked to the rule with its requirement_text; `rebuilt` links one to an id no current rule has, as for a rule rebuilt under a new id. Checked at 2026-11-14T22:00:00Z.",
   "cases": [
     {
       "id": "B01", "why": "NIH record allows both 22 and 23, so size does not matter; approved complete review with the text resolved, confirmed facts, verified record",
@@ -470,6 +470,81 @@
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B50", "why": "Approved staff grant, complete review with the text resolved, one approved hard other rule (rural area). A staff judgement says it is met and an owner confirmed it: ruling T23-e makes a confirmed judgement the finding's outcome, every hard finding is met on confirmed facts of a verified record, so ELIGIBLE",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "met", "confirmed": true}],
+      "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B51", "why": "As B50, but the confirmed judgement says not met: a hard, approved rule not met on a confirmed judgement of a verified record is INELIGIBLE (T23-e: only through the existing INELIGIBLE conditions)",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": true}],
+      "expected": {"decision": "ineligible", "reasons": []}
+    },
+    {
+      "id": "B52", "why": "As B50, but no owner or admin has confirmed the judgement yet: an unconfirmed judgement is unknown with facts to confirm (T23-e)",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "met", "confirmed": false}],
+      "expected": {"decision": "needs_verification", "reasons": ["facts_to_confirm"]}
+    },
+    {
+      "id": "B53", "why": "As B51, but unconfirmed: an unconfirmed not-met judgement never gives INELIGIBLE; it is unknown with facts to confirm (T23-e)",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": false}],
+      "expected": {"decision": "needs_verification", "reasons": ["facts_to_confirm"]}
+    },
+    {
+      "id": "B54", "why": "A confirmed not-met judgement of a staff rule that still awaits approval: INELIGIBLE needs an approved rule, so NEEDS VERIFICATION with the rule pending (T23-e, spec 7.1)",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area.", "approved": false}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": true}],
+      "expected": {"decision": "needs_verification", "reasons": ["rule_pending"]}
+    },
+    {
+      "id": "B55", "why": "A confirmed not-met judgement on a staff grant past its 30-day re-check: INELIGIBLE needs a verified record, so NEEDS VERIFICATION with the source out of date (T23-e, spec 7.1)",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}, "status": {"recheck_due": "2026-11-01T00:00:00Z"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": true}],
+      "expected": {"decision": "needs_verification", "reasons": ["source_stale"]}
+    },
+    {
+      "id": "B56", "why": "The rule was rebuilt under a new id and the confirmed judgement is of the old id: a judgement applies to that requirement id only, so the new rule is not judged yet (T23-e, M-4: text_unresolved)",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "met", "confirmed": true, "rebuilt": true}],
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B57", "why": "B14 once staff judged the dairy rule met and an owner confirmed it: B14's only open question is settled by the confirmed judgement (T23-e); the applicant rule admits for-profits and the review is complete, so ELIGIBLE",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"fixture": "sam/search#0"},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["22", "23"]}, "requirement_text": "For-profit businesses may apply."},
+        {"kind": "other", "rule": {}, "requirement_text": "Dairy producers must have produced milk in the United States and commercially marketed it."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "Dairy producers must have produced milk in the United States and commercially marketed it.", "outcome": "met", "confirmed": true}],
+      "expected": {"decision": "eligible", "reasons": []}
     }
   ]
 }

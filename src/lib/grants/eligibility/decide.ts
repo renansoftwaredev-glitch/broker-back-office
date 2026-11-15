@@ -62,7 +62,7 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
   }
 
   let ineligible = false;
-  const ctx = { profile, today, requirements, textResolved, recordCodes: record.applicant_codes };
+  const ctx = { profile, today, requirements, textResolved, recordCodes: record.applicant_codes, judgements: input.judgements };
   const sizeDefinition = sizeIsDefinitionOnly(requirements);
   for (const req of requirements) {
     if (req.kind === "small_business_size" && sizeDefinition) {

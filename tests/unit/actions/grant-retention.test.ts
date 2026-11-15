@@ -47,11 +47,31 @@ test("saveRetentionPolicy saves a rule of the client's agency: trimmed, a blank 
   expect(await saveRetentionPolicy(policy)).toEqual({ ok: true, data: { policy_id: 5 } });
   expect(fake.one("rpc.grant_retention_policy_save").payload).toEqual({
     p_agency_id: 1, p_policy_id: null, p_name: "Federal award records", p_basis: "federal", p_citation: "2 CFR 200.334", p_citation_url: null,
-    p_period_months: 36, p_starts_on_event: "final_financial_report", p_applies_to: "all", p_applies_kind: null, p_active: true,
+    p_period_months: 36, p_starts_on_event: "final_financial_report", p_applies_to: "all", p_applies_kind: null, p_applies_stage: null, p_active: true,
   });
   fake.calls = [];
   await saveRetentionPolicy({ ...policy, policy_id: 5, applies_kind: "award_notice", active: false, citation_url: "https://www.ecfr.gov/x" });
-  expect(fake.one("rpc.grant_retention_policy_save").payload).toMatchObject({ p_policy_id: 5, p_applies_to: "kind", p_applies_kind: "award_notice", p_active: false, p_citation_url: "https://www.ecfr.gov/x" });
+  expect(fake.one("rpc.grant_retention_policy_save").payload).toMatchObject({ p_policy_id: 5, p_applies_to: "kind", p_applies_kind: "award_notice", p_applies_stage: null, p_active: false, p_citation_url: "https://www.ecfr.gov/x" });
+});
+
+test("Task 23b (M-7): a stage policy is saved as one, with its stage, and never as all documents", async () => {
+  expect(await saveRetentionPolicy({ ...policy, applies_stage: "awarded" })).toEqual({ ok: true, data: { policy_id: 5 } });
+  expect(fake.one("rpc.grant_retention_policy_save").payload).toMatchObject({ p_applies_to: "stage", p_applies_kind: null, p_applies_stage: "awarded" });
+  const refused = async (over: Record<string, unknown>) => ((await saveRetentionPolicy({ ...policy, ...over } as never)) as { fieldErrors?: Record<string, string> }).fieldErrors;
+  fake.calls = [];
+  expect(await refused({ applies_stage: "funded" })).toEqual({ applies_stage: "Choose the stage the applications reached" });
+  expect(await refused({ applies_stage: "awarded", applies_kind: "award_notice" })).toEqual({ applies_kind: "Choose one kind of document or one stage, not both" });
+  expect(fake.calls).toEqual([]);
+});
+
+test("Task 23b (M-7): an application's assignment is changed and removed as that application's, never the workspace's", async () => {
+  await assignRetention({ ...assignment, application_id: 44, event_date: "2027-01-31" });
+  expect(fake.one("rpc.grant_retention_assign").payload).toEqual({
+    p_workspace_id: 31, p_policy_id: 5, p_vault_document_id: null, p_event_date: "2027-01-31", p_on: true, p_application_id: 44,
+  });
+  fake.calls = [];
+  await assignRetention(assignment);
+  expect(fake.one("rpc.grant_retention_assign").payload).toMatchObject({ p_application_id: null });
 });
 
 test("T12-a: a rule's input is checked before any call: kind, months, the date it counts from, the link", async () => {
@@ -95,10 +115,10 @@ test("the database stays the authority: its GR004 and a rule of another agency r
 
 test("assignRetention applies a rule to a workspace or one document, enters its event date (T12-b) and removes it", async () => {
   expect(await assignRetention(assignment)).toEqual({ ok: true, data: { workspace_id: 31 } });
-  expect(fake.one("rpc.grant_retention_assign").payload).toEqual({ p_workspace_id: 31, p_policy_id: 5, p_vault_document_id: null, p_event_date: null, p_on: true });
+  expect(fake.one("rpc.grant_retention_assign").payload).toEqual({ p_workspace_id: 31, p_policy_id: 5, p_vault_document_id: null, p_event_date: null, p_on: true, p_application_id: null });
   fake.calls = [];
   await assignRetention({ ...assignment, vault_document_id: 50, event_date: " 2026-01-15 " });
-  expect(fake.one("rpc.grant_retention_assign").payload).toEqual({ p_workspace_id: 31, p_policy_id: 5, p_vault_document_id: 50, p_event_date: "2026-01-15", p_on: true });
+  expect(fake.one("rpc.grant_retention_assign").payload).toEqual({ p_workspace_id: 31, p_policy_id: 5, p_vault_document_id: 50, p_event_date: "2026-01-15", p_on: true, p_application_id: null });
   fake.calls = [];
   await assignRetention({ ...assignment, on: false });
   expect((fake.one("rpc.grant_retention_assign").payload as { p_on: boolean }).p_on).toBe(false);

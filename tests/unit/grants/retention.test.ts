@@ -1,8 +1,9 @@
 // Grant intelligence Task 4 (spec §4.3.2, R4): a document's keep-until is the latest date of every rule that applies, unknown while any
 // event date is unknown, and never before the vault's own date. supabase/tests/grants_retention.test.sql pins the same cases against
 // private.grant_keep_until, the SQL mirror.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { effectiveKeepUntil, keepView, type RetentionRow } from "@/lib/grants/retention";
+import { appliesWords, assignmentScope, effectiveKeepUntil, GRANT_STAGES, keepView, type RetentionRow } from "@/lib/grants/retention";
 
 describe("effectiveKeepUntil", () => {
   it("takes the latest date of all rules", () =>
@@ -71,3 +72,28 @@ describe("keepView", () => {
     expect(keepView(past, policies, dates).decidedBy).toEqual(["Customer contract: 7 months from the contract end date"]);
   });
 });
+
+// Task 23b (Task 20 review M-7): the Retention page reads stage policies and an application's own assignments as what they are
+describe("stage policies and application assignments on the Retention page (M-7)", () => {
+  it("offers the 13 stages the database's check lists, in its order", () => {
+    const sql = readFileSync("supabase/migrations/20261114002000_grants_applications.sql", "utf8");
+    const list = /applies_stage text check \(applies_stage in \(([^)]*)\)\)/.exec(sql)![1]!.match(/'([a-z_]+)'/g)!.map((q) => q.slice(1, -1));
+    expect(GRANT_STAGES).toEqual(list);
+    expect(GRANT_STAGES).toHaveLength(13);
+  });
+
+  it("says what a rule applies to: every document, one kind, or the applications that reached a stage", () => {
+    expect(appliesWords({ applies_to: "all", applies_kind: null, applies_stage: null })).toBe("All grant documents");
+    expect(appliesWords({ applies_to: "kind", applies_kind: "award_notice", applies_stage: null })).toBe("Award notice only");
+    expect(appliesWords({ applies_to: "stage", applies_kind: null, applies_stage: "awarded" })).toBe("Applications that reached Awarded");
+    expect(appliesWords({ applies_to: "stage", applies_kind: null, applies_stage: "client_information_needed" })).toBe("Applications that reached Client information needed");
+  });
+
+  it("names an application's assignment by its grant, apart from the workspace's own", () => {
+    expect(assignmentScope(null, null)).toBe("Every document");
+    expect(assignmentScope("plan.pdf", null)).toBe("plan.pdf");
+    expect(assignmentScope(null, "Rural Business Grant")).toBe("Application: Rural Business Grant · Every document");
+    expect(assignmentScope("plan.pdf", "Rural Business Grant")).toBe("Application: Rural Business Grant · plan.pdf");
+  });
+});
+

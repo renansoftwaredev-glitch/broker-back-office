@@ -21,11 +21,12 @@ export type WorkspaceListRow = {
   archived: boolean;
   staff: string[]; // user ids
   facts: FactRow[];
-  openApplications: number; // Task 20: applications still being worked on (the Grant customers column is Task 23's)
+  openApplications: number; // Task 20: applications still being worked on (the Grant customers column, Task 23b)
 };
 
 // Task 20: an application is no longer open once submitted, decided by the funder or withdrawn (as private.grant_stage_open)
-const CLOSED_STAGES = new Set(["submitted", "awarded", "declined", "withdrawn"]);
+const ENDED_STAGES = ["submitted", "awarded", "declined", "withdrawn"] as const;
+const CLOSED_STAGES = new Set<string>(ENDED_STAGES);
 
 // The client's workspaces the caller reaches, active first, then by company name; each with its staff and its facts (for completeness).
 export async function loadWorkspaces(supabase: Supabase, clientId: number): Promise<WorkspaceListRow[]> {
@@ -113,12 +114,25 @@ const RECORD_COLUMNS = `${FACT_COLUMNS}, claim, source, document_id, location, q
 // documents they cite (metadata only, which every member reaching the client reads).
 export async function loadFactRecords(supabase: Supabase, workspaceId: number): Promise<{ facts: FactRecord[]; documents: Map<number, string> }> {
   const facts = (await allRows(
-    (from, to) => supabase.from("grant_facts").select(RECORD_COLUMNS).eq("workspace_id", workspaceId).order("id").range(from, to),
+    // T23-e: a staff judgement (no key, a value) is the application page's, not the library's
+    (from, to) => supabase.from("grant_facts").select(RECORD_COLUMNS).eq("workspace_id", workspaceId).or("field_key.not.is.null,value.is.null").order("id").range(from, to),
     "load the grant facts",
   )) as FactRecord[];
   const ids = [...new Set(facts.flatMap((f) => (f.document_id === null ? [] : [f.document_id])))];
   const found = ids.length > 0 ? rows(await supabase.from("vault_documents").select("id, file_name").in("id", ids), "load the documents the facts cite") : [];
   return { facts, documents: new Map(found.map((d) => [d.id, d.file_name])) };
+}
+
+// Task 23b (spec §10): the workspace overview's count of its applications, open ones (as CLOSED_STAGES) and all, through row-level security.
+export async function countApplications(supabase: Supabase, workspaceId: number): Promise<{ open: number; all: number }> {
+  const count = (query: PromiseLike<{ count: number | null; error: { code?: string } | null }>) =>
+    Promise.resolve(query).then(({ count: n, error }) => {
+      if (error) throw new Error(`Could not count the grant applications (database error ${error.code ?? "unknown"})`);
+      return n ?? 0;
+    });
+  const base = () => supabase.from("grant_applications").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId);
+  const [open, all] = await Promise.all([count(base().not("stage", "in", `(${ENDED_STAGES.join(",")})`)), count(base())]);
+  return { open, all };
 }
 
 // Every fact of the workspace, oldest first (paged past the API's row cap).
@@ -221,10 +235,12 @@ export type RetentionPolicy = {
   starts_on_event: string;
   applies_to: string;
   applies_kind: string | null;
+  applies_stage: string | null; // Task 20: applies_to 'stage', the stage an application of the workspace reached
   active: boolean;
   approved_at: string | null;
 };
-export type RetentionAssignment = { id: number; workspace_id: number; vault_document_id: number | null; policy_id: number; event_date: string | null };
+// application_id: one application's own assignment (Task 20); null: the workspace's
+export type RetentionAssignment = { id: number; workspace_id: number; application_id: number | null; vault_document_id: number | null; policy_id: number; event_date: string | null };
 export type RetentionWorkspace = { id: number; company: string; archived: boolean };
 
 // Every protected grant document of the client with its keep-until and its reasons, as grant_retention_documents says (owners and admins
@@ -242,15 +258,16 @@ export async function loadDueForDisposal(supabase: Supabase, clientId: number): 
   return (await loadRetentionDocuments(supabase, clientId)).filter((d) => d.due);
 }
 
-// The Retention page (spec §10): the agency's rule library, which rules apply to which of the client's workspaces and documents, the
-// workspaces, and each document's keep-until.
+// The Retention page (spec §10): the agency's rule library, which rules apply to which of the client's workspaces, applications and
+// documents, the workspaces, the grant titles of the applications that have a rule of their own (Task 23b, M-7), and each document's
+// keep-until.
 export async function loadRetention(supabase: Supabase, clientId: number, agencyId: number) {
-  const [policies, assignments, workspaces, documents] = await Promise.all([
+  const [policies, assignments, workspaces, documents, applications] = await Promise.all([
     allRows(
       (from, to) =>
         supabase
           .from("grant_retention_policies")
-          .select("id, name, basis, citation, citation_url, period_months, starts_on_event, applies_to, applies_kind, active, approved_at")
+          .select("id, name, basis, citation, citation_url, period_months, starts_on_event, applies_to, applies_kind, applies_stage, active, approved_at")
           .eq("owner_agency_id", agencyId)
           .order("name")
           .order("id")
@@ -259,7 +276,7 @@ export async function loadRetention(supabase: Supabase, clientId: number, agency
     ),
     allRows(
       (from, to) =>
-        supabase.from("grant_retention_assignments").select("id, workspace_id, vault_document_id, policy_id, event_date").eq("client_id", clientId).order("id").range(from, to),
+        supabase.from("grant_retention_assignments").select("id, workspace_id, application_id, vault_document_id, policy_id, event_date").eq("client_id", clientId).order("id").range(from, to),
       "load where the retention rules apply",
     ),
     allRows(
@@ -267,8 +284,15 @@ export async function loadRetention(supabase: Supabase, clientId: number, agency
       "load the grant customers",
     ),
     loadRetentionDocuments(supabase, clientId),
+    // the applications with a rule of their own, by their grant's title (one id per assignment at most)
+    allRows(
+      (from, to) =>
+        supabase.from("grant_applications").select("id, grant_opportunities(title), grant_retention_assignments!inner(id)").eq("client_id", clientId).order("id").range(from, to),
+      "load the applications with their own retention rules",
+    ),
   ]);
   return {
+    applications: new Map(applications.map((a) => [a.id, one(a.grant_opportunities)?.title ?? "A grant application"])),
     policies: policies as RetentionPolicy[],
     assignments: assignments as RetentionAssignment[],
     workspaces: workspaces
@@ -412,6 +436,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
 
 const APPLICATION_RECORD = "id, source_key, record_type, data_origin, title, funder_name, official_url, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due, content_hash, retrieved_at";
 const CHECK_COLUMNS = "id, decision, reasons, opportunity_status, readiness, days_left, trigger, checked_by, checked_at, facts_used";
+const JUDGEMENT_COLUMNS = "id, requirement_id, value, state, claim, created_by, created_at, confirmed_by, confirmed_at, confirm_note, rejected_by, rejected_at, reject_note";
 
 // A workspace's applications (spec §10), newest first: each with its grant as the status reads it (row-level security: the caller reaches
 // the workspace, and reads public records and the agency's own) and its latest check's time.
@@ -428,7 +453,8 @@ export async function loadApplications(supabase: Supabase, workspaceId: number) 
 // One application as its page shows it (spec §9.4, §9.6, §10), or null when the caller does not reach its workspace (row-level security):
 // its grant and the agency's approved review of the grant's current version (the funder's stated deadline), every check newest first, the
 // latest check's findings in order with the facts they cite, the stage history newest first, the record's changes the latest check read
-// since the one before ("What changed"), and whether its missing-information task is still open.
+// since the one before ("What changed"), whether its missing-information task is still open, and the staff judgements of its `other`
+// rules (Task 23b, ruling T23-e).
 export async function loadApplication(supabase: Supabase, applicationId: number, agencyId: number) {
   const app = row(
     await supabase.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id, prep_days, missing_task_id, created_at")
@@ -443,7 +469,7 @@ export async function loadApplication(supabase: Supabase, applicationId: number,
     allRows((from, to) => supabase.from("grant_application_events").select("id, at, actor, from_stage, to_stage, note").eq("application_id", app.id).eq("workspace_id", app.workspace_id)
       .order("at", { ascending: false }).order("id", { ascending: false }).range(from, to), "load the application's history"),
     app.latest_check_id === null ? [] : allRows((from, to) => supabase.from("grant_eligibility_findings")
-      .select("id, kind, outcome, severity, requirement_text, citation_url, citation_section, fact_id, explanation, missing, action")
+      .select("id, requirement_id, kind, outcome, severity, requirement_text, citation_url, citation_section, fact_id, explanation, missing, action")
       .eq("check_id", app.latest_check_id!).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the findings"),
     app.missing_task_id === null ? null : supabase.from("tasks").select("done_at").eq("id", app.missing_task_id).maybeSingle().then((r) => row(r, "load the task")),
   ]);
@@ -451,7 +477,8 @@ export async function loadApplication(supabase: Supabase, applicationId: number,
   const latest = checks.find((c) => c.id === app.latest_check_id) ?? null;
   const previous = latest ? (checks[checks.indexOf(latest) + 1] ?? null) : null;
   const factIds = [...new Set(findings.flatMap((f) => (f.fact_id === null ? [] : [f.fact_id])))];
-  const [review, facts, changes] = await Promise.all([
+  const judged = [...new Set(findings.flatMap((f) => (f.kind === "other" && f.requirement_id !== null ? [f.requirement_id] : [])))];
+  const [review, facts, changes, judgements] = await Promise.all([
     supabase.from("grant_requirement_reviews").select("deadline_at, deadline_tz").eq("opportunity_id", record.id).eq("owner_agency_id", agencyId)
       .eq("content_hash", record.content_hash).not("approved_at", "is", null).maybeSingle().then((r) => row(r, "load the grant's requirement review")),
     factIds.length > 0 ? supabase.from("grant_facts").select("id, field_key, claim, state").eq("workspace_id", app.workspace_id).in("id", factIds).then((r) => rows(r, "load the facts the findings cite")) : [],
@@ -460,6 +487,14 @@ export async function loadApplication(supabase: Supabase, applicationId: number,
           .gt("detected_at", previous.checked_at).lte("detected_at", latest.checked_at).order("detected_at", { ascending: false }).order("id", { ascending: false }).limit(50)
           .then((r) => rows(r, "load what changed"))
       : [],
+    // T23-e: every judgement of the latest check's `other` rules, newest first (a handful per rule)
+    judged.length > 0
+      ? supabase.from("grant_facts").select(JUDGEMENT_COLUMNS).eq("workspace_id", app.workspace_id).in("requirement_id", judged)
+          .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(200).then((r) => rows(r, "load the judgements"))
+      : [],
   ]);
-  return { app, record, review, checks, latest, previous, events, findings, facts: new Map(facts.map((f) => [f.id, f])), changes, taskOpen: task ? task.done_at === null : false };
+  return {
+    app, record, review, checks, latest, previous, events, findings, facts: new Map(facts.map((f) => [f.id, f])), changes, taskOpen: task ? task.done_at === null : false,
+    judgements,
+  };
 }

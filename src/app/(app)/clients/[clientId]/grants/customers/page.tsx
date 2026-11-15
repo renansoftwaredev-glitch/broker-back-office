@@ -1,6 +1,7 @@
 import { Briefcase, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
@@ -22,8 +23,9 @@ export const metadata = { title: "Grant customers" };
 
 // Grant customers (grant spec §10): the workspaces the viewer reaches (owners and admins: every one of the client; staff: the ones they are
 // assigned to, by row-level security), each with its staff, how much of what eligibility checks need is confirmed, and the facts waiting
-// for review. Open applications join when applications exist (Task 20); nothing is shown for them before. Funding clients only (404
-// otherwise); without the grant desk on the plan, the locked page. Owners and admins add customers.
+// for review, and its open applications (Task 23b: not submitted, awarded, declined or withdrawn; counted through the same row-level security,
+// so staff see only their workspaces' counts, R1). Funding clients only (404 otherwise); without the grant desk on the plan, the locked
+// page. Owners and admins add customers.
 export default async function GrantCustomersPage({ params }: PageProps<"/clients/[clientId]/grants/customers">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -44,8 +46,8 @@ export default async function GrantCustomersPage({ params }: PageProps<"/clients
         title="Grant customers"
         intro={
           admin
-            ? "Companies with a private grant workspace: what each profile still needs for eligibility checks, and the facts waiting for review."
-            : "The grant workspaces you are assigned to: what each profile still needs for eligibility checks, and the facts waiting for review."
+            ? "Companies with a private grant workspace: what each profile still needs for eligibility checks, the facts waiting for review and the applications still open."
+            : "The grant workspaces you are assigned to: what each profile still needs for eligibility checks, the facts waiting for review and the applications still open."
         }
         meta={list.length > 0 ? plural(list.filter((w) => !w.archived).length, "active workspace") : undefined}
         actions={
@@ -96,6 +98,19 @@ export default async function GrantCustomersPage({ params }: PageProps<"/clients
               header: "Facts to review",
               phone: "meta",
               cell: (w) => (w.toReview > 0 ? `${plural(w.toReview, "fact")} to review` : "Nothing to review"),
+            },
+            {
+              header: "Open applications",
+              phone: "meta",
+              wrapHeader: true,
+              cell: (w) =>
+                w.openApplications > 0 ? (
+                  <AppLink href={`${base}/${w.id}/applications`} aria-label={`${plural(w.openApplications, "open application")}: ${w.company}`}>
+                    {plural(w.openApplications, "open application")}
+                  </AppLink>
+                ) : (
+                  <span className="text-muted-foreground">None open</span>
+                ),
             },
           ]}
         />

@@ -10,8 +10,10 @@ import { assignRetention, confirmDisposal, saveRetentionPolicy } from "@/lib/act
 import type { RetentionPolicy } from "@/lib/grants/data";
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS, type GrantDocKind } from "@/lib/grants/documents";
 import { dayWords } from "@/lib/format";
+import { humanize } from "@/lib/format";
 import {
-  BASIS_LABELS, EVENT_LABELS, eventDateName, type KeepView, RETENTION_BASES, RETENTION_EVENTS, type RetentionBasis, type RetentionEvent,
+  BASIS_LABELS, EVENT_LABELS, eventDateName, GRANT_STAGES, type GrantStage, type KeepView, RETENTION_BASES, RETENTION_EVENTS, type RetentionBasis,
+  type RetentionEvent,
 } from "@/lib/grants/retention";
 
 // The Retention page's controls (grant spec §4.3.2, §10; rulings T12-a, T12-b, T12-c, T12-e, T12-g), owners and admins only (the page is a
@@ -51,7 +53,8 @@ export function PolicyForm({ clientId, policy }: { clientId: number; policy?: Re
     if (busy) return;
     const form = new FormData(event.currentTarget);
     const get = (name: string) => String(form.get(id(name)) ?? "");
-    const kind = get("applies_kind");
+    // "kind:<kind>", "stage:<stage>" or "" (every grant document): one select, so a rule never has both (M-7)
+    const [scope, value] = get("applies_to").split(":");
     setStatus("");
     const saved = await submit(() =>
       saveRetentionPolicy({
@@ -63,7 +66,8 @@ export function PolicyForm({ clientId, policy }: { clientId: number; policy?: Re
         citation_url: get("citation_url"),
         period_months: get("period_months"),
         starts_on_event: get("starts_on_event") as RetentionEvent,
-        applies_kind: kind === "" ? null : (kind as GrantDocKind),
+        applies_kind: scope === "kind" ? (value as GrantDocKind) : null, // both checked by the action
+        applies_stage: scope === "stage" ? (value as GrantStage) : null,
         active: form.get(id("active")) === "on",
       }),
     );
@@ -110,12 +114,25 @@ export function PolicyForm({ clientId, policy }: { clientId: number; policy?: Re
             </option>
           ))}
         </SelectField>
-        <SelectField label="Applies to" id={id("applies_kind")} defaultValue={policy?.applies_kind ?? ""} error={fieldErrors.applies_kind}>
+        <SelectField
+          label="Applies to"
+          id={id("applies_to")}
+          defaultValue={policy?.applies_stage ? `stage:${policy.applies_stage}` : policy?.applies_kind ? `kind:${policy.applies_kind}` : ""}
+          error={fieldErrors.applies_kind ?? fieldErrors.applies_stage}
+          hint="A stage rule keeps a customer's grant documents once one of its applications reaches that stage."
+        >
           <option value="">All grant documents</option>
           <optgroup label="Only one kind of document">
             {GRANT_DOC_KINDS.map((k) => (
-              <option key={k} value={k}>
+              <option key={k} value={`kind:${k}`}>
                 {DOC_KIND_LABELS[k]}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Applications that reached a stage">
+            {GRANT_STAGES.map((stage) => (
+              <option key={stage} value={`stage:${stage}`}>
+                Reached {humanize(stage)}
               </option>
             ))}
           </optgroup>
@@ -235,6 +252,7 @@ export type AssignmentItem = {
   terms: string; // "Every document · 36 months (3 years) from the final financial report date"
   active: boolean;
   documentId: number | null;
+  applicationId: number | null; // M-7: one application's own assignment; null: the workspace's
   eventDate: string | null;
 };
 
@@ -257,7 +275,7 @@ export function AssignmentList({ company, items }: { company: string; items: Ass
       ) : (
         <ul className="flex flex-col rounded-md border px-4 py-3" aria-label={`Rules for ${company}`}>
           {items.map((item) => (
-            <AssignmentRow key={`${item.policyId}-${item.documentId ?? "all"}`} item={item} onRemoved={(text) => setRemoved({ text })} />
+            <AssignmentRow key={`${item.policyId}-${item.applicationId ?? "workspace"}-${item.documentId ?? "all"}`} item={item} onRemoved={(text) => setRemoved({ text })} />
           ))}
         </ul>
       )}
@@ -274,7 +292,7 @@ function AssignmentRow({ item, onRemoved }: { item: AssignmentItem; onRemoved: (
   const { dialog: askDialog, cancel: askCancel, open: asking, setOpen: setAsking } = useModal();
   const [status, setStatus] = useState("");
   const call = (event_date: string, on: boolean) =>
-    assignRetention({ workspace_id: item.workspaceId, policy_id: item.policyId, vault_document_id: item.documentId, event_date, on });
+    assignRetention({ workspace_id: item.workspaceId, policy_id: item.policyId, vault_document_id: item.documentId, application_id: item.applicationId, event_date, on });
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

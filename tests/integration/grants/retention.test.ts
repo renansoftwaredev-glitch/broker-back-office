@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => null }));
 
+import type { Json } from "@/lib/database.types";
 import { loadDueForDisposal, loadRetention } from "@/lib/grants/data";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "../db";
 
@@ -18,6 +19,8 @@ let clientId = 0;
 let owner: Member;
 let staff: Member;
 const docs = new Map<string, number>();
+let workspace = 0;
+const STAMP = `t23b-retention-${Date.now()}`;
 
 beforeAll(async () => {
   fx = await Fixture.create(admin);
@@ -28,7 +31,7 @@ beforeAll(async () => {
   const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ines", company_id: company }).select("id").single(), "make the contact").id;
   owner = await fx.owner();
   staff = await fx.member("staff", [clientId]);
-  const workspace = ok(await owner.client.rpc("grant_workspace_create", { p_client_id: clientId, p_company_id: company, p_primary_contact_id: contact, p_staff: [staff.id] }), "make the workspace");
+  workspace = ok(await owner.client.rpc("grant_workspace_create", { p_client_id: clientId, p_company_id: company, p_primary_contact_id: contact, p_staff: [staff.id] }), "make the workspace");
   superuserExec(`insert into public.vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path, legal_hold, created_at)
     select ${clientId}, ${company}, 'grant_evidence', n || '-1.pdf', 'application/pdf', 10, case when n = 'pending' then 'pending' else 'stored' end, 'staff',
            '${clientId}/' || gen_random_uuid(), n = 'hold', now() - case when n = 'pending' then interval '3 hours' else interval '0' end
@@ -58,6 +61,10 @@ beforeAll(async () => {
   }
 });
 afterAll(async () => {
+  // Task 23b: an application's own assignment goes before its application, which goes before the agency (T20-d)
+  superuserExec(`delete from public.grant_retention_assignments where application_id is not null and client_id = ${clientId || 0}`);
+  superuserExec(`delete from public.grant_applications where opportunity_id in (select id from public.grant_opportunities where source_id like '${STAMP}%')`);
+  superuserExec(`delete from public.grant_opportunities where source_key = 'grants_gov' and source_id like '${STAMP}%'`);
   if (clientId) {
     // the hold lifted first: the vault refuses to delete a held row (55000), disposed or not
     superuserExec(`do $$ begin perform set_config('app.grant_disposing', 'on', true);
@@ -97,3 +104,30 @@ it("staff are refused by the database (GR004)", async () => {
   expect(logged).toHaveBeenCalledWith("could not load the grant documents' retention", { code: "GR004" });
   logged.mockRestore();
 });
+
+// Task 23b (Task 20 review M-7): the page's read keeps a stage rule's stage and an application's own assignment apart from the workspace's
+it("the page reads a stage rule with its stage, and an application's own assignment as that application's, with its grant's title", async () => {
+  const title = "Harbor rural grant (synthetic)";
+  const recordId = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: STAMP, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title,
+      official_url: `https://grants.gov/search-results-detail/${STAMP}`, instruments: ["grant"], source_status: "posted", close_date: "2027-06-01",
+      close_time_basis: "unknown", applicant_codes: ["22", "23"], detail: true,
+    } as Json,
+  }), "write the record")[0]!.id;
+  const applicationId = ok(await owner.client.rpc("grant_application_start", { p_workspace_id: workspace, p_opportunity_id: recordId }), "start the application");
+  const stage = ok(await owner.client.rpc("grant_retention_policy_save", {
+    p_agency_id: fx.agencyId, p_policy_id: null as unknown as number, p_name: "Awarded files", p_basis: "funder", p_citation: null as unknown as string,
+    p_citation_url: null as unknown as string, p_period_months: 36, p_starts_on_event: "award_closeout", p_applies_to: "stage",
+    p_applies_kind: null as unknown as string, p_active: true, p_applies_stage: "awarded",
+  }), "save the stage rule");
+  expect((await owner.client.rpc("grant_retention_assign", {
+    p_workspace_id: workspace, p_policy_id: stage, p_vault_document_id: null as unknown as number, p_event_date: null as unknown as string, p_on: true, p_application_id: applicationId,
+  })).error).toBeNull();
+  const page = await loadRetention(owner.client, clientId, fx.agencyId);
+  expect(page.policies.find((p) => p.id === stage)).toMatchObject({ applies_to: "stage", applies_stage: "awarded", applies_kind: null });
+  expect(page.assignments.filter((a) => a.policy_id === stage)).toEqual([expect.objectContaining({ application_id: applicationId, vault_document_id: null })]);
+  expect(page.assignments.filter((a) => a.application_id === null)).toHaveLength(6); // the workspace's own, as before
+  expect(page.applications.get(applicationId)).toBe(title);
+});
+

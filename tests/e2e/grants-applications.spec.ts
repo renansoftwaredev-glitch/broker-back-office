@@ -14,7 +14,10 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // (stored only then).
 // Applications lists both; the staff grant's page shows its three results, its findings with the next step, its history, and Withdraw asks
 // for a note. When the test record's close date passes, its application shows "Closed on <date>: the deadline has passed", keeps its
-// decision, counts no preparation time, offers Withdraw and no Check eligibility (ruling T23-c). S2 gets the house 404. Every page passes axe; screenshots go to the plan's own folder (git-ignored,
+// decision, counts no preparation time, offers Withdraw and no Check eligibility (ruling T23-c). Task 23b (ruling T23-e): a fourth staff grant
+// has one approved hard `other` rule (rural area) and the agency's approved complete review; S saves it, records a judgement on the
+// application (waiting for an owner or admin, no Confirm for staff), the owner confirms it, and checked again it is Eligible, the finding
+// citing the judgement and who confirmed it. S2 gets the house 404. Every page passes axe; screenshots go to the plan's own folder (git-ignored,
 // never staged). Cleanup deletes the applications on these records first (ruling T20-d), then the client, then the records.
 const ownerEmail = "e2e-grant-apps-owner@example.com";
 const staffEmail = "e2e-grant-apps-staff@example.com";
@@ -25,6 +28,10 @@ const FIXTURE = "Juniper Equipment Grant (synthetic e2e applications)";
 const STAFF = "Juniper Workforce Grant (synthetic e2e applications)";
 const CALIFORNIA = "Juniper California Grant (synthetic e2e applications)";
 const IN_CALIFORNIA = "Applicants must be located in California.";
+const RURAL = "Juniper Rural Grant (synthetic e2e applications)";
+const RURAL_RULE = "The project must be in a rural area.";
+const JUDGED = "The shop is in Lake County, which the USDA map lists as rural (synthetic).";
+const CHECKED = "Checked the USDA eligibility map for the shop's address (synthetic).";
 const TEST_DATA = "Test data: not a real funding opportunity";
 const NOTE = "The customer chose a state program instead (synthetic).";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
@@ -90,7 +97,7 @@ test.describe.serial("grant applications", () => {
     seed({ source_status: "posted", title: FIXTURE, funder_name: "Department of Synthetic Tools", official_url: "https://grants.gov/search-results-detail/e2e-apps-fixture",
       instruments: ["grant"], applicant_codes: ["22", "23"], close_date: closes });
     // a staff-entered grant of the agency, approved on its official page: verified until its re-check (as grant_opportunity_review leaves it)
-    for (const [sourceId, title] of [["e2e-apps-staff", STAFF], ["e2e-apps-ca", CALIFORNIA]]) {
+    for (const [sourceId, title] of [["e2e-apps-staff", STAFF], ["e2e-apps-ca", CALIFORNIA], ["e2e-apps-rural", RURAL]]) {
       const staffGrant = JSON.stringify({ title, funder_name: "Synthetic Workforce Foundation", official_url: `https://example.org/grants/${sourceId}`,
         instruments: ["grant"], source_status: "open", close_date: closes }).replaceAll("'", "''");
       superuser(`do $$ declare v public.grant_opportunities; begin
@@ -108,6 +115,16 @@ test.describe.serial("grant applications", () => {
       select o.id, o.owner_agency_id, 'location', '{"states": ["CA"], "basis": "state"}', '${IN_CALIFORNIA}', o.official_url, 'Eligibility', 'hard', 'staff',
         'approved', o.content_hash, now()
       from grant_opportunities o where o.source_id = 'e2e-apps-ca'`);
+    // T23-e: the rural grant's one rule fits no standard kind, and the agency reviewed the grant in full
+    superuser(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin,
+        review_state, approved_hash, reviewed_at)
+      select o.id, o.owner_agency_id, 'other', '{}', '${RURAL_RULE}', o.official_url, 'Eligibility', 'hard', 'staff', 'approved', o.content_hash, now()
+      from grant_opportunities o where o.source_id = 'e2e-apps-rural'`);
+    superuser(`insert into grant_requirement_reviews (owner_agency_id, opportunity_id, content_hash, sources_read, eligibility_text_resolved, outcome, reviewed_by,
+        reviewed_at, approved_by, approved_at)
+      select o.owner_agency_id, o.id, o.content_hash, jsonb_build_array(jsonb_build_object('url', o.official_url, 'retrieved_on', current_date)), true, 'complete', u.id,
+        now(), u.id, now()
+      from grant_opportunities o, auth.users u where o.source_id = 'e2e-apps-rural' and u.email = '${ownerEmail}'`);
   });
   test.afterAll(async () => {
     await removeAll();
@@ -235,6 +252,66 @@ test.describe.serial("grant applications", () => {
     expect(application(FIXTURE)!.d).toBe("needs_verification");
     await axe(page);
     await shots(page, "application-closed");
+  });
+
+  test("T23-e: S judges the rural rule from the application: it waits for an owner or admin, and staff cannot confirm it", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await open(page, `${wsBase}/find?check=1`);
+    const unresolved = page.getByRole("main").getByRole("region", { name: /^Eligibility text not yet turned into rules \(\d+\)$/ });
+    const ruralRow = unresolved.getByRole("row").filter({ has: page.getByRole("link", { name: RURAL, exact: true }) });
+    await ruralRow.getByRole("button", { name: `Save ${RURAL}` }).click();
+    await ruralRow.getByRole("link", { name: `Open the application: ${RURAL}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/grants/applications/${application(RURAL)!.id}$`));
+    await hydrated(page);
+    const findings = page.getByRole("table", { name: "Findings" });
+    const finding = findings.getByRole("row").filter({ hasText: RURAL_RULE });
+    await expect(finding).toContainText("Not known yet");
+    await expect(finding.getByRole("link", { name: "Judge this requirement and record the judgement as a confirmed fact" })).toHaveAttribute("href", /#judge-\d+$/);
+
+    const judged = page.getByRole("region", { name: "Judged by hand" }).getByRole("listitem", { name: RURAL_RULE });
+    await expect(judged).toContainText("Not judged yet, so this rule needs verification.");
+    await axe(page);
+    // the outcome and the note are asked for before anything is recorded
+    await judged.getByRole("button", { name: "Record judgement" }).click();
+    const outcome = judged.getByLabel("Does the customer meet it? (required)");
+    await expect(outcome).toBeFocused();
+    await expect(outcome).toHaveAccessibleDescription("Choose whether the requirement is met");
+    await outcome.selectOption({ label: "Yes, it is met" });
+    await judged.getByLabel("What it rests on (required)").fill(JUDGED);
+    await judged.getByRole("button", { name: "Record judgement" }).click();
+    const notice = judged.getByRole("status");
+    await expect(notice).toHaveText("Recorded. An owner or admin confirms it, and then the check runs again.");
+    await expect(notice).toBeFocused();
+    const list = judged.getByRole("list", { name: `Judgements: ${RURAL_RULE}` });
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await expect(list).toContainText("Waiting for an owner or admin");
+    await expect(list).toContainText(JUDGED);
+    await expect(judged.getByRole("button", { name: "Confirm judgement" })).toHaveCount(0); // owners and admins only
+    await axe(page);
+  });
+
+  test("T23-e: the owner confirms the judgement; checked again, the application is Eligible and the finding cites who confirmed it", async ({ page }) => {
+    const ruralId = application(RURAL)!.id;
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/grants/applications/${ruralId}`);
+    const judged = page.getByRole("region", { name: "Judged by hand" }).getByRole("listitem", { name: RURAL_RULE });
+    await judged.getByLabel("Your note (required)").fill(CHECKED);
+    await judged.getByRole("button", { name: "Confirm judgement" }).click();
+    await expect(judged.getByRole("status")).toHaveText("Confirmed. The check runs again shortly.");
+    await expect(judged.getByRole("status")).toBeFocused();
+    await expect(judged.getByRole("list", { name: `Judgements: ${RURAL_RULE}` })).toContainText(`Confirmed by ${ownerEmail}`);
+    const results = page.getByRole("region", { name: "Status, decision and preparation time" });
+    await results.getByRole("button", { name: "Check eligibility again" }).click();
+    await expect(results.getByRole("status")).toHaveText("Checked again: Eligible.");
+    await expect(results.getByRole("definition").nth(1)).toContainText("Eligible");
+    const finding = page.getByRole("table", { name: "Findings" }).getByRole("row").filter({ hasText: RURAL_RULE });
+    await expect(finding).toContainText("Met");
+    await expect(finding).toContainText("Staff judgement (confirmed)");
+    await expect(finding).toContainText(`A staff judgement says this is met: ${JUDGED} Confirmed by`); // the note's own full stop, once
+    await expect(finding).toContainText(`Confirmed by ${ownerEmail}: ${CHECKED}`);
+    expect(application(RURAL)!.d).toBe("eligible");
+    await axe(page);
+    await shots(page, "application-judgement");
   });
 
   test("S2, not assigned, gets the house 404 for the application, the list and Find grants", async ({ page }) => {

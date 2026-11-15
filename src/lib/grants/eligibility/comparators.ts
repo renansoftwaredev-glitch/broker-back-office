@@ -8,12 +8,14 @@ import { APPLICANT_CODES, applicantCodesFor } from "../codes";
 import { FACT_CATALOGUE, STATES, type EntityType, type FactKey } from "../facts";
 import type { ProfileEntry } from "../profile";
 import { ENTITY_WORDS, FLAG_PARTS } from "../wizard";
-import type { NvReason, Requirement, RequirementKind, SizeRule } from "./types";
+import type { Judgement, NvReason, Requirement, RequirementKind, SizeRule } from "./types";
 
 // requirements: every rule of the check, sorted by id (checkEligibility sorts them), so linked rules never depend on input order
 // recordCodes: the record's own applicant codes (Grants.gov codes, §5.1)
+// judgements: the staff judgements of `other` rules, by requirement id (ruling T23-e)
 export type CompareContext = {
   profile: Map<FactKey, ProfileEntry>; today: string; requirements: readonly Requirement[]; textResolved: boolean; recordCodes: readonly string[];
+  judgements?: ReadonlyMap<number, Judgement>;
 };
 type Words = { explanation: string; fact_id: number | null; missing: string | null; action: string | null };
 // cause: the NEEDS VERIFICATION reason an unknown hard finding gives. confirmed: every fact the judgement used is confirmed.
@@ -364,15 +366,27 @@ function requestRange(r: { floor_cents?: number | null; ceiling_cents?: number |
   return judged((floor === null || v >= floor) && (ceiling === null || v <= ceiling), `${need}; this customer wants ${usd(v)}`, [wanted]);
 }
 
-// Staff judge it by hand (spec §7.1). Until a judgement reaches the engine (carried to Task 22) it stays unknown, as agency work (M-4).
-const other = (): Comparison => unknown("Staff judge this requirement by hand against the customer's facts", "text_unresolved",
-  "A staff judgement of this requirement, citing the fact it rests on", "Judge this requirement and record the judgement as a confirmed fact");
+// Staff judge it by hand (spec §7.1), as a grant fact linked to this requirement's id (ruling T23-e): confirmed, it is the outcome;
+// unconfirmed, it is unknown until an owner or admin confirms it; none, it stays agency work (M-4). A rule rebuilt under a new id has none.
+function other(_: unknown, ctx: CompareContext, id: number): Comparison {
+  const j = ctx.judgements?.get(id);
+  if (!j) {
+    return unknown("Staff judge this requirement by hand against the customer's facts", "text_unresolved",
+      "A staff judgement of this requirement, citing the fact it rests on", "Judge this requirement and record the judgement as a confirmed fact");
+  }
+  const said = `A staff judgement says this is ${j.outcome === "met" ? "met" : "not met"}: ${j.note.replace(/[.\s]+$/, "")}`; // its own full stop once
+  if (!j.confirmed) {
+    return { ...unknown(`${said} (not confirmed yet)`, "facts_to_confirm", null, "An owner or admin confirms or rejects this judgement"), fact_id: j.factId };
+  }
+  return { outcome: j.outcome, cause: null, confirmed: true, explanation: `${said}. Confirmed by ${j.confirmedBy ?? "an owner or admin"}: ${j.confirmNote ?? ""}`.trimEnd(),
+    fact_id: j.factId, missing: null, action: null };
+}
 
 const cents = z.number().int().min(0);
 const flagName = (key: "certifications" | "registrations") => z.enum(Object.keys(FLAG_PARTS[key]) as [string, ...string[]]);
-const kind = <S extends z.ZodType>(schema: S, check: (rule: z.infer<S>, ctx: CompareContext) => Comparison) => (raw: unknown, ctx: CompareContext): Comparison => {
+const kind = <S extends z.ZodType>(schema: S, check: (rule: z.infer<S>, ctx: CompareContext, id: number) => Comparison) => (raw: unknown, ctx: CompareContext, id: number): Comparison => {
   const parsed = schema.safeParse(raw);
-  return parsed.success ? check(parsed.data, ctx) : ruleGap("This rule could not be read", null, "Correct this rule's parameters");
+  return parsed.success ? check(parsed.data, ctx, id) : ruleGap("This rule could not be read", null, "Correct this rule's parameters");
 };
 
 // Each kind's rule as the engine reads it: the staff rule form (Task 22, rule-form.ts) writes exactly these shapes.
@@ -393,7 +407,7 @@ export const RULE_SCHEMAS = {
   other: z.object({}),
 } satisfies Record<RequirementKind, z.ZodType>;
 
-const CHECKS: Record<RequirementKind, (rule: unknown, ctx: CompareContext) => Comparison> = {
+const CHECKS: Record<RequirementKind, (rule: unknown, ctx: CompareContext, id: number) => Comparison> = {
   applicant_type: kind(RULE_SCHEMAS.applicant_type, applicantType),
   small_business_size: kind(RULE_SCHEMAS.small_business_size, size),
   for_profit: kind(RULE_SCHEMAS.for_profit, forProfit),
@@ -419,5 +433,5 @@ export function sizeIsDefinitionOnly(requirements: readonly Requirement[]): bool
 }
 
 export function compare(req: Requirement, ctx: CompareContext): Comparison {
-  return Object.hasOwn(CHECKS, req.kind) ? CHECKS[req.kind](req.rule, ctx) : ruleGap("This kind of rule is not known", null, "Correct this rule's kind");
+  return Object.hasOwn(CHECKS, req.kind) ? CHECKS[req.kind](req.rule, ctx, req.id) : ruleGap("This kind of rule is not known", null, "Correct this rule's kind");
 }

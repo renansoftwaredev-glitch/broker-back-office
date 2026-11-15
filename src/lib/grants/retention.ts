@@ -6,7 +6,8 @@
 //  * Otherwise the latest of the rules' dates and the vault's own date; reasons are the rules that give that date (none when the vault's
 //    own date is later).
 // Reasons are policy ids, each once, smallest first.
-import { dayWords, plural } from "@/lib/format";
+import { dayWords, humanize, plural } from "@/lib/format";
+import { DOC_KIND_LABELS, type GrantDocKind } from "./documents";
 
 export type RetentionRule = { policyId: number; periodMonths: number; startsOn: string | null /* event date, null = unknown */ };
 
@@ -129,3 +130,24 @@ export function keepView(doc: RetentionRow, policies: ReadonlyMap<number, Policy
         : { words: "Kept", tone: "success", detail: null };
   return { keep, decidedBy, applies: doc.policy_ids.map(name), state };
 }
+
+// ---------------------------------------------------------------- Task 23b (Task 20 review M-7): stage policies, application assignments
+
+// The application stages (DIR §14, ruling T20-a), in order: grant_retention_policies.applies_stage's check list (retention.test.ts pins it)
+export const GRANT_STAGES = [
+  "discovered", "eligibility_review", "client_information_needed", "strategy_in_progress", "strategy_approval", "drafting", "internal_review", "client_review",
+  "ready_to_submit", "submitted", "awarded", "declined", "withdrawn",
+] as const;
+export type GrantStage = (typeof GRANT_STAGES)[number];
+
+/** What a rule keeps: "All grant documents", "Award notice only" or "Applications that reached Awarded". */
+export function appliesWords(p: { applies_to: string; applies_kind: string | null; applies_stage: string | null }): string {
+  if (p.applies_to === "stage" && p.applies_stage) return `Applications that reached ${humanize(p.applies_stage)}`;
+  if (p.applies_kind !== null) return `${Object.hasOwn(DOC_KIND_LABELS, p.applies_kind) ? DOC_KIND_LABELS[p.applies_kind as GrantDocKind] : "Other"} only`;
+  return "All grant documents";
+}
+
+/** Where an assignment applies: one document or every one, of the workspace or of one application (named by its grant). */
+export const assignmentScope = (fileName: string | null, applicationTitle: string | null) =>
+  `${applicationTitle !== null ? `Application: ${applicationTitle} · ` : ""}${fileName ?? "Every document"}`;
+

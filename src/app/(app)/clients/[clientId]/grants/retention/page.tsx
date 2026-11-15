@@ -10,7 +10,8 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { dayIn, plural } from "@/lib/format";
 import { loadRetention, type RetentionPolicy } from "@/lib/grants/data";
 import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
-import { BASIS_LABELS, EVENT_LABELS, keepView, periodWords, type RetentionBasis, type RetentionEvent, type RetentionRow } from "@/lib/grants/retention";
+import { appliesWords, assignmentScope, BASIS_LABELS, EVENT_LABELS, keepView, periodWords, type RetentionBasis, type RetentionEvent, type RetentionRow } from "@/lib/grants/retention";
+import { plainText } from "@/lib/grants/search";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -20,20 +21,21 @@ const kindWords = (kind: string | null) => (kind !== null && Object.hasOwn(DOC_K
 // "36 months (3 years) from the final financial report date"
 const terms = (p: RetentionPolicy) => `${periodWords(p.period_months)} from the ${EVENT_LABELS[p.starts_on_event as RetentionEvent] ?? "event"} date`;
 
-// Retention (grant spec §4.3.2, §10, §11; R4, F5; rulings T12-b, T12-c, T12-e): owners and admins only (staff get the house 404; the
+// Retention (grant spec §4.3.2, §10, §11; R4, F5; rulings T12-b, T12-c, T12-e; Task 20 review M-7): owners and admins only (staff get the house 404; the
 // database refuses them too, GR004). The agency's rule library, which rules apply to each grant customer and document with the dates
 // they count from, and each document's keep-until with its reasons: the policy that decided it and the date it counts from, every policy
 // that applies, a legal hold, and whether it is due for disposal (grant_retention_documents, the database's own rule). No period is ever
 // assumed: a document with no rule says so and is kept, and so is one whose date is not entered yet. Disposal is offered only on a document
 // that is due, and needs the owner's or admin's note. A client off the funding pack is a 404, and so is the page for staff, before the plan
-// is read (fix round 1, M5); an owner or admin without the grant desk gets the locked page.
+// is read (fix round 1, M5); an owner or admin without the grant desk gets the locked page. A rule can wait for an application to reach a
+// stage ("Applications that reached Awarded"), and an application's own assignment is listed, dated and removed as that application's.
 export default async function RetentionPage({ params }: PageProps<"/clients/[clientId]/grants/retention">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const admin = canManageBilling(await getMemberRoles(), client.agency_id);
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
-  const { policies, assignments, workspaces, documents } = await loadRetention(await createServerSupabase(), client.id, client.agency_id);
+  const { policies, assignments, workspaces, documents, applications } = await loadRetention(await createServerSupabase(), client.id, client.agency_id);
   const byId = new Map(policies.map((p) => [p.id, p]));
   const companyOf = new Map(workspaces.map((w) => [w.id, w.company]));
   const fileOf = new Map(documents.map((d) => [d.vault_document_id, d.file_name]));
@@ -54,10 +56,12 @@ export default async function RetentionPage({ params }: PageProps<"/clients/[cli
         const p = byId.get(a.policy_id);
         // a document no longer kept (disposed of) has nothing left to date or remove (fix round 1, M6)
         if (!p || (a.vault_document_id !== null && !fileOf.has(a.vault_document_id))) return [];
-        const scope = a.vault_document_id === null ? "Every document" : fileOf.get(a.vault_document_id)!;
+        // M-7: an application's own assignment is that application's, named by its grant, never the workspace's
+        const application = a.application_id === null ? null : plainText(applications.get(a.application_id) ?? "") || "A grant application";
+        const scope = assignmentScope(a.vault_document_id === null ? null : fileOf.get(a.vault_document_id)!, application);
         return [{
           workspaceId, company: companyOf.get(workspaceId) ?? "", policyId: p.id, rule: p.name, event: p.starts_on_event as RetentionEvent,
-          terms: `${scope} · ${terms(p)}`, active: p.active, documentId: a.vault_document_id, eventDate: a.event_date,
+          terms: `${scope} · ${terms(p)}`, active: p.active, documentId: a.vault_document_id, applicationId: a.application_id, eventDate: a.event_date,
         }];
       });
 
@@ -87,7 +91,7 @@ export default async function RetentionPage({ params }: PageProps<"/clients/[cli
                   <Chip tone={p.active ? "success" : "neutral"}>{p.active ? "On" : "Off"}</Chip>
                 </div>
                 <p className="text-sm [overflow-wrap:anywhere]">
-                  {BASIS_LABELS[p.basis as RetentionBasis] ?? "Rule"} · {terms(p)} · {p.applies_kind === null ? "All grant documents" : `${kindWords(p.applies_kind)} only`}
+                  {BASIS_LABELS[p.basis as RetentionBasis] ?? "Rule"} · {terms(p)} · {appliesWords(p)}
                 </p>
                 {(p.citation || p.citation_url) && (
                   <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">

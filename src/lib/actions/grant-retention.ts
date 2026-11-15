@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
-import { RETENTION_BASES, RETENTION_EVENTS } from "@/lib/grants/retention";
+import { GRANT_STAGES, RETENTION_BASES, RETENTION_EVENTS } from "@/lib/grants/retention";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, blankText, dbFailure, fail, invalid, optionalDay, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
@@ -50,8 +50,10 @@ const policySchema = z.object({
   period_months: months,
   starts_on_event: z.enum(RETENTION_EVENTS, { error: "Choose the date the rule counts from" }),
   applies_kind: z.enum(GRANT_DOC_KINDS, { error: "Choose which documents the rule applies to" }).nullable(), // null: every grant document
+  // Task 23b (M-7): the applications that reached a stage; with neither a kind nor a stage, every grant document
+  applies_stage: z.enum(GRANT_STAGES, { error: "Choose the stage the applications reached" }).nullable().default(null),
   active: z.boolean({ error: "Choose whether the rule is on" }),
-});
+}).refine((p) => p.applies_kind === null || p.applies_stage === null, { path: ["applies_kind"], message: "Choose one kind of document or one stage, not both" });
 
 // Adds or changes a rule of the client's agency's library. Turning it on, or saving it while on, records the caller as its approver; every
 // document it is assigned to is recomputed (the database does both).
@@ -69,8 +71,9 @@ export async function saveRetentionPolicy(input: z.input<typeof policySchema>): 
       p_citation_url: data.citation_url as string,
       p_period_months: data.period_months,
       p_starts_on_event: data.starts_on_event,
-      p_applies_to: data.applies_kind === null ? "all" : "kind",
+      p_applies_to: data.applies_stage !== null ? "stage" : data.applies_kind !== null ? "kind" : "all", // M-7: a stage policy is never sent as all
       p_applies_kind: data.applies_kind as string,
+      p_applies_stage: data.applies_stage as string,
       p_active: data.active,
     });
     if (error?.code === "42501") throw fail(RULE_NOT_FOUND);
@@ -84,10 +87,14 @@ const assignSchema = z.object({
   workspace_id: recordId("Choose a customer"),
   policy_id: recordId("Choose a rule"),
   vault_document_id: recordId("Choose a document").nullable(), // null: every document of the workspace
+  application_id: recordId().nullable().default(null), // Task 23b (M-7): one application's own assignment; null: the workspace's
   event_date: optionalDay, // blank: not known yet, and the documents are kept
   on: z.boolean(),
 });
-const ASSIGN_REFUSED: Record<string, string> = { "workspace not found": WORKSPACE_NOT_FOUND, "policy not found": RULE_NOT_FOUND, "document not found": DOC_NOT_FOUND };
+const ASSIGN_REFUSED: Record<string, string> = {
+  "workspace not found": WORKSPACE_NOT_FOUND, "policy not found": RULE_NOT_FOUND, "document not found": DOC_NOT_FOUND,
+  "application not found": "This grant application was not found. Open Retention again.",
+};
 
 // Applies a rule to a workspace (every document of it) or to one of its documents, with the event date once known; the same call with a
 // new date enters or changes that date (T12-b), and `on: false` removes the assignment.
@@ -104,6 +111,7 @@ export async function assignRetention(input: z.input<typeof assignSchema>): Prom
       p_vault_document_id: data.vault_document_id as number, // null: every document (the generated types call it a number)
       p_event_date: data.event_date as string, // null: not known yet
       p_on: data.on,
+      p_application_id: data.application_id as number, // null: the workspace's own (the generated types call it a number)
     });
     if (error?.code === "42501") throw fail(ASSIGN_REFUSED[error.message ?? ""] ?? WORKSPACE_NOT_FOUND);
     if (error) throw dbFailure(error, "apply the retention rule");

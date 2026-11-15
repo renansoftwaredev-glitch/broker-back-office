@@ -1,4 +1,4 @@
-import { AppLink } from "@/components/app-link";
+import { APP_LINK, AppLink } from "@/components/app-link";
 import { ONBOARDING_STEPS, stepOf } from "@/components/grants/completeness-panel";
 import { SourceLink } from "@/components/grants/source-line";
 import { Chip, type ChipTone } from "@/components/ui/chip";
@@ -7,7 +7,7 @@ import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { httpsUrl, plainText } from "@/lib/grants/search";
 
 export type FindingRow = {
-  id: number; kind: string; outcome: string; severity: string; requirement_text: string; citation_url: string; citation_section: string | null;
+  id: number; requirement_id: number | null; kind: string; outcome: string; severity: string; requirement_text: string; citation_url: string; citation_section: string | null;
   fact_id: number | null; explanation: string; missing: string | null; action: string | null;
 };
 export type CitedFact = { id: number; field_key: string | null; claim: string; state: string };
@@ -25,7 +25,8 @@ const keyOf = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[
 // the engine's explanation, what is missing and the next step. A next step that a page does is a link to it (spec §9.4): a missing fact to
 // its onboarding step, a fact to confirm to Evidence, an unreviewed rule set to the requirement review. A fact cited is the workspace's
 // own (the database's foreign key, R1). Its state is the one the check read (the check's facts_used, `checkedStates`), and says so when it
-// changed since, as a confirm does in place until the re-check lands (review 1, Minor 5).
+// changed since, as a confirm does in place until the re-check lands (review 1, Minor 5). An `other` rule's fact is its staff judgement,
+// whose next step is the page's own "Judged by hand" (ruling T23-e).
 const STATE_WORDS: Readonly<Record<string, string>> = { confirmed: "confirmed", unconfirmed: "not confirmed", rejected: "rejected", expired: "expired" };
 const stateWords = (s: string) => STATE_WORDS[s] ?? "not confirmed";
 export function FindingsTable({ findings, facts, checkedStates, links }: {
@@ -66,6 +67,8 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
             const label = fact.field_key && Object.hasOwn(FACT_CATALOGUE, fact.field_key) ? FACT_CATALOGUE[fact.field_key as FactKey].label : "Fact";
             const then = checkedStates.get(fact.id) ?? fact.state;
             const state = then === fact.state ? stateWords(then) : `${stateWords(then)} when checked; ${stateWords(fact.state)} now`;
+            // T23-e: a judgement's note is already the explanation's
+            if (f.kind === "other") return <span>Staff judgement <span className="text-muted-foreground">({state})</span></span>;
             return <span className="[overflow-wrap:anywhere]">{label}: {fact.claim} <span className="text-muted-foreground">({state})</span></span>;
           },
         },
@@ -78,6 +81,8 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
           cell: (f) => {
             if (!f.action) return <span className="text-muted-foreground">None</span>;
             if (f.kind === "review" || f.kind === "eligibility_text") return <AppLink href={links.requirements}>{f.action}</AppLink>;
+            // T23-e: an `other` rule is judged under "Judged by hand" on this page
+            if (f.kind === "other" && f.requirement_id !== null) return <a href={`#judge-${f.requirement_id}`} className={APP_LINK}>{f.action}</a>;
             const key = keyOf(f.missing);
             const step = key ? ONBOARDING_STEPS[stepOf(key)] : undefined;
             return (

@@ -1,7 +1,7 @@
 // Grant intelligence Task 19 (spec §7.1, R2, R3, F1): the eligibility decision. One test per §7.1 rule. ELIGIBLE is never given because no
 // disqualifier was found; a deadline or a short preparation window never changes the decision.
 import { describe, expect, it } from "vitest";
-import { checkEligibility, ENGINE_VERSION, type EligibilityInput, type Requirement, type RequirementKind, type ReviewSummary } from "@/lib/grants/eligibility";
+import { checkEligibility, ENGINE_VERSION, type EligibilityInput, type Judgement, type Requirement, type RequirementKind, type ReviewSummary } from "@/lib/grants/eligibility";
 import type { FactKey } from "@/lib/grants/facts";
 import type { ProfileEntry } from "@/lib/grants/profile";
 import { grantStatus, readiness, type StatusInput } from "@/lib/grants/status";
@@ -369,4 +369,46 @@ describe("checkEligibility: F1, size never defaults", () => {
     expect(r.findings[1]?.missing).toBe("Employees");
     expect(r.decision).toBe("needs_verification");
   });
+});
+
+// Ruling T23-e: a hard `other` rule decides only through a staff judgement, a grant fact linked to the requirement by its id; a not_met one
+// gives INELIGIBLE only through the existing conditions (confirmed, approved rule, verified record).
+describe("checkEligibility: staff judgements of other rules (T23-e)", () => {
+  const RURAL = req("other", {}, { requirement_text: "The project must be in a rural area." });
+  const judgement = (o: Partial<Judgement> = {}, id = RURAL.id) => new Map<number, Judgement>([[id, {
+    factId: 90, outcome: "met", note: "Lake County is rural on the USDA map", confirmed: true, confirmedBy: "owner@example.com", confirmNote: "Checked the map", ...o,
+  }]]);
+  const judged = (o: Partial<EligibilityInput> = {}) => check({ requirements: [FOR_PROFITS, RURAL], ...o });
+
+  it("with no judgement the rule is unresolved text, as before", () => expect(judged()).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] }));
+
+  it("a confirmed met judgement on an approved hard rule lets the decision be ELIGIBLE", () => {
+    const r = judged({ judgements: judgement() });
+    expect(r).toMatchObject({ decision: "eligible", reasons: [] });
+    expect(r.findings.find((f) => f.kind === "other")).toMatchObject({ outcome: "met", fact_id: 90, requirement_id: RURAL.id });
+  });
+
+  it("a confirmed not_met judgement on an approved hard rule of a verified record is INELIGIBLE", () =>
+    expect(judged({ judgements: judgement({ outcome: "not_met" }) })).toMatchObject({ decision: "ineligible", reasons: [] }));
+
+  it("an unconfirmed judgement is NEEDS VERIFICATION with facts_to_confirm, never a decision", () => {
+    for (const outcome of ["met", "not_met"] as const) {
+      expect(judged({ judgements: judgement({ outcome, confirmed: false, confirmedBy: null, confirmNote: null }) }), outcome).toMatchObject({ decision: "needs_verification", reasons: ["facts_to_confirm"] });
+    }
+  });
+
+  it("a confirmed not_met judgement cannot give INELIGIBLE on a pending rule or an unverified record", () => {
+    const pending = { ...RURAL, approved: false };
+    expect(check({ requirements: [FOR_PROFITS, pending], judgements: judgement({ outcome: "not_met" }) })).toMatchObject({ decision: "needs_verification", reasons: ["rule_pending"] });
+    expect(judged({ judgements: judgement({ outcome: "not_met" }), status: statusOf({ last_verified_at: "2026-11-01T00:00:00Z" }) }))
+      .toMatchObject({ decision: "needs_verification", reasons: ["source_stale"] });
+  });
+
+  it("an adjustable other rule is shown and never decides", () => {
+    const soft = { ...RURAL, severity: "adjustable" as const };
+    expect(check({ requirements: [FOR_PROFITS, soft], judgements: judgement({ outcome: "not_met" }) }).decision).toBe("eligible");
+  });
+
+  it("a judgement of another requirement id is not this rule's (a rebuilt rule needs a new judgement)", () =>
+    expect(judged({ judgements: judgement({}, RURAL.id + 1000) })).toMatchObject({ decision: "needs_verification", reasons: ["text_unresolved"] }));
 });

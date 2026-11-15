@@ -8,7 +8,10 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // no rule yet; Z's has the spec's own rule "Ended contract", 1 month from a contract end of Dec 1, 2019, so it is due for disposal. The
 // owner adds a federal rule (36 months from the final financial report), applies it to X and sees the document unknown until that date is
 // entered; enters it and sees the date with its reasons; then removes the rule, which asks first and says what it removed (fix round 1).
-// Z's document offers Confirm disposal, whose dialog opens on Cancel, says it is for good and needs a note. Staff get the house 404. Focus never drops to the page; every state passes axe; screenshots go to the plan's own folder
+// Z's document offers Confirm disposal, whose dialog opens on Cancel, says it is for good and needs a note. Task 23b (Task 20 review M-7): a
+// rule for the applications that reached Awarded is added, reads with its stage and stays a stage rule when saved again; an application's
+// own assignment of it is listed as that application's (by its grant) and its date is saved on it, never on the workspace. Staff get the
+// house 404. Focus never drops to the page; every state passes axe; screenshots go to the plan's own folder
 // (git-ignored, never staged). The rules are agency-wide, so their names are this spec's own and they are removed afterwards.
 const ownerEmail = "e2e-grant-retention-owner@example.com";
 const s1Email = "e2e-grant-retention-s1@example.com";
@@ -17,6 +20,8 @@ const COMPANY = "Harbor Seeds Co (synthetic)";
 const OLD = "Old Mill Co (synthetic)";
 const RULE = "Federal award records (synthetic e2e)";
 const PAST_RULE = "Ended contract (synthetic e2e)";
+const STAGE_RULE = "Awarded grant files (synthetic e2e)";
+const GRANT = "Harbor Rural Grant (synthetic e2e retention)";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 let owner: Credentials;
 let s1: Credentials;
@@ -41,12 +46,14 @@ async function shots(page: Page, name: string) {
 const notBody = async (page: Page) => expect(await page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
 
 // Grant documents are kept (grants Task 4, GR003): the spec's own are disposed of first, as the approved disposal does, so the client goes.
-function removeAll() {
+async function removeAll() {
   superuser(`do $$ begin perform set_config('app.grant_disposing', 'on', true);
              update public.vault_documents d set status = 'disposed', disposed_at = now() from public.clients c
              where c.id = d.client_id and c.name = '${CLIENT}' and d.status <> 'disposed'; end $$`);
-  superuser(`delete from public.grant_retention_policies where name in ('${RULE}', '${PAST_RULE}')`);
-  return deleteClientsNamed(CLIENT);
+  superuser(`delete from public.grant_retention_policies where name in ('${RULE}', '${PAST_RULE}', '${STAGE_RULE}')`); // their assignments with them
+  superuser(`delete from public.grant_applications where opportunity_id in (select id from public.grant_opportunities where source_id = 'e2e-retention-stage')`); // T20-d
+  await deleteClientsNamed(CLIENT);
+  superuser(`delete from public.grant_opportunities where source_id = 'e2e-retention-stage'`);
 }
 
 test.describe.serial("grant retention", () => {
@@ -196,6 +203,58 @@ test.describe.serial("grant retention", () => {
     );
     expect(gone).toEqual({ status: "disposed", note: "The customer contract ended in 2019 and its one-month period is over (synthetic)." });
     await axe(page);
+  });
+
+  test("Task 23b (M-7): a rule for the applications that reached Awarded reads with its stage, stays one, and an application's own rule is that application's", async ({ page }) => {
+    test.setTimeout(90_000); // one journey with screenshots at two widths
+    // X's application on a synthetic test record, as the seed scripts write records (app.grants_seed on for their own transaction)
+    const record = JSON.stringify({ source_key: "grants_gov", source_id: "e2e-retention-stage", data_origin: "fixture", retrieved_from: "tests/e2e/grants-retention.spec.ts",
+      record_type: "opportunity", title: GRANT, official_url: "https://grants.gov/search-results-detail/e2e-retention-stage", instruments: ["grant"],
+      source_status: "posted", close_date: "2027-06-01", close_time_basis: "unknown", applicant_codes: ["22", "23"], attachments: [] }).replaceAll("'", "''");
+    superuser(`do $$ begin perform set_config('app.grants_seed', 'on', true); perform public.grant_opportunity_upsert('${record}'::jsonb); end $$`);
+    const [app] = localQuery<{ id: number; ws: number }>(`insert into grant_applications (client_id, workspace_id, opportunity_id)
+      select w.client_id, w.id, (select id from grant_opportunities where source_id = 'e2e-retention-stage')
+      from grant_workspaces w join companies k on k.id = w.company_id where w.client_id = ${clientId} and k.name = '${COMPANY}' returning id, workspace_id as ws`);
+    const policy = () => localQuery<{ applies_to: string; applies_stage: string | null }>(`select applies_to, applies_stage from grant_retention_policies where name = '${STAGE_RULE}'`)[0];
+
+    await loginWithMfa(page, owner);
+    await open(page, base);
+    const add = page.getByRole("region", { name: "Add a rule" });
+    await add.getByLabel("Name").fill(STAGE_RULE);
+    await add.getByLabel("Comes from").selectOption({ label: "Funder's terms" });
+    await add.getByLabel("Months to keep").fill("36");
+    await add.getByLabel("Counted from").selectOption({ label: "Award closeout date" });
+    await add.getByLabel("Applies to").selectOption({ label: "Reached Awarded" });
+    await add.getByLabel("On: it keeps documents now").check();
+    await add.getByRole("button", { name: "Add rule" }).click();
+    await expect(add.getByRole("status")).toHaveText(`Added ${STAGE_RULE}. Apply it to a customer next.`);
+    expect(policy()).toEqual({ applies_to: "stage", applies_stage: "awarded" }); // never sent as all documents (M-7)
+    const rule = page.getByRole("region", { name: /^Rules/ }).getByRole("listitem", { name: STAGE_RULE });
+    // its summary line names the stage, never "All grant documents" (the edit form below lists that option)
+    await expect(rule.getByText("Funder's terms · 36 months (3 years) from the award closeout date · Applications that reached Awarded", { exact: true })).toBeVisible();
+
+    // saved again through its own form, it stays a stage rule
+    await rule.getByText(`Edit ${STAGE_RULE}`).click();
+    await expect(rule.getByLabel("Applies to")).toHaveValue("stage:awarded");
+    await rule.getByRole("button", { name: "Save rule" }).click();
+    await expect(rule.getByRole("status")).toContainText("Saved.");
+    expect(policy()).toEqual({ applies_to: "stage", applies_stage: "awarded" });
+
+    // an application's own assignment of the rule (no form makes one yet: Task 20's database does) is that application's
+    localQuery(`insert into grant_retention_assignments (client_id, workspace_id, application_id, policy_id)
+      select ${clientId}, ${app!.ws}, ${app!.id}, id from grant_retention_policies where name = '${STAGE_RULE}' returning id`);
+    await open(page, base);
+    const assigned = page.getByRole("region", { name: "Where rules apply" }).getByRole("group", { name: COMPANY }).getByRole("listitem", { name: STAGE_RULE });
+    await expect(assigned).toContainText(`Application: ${GRANT} · Every document`);
+    await assigned.getByLabel("Award closeout date").fill("2026-03-31");
+    await assigned.getByRole("button", { name: `Save date: ${STAGE_RULE}` }).click();
+    await expect(assigned.getByRole("status")).toHaveText("Saved. The keep-until dates are updated above.");
+    await notBody(page);
+    const rows = localQuery<{ application_id: number | null; event_date: string | null }>(
+      `select a.application_id, a.event_date::text from grant_retention_assignments a join grant_retention_policies p on p.id = a.policy_id where p.name = '${STAGE_RULE}'`);
+    expect(rows).toEqual([{ application_id: app!.id, event_date: "2026-03-31" }]); // the application's, and no workspace assignment
+    await axe(page);
+    await shots(page, "retention-stage");
   });
 
   test("staff have no Retention link, and its address is the house 404", async ({ page }) => {

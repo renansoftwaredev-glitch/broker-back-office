@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { mapDetail } from "@/lib/grants/connectors/grants-gov-legacy";
 import type { NormalizedOpportunity } from "@/lib/grants/connectors/normalized";
 import { mapListing } from "@/lib/grants/connectors/sam-listings";
-import { checkEligibility, NV_REASONS, type EligibilityResult, type NvReason, type Requirement, type ReviewSummary } from "@/lib/grants/eligibility";
+import { checkEligibility, type EligibilityResult, type Judgement, NV_REASONS, type NvReason, type Requirement, type ReviewSummary } from "@/lib/grants/eligibility";
 import type { FactKey, FactRow } from "@/lib/grants/facts";
 import { buildProfile } from "@/lib/grants/profile";
 import { grantStatus, type StatusInput } from "@/lib/grants/status";
@@ -19,6 +19,8 @@ type Case = {
   record: { fixture?: string; staff?: { official_url: string; eligibility_text: string | null; close_date: string; applicant_codes?: string[] }; status?: Partial<StatusInput> };
   requirements: (Pick<Requirement, "kind" | "rule" | "requirement_text"> & Partial<Requirement>)[];
   review: ReviewSummary | null;
+  // Task 23b (ruling T23-e): staff judgements of `other` rules, each linked to the rule with its words; rebuilt: to an id no rule has now
+  judgements?: { requirement_text: string; outcome: "met" | "not_met"; confirmed: boolean; rebuilt?: boolean }[];
   expected: { decision: Decision; reasons: NvReason[] };
 };
 const { cases } = JSON.parse(readFileSync("tests/grants/benchmark/v1/cases.json", "utf8")) as { cases: Case[] };
@@ -72,7 +74,15 @@ function run(c: Case): EligibilityResult {
   }));
   const profile = buildProfile(facts, TODAY);
   expect(profile.size, `${c.id}: every fact passes its schema`).toBe(facts.length);
-  return checkEligibility({ requirements, profile, status: grantStatus(status, NOW), review: c.review, record, today: TODAY });
+  const judgements = new Map((c.judgements ?? []).map((j, i): [number, Judgement] => {
+    const rule = requirements.find((q) => q.kind === "other" && q.requirement_text === j.requirement_text);
+    expect(rule, `${c.id}: the judged rule exists`).toBeDefined();
+    return [rule!.id + (j.rebuilt ? 1000 : 0), {
+      factId: 1000 + i, outcome: j.outcome, note: "Judged against the customer's records (synthetic)", confirmed: j.confirmed,
+      confirmedBy: j.confirmed ? "owner@example.com" : null, confirmNote: j.confirmed ? "Checked against the official page (synthetic)" : null,
+    }];
+  }));
+  return checkEligibility({ requirements, profile, status: grantStatus(status, NOW), review: c.review, record, today: TODAY, judgements });
 }
 
 describe("eligibility benchmark v1", () => {

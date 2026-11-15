@@ -21,10 +21,20 @@ const fact = (id: number, key: string, value: unknown, state = "confirmed") =>
 const inTexas = { id: 70, kind: "location", rule: { states: ["TX"], basis: "state" }, requirement_text: "Applicants must be located in Texas.",
   citation_url: "https://grants.gov/nofo.pdf", citation_section: "Eligibility", severity: "hard", origin: "source_field", review_state: "approved", approved_hash: null };
 const data = (o: Partial<Parameters<typeof groupChecked>[1]> = {}) => ({
-  rules: new Map(), reviews: new Map(), profile: buildProfile([fact(1, "state", "CA")], today), applications: new Map(), today, now, ...o,
+  rules: new Map(), reviews: new Map(), profile: buildProfile([fact(1, "state", "CA")], today), applications: new Map(), judgements: new Map(), today, now, ...o,
 });
 
 describe("groupChecked", () => {
+  it("reads a staff judgement of an other rule as a stored check does (ruling T23-e)", () => {
+    const rural = { id: 80, kind: "other", rule: {}, requirement_text: "The project must be in a rural area.", citation_url: "https://example.org/nofo.pdf",
+      citation_section: "Eligibility", severity: "hard", origin: "staff", review_state: "approved", approved_hash: "h5" };
+    const review = { id: 3, content_hash: "h5", sources_read: [], missing_sources: [], eligibility_text_resolved: true, outcome: "complete", approved_at: "2026-11-14T10:00:00Z" };
+    const on = { rules: new Map([[5, [rural]]]), reviews: new Map([[5, [review]]]) } as never as Partial<Parameters<typeof groupChecked>[1]>;
+    expect(groupChecked([record(5)] as never, data(on)).groups.text_unresolved.map((r) => r.id)).toEqual([5]);
+    const judgements = new Map([[80, { factId: 9, outcome: "met" as const, note: "Lake County is rural", confirmed: true, confirmedBy: "owner@example.com", confirmNote: "Checked the map" }]]);
+    expect(groupChecked([record(5)] as never, data({ ...on, judgements })).groups.eligible.map((r) => r.id)).toEqual([5]);
+  });
+
   it("lists a row whose only reason is not_reviewed under the first of the spec's group words", () => {
     const { groups } = groupChecked([record(1)] as never, data());
     expect(groups.not_reviewed.map((r) => [r.id, r.reasons])).toEqual([[1, ["not_reviewed"]]]);

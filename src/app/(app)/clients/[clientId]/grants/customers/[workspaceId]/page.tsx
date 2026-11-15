@@ -10,8 +10,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { contactName } from "@/lib/contacts/phone";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { plural } from "@/lib/format";
-import { getWorkspace, loadFacts } from "@/lib/grants/data";
+import { formatCount, plural } from "@/lib/format";
+import { countApplications, getWorkspace, loadFacts } from "@/lib/grants/data";
 import { ELIGIBILITY_KEYS, FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { buildProfile, completeness, factsToReview } from "@/lib/grants/profile";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 
 // A grant workspace's overview (grant spec §9.1, §9.2, §10): the one next step, what eligibility checks still need, the facts waiting for
 // review, the documents and applications, and for owners and admins who works on it, its primary contact and archiving. The counts are
-// the workspace's own rows; applications come with Task 20, and until then the overview says there are none rather than a number. A primary
+// the workspace's own rows; applications are counted open (not submitted, awarded, declined or withdrawn) and in all (Task 23b). A primary
 // contact who moved to another company is flagged (ruling T9-a). The layout checks the same as here; this page also renders on its own.
 export default async function WorkspaceOverviewPage({ params }: PageProps<"/clients/[clientId]/grants/customers/[workspaceId]">) {
   const { clientId, workspaceId } = await params;
@@ -38,11 +38,12 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
   const supabase = await createServerSupabase();
   // shortcut: the company's first 200 contacts by id are offered as primary contact (the current one always is, below); a company with more
   // needs a search picker here
-  const [facts, documents, contactRows, team] = await Promise.all([
+  const [facts, documents, contactRows, team, applications] = await Promise.all([
     loadFacts(supabase, workspace.id),
     supabase.from("grant_documents").select("id", { count: "exact", head: true }).eq("workspace_id", workspace.id),
     admin ? supabase.from("contacts").select("id, first_name, last_name, email, phone").match({ client_id: client.id, company_id: workspace.companyId }).order("id").limit(200) : null,
     admin ? getClientTeam(client.id) : [],
+    countApplications(supabase, workspace.id),
   ]);
   if (documents.error) throw new Error("Could not load the grant documents.");
   const base = `/clients/${client.id}/grants/customers/${workspace.id}`;
@@ -99,7 +100,16 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
             <Row term="Documents">
               {documentCount > 0 ? <>{plural(documentCount, "document")} linked. <AppLink href={`${base}/documents`}>Open documents</AppLink></> : "None yet. The last onboarding step uploads them; facts read from them come here to review."}
             </Row>
-            <Row term="Applications">None yet. They start from Find grants once the profile has the facts eligibility checks need.</Row>
+            <Row term="Applications">
+              {applications.all > 0 ? (
+                <>
+                  {applications.open > 0 ? `${plural(applications.open, "open application")}, ${formatCount(applications.all)} in all.` : `None open, ${formatCount(applications.all)} in all.`}{" "}
+                  <AppLink href={`${base}/applications`}>See the applications</AppLink>
+                </>
+              ) : (
+                "None yet. They start from Find grants once the profile has the facts eligibility checks need."
+              )}
+            </Row>
           </dl>
         </Section>
       </div>

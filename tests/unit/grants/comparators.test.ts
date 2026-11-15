@@ -1,7 +1,7 @@
 // Grant intelligence Task 19 (spec §7.1, F1): one comparator per requirement kind. A missing, unconfirmed or expired fact is never met.
 import { describe, expect, it } from "vitest";
 import { compare, type CompareContext } from "@/lib/grants/eligibility/comparators";
-import type { Requirement, RequirementKind } from "@/lib/grants/eligibility/types";
+import type { Judgement, Requirement, RequirementKind } from "@/lib/grants/eligibility/types";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import type { ProfileEntry } from "@/lib/grants/profile";
 import { FLAG_PARTS } from "@/lib/grants/wizard";
@@ -314,6 +314,37 @@ describe("request_range", () => {
 describe("other and unreadable rules", () => {
   it("other is judged by staff by hand: unknown until then, as agency work (M-4)", () => {
     expect(run(req("other", {}), ctx({ entity_type: "llc" }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
+  });
+
+  // Ruling T23-e: a staff judgement of the rule, a grant fact linked to the requirement by its id
+  const judged = (requirement: Requirement, o: Partial<Judgement> = {}) => new Map<number, Judgement>([[requirement.id, {
+    factId: 40, outcome: "met", note: "The project site is in Lake County, which USDA lists as rural", confirmed: true, confirmedBy: "owner@example.com",
+    confirmNote: "Checked the USDA eligibility map", ...o,
+  }]]);
+  it("a confirmed judgement is the finding's outcome, and its words cite the judgement and who confirmed it (T23-e)", () => {
+    const rural = req("other", {});
+    const met = run(rural, ctx({}, { judgements: judged(rural) }));
+    expect(met).toMatchObject({ outcome: "met", confirmed: true, fact_id: 40, action: null, missing: null });
+    expect(met.explanation).toContain("The project site is in Lake County, which USDA lists as rural");
+    expect(met.explanation).toContain("Confirmed by owner@example.com: Checked the USDA eligibility map");
+    expect(run(rural, ctx({}, { judgements: judged(rural, { outcome: "not_met" }) }))).toMatchObject({ outcome: "not_met", confirmed: true, fact_id: 40 });
+    // a note that ends its own sentence is not given a second full stop
+    expect(run(rural, ctx({}, { judgements: judged(rural, { note: "Lake County is rural." }) })).explanation).toBe(
+      "A staff judgement says this is met: Lake County is rural. Confirmed by owner@example.com: Checked the USDA eligibility map");
+  });
+
+  it("an unconfirmed judgement is unknown with facts to confirm, whichever way it judged (T23-e)", () => {
+    const rural = req("other", {});
+    for (const outcome of ["met", "not_met"] as const) {
+      const out = run(rural, ctx({}, { judgements: judged(rural, { outcome, confirmed: false, confirmedBy: null, confirmNote: null }) }));
+      expect(out, outcome).toMatchObject({ outcome: "unknown", cause: "facts_to_confirm", fact_id: 40, action: "An owner or admin confirms or rejects this judgement" });
+      expect(out.explanation).toContain("not confirmed yet");
+    }
+  });
+
+  it("a judgement applies to its own requirement id only: a rule rebuilt under a new id needs a new one (T23-e)", () => {
+    const rebuilt = req("other", {});
+    expect(run(rebuilt, ctx({}, { judgements: new Map([[rebuilt.id + 1000, judged(rebuilt).get(rebuilt.id)!]]) }))).toMatchObject({ outcome: "unknown", cause: "text_unresolved" });
   });
 
   it("a rule its kind's schema refuses is unknown, never met", () => {

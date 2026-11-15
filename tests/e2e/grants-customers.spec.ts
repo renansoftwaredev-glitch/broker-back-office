@@ -1,13 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // Grant customers (grant intelligence Task 9, spec §9.1, §10). This spec's own owner and two staff members (each with a TOTP factor of their
 // own) join the suite's single agency; both staff are assigned to this spec's own funding client. The owner adds the synthetic company "Test
 // Co (synthetic)" with its contact and assigns S1, and lands on the workspace overview at onboarding step 1. S1 sees the workspace; S2, not
 // assigned to it, sees none in the list and gets the house 404 at its address. The contact pages' Grants card links to the workspace, or
-// starts one with its company chosen (?company=). Every page passes axe. Screenshots go to the plan's own folder (git-ignored, never staged)
-// for the design record.
+// starts one with its company chosen (?company=). Task 23b (spec §10; R1): the list's Open applications column and the overview's count
+// (open: not submitted, awarded, declined or withdrawn), and S1 sees only its own workspace's count. Every page passes axe. Screenshots go
+// to the plan's own folder (git-ignored, never staged) for the design record. Cleanup deletes the applications before the records (T20-d).
 const ownerEmail = "e2e-grant-customers-owner@example.com";
 const s1Email = "e2e-grant-customers-s1@example.com";
 const s2Email = "e2e-grant-customers-s2@example.com";
@@ -44,7 +45,8 @@ test.describe.serial("grant customers", () => {
     s2 = await signedUp(s2Email, { role: "staff", clientIds: [clientId] });
   });
   test.afterAll(async () => {
-    await deleteClientsNamed(CLIENT); // its companies, contacts and grant workspace with it
+    await deleteClientsNamed(CLIENT); // its companies, contacts, grant workspaces and applications with it
+    superuser(`delete from public.grant_opportunities where source_id like 'e2e-customers-%'`);
     for (const email of [s2Email, s1Email, ownerEmail]) await deleteUserByEmail(email);
   });
 
@@ -94,7 +96,7 @@ test.describe.serial("grant customers", () => {
     await page.getByRole("link", { name: "Back to Grant customers" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/grants/customers$`));
     const row = page.getByRole("table", { name: "Grant customers" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: COMPANY }) });
-    await expect(row.getByRole("cell")).toHaveText([s1Email, "0 of 6 confirmed", "Nothing to review"]);
+    await expect(row.getByRole("cell")).toHaveText([s1Email, "0 of 6 confirmed", "Nothing to review", "None open"]);
     await hydrated(page);
     await axe(page);
     await shots(page, "customers");
@@ -121,11 +123,46 @@ test.describe.serial("grant customers", () => {
     await axe(page);
   });
 
+  test("Task 23b: the list counts each workspace's open applications, and the overview counts them too", async ({ page }) => {
+    const testCo = Number(workspacePath.split("/").pop());
+    // Other Co's workspace, no staff; three applications on synthetic test records (written as the seed scripts write records)
+    const [other] = localQuery<{ id: number }>(`insert into grant_workspaces (client_id, company_id, primary_contact_id, created_by)
+      select k.client_id, k.id, c.id, (select id from auth.users where email = '${ownerEmail}') from companies k join contacts c on c.company_id = k.id
+      where k.client_id = ${clientId} and k.name = 'Other Co (synthetic)' returning id`);
+    for (const id of ["a", "b"]) {
+      const record = JSON.stringify({ source_key: "grants_gov", source_id: `e2e-customers-${id}`, data_origin: "fixture", retrieved_from: "tests/e2e/grants-customers.spec.ts",
+        record_type: "opportunity", title: `Customers grant ${id} (synthetic)`, official_url: `https://grants.gov/search-results-detail/e2e-customers-${id}`,
+        instruments: ["grant"], source_status: "posted", close_date: "2027-06-01", close_time_basis: "unknown", applicant_codes: ["22", "23"], attachments: [] });
+      superuser(`do $$ begin perform set_config('app.grants_seed', 'on', true); perform public.grant_opportunity_upsert('${record}'::jsonb); end $$`);
+    }
+    localQuery(`insert into grant_applications (client_id, workspace_id, opportunity_id, stage)
+      select ${clientId}, v.ws, (select id from grant_opportunities where source_id = v.src), v.stage
+      from (values (${testCo}, 'e2e-customers-a', 'eligibility_review'), (${testCo}, 'e2e-customers-b', 'withdrawn'), (${other!.id}, 'e2e-customers-a', 'drafting')) v (ws, src, stage)
+      returning id`);
+
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/grants/customers`);
+    const table = page.getByRole("table", { name: "Grant customers" });
+    await expect(table.getByRole("columnheader", { name: "Open applications" })).toBeVisible();
+    const row = (company: string) => table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: company }) });
+    await expect(row(COMPANY).getByRole("link", { name: `1 open application: ${COMPANY}` })).toHaveAttribute("href", `${workspacePath}/applications`);
+    await expect(row("Other Co (synthetic)")).toContainText("1 open application");
+    await axe(page);
+    await shots(page, "customers-open-applications");
+    await open(page, workspacePath);
+    await expect(page.getByRole("region", { name: "In this workspace" })).toContainText("1 open application, 2 in all. See the applications");
+    await axe(page);
+  });
+
   test("S1, assigned, sees the workspace and opens it; staff cannot add a customer", async ({ page }) => {
     await loginWithMfa(page, s1);
     await open(page, `/clients/${clientId}/grants/customers`);
     await expect(page.getByRole("link", { name: "Add customer" })).toHaveCount(0);
-    await page.getByRole("table", { name: "Grant customers" }).getByRole("link", { name: COMPANY }).click();
+    // Task 23b (R1): only the counts of the workspaces assigned to S1
+    const mine = page.getByRole("table", { name: "Grant customers" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: COMPANY }) });
+    await expect(mine).toContainText("1 open application");
+    await expect(page.getByText("Other Co (synthetic)")).toHaveCount(0);
+    await page.getByRole("table", { name: "Grant customers" }).getByRole("link", { name: COMPANY, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${workspacePath}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(COMPANY);
     await hydrated(page);

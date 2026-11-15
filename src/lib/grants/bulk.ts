@@ -9,11 +9,11 @@
 import type { Supabase } from "@/lib/actions/common";
 import { allRows, one } from "@/lib/data/load";
 import { addDays, localDate } from "@/lib/time";
-import { ENGINE_RECORD_COLUMNS, type EngineRecord, evaluate, REVIEW_COLUMNS, type ReviewRow, RULE_COLUMNS, type RequirementRow } from "./check-service";
+import { ENGINE_FACT_COLUMNS, ENGINE_RECORD_COLUMNS, type EngineRecord, evaluate, REVIEW_COLUMNS, type ReviewRow, RULE_COLUMNS, type RequirementRow } from "./check-service";
 import { applicantCodesFor } from "./codes";
-import type { Finding, NvReason } from "./eligibility";
-import type { FactKey, FactRow } from "./facts";
-import { buildProfile, type ProfileEntry } from "./profile";
+import type { Finding, Judgement, NvReason } from "./eligibility";
+import type { FactKey } from "./facts";
+import { buildJudgements, buildProfile, type JudgementRow, type ProfileEntry } from "./profile";
 import { awardWords, deadlineSourceWords, type GrantStatus, plainText } from "./search";
 
 export const BULK_MAX = 500;
@@ -48,7 +48,7 @@ export type BulkRow = {
 };
 type BulkData = {
   rules: ReadonlyMap<number, RequirementRow[]>; reviews: ReadonlyMap<number, ReviewRow[]>; profile: Map<FactKey, ProfileEntry>;
-  applications: ReadonlyMap<number, { id: number; stage: string }>; today: string; now: Date;
+  applications: ReadonlyMap<number, { id: number; stage: string }>; judgements: ReadonlyMap<number, Judgement>; today: string; now: Date;
 };
 type Checked = { groups: Record<BulkGroup, BulkRow[]>; ineligible: number; ineligibleRows: BulkRow[] };
 
@@ -57,7 +57,7 @@ export function groupChecked(records: readonly BulkRecord[], d: BulkData): Check
   const groups = Object.fromEntries(["eligible", ...GROUP_ORDER].map((g) => [g, [] as BulkRow[]])) as Record<BulkGroup, BulkRow[]>;
   const ineligibleRows: BulkRow[] = [];
   for (const r of records) {
-    const { status, statusInput, result } = evaluate(r, d.rules.get(r.id) ?? [], d.reviews.get(r.id) ?? [], d.profile, d.today, d.now);
+    const { status, statusInput, result } = evaluate(r, d.rules.get(r.id) ?? [], d.reviews.get(r.id) ?? [], d.profile, d.today, d.now, d.judgements);
     if (status.underlying !== "open" && status.underlying !== "upcoming") continue;
     const row: BulkRow = {
       id: r.id, title: plainText(r.title), funder: r.funder_name ? plainText(r.funder_name) || null : null, status, deadline: deadlineSourceWords(statusInput, r),
@@ -100,11 +100,15 @@ async function customer(supabase: Supabase, workspaceId: number, now: Date) {
   const client = one(workspace?.clients);
   if (error || !client) throw new Error(`Could not read the grant workspace (database error ${error?.code ?? "none"})`);
   const [facts, applications] = await Promise.all([
-    allRows((from, to) => supabase.from("grant_facts").select("id, field_key, value, state, created_at, valid_until, supersedes_id").eq("workspace_id", workspaceId).order("id").range(from, to), "load the grant facts"),
+    allRows((from, to) => supabase.from("grant_facts").select(ENGINE_FACT_COLUMNS).eq("workspace_id", workspaceId).order("id").range(from, to), "load the grant facts"),
     allRows((from, to) => supabase.from("grant_applications").select("id, opportunity_id, stage").eq("workspace_id", workspaceId).order("id").range(from, to), "load the applications"),
   ]);
   const today = localDate(now, client.timezone);
-  return { agencyId: client.agency_id, today, profile: buildProfile(facts as FactRow[], today), applications: new Map(applications.map((a) => [a.opportunity_id, a])) };
+  return {
+    agencyId: client.agency_id, today, profile: buildProfile(facts as JudgementRow[], today), applications: new Map(applications.map((a) => [a.opportunity_id, a])),
+    // T23-e: the rows here show a failed rule's words, never an explanation, so who confirmed a judgement is not looked up
+    judgements: buildJudgements(facts as JudgementRow[], () => null),
+  };
 }
 
 // The records' rules and the agency's reviews (as runCheck reads them), then the engine on each.
@@ -119,7 +123,7 @@ async function checkAll(supabase: Supabase, c: Awaited<ReturnType<typeof custome
   ]);
   return groupChecked(records, {
     rules: byRecord(rules.flat()) as unknown as Map<number, RequirementRow[]>, reviews: byRecord(reviews.flat()), profile: c.profile,
-    applications: c.applications, today: c.today, now,
+    applications: c.applications, judgements: c.judgements, today: c.today, now,
   });
 }
 

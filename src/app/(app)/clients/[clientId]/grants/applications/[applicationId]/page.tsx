@@ -4,6 +4,8 @@ import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { ApplicationActions } from "@/components/grants/application-actions";
 import { FindingsTable } from "@/components/grants/findings-table";
+import { type JudgementItem, JudgementPanel } from "@/components/grants/judgement-panel";
+import { SourceLink } from "@/components/grants/source-line";
 import { ThreeResults } from "@/components/grants/three-results";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
@@ -13,7 +15,7 @@ import { dayIn, formatDateTime, humanize } from "@/lib/format";
 import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
 import { getWorkspace, loadApplication } from "@/lib/grants/data";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
-import { originWords, plainText } from "@/lib/grants/search";
+import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
 import { closedOn, grantStatus, readiness, type StatusInput } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -39,7 +41,9 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // One grant application (grant spec §7.1, §9.4, §9.6, §10; R1, R2, R3, F4; ruling T23-a): the grant's status, the eligibility decision and
 // preparation readiness side by side, each with its own words (a closed grant says "Closed on <date>: the deadline has passed", keeps its
 // decision and still offers Withdraw); what changed at the latest check; the findings with their citations and next steps; and the
-// history. Check eligibility runs the check again, except on a closed grant, which is never checked again (ruling T23-c); Withdraw asks why. Checked in the house order: the client is a funding client, the grant
+// history. Check eligibility runs the check again, except on a closed grant, which is never checked again (ruling T23-c); Withdraw asks why.
+// Judged by hand (Task 23b, ruling T23-e): each `other` rule's staff judgements, recorded here, confirmed or rejected by owners and admins.
+// Checked in the house order: the client is a funding client, the grant
 // desk is on its plan, and the application is one the viewer reaches (row-level security on its workspace: owners and admins every one of
 // the client's, staff the ones assigned to them), else the house 404.
 export default async function ApplicationPage({ params }: PageProps<"/clients/[clientId]/grants/applications/[applicationId]">) {
@@ -51,8 +55,8 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   if (!found || found.app.client_id !== client.id) notFound();
   const workspace = await getWorkspace(found.app.workspace_id);
   if (!workspace) notFound();
-  const { app, record: r, review, checks, latest, previous, events, findings, facts, changes, taskOpen } = found;
-  const team = await getClientTeam(client.id);
+  const { app, record: r, review, checks, latest, previous, events, findings, facts, changes, taskOpen, judgements } = found;
+  const [team, roles] = await Promise.all([getClientTeam(client.id), getMemberRoles()]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const who = (id: string | null) => (id === null ? "The automatic re-check" : (emails.get(id) ?? "A former team member"));
 
@@ -76,6 +80,19 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
     : app.stage === "withdrawn"
       ? `Withdrawn${withdrawal ? ` on ${dayIn(withdrawal.at, client.timezone)}${withdrawal.note ? `: ${withdrawal.note}` : ""}` : ""}`
       : `This application has ended: ${humanize(app.stage)}.`;
+  // T23-e: each `other` rule of the latest check with its judgements; recorded while the application can still change, decided by owners
+  // and admins only (the database refuses anyone else too)
+  const person = (id: string | null) => (id === null ? "a former team member" : (emails.get(id) ?? "a former team member"));
+  const open = ended === null && !closed.closed && !workspace.archived;
+  const judged = findings.filter((f) => f.kind === "other" && f.requirement_id !== null).map((f) => ({
+    finding: f,
+    items: judgements.filter((j) => j.requirement_id === f.requirement_id).map((j): JudgementItem => ({
+      id: j.id, outcome: (j.value as { outcome?: string } | null)?.outcome === "not_met" ? "not_met" : "met", state: j.state, note: j.claim,
+      recorded: `Recorded by ${person(j.created_by)}, ${formatDateTime(j.created_at, client.timezone)}`,
+      decided: j.state === "confirmed" && j.confirmed_at ? `Confirmed by ${person(j.confirmed_by)}, ${formatDateTime(j.confirmed_at, client.timezone)}: ${j.confirm_note ?? ""}`
+        : j.state === "rejected" && j.rejected_at ? `Rejected by ${person(j.rejected_by)}, ${formatDateTime(j.rejected_at, client.timezone)}${j.reject_note ? `: ${j.reject_note}` : ""}` : null,
+    })),
+  }));
   const history = [
     ...events.map((e) => ({ key: `e${e.id}`, at: e.at, text: `${e.from_stage ? `${humanize(e.from_stage)} to ` : ""}${humanize(e.to_stage)}${e.note ? `: ${e.note}` : ""}`, by: who(e.actor) })),
     ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${TRIGGER[c.trigger] ?? "re-check"})`, by: who(c.checked_by) })),
@@ -143,6 +160,32 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
           <p className="text-sm text-muted-foreground">Not checked yet. Check eligibility runs the first check on {workspace.company}&apos;s facts.</p>
         )}
       </section>
+
+      {judged.length > 0 && (
+        <Section id="judged" title="Judged by hand">
+          <p className="max-w-[70ch] text-sm text-muted-foreground">
+            These requirements fit no standard rule, so staff judge each one against {workspace.company}&apos;s facts and say what it rests on. A
+            judgement counts once an owner or admin confirms it, and the check then runs again.
+            {!open && " This application can no longer change, so no judgement is recorded here."}
+          </p>
+          <ul className="flex flex-col" aria-label="Requirements judged by hand">
+            {judged.map(({ finding: f, items }) => {
+              const cite = httpsUrl(f.citation_url);
+              const title = plainText(f.requirement_text);
+              return (
+                <li key={f.id} id={`judge-${f.requirement_id}`} aria-labelledby={`judge-${f.requirement_id}-title`} className="flex min-w-0 scroll-mt-24 flex-col gap-2 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
+                  <h3 id={`judge-${f.requirement_id}-title`} className="font-medium [overflow-wrap:anywhere]">{title}</h3>
+                  <p className="meta [overflow-wrap:anywhere]">
+                    {f.severity === "adjustable" ? "Can be adjusted" : "Must be met"} · {cite ? <SourceLink href={cite}>{f.citation_section || "Citation"}</SourceLink> : f.citation_section || "No citation"}
+                  </p>
+                  <JudgementPanel applicationId={app.id} requirementId={f.requirement_id!} title={title} items={items} canRecord={open}
+                    canDecide={open && canManageBilling(roles, client.agency_id)} />
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
 
       <Section id="history" title="History">
         <ul className="flex flex-col">

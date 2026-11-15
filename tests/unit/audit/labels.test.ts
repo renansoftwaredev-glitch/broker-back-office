@@ -61,6 +61,7 @@ const CODES = [
   "grant_workspace.contact", "grant_workspace.unarchive", // grants Task 9
   "grant_document.link", "grant_document.upload", "grant_document.read_unscanned", "grant_settings.save", // grants Task 2
   "grant_fact.add", "grant_fact.confirm", "grant_fact.reject", "grant_fact.edit", "grant_fact.extract", "grant_fact.expire", // grants Task 3
+  "grant_fact.judge", // grants Task 23b (T23-e): a staff judgement of an other rule
   "grant_retention.policy_save", "grant_retention.assign", "grant_document.dispose", // grants Task 4
   "grant_document.extract", // grants Task 7: grant_extraction_status
   "grant_document.retry", // grants Task 11: grant_document_retry

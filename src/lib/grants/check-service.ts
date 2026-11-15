@@ -10,10 +10,11 @@ import type { Supabase } from "@/lib/actions/common";
 import { allRows, one } from "@/lib/data/load";
 import type { Json } from "@/lib/database.types";
 import { localDate } from "@/lib/time";
-import { checkEligibility, ENGINE_VERSION, type EligibilityResult, type Requirement, type ReviewSummary } from "./eligibility";
-import type { FactKey, FactRow } from "./facts";
+import { emailsById } from "@/lib/team/users";
+import { checkEligibility, ENGINE_VERSION, type EligibilityResult, type Judgement, type Requirement, type ReviewSummary } from "./eligibility";
+import type { FactKey } from "./facts";
 import { type Admin, JobError } from "./jobs/queue";
-import { buildProfile, type ProfileEntry } from "./profile";
+import { buildJudgements, buildProfile, type JudgementRow, type ProfileEntry } from "./profile";
 import { grantStatus, readiness, type StatusInput } from "./status";
 import { dateWords } from "./time";
 
@@ -99,16 +100,18 @@ export function whatChanged(trigger: CheckTrigger, change: { fields: string[]; d
 /**
  * One record checked for one customer, built the same way for a stored check (runCheck) and for Find grants (bulk.ts, ruling T23-a): the
  * agency's review of this version, else its newest (which the engine reads as void); the status with the funder's deadline from that
- * review when it is approved for this version; and the engine's decision. `reviews` are the agency's, newest first.
+ * review when it is approved for this version; and the engine's decision. `reviews` are the agency's, newest first; `judgements` the
+ * workspace's staff judgements of `other` rules, by requirement id (ruling T23-e).
  */
-export function evaluate(record: EngineRecord, rules: readonly RequirementRow[], reviews: readonly ReviewRow[], profile: Map<FactKey, ProfileEntry>, today: string, now: Date) {
+export function evaluate(record: EngineRecord, rules: readonly RequirementRow[], reviews: readonly ReviewRow[], profile: Map<FactKey, ProfileEntry>, today: string, now: Date,
+  judgements: ReadonlyMap<number, Judgement>) {
   const review = reviews.find((r) => r.content_hash === record.content_hash) ?? reviews[0] ?? null;
   const current = review && review.content_hash === record.content_hash && review.approved_at !== null ? review : null;
   const reviewed = current?.deadline_at && current.deadline_tz ? { at: current.deadline_at, tz: current.deadline_tz } : null;
   const statusInput = { ...record, reviewed_deadline: reviewed } as unknown as StatusInput; // the table's checks hold these unions
   const status = grantStatus(statusInput, now);
   const result = checkEligibility({
-    requirements: engineRequirements(rules, record.content_hash), profile, status, review: reviewSummary(review, record), today,
+    requirements: engineRequirements(rules, record.content_hash), profile, status, review: reviewSummary(review, record), today, judgements,
     record: { official_url: record.official_url, eligibility_text: record.eligibility_text, applicant_codes: record.applicant_codes },
   });
   return { review, statusInput, status, result };
@@ -119,6 +122,8 @@ export const ENGINE_RECORD_COLUMNS = "id, source_key, record_type, source_status
 const RECORD_COLUMNS = `${ENGINE_RECORD_COLUMNS}, grant_sources(name)` as const;
 export const RULE_COLUMNS = "id, kind, rule, requirement_text, citation_url, citation_section, severity, origin, review_state, approved_hash";
 export const REVIEW_COLUMNS = "id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, approved_at, deadline_at, deadline_tz";
+// a workspace's facts as the engine reads them: the profile's columns, and a staff judgement's requirement, note and confirmation (T23-e)
+export const ENGINE_FACT_COLUMNS = "id, field_key, value, state, created_at, valid_until, supersedes_id, requirement_id, claim, confirmed_by, confirm_note";
 
 type Result<T> = { data: T | null; error: { code?: string } | null };
 function maybe<T>(result: Result<T>, what: string): T | null {
@@ -148,7 +153,7 @@ async function changesSince(db: Admin | Supabase, opportunityId: number, previou
  * Ruling T23-c (R3): an application whose grant is certainly closed is never checked again; grant_check_save refuses it (GR006, its own
  * rule), and the result is { checkId: null, decision: null }, with nothing saved.
  */
-export async function runCheck(db: Admin | Supabase, applicationId: number, trigger: CheckTrigger, actor: string | null): Promise<{ checkId: number | null; decision: EligibilityResult["decision"] | null }> {
+export async function runCheck(db: Admin, applicationId: number, trigger: CheckTrigger, actor: string | null): Promise<{ checkId: number | null; decision: EligibilityResult["decision"] | null }> {
   const now = new Date(); // when this check reads its data: a check that read earlier and saves later never replaces it
   const { data: app, error } = await db.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, prep_days, latest_check_id").eq("id", applicationId).maybeSingle();
   if (error) throw new Error(`Could not read the grant application (database error ${error.code ?? "unknown"})`);
@@ -162,13 +167,16 @@ export async function runCheck(db: Admin | Supabase, applicationId: number, trig
       .or(`owner_agency_id.is.null,owner_agency_id.eq.${client.agency_id}`).order("id").then((r) => got(r, "read the grant's rules")),
     db.from("grant_requirement_reviews").select(REVIEW_COLUMNS).eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
       .order("reviewed_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(20).then((r) => got(r, "read the requirement reviews")),
-    allRows((from, to) => db.from("grant_facts").select("id, field_key, value, state, created_at, valid_until, supersedes_id").eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
+    allRows((from, to) => db.from("grant_facts").select(ENGINE_FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
     trigger === "opportunity_change" ? changesSince(db, record.id, app.latest_check_id) : [],
   ]);
 
   const today = localDate(now, client.timezone);
-  const profile = buildProfile(facts as FactRow[], today);
-  const { review, statusInput, status, result } = evaluate(record, rules as RequirementRow[], reviews, profile, today, now);
+  const profile = buildProfile(facts as JudgementRow[], today);
+  // who confirmed each judgement, as its explanation says (T23-e); the service role reads the emails
+  const emails = await emailsById(db, (facts as JudgementRow[]).flatMap((f) => (f.requirement_id !== null && f.confirmed_by ? [f.confirmed_by] : [])));
+  const judgements = buildJudgements(facts as JudgementRow[], (id) => emails.get(id) ?? null);
+  const { review, statusInput, status, result } = evaluate(record, rules as RequirementRow[], reviews, profile, today, now, judgements);
   const ready = readiness(statusInput, app.prep_days, now);
   const source = one(record.grant_sources)?.name ?? "The source";
 
@@ -177,7 +185,10 @@ export async function runCheck(db: Admin | Supabase, applicationId: number, trig
     // the review relied on: only one of this version (another version's is void)
     requirement_review_id: review?.content_hash === record.content_hash ? review.id : null,
     opportunity_hash: record.content_hash, engine_version: ENGINE_VERSION, trigger, checked_by: actor, checked_at: now.toISOString(),
-    facts_used: [...profile.values()].map((f) => ({ fact_id: f.factId, key: f.key, state: f.confirmed ? "confirmed" : "unconfirmed", value: f.value })),
+    facts_used: [
+      ...[...profile.values()].map((f) => ({ fact_id: f.factId, key: f.key, state: f.confirmed ? "confirmed" : "unconfirmed", value: f.value })),
+      ...[...judgements].map(([requirementId, j]) => ({ fact_id: j.factId, key: null, requirement_id: requirementId, state: j.confirmed ? "confirmed" : "unconfirmed", value: { outcome: j.outcome } })),
+    ],
     findings: result.findings,
     what_changed: whatChanged(trigger, changes.length > 0 ? { fields: changes.flatMap((c) => c.fields), detected_at: changes[0]!.detected_at, source } : null),
   };
