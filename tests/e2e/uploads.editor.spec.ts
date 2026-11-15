@@ -56,7 +56,12 @@ test.describe("sealed uploads", () => {
     const file = statements.getByLabel(LINK_COPY.uploadLabel);
     // C553: after each upload the page draws itself again (router.refresh(): GET /d/<token>?_rsc=...). The test waits for that request to end
     // before it goes on: a reload that cancels it makes Next.js navigate on its own, and Firefox then aborts the reload (NS_BINDING_ABORTED)
-    const redrawn = () => page.waitForEvent("requestfinished", (request) => request.url().includes(`/d/${seeded.token}?_rsc=`));
+    // EN857: Chromium often aborts that request itself within ~150 ms (net::ERR_ABORTED) and then reports no end at all, so the wait for its
+    // end is capped at 3 s; in Firefox it finishes normally and the wait ends at once
+    const redrawn = async () => {
+      const request = await page.waitForRequest((sent) => sent.url().includes(`/d/${seeded.token}?_rsc=`));
+      await Promise.race([request.response().then((response) => response?.finished()), page.waitForTimeout(3_000)]);
+    };
 
     await pick(page, file, { name: "photo.gif", mimeType: "image/gif", buffer: GIF });
     await statements.getByRole("button", { name: /^Upload/ }).click();
