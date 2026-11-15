@@ -2,7 +2,7 @@
 
 Date: 2026-11-15. Base: branch `claude/grant-intelligence-8d6ac1`, after fix wave C (newest migration `20261114002700_grants_security.sql`).
 
-**Status: design for review, revised after spec review 1 (Appendix A lists every finding and where it was fixed). Nothing in this document is built. No source named here has been called by this build, and no model has been run.** Each "done" statement is a target. The ledger, `.superpowers/sdd/2026-11-13-grant-intelligence/progress.md`, records what is actually built and tested (F6).
+**Status: design for review, revised after spec review 1 and re-review 1 (Appendix A lists every finding and where it was fixed). Nothing in this document is built. No source named here has been called by this build, and no model has been run.** Each "done" statement is a target. The ledger, `.superpowers/sdd/2026-11-13-grant-intelligence/progress.md`, records what is actually built and tested (F6).
 
 Short names:
 - **P12**: the Phase 1–2 spec, `docs/superpowers/specs/2026-11-13-grant-intelligence-design.md`, cited by section (P12 §4.4). This spec adds to it and does not repeat it.
@@ -40,12 +40,13 @@ The fixed rules of P12 §1 still hold. Phase 3 adds these:
 |---|---|---|
 | P3-0 | Ledger | Spec, then plan, then build run without waiting. A live model eval that costs money waits for the owner's yes. Nothing is pushed. |
 | P3-2 | Ledger | Every model call uses `claude-opus-5-5` through `runAiStructured`. The model id comes from one constant per step, so a cheaper model is a one-line change the owner can choose later (§22 Q1). |
-| P3-3, C3 | Ledger, review round 1 | Each program has an AI-use rule record that an owner or admin approved, falling back to the funder's. With no rule recorded, the result is "check required": the Phase 4 writer gives strategy, outlines and review only. Phase 3 ships the database gate (§8.4, §18.4). |
+| P3-3, C3 | Ledger, review round 1 | Each program has an AI-use rule record that an owner or admin approved, combined with the funder's and its parents'; the strictest wins. With no rule recorded, the result is "check required": the Phase 4 writer gives strategy, outlines and review only. Phase 3 ships the database gate (§8.4, §18.4). |
 | P3-4 | Ledger | Retrieval is Postgres full-text search with structured filters. Embeddings are a later, optional step (§7.5). |
 | P3-5 | Ledger | Benchmark labels are drafted by the build team and marked "draft, pending review by a grant professional". |
 | P3-6 | Ledger | One spec, five milestones 3A to 3E, a gate after each (§19). |
 | P3-7 | Review round 1 | The directive's readiness score shows to users as "Application Readiness". Its code identifier is `package`, never `readiness`. |
 | P3-8 | Review round 1 | The `agency_owned` licence status stays. Match weights stay fixed and versioned. |
+| P3-9 | Review round 1 | Accepted: detail read for the newest 500 awards per listing; the page monitor as 3D-2; `grant_research_runs` as its own table, counted by the same monthly limit; no model reads a program page; "check required" blocks drafting for every funder; $100 a month as the editable default limit (§6.7). |
 | C1 | Review round 1 | Every count, share or amount in a historical pattern is computed by code from the stored award rows it cites. The model may only describe computed numbers (§9.5). |
 | C2 | Review round 1 | No score is true by construction. Each number says what it was computed over (§9.3, §11.1). |
 | PI-1 | Planning input | Users are the operator's own staff. Client logins stay low priority; nothing here needs one. |
@@ -56,7 +57,7 @@ The fixed rules of P12 §1 still hold. Phase 3 adds these:
 
 **Additive, with named exceptions.** Phase 3 never changes `private.grant_opportunity_hash`, `private.grant_opportunity_fields()`, the eligibility engine, its keys or its version. It adds tables and nullable columns. The places where it changes something that exists are listed here and in §4.9, and nowhere else:
 - Closed lists gain values (§4.9).
-- These functions are re-created with wider behaviour: `grant_opportunity_review` (the Open evidence rule, §12.2: a deliberate Phase 2 change), `grant_requirement_decide`, `grant_requirement_review_approve`, `private.grant_rules_recheck` and `grant_review_counts` (they now also cover `origin = 'document_extract'`, §8.3), `grant_document_link`, `private.grant_document_bind_upload` and `grant_extraction_open` (reviewer comments are never read, §4.8).
+- These functions are re-created with wider behaviour: `grant_opportunity_review` (the Open evidence rule, §12.2: a deliberate Phase 2 change), `grant_requirement_decide`, `grant_requirement_review_approve`, `private.grant_rules_recheck` and `grant_review_counts` (they now also cover `origin = 'document_extract'`, §8.3), `grant_document_link`, the upload trigger `private.grant_document_stored()`, `grant_document_read_unscanned`, `grant_document_retry` and `grant_extraction_open` (reviewer comments are never read, §4.8).
 - The `recheck` job handler also recomputes the assessment after its check.
 - `grant_ai_runs` is not changed: research runs get their own table (§4.5).
 
@@ -157,6 +158,7 @@ The Grants menu group (`src/lib/nav.ts`, module `grant_desk`) gains **Knowledge*
 Conventions, as P12 §4: ids are `bigint generated always as identity`; every table has `created_at` and `updated_at` (the `schema.test.sql` rule); RLS on; `revoke all … from public, anon, authenticated, service_role`, then `grant select` only; no insert, update or delete policy for members. Member-called writers are `public`, `security definer`, `set search_path = ''`, check reach and role inside, write `audit_log`, and are granted to `authenticated` only. Worker-called writers are `public`, revoked from everyone and granted to `service_role` (ruling P7). `private.*` holds helpers called from SQL only.
 
 Every table that holds data derived from an outside source carries `data_origin` (`live`, `simulated`, `fixture`) with the F4 rule: only the worker sets `simulated`, and only when a test override is active; only seed scripts write `fixture` (GR008 guard, `app.grants_seed = 'on'`); a non-live row is never labelled verified, approved for client use, or open. On each such table `data_origin`, `retrieved_from` (or the foreign key to the source row it came from) and the content hash are `not null` in the table definition itself, not only in the writer function (foundation check P3).
+The tables this covers: with their own provenance columns, `grant_funders`, `grant_knowledge_items`, `grant_knowledge_versions` (`text_hash`), `grant_awards` (`content_hash`), `grant_funder_profiles` (`inputs_hash`); through a `not null` foreign key to such a row, `grant_knowledge_sections` (`section_hash`), `grant_profile_items`, `grant_award_links`, `grant_program_details` (its grant), `grant_watched_pages` and `grant_source_checks`. The pgTAP provenance test walks exactly this list.
 
 Two more rules hold for every Phase 3 table:
 - **Private grants stay private.** A staff-entered grant or a verified program belongs to one agency. Every table with an `opportunity_id` copies the grant's `owner_agency_id`, and its select policy also requires `exists (select 1 from public.grant_opportunities o where o.id = opportunity_id)`, which applies the grant's own rule, as `grant_opportunity_changes` does. This covers knowledge items registered for a grant, their versions and sections, profiles, profile items, award links, AI-use rules and watched pages.
@@ -253,7 +255,7 @@ Select: awards, `private.is_any_agency_member()`; links, the same plus the grant
 **`grant_funder_profiles`**: one row per version of the research on one funder or one grant.
 - `funder_id`; `opportunity_id` (null = a funder-level profile, set = the profile of that grant); `owner_agency_id` (copied from the grant; null otherwise).
 - `version` int, `status` (`building`, `ready`, `failed`, `superseded`).
-- `inputs_hash`: sha-256 over the sorted `(part, claim_type, text, quote, value)` of the profile's published and computed items. It changes only when what the profile says changes. `source_text_hashes text[]`, `prompt_versions jsonb` and `opportunity_hash` are recorded beside it and are not part of it (§8.3).
+- `inputs_hash`: sha-256 over the sorted `(part, claim_type, text, quote, value)` of every item of the profile: published, computed and inferred. It changes only when what the profile says changes. `source_text_hashes text[]`, `prompt_versions jsonb` and `opportunity_hash` are recorded beside it and are not part of it (§8.3).
 - `source_version_ids bigint[]`, `sections_read`, `sections_total`, `as_of` (the date award data was read).
 - `published_count`, `inferred_count`, `dropped_unsupported`, `dropped_unclear`, `built_at`, `data_origin`.
 - A unique index on `(funder_id, coalesce(opportunity_id, 0), version)`.
@@ -263,7 +265,7 @@ Select: awards, `private.is_any_agency_member()`; links, the same plus the grant
 | Column | Meaning |
 |---|---|
 | `profile_id`, `position` | |
-| `owner_agency_id` | Null = written by the worker. Set = added by that agency's staff (`origin = 'staff'`). |
+| `owner_agency_id` | Null = written by the worker. Set = added by that agency's staff (`origin = 'staff'`). It does not carry a private grant's privacy: a worker item of a private grant has it null and is hidden through its profile, so the select policy joins to the profile and never tests this column alone. |
 | `origin` | `extract` (model, quote verified), `code` (computed from stored rows: every award pattern and award total), `infer` (model analysis), `staff` |
 | `part` | `mission`, `priority`, `program_purpose`, `eligibility`, `application_instruction`, `submission_rule`, `restriction`, `criterion`, `budget_rule`, `reviewer_guidance`, `historical_award`, `outcome_information`, `ai_use_rule` (a draft pointer only; the rule itself lives in `grant_ai_use_rules`, §4.4.1) |
 | `claim_type` | `official_requirement`, `verified_fact`, `historical_pattern`, `reasonable_analysis`, `missing_evidence` |
@@ -278,7 +280,7 @@ Select: awards, `private.is_any_agency_member()`; links, the same plus the grant
 Checks by `claim_type` (the database enforces the label's meaning):
 - `official_requirement`: `section_id`, `quote`, `char_start`, `char_end` not null.
 - `verified_fact`: `cardinality(award_ids) >= 1`. A public profile holds no customer fact.
-- `historical_pattern`: `origin = 'code'`; `cardinality(award_ids) >= 3` [A]; the ids are distinct; `value` holds `m = cardinality(award_ids)`, `n <= m` and the query. The model cannot write one.
+- `historical_pattern`: `origin = 'code'`; `cardinality(award_ids) >= 3` [A]; the ids are distinct; `value` holds `m = cardinality(award_ids)`, `n <= m` and the query. The model cannot write one. `grant_profile_save` also counts the grant's linked awards and refuses a pattern whose `award_ids` is not that whole set, so "never a selection" is a rule the database holds.
 - `reasonable_analysis`: `cardinality(builds_on) >= 1` and `confidence` not null.
 - `missing_evidence`: `origin = 'code'` ("the funder publishes no X in the documents read"), or `cardinality(builds_on) >= 1` naming the items that create the need.
 - `origin = 'extract'` implies `claim_type = 'official_requirement'`; `origin = 'infer'` implies `reasonable_analysis` or `missing_evidence`. Published and inferred can never share a row, and no model-written row is a pattern.
@@ -295,9 +297,9 @@ Writers (member, audited): `grant_profile_review_save(profile_id, jsonb)` (any s
 #### 4.4.1 AI-use rules (C3)
 
 **`grant_ai_use_rules`**: the funder's rule on AI-written applications, as a record a person approved.
-- Exactly one of `funder_id` (a funder-level rule, shared, `owner_agency_id` null) or `opportunity_id` (a program-level rule, with `owner_agency_id` set to the recording agency).
+- Exactly one of `funder_id` (a funder-level rule, shared, `owner_agency_id` null) or `opportunity_id` (a program-level rule, with `owner_agency_id` set to the recording agency). Select policy: a funder-level row, any agency member; a program-level row, members of its own agency only.
 - `rule`: `prohibited`, `no_substantial_ai`, `disclosure_required`, `disclosure_encouraged`, `allowed`.
-- `section_id`, `quote`, `source_url`: the citation. The quote is verified in SQL against the stored section text (GR031).
+- `section_id`, `quote`, `source_url`: the citation. The section must belong to a knowledge item of that grant, of its funder or of an ancestor funder, and the quote is verified in SQL against its stored text (GR031). A sentence from an unrelated document cannot set a rule.
 - `disclosure_text`: the funder's own quoted wording to give the client, or null. Never written by the model.
 - `recorded_by`, `recorded_at`, `approved_by`, `approved_at`, `superseded_by`, `superseded_at`.
 
@@ -307,12 +309,14 @@ Writers (member, audited as `grant_ai_rule.record`, `.approve`, `.supersede`):
 - `grant_ai_rule_supersede(id, new_rule jsonb)`: the only way to change or remove a rule. It needs an owner or admin (the platform owner for a funder-level rule), a newer cited record and a note. No row is deleted, and a profile review cannot remove or hide a rule.
 
 **The gate.** `public.grant_ai_drafting_scope(p_application_id bigint) returns table (scope text, rule text, rule_id bigint)`, `security invoker`:
-- It collects every approved, unsuperseded rule for the grant, for its funder and for every ancestor funder.
+- It collects every approved, unsuperseded funder-level rule for the grant's funder and every ancestor, and the program-level rules of the grant **whose `owner_agency_id` is the application's own agency**. That filter is written in the function, not left to RLS, so the answer is the same when a definer calls it. One agency's `allowed` never unlocks drafting for another.
 - The effective rule is the strictest, in the order `prohibited` > `no_substantial_ai` > `disclosure_required` > `disclosure_encouraged` > `allowed`. A grant-level `allowed` never loosens a funder-level rule.
 - With no rule at any level the result is `not_stated`, which means "check required".
 - `scope` is `full_drafting` for `allowed`, `disclosure_encouraged` and `disclosure_required`. It is `strategy_outline_review_only` for `prohibited`, `no_substantial_ai` and `not_stated`.
 
-`private.grant_ai_drafting_require(p_application_id)` raises GR043 unless the scope is `full_drafting`. Every Phase 4 function that saves drafted section text must call it; Phase 3 ships and tests both functions (§17.1). In 3A the platform owner records the NIH rule from NOT-OD-25-132 and the NSF rule from its AI notice, each from its reviewed knowledge item, so they hold for every grant under those funders.
+`private.grant_ai_drafting_require(p_application_id)` passes only when the scope is `full_drafting`. It raises GR043 for `prohibited` and `no_substantial_ai`, and GR046 for `not_stated`. Every Phase 4 function that saves drafted section text must call it; Phase 3 ships and tests both functions (§17.1). Milestone 3A ships the mechanism, its tests and the reviewed NIH and NSF knowledge items. Recording the two funder rules is the platform owner's action on the real database (§20 item 9); until then NIH and NSF grants stay "check required", which is the safe side.
+
+Who records: the platform owner records and approves funder-level rules; any staff member may record a program-level rule and an owner or admin of the agency approves it (the fix-round ruling). P3-9's wording names the platform owner only; the controller is asked to confirm (Appendix A, m5).
 
 ### 4.5 Research cache and research runs
 
@@ -347,6 +351,7 @@ Writers: `grant_source_register(jsonb)` and `grant_source_approve(key, terms_url
 | `deadline_kind` | `full_application`, `loi`, `eligibility_form`, `not_stated` |
 | `reapply_limit`, `approved_provider_required` (`yes`, `no`, `not_stated`), `provider_list_url`, `quotes_required` int | |
 | `retired_at`, `retired_reason` | The program ended or its page now leads elsewhere |
+| `flagged_at`, `flags text[]` | Set by `grant_program_flag`; cleared only by an approval with newer evidence |
 
 Null in any limit field means "not stated by the program", never "no limit". Location, size, industry and applicant-type limits are not stored here: they are `grant_requirements` rows, so the engine reads them (kinds `location`, `max_employees`, `max_revenue`, `min_years`, `naics`, `for_profit`, `applicant_type`; a city-level limit is an `other` rule that staff judge, P12 §7.1).
 
@@ -368,11 +373,11 @@ Null in any limit field means "not stated by the program", never "no limit". Loc
 Writers (member, audited):
 - `grant_program_candidate_add`, `grant_program_candidate_set` (any staff).
 - `grant_program_verify(candidate_id or opportunity_id, jsonb)` (any staff prepares): creates or updates the `source_key = 'staff'` grant with `review_state = 'pending'`, writes the details and a verification row. GR039 when the official URL, the quote, `seen_at` or the for-profit quote is missing for status `open`.
-- `grant_opportunity_review` (existing, owner or admin) is **re-created**: approving a staff grant whose `source_status` is `open` or `upcoming` now needs a verification row holding the GR039 evidence, newer than the grant's last flag, and sets `recheck_due` from that row's `seen_at` by §12.3. This holds for every staff grant, including one entered through the Phase 2 manual form, which now ends on the verification screen. It is a deliberate change to Phase 2 behaviour: before it, a staff grant could show Open with no quoted evidence, and re-approval cleared a flag.
+- `grant_opportunity_review` (existing, owner or admin) is **re-created**: approving a staff grant whose `source_status` is `open` or `upcoming` now needs a verification row holding the GR039 evidence with `verified_at` later than `grant_program_details.flagged_at`, and sets `recheck_due` from that row's `seen_at` by §12.3. Approval clears `flagged_at`. This holds for every staff grant, including one entered through the Phase 2 manual form, which now ends on the verification screen. It is a deliberate change to Phase 2 behaviour: before it, a staff grant could show Open with no quoted evidence, and re-approval cleared a flag.
 - `grant_program_retire`.
 - 3D-2: `grant_watched_page_add` requires `is_platform_owner()` and an approved source whose `automation = 'allowed'` (GR042).
 
-Service role: `grant_program_flag(opportunity_id, flags)` moves `recheck_due` to now, which makes `grantStatus` show Unverified (`recheck_due` is not in the content hash); 3D-2: `grant_source_check_save(jsonb)`.
+Service role: `grant_program_flag(opportunity_id, flags)` sets `flagged_at` and moves `recheck_due` to now, which makes `grantStatus` show Unverified (`recheck_due` is not in the content hash); 3D-2: `grant_source_check_save(jsonb)`.
 
 ### 4.7 Strategy briefs and assessments (workspace)
 
@@ -381,7 +386,7 @@ Service role: `grant_program_flag(opportunity_id, flags)` moves `recheck_due` to
 - `status`: `building`, `ready`, `approved`, `stale`, `failed`, `superseded`.
 - `inputs_hash` (§6.6), `opportunity_hash`, `profile_id`, `profile_inputs_hash`, `eligibility_check_id`, `prompt_version`, `schema_version`.
 - `facts_used jsonb` (fact ids with their states), `awards_used jsonb` (award ids with the rule each matched), `missing_keys text[]`.
-- `dropped` int (claims removed by the checker), `stale_reason` text.
+- `dropped` int (claims removed by the checker), `stale_reason` text, `section_notes jsonb` (for a section with no claim: its reason, one of `no_supported_claims`, `all_claims_dropped`, `inputs_missing`).
 - `recommendation_proposed`, `recommendation_cap`, `recommendation` (each `proceed`, `investigate`, `decline`; the last is the person's choice), `recommendation_note`.
 - `professional_review` (`recorded`, `waived`, null), `test_data` boolean.
 - `built_at`, `submitted_by`, `submitted_at`, `approved_by`, `approved_at`, `research_run_id`.
@@ -404,16 +409,16 @@ Service role: `grant_program_flag(opportunity_id, flags)` moves `recheck_due` to
 `check (num_nonnulls(fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id) = 1)`. A claim cannot cite something that does not exist, and cannot cite another workspace's fact.
 
 **The label rules live in the database too.** `private.grant_claim_valid(claim jsonb, refs jsonb, agency_id)` is called by `grant_brief_save` and by `grant_brief_claim_add`; a mismatch refuses the whole save. It checks:
-- `verified_fact`: at least one `fact` (confirmed, unexpired), `finding` or `award` reference.
+- `verified_fact`: at least one `fact` (confirmed, unexpired, and its evidence not gone: `private.grant_fact_evidence_gone` is false), `finding` or `award` reference.
 - `official_requirement`: at least one `section` reference with a quote, an approved `requirement`, or a `profile_item` that is itself an official requirement.
-- `historical_pattern`: `origin = 'code'`, at least 3 distinct `award` references, and `computed` set.
+- `historical_pattern`: `origin = 'code'`, `computed` set, and either one `profile_item` reference to a pattern item of the approved profile (whose numbers it copies), or at least 3 distinct `award` references whose count equals `computed.m`.
 - `reasonable_analysis`: at least one `claim` or `profile_item` reference that is not itself analysis.
-- `missing_evidence`: at least one `requirement`, `profile_item` or `section` reference that creates the need, and exactly one of `needed_fact_key`, `needed_doc_kind`, `needed_other`.
+- `missing_evidence`: exactly one of `needed_fact_key`, `needed_doc_kind`, `needed_other`, and at least one reference to what creates the need: a `requirement`, `profile_item` or `section`; or, for `origin = 'code'` only, a `fact` (the disposed-document claim) or a `finding` (an unknown finding). An empty section is not a claim (§10.2).
 - Every `profile_item` and `requirement` referenced is visible to the caller's agency, belongs to an approved profile or review, and is not among the agency's removed items.
 
 **`grant_assessments`**: one row per computation, like `grant_eligibility_checks`.
 - `client_id`, `workspace_id`, `application_id`, `eligibility_check_id`, `brief_id` (null before a brief exists).
-- `match_points`, `match_possible`, `match_band` (`strong`, `moderate`, `weak`, null), `match_hidden_reason` (`ineligible`, null). `check ((match_hidden_reason = 'ineligible') = (match_points is null and match_possible is null))`. `grant_assessment_save` refuses points when the cited check's decision is INELIGIBLE.
+- `match_points`, `match_possible`, `match_band` (`strong`, `moderate`, `weak`, null), `match_hidden_reason` (`ineligible`, null). `check ((match_hidden_reason is not distinct from 'ineligible') = (match_points is null and match_possible is null))`, so null points with no reason fail. `grant_assessment_save` refuses points when the cited check's decision is INELIGIBLE.
 - `package_in_hand`, `package_total`.
 - `research_confidence` (`high`, `medium`, `low`, `insufficient`, `test_data`).
 - `components jsonb` (every component with its inputs, points and plain-words reason), `inputs_hash`, `engine_version` (`grants-assess-1`), `computed_at`.
@@ -421,7 +426,7 @@ Service role: `grant_program_flag(opportunity_id, flags)` moves `recheck_due` to
 
 **`grant_step_signoffs`**: `client_id`, `workspace_id`, `application_id`, `step_key`, `kind` (`client_confirmed`, `professional_reviewed`, `professional_waived`), `person_name`, `person_role` (the reviewer's credential or the client contact's title), `note` (required, 10 to 1,000 characters), `points_acknowledged jsonb` (for a review or a waiver: each professional point of §13.2 it covers), `recorded_by`, `recorded_at`. Only an owner or admin may record `professional_waived`, and it must acknowledge every listed point (GR040).
 
-**`grant_service_disclosures`**: `client_id`, `workspace_id`, `opportunity_id`, `disclosure_version`, `client_person_name`, `told_how` (`in_person`, `phone`, `email`, `signed_document`), `told_at`, `recorded_by`, `second_reviewer`, `second_reviewed_at`, `evidence_document_id` (optional, workspace-bound vault document); `unique (workspace_id, opportunity_id, disclosure_version)`.
+**`grant_service_disclosures`**: `client_id`, `workspace_id`, `opportunity_id`, `disclosure_version`, `client_person_name`, `told_how` (`in_person`, `phone`, `email`, `signed_document`), `told_at`, `recorded_by`, `second_reviewer`, `second_reviewed_at`, `evidence_document_id` (optional; a `grant_documents` id of the same workspace, never a vault id); `unique (workspace_id, opportunity_id, disclosure_version)`.
 
 Select policy on all six: `workspace_id = any (array(select private.grant_workspace_ids()))`.
 
@@ -433,19 +438,21 @@ Writers (member, audited unless noted):
 
 Staleness triggers (SQL, `private`) mark a `ready` or `approved` brief `stale` with a reason:
 - On `grant_facts`, **insert**: the new row's `supersedes_id` is in the brief's `facts_used` (an edit writes a new row and leaves the old one alone), or its `field_key` is in `missing_keys` or among the keys the brief used.
-- On `grant_facts`, **update** of `state`, `valid_until`, `value` or `claim` of a fact in `facts_used`.
+- On `grant_facts`, **update** of `state`, `valid_until`, `value`, `claim` or `quote` of a fact in `facts_used`. The `quote` column is there for disposal: `grant_dispose_confirm` sets a document fact's quote to `'[document disposed]'` and leaves it confirmed. The same trigger clears `latest_assessment_id` on that workspace's open applications and queues their `recheck`, so no score keeps counting the fact.
 - A changed eligibility decision: that application's briefs only.
 - A new `content_hash` on the grant, a new profile `inputs_hash`, or a voided profile review: the briefs of that grant, each within its own workspace.
 
 A stale brief keeps its text and loses its standing: it cannot be approved (GR035) and Phase 4 will not read it (§18.3).
+
+**Evidence gone (foundation check D2).** `private.grant_fact_evidence_gone(f public.grant_facts)` returns `f.source = 'document' and f.quote = '[document disposed]'`, the marker disposal writes. Its TypeScript twin is `evidenceGone(fact)` in `src/lib/grants/evidence.ts`, and one test runs both over the same cases. One helper, `usableFacts(facts)` (confirmed, unexpired, evidence not gone), is the only source of facts for the brief's inputs, for `assess()` and for the Phase 4 packet. A fact with its evidence gone is passed apart, as a "claim with no evidence left". Funder profiles hold no customer fact, so disposal cannot touch them. The eligibility engine is not changed by Phase 3 (Appendix A, D2).
 
 ### 4.8 Customer documents used as knowledge (workspace)
 
 A customer's own past applications and the reviewer comments they received are `grant_documents` in the vault, bound to the company (R1). Their text never enters a shared or agency table.
 
 - `grant_documents.kind` gains `reviewer_feedback`.
-- **`grant_document_consents`**: `client_id`, `workspace_id`, `document_id` (workspace-bound), `purpose` (`reviewer_feedback_use`, `past_application_reuse`), `scope` (`this_application`, `future_applications`), `signer_name`, `signer_role`, `signed_on`, `applicant_not_reviewer` boolean (must be true: the client received these comments as the applicant, RES knowledge §4), `evidence_document_id` (the signed consent, a vault document of the same company), `revoked_at`, `recorded_by`. Writers: `grant_consent_record(jsonb)`, `grant_consent_revoke(id)` (assigned staff, audited).
-- **Reviewer comments are stored and never read in Phase 3.** `grant_document_link`, `private.grant_document_bind_upload` and `grant_extraction_open` are re-created so that a `reviewer_feedback` document never queues `extract_document` and cannot be opened for extraction (GR041). Without this, the Phase 1 path would send it to fact extraction on upload. Reading reviewer comments into structured points waits for the lawyer's answers to L6 and L7 (§24).
+- **`grant_document_consents`**: `client_id`, `workspace_id`, `document_id` (workspace-bound), `purpose` (`reviewer_feedback_use`, `past_application_reuse`), `scope` (`this_application`, `future_applications`), `signer_name`, `signer_role`, `signed_on`, `applicant_not_reviewer` boolean (must be true: the client received these comments as the applicant, RES knowledge §4), `evidence_document_id` (the signed consent, a `grant_documents` id of the same workspace), `revoked_at`, `recorded_by`. Writers: `grant_consent_record(jsonb)`, `grant_consent_revoke(id)` (assigned staff, audited).
+- **Reviewer comments are stored and never read in Phase 3.** Four paths queue `extract_document` today: `grant_document_link`, the upload trigger `private.grant_document_stored()`, `grant_document_read_unscanned` ("Read it anyway") and `grant_document_retry` ("Try again"). All four are re-created to skip a `reviewer_feedback` document, and `grant_extraction_open`, the worker's only way to the file, refuses it (GR041). Without this, the Phase 1 path would send it to fact extraction on upload. Reading reviewer comments into structured points waits for the lawyer's answers to L6 and L7 (§24).
 - A past application is offered to Phase 4 as the customer's own example only while a `past_application_reuse` consent is in force.
 
 
@@ -464,9 +471,9 @@ A customer's own past applications and the reviewer comments they received are `
 | `vault_access_log.reason` check (shared vault table) | the vault migration | Adds `grant_page_read`, the reason `readDocumentPages` writes (§18.1) |
 | `grant_requirements` | `M:001300` | Adds nullable `profile_item_id`; adds the by-origin check for `document_extract` (§8.3) |
 | `TEST_OVERRIDES` | `src/lib/connectors/test-override.ts` | Adds `USASPENDING_BASE_URL`, `NIH_REPORTER_BASE_URL`, `NSF_AWARDS_BASE_URL`, `CA_GRANTS_BASE_URL`, `GRANT_DOCS_BASE_URL` |
-| `CODE_MESSAGES`; `error-codes.test.ts` | `src/lib/actions/common.ts` | Adds GR029 to GR045 (below) |
+| `CODE_MESSAGES`; `error-codes.test.ts` | `src/lib/actions/common.ts` | Adds GR029 to GR046 (below) |
 | `src/lib/audit/labels.ts` | | Adds `grant_source.register`, `.approve`, `grant_knowledge.add`, `.review`, `.exclude`, `.revoke`, `.playbook_save`, `grant_profile.review_save`, `.review_approve`, `.item_add`, `.item_remove`, `grant_ai_rule.record`, `.approve`, `.supersede`, `grant_brief.request`, `.claim_add`, `.claim_remove`, `.submit`, `.approve`, `grant_application.stage_move`, `grant_program.candidate_add`, `.candidate_set`, `.verify`, `.retire`, `grant_signoff.add`, `grant_disclosure.record`, `.review`, `grant_consent.record`, `.revoke`, `grant_settings.services_save`; in 3D-2 `grant_watched_page.add` |
-| Functions re-created with their full bodies and grants | their newest migrations | `grant_opportunity_review` (§4.6); `grant_requirement_decide`, `grant_requirement_review_approve` (GR012), `private.grant_rules_recheck`, `grant_review_counts` (each widens `origin = 'staff'` to `origin in ('staff', 'document_extract')`, §8.3); `grant_document_link`, `private.grant_document_bind_upload`, `grant_extraction_open` (§4.8) |
+| Functions re-created with their full bodies and grants | their newest migrations | `grant_opportunity_review` (§4.6); `grant_requirement_decide`, `grant_requirement_review_approve` (GR012), `private.grant_rules_recheck`, `grant_review_counts` (each widens `origin = 'staff'` to `origin in ('staff', 'document_extract')`, §8.3); `grant_document_link`, `private.grant_document_stored()`, `grant_document_read_unscanned`, `grant_document_retry`, `grant_extraction_open` (§4.8) |
 | `recheck` job handler | `jobs/` | After `runCheck`, it calls `runAssessment` |
 | `extract/quote-check.ts` value check | Phase 1 extraction | The first 3A item: money multipliers and year ranges (§19) |
 | `grant_ai_runs`, `grant_facts_field_key_check`, `ELIGIBILITY_KEYS`, `ENGINE_VERSION`, the content hash | | **No change.** |
@@ -474,7 +481,7 @@ A customer's own past applications and the reviewer comments they received are `
 
 `grant_settings` gains `service_expense_types text[]` (default empty; writer `grant_settings_services_save`, owner or admin) and `coverage_states text[]` (the states the agency wants covered, §12.5; same writer).
 
-**Error codes.** GR001 to GR028 are taken (highest in `src/lib/actions/common.ts` at this base is GR028). Phase 3 uses GR029 to GR045. The first migration task re-runs `grep -rhoE "GR0[0-9]{2}" supabase/migrations src | sort -u | tail -1` and shifts the block if anything landed after GR028.
+**Error codes.** GR001 to GR028 are taken (highest in `src/lib/actions/common.ts` at this base is GR028). Phase 3 uses GR029 to GR046. The first migration task re-runs `grep -rhoE "GR0[0-9]{2}" supabase/migrations src | sort -u | tail -1` and shifts the block if anything landed after GR028.
 
 | Code | Words |
 |---|---|
@@ -495,6 +502,7 @@ A customer's own past applications and the reviewer comments they received are `
 | GR043 | "This funder does not accept applications written by AI. Strategy, outlines and review are available; drafting sections is not." |
 | GR044 | "Remove the promise or the odds. We never promise an award or state a chance of winning." |
 | GR045 | "This item was reported by another site. Check it on the official page before it is used." |
+| GR046 | "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections." |
 
 **Cron** (pg_cron, UTC, `cron.schedule` by name; all work goes through `grant_job_enqueue` and the existing worker route and secrets):
 
@@ -516,7 +524,7 @@ Status words: **Verified** (RES saw the official page or a live response on 2026
 | Base | `https://api.usaspending.gov/api/v2` | Verified |
 | Auth | None | Verified |
 | Search | `POST /search/spending_by_award/`; filters `award_type_codes` `["02","03","04","05"]`, `program_numbers`, `time_period`; `limit` at most 100; loop on `page_metadata.hasNext` | Verified |
-| Detail | `GET /awards/{generated_unique_award_id}/`: `recipient.business_categories`, `cfda_info`, `funding_opportunity.number`, `total_obligation`, `period_of_performance`, `place_of_performance` | Verified on one NSF award |
+| Detail | `GET /awards/{generated_unique_award_id}/`: `recipient.business_categories`, `cfda_info`, `funding_opportunity.number`, `total_obligation`, `period_of_performance`, `place_of_performance` | Verified on one NSF award; the `business_categories` value list is a **LIVE CHECK** |
 | Rate limit | None published. This build sends at most 1 request a second and backs off on 429 and 5xx. | Verified silent |
 | Licence | None stated on the API page; treated as public federal data | Verified silent; §23 L1 |
 | Other filters (`agencies`, `recipient_search_text`, `award_amounts`, place filters) | Not used until read on the endpoint contract page | **LIVE CHECK** |
@@ -616,7 +624,7 @@ Copyrighted samples (NIAID sample applications, NEH sample narratives) are enter
 ### 5.9 Every LIVE CHECK in one list
 
 Each is settled by reading the official page or recording one real response, with the URL and time in the fixture header, before the code that depends on it is written (the P12 §13.1 method).
-1. USAspending: the unused search filters; how often `funding_opportunity.number` is present; de-obligation behaviour; awards to individuals being masked.
+1. USAspending: the unused search filters; how often `funding_opportunity.number` is present; de-obligation behaviour; awards to individuals being masked; the full value list of `business_categories` across at least 5 agencies, before the map to `recipient_classes` is written (a value the map does not know gives no class).
 2. NIH RePORTER: the remaining SBIR and STTR activity codes; the core-project field; sub-project rows; history start and update cadence.
 3. NSF: rate limit and terms; the project-outcomes path; the first year of history.
 4. SBIR.gov API status (was 403).
@@ -675,11 +683,11 @@ Every call follows the existing spend order: check the cap with the worst case, 
 
 | Label (code) | Shown as | Must cite | Code check after the model answers |
 |---|---|---|---|
-| `verified_fact` | Verified fact | A confirmed customer fact, or an official data record (an award record, an eligibility finding) | Every fact id is in the input's confirmed, unexpired facts. A document fact whose quote was blanked by disposal is a "claim with no evidence left" and is never in that input (§18.3). Every number, date, amount and proper name in the text appears in the cited fact or record. |
+| `verified_fact` | Verified fact | A confirmed customer fact, or an official data record (an award record, an eligibility finding) | Every fact id is in `usableFacts` (confirmed, unexpired, evidence not gone, §4.7). A document fact whose quote is the disposal marker is a "claim with no evidence left" and is never in that input. Every number, date, amount and proper name in the text appears in the cited fact or record. |
 | `official_requirement` | Official requirement | A quote from an official document section, or an approved `grant_requirements` row | The quote is found in that section (S4). Every number and date in the text appears in the quote. For a brief, the profile item it comes from is approved. |
 | `historical_pattern` | Historical pattern | At least 3 distinct award records [A] | Written only by code (§9.5): the count, share, amount, range and years are computed in SQL over the cited rows and placed by a template. A model answer holding this label is dropped. |
 | `reasonable_analysis` | Analysis, not a published rule | At least one other claim or item | Every `builds_on` id exists; at least one is not itself analysis; the text holds no number that is in none of the cited items. When it builds on a pattern it holds no digit and no number word at all ("most", "majority", "half", "few" included): it may only say what the computed sentence says. Words that put a preference in the funder's mouth ("prefers", "favors", "looks for") fail unless the claim also cites an official requirement. |
-| `missing_evidence` | Missing evidence | The requirement, criterion, profile item or section that creates the need (or it is code's own "the funder publishes no X") | It names one fact key, one document kind, or "other" with words. A named fact key is not already a confirmed fact of the workspace. The text holds no number that is absent from what it cites. |
+| `missing_evidence` | Missing evidence | The requirement, criterion, profile item or section that creates the need. Code's own claims may instead cite an unknown finding or a fact whose evidence is gone, or be the profile's "the funder publishes no X". | It names one fact key, one document kind, or "other" with words. A named fact key is not already a usable fact of the workspace. The text holds no number that is absent from what it cites. |
 
 Rules for all:
 - A claim that fails is **dropped and counted**. It is never relabelled. The screen says "N statements were removed because they could not be traced."
@@ -704,7 +712,7 @@ extract : { step, prompt_version, schema_version, model, effort, section_hash }
 support : { step, prompt_version, schema_version, model, effort, section_hash, items: sorted [text + quote] }
 infer   : { step, prompt_version, schema_version, model, effort, item_hashes: sorted, pattern_hashes: sorted }
 brief   : { step, prompt_version, schema_version, model, effort, profile_id, profile_inputs_hash,
-            opportunity_hash, eligibility_check_id, facts: sorted [fact_id + ":" + state + ":" + confirmed_at],
+            opportunity_hash, eligibility_check_id, facts: sorted [fact_id + ":" + state + ":" + confirmed_at + ":" + evidence_gone],
             awards: sorted award ids }                      -- stored as grant_strategy_briefs.inputs_hash
 ```
 
@@ -718,12 +726,13 @@ Prompt caching inside one build and the Batches API are not used in Phase 3. Eac
 
 ### 6.7 Cost and caps
 
-- **One limit for all grant work.** Every grant customer is a company inside one funding-pack client account, so that account's monthly AI limit (`messaging_settings.ai_monthly_cap_cents`, default $20.00) covers all research, all briefs and all Phase 1 document reading for every grant customer together. It is not a per-customer limit (§22 Q2).
+- **One limit, shared.** Every grant customer is a company inside one funding-pack client account. That account's monthly AI limit (`messaging_settings.ai_monthly_cap_cents`) covers all of its AI: every grant customer's research, briefs and document reading, and the account's messaging AI too. `grant_research_runs` and `grant_ai_runs` both count against it through `ai_usage_add`. The stored default is $20.00. Milestone 3A sets $100.00 for a funding-pack client account that still holds the untouched default [A, P3-9]; the owner edits it in the existing settings (§22 Q2).
 - **Who pays.** The client account whose page asked for the work. A scheduled refresh is charged to the client account of the oldest open application on that grant; with no open application, no refresh runs [A].
-- **Reserve by batch, not by document.** Sections are read in batches of 6 in reading order [A]. Before a batch, the job sums the worst case of each call not in the cache (system plus input characters as tokens in, the step's `max_tokens` out). With 8,000 output tokens the worst case of one section is about $0.16 of output plus its input, so a batch reserves about $1.20 to $1.80. If used plus the reserve passes the limit, the batch does not start: a `cap_reached` run is recorded, owners and admins are told, the page prints the reserve figure, and the sections already read stay as a profile labelled "N of M sections read".
+- **Reserve by batch, not by document.** Sections are read in batches of 6 in reading order [A]. Before a batch, the job sums the worst case of each call not in the cache (system plus input characters as tokens in, the step's `max_tokens` out). With 8,000 output tokens the worst case of one section is about $0.16 of output plus its input, so a batch reserves about $1.20 to $1.80. If used plus the reserve passes the limit, the batch does not start: a `cap_reached` run is recorded, owners and admins are told with the reserve figure, and the sections already read stay as a profile labelled "N of M sections read".
 - **Ceilings.** `SECTION_MAX_CHARS = 60_000`, `EXTRACT_MAX_ITEMS = 60` per section, `INFER_MAX_ITEMS = 40`, `BRIEF_MAX_CLAIMS_PER_SECTION = 25`, `BRIEF_FACTS_MAX = 200`, `COMPARABLES_MAX = 20` [A, to be tightened after the first measured runs].
 - **No automatic re-billing.** A refusal or a bad output is recorded and not retried on its own. A timeout bills the worst case and is retried at most twice per section (the blind-call rule T7-j).
-- **Estimate, not a measurement** (list prices: $4 in, $20 out per million tokens; token sizes are RES assumptions). Expected real spend: about $1 to $3 for the first profile of a 60-page NOFO, $0.20 to $0.60 for a refresh of one section, $0.30 to $0.80 for a brief. Ten new grants a month is then about $15 to $40, plus document reading. The $20 default will stop work part-way through most months; §22 Q2 proposes $100. Measured cost replaces these numbers after the first approved live run (§17.5).
+- **Dollar figures are for owners and admins.** Reserve figures, spend and headroom show only to them (§14). A staff member sees "This will use part of this month's AI allowance. Continue?" and, when the limit would be passed, "This month's AI limit would be passed. Ask an owner or admin."
+- **Estimate, not a measurement** (list prices: $4 in, $20 out per million tokens; token sizes are RES assumptions). Expected real spend: about $1 to $3 for the first profile of a 60-page NOFO, $0.20 to $0.60 for a refresh of one section, $0.30 to $0.80 for a brief. Ten new grants a month is then about $15 to $40, plus document reading. At $20 work would stop part-way through most months, which is why the default becomes $100. Measured cost replaces these numbers after the first approved live run (§17.5).
 
 - Cost per workflow shows on the Sources page from `grant_research_runs` and `grant_ai_runs`, for owners and admins only (§14).
 
@@ -820,7 +829,7 @@ The database keeps them apart too (§4.4 checks), so a later screen or the Phase
 1. A profile reaches `ready` when the first batch of sections has been read. It shows "N of M sections read" until all are.
 2. Any staff member opens it, reads each published item against its quote, removes wrong items with a reason, adds missed items by quoting the document, and ticks that each source is the funder's own document (`licence_checked`). This is `grant_profile_review_save`.
 3. An owner or admin approves (`grant_profile_review_approve`). Self-approval is allowed as in P12 §16; the row records both people. Approval also counts as the licence review of the grant's own federal attachments for this agency (§4.2).
-4. **Approval drafts the agency's eligibility rules.** For each kept `eligibility` item, approval inserts one `grant_requirements` row: `origin = 'document_extract'`, the agency as `owner_agency_id`, `review_state = 'pending'`, `profile_item_id` (so the quote travels with the rule), `citation_section`, and `derived_from_hash` equal to the profile's `opportunity_hash`. A by-origin check requires exactly these. Drafting here, not inside the cached extract step, means every agency gets its own rows even on a cache hit. The item's proposed kind maps as below; anything unmapped, or whose value fails `RULE_SCHEMAS`, becomes a hard `other` rule that staff judge by hand.
+4. **Approval drafts the agency's eligibility rules.** For each kept `eligibility` item, approval inserts one `grant_requirements` row, unless that agency already has a pending or decided `document_extract` rule on that grant with the same kind, rule value and quote (so approving a new profile version never duplicates the rules of unchanged items): `origin = 'document_extract'`, the agency as `owner_agency_id`, `review_state = 'pending'`, `profile_item_id` (so the quote travels with the rule), `citation_section`, and `derived_from_hash` equal to the profile's `opportunity_hash`. A by-origin check requires exactly these. Drafting here, not inside the cached extract step, means every agency gets its own rows even on a cache hit. The item's proposed kind maps as below; anything unmapped, or whose value fails `RULE_SCHEMAS`, becomes a hard `other` rule that staff judge by hand.
 
    | The quoted sentence states | Rule kind |
    |---|---|
@@ -837,7 +846,7 @@ The database keeps them apart too (§4.4 checks), so a later screen or the Phase
    | Anything else | `other`, hard |
 
    These rules are then approved or rejected in the existing completeness review (R2). `grant_requirement_decide`, the GR012 check, the re-check trigger and the review counts are re-created to treat them as they treat staff rules (§4.9).
-5. Approval covers one `inputs_hash`, which changes only when the kept items, their quotes or their values change. A re-fetch that changes none of them carries the approval forward, and the profile records the new source hashes. A new prompt or schema version alone never voids an approved profile. "Refresh analysis" is an explicit choice: it recomputes the patterns and analysis and needs a new approval.
+5. Approval covers one `inputs_hash`, which changes only when an item, its quote or its value changes. A re-fetch that changes none of them carries the approval forward, and the profile records the new source hashes. A new prompt or schema version alone never voids an approved profile. Patterns and analysis are computed at the first build and again only on "Refresh analysis", an explicit choice that makes a new version needing approval. The 30-day award sync stores new award rows and does not recompute a profile: the page shows "Award numbers as of <date>" and offers the refresh when newer awards exist.
 
 Until approved, the profile shows "Draft research: not reviewed", and no brief can be built from it.
 
@@ -849,7 +858,7 @@ The rule is its own approved record (`grant_ai_use_rules`, §4.4.1), never a lin
 | Effective rule | Phase 4 writer scope |
 |---|---|
 | `prohibited`, `no_substantial_ai` | Strategy, outlines, compliance checks and review only. No section drafting (GR043). |
-| `not_stated` (no approved rule at any level) | The same: **check required**. No section drafting until a staff member records the rule from the official source and an owner or admin approves it. The page says: "We have not recorded this funder's rule on AI-written text. Find it in the funder's documents and record it." |
+| `not_stated` (no approved rule at any level) | The same: **check required** (GR046). No section drafting until the rule is recorded from the official source and approved. The page says: "We have not recorded this funder's rule on AI-written text. Find it in the funder's documents and record it." |
 | `disclosure_required`, `disclosure_encouraged` | Drafting allowed. The packet carries the funder's own disclosure wording for the client. |
 | `allowed` | Drafting allowed |
 
@@ -883,7 +892,7 @@ Rules first, model second. The candidate set is every award linked to the grant,
 4. Same state.
 5. Within a tier: full-text rank of the award's title and keywords against the customer's confirmed `project_summary` and `intended_use`, then newest first.
 
-The brief says what the list is: "20 of the M award records retrieved for this program, chosen by these rules". Comparables are examples. No share or count is ever computed over the comparables, because they were picked for likeness (C2).
+The brief says what the list is: "20 of the M award records retrieved for this program, chosen by these rules, including amounts near the customer's request". Their amounts are shown only as context under that label. Comparables are examples. No share or count is ever computed over the comparables, because they were picked for likeness (C2).
 
 
 ### 9.4 What award data cannot tell us (shown on the page)
@@ -915,7 +924,7 @@ It does not hold application text, reviewer scores or comments, the number of ap
 | 7 | `missing_evidence` | What documentation and evidence are missing | Code (readiness gaps, unknown findings) and model | The requirement, criterion or item that creates the need, and the fact key or document kind that is missing |
 | 8 | `objectives` | Which measurable objectives are realistic | Model; every claim marked `ask_client` | Confirmed facts (`expected_outcomes`, `prior_outcomes`, `resources`); criterion items |
 | 9 | `positioning` | How the project should be positioned truthfully | Model | Claims of sections 2, 3 and 5 |
-| 10 | `budget` | Whether the project budget appears feasible | Code (amount against floor and ceiling, cost share against matching funds, the range of comparable award amounts) and model; marked `grant_professional` | Budget rule items; confirmed facts; award records |
+| 10 | `budget` | Whether the project budget appears feasible | Code (amount against floor and ceiling; cost share against matching funds; the request set beside the `amount_range` pattern of §9.5, computed over every award record retrieved, never over the comparables, which were picked for amounts near the request) and model; marked `grant_professional` | Budget rule items; confirmed facts; the `amount_range` pattern |
 | 11 | `risks` | Which application risks to resolve | Code (time left, stale sources, unconfirmed facts, funds-limited programs, the AI-use rule, low research confidence) and model | Whatever each risk rests on |
 | 12 | `recommendation` | Proceed, investigate further, or decline | Model proposes; code caps; a person decides | Claims of the other sections |
 
@@ -929,7 +938,7 @@ A brief can be requested when the application is at `strategy_in_progress`, the 
 2. Code writes its own claims (sections 1, 3, 4, 7, 10, 11) directly from rows, including every pattern. These need no model and cannot be wrong about a reference or a number.
 3. Four model calls [A], run in this order: sections 2, 3 and 5; then 4, 6 and 7; then 8 and 9; then 10, 11 and 12. Each call gets the same inputs with ids, plus the claims of the earlier calls that passed the check, with their ids, so a later section can build on an earlier one. `checkBrief` runs after each call, before the next starts.
 4. Failing claims are dropped and counted in `dropped` (§6.4).
-5. A section left with no claim shows "No supported content for this section" and adds a `missing_evidence` claim saying so.
+5. A section left with no claim is a section state, not a claim: `section_notes` records its reason, the page shows "No supported content for this section" with that reason, the save goes through, and the section counts as one missing item in Application Readiness.
 6. The brief is saved `ready` with its `inputs_hash`, and the assessments are computed (§11).
 
 Only confirmed facts can be cited as verified facts. Unconfirmed facts are passed to the model in a separate list named "not yet confirmed"; the model may only use them in `missing_evidence` claims ("confirm the 2025 revenue").
@@ -976,7 +985,7 @@ A count of what the application needs and what is in hand: "14 of 22 in hand", w
 | Required registrations (`registration` rules) | The finding is `met` |
 | Required attachments (`submission_rule` items whose `value.doc_kind` names a document kind) | A workspace document of that kind is read and not past its `valid_until` |
 | Scored criteria | Supported in the brief (as in §11.1) |
-| Evidence gaps named in the brief | A `missing_evidence` claim counts as one missing item until its fact is confirmed |
+| Evidence gaps named in the brief | A `missing_evidence` claim counts as one missing item until its fact is confirmed; a brief section with no supported content counts as one |
 | Client confirmations | The objectives and budget sign-offs exist (§13.2) |
 
 An attachment rule with no document kind is listed under "Check by hand" and stays outside the count. Before a profile is approved, only the first two groups exist and the line says so. The tooltip reads: "How much of what this application needs is in hand. Time left is shown separately as Preparation time."
@@ -1115,7 +1124,7 @@ Every screen in the grants area follows three rules: it says what this screen is
 | Marking a program Open without official evidence | `grant_program_verify`: GR039 |
 | Writing a promise or odds into a claim, a note or a recommendation | GR044 |
 | Reading a client's reviewer comments | Not possible in Phase 3: GR041 |
-| Drafting sections for a funder that does not accept AI-written applications, or whose rule nobody has recorded | `private.grant_ai_drafting_require`, built and tested in Phase 3: GR043 |
+| Drafting sections for a funder that does not accept AI-written applications, or whose rule nobody has recorded | `private.grant_ai_drafting_require`, built and tested in Phase 3: GR043, GR046 |
 | Submitting or certifying for the client | No such function exists. Stages past `strategy_approval` are not reachable in Phase 3. The page says: "The client reviews, signs and submits. We never submit or certify for them." |
 
 A waived professional review is allowed, because the operator may have no professional on hand (§22 Q3). Only an owner or admin can record it, against each listed point. The brief, the application page and the Phase 4 packet then all carry "Not reviewed by a grant professional".
@@ -1144,7 +1153,7 @@ P12 §8 holds. Additions:
 Each flow names where it starts, what it creates, where the result shows, who is told and the next step.
 
 **15.1 Research a grant's funder.**
-Starts: "Start strategy research" on an ELIGIBLE or NEEDS VERIFICATION application (the stage moves to `strategy_in_progress`), or "Research this funder" on a grant page (allowed at any time; it also drafts the eligibility rules for the requirement review). Before any spend the button shows the reserve figure for the first batch of sections and asks for a yes. Creates: knowledge items and versions for the grant's documents, `fetch_official_document` then `extract_section` and `infer_profile` jobs, award sync jobs, a profile version. Shows: the grant's Funder research page (progress per document, then the profile); the Review page. Told: the person who started it and the workspace's assigned staff, "Funder research for <grant> is ready to review"; on failure or cap, owners and admins. Next: "Review the research".
+Starts: "Start strategy research" on an ELIGIBLE or NEEDS VERIFICATION application (the stage moves to `strategy_in_progress`), or "Research this funder" on a grant page (allowed at any time; it also drafts the eligibility rules for the requirement review). Before any spend the button asks for a yes (owners and admins also see the reserve figure for the first batch). Creates: knowledge items and versions for the grant's documents, `fetch_official_document` then `extract_section` and `infer_profile` jobs, award sync jobs, a profile version. Shows: the grant's Funder research page (progress per document, then the profile); the Review page. Told: the person who started it and the workspace's assigned staff, "Funder research for <grant> is ready to review"; on failure or cap, owners and admins. Next: "Review the research".
 
 **15.2 Approve the research.**
 Starts: the Funder research page or the Review page. Creates: `grant_profile_reviews`; pending rules join the requirement review. Shows: the grant page ("Research reviewed on <date> by …"); every application on that grant. Told: owners and admins when a review waits; on approval, assigned staff of every workspace with an open application on the grant. Next: "Build the strategy brief" on each such application.
@@ -1198,7 +1207,7 @@ All screens use the house components (`PageHeader`, `Section`, `Collapsible`, `E
 | Situation | What the person sees | What happens |
 |---|---|---|
 | A document cannot be fetched (blocked, 404, too large, JavaScript-only) | "Could not read <title> (<reason>). Open the official page and add what it says by hand." | The document is listed as not read; Research Confidence drops; the completeness review cannot be approved while an official document is missing (existing GR007) |
-| The AI cap would be passed | "Research needs about $X more than this month's AI limit allows. An owner or admin can raise the limit." | Nothing is built; no partial profile |
+| The AI limit would be passed | Owners and admins: "Research needs about $X more than this month's AI limit allows. Raise the limit to go on." Staff: "This month's AI limit would be passed. Ask an owner or admin." | The batch does not start; sections already read stay, labelled "N of M sections read" |
 | A model refusal, cut-off or bad answer | "Could not read this section. Try again, or add the items by hand." | The section is listed; other sections stand |
 | Statements removed by the checker | "N statements were removed because they could not be traced to a source." | The count is on the run and the brief |
 | An award source is down | "Award records from <source> could not be refreshed since <date>." | Existing records stay, with their retrieval date |
@@ -1214,7 +1223,7 @@ All screens use the house components (`PageHeader`, `Section`, `Collapsible`, `E
 | Funder research, nothing built | "No research yet. Start strategy research on an application, or choose Research this funder." |
 | Criteria, none published | "This funder publishes no scoring criteria in the documents we read. We do not guess them." |
 | Award records, none linked | "No award records are linked to this grant. This grant has no Assistance Listing, or its sources hold no awards under it." |
-| Comparable awards, fewer than three | "Too few comparable award records to describe a pattern (N found)." |
+| Comparable awards, fewer than three | "Too few comparable award records (N found)." |
 | Brief section with nothing supported | "No supported content for this section." |
 | Knowledge search, no hit | "Nothing found. Search uses exact words; try the funder's own term." |
 | Coverage cell with no source | "Not covered. No official source is registered for this state and kind of program." |
@@ -1240,8 +1249,8 @@ No test calls the real model or a paid API. Award and portal fixtures are record
 
 | Suite | Proves |
 |---|---|
-| Unit (`vitest`) | `normalizeText`, `split` (headings, windows, a changed paragraph changes one section hash), `verifyQuotes` (exact, case, whitespace, across pages, across a section boundary fails, a changed digit fails, duplicate quote, offsets round-trip, ID withheld), every claim schema (good item, missing reference, wrong reference kind, extra key, a published array holding analysis), every row of `checkBrief` (failed claim dropped, never relabelled; unconfirmed, rejected and expired facts fail; promise words fail), cache keys (order-independent; each input changes the key; a fact edit changes the brief key only), award mappers on fixtures (contact fields dropped, several Assistance Listings split, contracts skipped), `normalizeOpportunityNumber`, link levels, comparables selection, each assessment component including "not assessed", "INELIGIBLE shows no match", "no percentage in any output", `guideFor` for every state, robots parsing (4xx, 5xx, Crawl-delay, disallow), change flags, the licence rules, the California mapper, prompts (name the five labels, say the source is untrusted, name no vendor), public input builders take no workspace id, cost reservation by batch (over the limit makes zero calls and keeps the sections already read), every pattern kind (numbers equal a hand count on fixtures; a capped set says "retrieved"; no pattern under 3 rows), a model answer holding a pattern is dropped, analysis on a pattern with a digit or a number word is dropped, the AI-rule strictness order, the professional-point triggers, the comparables tiers, a disposed-document fact is never a verified fact. **Phase 1 extraction fix (first 3A item):** "$1.2 million", "450K", "3 thousand" and "2022-2024" are read as §19 says, and a fiscal year not written in the quote still fails |
-| Database (pgTAP) | Every new workspace table: unassigned staff, staff of another workspace in the same client account, another agency, partners and anonymous read nothing. A claim reference cannot cite another workspace's fact or a missing row. Label checks on `grant_profile_items` (a requirement without a quote fails; a pattern with two awards fails; extract cannot be analysis). Only the service role writes public research tables. Agency rows are invisible to another agency. Source registration and approval refuse a non-operator (GR030). A `reported` or unlicensed item cannot be reviewed (GR045, GR032); no section text is stored for `link_only`; revoking deletes text. Stage-move and approval guards (GR034 to GR040). Staleness triggers. Program verification refuses missing evidence (GR039); a flag only moves down. A `reviewer_feedback` document never queues `extract_document` and cannot be opened for extraction, by link or by upload (GR041). F4: non-live rows cannot be marked verified; fixture rows need the seed flag. `grant_research_runs` checks for each workflow, and staff cannot read it. The hash function and field list are unchanged (the existing `grants_hash_content_only` test still passes untouched). **Private grants (I2):** agency B reads no profile, item, knowledge row, award link or AI rule of agency A's private program. **AI rule gate (C3):** no rule gives `strategy_outline_review_only`; a funder-level `no_substantial_ai` beats a grant-level `allowed`; an ancestor's rule applies; a reviewer cannot remove a rule; only an owner or admin supersedes, with an audit row; an unapproved rule does not count; `grant_ai_drafting_require` raises GR043. **Claims (I6):** a `verified_fact` with no fact, finding or award reference fails; a pattern with two awards or repeated ids fails; an `official_requirement` with no section or approved requirement fails; a missing-evidence claim that cites nothing fails; a claim reference to another brief fails. **Assessments (I7):** points with an INELIGIBLE check are refused; a new check clears `latest_assessment_id`. **Staleness (I8):** a fact edit (a superseding insert) and a new fact for a missing key both mark the brief stale; another customer's decision does not. **Open evidence (I4):** re-approving a flagged program without new evidence leaves it Unverified; the Phase 2 manual path cannot reach Open without evidence. **Shared knowledge (I13):** another agency's admin cannot review, exclude or revoke a shared item. **Drafted rules (I3):** approval creates pending `document_extract` rules, GR012 counts them, and deciding one queues a re-check. Provenance columns are `not null` on every source-derived table. |
+| Unit (`vitest`) | `normalizeText`, `split` (headings, windows, a changed paragraph changes one section hash), `verifyQuotes` (exact, case, whitespace, across pages, across a section boundary fails, a changed digit fails, duplicate quote, offsets round-trip, ID withheld), every claim schema (good item, missing reference, wrong reference kind, extra key, a published array holding analysis), every row of `checkBrief` (failed claim dropped, never relabelled; unconfirmed, rejected and expired facts fail; promise words fail), cache keys (order-independent; each input changes the key; a fact edit changes the brief key only), award mappers on fixtures (contact fields dropped, several Assistance Listings split, contracts skipped), `normalizeOpportunityNumber`, link levels, comparables selection, each assessment component including "not assessed", "INELIGIBLE shows no match", "no percentage in any output", `guideFor` for every state, robots parsing (4xx, 5xx, Crawl-delay, disallow), change flags, the licence rules, the California mapper, prompts (name the five labels, say the source is untrusted, name no vendor), public input builders take no workspace id, cost reservation by batch (over the limit makes zero calls and keeps the sections already read), every pattern kind (numbers equal a hand count on fixtures; a capped set says "retrieved"; no pattern under 3 rows), a model answer holding a pattern is dropped, analysis on a pattern with a digit or a number word is dropped, the AI-rule strictness order, the professional-point triggers, the comparables tiers, `usableFacts` and `evidenceGone` (a fact with the disposal marker is never a verified fact, never counted in a score, and agrees with the SQL twin), the budget section reads the whole-set `amount_range` and never the comparables. **Phase 1 extraction fix (first 3A item):** "$1.2 million", "450K", "3 thousand" and "2022-2024" are read as §19 says, and a fiscal year not written in the quote still fails |
+| Database (pgTAP) | Every new workspace table: unassigned staff, staff of another workspace in the same client account, another agency, partners and anonymous read nothing. A claim reference cannot cite another workspace's fact or a missing row. Label checks on `grant_profile_items` (a requirement without a quote fails; a pattern with two awards fails; extract cannot be analysis). Only the service role writes public research tables. Agency rows are invisible to another agency. Source registration and approval refuse a non-operator (GR030). A `reported` or unlicensed item cannot be reviewed (GR045, GR032); no section text is stored for `link_only`; revoking deletes text. Stage-move and approval guards (GR034 to GR040). Staleness triggers. Program verification refuses missing evidence (GR039); a flag only moves down. A `reviewer_feedback` document never queues `extract_document` and cannot be opened for extraction, by link, upload, Read it anyway or Try again (GR041). F4: non-live rows cannot be marked verified; fixture rows need the seed flag. `grant_research_runs` checks for each workflow, and staff cannot read it. The hash function and field list are unchanged (the existing `grants_hash_content_only` test still passes untouched). **Private grants (I2):** agency B reads no profile, item, knowledge row, award link or AI rule of agency A's private program. **AI rule gate (C3):** no rule gives `strategy_outline_review_only`; a funder-level `no_substantial_ai` beats a grant-level `allowed`; an ancestor's rule applies; a reviewer cannot remove a rule; only an owner or admin supersedes, with an audit row; an unapproved rule does not count; `grant_ai_drafting_require` raises GR043 or GR046; agency A's program-level `allowed` does not change agency B's scope, also when called from a definer; a quote from a document outside the grant and its funder chain is refused. **Claims (I6):** a `verified_fact` with no fact, finding or award reference fails; a pattern with two awards or repeated ids fails; an `official_requirement` with no section or approved requirement fails; a missing-evidence claim that cites nothing fails, while code's finding-cited and fact-cited ones save; a brief with an empty section saves with its `section_notes`; a pattern whose `computed.m` differs from its award references fails; a profile pattern over part of the linked set fails; null points with no hidden reason fail; a claim reference to another brief fails. **Disposal (D2):** after `grant_dispose_confirm`, the brief citing that document's fact is stale, `latest_assessment_id` is cleared, adding a `verified_fact` claim on the fact is refused, and a new brief request does not return the old brief. **Assessments (I7):** points with an INELIGIBLE check are refused; a new check clears `latest_assessment_id`. **Staleness (I8):** a fact edit (a superseding insert) and a new fact for a missing key both mark the brief stale; another customer's decision does not. **Open evidence (I4):** re-approving a flagged program without new evidence leaves it Unverified; the Phase 2 manual path cannot reach Open without evidence. **Shared knowledge (I13):** another agency's admin cannot review, exclude or revoke a shared item. **Drafted rules (I3):** approval creates pending `document_extract` rules, GR012 counts them, and deciding one queues a re-check. Provenance columns are `not null` on every source-derived table. |
 | Integration (local stack, mocks) | Each new job kind: success, retry, cap reached, refusal, bad output, reclaim. Fetch to sections to cache: a second run of an unchanged document makes no model call. Award sync paging and upsert idempotence against a mock. Profile build end to end on recorded answers. Brief build end to end, then a fact edit marks it stale. California sync on a recorded page. A `recheck` recomputes the assessment. `getWriterPacket` returns a full packet for an application built from `live` rows written as superuser inside a rolled-back transaction, and the right block for each `blocked` value (I19). 3D-2: a changed page flags the program and never raises it. |
 | E2E (Playwright, axe) | The guided journey on fixture data marked "Test data": research a grant, review and approve the profile, build a brief, record sign-offs, approve as Investigate (the test-data cap), see the assessments, and see the writer packet refuse with the `test_data` block. A second staff member cannot see the first workspace's brief. Verify a program from a candidate and see it in coverage. The disclosure blocks the stage until recorded. Every new page passes axe. |
 | Benchmark (existing) | `tests/grants/benchmark/v1` is untouched and still passes: Phase 3 does not change the engine. |
@@ -1352,7 +1361,8 @@ type WriterPacket = {
   awards: { comparables: AwardView[]; patterns: ProfileItemView[]; note: string };  // note = the §9.1 line
   strategy: { briefId: number; approvedAt: string; approvedBy: string; recommendation: "proceed";
               sections: Record<BriefSectionKey, ClaimView[]>; professionalReview: "recorded" | "waived" };
-  client: { facts: FactView[];                            // confirmed, unexpired, each with its document quote; evidenceGone facts are listed apart
+  client: { facts: FactView[];                            // confirmed, unexpired, each with its document quote; usableFacts only
+            claimsWithoutEvidence: FactView[];            // evidence gone (document disposed): never to be stated as fact
             documents: DocumentRef[];                     // id, kind, pages, dates; text only via readDocumentPages
             ownPastApplications: DocumentRef[] };         // consent in force
   guidance: { examples: KnowledgeRef[];                   // licence-cleared; link_only items carry no text
@@ -1381,7 +1391,7 @@ Every view type carries its label (`claim_type`), its citations (`Citation = { s
 - A packet is returned only when: the decision is ELIGIBLE for the grant's current version; the grant is not Closed; the agency's profile approval matches the current profile; the brief is `approved`, not stale, with recommendation `proceed`; the disclosure exists where it applies; and the data is live.
 - `packetIsCurrent` is called before each section is written. A false answer stops the writer with "The research changed. Open the Strategy page."
 - A removed claim, a superseded knowledge item, an expired licence or a revoked consent never appears in a packet.
-- **Disposed evidence.** Disposal blanks a document fact's quote and keeps its claim, value and location. Such a fact is a "claim with no evidence left" (`evidenceGone: true`). It is never quoted as "from the document", never cited as a verified fact in a brief, never counted in Grant Match or Application Readiness, and the writer may not state it as fact. The brief lists it under missing evidence: "The document behind this fact was disposed of. Ask the client for it again."
+- **Disposed evidence.** A document fact whose quote is the disposal marker (§4.7) is a "claim with no evidence left". It is never in `client.facts`, never quoted as "from the document", never cited as a verified fact, never counted in Grant Match or Application Readiness, and the writer may not state it as fact. Disposal makes every brief that cited it stale and clears the assessment. The next brief lists it under missing evidence, citing the fact: "The document behind this fact was disposed of. Ask the client for it again."
 - `aiUse.scope` is read from the database gate each time, and every Phase 4 function that saves drafted section text calls `private.grant_ai_drafting_require` (GR043).
 
 ### 18.4 What the writer may and may not draft
@@ -1401,8 +1411,8 @@ Phase 4 owns: outlines, drafts, budgets, reviews, exports, and the stage moves a
 
 | Milestone | Ships | Gate before the next |
 |---|---|---|
-| 3.0 Foundation check (DIR3 §1) | Nothing. A fresh agent exercises eligibility, provenance, client isolation and document verification on the local stack with fresh test runs, after fix wave C and its re-review. | A written report of what was run and seen. Open items known today, to be confirmed or closed: no malware scanner is connected (every file is `unscanned`); the Simpler.Grants.gov and SAM.gov live checks wait for keys; the backlog of the final review (the customers list loading every fact, the TypeScript status filter, `linkableDocuments`, cap atomicity in extraction). Any Critical finding stops 3A. |
-| 3A Sources, registry, knowledge items, award data | **First, one Phase 1 data-quality fix (fix wave C, L4 follow-up):** fact extraction reads money multipliers ("thousand", "million", "K", "M": "$1.2 million" is 120,000,000 cents) and expands year ranges ("2022-2024" is 2022, 2023, 2024) when it ties a typed value to its quote, while the fiscal-year check stays strict: a year counts only if the quote writes it or a written range contains it. Then: `grant_sources` additions and the operator's register and approve; funders; the knowledge store with the licence model, playbooks and the seed list; the official-document fetcher, parser limits and splitter; USAspending list and detail, NIH and NSF field additions, links, computed patterns and the Award records view; `grant_ai_use_rules`, the gate functions and the NIH and NSF rules recorded; search | pgTAP for the new public and agency tables green, including private-grant isolation and the AI-rule gate; connector fixtures recorded from the live free APIs and §5.9 checks 1 to 3, 7 to 13 and 17 settled or recorded as open; smoke report committed; no text stored for any item without a licence status (a pgTAP test and a query in the gate report); every pattern on the fixtures equals a hand count |
+| 3.0 Foundation check (DIR3 §1) | Nothing. Precondition: the FC-1 residual round has landed, including the database check that refuses an unsupported `eligible` in `grant_check_save` (§6.1 relies on it). A fresh agent exercises eligibility, provenance, client isolation and document verification on the local stack with fresh test runs. | A written report of what was run and seen. Open items known today, to be confirmed or closed: no malware scanner is connected (every file is `unscanned`); the Simpler.Grants.gov and SAM.gov live checks wait for keys; the backlog of the final review (the customers list loading every fact, the TypeScript status filter, `linkableDocuments`, cap atomicity in extraction). Any Critical finding stops 3A. |
+| 3A Sources, registry, knowledge items, award data | **First, one Phase 1 data-quality fix (fix wave C, L4 follow-up):** fact extraction reads money multipliers ("thousand", "million", "K", "M": "$1.2 million" is 120,000,000 cents) and expands year ranges ("2022-2024" is 2022, 2023, 2024) when it ties a typed value to its quote, while the fiscal-year check stays strict: a year counts only if the quote writes it or a written range contains it. Then: `grant_sources` additions and the operator's register and approve; funders; the knowledge store with the licence model, playbooks and the seed list; the official-document fetcher, parser limits and splitter; USAspending list and detail, NIH and NSF field additions, links, computed patterns and the Award records view; `grant_ai_use_rules` and the gate functions (the NIH and NSF rules themselves are recorded by the platform owner, §20 item 9); the $100 default limit; search | pgTAP for the new public and agency tables green, including private-grant isolation and the AI-rule gate; connector fixtures recorded from the live free APIs and §5.9 checks 1 to 3, 7 to 13 and 17 settled or recorded as open; smoke report committed; no text stored for any item without a licence status (a pgTAP test and a query in the gate report); every pattern on the fixtures equals a hand count |
 | 3B Funder profiles and rubric extraction | The claim schemas and `verifyQuotes`; extract, support and analysis steps with the cache and the batch reserve; `grant_research_runs`; profiles, items, staff edits, review and approval; drafted eligibility rules and the re-created requirement functions; the Funder research page | Code bars of E1, E3, E4, E5, E10 green; integration proves an unchanged document makes no model call; every published item on the fixture profiles resolves to its quote; the owner is asked for live run L1 with a token estimate; the report says whether model steps ran on hand-written or live fixtures |
 | 3C Strategy briefs, scores, guided mode | Briefs, claims, references, `checkBrief` and `private.grant_claim_valid`; the recommendation cap; assessments; stage moves; sign-offs and professional points; the guide; the Strategy page; consents | Code bars of E2, E6, E7, E9 green; pgTAP isolation for every workspace table; the e2e guided journey green with axe; a scan proves no percentage or odds word in any assessment or brief output |
 | 3D Non-federal discovery and coverage | Candidates, verification, program details and the re-created `grant_opportunity_review`; the California connector; the coverage report; "may cover our services" and the disclosure. **3D-2, last and only after L12 is answered or the owner says go:** the page monitor | pgTAP for the evidence and down-only rules; the California mapper built from a recorded live page; one real program verified by hand through the queue on the local stack and shown in the coverage report; for 3D-2 the monitor proven against a mock for robots, terms, flags and rate limits |
@@ -1442,7 +1452,7 @@ Each has a default the build uses until you say otherwise, and what the default 
 | # | Decision | Default | Cost of the default |
 |---|---|---|---|
 | Q1 | Use cheaper models for extraction and support checks | No: every step uses the strongest model (P3-2) | Roughly two to ten times the AI cost of those steps (estimate, not measured). Changing later is one line per step, after live run L2. |
-| Q2 | The monthly AI limit for grant work | $20, the existing default. **Proposed: $100.** All grant customers share this one limit, because they are companies inside one client account. | At $20, research stops part-way through most months: ten new grants a month is about $15 to $40 (estimate), plus document reading. Each batch of sections reserves about $1.20 to $1.80 before it starts. |
+| Q2 | The monthly AI limit of the client account that hosts grants | $100, set in 3A where the account still holds the untouched $20 default; you can edit it (P3-9). It is one limit for all of that account's AI: every grant customer and its messaging AI. | Ten new grants a month is about $15 to $40 (estimate), plus document reading and messaging. Each batch of sections reserves about $1.20 to $1.80 before it starts. A lower limit stops research part-way through the month. |
 | Q3 | Must a grant professional review every brief before Proceed | No: an owner or admin may waive it, point by point, and the waiver shows everywhere | Briefs can go to writing with no expert check on the marked points |
 | Q4 | Which states and cities to cover first | The states of current grant customers' confirmed `state` facts; none are named yet | Coverage starts empty until customers exist or you name states |
 | Q5 | Set up the SAM.gov key and a SAM.gov role | Not set | No typical-award-size figure; ten calls a day when set without a role |
@@ -1519,6 +1529,7 @@ Each has a default the build uses until you say otherwise, and what the default 
 | Watched page interval (3D-2) | 168 hours, minimum 24; one request per host every 10 seconds |
 | Document fetch limits | 25 MB, 30 seconds, 3 redirects |
 | Scheduled research with no open application | Does not run |
+| Monthly AI limit of a grant-hosting client account | $100, editable |
 | One-person agency | Self-review with a note |
 | Eval release bars | As §17.3 |
 
@@ -1535,3 +1546,12 @@ Every finding was fixed. None was rejected. Two were fixed with a variation, not
 - **Owner questions.** Q12 and Q16 removed (P3-7, P3-8). Q2, Q3, Q8, Q10 rewritten. Q18 added.
 - **Coverage partials.** "What strong applications demonstrate" per criterion: §8.1 (reviewer guidance linked to its criterion). Outcome information: §8.1 (the funder's own documents only). "Other" funding: `coverage = 'other'` (§4.6). Corporate, industry and foundation discovery stay manual through candidates (§22 Q14).
 - **Foundation-check addendum.** P3 (provenance `not null`) in §4. I1 (no vault listing for staff) in §14, §18.1. I2 (cost views) in §14, §4.5. D2 (disposed evidence) in §6.4, §11, §18.3. E1 (checks only through `grant_check_save`) in §6.1. The three unproven live paths in §17.6.
+
+### Round 2 (re-review 1)
+
+Every open item was fixed. None was rejected. One needs the controller's word (m5).
+
+- **C2 residual** fixed in §10.1 (section 10 reads the whole-set `amount_range`; comparables' amounts are context only), §9.3, §16.3.
+- **D2 and N1** fixed in §4.7 (the marker, `private.grant_fact_evidence_gone`, `usableFacts`, the `quote` trigger column, the assessment cleared, the `verified_fact` rule), §6.4, §6.6 (cache key), §17.1, §18.1, §18.3. Not changed: the eligibility engine still reads a confirmed fact whose document was disposed of. That is Phase 2 behaviour and is reported to the controller, not altered here.
+- **N2** fixed in §4.7, §6.4, §10.2 (`section_notes`; code claims may cite a fact or a finding).
+- **Minor.** m1, m2 fixed in §4.4.1. m3 fixed in §4.9 (GR046), §8.4, §13.3. m4 fixed in §2. m5: the spec keeps "staff record, the agency's owner or admin approves" for a program-level rule and "platform owner" for a funder-level rule (§4.4.1); controller to confirm against P3-9's wording. m6 fixed in §4.4.1, §19. m7 fixed in §2, §4.8, §4.9, §17.1. m8 fixed in §4.7. m9 fixed in §4.4, §4.7. m10 fixed in §4.4, §8.3. m11 fixed in §8.3. m12 fixed in §6.7, §15.1, §16.2. m13 fixed in §6.7. m14 fixed in §4 (conventions). m15 fixed in §4.4. m16 fixed in §5.1, §5.9. m17 fixed in §19. m18 fixed in §4.7, §4.8. m19 fixed in §4.6.
