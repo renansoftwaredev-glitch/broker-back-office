@@ -12,7 +12,7 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, asksForVisit, bookingYes, bookYesWord, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, asksForVisit, bookingYes, bookYesWord, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainNo, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
 import { localDate } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
@@ -148,6 +148,7 @@ export type State = {
   cardRun: string; // memory only (NI4)
   dangerSaid: boolean;
   urgentOffered: boolean; // DS-1: code's on-call offer for urgent words, once a call
+  othersOffered?: boolean; // DS-10 (C554): the typed demo offered the other times after a no to the read-back, once a chat (none in older stored states)
   lifeSafety: boolean;
   key1Playing: boolean; // key 1 on a gas template: the gas line and the prompt are playing; a press now counts as nothing (C2)
   key1At: number | null; // when the prompt finished playing: the second press's window
@@ -582,6 +583,14 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // next booking asks for it again. DS-8 round 4 (EN835 I1): a line with a yes word and no no word that is no plain yes ("Ok, what else
       // do you have?") keeps it: the next read-back says it again and still needs a plain yes, and nothing is written before that
       if (pending?.name === "book" && pending.address !== null && !bookYesWord(event.text)) s.address = null;
+      // DS-10 (C554): the typed demo's first plain no to a read-back offers the other times code read, once; a second no goes on as any turn
+      // does (the model ends the chat politely), and voice keeps its own path
+      const others = pending?.name === "book" ? s.slots.filter((_, i) => i + 1 !== pending.choice) : [];
+      if (ctx.codeTimes && !s.othersOffered && onOffer() && others.length > 0 && plainNo(event.text)) {
+        s.othersOffered = true;
+        say(LINES.otherTimes(others.map((slot) => spokenTime(slot.start, ctx.zone, new Date(now)))));
+        break;
+      }
       // DS-1 (§9.4 kind 2): urgent words, after life safety: the on-call offer at once, once a call, where on-call people can be reached;
       // anything but a yes to it goes on as any turn does. Fix round 1 (EN813 Minor 2): an identity question in the same turn is answered
       // first (EN514 Q4), and the urgent offer's yes is the one waited for

@@ -9,7 +9,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { DataList } from "@/components/ui/data-list";
 import { isStatusOnly } from "@/lib/automation/content";
 import { contactName } from "@/lib/contacts/phone";
-import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
+import { getClient, getClientPowers, getDemoClient, param, parseId } from "@/lib/data/load";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { loadInvoices, loadInvoiceTotals, loadTransactions } from "@/lib/data/invoices";
 import { dayWords, formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
@@ -47,7 +48,7 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
   const query = await searchParams;
   const filters = readInvoiceFilters(query);
   const page = (positiveInt(param(query.page)) ?? 1) - 1;
-  const [client, powers] = await Promise.all([getClient(clientId), getClientPowers(clientId)]);
+  const [client, powers, demo] = await Promise.all([getClient(clientId), getClientPowers(clientId), getDemoClient(clientId)]);
   const base = `/clients/${clientId}/invoices`;
   const heading = <PageHeader title="Payments" intro={INTRO} />;
   if (isStatusOnly(client.pack_key) && !powers.money)
@@ -99,8 +100,9 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
             <a href={`${base}/export${filterQuery(filters)}`} className={buttonVariants({ variant: "outline" })} download>
               Export CSV
             </a>
-            {/* Task 98-2e: an invoice starts here too (pick the customer first); none for credit repair while it is on hold (EN7) */}
-            {client.pack_key !== "credit-repair" && <NewInvoiceButton clientId={clientId} statusOnly={isStatusOnly(client.pack_key)} />}
+            {/* Task 98-2e: an invoice starts here too (pick the customer first); none for credit repair while it is on hold (EN7); DS-10 (C551):
+                none on a typed demo client, which sends nothing, and the reason in its place */}
+            {client.pack_key !== "credit-repair" && (demo ? <span className="meta">{DEMO_WORDS.noLive}</span> : <NewInvoiceButton clientId={clientId} statusOnly={isStatusOnly(client.pack_key)} />)}
           </>
         }
       />

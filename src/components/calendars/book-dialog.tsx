@@ -404,7 +404,8 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
         </div>
       </form>
       {ctx.demo ? (
-        <p className="meta border-t px-5 py-4 max-md:px-4">{DEMO_WORDS.noLive}</p>
+        // DS-10 (C549): a Move says why only where it took out the series' Tell
+        (!move || (move.series && !move.held)) && <p className="meta border-t px-5 py-4 max-md:px-4">{DEMO_WORDS.noLive}</p>
       ) : (
         !move &&
         ctx.contact &&

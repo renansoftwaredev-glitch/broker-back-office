@@ -416,6 +416,7 @@ export function InvoiceList(props: {
           statusOnly={props.statusOnly}
           invoice={editing.invoice ? forEditor(editing.invoice) : undefined}
           startAs={editing.startAs}
+          demo={props.demo}
           onClose={(words) => {
             const opener = editing.opener;
             setEditing(null);

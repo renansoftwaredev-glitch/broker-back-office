@@ -9,6 +9,9 @@ import { formatMoney, formatMoneyShort } from "@/lib/money";
 export const FEE_LABELS = ["diagnostic", "trip"] as const;
 export type Fee = { cents: number; label: (typeof FEE_LABELS)[number] };
 
+// times read aloud as one list: "A", "A or B", "A, B, or C"
+const either = (spoken: string[]) => (spoken.length === 1 ? spoken[0] : `${spoken.slice(0, -1).join(", ")}${spoken.length > 2 ? "," : ""} or ${spoken.at(-1)}`);
+
 export const LINES = {
   // the notice (RXa-3a's TwiML plays it in the phone line's own voice, before any recording or stream; NC1)
   notice: (business: string, p: { record: boolean; emergencies: boolean; lawFirm: boolean }) =>
@@ -67,8 +70,9 @@ export const LINES = {
   getSomeone: "Let me get someone to help with that.",
   gap: "I don't have that answer. I'll pass your question to the team.",
   // §8.4: times, the read-back and the booking are read by code, never the model
-  times: (spoken: string[]) =>
-    spoken.length === 1 ? `I have ${spoken[0]}.` : `I have ${spoken.slice(0, -1).join(", ")}${spoken.length > 2 ? "," : ""} or ${spoken.at(-1)}.`,
+  times: (spoken: string[]) => `I have ${either(spoken)}.`,
+  // DS-10 (C554): the typed demo's answer to the first no to a read-back: the other times code read, once
+  otherTimes: (spoken: string[]) => `No problem. I also have ${either(spoken)}. Would ${spoken.length === 1 ? "that" : "one of those"} work?`,
   // fix round 5 (EN569): with the address the booking carries, so the caller's yes confirms it; C542: "for your" and the service's name as
   // the owner typed it ("for your Diagnostic visit"), never "your" twice (EN846 M5: "for Your first visit")
   readBack: (when: string, service: string, address?: string) =>

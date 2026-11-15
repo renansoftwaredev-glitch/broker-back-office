@@ -3,7 +3,8 @@ import { AppLink } from "@/components/app-link";
 import { BulkSendForm } from "@/components/bulk-send-form";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
-import { getClientPowers, parseId, rows } from "@/lib/data/load";
+import { getClientPowers, getDemoClient, parseId, rows } from "@/lib/data/load";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { getClientTeam } from "@/lib/data/team";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -17,12 +18,13 @@ type Role = { position: number; role: string; signer: "contact" | { user_id: str
 export default async function BulkSendPage({ params }: PageProps<"/clients/[clientId]/documents/bulk/new">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
-  const [powers, team, templateRows, listRows, fieldRows] = await Promise.all([
+  const [powers, team, templateRows, listRows, fieldRows, demo] = await Promise.all([
     getClientPowers(clientId),
     getClientTeam(clientId),
     supabase.from("signing_templates").select("id, name, roles").eq("client_id", clientId).is("archived_at", null).order("name").order("id"),
     supabase.from("segments").select("id, name").eq("client_id", clientId).order("name"),
     supabase.from("field_definitions").select("object, key, label, type, options").eq("client_id", clientId).eq("object", "contact"),
+    getDemoClient(clientId), // DS-10 (C551): a typed demo client sends nothing, so no form, for every role
   ]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const all = rows(templateRows, "load the templates").map((t) => ({ ...t, roles: (t.roles as Role[] | null) ?? [] }));
@@ -46,7 +48,9 @@ export default async function BulkSendPage({ params }: PageProps<"/clients/[clie
         title="Send to many"
         intro="One template to many contacts. Each gets their own document with their own details filled in, and every email follows the sending rules."
       />
-      {templates.length === 0 ? (
+      {demo ? (
+        <p className="meta">{DEMO_WORDS.noLive}</p>
+      ) : templates.length === 0 ? (
         <EmptyState icon={FileStack} title="No template that each contact signs">
           {all.length > 0 ? "Send to many uses a template the contact signs. " : ""}
           <AppLink href={`${base}/templates`}>Open the templates</AppLink>

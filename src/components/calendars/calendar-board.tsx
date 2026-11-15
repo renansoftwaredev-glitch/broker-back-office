@@ -221,6 +221,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
             zoneWords={zoneWords}
             timeZone={timeZone}
             onClose={closePanel}
+            demo={demo}
             onMove={() =>
               open.calendar &&
               open.person &&

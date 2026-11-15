@@ -399,6 +399,14 @@ export function bookingYes(text: string, rest: string, address: string | null): 
   const words = wordsOf(rest.replace(/[’]/g, "'").replace(CLOSINGS, " "));
   return bookYesWord(text) && !text.includes("?") && words.every((word) => CONSENT.has(word) || BOOK_YES.has(word) || own.has(word));
 }
+// DS-10 (C554): a plain no to a read-back: a no word, no question, and only no and polite words ("No", "No, not now, thanks", "Nope, that
+// doesn't work for me"), so "No, do you have anything on Wednesday?" or "No, Tuesday instead" go on as any turn does
+const NO_WORDS = new Set(["no", "nope", "nah", "not", "doesnt", "dont", "wont"]);
+const DECLINE = new Set([...NO_WORDS, ..."now thanks thank you sorry that thats it work works for me".split(" ")]);
+export function plainNo(text: string): boolean {
+  const words = wordsOf(text);
+  return !text.includes("?") && words.some((word) => NO_WORDS.has(word)) && words.every((word) => DECLINE.has(word));
+}
 // DS-8 round 2 (EN829): a place in the order read, with "one" ("the first one", "last option"), or as the whole line ("second", "The
 // second, please"), so "First, how much?", "give me a second" and "my first time calling" name none
 const ORDINAL_ONE = /\b(first|second|third|last)\s+(?:one|option|slot|choice)\b/gi;

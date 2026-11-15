@@ -12,7 +12,7 @@ import { runningWords } from "@/lib/outreach/review-rules";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { attempt, begin, dbFailure, recordId, requireClientAdmin } from "./common";
+import { attempt, begin, dbFailure, recordId, refuseDemo, requireClientAdmin } from "./common";
 import type { ActionResult } from "./result";
 
 const schema = z.object({ client_id: recordId("Choose a client"), filter: segmentFilterSchema });
@@ -21,6 +21,7 @@ const schema = z.object({ client_id: recordId("Choose a client"), filter: segmen
 export async function startWinbackAction(input: { client_id: number; filter: unknown }): Promise<ActionResult<WinbackStarted & { words: string | null }>> {
   return attempt<WinbackStarted & { words: string | null }>(async () => {
     const { data, supabase, userId } = await begin(schema, input);
+    await refuseDemo(supabase, data.client_id); // DS-10 (C551): a typed demo client: before any workflow is made or any contact enrolled
     await requireClientAdmin(supabase, userId, data.client_id);
     try {
       const started = await startWinback(scopedDb(createAdminSupabase(), data.client_id), data.client_id, data.filter, "winback_2", userId);
