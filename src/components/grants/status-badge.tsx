@@ -1,5 +1,5 @@
 import { Archive, CalendarClock, CircleCheck, CircleX, FlaskConical, Landmark, type LucideIcon, TriangleAlert } from "lucide-react";
-import type { GrantStatus } from "@/lib/grants/search";
+import { type GrantStatus, statusReason } from "@/lib/grants/search";
 import { STATUS_WORDS } from "@/lib/grants/status";
 
 // A grant's shown status (spec §6; F4): an icon and STATUS_WORDS' words, never colour alone, with the reason under it in words (visible,
@@ -15,16 +15,10 @@ const LOOK: Readonly<Record<GrantStatus["shown"], { Icon: LucideIcon; tone: stri
   test_data: { Icon: FlaskConical, tone: "bg-warning-soft text-warning" },
 };
 
-/** Why the status reads as it does ("Last verified more than 72 hours ago; last seen Open"), or null. */
-export function statusReason(s: GrantStatus): string | null {
-  if (s.shown === "test_data" || !s.reason) return null;
-  const why = `${s.reason.charAt(0).toUpperCase()}${s.reason.slice(1)}`;
-  return s.shown === "unverified" && s.verification === "stale" ? `${why}; last seen ${STATUS_WORDS[s.underlying]}` : why;
-}
-
-export function StatusBadge({ status }: { status: GrantStatus }) {
+// `lastVerifiedAt` and `timeZone`: the day an Unverified record was last seen as its status ("last seen Open, Nov 10, 2026", spec §6).
+export function StatusBadge({ status, lastVerifiedAt, timeZone }: { status: GrantStatus; lastVerifiedAt: string | null; timeZone: string }) {
   const { Icon, tone } = LOOK[status.shown];
-  const reason = statusReason(status);
+  const reason = statusReason(status, lastVerifiedAt, timeZone);
   return (
     <span className="flex min-w-0 flex-col items-start gap-1">
       <span data-slot="grant-status" className={`inline-flex min-h-6 max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}>

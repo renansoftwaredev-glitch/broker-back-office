@@ -1,6 +1,7 @@
 import { Search, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { FinderFilters } from "@/components/grants/finder-filters";
 import { SourceLine } from "@/components/grants/source-line";
@@ -109,7 +110,7 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
                   </span>
                 ),
               },
-              { header: "Status", phone: "below", className: "md:max-w-56", cell: (r) => <StatusBadge status={r.status} /> },
+              { header: "Status", phone: "below", className: "md:max-w-56", cell: (r) => <StatusBadge status={r.status} lastVerifiedAt={r.lastVerifiedAt} timeZone={client.timezone} /> },
               { header: "Deadline", phone: "meta", className: "md:min-w-44", cell: (r) => r.deadline },
               { header: "Award", phone: "meta", cell: (r) => r.award },
               {
@@ -117,7 +118,7 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
                 phone: "below",
                 cell: (r) => (
                   <span className="text-sm text-muted-foreground">
-                    <SourceLine sourceKey={r.sourceKey} retrievedAt={r.retrievedAt} lastVerifiedAt={r.lastVerifiedAt} timeZone={client.timezone} short />
+                    <SourceLine sourceKey={r.sourceKey} dataOrigin={r.dataOrigin} retrievedAt={r.retrievedAt} lastVerifiedAt={r.lastVerifiedAt} timeZone={client.timezone} short />
                   </span>
                 ),
               },
@@ -143,6 +144,11 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
             </nav>
           )}
         </>
+      ) : query.page > 1 && total > 0 ? (
+        // fix round 1 (Minor 1): an address past the last page (a bookmark, or records that left) offers the last one
+        <EmptyState icon={Search} title="This page is past the last one">
+          {plural(total, "result")} fit on {plural(pages, "page")}. <AppLink href={pageHref(pages)}>Go to page {formatCount(pages)}</AppLink>
+        </EmptyState>
       ) : filtered || query.page > 1 ? (
         <EmptyState icon={Search} title={query.q ? `No grant matches “${query.q}”` : "No grant matches these filters"}>
           Try fewer words or filters. Show other funding types adds loans, contracts and other funding that is not a grant.

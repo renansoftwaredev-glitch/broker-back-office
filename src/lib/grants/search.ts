@@ -12,10 +12,11 @@ import { type DefaultTreeAdapterTypes as T, parseFragment } from "parse5";
 import { z } from "zod";
 import type { Supabase } from "@/lib/actions/common";
 import { allRows } from "@/lib/data/load";
+import { dayIn, formatDateTime } from "@/lib/format";
 import { formatMoneyShort, MAX_VALUE_CENTS } from "@/lib/money";
 import { addDays, localDate } from "@/lib/time";
 import { APPLICANT_CODES } from "./codes";
-import { deadlineWords, grantStatus, type StatusInput } from "./status";
+import { deadlineWords, grantStatus, type StatusInput, STATUS_WORDS } from "./status";
 
 export const FINDER_PAGE = 50;
 export const DETAIL_MAX_AGE_HOURS = 24;
@@ -48,6 +49,8 @@ const dollars = (what: string) =>
   z.preprocess(blank, z.coerce.number({ error: `Enter the ${what} amount in whole dollars` }).int(`Enter the ${what} amount in whole dollars`).min(0, `Enter the ${what} amount in whole dollars`)
     .max(MAX_VALUE_CENTS / 100, `Enter a ${what} amount up to $1,000,000,000`).optional());
 
+const whole = (n: number | undefined): n is number => n !== undefined && Number.isInteger(n) && n >= 0 && n <= MAX_VALUE_CENTS / 100;
+
 export const finderQuerySchema = z
   .object({
     q: text(Q_MAX),
@@ -65,7 +68,8 @@ export const finderQuerySchema = z
     page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
   })
   .superRefine((d, ctx) => {
-    if (d.amount_min !== undefined && d.amount_max !== undefined && d.amount_min > d.amount_max) {
+    // only two amounts that are both valid are compared: a bad one already has its own message (fix round 1, Minor 9)
+    if (whole(d.amount_min) && whole(d.amount_max) && d.amount_min > d.amount_max) {
       ctx.addIssue({ code: "custom", path: ["amount_max"], message: "The highest amount is less than the lowest" });
     }
   });
@@ -107,6 +111,7 @@ export type FinderRow = {
   award: string;
   funding: string | null; // "Not a grant: loan"; null for a grant
   sourceKey: string;
+  dataOrigin: string;
   retrievedAt: string;
   lastVerifiedAt: string | null;
 };
@@ -127,12 +132,15 @@ const superset = (statuses: readonly FinderStatus[]) => (Object.keys(SUPERSET) a
 type ListRecord = { id: number; content_hash: string } & Record<string, unknown>;
 type Reviewed = Map<string, { at: string; tz: string }>;
 
-// The funder's stated deadlines from the agency's approved requirement reviews, by record and version (spec §4.4: a new version voids one).
-export async function reviewedDeadlines(supabase: Supabase, agencyId: number): Promise<Reviewed> {
+// The funder's stated deadlines from the agency's approved requirement reviews, by record and version (spec §4.4: a new version voids one):
+// of the records `ids` names (a page's), or of every record (a status filter decides on all of its candidates).
+export async function reviewedDeadlines(supabase: Supabase, agencyId: number, ids?: number[]): Promise<Reviewed> {
   const found = await allRows(
-    (from, to) =>
-      supabase.from("grant_requirement_reviews").select("id, opportunity_id, content_hash, deadline_at, deadline_tz").eq("owner_agency_id", agencyId)
-        .not("approved_at", "is", null).not("deadline_at", "is", null).order("id").range(from, to),
+    (from, to) => {
+      const query = supabase.from("grant_requirement_reviews").select("id, opportunity_id, content_hash, deadline_at, deadline_tz").eq("owner_agency_id", agencyId)
+        .not("approved_at", "is", null).not("deadline_at", "is", null);
+      return (ids ? query.in("opportunity_id", ids) : query).order("id").range(from, to);
+    },
     "load the reviewed deadlines",
   );
   return new Map(found.flatMap((r) => (r.deadline_at && r.deadline_tz ? [[`${r.opportunity_id}:${r.content_hash}`, { at: r.deadline_at, tz: r.deadline_tz }] as const] : [])));
@@ -172,9 +180,15 @@ export async function searchOpportunities(supabase: Supabase, q: FinderQuery, { 
 
   if (q.status.length === 0) {
     const { data, count, error } = await filtered(true).range(from, from + FINDER_PAGE - 1);
+    if (error?.code === "PGRST103") {
+      // a page past the last one (a bookmark, or records that left): none on it, and the real total, so the page offers the last one
+      const head = await filtered(true).range(0, 0);
+      if (head.error) throw new Error(`Could not count the grants (database error ${head.error.code ?? "unknown"})`);
+      return { rows: [], total: head.count ?? 0 };
+    }
     if (error) throw new Error(`Could not search the grants (database error ${error.code ?? "unknown"})`);
     const found = (data ?? []) as unknown as ListRecord[];
-    const reviewed = found.length > 0 ? await reviewedDeadlines(supabase, agencyId) : new Map();
+    const reviewed = found.length > 0 ? await reviewedDeadlines(supabase, agencyId, found.map((r) => r.id)) : new Map();
     return { rows: found.map((r) => finderRow(r, reviewed, now)), total: count ?? 0 };
   }
   // shortcut: every row the database narrows to is read and decided here, then paged; past a few thousand records, move grantStatus into SQL
@@ -187,8 +201,8 @@ export async function searchOpportunities(supabase: Supabase, q: FinderQuery, { 
 function finderRow(r: ListRecord, reviewed: Reviewed, now: Date): FinderRow {
   const input = statusInput(r, reviewed);
   const s = r as unknown as {
-    source_key: string; record_type: string; title: string; funder_name: string | null; instruments: string[]; is_grant: boolean; award_floor_cents: number | null;
-    award_ceiling_cents: number | null; retrieved_at: string; last_verified_at: string | null;
+    source_key: string; data_origin: string; record_type: string; title: string; funder_name: string | null; instruments: string[]; is_grant: boolean;
+    award_floor_cents: number | null; award_ceiling_cents: number | null; retrieved_at: string; last_verified_at: string | null;
   };
   return {
     id: r.id,
@@ -199,6 +213,7 @@ function finderRow(r: ListRecord, reviewed: Reviewed, now: Date): FinderRow {
     award: awardWords(s.award_floor_cents, s.award_ceiling_cents),
     funding: fundingLabel(s.instruments, s.is_grant, s.record_type),
     sourceKey: s.source_key,
+    dataOrigin: s.data_origin,
     retrievedAt: s.retrieved_at,
     lastVerifiedAt: s.last_verified_at,
   };
@@ -223,6 +238,45 @@ export function awardWords(floor: number | null, ceiling: number | null): string
   if (ceiling !== null) return `Up to ${formatMoneyShort(ceiling)}`;
   if (floor !== null) return `From ${formatMoneyShort(floor)}`;
   return "Not stated";
+}
+
+/** Why the status reads as it does ("Last verified more than 72 hours ago; last seen Open, Nov 10, 2026"), or null (spec §6). */
+export function statusReason(s: GrantStatus, lastVerifiedAt: string | null, timeZone: string): string | null {
+  if (s.shown === "test_data" || !s.reason) return null;
+  const why = `${s.reason.charAt(0).toUpperCase()}${s.reason.slice(1)}`;
+  if (s.shown !== "unverified" || s.verification !== "stale") return why;
+  return `${why}; last seen ${STATUS_WORDS[s.underlying]}${lastVerifiedAt ? `, ${dayIn(lastVerifiedAt, timeZone)}` : ""}`;
+}
+
+type Provenance = { source_key: string; data_origin: string };
+
+/**
+ * Where a record comes from, in words (spec §6 provenance; F4; fix round 1, Minors 2 and 3). Test data never names a real source: it says
+ * "Test data", as its banner does. A staff-entered record was entered by staff. `short`: the day only, for a list row.
+ */
+export function sourceLineWords(r: Provenance & { retrieved_at: string; last_verified_at: string | null }, timeZone: string, short = false): string {
+  const when = short ? dayIn(r.retrieved_at, timeZone) : formatDateTime(r.retrieved_at, timeZone);
+  if (r.data_origin !== "live") return `Test data, loaded ${when}`; // never verified (the table's check)
+  const from = r.source_key === "staff" ? `Entered by staff on ${when}` : `From ${sourceName(r.source_key)}, retrieved ${when}`;
+  return r.last_verified_at ? `${from}, last verified ${dayIn(r.last_verified_at, timeZone)}` : from;
+}
+
+/** The words a grant's page uses for its record's origin: who changed it, its official link, no change yet, and its source-field rules. */
+export function originWords(r: Provenance): { subject: string; link: string; unchanged: string; fields: string } {
+  if (r.data_origin !== "live") {
+    return { subject: "The test data", link: "The address in the test record", unchanged: "No change recorded since the test data was loaded.", fields: "From the test record's own fields" };
+  }
+  if (r.source_key === "staff") return { subject: "Staff", link: "The official page", unchanged: "No change recorded since it was entered.", fields: "From the record's own fields" };
+  const source = sourceName(r.source_key);
+  return { subject: source, link: `The record on ${source}`, unchanged: `No change recorded since ${source} first gave this record.`, fields: `From the ${source} record's own fields` };
+}
+
+/** Where a requirement comes from and its review state. A rule approved for an older version of the record counts as waiting (T13-l). */
+export function requirementState(q: { origin: string; review_state: string; approved_hash: string | null }, contentHash: string, fields: string): string {
+  if (q.origin === "source_field") return fields;
+  const who = q.origin === "document_extract" ? "Drafted from an official document" : "Entered by staff";
+  if (q.review_state !== "approved") return `${who}, waiting for review`;
+  return q.approved_hash === contentHash ? `${who}, approved` : `${who}, approved for an earlier version: waiting for review again`;
 }
 
 /** A Grants.gov record read in full more than DETAIL_MAX_AGE_HOURS ago (or never) is read again; test data and other sources never are (F4). */

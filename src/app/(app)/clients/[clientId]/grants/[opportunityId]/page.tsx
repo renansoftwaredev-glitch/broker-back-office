@@ -16,7 +16,7 @@ import { whatChanged } from "@/lib/grants/check-service";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
 import { loadGrant, loadWorkspaceNames } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
-import { awardWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, plainText, sourceName, sourceText } from "@/lib/grants/search";
+import { awardWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
 import { deadlineWords, effectiveDeadline, grantStatus, type StatusInput, STATUS_WORDS } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -65,6 +65,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   const due = effectiveDeadline(input);
   const closedOn = due ? dateWords(localDate(due.at, due.tz ?? "America/New_York")) : r.close_date ? dateWords(r.close_date) : null;
   const source = sourceName(r.source_key);
+  const origin = originWords(r); // test data never names a real source; staff records read as staff's (fix round 1, Minors 2 and 3)
   const official = httpsUrl(r.official_url);
   const moreInfo = httpsUrl(r.additional_info_url);
   const attachments = (Array.isArray(r.attachments) ? r.attachments : []).map((a) => {
@@ -83,7 +84,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         back={{ href: base, label: "Grant Finder" }}
         title={plainText(r.title)}
         intro={[plainText(r.funder_name), r.opportunity_number && `Opportunity ${r.opportunity_number}`].filter(Boolean).join(" · ") || undefined}
-        meta={<SourceLine sourceKey={r.source_key} retrievedAt={r.retrieved_at} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />}
+        meta={<SourceLine sourceKey={r.source_key} dataOrigin={r.data_origin} retrievedAt={r.retrieved_at} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />}
       />
       {testData && (
         <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
@@ -98,7 +99,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
 
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Section id="status" title="Status and deadline">
-          <StatusBadge status={status} />
+          <StatusBadge status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />
           <p className="text-sm">{program ? "A program, not an opportunity: it has no deadline of its own." : deadlineWords(input, source)}</p>
           {r.close_date_text && <p className="text-sm text-muted-foreground">The source&apos;s own words: “{plainText(r.close_date_text)}”</p>}
           <div className="border-t pt-4">
@@ -164,7 +165,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         )}
         {(official || moreInfo) && (
           <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
-            {official && <SourceLink href={official}>The record on {source}</SourceLink>}
+            {official && <SourceLink href={official}>{origin.link}</SourceLink>}
             {moreInfo && <SourceLink href={moreInfo}>More from the funder</SourceLink>}
           </div>
         )}
@@ -201,9 +202,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
           <ul className="flex flex-col">
             {requirements.map((q) => {
               const cite = httpsUrl(q.citation_url);
-              const state = q.origin === "source_field" ? `From the ${source} record's own fields`
-                : q.review_state === "pending" ? "Entered by staff, waiting for review"
-                : q.approved_hash === r.content_hash ? "Entered by staff, approved" : "Entered by staff, approved for an earlier version: waiting for review again";
+              const state = requirementState(q, r.content_hash, origin.fields);
               return (
                 <li key={q.id} className="flex min-w-0 flex-col gap-1 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
                   <p className="text-sm font-medium [overflow-wrap:anywhere]">{q.requirement_text}</p>
@@ -225,7 +224,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
           <ul className="flex flex-col">
             {changes.map((c) => (
               <li key={c.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
-                <p className="text-sm">{whatChanged("opportunity_change", { fields: c.fields, detected_at: c.detected_at, source })}</p>
+                <p className="text-sm">{whatChanged("opportunity_change", { fields: c.fields, detected_at: c.detected_at, source: origin.subject })}</p>
                 {c.fields.includes("close_date") && (
                   <p className="text-sm text-muted-foreground">
                     Close date: {c.before_close ? dateWords(c.before_close) : "not stated"} to {c.after_close ? dateWords(c.after_close) : "not stated"}
@@ -235,7 +234,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground">No change recorded since {source} first gave this record.</p>
+          <p className="text-sm text-muted-foreground">{origin.unchanged}</p>
         )}
       </Section>
     </div>

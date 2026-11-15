@@ -133,7 +133,8 @@ test.describe.serial("grant finder", () => {
     await expect(grant).toContainText(deadlineWords({ close_date: movedClose, close_at: null, close_time_basis: "unknown" }, "Grants.gov"));
     await expect(grant).toContainText("time not stated");
     await expect(grant).toContainText("$10,000 to $50,000");
-    await expect(grant).toContainText("From Grants.gov, retrieved");
+    await expect(grant).toContainText("Test data, loaded"); // never a real source's (fix round 1, Minor 2)
+    await expect(grant).not.toContainText("From Grants.gov");
     await neverLive(grant);
     await expect(row(page, LOAN)).toHaveCount(0);
 
@@ -177,7 +178,9 @@ test.describe.serial("grant finder", () => {
     const main = page.getByRole("main");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(GRANT);
     await expect(main.getByRole("note").filter({ hasText: TEST_DATA })).toBeVisible(); // the banner (F4)
-    await expect(main).toContainText("From Grants.gov, retrieved");
+    await expect(main).toContainText("Test data, loaded"); // the source line agrees with the banner (fix round 1, Minor 2)
+    await expect(main).not.toContainText("From Grants.gov");
+    await expect(main.getByRole("link", { name: "The address in the test record" })).toHaveAttribute("href", "https://grants.gov/search-results-detail/e2e-finder-grant");
     await expect(main).toContainText(deadlineWords({ close_date: movedClose, close_at: null, close_time_basis: "unknown" }, "Grants.gov"));
 
     // the source's HTML as plain paragraphs: entities read, tags and the script gone (T15 Minor 7)
@@ -193,9 +196,10 @@ test.describe.serial("grant finder", () => {
     const applicants = rules.getByRole("listitem").filter({ hasText: "Eligible applicant codes: 23" });
     await expect(applicants.getByRole("link", { name: "Grants.gov field: Eligible Applicants" })).toHaveAttribute("href", "https://grants.gov/search-results-detail/e2e-finder-grant");
     await expect(rules.getByRole("listitem").filter({ hasText: "Award floor: $10,000.00; Award ceiling: $50,000.00" })).toContainText("Can be adjusted");
+    await expect(applicants).toContainText("From the test record's own fields");
 
     const history = main.getByRole("region", { name: "Change history" });
-    await expect(history).toContainText("Grants.gov changed the close date on");
+    await expect(history).toContainText("The test data changed the close date on");
     await expect(history).toContainText(`Close date: ${dateWords(firstClose)} to ${dateWords(movedClose)}`);
 
     // R1: owners and admins reach every workspace of the client

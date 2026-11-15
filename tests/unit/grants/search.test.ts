@@ -4,7 +4,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import {
-  awardWords, detailDue, FINDER_PAGE, finderQuerySchema, fundingLabel, httpsUrl, parseFinderQuery, plainText, searchOpportunities, sourceName, sourceText,
+  awardWords, detailDue, FINDER_PAGE, finderQuerySchema, fundingLabel, httpsUrl, originWords, parseFinderQuery, plainText, requirementState, searchOpportunities,
+  sourceLineWords, sourceName, sourceText, statusReason,
 } from "@/lib/grants/search";
 
 // the service-role client queueDetailFetch makes: the grant_jobs read it filters, and the queue calls it makes
@@ -52,6 +53,10 @@ describe("finderQuerySchema", () => {
 });
 
 describe("parseFinderQuery", () => {
+  it("says one thing about one bad amount (fix round 1, Minor 9)", () => {
+    expect(parseFinderQuery({ amount_min: "100", amount_max: "-1" }).problems).toEqual(["Enter the highest amount in whole dollars. It is left out of the search."]);
+    expect(parseFinderQuery({ amount_min: "abc", amount_max: "10" }).problems).toEqual(["Enter the lowest amount in whole dollars. It is left out of the search."]);
+  });
   it("drops a field that does not parse and says why only for the amounts a person typed", () => {
     const { query, problems } = parseFinderQuery({ q: "ovens", status: "nonsense", amount_min: "9000", amount_max: "10", page: "-3", source: "elsewhere" });
     expect(query).toEqual({ q: "ovens", status: [], applicant: [], funder: "", other_types: false, page: 1, amount_min: 9000 });
@@ -63,11 +68,12 @@ describe("parseFinderQuery", () => {
 });
 
 // A stand-in for the Supabase client: every call is recorded and returns the same builder, which resolves to no rows.
-function fake() {
+// `answers`: what each awaited query gets, in order (then no rows).
+function fake(answers: unknown[] = []) {
   const calls: string[] = [];
   const builder: Record<string, unknown> = new Proxy({}, {
     get(_, name: string) {
-      if (name === "then") return (resolve: (v: unknown) => void) => resolve({ data: [], count: 0, error: null });
+      if (name === "then") return (resolve: (v: unknown) => void) => resolve(answers.shift() ?? { data: [], count: 0, error: null });
       return (...args: unknown[]) => {
         calls.push(`${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`);
         return builder;
@@ -115,6 +121,27 @@ describe("searchOpportunities", () => {
     expect(calls.some((c) => c.startsWith('or("is_grant'))).toBe(false);
   });
 
+  it("a page past the last one is empty, with the real total (fix round 1, Minor 1)", async () => {
+    const { calls, supabase } = fake([{ data: null, count: null, error: { code: "PGRST103" } }, { data: [], count: 120, error: null }]);
+    expect(await searchOpportunities(supabase, finderQuerySchema.parse({ page: "9" }), { agencyId: 4, now })).toEqual({ rows: [], total: 120 });
+    expect(calls).toContain(`range(${8 * FINDER_PAGE}, ${9 * FINDER_PAGE - 1})`);
+    expect(calls).toContain("range(0, 0)");
+  });
+
+  it("reads the reviewed deadlines of the shown records only (fix round 1, Minor 6)", async () => {
+    const shown = {
+      id: 5, content_hash: "h5", source_key: "grants_gov", record_type: "opportunity", data_origin: "live", title: "Ovens &amp; mixers", funder_name: null, instruments: ["grant"],
+      is_grant: true, source_status: "posted", close_date: "2026-12-20", close_at: null, close_tz: null, close_time_basis: "unknown", rolling: false, archive_date: null,
+      award_floor_cents: null, award_ceiling_cents: null, last_verified_at: "2026-11-15T07:00:00Z", retrieved_at: "2026-11-15T07:00:00Z", review_state: null, recheck_due: null,
+    };
+    const review = { id: 1, opportunity_id: 5, content_hash: "h5", deadline_at: "2026-12-20T22:00:00Z", deadline_tz: "America/New_York" };
+    const { calls, supabase } = fake([{ data: [shown], count: 1, error: null }, { data: [review], error: null }]);
+    const { rows, total } = await searchOpportunities(supabase, finderQuerySchema.parse({}), { agencyId: 4, now });
+    expect(calls).toContain('in("opportunity_id", [5])');
+    expect(total).toBe(1);
+    expect(rows[0]).toMatchObject({ title: "Ovens & mixers", deadline: "Closes Dec 20, 2026, 5:00 PM ET (stated by the funder)" });
+  });
+
   it("filters by status on the shown status: test data never counts as open", async () => {
     const { calls, supabase } = fake();
     await searchOpportunities(supabase, finderQuerySchema.parse({ status: ["open", "test_data"] }), { agencyId: 4, now });
@@ -154,6 +181,54 @@ describe("words", () => {
     expect(awardWords(1_000_000, null)).toBe("From $10,000");
     expect(awardWords(5_000_000, 5_000_000)).toBe("$50,000");
     expect(awardWords(null, null)).toBe("Not stated");
+  });
+});
+
+describe("provenance words (fix round 1, Minors 2, 3, 4)", () => {
+  const at = "2026-11-15T13:02:00Z";
+  it("never names a real source for test data, which says Test data as its banner does", () => {
+    for (const data_origin of ["fixture", "simulated"]) {
+      expect(sourceLineWords({ source_key: "grants_gov", data_origin, retrieved_at: at, last_verified_at: null }, "America/Chicago")).toBe("Test data, loaded Nov 15, 2026, 7:02 AM CST");
+      expect(originWords({ source_key: "grants_gov", data_origin })).toEqual({
+        subject: "The test data", link: "The address in the test record", unchanged: "No change recorded since the test data was loaded.", fields: "From the test record's own fields",
+      });
+    }
+    expect(sourceLineWords({ source_key: "grants_gov", data_origin: "fixture", retrieved_at: at, last_verified_at: null }, "America/Chicago", true)).toBe("Test data, loaded Nov 15, 2026");
+  });
+  it("says a live record's source, when it was retrieved and last verified", () => {
+    expect(sourceLineWords({ source_key: "grants_gov", data_origin: "live", retrieved_at: at, last_verified_at: at }, "America/Chicago")).toBe(
+      "From Grants.gov, retrieved Nov 15, 2026, 7:02 AM CST, last verified Nov 15, 2026",
+    );
+    expect(originWords({ source_key: "sam_listings", data_origin: "live" })).toEqual({
+      subject: "SAM.gov Assistance Listings", link: "The record on SAM.gov Assistance Listings", unchanged: "No change recorded since SAM.gov Assistance Listings first gave this record.",
+      fields: "From the SAM.gov Assistance Listings record's own fields",
+    });
+  });
+  it("words a staff-entered record as entered by staff", () => {
+    expect(sourceLineWords({ source_key: "staff", data_origin: "live", retrieved_at: at, last_verified_at: null }, "America/Chicago", true)).toBe("Entered by staff on Nov 15, 2026");
+    expect(originWords({ source_key: "staff", data_origin: "live" })).toMatchObject({ subject: "Staff", link: "The official page", unchanged: "No change recorded since it was entered." });
+  });
+  it("says where each requirement comes from and its review state", () => {
+    const fields = "From the Grants.gov record's own fields";
+    expect(requirementState({ origin: "source_field", review_state: "approved", approved_hash: null }, "h2", fields)).toBe(fields);
+    expect(requirementState({ origin: "staff", review_state: "pending", approved_hash: null }, "h2", fields)).toBe("Entered by staff, waiting for review");
+    expect(requirementState({ origin: "staff", review_state: "approved", approved_hash: "h2" }, "h2", fields)).toBe("Entered by staff, approved");
+    expect(requirementState({ origin: "staff", review_state: "approved", approved_hash: "h1" }, "h2", fields)).toBe("Entered by staff, approved for an earlier version: waiting for review again");
+    expect(requirementState({ origin: "document_extract", review_state: "pending", approved_hash: null }, "h2", fields)).toBe("Drafted from an official document, waiting for review");
+    expect(requirementState({ origin: "document_extract", review_state: "approved", approved_hash: "h2" }, "h2", fields)).toBe("Drafted from an official document, approved");
+  });
+});
+
+describe("statusReason (fix round 1, Minor 5)", () => {
+  const stale = { shown: "unverified", underlying: "open", reason: "last verified more than 72 hours ago", verification: "stale" } as const;
+  it("gives a stale record's last-seen status with its date", () => {
+    expect(statusReason(stale, "2026-11-10T15:00:00Z", "America/Chicago")).toBe("Last verified more than 72 hours ago; last seen Open, Nov 10, 2026");
+    expect(statusReason(stale, null, "America/Chicago")).toBe("Last verified more than 72 hours ago; last seen Open");
+  });
+  it("gives other reasons as they are, and none for test data", () => {
+    expect(statusReason({ shown: "unverified", underlying: "open", reason: "closes today, time unknown", verification: "closes_today_time_unknown" }, null, "UTC")).toBe("Closes today, time unknown");
+    expect(statusReason({ shown: "test_data", underlying: "open", reason: "Test data: not a real funding opportunity", verification: "test_data" }, null, "UTC")).toBeNull();
+    expect(statusReason({ shown: "open", underlying: "open", reason: null, verification: "verified" }, null, "UTC")).toBeNull();
   });
 });
 
