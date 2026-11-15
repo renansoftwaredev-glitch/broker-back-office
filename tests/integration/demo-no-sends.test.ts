@@ -21,6 +21,7 @@ import { startCall } from "@/lib/actions/calls";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { requestPayment, sendEstimate, sendInvoice } from "@/lib/actions/payments";
 import { sendForSignature, sendFromTemplate, startBulkSend } from "@/lib/actions/signing";
+import { startWinbackAction } from "@/lib/actions/winback";
 import { oneOffWords, readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import { DEMO_WORDS } from "@/lib/demo/words";
 import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
@@ -167,6 +168,21 @@ test("a send that comes through no action (the engine's, Auto-pilot's, a series'
   }
   expect(sms.sent).toEqual([]);
   expect(await count("messages", demo.id)).toBe(0);
+});
+
+// Task DS-10 (C551): Start win-back on a demo client is refused first, for every role, so no workflow is made and no contact enrolled (the
+// gate would block each email, but the start itself would already have run). The client has the campaigns module and a customer to email.
+test("Start win-back on a demo client is refused for the owner, an admin and a staff member: no workflow, no enrollment", async () => {
+  const demo = await client("DS-10 win-back", true);
+  await fx.ownAccount(demo.id); // the campaigns module
+  ok(await admin.from("consents").insert({ client_id: demo.id, contact_id: demo.contact, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "marketing consent");
+  const people = { owner: await fx.member("owner"), admin: await fx.member("admin"), staff: await fx.member("staff", [demo.id]) };
+  for (const [role, member] of Object.entries(people)) {
+    expect(await as(member, () => startWinbackAction({ client_id: demo.id, filter: { all: [] } })), role).toEqual({ ok: false, error: REFUSED });
+  }
+  for (const table of ["workflows", "enrollments"] as const) {
+    expect((await admin.from(table).select("id", { count: "exact", head: true }).eq("client_id", demo.id)).count, table).toBe(0);
+  }
 });
 
 test("a plain client's sends still go, for the same staff member", async () => {

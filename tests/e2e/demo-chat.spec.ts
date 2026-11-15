@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { SERIES_WORDS } from "@/lib/calendars/series";
 import { claimProblems } from "@/lib/funding/claims";
 import { DEMO_WORDS } from "@/lib/demo/words";
 import { TRADE_FACTS } from "@/lib/demo/trades";
@@ -7,7 +8,7 @@ import { LINES } from "@/lib/receptionist/lines";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedCallingClient, seedDemoProspect, setCallMode, signedUp } from "./users";
+import { bookSeries, createPackClient, deleteClientsNamed, deleteUserByEmail, putOnPlan, seedCallingClient, seedDemoProspect, setCallMode, signedUp } from "./users";
 
 // Task DS-3 (demo spec §2 D-f to D-h, §5 Flow B, §8, §9 DS-3): Try it, the typed demo chat, with real input only (typing, clicks, keys).
 // The four code-first lines need no model: "how much to fix a furnace?" (the fee, not the urgent offer, with HVAC's prefilled urgent words),
@@ -79,6 +80,33 @@ async function bookSendsNothing(page: Page, where: Locator) {
   await expect(dialog.getByRole("region", { name: "Send a one-time link" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+}
+// DS-10 (C549): the draft invoice's Change opens the editor, which saves but sends nothing: no Save and send, and the reason in its place
+async function changeSendsNothing(page: Page) {
+  await page.getByRole("region", { name: "Invoices" }).getByRole("button", { name: /^Actions for / }).click();
+  await page.getByRole("menuitem", { name: /^Change / }).click();
+  const editor = page.getByRole("dialog");
+  await expect(editor.getByRole("button", { name: "Save draft" })).toBeVisible();
+  await expect(editor.getByText(NO_LIVE)).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Save and send" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+}
+// DS-10 (C551): Payments' New invoice, Documents' Send to many (and its page, opened by its address) and Win-back's Start, each with the
+// reason in its place on a demo client (`demo`), or there on any other client
+async function pageSends(page: Page, id: number, demo: boolean) {
+  const at = async (path: string, heading: string) => {
+    await page.goto(`/clients/${id}${path}`);
+    await hydrated(page);
+    await expect(page.getByRole("heading", { name: heading, exact: true }).first()).toBeVisible();
+    await expect(page.getByText(NO_LIVE)).toHaveCount(demo ? 1 : 0);
+  };
+  await at("/invoices", "Payments");
+  await expect(page.getByRole("button", { name: "New invoice" })).toHaveCount(demo ? 0 : 1);
+  await at("/documents", "Documents");
+  await expect(page.getByRole("link", { name: "Send to many" })).toHaveCount(demo ? 0 : 1);
+  await at("/documents/bulk/new", "Send to many");
+  await at("/win-back?audience=no_visit", "Who it reaches");
 }
 // DS-9 fix round 1 (EN846 I1): a demo contact with a deal, a draft invoice on that deal and a missed call, whose conversation the inbox opens
 function seedDemoRecords(first: string, phone: string): { contact: number; deal: number; conversation: number } {
@@ -257,7 +285,7 @@ test.describe.serial("the typed demo chat", () => {
   for (const role of ["owner", "admin", "staff"] as const) {
     const who = { owner: "the owner", admin: "an admin", staff: "an assigned staff member" }[role];
     test(`${who} on a demo client's contact, deal and thread: no call or send, the reason in their place`, async ({ page }) => {
-      test.setTimeout(240_000);
+      test.setTimeout(360_000); // DS-10: and the editor, a repeating visit's Cancel and four more pages
       await page.setViewportSize({ width: 1440, height: 1000 });
       const member = role === "owner" ? owner : await signedUp(role === "admin" ? adminEmail : staffEmail, { role, clientIds: role === "staff" ? [clientId] : [] });
       const first = { owner: "Rae", admin: "Sol", staff: "Ty" }[role];
@@ -274,6 +302,7 @@ test.describe.serial("the typed demo chat", () => {
       await expect(page.getByRole("heading", { level: 1, name: first })).toBeVisible();
       await noLiveSends(page);
       await axe(page);
+      await changeSendsNothing(page);
       if (books) await bookSendsNothing(page, page.getByRole("region", { name: "Appointments" }));
 
       await page.goto(`/clients/${clientId}/opportunities/${deal}`);
@@ -286,6 +315,21 @@ test.describe.serial("the typed demo chat", () => {
         await page.goto(`/clients/${clientId}/calendar`);
         await hydrated(page);
         await bookSendsNothing(page, page.getByRole("main"));
+        // DS-10 (C549): a repeating visit's Cancel in the panel tells no one (a weekday 9 days on, 11 AM or 1 PM in Chicago, either offset)
+        const day = new Date(Date.now() + 9 * 86_400_000);
+        while (day.getUTCDay() === 0 || day.getUTCDay() === 6) day.setUTCDate(day.getUTCDate() + 1);
+        day.setUTCHours(role === "owner" ? 17 : 19, 0, 0, 0);
+        const calendar = sql<{ id: number }>(`select id from public.calendars where client_id = ${clientId} and slug = 'service-visits'`)[0]!.id;
+        const visit = await bookSeries(owner, calendar, contact, day);
+        await page.goto(`/clients/${clientId}/calendar?date=${day.toISOString().slice(0, 10)}&open=${visit}`);
+        await hydrated(page);
+        await page.locator("aside[aria-labelledby='appointment-name']").getByRole("button", { name: "Cancel", exact: true }).click();
+        const cancel = page.getByRole("dialog");
+        await expect(cancel.getByText(SERIES_WORDS.scope)).toBeVisible(); // a repeating visit's cancel
+        await expect(cancel.getByText(NO_LIVE)).toBeVisible();
+        await expect(cancel.getByRole("checkbox", { name: /^Tell / })).toHaveCount(0);
+        await cancel.getByRole("button", { name: "Keep it" }).click();
+        await expect(cancel).toHaveCount(0);
       }
 
       await page.goto(`/clients/${clientId}/conversations?c=${conversation}`);
@@ -297,6 +341,7 @@ test.describe.serial("the typed demo chat", () => {
       await expect(page.getByText(NO_LIVE)).toHaveCount(2); // in place of Call <first> and of the composer
       await axe(page);
       if (books) await bookSendsNothing(page, page.getByRole("complementary", { name: `About ${first}` }));
+      await pageSends(page, clientId, true);
     });
   }
 
@@ -305,7 +350,10 @@ test.describe.serial("the typed demo chat", () => {
     test(`a client with no demo prospect keeps every call and send on its contact page (${role})`, async ({ page }) => {
       test.setTimeout(120_000);
       await page.setViewportSize({ width: 1440, height: 1000 });
-      plainId ||= await createPackClient(owner, PLAIN, "hvac");
+      if (!plainId) {
+        plainId = await createPackClient(owner, PLAIN, "hvac");
+        await putOnPlan(plainId, { plan_key: "starter" }); // DS-10: Win-back's campaigns module, as the demo client has
+      }
       const member = role === "owner" ? owner : await signedUp(adminEmail, { role: "admin" });
       const contact = sql<{ id: number }>(`insert into public.contacts (client_id, first_name, phone) values (${plainId}, 'Pat', '+1610555014${role === "owner" ? 2 : 3}') returning id`)[0]!.id;
       await loginWithMfa(page, member);
@@ -314,6 +362,7 @@ test.describe.serial("the typed demo chat", () => {
       // DS-9 (C541): and every other send
       for (const send of liveSends(page)) await expect(send).toBeVisible();
       await expect(page.getByText(NO_LIVE)).toHaveCount(0);
+      await pageSends(page, plainId, false); // DS-10 (C551)
     });
   }
 });

@@ -39,3 +39,21 @@ test("a typed demo client's Book dialog sends nothing and says why", () => {
   expect(book(true)).toContain(DEMO_WORDS.noLive);
   expect(moveSeries(true)).not.toContain("Tell Dana Reyes");
 });
+
+// Task DS-10 (C549): the reason shows only where a send was taken out. A moved repeating visit loses its Tell, so the reason stands in for
+// it; a held series has no Tell anyway (Confirm new bookers), and a single visit's Move never had a send.
+const move = (series: boolean, held = false) =>
+  renderToStaticMarkup(
+    createElement(BookDialog, {
+      ctx: ctx(true),
+      move: { id: 5, who: "Dana Reyes", calendarId: 9, member: "", serviceId: null, startsAt: "2026-11-18T15:00:00Z", series, held },
+      onClose: () => undefined,
+      onDone: () => undefined,
+    }),
+  );
+
+test("a typed demo client's Move says why only where it took out the series' Tell", () => {
+  expect(move(true)).toContain(DEMO_WORDS.noLive);
+  expect(move(false)).not.toContain(DEMO_WORDS.noLive);
+  expect(move(true, true)).not.toContain(DEMO_WORDS.noLive);
+});

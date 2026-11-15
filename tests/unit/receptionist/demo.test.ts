@@ -424,6 +424,74 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
       expect(call.said[1]!.at(-1), line).toBe(TIMES_READ[0]);
     }
   });
+
+  // Task DS-10 (C554): Release 10.2's live chat ended at the first no to the read-back. The typed demo offers the other times code read, once,
+  // in code's words; a second no is the model's, as before (it ends the chat politely). Voice keeps its own path: the model answers the no.
+  const scripted = (answers: ReceptionistEvent[][], slots = OFFER) => {
+    const model = vi.fn<TextIO["model"]>(async function* () {
+      const next = answers.shift();
+      if (next === undefined) throw new Error("the model was not expected here");
+      yield* next;
+    });
+    const tools: ToolRequest[] = [];
+    let clock = NOW;
+    const io: TextIO = { model, tool: async (r) => (tools.push(r), r.name === "find_times" ? { ok: true, slots } : { ok: true }), now: () => (clock += 100) };
+    return { model, tools, io };
+  };
+  const PICKED = "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.";
+  const AT_NINE = "That's Monday at 9 AM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?";
+  const OTHERS = "No problem. I also have Friday at 4 PM or Monday at 12 PM. Would one of those work?";
+  const BYE = says("Okay, no booking has been made.", "Thanks for chatting with us. Goodbye.");
+
+  it("C554: a no to the read-back offers the other times once, with no model call; a second no is the model's", async () => {
+    const { model, tools, io } = scripted([BYE]);
+    const call = await chat([WATER_HEATER, PICKED, "No, not now, thanks", "No thanks"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([TIMES_READ, [AT_NINE], [OTHERS], ["Okay, no booking has been made.", "Thanks for chatting with us. Goodbye."]]);
+    expect(model).toHaveBeenCalledTimes(1); // the second no only
+    expect(tools.map((r) => r.name)).toEqual(["find_times"]);
+  });
+
+  it("C554: after the offer a time is picked and read back; a no to that read-back is the model's, with no second offer", async () => {
+    const { model, tools, io } = scripted([says("Okay, no booking has been made.")]);
+    const call = await chat([WATER_HEATER, PICKED, "No", "Monday at 12 works", "12 Orchard Lane in Alburtis", "Nope"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([
+      TIMES_READ,
+      [AT_NINE],
+      [OTHERS],
+      [LINES.address], // the address said no to is let go (EN832 M4), so it is asked for again
+      [LINES.thanks, "That's Monday at 12 PM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"],
+      ["Okay, no booking has been made."],
+    ]);
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(tools.some((r) => r.name === "book" || r.name === "set_field")).toBe(false);
+  });
+
+  it("C554: a no that asks for something else, a question or no no at all is the model's; a yes after the offer books the time picked", async () => {
+    for (const line of ["No, do you have anything on Wednesday?", "No, Tuesday instead", "No?", "Thanks"]) {
+      const elsewhere = scripted([says("Let me check for you.")]);
+      const other = await chat([WATER_HEATER, PICKED, line], ctx, elsewhere.io, initialState(), NOW);
+      expect(other.said.at(-1), line).toEqual(["Let me check for you."]);
+    }
+    const { model, tools, io } = scripted([]);
+    const call = await chat([WATER_HEATER, PICKED, "No", "Friday at 4 works. I'm at 12 Orchard Lane in Alburtis.", "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said.slice(2)).toEqual([[OTHERS], ["That's Friday at 4 PM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"], [LINES.booked("Friday at 4 PM")]]);
+    expect(model).not.toHaveBeenCalled();
+    expect(tools.find((r) => r.name === "book")).toMatchObject({ input: { choice: 1 }, slot: OFFER[0] });
+  });
+
+  it("C554: with no other time read, a no to the read-back is the model's", async () => {
+    const { model, io } = scripted([says("Okay, no booking has been made.")], [OFFER[1]!]);
+    const call = await chat([WATER_HEATER, PICKED, "No"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([["I have Monday at 9 AM."], [AT_NINE], ["Okay, no booking has been made."]]);
+    expect(model).toHaveBeenCalledTimes(1);
+  });
+
+  it("C554: voice keeps its own path: a no to the read-back goes to the model", async () => {
+    const { model, io } = scripted([asks("find_times", { service: "Diagnostic visit" }), says("Okay.")]);
+    const call = await chat([WATER_HEATER, PICKED, "No, not now, thanks"], { ...ctx, codeTimes: false }, io, initialState(), NOW);
+    expect(call.said).toEqual([TIMES_READ, [AT_NINE], ["Okay."]]);
+    expect(model).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("site_facts (§4.5)", () => {

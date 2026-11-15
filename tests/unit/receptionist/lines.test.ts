@@ -24,11 +24,13 @@ const every = (): string[] => [
   LINES.deposit(false),
   LINES.goodbye(business),
   LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM", "Wednesday at 10 AM"]),
+  LINES.otherTimes(["Tuesday at 2 PM", "Wednesday at 10 AM"]), // DS-10 (C554)
+  LINES.otherTimes(["Tuesday at 2 PM"]),
   LINES.readBack("Tuesday at 9 AM", "Furnace tune-up"),
   LINES.readBack("Tuesday at 9 AM", "Furnace tune-up", "the farm on Route Nine"), // fix round 5 (EN569): with the address the booking carries
   LINES.booked("Tuesday at 9 AM"),
 ];
-const MADE = ["notice", "opener", "person", "ai", "price", "feeQuote", "deposit", "card", "goodbye", "times", "readBack", "booked"];
+const MADE = ["notice", "opener", "person", "ai", "price", "feeQuote", "deposit", "card", "goodbye", "times", "otherTimes", "readBack", "booked"];
 // the only line with an amount, kept out of every() (DS-1)
 const feeLines = () => [LINES.feeQuote({ cents: 8_900, label: "diagnostic" }), LINES.feeQuote({ cents: 8_950, label: "trip" })];
 
@@ -101,6 +103,9 @@ describe("the fixed lines", () => {
     expect(spokenTime("2026-11-10T16:00:00Z", "America/Chicago", now)).toBe("Tuesday, November 10 at 10 AM");
     expect(LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM", "Wednesday at 10 AM"])).toBe("I have Tuesday at 9 AM, Tuesday at 2 PM, or Wednesday at 10 AM.");
     expect(LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM"])).toBe("I have Tuesday at 9 AM or Tuesday at 2 PM.");
+    // DS-10 (C554): the typed demo's other times after a no to the read-back
+    expect(LINES.otherTimes(["Tuesday at 2 PM", "Wednesday at 10 AM"])).toBe("No problem. I also have Tuesday at 2 PM or Wednesday at 10 AM. Would one of those work?");
+    expect(LINES.otherTimes(["Tuesday at 2 PM"])).toBe("No problem. I also have Tuesday at 2 PM. Would that work?");
     expect(LINES.times(["Tuesday at 9 AM"])).toBe("I have Tuesday at 9 AM.");
     expect(LINES.readBack("Tuesday at 9 AM", "Furnace tune-up")).toBe("That's Tuesday at 9 AM for your Furnace tune-up. Should I book it?");
     // DS-9 fix round 1 (EN846 M5): a name that starts with "your" is not doubled

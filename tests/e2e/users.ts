@@ -2299,6 +2299,19 @@ export async function contactEmailOf(contactId: number): Promise<string | null> 
   return rows[0]?.email ?? null;
 }
 
+// Task DS-10 (C549): a repeating visit with the member, booked as the Book dialog's "Repeats every..." books it (appointment_series_book, Book
+// anyway): weekly on its first visit's weekday, three visits. Returns the first visit's id.
+export async function bookSeries(member: Member, calendarId: number, contactId: number, startsAt: Date): Promise<number> {
+  const { user, userId } = await memberSession(member);
+  const { error } = await user.rpc("appointment_series_book", {
+    p_calendar: calendarId, p_starts_at: startsAt.toISOString(), p_contact: contactId, p_new: null as unknown as Json, p_service: null as unknown as number, p_member: userId,
+    p_notes: null as unknown as string, p_deal: null as unknown as number, p_timezone: null as unknown as string, p_anyway: true,
+    p_rule: { freq: "weekly", every: 1, weekdays: [startsAt.getUTCDay()], month_by: null, until: null, count: 3 }, p_taken: "skip", p_dry_run: false,
+  });
+  if (error) throw error;
+  return must(await adminClient().from("appointments").select("id").eq("contact_id", contactId).eq("starts_at", startsAt.toISOString()).single(), "find the first visit").id;
+}
+
 // Task DS-3 (demo spec §9 DS-3: DS-4's pages may not exist yet): a demo prospect as DS-4's Save leaves it, made with DS-2's own definers as
 // the owner (aal2): the client marked as Trifecta's own with the AI tier, the "Service visits" calendar at the customer's address hosted by
 // the owner on weekdays (fixture rows, as the superuser), business hours every day, and demo_prospect_save with that calendar (the
