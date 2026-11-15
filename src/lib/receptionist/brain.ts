@@ -581,13 +581,16 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       }
       // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the
       // next booking asks for it again. DS-8 round 4 (EN835 I1): a line with a yes word and no no word that is no plain yes ("Ok, what else
-      // do you have?") keeps it: the next read-back says it again and still needs a plain yes, and nothing is written before that
+      // do you have?") keeps it: the next read-back says it again and still needs a plain yes, and nothing is written before that. DS-10 fix
+      // round 1 (EN852 R1): so does the typed demo's offer of the other times below, with the same rules
       if (pending?.name === "book" && pending.address !== null && !bookYesWord(event.text)) s.address = null;
       // DS-10 (C554): the typed demo's first plain no to a read-back offers the other times code read, once; a second no goes on as any turn
-      // does (the model ends the chat politely), and voice keeps its own path
+      // does (the model ends the chat politely), and voice keeps its own path. Fix round 1 (review M3): never a denial ("That's not me")
       const others = pending?.name === "book" ? s.slots.filter((_, i) => i + 1 !== pending.choice) : [];
-      if (ctx.codeTimes && !s.othersOffered && onOffer() && others.length > 0 && plainNo(event.text)) {
+      if (ctx.codeTimes && pending?.name === "book" && !s.othersOffered && onOffer() && others.length > 0 && plainNo(event.text) && !notMe(event.text, ctx.caller.firstName)) {
         s.othersOffered = true;
+        s.slots = others; // review I1: "the second one" counts from the times the caller heard
+        s.address = pending.address; // EN852 R1: the address given is kept for them, read back again and saved only on a plain yes
         say(LINES.otherTimes(others.map((slot) => spokenTime(slot.start, ctx.zone, new Date(now)))));
         break;
       }
@@ -624,8 +627,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       else if (pick !== null) {
         // round 3 (EN832 M2): the read-back's own time said again ("Monday at 9 works", no yes word) keeps the address it read back
         if (pending?.name === "book" && pending.choice === pick && pending.address !== null) s.address = pending.address;
-        // the address said with it is held as an asked one is (the same checks, masking and read-back), else bookChoice asks for it
-        const held = s.slots[pick - 1]!.address && s.address === null ? lineAddress(event.text) : null;
+        // the address said with it is held as an asked one is (the same checks, masking and read-back), else bookChoice asks for it. DS-10
+        // fix round 1 (EN852 R1): it replaces one kept from before (the offer after a no)
+        const held = s.slots[pick - 1]!.address ? lineAddress(event.text) : null;
         if (held !== null && addressProblem(held, ctx.business) === null) s.address = held;
         bookChoice(pick);
       } else if (ctx.codeTimes && s.slots.length === 0 && !s.waiting.includes("find_times") && danger === null && asksForVisit(event.text)) {

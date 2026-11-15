@@ -400,9 +400,10 @@ export function bookingYes(text: string, rest: string, address: string | null): 
   return bookYesWord(text) && !text.includes("?") && words.every((word) => CONSENT.has(word) || BOOK_YES.has(word) || own.has(word));
 }
 // DS-10 (C554): a plain no to a read-back: a no word, no question, and only no and polite words ("No", "No, not now, thanks", "Nope, that
-// doesn't work for me"), so "No, do you have anything on Wednesday?" or "No, Tuesday instead" go on as any turn does
+// doesn't work for me"), so "No, do you have anything on Wednesday?" or "No, Tuesday instead" go on as any turn does. Fix round 1 (review
+// M3): no "works", so "No, that works for me" is no no
 const NO_WORDS = new Set(["no", "nope", "nah", "not", "doesnt", "dont", "wont"]);
-const DECLINE = new Set([...NO_WORDS, ..."now thanks thank you sorry that thats it work works for me".split(" ")]);
+const DECLINE = new Set([...NO_WORDS, ..."now thanks thank you sorry that thats it work for me".split(" ")]);
 export function plainNo(text: string): boolean {
   const words = wordsOf(text);
   return !text.includes("?") && words.some((word) => NO_WORDS.has(word)) && words.every((word) => DECLINE.has(word));

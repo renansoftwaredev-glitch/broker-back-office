@@ -1,9 +1,9 @@
 "use server";
 
 // Task R6b-2 (H17; lead engine spec rev 8 "Win-back audiences"; EN428 C17): Start win-back, for R6b-4's button on R6a-8's screen. Owners and
-// admins: their own session checks the role first (requireClientAdmin: row-level security, aal2); only then is the client reached through
-// scopedDb, where the start copies the template and starts it for the emailable contacts (the campaigns module, PL001; nobody to email,
-// WF008; more than 10,000, WF005), all shown in words (CODE_MESSAGES).
+// admins: their own session refuses a typed demo client first (refuseDemo, DS-10), then checks the role (requireClientAdmin: row-level
+// security, aal2); only then is the client reached through scopedDb, where the start copies the template and starts it for the emailable
+// contacts (the campaigns module, PL001; nobody to email, WF008; more than 10,000, WF005), all shown in words (CODE_MESSAGES).
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { DbError } from "@/lib/automation/errors";

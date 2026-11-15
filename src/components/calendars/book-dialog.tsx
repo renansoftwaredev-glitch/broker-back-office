@@ -73,6 +73,10 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   const [deposit, setDeposit] = useState<"" | "email" | "sms">("");
   const depositIds = useRef({ sms: crypto.randomUUID(), email: crypto.randomUUID() });
   const takesDeposit = !move && !!cal && (cal.services.length > 0 ? !!cal.services.find((s) => s.id === serviceId)?.deposit : !!cal.deposit);
+  // "Send a one-time link": a new booking for a record's contact, on a calendar whose page books. DS-10 fix round 1 (EN852 R2): a demo
+  // client's reason shows only where a send was taken out: the link, the deposit, or a moved repeating visit's Tell
+  const onceLink = !move && !!ctx.contact && !!cal && hasBookingPage(cal.type);
+  const sendRemoved = move ? !!move.series && !move.held : onceLink || takesDeposit;
   const goTo = (next: string) => (setDay(next), setDayField(next), setAsk(null)); // the day before or after: the field and the day
   // Task R5d-2: the repeat (a new booking), or which visits a move of a repeating one takes; the plan shown before either is made
   const [repeat, setRepeat] = useState<RepeatState>(REPEAT_START);
@@ -404,17 +408,13 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
         </div>
       </form>
       {ctx.demo ? (
-        // DS-10 (C549): a Move says why only where it took out the series' Tell
-        (!move || (move.series && !move.held)) && <p className="meta border-t px-5 py-4 max-md:px-4">{DEMO_WORDS.noLive}</p>
+        sendRemoved && <p className="meta border-t px-5 py-4 max-md:px-4">{DEMO_WORDS.noLive}</p>
       ) : (
-        !move &&
-        ctx.contact &&
-        cal &&
-        hasBookingPage(cal.type) && (
+        onceLink && (
           <OnceLink
             clientId={clientId}
-            calendarId={cal.id}
-            contact={ctx.contact}
+            calendarId={cal!.id}
+            contact={ctx.contact!}
             onSent={(words) => {
               close();
               onDone(words);
