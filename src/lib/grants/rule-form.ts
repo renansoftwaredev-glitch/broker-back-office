@@ -47,8 +47,8 @@ const words = (text: string | undefined) => [...new Set((text ?? "").split(/[\s,
 const MONEY = "Enter an amount like 250000 or 250000.50";
 
 /**
- * The rows of one rule from its form fields, or the field errors. Cost sharing is two rows when a share is stated: the requirement, and the
- * share (T19-d); an award range is always adjustable (T19-a, I-2).
+ * The rows of one rule from its form fields, or the field errors. Cost sharing is two rows when a share is stated: the requirement, always
+ * hard, and the share at the strictness chosen (T19-d); an award range is always adjustable (T19-a, I-2).
  */
 export function rulesFromFields(kind: RequirementKind, f: Record<string, string>, severity: "hard" | "adjustable"): { rows: RuleRow[]; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
@@ -154,7 +154,9 @@ export function rulesFromFields(kind: RequirementKind, f: Record<string, string>
   }
   if (Object.keys(errors).length > 0) return { rows: [], errors };
   if (rules.some((rule) => !RULE_SCHEMAS[kind].safeParse(rule).success)) return { rows: [], errors: { kind: "This rule could not be read. Check its fields." } };
-  return { rows: rules.map((rule) => ({ kind, rule, severity: kind === "request_range" ? "adjustable" : severity })), errors: {} };
+  // an award range never decides (T19-a, I-2); "cost sharing is required" is the hard "has matching funds" check (T19-d; fix round 1, Minor 4)
+  const strictness = (rule: Record<string, unknown>) => (kind === "request_range" ? "adjustable" : rule.required === true ? "hard" : severity);
+  return { rows: rules.map((rule) => ({ kind, rule, severity: strictness(rule) })), errors: {} };
 }
 
 /** Under code 25 the record's other listed codes, which an applicant rule must keep: each applicant rule holds on its own (T19-b). */

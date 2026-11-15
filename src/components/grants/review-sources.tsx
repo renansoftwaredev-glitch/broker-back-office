@@ -41,7 +41,7 @@ export function ReviewSources({ sources, today, errors }: { sources: SourceItem[
               </div>
               {state === "read" && (
                 <div className="max-w-56">
-                  <TextField label="Read on" id={`src-${i}-retrieved_on`} type="date" defaultValue={s.retrievedOn || today} error={errors[`sources.${i}.retrieved_on`]} />
+                  <TextField label="Read on" id={`src-${i}-retrieved_on`} type="date" max={today} defaultValue={s.retrievedOn || today} error={errors[`sources.${i}.retrieved_on`]} />
                 </div>
               )}
               {state === "missing" && (

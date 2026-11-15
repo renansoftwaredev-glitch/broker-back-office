@@ -360,7 +360,7 @@ export async function loadRequirementReview(supabase: Supabase, opportunityId: n
 
 // The Review page (spec §10; rulings T12-d, T13-l): what waits for the agency's owners and admins, as grant_review_counts counts it: staff-
 // entered grants waiting for review, staff rules waiting for a decision (pending, or approved for an older version of their grant), the
-// requirement reviews of a grant's current version waiting for approval, staff-entered grants past their re-check, and the client's
+// requirement reviews of a grant's current version waiting for approval (neither of a rejected staff grant), staff-entered grants past their re-check, and the client's
 // documents due for disposal (loadDueForDisposal exactly).
 export async function loadReviewQueue(supabase: Supabase, agencyId: number, clientId: number, now = new Date()) {
   const [grants, rechecks, rules, reviews, disposals] = await Promise.all([
@@ -379,14 +379,14 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     // shortcut: approved rules are read to find those approved for an older version; past a few thousand, compare the versions in SQL
     allRows(
       (from, to) =>
-        supabase.from("grant_requirements").select(`${STAFF_RULE_COLUMNS}, opportunity_id, grant_opportunities(title, content_hash)`).eq("owner_agency_id", agencyId)
+        supabase.from("grant_requirements").select(`${STAFF_RULE_COLUMNS}, opportunity_id, grant_opportunities(title, content_hash, review_state)`).eq("owner_agency_id", agencyId)
           .eq("origin", "staff").in("review_state", ["pending", "approved"]).order("id").range(from, to),
       "load the rules waiting for a decision",
     ),
     allRows(
       (from, to) =>
         supabase.from("grant_requirement_reviews")
-          .select("id, opportunity_id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, outcome_note, reviewed_at, grant_opportunities(title, content_hash, official_url, additional_info_url, attachments)")
+          .select("id, opportunity_id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, outcome_note, reviewed_at, grant_opportunities(title, content_hash, review_state, official_url, additional_info_url, attachments)")
           .eq("owner_agency_id", agencyId).is("approved_at", null).order("id").range(from, to),
       "load the requirement reviews waiting for approval",
     ),
@@ -397,11 +397,12 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     rechecks,
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);
-      return grant && (q.review_state === "pending" || q.approved_hash !== grant.content_hash) ? [{ ...(q as StaffRule), opportunity_id: q.opportunity_id, title: grant.title }] : [];
+      // a rejected staff grant's rules wait for nothing (fix round 1, Minor 8)
+      return grant && grant.review_state !== "rejected" && (q.review_state === "pending" || q.approved_hash !== grant.content_hash) ? [{ ...(q as StaffRule), opportunity_id: q.opportunity_id, title: grant.title }] : [];
     }),
     reviews: reviews.flatMap((r) => {
       const grant = one(r.grant_opportunities);
-      return grant && grant.content_hash === r.content_hash ? [{ ...r, grant }] : [];
+      return grant && grant.review_state !== "rejected" && grant.content_hash === r.content_hash ? [{ ...r, grant }] : [];
     }),
     disposals,
   };

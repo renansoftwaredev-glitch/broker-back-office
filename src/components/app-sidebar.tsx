@@ -9,7 +9,7 @@ import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, menuHome, type NavItem } from "@/lib/nav";
-import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
+import { asksGrantReview, clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { askAttention, askGrantReview, askProspecting, askUnread } from "@/lib/shell-client";
 
@@ -96,7 +96,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const attentionCount = useShellCount("attention", id, pathname);
   const unreadCount = useShellCount("unread", id, pathname);
   const prospectingCount = useShellCount("prospecting", id, pathname, client?.trifecta === true);
-  const grantReviewCount = useShellCount("grantReview", id, pathname, client?.packKey === "funding" && client?.admin === true);
+  const grantReviewCount = useShellCount("grantReview", id, pathname, asksGrantReview(client));
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
   // brings the list, and with it the name in the switcher. A list already read for this address needs none, unless it could not be read.

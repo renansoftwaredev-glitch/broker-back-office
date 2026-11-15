@@ -203,6 +203,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_requirement.decide": "Approved or rejected a grant eligibility rule",
   "grant_requirement_review.save": "Prepared a grant requirement review",
   "grant_requirement_review.approve": "Approved a grant requirement review",
+  // grants Task 22 fix round 1 (C-1): a rejected staff rule reopens its grant's review
+  "grant_requirement_review.reopen": "Reopened a grant requirement review after a rule was rejected",
   // grants Task 7: grant_extraction_status, the extraction job's scan result and reading status for a linked document (codes only)
   "grant_document.extract": "Read a grant document for facts",
   // grant facts (grants Task 3): grant_fact_add, _confirm, _reject, _edit (a new row supersedes the old), the extraction's save and the

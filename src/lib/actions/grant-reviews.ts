@@ -7,6 +7,7 @@ import { RULE_KINDS, type RuleRow, rulesFromFields } from "@/lib/grants/rule-for
 import { reviewSentences, reviewSources } from "@/lib/grants/sentences";
 import { isDeadlineZone, zonedInstant } from "@/lib/grants/time";
 import { requireModule } from "@/lib/plans/entitlements";
+import { localDate } from "@/lib/time";
 import { attempt, begin, blankText, dbFailure, fail, invalid, isDay, recordId, requireClientAdmin, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
@@ -24,13 +25,19 @@ const CHANGED = "This grant's eligibility text or sources changed since the page
 const REVIEW_NOT_FOUND = "This requirement review was not found. Open the Review page again.";
 const RULE_NOT_FOUND = "This rule was not found. Open the Review page again.";
 
-async function agencyOf(supabase: Supabase, clientId: number): Promise<number> {
+async function clientOf(supabase: Supabase, clientId: number): Promise<{ agency_id: number; timezone: string }> {
   await requireModule(clientId, "grant_desk");
-  const { data, error } = await supabase.from("clients").select("agency_id").eq("id", clientId).maybeSingle();
+  const { data, error } = await supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the client");
   if (!data) throw fail(GRANT_NOT_FOUND);
-  return data.agency_id;
+  return data;
 }
+
+// One rule row's identity: its quote, kind and parameters (keys in order), so a save sent again adds only the rows still missing (fix round
+// 1, Minor 1: a cost-share sentence is two rows, and a save that stopped between them gets its second row on the next one)
+const sorted = (v: unknown): unknown =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v;
+const rowKey = (quote: string, kind: string, rule: unknown) => JSON.stringify([quote, kind, sorted(rule)]);
 
 const text = (max: number) => z.string().max(max, `Use ${max} characters or fewer`).default("");
 const reviewSchema = z.object({
@@ -61,13 +68,18 @@ const httpsUrl = (v: string) => /^https:\/\/\S+$/.test(v) && URL.canParse(v);
 export async function saveRequirementReview(input: RequirementReviewInput): Promise<ActionResult<{ review_id: number }>> {
   return attempt(async () => {
     const { data: d, supabase } = await begin(reviewSchema, input);
-    const agencyId = await agencyOf(supabase, d.client_id);
+    const client = await clientOf(supabase, d.client_id);
+    const agencyId = client.agency_id;
+    const today = localDate(new Date(), client.timezone);
     const { data: record, error } = await supabase.from("grant_opportunities").select("id, official_url, additional_info_url, attachments, eligibility_text")
       .eq("id", d.opportunity_id).or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`).maybeSingle();
     if (error) throw dbFailure(error, "read the grant");
     if (!record) throw fail(GRANT_NOT_FOUND);
     const sources = reviewSources(record);
     const sentences = reviewSentences(record.eligibility_text);
+    // each source and sentence once (fix round 1, Minor 2: a source sent twice would count as two read), each the record's own
+    const once = (indexes: number[]) => new Set(indexes).size === indexes.length;
+    if (!once(d.sources.map((s) => s.index)) || !once(d.sentences.map((s) => s.index))) throw fail(CHANGED);
     if (d.sources.some((s) => sources[s.index]?.url !== s.url) || d.sentences.some((s) => sentences[s.index] !== s.quote)) throw fail(CHANGED);
 
     const errors: Record<string, string> = {};
@@ -76,7 +88,8 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
     for (const s of d.sources) {
       const source = sources[s.index]!;
       if (s.state === "read") {
-        if (!isDay(s.retrieved_on.trim()) || s.retrieved_on.trim() >= "2200-01-01") errors[`sources.${s.index}.retrieved_on`] = "Enter the date you read it";
+        // a day in the client's time zone, today at the latest (fix round 1, Minor 5)
+        if (!isDay(s.retrieved_on.trim()) || s.retrieved_on.trim() > today) errors[`sources.${s.index}.retrieved_on`] = "Enter the day you read it: today or earlier";
         else read.push({ url: source.url, name: source.name, retrieved_on: s.retrieved_on.trim() });
       } else if (s.state === "missing") {
         if (!s.reason.trim()) errors[`sources.${s.index}.reason`] = "Say why it could not be got";
@@ -85,15 +98,17 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
     }
 
     // a sentence a rule of this agency already quotes (not a rejected one) is resolved by that rule
-    const { data: rules, error: rulesError } = await supabase.from("grant_requirements").select("requirement_text, review_state")
+    const { data: rules, error: rulesError } = await supabase.from("grant_requirements").select("requirement_text, kind, rule, review_state")
       .eq("opportunity_id", record.id).eq("owner_agency_id", agencyId).eq("origin", "staff");
     if (rulesError) throw dbFailure(rulesError, "read the grant's rules");
-    const quoted = new Set((rules ?? []).filter((r) => r.review_state !== "rejected").map((r) => r.requirement_text));
+    const live = (rules ?? []).filter((r) => r.review_state !== "rejected");
+    const quoted = new Set(live.map((r) => r.requirement_text));
+    const kept = new Set(live.map((r) => rowKey(r.requirement_text, r.kind, r.rule)));
     const adding: { quote: string; rows: RuleRow[]; citation_url: string; section: string }[] = [];
     const none: { quote: string }[] = [];
     for (const s of d.sentences) {
       if (s.resolution === "none") none.push({ quote: s.quote });
-      if (s.resolution !== "rule" || quoted.has(s.quote)) continue;
+      if (s.resolution !== "rule") continue;
       const at = `sentences.${s.index}`;
       const built = s.kind ? rulesFromFields(s.kind, s.fields, s.severity) : { rows: [], errors: { kind: "Choose what the sentence requires" } };
       for (const [field, message] of Object.entries(built.errors)) errors[`${at}.${field}`] = message;
@@ -120,6 +135,7 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
 
     for (const a of adding) {
       for (const row of a.rows) {
+        if (kept.has(rowKey(a.quote, row.kind, row.rule))) continue; // saved already: never twice
         const { error: addError } = await supabase.rpc("grant_requirement_add", {
           p_opportunity_id: record.id,
           p: { agency_id: agencyId, kind: row.kind, rule: row.rule as Json, requirement_text: a.quote, citation_url: a.citation_url, citation_section: a.section, severity: row.severity },
@@ -161,7 +177,7 @@ const approveSchema = z.object({ client_id: recordId(), review_id: recordId() })
 export async function approveRequirementReview(input: z.input<typeof approveSchema>): Promise<ActionResult<{ review_id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(approveSchema, input);
-    await agencyOf(supabase, data.client_id);
+    await clientOf(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
     const { error } = await supabase.rpc("grant_requirement_review_approve", { p_id: data.review_id });
     if (error?.code === "42501") throw fail(REVIEW_NOT_FOUND);
@@ -178,7 +194,7 @@ export async function decideRule(input: z.input<typeof decideSchema>): Promise<A
   return attempt(async () => {
     const { data, supabase, userId } = await begin(decideSchema, input);
     if (!data.approve && !data.note) throw invalid({ note: "Say why the rule is rejected. Its author reads it." });
-    await agencyOf(supabase, data.client_id);
+    await clientOf(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
     const { error } = await supabase.rpc("grant_requirement_decide", { p_id: data.rule_id, p_approve: data.approve, p_note: data.note as string });
     if (error?.code === "42501") throw fail(RULE_NOT_FOUND);

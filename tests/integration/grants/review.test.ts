@@ -14,6 +14,7 @@ import { addManualGrant, reviewManualGrant } from "@/lib/actions/grant-opportuni
 import { approveRequirementReview, decideRule, type RequirementReviewInput, saveRequirementReview } from "@/lib/actions/grant-reviews";
 import type { Json } from "@/lib/database.types";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
+import { findDuplicates } from "@/lib/grants/duplicates";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { zonedInstant } from "@/lib/grants/time";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -25,6 +26,7 @@ const OFFICIAL = `https://example.org/grants/${STAMP}`;
 const LINKED = `https://example.org/grants/${STAMP}/eligibility`;
 const SENTENCES = ["Applicants must be located in Texas.", "Applicants must have 50 or fewer employees.", "Funds may be used for equipment."];
 let fx: Fixture;
+let fx2: Fixture;
 let clientId = 0;
 let workspaceId = 0;
 let owner: Member;
@@ -78,6 +80,7 @@ beforeAll(async () => {
 afterAll(async () => {
   superuserExec(`delete from public.grant_applications where workspace_id = ${workspaceId}`); // T20-d: before the agency takes its records
   await fx?.cleanup();
+  await fx2?.cleanup();
   superuserExec(`delete from public.grant_opportunities where source_key = 'grants_gov' and source_id like '${STAMP}-%'`);
 });
 beforeEach(async () => {
@@ -91,6 +94,13 @@ it("a grant the Finder has, by its page or its number, is shown and not added; a
   expect(await addManualGrant(manual({ official_url: "https://example.org/other", opportunity_number: ` syn-${STAMP} ` }))).toEqual({ ok: true, data: { duplicates: [{ id: dupId, title: "Rural arts grant" }] } });
   expect(await addManualGrant(manual({ close_tz: "" }))).toMatchObject({ ok: false, fieldErrors: { close_tz: "Choose the time zone the funder states this time in" } });
   expect(ok(await admin.from("grant_opportunities").select("id").eq("title", TITLE), "read").length).toBe(0);
+  // R1 (review 1, Minor 11): another agency's staff record of the same page is never a match
+  fx2 = await Fixture.create(admin);
+  const other = await fx2.owner();
+  ok(await other.client.rpc("grant_opportunity_add_staff", {
+    p: { agency_id: fx2.agencyId, title: "Another agency's grant", official_url: OFFICIAL, source_status: "open", opportunity_number: `OTHER-${STAMP}` } as Json,
+  }), "add the other agency's grant");
+  expect(await findDuplicates(staff.client as never, { official_url: OFFICIAL, opportunity_number: `OTHER-${STAMP}`, agency_id: fx.agencyId })).toEqual([]);
 });
 
 it("a new grant is the agency's own, pending, with the funder's stated time; the owners are told, and the owner approves it", async () => {
@@ -136,6 +146,14 @@ it("staff check the customer and prepare the review; approval is refused while a
   as(owner);
   expect(await approveRequirementReview({ client_id: clientId, review_id: reviewId })).toEqual({ ok: false, error: "This review cannot be approved while official documents are missing." });
   as(staff);
+  // a source sent twice is refused (review 1, Minor 2), and so is a read date after today (Minor 5)
+  const twice = review(["read", "read"]);
+  expect(await saveRequirementReview({ ...twice, sources: [twice.sources[0]!, { ...twice.sources[0]! }] })).toEqual({
+    ok: false, error: "This grant's eligibility text or sources changed since the page loaded. Open the requirement review again.",
+  });
+  expect(await saveRequirementReview({ ...twice, sources: twice.sources.map((x) => ({ ...x, retrieved_on: inDays(2) })) })).toMatchObject({
+    ok: false, fieldErrors: { "sources.0.retrieved_on": "Enter the day you read it: today or earlier" },
+  });
   expect(await saveRequirementReview(review(["read", "read"]))).toEqual({ ok: true, data: { review_id: reviewId } }); // the same version's one review; no rule added twice
   expect(ok(await admin.from("grant_requirements").select("id").eq("opportunity_id", grantId), "read the rules")).toHaveLength(2);
   as(owner);
@@ -149,7 +167,12 @@ it("a rejected rule keeps its note for its author and reopens its sentence; once
   expect(await decideRule({ client_id: clientId, rule_id: employees!.id, approve: false, note: "The page says 25, not 50" })).toEqual({ ok: true, data: { rule_id: employees!.id } });
   expect(ok(await admin.from("grant_requirements").select("review_note").eq("id", employees!.id).single(), "read it").review_note).toBe("The page says 25, not 50");
   expect(await told(staff.id, `A rule you wrote for ${TITLE} was rejected. Its requirement review shows why.`)).toBe(1);
+  // C-1 (R2): the rejection reopens the review, so it cannot be approved until its sentence is resolved again and the review saved again
+  const reopened = ok(await admin.from("grant_requirement_reviews").select("id, outcome, eligibility_text_resolved, approved_at").eq("opportunity_id", grantId).single(), "read it");
+  expect(reopened).toMatchObject({ outcome: "incomplete", eligibility_text_resolved: false, approved_at: null });
   expect(await decideRule({ client_id: clientId, rule_id: location!.id, approve: true, note: "" })).toEqual({ ok: true, data: { rule_id: location!.id } });
+  expect(await approveRequirementReview({ client_id: clientId, review_id: reopened.id }))
+    .toEqual({ ok: false, error: "This grant changed after the review was saved. Save the review again before approving it." });
 
   // the rejected rule's sentence is open again: the review saved now is incomplete until staff write a new rule for it
   as(staff);
@@ -168,4 +191,34 @@ it("a rejected rule keeps its note for its author and reopens its sentence; once
   expect(await approveRequirementReview({ client_id: clientId, review_id: reviewId })).toEqual({ ok: true, data: { review_id: reviewId } });
   await drain();
   expect(ok(await admin.from("grant_applications").select("eligibility_decision").eq("id", applicationId).single(), "read the application").eligibility_decision).toBe("eligible");
+});
+
+it("a grant rejected in review can be entered again, corrected (review 1, I-2); a sentence's lost second rule is restored by saving again (Minor 1)", async () => {
+  as(staff);
+  const url = `https://example.org/grants/${STAMP}-again`;
+  const first = await addManualGrant(manual({ official_url: url, title: `${TITLE} (first try)`, eligibility_text: "A 25% cost share is required." }));
+  const firstId = (first as { data: { opportunity_id: number } }).data.opportunity_id;
+  as(owner);
+  expect(await reviewManualGrant({ client_id: clientId, opportunity_id: firstId, state: "rejected", note: "The close date is wrong" })).toEqual({ ok: true, data: { opportunity_id: firstId } });
+  expect(await told(staff.id, `${TITLE} (first try) was rejected in review. Open it to read the reviewer's note, then add it again with the correction.`)).toBe(1);
+  as(staff);
+  const again = await addManualGrant(manual({ official_url: url, title: `${TITLE} (corrected)`, eligibility_text: "A 25% cost share is required." }));
+  expect(again).toMatchObject({ ok: true, data: { opportunity_id: expect.any(Number) } });
+  const againId = (again as { data: { opportunity_id: number } }).data.opportunity_id;
+
+  // a cost-share sentence is two rows; one lost between them comes back on the next save, and none is added twice
+  const share = (): RequirementReviewInput => ({
+    client_id: clientId, opportunity_id: againId,
+    sources: [url, LINKED].map((u, index) => ({ index, url: u, state: "read" as const, retrieved_on: inDays(0), reason: "" })),
+    sentences: [{ index: 0, quote: "A 25% cost share is required.", resolution: "rule", kind: "cost_share", fields: { share_pct: "25" }, severity: "adjustable", source: 0, section: "C.2" }],
+    outcome_note: "", deadline: { date: "", time: "", tz: "", quote: "", url: "" },
+  });
+  const rows = async () => ok(await admin.from("grant_requirements").select("id, rule, severity").eq("opportunity_id", againId).order("id"), "read the rules");
+  expect(await saveRequirementReview(share())).toMatchObject({ ok: true });
+  expect(await rows()).toMatchObject([{ rule: { required: true }, severity: "hard" }, { rule: { share_pct: 25 }, severity: "adjustable" }]);
+  superuserExec(`delete from public.grant_requirements where opportunity_id = ${againId} and rule ? 'share_pct'`);
+  expect(await saveRequirementReview(share())).toMatchObject({ ok: true });
+  expect(await rows()).toMatchObject([{ rule: { required: true } }, { rule: { share_pct: 25 } }]);
+  expect(await saveRequirementReview(share())).toMatchObject({ ok: true });
+  expect(await rows()).toHaveLength(2);
 });

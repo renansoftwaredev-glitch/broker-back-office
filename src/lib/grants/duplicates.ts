@@ -1,6 +1,8 @@
 // Grant intelligence Task 22 (Review Focus 4; R1): is a grant staff enter by hand already in the Grant Finder? It is when a record the agency
 // reads (a public one, or the agency's own: never another agency's) has the same official page, host and path, or the same opportunity
-// number. The database narrows the candidates (ILIKE, wildcards escaped), and the key decides each one exactly.
+// number. The agency's own rejected records do not count, so a grant rejected in review can be added again, corrected (fix round 1, I-2).
+// The exact addresses are read first, then the database narrows the wider candidates (ILIKE, wildcards escaped, at most 200), and the key
+// decides each one exactly.
 import { dbFailure, type Supabase } from "@/lib/actions/common";
 import { plainText } from "./search";
 
@@ -18,18 +20,21 @@ export async function findDuplicates(
   supabase: Supabase,
   input: { official_url: string; opportunity_number?: string | null; agency_id: number },
 ): Promise<{ id: number; title: string }[]> {
-  const mine = `owner_agency_id.is.null,owner_agency_id.eq.${input.agency_id}`;
+  const mine = `owner_agency_id.is.null,and(owner_agency_id.eq.${input.agency_id},review_state.neq.rejected)`;
   const key = duplicateKey(input.official_url);
   const number = input.opportunity_number?.trim() ?? "";
   const read = () => supabase.from("grant_opportunities").select("id, title, official_url").or(mine);
   const none = { data: [], error: null };
-  const [byUrl, byNumber] = await Promise.all([
+  // the page's own addresses, with and without www. and a trailing slash: found whatever the wider read's cap leaves out (fix round 1, Minor 10)
+  const exact = key ? ["", "www."].flatMap((www) => [`https://${www}${key}`, `https://${www}${key}/`]) : [];
+  const [byExact, byUrl, byNumber] = await Promise.all([
+    key ? read().in("official_url", exact).order("id").limit(20) : none,
     key ? read().ilike("official_url", `%${literal(key)}%`).order("id").limit(200) : none,
     number ? read().ilike("opportunity_number", literal(number)).order("id").limit(20) : none,
   ]);
-  for (const r of [byUrl, byNumber]) if (r.error) throw dbFailure(r.error, "check the Grant Finder for this grant");
+  for (const r of [byExact, byUrl, byNumber]) if (r.error) throw dbFailure(r.error, "check the Grant Finder for this grant");
   const found = new Map<number, { id: number; title: string }>();
-  for (const r of byUrl.data ?? []) if (duplicateKey(r.official_url) === key) found.set(r.id, { id: r.id, title: plainText(r.title) });
+  for (const r of [...(byExact.data ?? []), ...(byUrl.data ?? [])]) if (duplicateKey(r.official_url) === key) found.set(r.id, { id: r.id, title: plainText(r.title) });
   for (const r of byNumber.data ?? []) if (!found.has(r.id)) found.set(r.id, { id: r.id, title: plainText(r.title) });
   return [...found.values()];
 }

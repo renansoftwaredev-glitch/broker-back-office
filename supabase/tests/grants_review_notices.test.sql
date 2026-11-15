@@ -136,7 +136,7 @@ set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(grant_requirement_review_save(jsonb_build_object('agency_id', ag1, 'opportunity_id', pg_temp.id('g1'),
   'sources_read', '[{"url": "https://example.org/arts", "name": "The official page", "retrieved_on": "2026-11-15"}]'::jsonb,
-  'eligibility_text_resolved', true)), pg_temp.id('v1'), 'saving it again keeps the one review') from fx;
+  'eligibility_text_resolved', true, 'outcome', 'complete')), pg_temp.id('v1'), 'saving it again keeps the one review') from fx;
 reset role;
 select results_eq($$ select count(*)::int, min(repeats), bool_and(read_at is null) from notifications where engine_key like 'grant_review:review:%' $$,
   $$ values (2, 2, true) $$, 'saving again repeats the same notice and marks it unread, never a second one');
@@ -150,7 +150,7 @@ select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id
 select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id('g1'), 'approved', 'Checked the official page'), 'and approves g1');
 reset role;
 select is(pg_temp.told('grant_review:grant_rejected:' || pg_temp.id('g2')),
-  '4 | F | Harbor music grant was rejected in review. Open it to read the reviewer''s note. | /clients/#/grants/' || pg_temp.id('g2'),
+  '4 | F | Harbor music grant was rejected in review. Open it to read the reviewer''s note, then add it again with the correction. | /clients/#/grants/' || pg_temp.id('g2'),
   'the rejected grant''s author is told');
 select is((select count(*)::int from notifications where engine_key like 'grant_review:grant_rejected:%'), 1, 'an approval tells nobody');
 

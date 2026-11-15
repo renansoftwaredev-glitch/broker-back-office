@@ -46,10 +46,10 @@ test("a size rule: the program's own limits with the counting period as stated, 
   });
 });
 
-test("cost sharing: the requirement is its own row, and a stated share is a second row (T19-d)", () => {
-  expect(rows("cost_share", {})).toEqual([{ kind: "cost_share", rule: { required: true }, severity: "hard" }]);
+test("cost sharing: the requirement is its own row, always hard, and a stated share is a second row at the chosen strictness (T19-d; review 1, Minor 4)", () => {
+  expect(rows("cost_share", {}, "adjustable")).toEqual([{ kind: "cost_share", rule: { required: true }, severity: "hard" }]);
   expect(rows("cost_share", { share_pct: "25" }, "adjustable")).toEqual([
-    { kind: "cost_share", rule: { required: true }, severity: "adjustable" },
+    { kind: "cost_share", rule: { required: true }, severity: "hard" },
     { kind: "cost_share", rule: { share_pct: 25 }, severity: "adjustable" },
   ]);
 });

@@ -281,7 +281,7 @@ function RuleEditor({ i, kind, onKind, codes, cite, errors }: {
     cost_share: (
       <>
         {field("Required share (percent, optional)", "share_pct", { inputMode: "decimal" })}
-        {note("Cost sharing is saved as its own rule. A share stated here is saved as a second rule, both quoting this sentence.")}
+        {note("Cost sharing is saved as its own rule, which must be met. A share stated here is saved as a second rule at the strictness chosen below; both quote this sentence.")}
       </>
     ),
     request_range: (
