@@ -400,6 +400,14 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR010: "Your agency does not read files that have not been scanned for malware.",
   // Task 11 fix round 1: Try again on a grant upload whose file has not arrived (grant_document_retry)
   GR011: "This upload has not finished. If it stopped, upload the file again.",
+  // fix wave B (carry, Task 11): the Documents tab's refusals by code (grant_document_link, _read_unscanned, _begin and _retry)
+  GR014: "This grant workspace is archived. An owner or admin can restore it.",
+  GR015: "This document was disposed of under the retention schedule.",
+  GR016: "ID documents, credit reports, credit repair files and consent records are never grant evidence.",
+  GR017: "Only owners, admins and staff with vault access can use an existing vault document as grant evidence.",
+  GR018: "This file needs no choice: it is read as it is, or never read.",
+  GR019: "This document has nothing to read again. Open Documents again to see where it stands.",
+  GR020: "This document is being read now. Try again in a minute.",
   // grants Task 13: grant_requirement_review_approve (GR007, GR012, GR013) and the test-data guard on grant_opportunities (GR008)
   GR007: "This review cannot be approved while official documents are missing.",
   GR008: "Test data can only be written by the seed scripts.",

@@ -2,7 +2,7 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { findDuplicates } from "@/lib/grants/duplicates";
+import { type Duplicate, findDuplicates } from "@/lib/grants/duplicates";
 import { isDeadlineZone, zonedInstant } from "@/lib/grants/time";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, blankText, dbFailure, fail, invalid, optionalDay, optionalDollars, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
@@ -11,7 +11,8 @@ import type { ActionResult } from "./result";
 // Grant intelligence Task 22 (spec §9.7, §8; F2, R1; rulings T13-e, T13-i): staff add a grant the federal sources do not carry, and an owner or
 // admin approves or rejects it. A grant added by hand is the agency's own (no other agency reads it), pending review, and shows Unverified
 // until it is approved (grant_opportunity_add_staff; its owners and admins are told by the database). Before it is added, the Grant Finder
-// is searched for the same official page or opportunity number (Review Focus 4): a match is shown instead of a second record. The deadline
+// is searched for the same official page or opportunity number (Review Focus 4): a match is shown instead of a second record; a match by the
+// number alone (the same funder or host) can be added anyway, after staff see it (fix wave B, Minor 2). The deadline
 // is kept as the funder states it (F2): a time comes with its zone, or the time is not stated; a source default is never used (T13-i).
 // Each refusal is said in the house words, never the database's text.
 
@@ -50,6 +51,7 @@ const manualSchema = z
     additional_info_url: https(NEEDS_HTTPS).transform((v) => v || null),
     eligibility_text: blankText(20_000),
     submission_text: blankText(5_000),
+    add_anyway: z.boolean().optional(), // "Add anyway": a match by the opportunity number alone does not stop it
   })
   .superRefine((d, ctx) => {
     const say = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -66,13 +68,14 @@ export type ManualGrantInput = z.input<typeof manualSchema>;
  * Adds a grant entered by hand (spec §9.7), or, when the Grant Finder already has it (the same official page, host and path, or the same
  * opportunity number, among the public records and the agency's own: R1), returns those records and adds nothing.
  */
-type Added = { opportunity_id: number } | { duplicates: { id: number; title: string }[] };
+type Added = { opportunity_id: number } | { duplicates: Duplicate[]; anyway: boolean };
 export async function addManualGrant(input: ManualGrantInput): Promise<ActionResult<Added>> {
   return attempt<Added>(async () => {
     const { data: d, supabase } = await begin(manualSchema, input);
     const agencyId = await agencyOf(supabase, d.client_id);
-    const duplicates = await findDuplicates(supabase, { official_url: d.official_url, opportunity_number: d.opportunity_number, agency_id: agencyId });
-    if (duplicates.length > 0) return { ok: true, data: { duplicates } };
+    const duplicates = await findDuplicates(supabase, { official_url: d.official_url, opportunity_number: d.opportunity_number, funder_name: d.funder_name, agency_id: agencyId });
+    const anyway = duplicates.every((x) => x.by === "number"); // the same page is the same grant: never added twice
+    if (duplicates.length > 0 && !(anyway && d.add_anyway)) return { ok: true, data: { duplicates, anyway } };
     const stated = d.close_time !== null && d.close_tz !== null && d.close_date !== null;
     const { data: id, error } = await supabase.rpc("grant_opportunity_add_staff", {
       p: {

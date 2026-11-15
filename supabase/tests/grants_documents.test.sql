@@ -108,7 +108,7 @@ insert into ids select 'Wy', grant_workspace_create(f, y, cy, array['66666666-66
 
 -- ruling T2-a: a link opens the document to the workspace's staff, so an existing document is linked only with the vault power
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dx from fx), 'business_plan')$$, '42501',
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dx from fx), 'business_plan')$$, 'GR017',
   'Only owners, admins and staff with the vault grant can use an existing vault document as grant evidence.',
   'a staffer without the vault grant cannot link an existing document of X');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -123,9 +123,9 @@ select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dxy from
   'X''s contact on Y''s deal is refused: the deal makes it Y''s too');
 select throws_ok($$select grant_document_link(pg_temp.id('Wx'), -1, 'other')$$, 'GR001', null, 'a document that does not exist reads the same');
 select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dx from fx), 'other')$$, '23505', null, 'a document links to a workspace once');
-select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select di from fx), 'other')$$, '22023',
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select di from fx), 'other')$$, 'GR016',
   'This kind of document cannot be used as grant evidence.', 'an owner cannot use an identity document');
-select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dp from fx), 'other')$$, '22023', 'This document has been disposed of.',
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dp from fx), 'other')$$, 'GR015', 'This document has been disposed of.',
   'nor a disposed one');
 select is((select scan_status || ' ' || text_status || ' ' || kind || ' ' || (linked_by = '11111111-1111-1111-1111-111111111111')
            || ' ' || (unscanned_ack_at is null) from grant_documents where vault_document_id = (select dx from fx)),
@@ -243,7 +243,7 @@ select is((select (unscanned_ack_by = '44444444-4444-4444-4444-444444444444') ||
 reset role;
 update grant_documents set scan_status = 'infected' where id = pg_temp.id('gDd');
 set local role authenticated;
-select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDd'))$$, '22023', 'only an unscanned file is read this way',
+select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDd'))$$, 'GR018', 'only an unscanned file is read this way',
   'an infected file is never read');
 reset role;
 -- Task 4: only grant_dispose_confirm disposes of a linked document (GR003 otherwise); the fixture takes its flag for this one update
@@ -251,7 +251,7 @@ select set_config('app.grant_disposing', 'on', true);
 update vault_documents set status = 'disposed', disposed_at = now() where id = (select db from fx);
 select set_config('app.grant_disposing', '', true);
 set local role authenticated;
-select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDb'))$$, '22023', 'This document has been disposed of.',
+select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDb'))$$, 'GR015', 'This document has been disposed of.',
   'nor a disposed one');
 reset role;
 select is((select array_agg(action || ' ' || coalesce(before::text, '-') || ' ' || after::text order by id) from audit_log
@@ -281,7 +281,7 @@ select throws_ok($$insert into vault_documents (client_id, class, file_name, mim
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$insert into ids select 'gDu', grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du'), 'registration')$$,
   'an upload bound to X is linked by any staff of the workspace, without the vault grant');
-select throws_ok($$select grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du3'), 'other')$$, '42501', null,
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du3'), 'other')$$, 'GR017', null,
   'but a grant_evidence row no binding gave a company is an existing document: it needs the vault grant');
 
 -- ---------------------------------------------------------------- an archived workspace takes no link and reads nothing
@@ -289,10 +289,10 @@ select throws_ok($$select grant_document_link(pg_temp.id('Wx'), pg_temp.id('Du3'
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select grant_workspace_archive(pg_temp.id('Wx'));
-select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dn from fx), 'other')$$, '22023', 'This grant workspace is archived.',
+select throws_ok($$select grant_document_link(pg_temp.id('Wx'), (select dn from fx), 'other')$$, 'GR014', 'This grant workspace is archived.',
   'an archived workspace takes no link');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDx'))$$, '22023', 'This grant workspace is archived.',
+select throws_ok($$select grant_document_read_unscanned(pg_temp.id('gDx'))$$, 'GR014', 'This grant workspace is archived.',
   'and reads no unscanned file');
 reset role;
 

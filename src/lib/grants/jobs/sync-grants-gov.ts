@@ -8,6 +8,9 @@ import "server-only";
 //  * The last page queues fetch_detail for up to 50 records of this run's origin, still posted or forecasted, that this run did not see
 //    (spec §6, change detection 4), most recently seen first (a record the source dropped long ago and no longer has stays behind the newer
 //    ones, so it never takes every slot), and records the source available with its record count of that origin.
+//  * Fix wave B (F-B1, I-5): then the last page queues the records this run's search saw that were never read in full, or changed in the
+//    search since their last full read, oldest first seen first, within 300 detail fetches a UTC day (grant_detail_fetches_queue), so the
+//    Finder's applicant types, funding types, amounts, cost sharing and eligibility text fill in over the days.
 //  * A page whose every record the database refuses is a shape change (shape, retried): the source shows failing and the run stops there.
 //  * A failed search shows the source failing with its code; the job retries with the backoff, and its final failure tells the owners and
 //    admins once a day (private.grant_job_failed). Stored records are never deleted or blanked.
@@ -81,5 +84,7 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
     .limit(DETAIL_FETCHES_PER_RUN);
   if (error) throw dbError("list the records the search no longer returns", error);
   for (const { id } of unseen) await enqueueGrantJob(admin, { kind: "fetch_detail", payload: { opportunity_id: id }, dedupeKey: `fetch_detail:${id}` });
+  const { error: backfill } = await admin.rpc("grant_detail_fetches_queue", { p_data_origin: origin.data_origin, p_since: since });
+  if (backfill) throw dbError("queue the records to read in full", backfill);
   await setSourceState(admin, "grants_gov", { status: "available", success: true, records: await sourceRecords(admin, "grants_gov", origin.data_origin) });
 };

@@ -559,6 +559,8 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceFailed", // a failed search
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceFailed", // a page whose every record was refused (fix round 1)
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceRecords",
+  // fix wave B (F-B1): the last page's records to read in full, within the day's budget (the definer queues them; service role only)
+  "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_detail_fetches_queue",
   "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_opportunity_upsert", // the worker's only record writer (saveRecord)
   "src/lib/grants/jobs/sync-sam.ts: handed to savePage",
   "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // no key: unavailable
@@ -579,7 +581,8 @@ const GRANT_WORKER_DIRECT_CALLS = [
 ];
 
 test("the grant job worker calls the service-role client directly only for the queue's definers and hands it only to the job's handler", () => {
-  const files = ["src/app/api/grants/worker/route.ts", "src/lib/grants/detail-fetch.ts", "src/lib/grants/sources.ts", ...globSync("src/lib/grants/jobs/*.ts").map((f) => f.replaceAll("\\", "/"))];
+  // fix wave B (carry): every file under src/lib/grants, not only jobs/*.ts, so a new service-role use anywhere there needs its own line
+  const files = ["src/app/api/grants/worker/route.ts", ...globSync("src/lib/grants/**/*.ts").map((f) => f.replaceAll("\\", "/"))];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(GRANT_WORKER_DIRECT_CALLS);
 });
 

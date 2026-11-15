@@ -154,7 +154,7 @@ reset role;
 select is((select array_agg(has_table_privilege(r, t, 'truncate')) from unnest(array['authenticated', 'service_role']) r,
            unnest(array['public.vault_documents', 'public.grant_documents']) t),
   array[false, false, false, false], 'no API role can truncate either table');
-select is((select array_agg(has_table_privilege(r, 'public.grant_documents', 'update') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+select is((select array_agg(has_any_column_privilege(r, 'public.grant_documents', 'update') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, false], 'no API role can update a link, so none can be repointed without a delete');
 select is((select count(*) from vault_documents, fx where id in (dx, de, dg)), 3::bigint, 'every protected document is still there');
 

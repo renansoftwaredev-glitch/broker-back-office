@@ -15,7 +15,7 @@ import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { formatCount, plural } from "@/lib/format";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
-import { FINDER_PAGE, FINDER_STATUSES, INSTRUMENT_WORDS, INSTRUMENTS, parseFinderQuery, searchOpportunities, SOURCE_NAMES, sourceName } from "@/lib/grants/search";
+import { detailFiltered, FINDER_PAGE, FINDER_STATUSES, INSTRUMENT_WORDS, INSTRUMENTS, parseFinderQuery, searchOpportunities, SOURCE_NAMES, sourceName } from "@/lib/grants/search";
 import { STATUS_WORDS } from "@/lib/grants/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -30,7 +30,9 @@ const FILTER_WORDS = FINDER_STATUSES.map((s) => [s, s === "test_data" ? "Test da
 // and where it comes from. Funding that is not a grant shows only with "Show other funding types", labelled. Test data always says so and
 // never counts as Open. Owners and admins see a line for a source that is unavailable or failing (staff cannot read the sources, T13-j).
 // Funding clients only (404 otherwise); without the grant desk on the plan, the locked page. The search and filters are words about public
-// grants, never personal data, so they live in the address.
+// grants, never personal data, so they live in the address. Fix wave B (F-B1): a Grants.gov record not read in full yet says "Details not
+// read yet"; when a filter on applicant type, funding type, amount or cost sharing leaves such records out, a line says how many and Show
+// them runs the same search with them (?unread=1).
 export default async function GrantFinderPage({ params, searchParams }: PageProps<"/clients/[clientId]/grants">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -39,15 +41,19 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
   const raw = await searchParams;
   const { query, problems } = parseFinderQuery(raw);
   const supabase = await createServerSupabase();
-  const [{ rows: found, total }, failing] = await Promise.all([
+  const unreadAsked = detailFiltered(query) && !query.unread;
+  const [{ rows: found, total }, failing, wider] = await Promise.all([
     searchOpportunities(supabase, query, { agencyId: client.agency_id }),
     supabase.from("grant_sources").select("key, status, status_reason").neq("status", "available").order("key").then((r) => rows(r, "load the grant sources")),
+    unreadAsked ? searchOpportunities(supabase, { ...query, unread: true, page: 1 }, { agencyId: client.agency_id }) : null,
   ]);
+  const leftOut = wider ? wider.total - total : 0;
   const base = `/clients/${client.id}/grants`;
   const pages = Math.max(1, Math.ceil(total / FINDER_PAGE));
-  const pageHref = (n: number) => {
+  const pageHref = (n: number, unread = query.unread) => {
     const next = new URLSearchParams();
-    for (const [key, value] of Object.entries(raw)) for (const v of [value ?? []].flat()) if (key !== "page" && v !== "") next.append(key, v);
+    for (const [key, value] of Object.entries(raw)) for (const v of [value ?? []].flat()) if (key !== "page" && key !== "unread" && v !== "") next.append(key, v);
+    if (unread) next.set("unread", "1");
     if (n > 1) next.set("page", String(n));
     return next.size > 0 ? `${base}?${next}` : base;
   };
@@ -95,6 +101,17 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
       {problems.map((p) => (
         <p key={p} role="alert" className="text-sm text-destructive">{p}</p>
       ))}
+      {leftOut > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {plural(leftOut, "grant")} whose details are not read yet {leftOut === 1 ? "is" : "are"} left out by the applicant type, funding type, amount or cost
+          sharing filter. <AppLink href={pageHref(1, true)}>Show them</AppLink>
+        </p>
+      )}
+      {query.unread && detailFiltered(query) && (
+        <p className="text-sm text-muted-foreground">
+          Grants whose details are not read yet are shown too. <AppLink href={pageHref(1, false)}>Leave them out</AppLink>
+        </p>
+      )}
       {found.length > 0 ? (
         <>
           <DataList
@@ -113,6 +130,7 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
                     </RowLink>
                     {r.funder && <span className="text-sm font-normal text-muted-foreground [overflow-wrap:anywhere]">{r.funder}</span>}
                     {r.funding && <Chip className="w-fit">{r.funding}</Chip>}
+                    {!r.detailRead && <Chip className="w-fit">Details not read yet</Chip>}
                   </span>
                 ),
               },

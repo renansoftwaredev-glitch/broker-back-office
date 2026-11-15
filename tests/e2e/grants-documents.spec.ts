@@ -180,6 +180,19 @@ test.describe.serial("grant documents", () => {
     await expect(page.getByText("No fact matches.")).toBeVisible();
   });
 
+  // fix wave B (carry, Task 11; spec §11 "wherever it appears"): the contact's own vault list says it too, in the Documents tab's words
+  test("the contact's vault lists the grant document as not scanned for malware, and the document no workspace links as before", async ({ page }) => {
+    await loginWithMfa(page, s1);
+    const [ola] = localQuery<{ id: number; client: number }>(`select k.id, k.client_id as client from contacts k join clients c on c.id = k.client_id
+      where c.name = '${CLIENT}' and k.first_name = 'Ola'`);
+    await page.goto(`/clients/${ola!.client}/contacts/${ola!.id}`);
+    await hydrated(page);
+    const docs = page.getByRole("list", { name: "Documents" });
+    await expect(docs.getByRole("listitem").filter({ hasText: "grant-evidence-1.pdf" })).toContainText("Not scanned for malware");
+    await expect(docs.getByRole("listitem").filter({ hasText: "business-document-1.pdf" })).not.toContainText("malware");
+    await axe(page);
+  });
+
   test("onboarding shows a document fact's quote before Confirm, and its Documents step leads to the tab", async ({ page }) => {
     await loginWithMfa(page, s1);
     await open(page, `${base}/onboarding/organization`);

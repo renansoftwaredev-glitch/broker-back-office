@@ -207,6 +207,19 @@ export async function openVaultItem(input: {
   });
 }
 
+// fix wave B (carry, Task 11; spec §11 "wherever it appears"): the malware check of each listed document, for the vault's lists, the packs and
+// the contract file views (grant_scan_statuses: grant_scan_status for many, in one call). Documents no grant workspace links are left out.
+const idsOnly = z.object({ ids: z.array(recordId()).max(500) });
+export async function documentScanStatuses(input: { ids: number[] }): Promise<ActionResult<{ scans: Record<number, string> }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idsOnly, input);
+    if (data.ids.length === 0) return { ok: true, data: { scans: {} } };
+    const { data: found, error } = await supabase.rpc("grant_scan_statuses", { p_document_ids: data.ids });
+    if (error) throw vaultFailure(error, "check these files");
+    return { ok: true, data: { scans: Object.fromEntries((found ?? []).map((r) => [r.document_id, r.scan_status])) } };
+  });
+}
+
 // grants Task 11 (T11-c, spec §11): what the open dialog warns with before a document opens: the worst malware check of its grant links
 // (grant_scan_status: unscanned, clean, infected or scan_failed), null for a document no grant workspace links (a loan document, unchanged).
 export async function documentScanStatus(input: { id: number }): Promise<ActionResult<{ scan: string | null }>> {

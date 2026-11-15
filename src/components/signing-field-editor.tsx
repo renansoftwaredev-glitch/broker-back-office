@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type DragEvent, type FormEvent, type KeyboardEvent, type PointerEvent, useId, useRef, useState } from "react";
 import { DocumentWriter, type WriterApi } from "@/components/document-writer";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { StepUp } from "@/components/funding/step-up";
 import { PdfPages, type PageSize } from "@/components/pdf-pages";
 import { FormError, SelectField, TextField } from "@/components/text-field";
@@ -112,6 +113,7 @@ export function SigningFieldEditor({
   };
   const boxWords = (b: Box) => `${b.label.trim() || FIELD_WORDS[b.kind]} for ${signerWords(b.signer)}, page ${b.page}`;
   const pdfSrc = documentId ? `/clients/${clientId}/documents/templates/${template?.id ?? "new"}/pdf?document=${documentId}` : null;
+  const scans = useScanStatuses(documentId ? [Number(documentId)] : []); // fix wave B: a contract a grant workspace links shows its malware check
 
   function stop(message: string | null, fields: Record<string, string> = {}) {
     setError(message);
@@ -614,6 +616,7 @@ export function SigningFieldEditor({
           </fieldset>
         )}
 
+        {documentId && <ScanChip scan={scans[Number(documentId)]} />}
         {refused && <FormError id="template-pages-error" message={refused} />}
         {asking && (
           <StepUp

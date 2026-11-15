@@ -24,6 +24,7 @@ const REFUSED: Record<string, [number, string]> = {
   DISPOSED: [410, "This file was disposed of under the retention schedule."],
   PENDING: [409, "This file has not finished saving."],
   TOO_MANY: [429, "Too many opens were refused this hour. Try again later."], // QF-3 SA3
+  MALWARE: [403, "This file did not pass the malware check, so it cannot be opened."], // fix wave B (carry, Task 11): vault_open's malware refusal
 };
 type Opened = { ok: false; code: string } | { ok: true; storage_path: string; wrapped_key: string; kek_version: string };
 

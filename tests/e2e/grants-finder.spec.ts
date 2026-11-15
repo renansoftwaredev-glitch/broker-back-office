@@ -159,7 +159,8 @@ test.describe.serial("grant finder", () => {
     // F4: test data never counts as Open
     await search(page, "synthetic e2e");
     for (const title of [GRANT, LOAN, CLOSED, SIMULATED]) await expect(row(page, title)).toHaveCount(1);
-    await neverLive(page.getByRole("table", { name: "Grants" }));
+    // this spec's rows: another spec running beside it can have real-looking grants whose titles say "synthetic e2e" too
+    for (const title of [GRANT, LOAN, CLOSED, SIMULATED]) await neverLive(row(page, title));
     await shots(page, "finder");
     await page.getByRole("group", { name: "Status" }).getByRole("checkbox", { name: "Open", exact: true }).check();
     await expect(page).toHaveURL(/status=open/);
@@ -243,5 +244,26 @@ test.describe.serial("grant finder", () => {
     await expect(main.getByLabel("Check eligibility for")).toHaveCount(0);
     await expect(main).toContainText("No grant workspace is assigned to you");
     await expect(main.getByRole("region", { name: "Customers checked" })).not.toContainText(ALDER); // S1's check, of a workspace S2 does not reach
+  });
+
+  // Fix wave B (F-B1, I-5): these records were never read in full (no detail fetch), as most are until the daily sync's budget reaches them
+  test("a record not read in full says so; a filter on a field only the full record has leaves it out, says how many, and Show them adds it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `${base}?q=${encodeURIComponent("coastal workforce")}`);
+    await expect(row(page, SIMULATED)).toContainText("Details not read yet");
+    await open(page, `${base}?q=${encodeURIComponent("coastal workforce")}&applicant=23`);
+    await expect(row(page, SIMULATED)).toHaveCount(0);
+    const note = page.getByRole("main").locator("p", { hasText: "left out by the applicant type, funding type, amount or cost sharing filter" });
+    await expect(note).toHaveText("1 grant whose details are not read yet is left out by the applicant type, funding type, amount or cost sharing filter. Show them");
+    await axe(page);
+    await note.getByRole("link", { name: "Show them" }).click();
+    await expect(page).toHaveURL(/unread=1/);
+    await hydrated(page);
+    await expect(row(page, SIMULATED)).toContainText("Details not read yet");
+    await expect(page.getByRole("main")).toContainText("Grants whose details are not read yet are shown too.");
+    await axe(page);
+    await page.getByRole("main").getByRole("link", { name: "Leave them out" }).click();
+    await expect(page).not.toHaveURL(/unread=1/);
+    await expect(row(page, SIMULATED)).toHaveCount(0);
   });
 });

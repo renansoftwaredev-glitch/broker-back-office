@@ -55,9 +55,13 @@ async function shots(page: Page, name: string) {
   if (size) await page.setViewportSize(size);
 }
 
+// A review notice belongs to the agency, not to a client: it is filed under each person's first funding client of the agency (lowest id), which
+// is another spec's client when one runs beside this (final review Minor 10). So it is counted in every client of this spec's agency; its
+// words name this spec's own grant.
 const told = (email: string, text: string) =>
   localQuery<{ n: number }>(`select count(*)::int as n from notifications n join auth.users u on u.id = n.user_id
-    where u.email = '${email}' and n.client_id = ${clientId} and n.text = '${text.replaceAll("'", "''")}'`)[0]!.n;
+    where u.email = '${email}' and n.text = '${text.replaceAll("'", "''")}'
+      and n.client_id in (select id from clients where agency_id = (select agency_id from clients where id = ${clientId}))`)[0]!.n;
 const decision = () =>
   localQuery<{ d: string | null }>(`select eligibility_decision as d from grant_applications where opportunity_id = ${grantId} and workspace_id = ${workspaceId}`)[0]?.d ?? null;
 
@@ -123,7 +127,18 @@ test.describe.serial("grant review", () => {
     await expect(found).toBeVisible();
     await expect(found.getByRole("link", { name: DUP })).toHaveAttribute("href", `${base}/${dupId}`);
     expect(localQuery<{ n: number }>(`select count(*)::int as n from grant_opportunities where title = '${TITLE}'`)[0]!.n).toBe(0);
+    await expect(found.getByRole("button", { name: "Add anyway" })).toHaveCount(0); // the same page is never added twice
     await axe(page);
+
+    // fix wave B (Minor 2): the same opportunity number on another page of the same website may be another grant: Add anyway is offered
+    await form.getByLabel("Official page (https)").fill("https://grants.gov/search-results-detail/e2e-review-other");
+    await form.getByLabel("Opportunity number (optional)").fill("SYN-E2E-REVIEW-1");
+    await form.getByRole("button", { name: "Add grant" }).click();
+    const shared = form.getByRole("alert").filter({ hasText: "A grant with this opportunity number is already in the Finder" });
+    await expect(shared.getByRole("link", { name: DUP })).toHaveAttribute("href", `${base}/${dupId}`);
+    await expect(shared.getByRole("button", { name: "Add anyway" })).toBeVisible();
+    await axe(page);
+    await form.getByLabel("Opportunity number (optional)").fill("");
 
     await form.getByLabel("Official page (https)").fill(OFFICIAL);
     await form.getByLabel("Eligibility page or funding announcement (optional)").fill(LINKED);
@@ -230,12 +245,12 @@ test.describe.serial("grant review", () => {
     await expect(waiting.getByRole("alert")).toHaveText(GR007);
     const rules = ownerPage.getByRole("region", { name: /^Rules waiting for a decision/ });
     for (const words of ["Located in TX", "At most 50 employees"]) {
-      const rule = rules.getByRole("listitem").filter({ hasText: words });
+      const rule = rules.getByRole("listitem").filter({ hasText: words }).filter({ hasText: TITLE }); // the queue is the agency's: other specs' rules too
       await expect(rule).toContainText(TITLE);
       await rule.getByRole("button", { name: "Approve" }).click();
       await expect(rules.getByRole("status")).toContainText("Approved the rule");
     }
-    await expect(rules.getByRole("listitem")).toHaveCount(0);
+    await expect(rules.getByRole("listitem").filter({ hasText: TITLE })).toHaveCount(0);
     await axe(ownerPage);
     await shots(ownerPage, "review-queue");
     await context.close();
@@ -274,7 +289,7 @@ test.describe.serial("grant review", () => {
     await expect(waiting).toContainText("2 of 2 sources read");
     // the rule from the linked page is decided like any other first (GR012)
     const rules = ownerPage.getByRole("region", { name: /^Rules waiting for a decision/ });
-    const who = rules.getByRole("listitem").filter({ hasText: WHO_RULE });
+    const who = rules.getByRole("listitem").filter({ hasText: WHO_RULE }).filter({ hasText: TITLE });
     await expect(who).toContainText(WHO);
     await who.getByRole("button", { name: "Approve" }).click();
     await expect(rules.getByRole("status")).toContainText("Approved the rule");

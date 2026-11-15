@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { FocusedError } from "@/components/focused-error";
@@ -9,13 +9,15 @@ import { SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { addManualGrant, reviewManualGrant } from "@/lib/actions/grant-opportunities";
+import type { Duplicate } from "@/lib/grants/duplicates";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 
 // Add a grant manually (grant spec §9.7; F2; Review Focus 4): the grant's official page, its program and funder, status, dates, award range
 // and cost sharing, the funder's deadline in the funder's own words, and its eligibility text and submission notes. The closing time is either
 // stated, with the zone the funder states it in, or not stated; a time without a zone is refused. When the Grant Finder already has the grant
 // (its official page or opportunity number), the form says so with a link to it and adds nothing; otherwise the new grant's page opens, where
-// it shows Unverified: awaiting review. Its rules are written on its requirement review, from its eligibility text.
+// it shows Unverified: awaiting review. Its rules are written on its requirement review, from its eligibility text. Fix wave B (Minor 2): a
+// match by the opportunity number alone (the same funder or website) offers Add anyway, with a note on when to use it.
 const FIELDS = ["official_url", "opportunity_number", "title", "funder_name", "source_status", "open_date", "close_date", "close_time", "close_tz", "close_date_text",
   "award_floor", "award_ceiling", "cost_sharing", "additional_info_url", "eligibility_text", "submission_text"];
 
@@ -26,7 +28,9 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [stated, setStated] = useState(false);
   const [rolling, setRolling] = useState(false);
-  const [duplicates, setDuplicates] = useState<{ id: number; title: string }[]>([]);
+  const [duplicates, setDuplicates] = useState<Duplicate[]>([]);
+  const [anyway, setAnyway] = useState(false);
+  const addAnywayAsked = useRef(false); // Add anyway is a plain button, so Enter in a field never adds anyway
   const base = `/clients/${clientId}/grants`;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -34,6 +38,8 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
     if (busy) return;
     const form = new FormData(event.currentTarget);
     const get = (name: string) => String(form.get(id(name)) ?? "");
+    const addAnyway = addAnywayAsked.current;
+    addAnywayAsked.current = false;
     setDuplicates([]);
     const added = await submit(async () => {
       const result = await addManualGrant({
@@ -55,10 +61,12 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
         additional_info_url: get("additional_info_url"),
         eligibility_text: get("eligibility_text"),
         submission_text: get("submission_text"),
+        add_anyway: addAnyway,
       });
       // the Finder has it: say so and stay on the form
       if (result.ok && "duplicates" in result.data) {
         setDuplicates(result.data.duplicates);
+        setAnyway(result.data.anyway);
         return { ok: false, error: "" } as const;
       }
       return result;
@@ -153,8 +161,8 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
 
       {duplicates.length > 0 && (
         <div role="alert" className="flex flex-col gap-1.5 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
-          <p className="font-medium">This grant is already in the Finder</p>
-          <p>Nothing was added. Open it there instead:</p>
+          <p className="font-medium">{anyway ? "A grant with this opportunity number is already in the Finder" : "This grant is already in the Finder"}</p>
+          <p>{anyway ? "It has the same funder or website. Nothing was added. Open it there:" : "Nothing was added. Open it there instead:"}</p>
           <ul className="flex flex-col gap-1">
             {duplicates.map((d) => (
               <li key={d.id} className="[overflow-wrap:anywhere]">
@@ -162,6 +170,24 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
               </li>
             ))}
           </ul>
+          {anyway && (
+            <div className="flex flex-col items-start gap-1.5 pt-1">
+              <p>If it is a different grant that shares the number, add it anyway. An owner or admin reviews it before it shows as open.</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                focusableWhenDisabled
+                disabled={busy}
+                onClick={() => {
+                  addAnywayAsked.current = true;
+                  formRef.current?.requestSubmit();
+                }}
+              >
+                Add anyway
+              </Button>
+            </div>
+          )}
         </div>
       )}
       <FocusedError id={id("error")} message={error ? [error, ...others].join(" ") : null} />

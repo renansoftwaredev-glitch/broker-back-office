@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import {
-  awardWords, deadlineSourceWords, detailDue, FINDER_PAGE, finderQuerySchema, fundingLabel, httpsUrl, originWords, parseFinderQuery, plainText, requirementState, searchOpportunities,
+  awardWords, deadlineSourceWords, detailDue, detailFiltered, FINDER_PAGE, finderQuerySchema, fundingLabel, httpsUrl, originWords, parseFinderQuery, plainText, requirementState, searchOpportunities,
   sourceLineWords, sourceName, sourceText, statusReason,
 } from "@/lib/grants/search";
 
@@ -40,14 +40,14 @@ describe("finderQuerySchema", () => {
   });
 
   it("defaults to grants only, page 1 and no status, applicant or other filter", () => {
-    expect(finderQuerySchema.parse({})).toEqual({ q: "", status: [], applicant: [], funder: "", other_types: false, page: 1 });
+    expect(finderQuerySchema.parse({})).toEqual({ q: "", status: [], applicant: [], funder: "", other_types: false, unread: false, page: 1 });
     expect(finderQuerySchema.parse({ other_types: "on" }).other_types).toBe(true);
     expect(finderQuerySchema.parse({ other_types: "" }).other_types).toBe(false);
   });
 
   it("reads repeated statuses and leaves empty fields out", () => {
     expect(finderQuerySchema.parse({ status: ["open", "upcoming", "open"], amount_min: "", closes_within_days: "", aln: "" })).toEqual(
-      { q: "", status: ["open", "upcoming"], applicant: [], funder: "", other_types: false, page: 1 },
+      { q: "", status: ["open", "upcoming"], applicant: [], funder: "", other_types: false, unread: false, page: 1 },
     );
   });
 });
@@ -59,7 +59,7 @@ describe("parseFinderQuery", () => {
   });
   it("drops a field that does not parse and says why only for the amounts a person typed", () => {
     const { query, problems } = parseFinderQuery({ q: "ovens", status: "nonsense", amount_min: "9000", amount_max: "10", page: "-3", source: "elsewhere" });
-    expect(query).toEqual({ q: "ovens", status: [], applicant: [], funder: "", other_types: false, page: 1, amount_min: 9000 });
+    expect(query).toEqual({ q: "ovens", status: [], applicant: [], funder: "", other_types: false, unread: false, page: 1, amount_min: 9000 });
     expect(problems).toEqual(["The highest amount is less than the lowest. It is left out of the search."]);
   });
   it("takes the first value of a field that is not a list", () => {
@@ -111,14 +111,50 @@ describe("searchOpportunities", () => {
     });
     await searchOpportunities(supabase, q, { agencyId: 4, now });
     expect(calls).toEqual(expect.arrayContaining([
-      'overlaps("applicant_codes", ["23"])', 'contains("instruments", ["loan"])', 'ilike("funder_name", "%Agriculture%")',
-      'gte("close_date", "2026-11-15")', 'lte("close_date", "2026-12-15")', 'eq("cost_sharing", false)', 'contains("assistance_listings", ["10.080"])',
+      'or("applicant_codes.ov.{23}")', 'or("instruments.cs.{loan}")', 'ilike("funder_name", "%Agriculture%")',
+      'gte("close_date", "2026-11-15")', 'lte("close_date", "2026-12-15")', 'or("cost_sharing.eq.false")', 'contains("assistance_listings", ["10.080"])',
       'eq("source_key", "grants_gov")',
       'or("award_ceiling_cents.gte.1000000,and(award_ceiling_cents.is.null,award_floor_cents.gte.1000000)")',
       'or("award_floor_cents.lte.5000000,and(award_floor_cents.is.null,award_ceiling_cents.lte.5000000)")',
     ]));
     // a chosen instrument is a request for that type, so the grants-only default does not hide it
     expect(calls.some((c) => c.startsWith('or("is_grant'))).toBe(false);
+  });
+
+  it("F-B1: Show them keeps the records not read in full beside each filter on a field only the full record has", async () => {
+    const { calls, supabase } = fake();
+    const q = finderQuerySchema.parse({ applicant: ["23"], instrument: "loan", amount_min: "10000", amount_max: "50000", cost_sharing: "required", unread: "1" });
+    expect(q.unread).toBe(true);
+    await searchOpportunities(supabase, q, { agencyId: 4, now });
+    const unread = "and(source_key.eq.grants_gov,detail_retrieved_at.is.null)";
+    expect(calls).toEqual(expect.arrayContaining([
+      `or("applicant_codes.ov.{23},${unread}")`, `or("instruments.cs.{loan},${unread}")`, `or("cost_sharing.eq.true,${unread}")`,
+      `or("award_ceiling_cents.gte.1000000,and(award_ceiling_cents.is.null,award_floor_cents.gte.1000000),${unread}")`,
+      `or("award_floor_cents.lte.5000000,and(award_floor_cents.is.null,award_ceiling_cents.lte.5000000),${unread}")`,
+    ]));
+    expect(detailFiltered(q)).toBe(true);
+    expect(detailFiltered(finderQuerySchema.parse({ q: "ovens", funder: "Agriculture", closes_within_days: "30", aln: "10.080", source: "grants_gov", other_types: "on" }))).toBe(false);
+    for (const one of [{ applicant: ["23"] }, { instrument: "grant" }, { amount_min: "1" }, { amount_max: "1" }, { cost_sharing: "none" }]) {
+      expect(detailFiltered(finderQuerySchema.parse(one)), JSON.stringify(one)).toBe(true);
+    }
+  });
+
+  it("F-B1: a Grants.gov record not read in full says so; one read in full, a staff record and a SAM.gov listing do not", async () => {
+    const base = {
+      content_hash: "h", record_type: "opportunity", data_origin: "live", title: "Ovens", funder_name: null, instruments: [], is_grant: false, source_status: "posted",
+      close_date: "2026-12-20", close_at: null, close_tz: null, close_time_basis: "unknown", rolling: false, archive_date: null, award_floor_cents: null,
+      award_ceiling_cents: null, last_verified_at: "2026-11-15T07:00:00Z", retrieved_at: "2026-11-15T07:00:00Z", review_state: null, recheck_due: null,
+    };
+    const found = [
+      { ...base, id: 1, source_key: "grants_gov", detail_retrieved_at: null },
+      { ...base, id: 2, source_key: "grants_gov", detail_retrieved_at: "2026-11-15T07:05:00Z" },
+      { ...base, id: 3, source_key: "staff", detail_retrieved_at: null, review_state: "approved" },
+      { ...base, id: 4, source_key: "sam_listings", record_type: "program", source_status: "active", detail_retrieved_at: null },
+    ];
+    const { calls, supabase } = fake([{ data: found, count: 4, error: null }]);
+    const { rows } = await searchOpportunities(supabase, finderQuerySchema.parse({}), { agencyId: 4, now });
+    expect(calls.some((c) => c.startsWith("select(") && c.includes("detail_retrieved_at"))).toBe(true);
+    expect(rows.map((r) => r.detailRead)).toEqual([false, true, true, true]);
   });
 
   it("a page past the last one is empty, with the real total (fix round 1, Minor 1)", async () => {

@@ -220,6 +220,8 @@ test.describe.serial("grant applications", () => {
   test("Withdraw asks for a note, then ends the application and completes its missing-information task", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/grants/applications/${staffAppId}`);
+    // fix wave B (carry): a staff member's menu in a funding client draws Customers with its items, never an empty heading
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("list", { name: "Customers" }).getByRole("link", { name: "Contacts" })).toHaveCount(1);
     const results = page.getByRole("region", { name: "Status, decision and preparation time" });
     await results.getByRole("button", { name: "Withdraw", exact: true }).click();
     const note = results.getByLabel("Why is the customer withdrawing? (required)");
@@ -260,6 +262,16 @@ test.describe.serial("grant applications", () => {
     expect(application(FIXTURE)!.d).toBe("needs_verification");
     await axe(page);
     await shots(page, "application-closed");
+    // fix wave B (carry, Task 23a): Withdraw on the closed grant ends the application and completes its missing-information task
+    const task = application(FIXTURE)!.task;
+    expect(task).not.toBeNull();
+    await results.getByRole("button", { name: "Withdraw", exact: true }).click();
+    await results.getByLabel("Why is the customer withdrawing? (required)").fill(NOTE);
+    await results.getByRole("button", { name: "Withdraw the application" }).click();
+    await expect(results.getByText("Withdrawn on")).toContainText(NOTE);
+    expect(application(FIXTURE)!.stage).toBe("withdrawn");
+    expect(localQuery<{ done: boolean }>(`select done_at is not null as done from tasks where id = ${task}`)[0]!.done).toBe(true);
+    await axe(page);
   });
 
   test("T23-e: S judges the rural rule from the application: it waits for an owner or admin, and staff cannot confirm it", async ({ page }) => {

@@ -6153,6 +6153,9 @@ isOneToOne: false
 "grant_check_save":
 { Args: { "p": Json,"p_application_id": number }; Returns: number
                            },
+"grant_detail_fetches_queue":
+{ Args: { "p_data_origin": string,"p_since": string }; Returns: number
+                           },
 "grant_dispose_confirm":
 { Args: { "p_document_id": number,"p_note": string }; Returns: undefined
                            },
@@ -6286,6 +6289,11 @@ isOneToOne: false
                            },
 "grant_scan_status":
 { Args: { "p_document_id": number }; Returns: string
+                           },
+"grant_scan_statuses":
+{ Args: { "p_document_ids": (number)[] }; Returns: {
+              "document_id": number,"scan_status": string
+            }[]
                            },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined

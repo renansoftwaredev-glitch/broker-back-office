@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { type VaultItem, VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { Button } from "@/components/ui/button";
 import { NOT_ON_FILE, type PackAnswer, PROGRAM_WORDS } from "@/lib/funding/lenders";
@@ -38,6 +39,7 @@ export function ApplicationPack({
 }) {
   const [item, setItem] = useState<VaultItem | null>(null);
   const [copied, setCopied] = useState("");
+  const scans = useScanStatuses(kit.map((f) => f.id)); // fix wave B: a grant document's malware check
   const opener = useRef<HTMLElement | null>(null);
   const show = (next: VaultItem) => (event: { currentTarget: HTMLElement }) => {
     opener.current = event.currentTarget;
@@ -113,6 +115,7 @@ export function ApplicationPack({
                 {kit.map((file) => (
                   <li key={file.id} className="flex flex-wrap items-center gap-3">
                     <span className="break-all">{file.file_name}</span>
+                    <ScanChip scan={scans[file.id]} />
                     {canOpen && (
                       <Button type="button" variant="outline" size="sm" aria-label={`Download ${file.file_name}`} onClick={show({ kind: "document", id: file.id, name: file.file_name, defaultReason: "submission" })}>
                         Download

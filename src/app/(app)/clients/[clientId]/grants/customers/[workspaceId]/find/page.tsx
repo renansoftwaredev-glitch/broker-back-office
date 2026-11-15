@@ -81,7 +81,9 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
                   <GroupList rows={result.groups[g]} group={g} caption={groupWords(g)} workspaceId={workspace.id} clientId={client.id} timeZone={client.timezone} />
                 </section>
               ))}
-              {result.ineligible > 0 && <Ineligible rows={result.ineligibleRows} clientId={client.id} timeZone={client.timezone} />}
+              {result.ineligible > 0 && (
+                <Ineligible rows={result.ineligibleRows} skipped={result.skipped} company={workspace.company} clientId={client.id} timeZone={client.timezone} />
+              )}
             </>
           )}
         </>
@@ -127,9 +129,17 @@ function GroupList({ rows, group, caption, workspaceId, clientId, timeZone }: { 
 }
 
 // Show ineligible (ruling T23-b; spec §9.5): closed by default; each grant with every hard rule it fails, its explanation and its citation.
-function Ineligible({ rows, clientId, timeZone }: { rows: BulkRow[]; clientId: number; timeZone: string }) {
+// Fix wave B (Minor 5): its count includes the grants skipped before the check, whose listed applicant types leave out the customer's type.
+function Ineligible({ rows, skipped, company, clientId, timeZone }: { rows: BulkRow[]; skipped: number; company: string; clientId: number; timeZone: string }) {
   return (
-    <Collapsible title={`Show ineligible (${formatCount(rows.length)})`}>
+    <Collapsible title={`Show ineligible (${formatCount(rows.length + skipped)})`}>
+      {skipped > 0 && (
+        <p className="mb-3 max-w-[70ch] text-sm text-muted-foreground">
+          {plural(skipped, "more grant")} {skipped === 1 ? "lists" : "list"} applicant types that leave out {company}&apos;s confirmed type of organization, so{" "}
+          {skipped === 1 ? "it was" : "they were"} skipped before the check and {skipped === 1 ? "is" : "are"} not listed here.
+        </p>
+      )}
+      {rows.length > 0 && (
       <ul aria-label="Ineligible grants" className="flex flex-col">
         {rows.map((r) => (
           <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
@@ -155,6 +165,7 @@ function Ineligible({ rows, clientId, timeZone }: { rows: BulkRow[]; clientId: n
           </li>
         ))}
       </ul>
+      )}
     </Collapsible>
   );
 }

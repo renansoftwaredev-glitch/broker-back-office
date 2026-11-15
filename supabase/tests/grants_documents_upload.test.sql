@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(72);
+select plan(75);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -156,7 +156,7 @@ set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select grant_workspace_archive(pg_temp.id('Wy'));
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
-select throws_ok($$select grant_document_begin(pg_temp.id('Wy'), 'business_plan', 'application/pdf', 10, '\x01', 'v1')$$, '22023',
+select throws_ok($$select grant_document_begin(pg_temp.id('Wy'), 'business_plan', 'application/pdf', 10, '\x01', 'v1')$$, 'GR014',
   'This grant workspace is archived.', 'an archived workspace takes no upload (fix round 1)');
 reset role;
 
@@ -191,13 +191,24 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is(grant_scan_status(pg_temp.id('U1')), null, 'another agency learns nothing');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select is(grant_scan_status(pg_temp.id('U1')), 'unscanned', 'staff of the client read it, as they read the vault''s list');
+-- fix wave B (carry, Task 11): the vault's lists and packs read every row's status in one call
+select is((select array_agg(document_id || ' ' || scan_status order by document_id) from grant_scan_statuses(array[pg_temp.id('U1'), (select dl from fx), -1])),
+  (select array_agg(i || ' unscanned' order by i) from unnest(array[pg_temp.id('U1'), (select dl from fx)]) i), 'the lists read each linked document''s status, nothing for one that does not exist');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select is((select count(*) from grant_scan_statuses(array[pg_temp.id('U1'), (select dl from fx)])), 0::bigint, 'another agency learns nothing from the lists');
 reset role;
+update grant_documents set scan_status = 'infected' where id = pg_temp.id('gDl');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is((select scan_status from grant_scan_statuses(array[(select dl from fx)])), 'infected', 'the worst status of a document''s links, as the dialog''s');
+reset role;
+update grant_documents set scan_status = 'unscanned' where id = pg_temp.id('gDl');
 
 -- ---------------------------------------------------------------- T11-f: Try again
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_document_retry(pg_temp.id('gU1'))$$, '22023', 'nothing to read again',
+select throws_ok($$select grant_document_retry(pg_temp.id('gU1'))$$, 'GR019', 'nothing to read again',
   'a document waiting to be read has nothing to try again');
 reset role;
 update grant_jobs set status = 'done', finished_at = now() where dedupe_key = 'extract_document:' || pg_temp.id('gU1');
@@ -224,7 +235,7 @@ update grant_documents set text_status = 'awaiting_ack' where id = pg_temp.id('g
 update grant_jobs set status = 'running' where dedupe_key = 'extract_document:' || pg_temp.id('gU1') and id = (select max(id) from grant_jobs where dedupe_key = 'extract_document:' || pg_temp.id('gU1'));
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_document_retry(pg_temp.id('gU1'))$$, '22023', 'being read', 'not while its job runs');
+select throws_ok($$select grant_document_retry(pg_temp.id('gU1'))$$, 'GR020', 'being read', 'not while its job runs');
 reset role;
 update grant_jobs set status = 'done' where dedupe_key = 'extract_document:' || pg_temp.id('gU1');
 set local role authenticated;
@@ -258,7 +269,7 @@ update grant_jobs set status = 'done' where dedupe_key = 'extract_document:' || 
 update grant_documents set text_status = 'blocked', scan_status = 'infected' where id = pg_temp.id('gU2');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_document_retry(pg_temp.id('gU2'))$$, '22023', 'nothing to read again', 'an infected file is never read');
+select throws_ok($$select grant_document_retry(pg_temp.id('gU2'))$$, 'GR019', 'nothing to read again', 'an infected file is never read');
 select throws_ok($$select grant_document_retry(pg_temp.id('gU4'))$$, 'GR011', 'This upload has not finished.',
   'an upload whose file has not arrived has nothing to read: its own refusal, not "disposed" (fix round 1)');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
@@ -322,17 +333,18 @@ select is((select string_agg(action, ',' order by id) from audit_log
 
 select is((select array_agg(f || ' ' || r order by f, r)
            from unnest(array['public.grant_document_begin(bigint, text, text, integer, bytea, text)', 'public.grant_document_retry(bigint)',
-                             'public.grant_scan_status(bigint)', 'private.grant_document_stored()', 'private.grant_document_removed()']) f,
+                             'public.grant_scan_status(bigint)', 'public.grant_scan_statuses(bigint[])', 'private.grant_document_stored()',
+                             'private.grant_document_removed()']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
   array['public.grant_document_begin(bigint, text, text, integer, bytea, text) authenticated', 'public.grant_document_retry(bigint) authenticated',
-        'public.grant_scan_status(bigint) authenticated'],
+        'public.grant_scan_status(bigint) authenticated', 'public.grant_scan_statuses(bigint[]) authenticated'],
   'the new public functions are callable by authenticated only, the trigger by no API role');
 select is((select count(*) from pg_proc p
            where p.proname in ('grant_document_begin', 'grant_document_retry', 'grant_scan_status', 'grant_document_stored', 'vault_document_begin',
-                               'vault_open', 'grant_document_protected', 'grant_document_removed')
+                               'vault_open', 'grant_document_protected', 'grant_document_removed', 'grant_scan_statuses')
              and p.prosecdef and p.proconfig @> array['search_path=""']),
-  8::bigint, 'every function of this migration is security definer with an empty search_path');
+  9::bigint, 'every function of this migration is security definer with an empty search_path');
 
 select is(to_regprocedure('private.grant_document_bind_upload(bigint, bigint)'), null, 'the unused binding of Task 2 is gone (fix round 1)');
 

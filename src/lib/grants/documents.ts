@@ -84,7 +84,8 @@ export type DocumentView = {
   canOpen: boolean;
 };
 
-const SCAN: Record<Exclude<DocumentRecord["scan_status"], "clean">, { words: string; tone: Tone }> = {
+// fix wave B (carry, Task 11; spec §11 "wherever it appears"): the vault's lists, the packs and the contract file views show the same words
+export const SCAN: Record<Exclude<DocumentRecord["scan_status"], "clean">, { words: string; tone: Tone }> = {
   unscanned: { words: "Not scanned for malware", tone: "warning" },
   infected: { words: "Did not pass the malware check", tone: "danger" },
   scan_failed: { words: "The malware check could not finish", tone: "danger" },

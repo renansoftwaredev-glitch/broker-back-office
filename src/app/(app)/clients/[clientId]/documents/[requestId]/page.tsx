@@ -38,7 +38,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     supabase
       .from("signing_requests")
       .select(
-        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at)",
+        "id, title, status, purpose, page_count, original_sha256, signed_sha256, signed_document_id, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at)",
       )
       .match({ client_id: clientId, id })
       .maybeSingle(),
@@ -170,7 +170,11 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
               <>
                 <p className="text-sm">SHA-256 fingerprint of the signed copy (any change to the file changes it):</p>
                 <p className="font-mono text-sm break-all">{signedSha}</p>
-                {powers.vault ? <SignedCopyButton clientId={clientId} requestId={request.id} /> : <p className="text-sm">Ask an owner for the signed copy.</p>}
+                {powers.vault && request.signed_document_id ? (
+                  <SignedCopyButton clientId={clientId} requestId={request.id} documentId={request.signed_document_id} />
+                ) : (
+                  <p className="text-sm">Ask an owner for the signed copy.</p>
+                )}
               </>
             ) : (
               <p className="meta">The signed copy appears here once everyone has signed.</p>

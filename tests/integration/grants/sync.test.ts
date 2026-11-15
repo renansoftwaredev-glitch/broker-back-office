@@ -80,6 +80,8 @@ beforeAll(async () => {
   sources = ok(await admin.from("grant_sources").select("key, status, status_reason, last_attempt_at, last_success_at, last_error_code, records"), "keep the sources' state");
   // simulated records another run left (local database only), so "not seen today" means this file's runs
   superuserExec(CLEANUP);
+  // fix wave B (F-B1): the day's 300 detail fetches count every file's; other runs' are moved to yesterday (local database only)
+  superuserExec("update public.grant_jobs set created_at = created_at - interval '1 day' where kind = 'fetch_detail' and created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'");
   // a seeded fixture record of the same source: never refetched, never counted as the sync's
   superuserExec(`do $$ begin perform set_config('app.grants_seed', 'on', true); perform public.grant_opportunity_upsert('{"source_key": "grants_gov",
     "source_id": "990001", "data_origin": "fixture", "retrieved_from": "tests/fixtures", "title": "Seeded grant",
@@ -107,27 +109,40 @@ afterEach(() => {
 });
 
 it("a first run reads both pages through the legacy backend and stores them as simulated test data, never verified", async () => {
+  const since = new Date().toISOString();
   await syncDay();
-  expect(gov.requests.map((r) => `${r.path} ${r.body.startRecordNum}`)).toEqual(["/v1/api/search2 0", "/v1/api/search2 25"]);
+  expect(gov.requests.filter((r) => r.path === "/v1/api/search2").map((r) => `${r.path} ${r.body.startRecordNum}`)).toEqual(["/v1/api/search2 0", "/v1/api/search2 25"]);
   const stored = await rows();
   expect(stored).toHaveLength(50);
   for (const r of stored) {
     expect(r).toMatchObject({ data_origin: "simulated", retrieved_from: gov.url, last_verified_at: null, backend: "legacy" });
     expect(grantStatus(r as unknown as StatusInput, new Date()).shown).toBe("test_data"); // F4: "Test data", never Open
   }
-  // a search record is sent as search2 gave it: a forecast without a close date has none, and nothing was fetched in detail
-  expect(stored.find((r) => r.source_id === "355824")).toMatchObject({ source_status: "forecasted", close_date: null, detail_retrieved_at: null });
+  // a search record is sent as search2 gave it, and its full record agrees: a forecast without a close date has none
+  expect(stored.find((r) => r.source_id === "355824")).toMatchObject({ source_status: "forecasted", close_date: null });
   expect(stored.find((r) => r.source_id === "357305")).toMatchObject({ source_status: "posted", close_date: "2026-11-17", close_time_basis: "unknown" });
+  // fix wave B (F-B1, I-5): the last page queued every record the search saw and no one had read in full, oldest first seen first; the
+  // three Grants.gov answers in full (the recorded ones) are read in full, and the rest, which it has no record of, keep what the search gave
+  const fetches = await jobsSince("fetch_detail", since);
+  const firstSeen = [...stored].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id).map((r) => r.id);
+  expect(fetches.map((j) => (j.payload as { opportunity_id: number }).opportunity_id)).toEqual(firstSeen);
+  expect(fetches.every((j) => j.status === "done" && j.dedupe_key === `fetch_detail:${(j.payload as { opportunity_id: number }).opportunity_id}`)).toBe(true);
+  expect(stored.filter((r) => r.detail_retrieved_at !== null).map((r) => r.source_id).sort()).toEqual(["329436", "355824", "357305"]);
   expect(await source("grants_gov")).toMatchObject({ status: "available", last_error_code: null, status_reason: null });
   expect((await source("grants_gov")).records).toBe(50); // the sync's own origin: the seeded fixture record is not counted
   expect((await source("grants_gov")).last_success_at).not.toBeNull();
   const ids = stored.map((r) => r.id);
-  expect(ok(await admin.from("grant_opportunity_changes").select("id").in("opportunity_id", ids), "read the changes")).toEqual([]);
+  // the only changes are the full reads' own (the fields the search does not give), at the moment of the read
+  const readAt = new Map(stored.map((r) => [r.id, r.detail_retrieved_at]));
+  const changes = ok(await admin.from("grant_opportunity_changes").select("opportunity_id, detected_at").in("opportunity_id", ids), "read the changes");
+  expect(changes.length).toBeGreaterThan(0);
+  expect(changes.filter((c) => c.detected_at !== readAt.get(c.opportunity_id))).toEqual([]);
 });
 
 it("a second run with a moved close date writes one change row and queues one re-check", async () => {
   const since = new Date().toISOString();
   gov.hits.find((h) => h.id === "357305")!.closeDate = "11/20/2026";
+  gov.details.get("357305")!.synopsis.responseDate = "Nov 20, 2026 12:00:00 AM EST"; // its full record says the same
   await syncDay();
   const stored = await rows();
   const moved = stored.find((r) => r.source_id === "357305")!;
@@ -136,7 +151,10 @@ it("a second run with a moved close date writes one change row and queues one re
   expect(changes).toEqual([{ opportunity_id: moved.id, fields: ["close_date"], before: { close_date: "2026-11-17" }, after: { close_date: "2026-11-20" } }]);
   const rechecks = await jobsSince("recheck", since);
   expect(rechecks).toEqual([expect.objectContaining({ payload: { opportunity_id: moved.id }, dedupe_key: `recheck:${moved.id}`, status: "done" })]);
-  expect(await jobsSince("fetch_detail", since)).toEqual([]); // every record was seen again
+  // every record was seen again, so the not-seen step queued none; F-B1 read again the one the search changed since its full read, and not
+  // the ones Grants.gov had no full record of yesterday's run (unchanged since)
+  expect((await jobsSince("fetch_detail", since)).map((j) => (j.payload as { opportunity_id: number }).opportunity_id)).toEqual([moved.id]);
+  expect(moved.detail_retrieved_at! > since).toBe(true);
 });
 
 it("a record that drops out of the search is fetched in detail to learn its new status", async () => {
@@ -152,7 +170,8 @@ it("a record that drops out of the search is fetched in detail to learn its new 
   expect(fetches).toEqual([
     expect.objectContaining({ payload: { opportunity_id: gone.id }, dedupe_key: `fetch_detail:${gone.id}`, status: "done" }),
     expect.objectContaining({ payload: { opportunity_id: zombie.id }, status: "done" }),
-  ]); // newest first, so records the source dropped long ago never take every slot; the seeded fixture record is never fetched
+  ]); // newest first, so records the source dropped long ago never take every slot; the seeded fixture record is never fetched (and F-B1
+  // queues none: every record this run saw is read in full or has no full record at Grants.gov, unchanged since)
   expect(gov.requests.filter((r) => r.path === "/v1/api/fetchOpportunity").map((r) => r.body)).toEqual([{ opportunityId: 357303 }, { opportunityId: 357021 }]);
   expect(zombie).toMatchObject({ source_status: "posted" }); // kept as it was: no record at the source
   expect(gone).toMatchObject({ source_status: "closed", data_origin: "simulated", last_verified_at: null });

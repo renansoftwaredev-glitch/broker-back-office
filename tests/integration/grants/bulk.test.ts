@@ -116,4 +116,10 @@ it.each(["llc", "nonprofit_501c3", "other"])("drops nothing the engine would lis
     expect(got.has(narrowedId)).toBe(false); // the one kind of record the SQL may drop
   }
   if (type === "other") expect([...truth.values()].filter((g) => g === "ineligible")).toEqual([]); // I-1: never INELIGIBLE by codes
+  // fix wave B (Minor 5): the ineligible count includes every record the SQL dropped (this file's and any other open one in the database)
+  expect(bulk.ineligible).toBe(bulk.ineligibleRows.length + bulk.skipped);
+  const dropped = ids.filter((id) => truth.get(id) === "ineligible" && !got.has(id)).length;
+  expect(bulk.skipped).toBeGreaterThanOrEqual(dropped);
+  if (type === "llc") expect(dropped).toBeGreaterThanOrEqual(1);
+  if (type === "other") expect(bulk.skipped).toBe(0);
 });

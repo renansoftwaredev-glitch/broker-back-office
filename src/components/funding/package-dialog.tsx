@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useId, useMemo, useRef, useState } from "react";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { type VaultItem, VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { control, FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ export function PackageDialog({
   const email = s.channel === "email";
   const { formRef, busy, error, submit } = useSubmit();
   const [docs, setDocs] = useState(() => new Set(documents.map((d) => d.id)));
+  const scans = useScanStatuses(documents.map((d) => d.id)); // fix wave B: a grant document's malware check
   // fix round 1, M5: an email note gives no vault number, so those start unticked there
   const [keys, setKeys] = useState(() => new Set(answers.filter((a) => !email || a.kind !== "vault").map((a) => a.key)));
   const [copied, setCopied] = useState("");
@@ -133,6 +135,7 @@ export function PackageDialog({
             {documents.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="break-all">{`${d.label}: ${d.file_name}`}</span>
+                <ScanChip scan={scans[d.id]} />
                 {canOpen && (
                   <Button
                     type="button"

@@ -2,7 +2,7 @@
 // same engine input as a stored check (check-service evaluate); each NEEDS VERIFICATION row is listed once, under its reason's group words;
 // INELIGIBLE rows are counted and never listed; only open and upcoming grants are kept; test data shows as test data.
 import { describe, expect, it } from "vitest";
-import { BULK_MAX, codesFilter, GROUP_ORDER, groupChecked, REASON_WORDS } from "@/lib/grants/bulk";
+import { BULK_MAX, bulkCheck, codesFilter, GROUP_ORDER, groupChecked, REASON_WORDS } from "@/lib/grants/bulk";
 import { applicantCodesFor } from "@/lib/grants/codes";
 import { buildProfile } from "@/lib/grants/profile";
 import { addDays } from "@/lib/time";
@@ -100,5 +100,55 @@ describe("codesFilter (review 1: I-1, Minor 1)", () => {
       "applicant_codes.ov.{22,23,25,99}", "applicant_codes.eq.{}", "source_key.eq.staff", "data_origin.neq.live", "last_verified_at.is.null",
       `last_verified_at.lt."${new Date(now.getTime() - 72 * 3_600_000).toISOString()}"`, "close_date.is.null", `close_date.lte.${addDays(today, 2)}`,
     ]);
+  });
+});
+
+// A stand-in for the Supabase client: every call is recorded and returns the same builder; each awaited query gets the next answer.
+function fake(answers: unknown[]) {
+  const calls: string[] = [];
+  const builder: Record<string, unknown> = new Proxy({}, {
+    get(_, name: string) {
+      if (name === "then") return (resolve: (v: unknown) => void) => resolve(answers.shift() ?? { data: [], count: 0, error: null });
+      return (...args: unknown[]) => {
+        calls.push(`${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`);
+        return builder;
+      };
+    },
+  });
+  return { calls, supabase: { from: (table: string) => (calls.push(`from("${table}")`), builder) } as never };
+}
+
+describe("bulkCheck (fix wave B)", () => {
+  const llc = { id: 1, field_key: "entity_type", value: "llc", state: "confirmed", created_at: "2026-11-01T00:00:00Z", valid_until: null, supersedes_id: null,
+    requirement_id: null, claim: "An LLC", confirmed_by: null, confirm_note: null, confirmed_at: "2026-11-01T00:00:00Z", rejected_at: null };
+  const later = Array.from({ length: 450 }, (_, i) => ({ id: i + 1, opportunity_id: 1000 + i }));
+  const run = (count: number) => {
+    const f = fake([
+      { data: { id: 9, clients: { agency_id: 4, timezone: "UTC" } }, error: null }, // the workspace
+      { data: [llc], error: null }, // its facts: a confirmed LLC
+      { data: [], error: null }, // its applications
+      { data: later, error: null }, // 450 records with a later deadline in an approved review
+      { data: [], error: null }, // the open and upcoming records
+      { data: [], error: null }, { data: [], error: null }, { data: [], error: null }, // the reviewed ones, 200 at a time
+      { data: null, count, error: null }, // the records the pre-filter drops
+    ]);
+    return { ...f, result: bulkCheck(f.supabase, 9, now) };
+  };
+
+  it("asks for the records with a later reviewed deadline in chunks of 200, never in one unbounded list (carry, Task 23a)", async () => {
+    const { calls, result } = run(0);
+    await result;
+    const chunks = calls.filter((c) => c.startsWith('in("id"')).map((c) => (JSON.parse(c.slice('in("id", '.length, -1)) as number[]).length);
+    expect(chunks).toEqual([200, 200, 50]);
+    expect(calls.some((c) => c.includes("id.in."))).toBe(false);
+  });
+
+  it("counts the records the pre-filter drops as ineligible (Minor 5)", async () => {
+    const { calls, result } = run(7);
+    expect(await result).toMatchObject({ ineligible: 7, skipped: 7, ineligibleRows: [] });
+    expect(calls).toEqual(expect.arrayContaining([
+      'select("id", {"count":"exact","head":true})', 'not("applicant_codes", "ov", "{22,23,25,99}")', 'not("applicant_codes", "eq", "{}")', 'neq("source_key", "staff")',
+      'eq("data_origin", "live")', 'gte("last_verified_at", "2026-11-12T15:00:00.000Z")', 'gt("close_date", "2026-11-17")',
+    ]));
   });
 });

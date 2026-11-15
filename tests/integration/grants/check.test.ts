@@ -305,4 +305,8 @@ it("an application on a grant that closed is never checked again, by hand or by 
   expect(ok(await admin.from("grant_applications").select("stage, eligibility_decision, latest_check_id, missing_task_id").eq("id", id).single(), "read it")).toEqual(before);
   expect(await checksOf()).toBe(count);
   expect(ok(await admin.from("tasks").select("done_at").eq("id", before.missing_task_id!).single(), "read the task").done_at).toBeNull();
+  // fix wave B (carry, Task 23a): Withdraw still ends it, and completes its missing-information task
+  expect(await withdrawApplication({ application_id: id, note: "The customer missed the deadline" })).toEqual({ ok: true, data: { application_id: id } });
+  expect(ok(await admin.from("grant_applications").select("stage").eq("id", id).single(), "read it").stage).toBe("withdrawn");
+  expect(ok(await admin.from("tasks").select("done_at").eq("id", before.missing_task_id!).single(), "read the task").done_at).not.toBeNull();
 });

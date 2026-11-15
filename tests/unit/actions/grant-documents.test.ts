@@ -69,8 +69,8 @@ test("T11-b: a DOCX begins as a grant upload; any other type is refused in the t
   expect(await startGrantUpload({ ...upload, size: 0 })).toMatchObject({ ok: false, fieldErrors: { size: "This file is empty" } });
   expect(await startGrantUpload({ ...upload, kind: "scrapbook" as never })).toMatchObject({ ok: false, fieldErrors: { kind: "Choose what kind of document this is" } });
   expect(fake.calls).toEqual([]);
-  // the database's own type refusal reads the same (never a raw 22023)
-  fake.fail("rpc.grant_document_begin", failure("22023", "unknown file type"));
+  // the database's own type refusal reads the same (never a raw 22023), by its code alone (fix wave B: never by message text)
+  fake.fail("rpc.grant_document_begin", failure("22023", "any text"));
   expect(await startGrantUpload(upload)).toMatchObject({ ok: false, fieldErrors: { mime: "Upload a PDF or a Word (DOCX) file" } });
 });
 
@@ -105,22 +105,23 @@ test("T11-h: Use as grant evidence checks the company rule before the call, in G
   expect(rpcs()).toEqual([]);
 });
 
-test("T11-d: each refusal of grant_document_link has its own words", async () => {
+test("T11-d: each refusal of grant_document_link has its own words, by its code alone (fix wave B)", async () => {
   const words = async (code: string, message: string) => {
     fake.failOnce("rpc.grant_document_link", failure(code, message));
     const result = await linkVaultDocument({ workspace_id: 31, vault_document_id: 50, kind: "other" });
     return result.ok ? null : result.error;
   };
-  expect(await words("42501", "Only owners, admins and staff with the vault grant can use an existing vault document as grant evidence.")).toBe(VAULT_POWER);
+  expect(await words("GR017", "raw")).toBe(VAULT_POWER);
   expect(await words("42501", "workspace not found")).toBe(NOT_FOUND);
   expect(await words("GR001", "This document belongs to another company or to none.")).toBe(CODE_MESSAGES.GR001);
-  expect(await words("22023", "This document has been disposed of.")).toBe("This document was disposed of under the retention schedule.");
-  expect(await words("22023", "This kind of document cannot be used as grant evidence.")).toBe(
-    "ID documents, credit reports, credit repair files and consent records are never grant evidence.",
-  );
-  expect(await words("22023", "This grant workspace is archived.")).toBe("This grant workspace is archived. An owner or admin can restore it.");
+  expect(await words("GR015", "raw")).toBe("This document was disposed of under the retention schedule.");
+  expect(await words("GR016", "raw")).toBe("ID documents, credit reports, credit repair files and consent records are never grant evidence.");
+  expect(await words("GR014", "raw")).toBe("This grant workspace is archived. An owner or admin can restore it.");
   expect(await words("23505", "duplicate key")).toBe("This document is already used as evidence in this workspace.");
   expect(await words("22023", "something new")).toBe("Could not use the document as grant evidence. Please try again.");
+  // the old message texts under their old codes no longer decide the words
+  expect(await words("22023", "This document has been disposed of.")).toBe("Could not use the document as grant evidence. Please try again.");
+  expect(await words("42501", "Only owners, admins and staff with the vault grant can use an existing vault document as grant evidence.")).toBe(NOT_FOUND);
 });
 
 test("Read it anyway calls its function for a document of this workspace; GR010 and the other refusals in words", async () => {
@@ -128,7 +129,7 @@ test("Read it anyway calls its function for a document of this workspace; GR010 
   expect(fake.one("rpc.grant_document_read_unscanned").payload).toEqual({ p_grant_document_id: 5 });
   fake.failOnce("rpc.grant_document_read_unscanned", failure("GR010", "raw"));
   expect(await readUnscanned({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR010 });
-  fake.failOnce("rpc.grant_document_read_unscanned", failure("22023", "only an unscanned file is read this way"));
+  fake.failOnce("rpc.grant_document_read_unscanned", failure("GR018", "raw"));
   expect(await readUnscanned({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This file needs no choice: it is read as it is, or never read." });
   fake.ok("grant_documents.select", null);
   fake.calls = [];
@@ -141,13 +142,13 @@ test("T11-f: Try again re-queues through grant_document_retry; GR009 asks for Re
   expect(fake.one("rpc.grant_document_retry").payload).toEqual({ p_grant_document_id: 5 });
   fake.failOnce("rpc.grant_document_retry", failure("GR009", "raw"));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR009 });
-  fake.failOnce("rpc.grant_document_retry", failure("22023", "being read"));
+  fake.failOnce("rpc.grant_document_retry", failure("GR020", "raw"));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This document is being read now. Try again in a minute." });
   // fix round 1: an upload whose file has not arrived says so, never "disposed of"
   fake.failOnce("rpc.grant_document_retry", failure("GR011", "This upload has not finished."));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This upload has not finished. If it stopped, upload the file again." });
   expect(CODE_MESSAGES.GR011).toBe("This upload has not finished. If it stopped, upload the file again.");
-  fake.failOnce("rpc.grant_document_retry", failure("22023", "nothing to read again"));
+  fake.failOnce("rpc.grant_document_retry", failure("GR019", "raw"));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This document has nothing to read again. Open Documents again to see where it stands." });
 });
 

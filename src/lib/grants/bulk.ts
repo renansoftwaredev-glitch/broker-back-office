@@ -5,7 +5,8 @@
 // (codesFilter): applicant codes that exclude the customer's confirmed type, on a record that is certainly verified. Then each runs through
 // the engine with the same input as a stored check (check-service evaluate), and the exact status keeps only the open and upcoming ones.
 // INELIGIBLE ones are counted and kept apart, with the rules they fail, for Show ineligible (T23-b). Nothing is stored: "Save" starts the
-// application (startApplication), which checks it again and saves that check.
+// application (startApplication), which checks it again and saves that check. Fix wave B: the records the codes pre-filter drops are counted
+// as ineligible too (`skipped`, Minor 5), and the records with a later reviewed deadline are asked for 200 ids at a time (carry, Task 23a).
 import type { Supabase } from "@/lib/actions/common";
 import { allRows, one } from "@/lib/data/load";
 import { addDays, localDate } from "@/lib/time";
@@ -39,7 +40,7 @@ export type BulkGroup = "eligible" | NvReason;
 const BULK_COLUMNS = `${ENGINE_RECORD_COLUMNS}, funder_name, award_floor_cents, award_ceiling_cents, retrieved_at` as const;
 export type BulkRecord = EngineRecord & {
   id: number; source_key: string; data_origin: string; title: string; funder_name: string | null; award_floor_cents: number | null;
-  award_ceiling_cents: number | null; retrieved_at: string; last_verified_at: string | null;
+  award_ceiling_cents: number | null; retrieved_at: string; last_verified_at: string | null; close_date: string | null;
 };
 export type BulkRow = {
   id: number; title: string; funder: string | null; status: GrantStatus; deadline: string; award: string; reasons: NvReason[];
@@ -51,6 +52,8 @@ type BulkData = {
   applications: ReadonlyMap<number, { id: number; stage: string }>; judgements: ReadonlyMap<number, Judgement>; today: string; now: Date;
 };
 type Checked = { groups: Record<BulkGroup, BulkRow[]>; ineligible: number; ineligibleRows: BulkRow[] };
+const ID_CHUNK = 200; // record ids per request, so an address stays short
+const chunked = <T>(list: T[]) => Array.from({ length: Math.ceil(list.length / ID_CHUNK) }, (_, i) => list.slice(i * ID_CHUNK, (i + 1) * ID_CHUNK));
 
 /** The pure half of the bulk check: each record decided, then listed in its group, or set apart (and counted) when INELIGIBLE. */
 export function groupChecked(records: readonly BulkRecord[], d: BulkData): Checked {
@@ -80,12 +83,21 @@ export function groupChecked(records: readonly BulkRecord[], d: BulkData): Check
  * (Important 1). Locations are never narrowed on: no rule is built from them.
  */
 export function codesFilter(type: ReturnType<typeof applicantCodesFor>, now: Date): string | null {
-  if (!type?.confirmed || type.codes.some((c) => c === "25" || c === "99")) return null;
-  const day = localDate(now, "America/New_York");
+  const n = narrowing(type, now);
+  if (!n) return null;
   return [
-    `applicant_codes.ov.{${[...type.codes, "25", "99"].join(",")}}`, "applicant_codes.eq.{}", "source_key.eq.staff", "data_origin.neq.live", "last_verified_at.is.null",
-    `last_verified_at.lt."${new Date(now.getTime() - STALE_MS).toISOString()}"`, "close_date.is.null", `close_date.lte.${addDays(day, 2)}`,
+    `applicant_codes.ov.{${n.codes}}`, "applicant_codes.eq.{}", "source_key.eq.staff", "data_origin.neq.live", "last_verified_at.is.null",
+    `last_verified_at.lt."${n.verifiedSince}"`, "close_date.is.null", `close_date.lte.${n.closesAfter}`,
   ].join(",");
+}
+
+// codesFilter's values: the codes that admit the type, and the verified and closing bounds of a record it may drop
+function narrowing(type: ReturnType<typeof applicantCodesFor>, now: Date) {
+  if (!type?.confirmed || type.codes.some((c) => c === "25" || c === "99")) return null;
+  return {
+    codes: [...type.codes, "25", "99"].join(","), verifiedSince: new Date(now.getTime() - STALE_MS).toISOString(),
+    closesAfter: addDays(localDate(now, "America/New_York"), 2),
+  };
 }
 
 const byRecord = <T extends { opportunity_id: number }>(found: T[]) => {
@@ -128,29 +140,48 @@ async function checkAll(supabase: Supabase, c: Awaited<ReturnType<typeof custome
 }
 
 /** Find grants for the workspace (see the top of this file). */
-export async function bulkCheck(supabase: Supabase, workspaceId: number, now = new Date()): Promise<Checked & { truncated: boolean }> {
+export async function bulkCheck(supabase: Supabase, workspaceId: number, now = new Date()): Promise<Checked & { truncated: boolean; skipped: number }> {
   const c = await customer(supabase, workspaceId, now);
   const day = localDate(now, "America/New_York"); // grantStatus's day for archive dates
   // F2 (Minor 4): a record whose close date passed may still be open by the funder's stated deadline in the agency's approved review
   const reviewed = await allRows((from, to) => supabase.from("grant_requirement_reviews").select("id, opportunity_id").eq("owner_agency_id", c.agencyId)
     .not("approved_at", "is", null).gte("deadline_at", now.toISOString()).order("id").range(from, to), "load the reviewed deadlines");
   const later = [...new Set(reviewed.map((r) => r.opportunity_id))];
-  let query = supabase.from("grant_opportunities").select(BULK_COLUMNS)
-    .or(`owner_agency_id.is.null,owner_agency_id.eq.${c.agencyId}`)
-    .eq("record_type", "opportunity")
-    .in("source_status", ["posted", "open", "forecasted", "upcoming"])
-    .or(`archive_date.is.null,archive_date.gt.${day}`)
-    // a deadline passes no later than the day after its close date anywhere in the US
-    .or(`source_status.in.(forecasted,upcoming),close_date.is.null,close_date.gte.${addDays(day, -1)}${later.length > 0 ? `,id.in.(${later.join(",")})` : ""}`)
-    .or("is_grant.eq.true,instruments.eq.{}")
-    .or("review_state.is.null,review_state.neq.rejected");
-  const codes = codesFilter(applicantCodesFor(c.profile), now);
-  if (codes) query = query.or(codes);
-  const { data, error } = await query.order("close_date", { ascending: true, nullsFirst: false }).order("id").limit(BULK_MAX + 1);
-  if (error) throw new Error(`Could not search the grants (database error ${error.code ?? "unknown"})`);
-  const records = (data ?? []).slice(0, BULK_MAX) as unknown as BulkRecord[];
-  return { ...(await checkAll(supabase, c, records, now)), truncated: (data ?? []).length > BULK_MAX };
+  const type = applicantCodesFor(c.profile);
+  const codes = codesFilter(type, now);
+  const open = <Q extends { or(f: string): Q; eq(c: string, v: string): Q; in(c: string, v: string[]): Q }>(query: Q) =>
+    query.or(`owner_agency_id.is.null,owner_agency_id.eq.${c.agencyId}`)
+      .eq("record_type", "opportunity")
+      .in("source_status", ["posted", "open", "forecasted", "upcoming"])
+      .or(`archive_date.is.null,archive_date.gt.${day}`)
+      .or("is_grant.eq.true,instruments.eq.{}")
+      .or("review_state.is.null,review_state.neq.rejected");
+  const listed = () => {
+    const query = open(supabase.from("grant_opportunities").select(BULK_COLUMNS));
+    return codes ? query.or(codes) : query;
+  };
+  const n = narrowing(type, now);
+  const [found, dropped] = await Promise.all([
+    Promise.all([
+      // a deadline passes no later than the day after its close date anywhere in the US
+      listed().or(`source_status.in.(forecasted,upcoming),close_date.is.null,close_date.gte.${addDays(day, -1)}`),
+      ...chunked(later).map((part) => listed().in("id", part)),
+    ].map((query) => query.order("close_date", { ascending: true, nullsFirst: false }).order("id").limit(BULK_MAX + 1))),
+    // what codesFilter leaves out: certainly verified, closing after its window, with codes that leave the type out (it passes the date rule)
+    n ? open(supabase.from("grant_opportunities").select("id", { count: "exact", head: true })).not("applicant_codes", "ov", `{${n.codes}}`)
+      .not("applicant_codes", "eq", "{}").neq("source_key", "staff").eq("data_origin", "live").gte("last_verified_at", n.verifiedSince).gt("close_date", n.closesAfter) : null,
+  ]);
+  const failed = [...found, ...(dropped ? [dropped] : [])].find((r) => r.error);
+  if (failed?.error) throw new Error(`Could not search the grants (database error ${failed.error.code ?? "unknown"})`);
+  const byId = new Map(found.flatMap((r) => (r.data ?? []) as unknown as BulkRecord[]).map((r) => [r.id, r]));
+  const sorted = [...byId.values()].sort((a, b) => order(a.close_date, b.close_date) || a.id - b.id);
+  const skipped = dropped?.count ?? 0;
+  const checked = await checkAll(supabase, c, sorted.slice(0, BULK_MAX), now);
+  return { ...checked, ineligible: checked.ineligible + skipped, skipped, truncated: sorted.length > BULK_MAX };
 }
+
+// close date ascending, none last (as the query orders them)
+const order = (a: string | null, b: string | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1);
 
 /** The same check of the records named, with no narrowing at all: the ground truth the pre-filter is tested against (tests/integration). */
 export async function checkRecords(supabase: Supabase, workspaceId: number, ids: number[], now = new Date()): Promise<Checked> {

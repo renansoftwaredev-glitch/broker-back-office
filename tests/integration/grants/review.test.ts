@@ -77,6 +77,7 @@ beforeAll(async () => {
   }
   dupId = ok(await admin.rpc("grant_opportunity_upsert", {
     p: { source_key: "grants_gov", source_id: `${STAMP}-dup`, data_origin: "live", retrieved_from: "https://api.grants.gov", title: "Rural arts grant", opportunity_number: `SYN-${STAMP}`,
+         funder_name: "Harbor Foundation",
          official_url: `https://grants.gov/search-results-detail/${STAMP}`, instruments: ["grant"], source_status: "posted", detail: true } as Json,
   }), "write the public record")[0]!.id;
 });
@@ -93,8 +94,16 @@ beforeEach(async () => {
 
 it("a grant the Finder has, by its page or its number, is shown and not added; a time without its zone is refused (F2)", async () => {
   as(staff);
-  expect(await addManualGrant(manual({ official_url: `https://WWW.grants.gov/search-results-detail/${STAMP}/?utm=1` }))).toEqual({ ok: true, data: { duplicates: [{ id: dupId, title: "Rural arts grant" }] } });
-  expect(await addManualGrant(manual({ official_url: "https://example.org/other", opportunity_number: ` syn-${STAMP} ` }))).toEqual({ ok: true, data: { duplicates: [{ id: dupId, title: "Rural arts grant" }] } });
+  const page = { ok: true, data: { duplicates: [{ id: dupId, title: "Rural arts grant", by: "page" }], anyway: false } };
+  expect(await addManualGrant(manual({ official_url: `https://WWW.grants.gov/search-results-detail/${STAMP}/?utm=1` }))).toEqual(page);
+  expect(await addManualGrant(manual({ official_url: `https://grants.gov/search-results-detail/${STAMP}`, add_anyway: true }))).toEqual(page); // never twice by its page
+  // fix wave B (Minor 2): the number matches only with the same funder or host, and such a match can be added anyway
+  const shared = { official_url: "https://example.org/other", opportunity_number: ` syn-${STAMP} ` };
+  expect(await addManualGrant(manual(shared))).toEqual({ ok: true, data: { duplicates: [{ id: dupId, title: "Rural arts grant", by: "number" }], anyway: true } });
+  expect(await findDuplicates(staff.client as never, { ...shared, funder_name: "Iowa Arts Council", agency_id: fx.agencyId })).toEqual([]);
+  const anyway = await addManualGrant(manual({ ...shared, title: `${TITLE} (shares a number)`, add_anyway: true }));
+  expect(anyway).toMatchObject({ ok: true, data: { opportunity_id: expect.any(Number) } });
+  superuserExec(`delete from public.grant_opportunities where id = ${(anyway as { data: { opportunity_id: number } }).data.opportunity_id}`);
   expect(await addManualGrant(manual({ close_tz: "" }))).toMatchObject({ ok: false, fieldErrors: { close_tz: "Choose the time zone the funder states this time in" } });
   expect(ok(await admin.from("grant_opportunities").select("id").eq("title", TITLE), "read").length).toBe(0);
   // R1 (review 1, Minor 11): another agency's staff record of the same page is never a match

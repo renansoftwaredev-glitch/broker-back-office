@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -67,8 +68,9 @@ export function SendAgainButton({ clientId, requestId, title, waiting = true }: 
  * The signed copy for staff with the vault power (Ruling EN149): the route checks it, a fresh MFA and logs the open for review. When the
  * server asks for a fresh code, the code form shows here, then the download is asked for again. The file is saved, never shown in the page.
  */
-export function SignedCopyButton({ clientId, requestId }: { clientId: number; requestId: number }) {
+export function SignedCopyButton({ clientId, requestId, documentId }: { clientId: number; requestId: number; documentId: number }) {
   const holder = useRef<HTMLDivElement>(null);
+  const scans = useScanStatuses([documentId]); // fix wave B: a signed copy a grant workspace links shows its malware check
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState(0); // a new code form each time the server asks for one
   const [asking, setAsking] = useState(false);
@@ -112,6 +114,7 @@ export function SignedCopyButton({ clientId, requestId }: { clientId: number; re
 
   return (
     <div ref={holder} className="flex flex-col items-start gap-2">
+      <ScanChip scan={scans[documentId]} />
       <Button type="button" disabled={busy} onClick={() => void open()}>
         Download signed copy
       </Button>

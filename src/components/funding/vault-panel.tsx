@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { Collapsible } from "@/components/collapsible";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { type VaultItem, VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { CLASS_LABELS, VaultUpload } from "@/components/funding/vault-upload";
 import { FormError, SelectField, TextField } from "@/components/text-field";
@@ -65,6 +66,7 @@ export function VaultPanel({
     setItem(null);
     opener.current?.focus();
   };
+  const scans = useScanStatuses(documents.map((d) => d.id)); // fix wave B: a grant document's malware check, as the Documents tab says it
   const stored = new Set(values?.filter((v) => !v.disposed).map((v) => v.kind));
   const kinds = valueKinds.filter((kind) => canOpen || !stored.has(kind));
 
@@ -80,6 +82,7 @@ export function VaultPanel({
             <li key={d.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
               <span className="flex min-w-0 flex-col">
                 <span data-slot="file-name" className="font-medium [overflow-wrap:anywhere]">{d.file_name}</span>
+                {scans[d.id] && scans[d.id] !== "clean" && <span className="py-0.5"><ScanChip scan={scans[d.id]} /></span>}
                 <span className="meta">
                   {[CLASS_LABELS[d.class] ?? d.class, d.received_on ? `Received ${dayWords(d.received_on)}` : "Not received yet", STATUS_LABELS[d.status] ?? d.status].join(" · ")}
                 </span>

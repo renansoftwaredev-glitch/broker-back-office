@@ -42,3 +42,23 @@ test.each(ROUTES)("%s still answers the app's own pages, the address bar and a r
     expect(server.fn, String(site)).toHaveBeenCalledTimes(1);
   }
 });
+
+// Fix wave B (carry, Task 11): a file vault_open refuses for its malware check says so on the two contract routes, never the access words.
+test.each([
+  ["the signed copy", "/clients/4/documents/7/signed", () => signed.GET, { clientId: "4", requestId: "7" }],
+  ["a template's PDF", "/clients/4/documents/templates/new/pdf?document=5", () => template.GET, { clientId: "4", templateId: "new" }],
+] as const)("%s refused for its malware check says why", async (_, path, handler, params) => {
+  const row = (data: unknown) => {
+    const b: Record<string, unknown> = {};
+    for (const m of ["select", "eq"]) b[m] = () => b;
+    b.maybeSingle = async () => ({ data, error: null });
+    return b;
+  };
+  server.fn.mockResolvedValue({
+    from: (table: string) => row(table === "signing_requests" ? { signed_document_id: 5, signed_sha256: "\xab", signing_signers: [] } : { id: 5 }),
+    rpc: async (name: string) => ({ data: name === "client_powers" ? [{ admin: true }] : { ok: false, code: "MALWARE" }, error: null }),
+  });
+  const answer = await get(path, handler() as never, params, "same-origin");
+  expect(answer.status).toBe(403);
+  expect(await answer.text()).toBe("This file did not pass the malware check, so it cannot be opened.");
+});

@@ -20,30 +20,15 @@ import type { ActionResult } from "./result";
 // queues the extraction (private.grant_document_stored). Each refusal is said in its own words, never the database's text (T11-d).
 
 const NOT_FOUND = "This grant workspace was not found. Open Grant customers again.";
-const ARCHIVED = "This grant workspace is archived. An owner or admin can restore it.";
 const DOC_NOT_FOUND = "This document was not found. Open Documents again.";
 const TYPE_WORDS = "Upload a PDF or a Word (DOCX) file";
-const NEVER_EVIDENCE = "ID documents, credit reports, credit repair files and consent records are never grant evidence.";
-const DISPOSED = "This document was disposed of under the retention schedule.";
 const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
-const LINK_WORDS: Record<LinkRefusal, string> = { company: CODE_MESSAGES.GR001!, disposed: DISPOSED, class: NEVER_EVIDENCE };
+const LINK_WORDS: Record<LinkRefusal, string> = { company: CODE_MESSAGES.GR001!, disposed: CODE_MESSAGES.GR015!, class: CODE_MESSAGES.GR016! };
 
-// The database's refusals of these functions by code and its own text (never shown), each in the house words (T11-d). GR001, GR009, GR010
-// and PL001 are CODE_MESSAGES'; any other 42501 is a workspace or link the caller does not reach.
-const REFUSED: Record<string, string> = {
-  "42501:Only owners, admins and staff with the vault grant can use an existing vault document as grant evidence.":
-    "Only owners, admins and staff with vault access can use an existing vault document as grant evidence.",
-  "22023:This grant workspace is archived.": ARCHIVED,
-  "22023:This document has been disposed of.": DISPOSED,
-  "22023:This kind of document cannot be used as grant evidence.": NEVER_EVIDENCE,
-  "22023:only an unscanned file is read this way": "This file needs no choice: it is read as it is, or never read.",
-  "22023:nothing to read again": "This document has nothing to read again. Open Documents again to see where it stands.",
-  "22023:being read": "This document is being read now. Try again in a minute.",
-  "23505:": "This document is already used as evidence in this workspace.",
-};
-function refused(error: { code?: string; message?: string }, what: string, notFound = NOT_FOUND) {
-  const words = REFUSED[`${error.code}:${error.message}`] ?? REFUSED[`${error.code}:`];
-  if (words) return fail(words);
+// The database's refusals of these functions in the house words, by code alone, never by its text (T11-d; fix wave B): GR001, GR009,
+// GR010, GR014 to GR020 and PL001 are CODE_MESSAGES'; any 42501 is a workspace or link the caller does not reach.
+function refused(error: { code?: string }, what: string, notFound = NOT_FOUND) {
+  if (error.code === "23505") return fail("This document is already used as evidence in this workspace.");
   if (error.code === "42501") return fail(notFound);
   if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) return fail(CODE_MESSAGES[error.code]!);
   return dbFailure({ code: error.code }, what); // the code only: "Could not <what>. Please try again."
@@ -55,7 +40,7 @@ async function activeWorkspace(supabase: Supabase, workspaceId: number) {
   if (error) throw dbFailure(error, "read the grant workspace");
   if (!data) throw fail(NOT_FOUND);
   await requireModule(data.client_id, "grant_desk");
-  if (data.status !== "active") throw fail(ARCHIVED);
+  if (data.status !== "active") throw fail(CODE_MESSAGES.GR014!);
   return data;
 }
 
@@ -97,7 +82,7 @@ export async function startGrantUpload(input: {
       p_wrapped_key: `\\x${Buffer.from(wrapped).toString("hex")}`, // bytea as PostgREST takes it
       p_kek_version: version,
     });
-    if (error?.code === "22023" && error.message === "unknown file type") throw invalid({ mime: TYPE_WORDS });
+    if (error?.code === "22023") throw invalid({ mime: TYPE_WORDS }); // grant_document_begin's one 22023: a type not on its list
     if (error) throw refused(error, "start the upload");
     const row = rows?.[0];
     if (!row) throw fail("Could not start the upload. Please try again.");

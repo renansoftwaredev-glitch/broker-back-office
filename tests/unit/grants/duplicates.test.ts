@@ -24,18 +24,24 @@ test("the key is the host lower-cased without www. and the path without its trai
 
 const MINE = "owner_agency_id.is.null,and(owner_agency_id.eq.3,review_state.neq.rejected)";
 
-test("finds the records with the same host and path, and those with the same opportunity number, among the public and the agency's own", async () => {
+test("finds the records with the same host and path, and those with the same opportunity number from the same funder or host (Minor 2)", async () => {
   fake.okOnce("grant_opportunities.select", []); // the exact addresses
   fake.okOnce("grant_opportunities.select", [
-    { id: 4, title: "Rural Arts &amp; Crafts", official_url: "https://www.grants.gov/search-results-detail/123/" },
-    { id: 5, title: "Another page", official_url: "https://grants.gov/search-results-detail/1234" }, // a longer path: not the same page
+    { id: 4, title: "Rural Arts &amp; Crafts", funder_name: "Department of Arts", official_url: "https://www.grants.gov/search-results-detail/123/" },
+    { id: 5, title: "Another page", funder_name: "Department of Arts", official_url: "https://grants.gov/search-results-detail/1234" }, // a longer path: not the same page
   ]);
   fake.okOnce("grant_opportunities.select", [
-    { id: 4, title: "Rural Arts &amp; Crafts", official_url: "https://www.grants.gov/search-results-detail/123/" },
-    { id: 9, title: "Same number", official_url: "https://www.hhs.gov/grants/9" },
+    { id: 4, title: "Rural Arts &amp; Crafts", funder_name: "Department of Arts", official_url: "https://www.grants.gov/search-results-detail/123/" },
+    { id: 9, title: "Same number, same funder", funder_name: "  health &amp; HUMAN   services ", official_url: "https://www.hhs.gov/grants/9" },
+    { id: 10, title: "Same number, another funder elsewhere", funder_name: "State of Iowa", official_url: "https://iowa.gov/grants/10" },
+    { id: 11, title: "Same number, same host", funder_name: null, official_url: "https://WWW.grants.gov/search-results-detail/77" },
   ]);
-  const found = await findDuplicates(supabase(), { official_url: "https://grants.gov/search-results-detail/123?x=1", opportunity_number: "  HHS-2026-001 ", agency_id: 3 });
-  expect(found).toEqual([{ id: 4, title: "Rural Arts & Crafts" }, { id: 9, title: "Same number" }]);
+  const found = await findDuplicates(supabase(), {
+    official_url: "https://grants.gov/search-results-detail/123?x=1", opportunity_number: "  HHS-2026-001 ", funder_name: "Health & Human Services", agency_id: 3,
+  });
+  expect(found).toEqual([
+    { id: 4, title: "Rural Arts & Crafts", by: "page" }, { id: 9, title: "Same number, same funder", by: "number" }, { id: 11, title: "Same number, same host", by: "number" },
+  ]);
   const [exact, byUrl, byNumber] = fake.all("grant_opportunities.select");
   // R1: a member of two agencies never matches the other agency's staff records; I-2: nor the agency's own rejected ones, so a grant
   // rejected in review can be entered again, corrected
@@ -51,7 +57,7 @@ test("finds the records with the same host and path, and those with the same opp
 test("an exact address is found even past the cap on the wider search (review 1, Minor 10)", async () => {
   fake.okOnce("grant_opportunities.select", [{ id: 7, title: "The home page grant", official_url: "https://www.example.org/" }]);
   fake.okOnce("grant_opportunities.select", Array.from({ length: 200 }, (_, i) => ({ id: 100 + i, title: "Other", official_url: `https://example.org/p/${i}` })));
-  expect(await findDuplicates(supabase(), { official_url: "https://example.org", agency_id: 3 })).toEqual([{ id: 7, title: "The home page grant" }]);
+  expect(await findDuplicates(supabase(), { official_url: "https://example.org", agency_id: 3 })).toEqual([{ id: 7, title: "The home page grant", by: "page" }]);
   expect(fake.all("grant_opportunities.select")[0]!.filters).toContainEqual(["in", "official_url", ["https://example.org", "https://example.org/", "https://www.example.org", "https://www.example.org/"]]);
 });
 

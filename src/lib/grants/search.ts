@@ -5,6 +5,8 @@
 //    (websearch_to_tsquery), FINDER_PAGE a page. A status filter filters on the shown status (grantStatus, the one authority), so test
 //    data never counts as Open (F4): the database narrows the rows to those that can have it, then each is decided here (T21-b).
 //  * Funding known not to be a grant is hidden unless asked for; an opportunity whose type is not stated yet stays shown (T21-a).
+//  * Fix wave B (F-B1, I-5): a Grants.gov record not read in full yet is labelled so (detailRead). A filter on a field only the full record
+//    has (applicant type, funding type, amount, cost sharing) leaves such records out; `unread` (the Finder's "Show them") keeps them.
 //  * Text from a source is shown as plain text: entities read, tags and scripts dropped, paragraphs kept (parse5, already installed);
 //    never as HTML. Only https addresses become links.
 // Source names are this file's own words: staff cannot read grant_sources (T13-j).
@@ -65,6 +67,7 @@ export const finderQuerySchema = z
     aln: z.preprocess(blank, z.string().trim().regex(/^\d{2}\.[0-9A-Za-z]{3}$/).optional()),
     source: z.preprocess(blank, z.enum(["grants_gov", "sam_listings", "staff"]).optional()),
     other_types: z.preprocess((v) => v === "on" || v === "true" || v === "1" || v === true, z.boolean()),
+    unread: z.preprocess((v) => v === "on" || v === "true" || v === "1" || v === true, z.boolean()),
     page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
   })
   .superRefine((d, ctx) => {
@@ -74,6 +77,10 @@ export const finderQuerySchema = z
     }
   });
 export type FinderQuery = z.output<typeof finderQuerySchema>;
+
+/** A filter on a field only a full record has is on: applicant type, funding type, amount or cost sharing (F-B1). */
+export const detailFiltered = (q: FinderQuery): boolean =>
+  q.applicant.length > 0 || Boolean(q.instrument) || q.amount_min !== undefined || q.amount_max !== undefined || Boolean(q.cost_sharing);
 
 const LISTS = new Set(["status", "applicant"]);
 const TYPED = new Set(["amount_min", "amount_max"]); // what a person types: a problem with it is said; any other bad value is dropped quietly
@@ -99,7 +106,7 @@ export function parseFinderQuery(params: Record<string, string | string[] | unde
 // ---------------------------------------------------------------- the search
 
 const LIST_COLUMNS =
-  "id, source_key, record_type, data_origin, title, funder_name, instruments, is_grant, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, award_floor_cents, award_ceiling_cents, last_verified_at, retrieved_at, review_state, recheck_due, content_hash";
+  "id, source_key, record_type, data_origin, title, funder_name, instruments, is_grant, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, award_floor_cents, award_ceiling_cents, last_verified_at, retrieved_at, detail_retrieved_at, review_state, recheck_due, content_hash";
 
 export type GrantStatus = ReturnType<typeof grantStatus>;
 export type FinderRow = {
@@ -114,7 +121,10 @@ export type FinderRow = {
   dataOrigin: string;
   retrievedAt: string;
   lastVerifiedAt: string | null;
+  detailRead: boolean; // false: a Grants.gov record not read in full yet ("Details not read yet")
 };
+
+const UNREAD = "and(source_key.eq.grants_gov,detail_retrieved_at.is.null)"; // a Grants.gov record not read in full yet
 
 // A superset in SQL of the records each shown status can come from (grantStatus decides each one exactly afterwards).
 const LIVE_OPPORTUNITY = "data_origin.eq.live,record_type.eq.opportunity";
@@ -158,20 +168,22 @@ export async function searchOpportunities(supabase: Supabase, q: FinderQuery, { 
       .or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`); // a member of two agencies sees only this client's agency's own records
     if (!q.other_types && !q.instrument) query = query.or("is_grant.eq.true,and(instruments.eq.{},record_type.eq.opportunity)");
     if (q.q) query = query.textSearch("search", q.q, { type: "websearch", config: "english" });
-    if (q.applicant.length > 0) query = query.overlaps("applicant_codes", q.applicant);
-    if (q.instrument) query = query.contains("instruments", [q.instrument]);
+    // a filter on a field only the full record has; with `unread`, the records not read in full yet stay beside it (F-B1)
+    const detail = (filter: string) => (query = query.or(q.unread ? `${filter},${UNREAD}` : filter));
+    if (q.applicant.length > 0) detail(`applicant_codes.ov.{${q.applicant.join(",")}}`);
+    if (q.instrument) detail(`instruments.cs.{${q.instrument}}`);
     if (q.funder) query = query.ilike("funder_name", `%${q.funder}%`);
     if (q.closes_within_days) query = query.gte("close_date", today).lte("close_date", addDays(today, q.closes_within_days));
-    if (q.cost_sharing) query = query.eq("cost_sharing", q.cost_sharing === "required");
+    if (q.cost_sharing) detail(`cost_sharing.eq.${q.cost_sharing === "required"}`);
     if (q.aln) query = query.contains("assistance_listings", [q.aln]);
     if (q.source) query = query.eq("source_key", q.source);
     if (q.amount_min !== undefined) {
       const c = q.amount_min * 100;
-      query = query.or(`award_ceiling_cents.gte.${c},and(award_ceiling_cents.is.null,award_floor_cents.gte.${c})`);
+      detail(`award_ceiling_cents.gte.${c},and(award_ceiling_cents.is.null,award_floor_cents.gte.${c})`);
     }
     if (q.amount_max !== undefined) {
       const c = q.amount_max * 100;
-      query = query.or(`award_floor_cents.lte.${c},and(award_floor_cents.is.null,award_ceiling_cents.lte.${c})`);
+      detail(`award_floor_cents.lte.${c},and(award_floor_cents.is.null,award_ceiling_cents.lte.${c})`);
     }
     if (q.status.length > 0) query = query.or(superset(q.status));
     return query.order("open_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false });
@@ -202,7 +214,7 @@ function finderRow(r: ListRecord, reviewed: Reviewed, now: Date): FinderRow {
   const input = statusInput(r, reviewed);
   const s = r as unknown as {
     source_key: string; data_origin: string; record_type: string; title: string; funder_name: string | null; instruments: string[]; is_grant: boolean;
-    award_floor_cents: number | null; award_ceiling_cents: number | null; retrieved_at: string; last_verified_at: string | null;
+    award_floor_cents: number | null; award_ceiling_cents: number | null; retrieved_at: string; last_verified_at: string | null; detail_retrieved_at: string | null;
   };
   return {
     id: r.id,
@@ -216,6 +228,7 @@ function finderRow(r: ListRecord, reviewed: Reviewed, now: Date): FinderRow {
     dataOrigin: s.data_origin,
     retrievedAt: s.retrieved_at,
     lastVerifiedAt: s.last_verified_at,
+    detailRead: !(s.source_key === "grants_gov" && s.detail_retrieved_at === null),
   };
 }
 
