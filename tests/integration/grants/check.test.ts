@@ -7,6 +7,19 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
+// fix round 1 (M-6): one check can be made to fail, as a database timeout would
+const flaky = vi.hoisted(() => ({ fail: false }));
+vi.mock("@/lib/grants/check-service", async (original) => {
+  const real = await original<typeof import("@/lib/grants/check-service")>();
+  return {
+    ...real,
+    runCheck: (...args: Parameters<typeof real.runCheck>) => {
+      if (!flaky.fail) return real.runCheck(...args);
+      flaky.fail = false;
+      return Promise.reject(new Error("Could not save the eligibility check (database error 57014)"));
+    },
+  };
+});
 
 import type { Json } from "@/lib/database.types";
 import { startApplication, withdrawApplication } from "@/lib/actions/grant-applications";
@@ -27,6 +40,7 @@ let owner: Member;
 let staff: Member;
 let openId = 0;
 let closedId = 0;
+let retryId = 0;
 let factId = 0;
 let applicationId = 0;
 
@@ -69,6 +83,7 @@ beforeAll(async () => {
   workspaceId = ok(await owner.client.rpc("grant_workspace_create", { p_client_id: clientId, p_company_id: company, p_primary_contact_id: contactId, p_staff: [staff.id] }), "make the workspace");
   openId = ok(await record(`${STAMP}-open`, {}), "write the open record")[0]!.id;
   closedId = ok(await record(`${STAMP}-closed`, { source_status: "closed" }), "write the closed record")[0]!.id;
+  retryId = ok(await record(`${STAMP}-retry`, {}), "write the record whose first check fails")[0]!.id;
   // the customer said it is an LLC; nobody has confirmed it yet
   factId = ok(await staff.client.rpc("grant_fact_add", { p_workspace_id: workspaceId, p_field_key: "entity_type", p_claim: "An LLC", p_value: "llc", p_source: "staff_entry", p_confirm: false, p_note: null as unknown as string }), "add the fact");
 });
@@ -92,9 +107,9 @@ it("staff start an application on a record with no review: needs verification, t
   expect(await application()).toMatchObject({ stage: "client_information_needed", eligibility_decision: "needs_verification", latest_check_id: check!.id });
   const tasks = await openTasks();
   expect(tasks).toHaveLength(1);
-  expect(tasks[0]).toMatchObject({ title: `Get missing grant information for ${TITLE}`, contact_id: contactId, assignee_user_id: staff.id });
-  expect(tasks[0]!.description).toContain("Review the official requirements");
-  expect(tasks[0]!.description).toContain(`Open the application: /clients/${clientId}/grants/applications/${applicationId}`);
+  // T20-b: every member of the client reads tasks, so the task names no grant and lists nothing: the count and the link only
+  expect(tasks[0]).toMatchObject({ title: "Get missing grant information", contact_id: contactId, assignee_user_id: staff.id });
+  expect(tasks[0]!.description).toMatch(new RegExp(`^[0-9]+ items? (is|are) missing\\. Open the application to see (it|them): /clients/${clientId}/grants/applications/${applicationId}$`));
   expect((await application()).missing_task_id).toBe(tasks[0]!.id);
   // the Grant customers list's count of open applications (its column is Task 23's)
   expect((await loadWorkspaces(staff.client, clientId)).map((w) => w.openApplications)).toEqual([1]);
@@ -138,7 +153,7 @@ it("approving a complete review queues a re-check: eligible, the stage returns t
   const told = ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", clientId).like("engine_key", "grant_application_decision:%"), "read the notices");
   expect(told).toEqual([{
     user_id: staff.id,
-    text: `Harbor Seeds Co: ${TITLE} is now Eligible (was Needs verification). What changed: the grant's eligibility requirements were reviewed and approved.`,
+    text: `Harbor Seeds Co: ${TITLE} is now Eligible (was Needs verification). What changed: the grant's eligibility rules were reviewed.`,
     link: `/clients/${clientId}/grants/applications/${applicationId}`,
   }]);
 });
@@ -156,11 +171,18 @@ it("two re-checks saved in reverse order leave latest_check_id on the newest rea
   expect((await application()).latest_check_id).toBe(newer.checkId);
 });
 
-it("the sync's re-check of a changed record fans out to each open application", async () => {
+it("the sync's re-check of a changed record fans out to each open application, and names only changes since the last check", async () => {
+  // the record went stale (no sync for 5 days), and its only change row is years old: the notice must not name that one (M-3)
+  superuserExec(`insert into public.grant_opportunity_changes (opportunity_id, detected_at, fields, before, after) values (${openId}, '2020-01-01T00:00:00Z', '{award_floor_cents}', '{}', '{}')`);
+  superuserExec(`update public.grant_opportunities set last_verified_at = now() - interval '5 days' where id = ${openId}`);
   await grantJobHandlers.recheck!({ id: 0, kind: "recheck", payload: { opportunity_id: openId }, client_id: null, attempts: 1 }, { admin, deadline: Date.now() + 30_000 });
   expect((await queued()).map((j) => j.payload)).toEqual([{ application_id: applicationId, trigger: "opportunity_change" }]);
   await drain();
-  expect((await checks()).at(-1)).toMatchObject({ trigger: "opportunity_change", decision: "eligible" });
+  const latest = (await checks()).at(-1)!;
+  expect(latest).toMatchObject({ trigger: "opportunity_change", decision: "needs_verification" });
+  expect(latest.reasons).toContain("source_stale");
+  const told = ok(await admin.from("notifications").select("text").eq("client_id", clientId).like("text", "%Needs verification (was Eligible)%"), "read the notice");
+  expect(told).toEqual([{ text: `Harbor Seeds Co: ${TITLE} is now Needs verification (was Eligible). What changed: the grant's record changed.` }]);
 });
 
 it("withdrawing needs a reason, then ends the application", async () => {
@@ -169,4 +191,19 @@ it("withdrawing needs a reason, then ends the application", async () => {
   expect(await withdrawApplication({ application_id: applicationId, note: "The customer chose another program" })).toEqual({ ok: true, data: { application_id: applicationId } });
   expect((await application()).stage).toBe("withdrawn");
   expect((await loadWorkspaces(staff.client, clientId)).map((w) => w.openApplications)).toEqual([0]);
+  expect(await openTasks()).toEqual([]); // its missing-information task is completed with it (M-5)
+});
+
+it("a first check that fails is queued to run again shortly, and the worker runs it (M-6)", async () => {
+  as(staff);
+  flaky.fail = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await startApplication({ workspace_id: workspaceId, opportunity_id: retryId }))
+    .toEqual({ ok: false, error: "The application was started, but its eligibility check could not run. It will run again shortly." });
+  const id = ok(await admin.from("grant_applications").select("id").eq("workspace_id", workspaceId).eq("opportunity_id", retryId).single(), "read the application").id;
+  const jobs = ok(await admin.from("grant_jobs").select("payload, client_id, dedupe_key").eq("kind", "recheck").eq("status", "queued").eq("client_id", clientId), "read the jobs");
+  expect(jobs).toEqual([{ payload: { application_id: id, trigger: "manual" }, client_id: clientId, dedupe_key: `recheck:application:${id}` }]);
+  await drain();
+  expect(ok(await admin.from("grant_eligibility_checks").select("trigger, decision").eq("application_id", id), "read the checks"))
+    .toEqual([{ trigger: "manual", decision: "needs_verification" }]);
 });

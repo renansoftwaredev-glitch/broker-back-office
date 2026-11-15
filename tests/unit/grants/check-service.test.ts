@@ -1,8 +1,8 @@
 // Grant intelligence Task 20 (spec §7.1, §9.4, §9.6; rulings T13-l, T19): the pure parts of the eligibility check's service. What the
-// engine is given (rules and the review), and the words of the missing-information task and the "What changed" notice.
+// engine is given (rules and the review), and the words of the "What changed" notice. The missing-information task's words are the
+// database's (grants_applications.test.sql: ruling T20-b).
 import { describe, expect, it } from "vitest";
-import { engineRequirements, missingTask, reviewSummary, whatChanged } from "@/lib/grants/check-service";
-import type { Finding } from "@/lib/grants/eligibility";
+import { engineRequirements, reviewSummary, whatChanged } from "@/lib/grants/check-service";
 
 const rule = (o: Record<string, unknown> = {}) => ({
   id: 1, kind: "max_employees", rule: { max: 50 }, requirement_text: "Fewer than 50 employees.", citation_url: "https://grants.gov/nofo.pdf",
@@ -50,47 +50,12 @@ describe("reviewSummary", () => {
   });
 });
 
-describe("missingTask", () => {
-  const finding = (o: Partial<Finding>): Finding => ({
-    requirement_id: null, kind: "review", outcome: "unknown", severity: "hard", requirement_text: "A person reviews the complete eligibility requirements",
-    citation_url: "https://grants.gov/x", citation_section: null, fact_id: null, explanation: "x", missing: null, action: null, ...o,
-  });
-  it("titles the task with the grant and lists what is missing, once each, then the application link", () => {
-    const task = missingTask("Rural business grant", [
-      finding({ action: "Review the official requirements" }),
-      finding({ requirement_id: 3, kind: "max_employees", requirement_text: "Fewer than 50 employees.", missing: "Number of employees", action: "Add this fact" }),
-      finding({ requirement_id: 4, kind: "min_years", requirement_text: "At least 2 years in business.", outcome: "not_met", action: "Confirm this fact" }),
-      finding({ requirement_id: 5, kind: "naics", outcome: "met" }),
-      finding({ requirement_id: 6, kind: "request_range", severity: "adjustable", missing: "Amount requested" }),
-      finding({ requirement_id: 7, kind: "location", missing: "Number of employees" }),
-    ], "/clients/1/grants/applications/2");
-    expect(task.title).toBe("Get missing grant information for Rural business grant");
-    expect(task.description).toBe([
-      "Missing information for this grant application:",
-      "- Review the official requirements",
-      "- Number of employees",
-      "- Confirm this fact (At least 2 years in business.)",
-      "Open the application: /clients/1/grants/applications/2",
-    ].join("\n"));
-  });
-  it("keeps the title within a task title's 200 characters and the description within 4,000", () => {
-    const many = Array.from({ length: 200 }, (_, i) => finding({ missing: `Item ${i} ${"x".repeat(80)}` }));
-    const task = missingTask("A".repeat(500), many, "/clients/1/grants/applications/2");
-    expect(task.title.length).toBeLessThanOrEqual(200);
-    expect(task.description.length).toBeLessThanOrEqual(4000);
-    expect(task.description.endsWith("Open the application: /clients/1/grants/applications/2")).toBe(true);
-  });
-  it("names no AI tool and promises nothing", () => {
-    const task = missingTask("Grant", [finding({ action: "Review the official requirements" })], "/x");
-    expect(`${task.title} ${task.description}`).not.toMatch(/\b(AI|Claude|Anthropic|model|guarantee|will win|chance)\b/i);
-  });
-});
-
 describe("whatChanged", () => {
   it("says what changed, in words, for each re-check", () => {
     expect(whatChanged("fact_change", null)).toBe("the customer's facts changed");
     expect(whatChanged("fact_expired", null)).toBe("a customer fact expired");
-    expect(whatChanged("review_approved", null)).toBe("the grant's eligibility requirements were reviewed and approved");
+    // a rule decision fires it too, and a rejected rule is never "approved" (review 1, M-3)
+    expect(whatChanged("review_approved", null)).toBe("the grant's eligibility rules were reviewed");
     expect(whatChanged("opportunity_change", null)).toBe("the grant's record changed");
     expect(whatChanged("manual", null)).toBe("the check was run again");
   });

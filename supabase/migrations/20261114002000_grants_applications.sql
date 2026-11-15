@@ -10,11 +10,13 @@
 --  * grant_application_start (staff of the workspace; owners and admins of every one): 42501 for a workspace or record the caller does not
 --    reach, 22023 for an archived workspace, 23505 for one the customer withdrew from, GR006 only when the record is certainly closed
 --    (private.grant_opportunity_closed: Task 14's rule). It queues fetch_detail for a live Grants.gov record read in full over 24 hours
---    ago (spec §9.4). grant_application_withdraw: a reason is needed. Both audited.
---  * public.grant_check_save (service role only, ruling P7): saves a check and its findings; only a check that read its data after the
---    latest one becomes the result (concurrent re-checks), which moves the stage eligibility_review ↔ client_information_needed with its
---    event, opens one task on the primary contact for NEEDS VERIFICATION (unless one is open; the same columns createTask writes, plus the
---    description), and tells the workspace's staff "What changed" when a re-check changed the decision.
+--    ago (spec §9.4). grant_application_withdraw: a reason is needed; it completes the open missing-information task. Both audited.
+--  * public.grant_check_save (service role only, ruling P7): saves a check and its findings (each text cut to its column); only a check
+--    of an open application that read its data after the latest one becomes the result (concurrent re-checks), which moves the stage
+--    eligibility_review ↔ client_information_needed with its event, opens one task on the primary contact for NEEDS VERIFICATION (unless
+--    one is open; the same columns createTask writes, plus the description), and tells the workspace's staff "What changed" when a
+--    re-check changed the decision. The task is the client's (any member reaching the client reads it), so it carries no workspace data
+--    (ruling T20-b, R1 over §9.4): "Get missing grant information", the count of items and the application's link.
 --  * Re-checks (spec §9.6): a fact confirmed, edited, rejected, added confirmed or expired queues one for each open application of the
 --    workspace; an approved review or a decided staff rule, for that agency's open applications on the grant; a staff record's review, for
 --    the record's. public.grant_recheck_fanout is the sync's (recheck:<record> jobs, service role only). One job per application waits at a
@@ -52,7 +54,8 @@ create table public.grant_applications (
   id bigint generated always as identity primary key,
   client_id bigint not null,
   workspace_id bigint not null,
-  opportunity_id bigint not null references public.grant_opportunities (id) on delete cascade,
+  -- restrict: a record leaves only after its applications (no product path deletes one), so a stage policy never silently stops applying
+  opportunity_id bigint not null references public.grant_opportunities (id) on delete restrict,
   -- the 13 stages of DIR §14 (ruling T20-a)
   stage text not null default 'discovered' check (stage in ('discovered', 'eligibility_review', 'client_information_needed', 'strategy_in_progress',
     'strategy_approval', 'drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted', 'awarded', 'declined', 'withdrawn')),
@@ -323,15 +326,17 @@ begin
 end;
 $$;
 
--- Withdraws an application by hand, with the reason (at most 500 characters, no ID or card number); withdrawing a withdrawn one changes
--- nothing. 42501 for an application the caller does not reach (or none); 22023 for no reason and for one the funder already decided or
--- that was submitted. Audited.
+-- Withdraws an application by hand, with the reason (at most 500 characters, no ID or card number), and completes its open
+-- missing-information task (the task's own task.completed event follows); withdrawing a withdrawn one changes nothing. 42501 for an
+-- application the caller does not reach (or none); 22023 for no reason and for one the funder already decided or that was submitted.
+-- Audited, with the task it completed.
 create function public.grant_application_withdraw(p_application_id bigint, p_note text) returns void
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_app public.grant_applications;
   v_note text := nullif(btrim(p_note), '');
+  v_task bigint;
   v_me uuid := (select auth.uid());
 begin
   select a.* into v_app from public.grant_applications a
@@ -353,8 +358,12 @@ begin
   update public.grant_applications a set stage = 'withdrawn' where a.id = v_app.id;
   insert into public.grant_application_events (client_id, workspace_id, application_id, actor, from_stage, to_stage, note)
   values (v_app.client_id, v_app.workspace_id, v_app.id, v_me, v_app.stage, 'withdrawn', v_note);
+  update public.tasks t set done_at = now()
+  where t.client_id = v_app.client_id and t.id = v_app.missing_task_id and t.done_at is null
+  returning t.id into v_task;
   perform private.audit((select c.agency_id from public.clients c where c.id = v_app.client_id), v_app.client_id, 'grant_application.withdraw',
-    'grant_application', v_app.id::text, jsonb_build_object('stage', v_app.stage), jsonb_build_object('stage', 'withdrawn', 'note', v_note), v_me);
+    'grant_application', v_app.id::text, jsonb_build_object('stage', v_app.stage),
+    jsonb_build_object('stage', 'withdrawn', 'note', v_note, 'completed_task_id', v_task), v_me);
 end;
 $$;
 
@@ -364,13 +373,15 @@ grant execute on function public.grant_application_start(bigint, bigint, int), p
 -- ---------------------------------------------------------------- the check's save (service role, ruling P7)
 
 -- Saves one check of an application (runCheck's p: decision, reasons, opportunity_status, readiness, days_left, requirement_review_id,
--- opportunity_hash, facts_used, engine_version, trigger, checked_by, checked_at with its offset, findings in order, and the words
--- task_title, task_description and what_changed) and returns its id. Saves run one at a time per application (its row is locked), and a
--- check that read its data no later than the latest one is kept as history only. Otherwise it becomes the result: the stage moves
--- (discovered, eligibility_review or client_information_needed: NEEDS VERIFICATION asks the customer, else eligibility_review) with its
--- event; for an open application, NEEDS VERIFICATION opens a task on the workspace's primary contact, assigned to its first assigned staff
--- member or else the person who ran the check, unless the one it opened is still open; and a re-check (any trigger but manual) that
--- changed the decision tells the workspace's staff (none: its owners and admins) once, with what changed. 22023 for an unknown field, a
+-- opportunity_hash, facts_used, engine_version, trigger, checked_by, checked_at with its offset, findings in order, and what_changed) and
+-- returns its id. A finding's texts are cut to their columns (the engine quotes source text of any length). Saves run one at a time per
+-- application (its row is locked). A check of an application that ended (submitted, decided, withdrawn), or one that read its data no
+-- later than the latest one, is kept as history only. Otherwise it becomes the result: the stage moves (discovered, eligibility_review or
+-- client_information_needed: NEEDS VERIFICATION asks the customer, else eligibility_review) with its event; NEEDS VERIFICATION opens a task
+-- on the workspace's primary contact, assigned to its first assigned staff member or else the person who ran the check, unless the one it
+-- opened is still open, titled "Get missing grant information" with only the count of what is missing and the application's link (T20-b:
+-- every member of the client reads tasks; the list stays on the application, behind its workspace); and a re-check (any trigger but
+-- manual) that changed the decision tells the workspace's staff (none: its owners and admins) once, with what changed. 22023 for an unknown field, a
 -- time without its offset or in the future, findings or reasons that are not lists and an application that does not exist; 23503 for a
 -- finding citing a requirement or a fact (of this workspace) that does not exist; 23514 as the tables' checks.
 create function public.grant_check_save(p_application_id bigint, p jsonb) returns bigint
@@ -386,6 +397,8 @@ declare
   v_new text := p ->> 'decision';
   v_stage text;
   v_task bigint;
+  v_items int;
+  v_link text;
   v_company text;
   v_title text;
   v_words constant jsonb := '{"eligible": "Eligible", "ineligible": "Ineligible", "needs_verification": "Needs verification"}';
@@ -395,8 +408,7 @@ begin
   end if;
   select k into v_bad from jsonb_object_keys(p) k
   where k <> all (array['decision', 'reasons', 'opportunity_status', 'readiness', 'days_left', 'requirement_review_id', 'opportunity_hash',
-                        'facts_used', 'engine_version', 'trigger', 'checked_by', 'checked_at', 'findings', 'task_title', 'task_description',
-                        'what_changed']) limit 1;
+                        'facts_used', 'engine_version', 'trigger', 'checked_by', 'checked_at', 'findings', 'what_changed']) limit 1;
   if v_bad is not null then
     raise exception 'Unknown field: %', v_bad using errcode = '22023';
   end if;
@@ -423,11 +435,14 @@ begin
   insert into public.grant_eligibility_findings (workspace_id, check_id, requirement_id, kind, outcome, severity, requirement_text, citation_url,
     citation_section, fact_id, explanation, missing, action)
   select v_app.workspace_id, v_id, (e.f ->> 'requirement_id')::bigint, e.f ->> 'kind', e.f ->> 'outcome', e.f ->> 'severity',
-         e.f ->> 'requirement_text', e.f ->> 'citation_url', e.f ->> 'citation_section', (e.f ->> 'fact_id')::bigint, e.f ->> 'explanation',
-         e.f ->> 'missing', e.f ->> 'action'
+         left(e.f ->> 'requirement_text', 20000), e.f ->> 'citation_url', left(e.f ->> 'citation_section', 300), (e.f ->> 'fact_id')::bigint,
+         left(e.f ->> 'explanation', 2000), left(e.f ->> 'missing', 500), left(e.f ->> 'action', 500)
   from jsonb_array_elements(coalesce(p -> 'findings', '[]')) with ordinality e (f, n)
   order by e.n;
 
+  if not private.grant_stage_open(v_app.stage) then
+    return v_id; -- an application that ended keeps its result: this check is history only
+  end if;
   -- concurrent re-checks: only a newer reading becomes the result
   select k.checked_at into v_latest from public.grant_eligibility_checks k where k.id = v_app.latest_check_id;
   if v_latest is not null and v_latest >= v_at then
@@ -442,17 +457,22 @@ begin
     values (v_app.client_id, v_app.workspace_id, v_app.id, (p ->> 'checked_by')::uuid, v_app.stage, v_stage,
             'Eligibility check: ' || (v_words ->> v_new));
   end if;
-  if not private.grant_stage_open(v_app.stage) then
-    return v_id; -- an application that ended opens no task and tells nobody
-  end if;
 
   select * into v_ws from public.grant_workspaces w where w.id = v_app.workspace_id;
-  -- the missing-information task (spec §9.4): one open task per application
-  if v_new = 'needs_verification' and nullif(btrim(p ->> 'task_title'), '') is not null
+  v_link := '/clients/' || v_app.client_id || '/grants/applications/' || v_app.id;
+  -- the missing-information task (spec §9.4, T20-b): one open task per application, with no workspace data in it. An item is each hard
+  -- finding not met (or with an action to take), once: by its missing item, else by its action for its rule.
+  if v_new = 'needs_verification'
      and not exists (select 1 from public.tasks t where t.client_id = v_app.client_id and t.id = v_app.missing_task_id and t.done_at is null) then
+    select count(distinct coalesce(f.missing, f.action || ':' || coalesce(f.requirement_id::text, f.kind))) into v_items
+    from public.grant_eligibility_findings f
+    where f.check_id = v_id and f.severity = 'hard' and (f.outcome <> 'met' or f.action is not null) and coalesce(f.missing, f.action) is not null;
     insert into public.tasks (client_id, contact_id, title, assignee_user_id, description)
-    values (v_app.client_id, v_ws.primary_contact_id, left(btrim(p ->> 'task_title'), 200),
-            coalesce((private.grant_workspace_audience(v_ws.id))[1], (p ->> 'checked_by')::uuid), left(p ->> 'task_description', 4000))
+    values (v_app.client_id, v_ws.primary_contact_id, 'Get missing grant information',
+            coalesce((private.grant_workspace_audience(v_ws.id))[1], (p ->> 'checked_by')::uuid),
+            case v_items when 0 then 'Open the application to see what is missing: '
+                         when 1 then '1 item is missing. Open the application to see it: '
+                         else v_items || ' items are missing. Open the application to see them: ' end || v_link)
     returning id into v_task;
     update public.grant_applications a set missing_task_id = v_task where a.id = v_app.id;
   end if;
@@ -467,7 +487,7 @@ begin
       left(v_company, 60) || ': ' || left(v_title, 120) || ' is now ' || (v_words ->> v_new) || ' (was '
         || (v_words ->> v_app.eligibility_decision) || '). What changed: '
         || left(coalesce(nullif(btrim(p ->> 'what_changed'), ''), 'the data the check uses'), 100) || '.',
-      '/clients/' || v_app.client_id || '/grants/applications/' || v_app.id, 'grant_application_decision:' || v_app.id || ':' || v_id);
+      v_link, 'grant_application_decision:' || v_app.id || ':' || v_id);
   end if;
   return v_id;
 end;
@@ -689,7 +709,8 @@ alter table public.grant_retention_policies drop constraint grant_retention_poli
   add constraint grant_retention_policies_stage_check check ((applies_to = 'stage') = (applies_stage is not null));
 
 -- an assignment of one application: its workspace's documents (or one of them), for that application's events. No action on delete: an
--- application leaves only with its workspace, which takes the assignment too, so a rule never silently stops applying.
+-- application leaves with its workspace, which takes the assignment too; its record cannot go first (grant_applications.opportunity_id is
+-- on delete restrict), so neither a stage policy nor an application's rule silently stops applying.
 alter table public.grant_retention_assignments add column application_id bigint;
 alter table public.grant_retention_assignments
   add constraint grant_retention_assignments_application_fkey foreign key (workspace_id, application_id)

@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(97);
+select plan(102);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -96,8 +96,6 @@ create function pg_temp.chk(p_decision text, p_at timestamptz, p jsonb default '
              'requirement_text', 'A person reviews the complete eligibility requirements', 'citation_url', 'https://grants.gov/x',
              'citation_section', 'Requirement review', 'fact_id', null, 'explanation', 'Not reviewed yet', 'missing', null,
              'action', 'Review the official requirements')),
-           'task_title', 'Get missing grant information for Rural business grant',
-           'task_description', 'Missing for this grant application:' || chr(10) || '- Review the official requirements',
            'what_changed', 'a fact was confirmed') || p
 $$;
 grant execute on function pg_temp.chk(text, timestamptz, jsonb) to service_role;
@@ -239,26 +237,45 @@ select is((select array_agg(row(from_stage, to_stage, note, actor)::text order b
   'the stage change writes its event');
 select is((select row(t.title, t.contact_id, t.assignee_user_id, t.description, t.done_at)::text from tasks t
            join grant_applications a on a.missing_task_id = t.id where a.id = pg_temp.id('appX')),
-  (select row('Get missing grant information for Rural business grant', cx, '44444444-4444-4444-4444-444444444444'::uuid,
-              'Missing for this grant application:' || chr(10) || '- Review the official requirements', null::timestamptz)::text from fx),
-  'one task on the primary contact, assigned to the first assigned staff member, listing what is missing');
+  (select row('Get missing grant information', cx, '44444444-4444-4444-4444-444444444444'::uuid,
+              '1 item is missing. Open the application to see it: /clients/' || f || '/grants/applications/' || pg_temp.id('appX'),
+              null::timestamptz)::text from fx),
+  'one task on the primary contact, assigned to the first assigned staff member, with the count and the link only (T20-b)');
+-- R1 over §9.4 (T20-b): tasks are the client's, so staff of another workspace may read this one; it names no grant and no missing item
+set local role authenticated;
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select is((select array_agg(row(title, description)::text) from tasks where client_id = (select f from fx)),
+  (select array[row('Get missing grant information',
+                    '1 item is missing. Open the application to see it: /clients/' || f || '/grants/applications/' || pg_temp.id('appX'))::text] from fx),
+  'staff of Wy see the task only as the generic title, the count and the link');
+reset role;
 
 set local role service_role;
 insert into ids select 'k2', grant_check_save(pg_temp.id('appX'), pg_temp.chk('needs_verification', now() - interval '50 minutes'));
 reset role;
-select is((select count(*) from tasks where title like 'Get missing grant information%' and client_id = (select f from fx)), 1::bigint,
+select is((select count(*) from tasks where title = 'Get missing grant information' and client_id = (select f from fx)), 1::bigint,
   'a second needs-verification result keeps the one open task');
 update tasks set done_at = now() where id = (select missing_task_id from grant_applications where id = pg_temp.id('appX'));
 set local role service_role;
-insert into ids select 'k3', grant_check_save(pg_temp.id('appX'), pg_temp.chk('needs_verification', now() - interval '40 minutes'));
+-- what counts: each hard finding not met (or with an action) once, by its missing item, else its action for its rule
+insert into ids select 'k3', grant_check_save(pg_temp.id('appX'), pg_temp.chk('needs_verification', now() - interval '40 minutes',
+  jsonb_build_object('findings', (select jsonb_agg(jsonb_build_object('requirement_id', null, 'kind', v.kind, 'outcome', v.outcome, 'severity', v.severity,
+      'requirement_text', 'Rule ' || v.kind, 'citation_url', 'https://grants.gov/x', 'explanation', 'x', 'missing', v.missing, 'action', v.action))
+    from (values ('review', 'unknown', 'hard', null, 'Review the official requirements'),
+                 ('max_employees', 'unknown', 'hard', 'Number of employees', 'Add this fact'),
+                 ('location', 'unknown', 'hard', 'Number of employees', null),
+                 ('min_years', 'not_met', 'hard', null, 'Confirm this fact'),
+                 ('naics', 'met', 'hard', null, null),
+                 ('request_range', 'unknown', 'adjustable', 'Amount requested', null)) v (kind, outcome, severity, missing, action)))));
 reset role;
-select is((select count(*) from tasks where title like 'Get missing grant information%' and client_id = (select f from fx) and done_at is null), 1::bigint,
-  'once staff closed it, the next needs-verification result opens a new one');
+select is((select array_agg(description) from tasks where title = 'Get missing grant information' and client_id = (select f from fx) and done_at is null),
+  (select array['3 items are missing. Open the application to see them: /clients/' || f || '/grants/applications/' || pg_temp.id('appX')] from fx),
+  'once staff closed it, the next needs-verification result opens a new one, with its own count');
 
 -- a re-check that changes the decision: the stage returns, the task stays, the staff are told what changed
 set local role service_role;
 insert into ids select 'k4', grant_check_save(pg_temp.id('appX'), pg_temp.chk('eligible', now() - interval '30 minutes',
-  '{"trigger": "fact_change", "reasons": [], "task_title": null}'));
+  '{"trigger": "fact_change", "reasons": []}'));
 reset role;
 select is((select row(stage, eligibility_decision, latest_check_id)::text from grant_applications where id = pg_temp.id('appX')),
   row('eligibility_review', 'eligible', pg_temp.id('k4'))::text, 'an eligible re-check returns the stage to eligibility_review');
@@ -302,7 +319,7 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is((select array[(select count(*) from grant_applications where workspace_id = pg_temp.id('Wx')),
                         (select count(*) from grant_eligibility_checks where workspace_id = pg_temp.id('Wx')),
                         (select count(*) from grant_eligibility_findings where workspace_id = pg_temp.id('Wx'))]),
-  array[2, 6, 6]::bigint[], 'staff of Wx read them');
+  array[2, 6, 11]::bigint[], 'staff of Wx read them');
 select throws_ok($$insert into grant_applications (client_id, workspace_id, opportunity_id) select f, pg_temp.id('Wx'), pg_temp.id('w') from fx$$,
   '42501', null, 'members write no application directly');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -311,8 +328,24 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is((select count(*) from grant_applications), 1::bigint, 'another agency''s owner reads only its own');
 reset role;
 
+-- M-1: engine text longer than a finding's column is cut to it, never a refused save
+set local role service_role;
+insert into ids select 'k_long', grant_check_save(pg_temp.id('appX'), pg_temp.chk('needs_verification', now() - interval '3 hours',
+  jsonb_build_object('findings', jsonb_build_array(jsonb_build_object('requirement_id', null, 'kind', 'eligibility_text', 'outcome', 'unknown',
+    'severity', 'hard', 'requirement_text', repeat('e', 25000), 'citation_url', 'https://grants.gov/x', 'citation_section', repeat('s', 400),
+    'explanation', repeat('x', 3000), 'missing', repeat('m', 600), 'action', repeat('a', 600))))));
+reset role;
+select is((select array[char_length(requirement_text), char_length(citation_section), char_length(explanation), char_length(missing), char_length(action)]
+           from grant_eligibility_findings where check_id = pg_temp.id('k_long')),
+  array[20000, 300, 2000, 500, 500], 'each text is cut to its column''s bound');
+
 -- ---------------------------------------------------------------- withdrawing
 
+-- appW waits for the customer's information, with its open task
+set local role service_role;
+insert into ids select 'kw', grant_check_save(pg_temp.id('appW'), pg_temp.chk('needs_verification', now() - interval '10 minutes'));
+reset role;
+insert into ids select 'taskW', missing_task_id from grant_applications where id = pg_temp.id('appW');
 set local role authenticated;
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok($$select grant_application_withdraw(pg_temp.id('appW'), 'Not a fit')$$, '42501', 'application not found',
@@ -327,13 +360,19 @@ select throws_ok($$select grant_application_start(pg_temp.id('Wx'), pg_temp.id('
 reset role;
 select is((select array_agg(row(from_stage, to_stage, note)::text order by id) from grant_application_events
            where application_id = pg_temp.id('appW') and to_stage = 'withdrawn'),
-  array[row('eligibility_review', 'withdrawn', 'The customer chose another program')::text], 'one withdrawal event, with its reason');
-select is((select count(*) from audit_log where action = 'grant_application.withdraw'), 1::bigint, 'audited once');
+  array[row('client_information_needed', 'withdrawn', 'The customer chose another program')::text], 'one withdrawal event, with its reason');
+select is((select array_agg(after ->> 'completed_task_id') from audit_log where action = 'grant_application.withdraw'),
+  array[pg_temp.id('taskW')::text], 'audited once, naming the task it completed');
+select is((select done_at is not null from tasks where id = pg_temp.id('taskW')), true,
+  'withdrawing completes the open missing-information task (M-5)');
 set local role service_role;
-select grant_check_save(pg_temp.id('appW'), pg_temp.chk('needs_verification', now(), '{"trigger": "fact_change"}'));
+insert into ids select 'kw2', grant_check_save(pg_temp.id('appW'), pg_temp.chk('eligible', now(), '{"trigger": "fact_change", "reasons": []}'));
 reset role;
-select is((select row(stage, missing_task_id)::text from grant_applications where id = pg_temp.id('appW')), row('withdrawn', null::bigint)::text,
-  'a check of a withdrawn application moves no stage and opens no task');
+select is((select row(stage, latest_check_id, eligibility_decision, missing_task_id)::text from grant_applications where id = pg_temp.id('appW')),
+  row('withdrawn', pg_temp.id('kw'), 'needs_verification', pg_temp.id('taskW'))::text,
+  'a check of a withdrawn application is history only: no result, no stage, no task (M-4)');
+select is((select count(*) from notifications where engine_key like 'grant_application_decision:' || pg_temp.id('appW') || ':%'), 0::bigint,
+  'and tells nobody');
 
 -- ---------------------------------------------------------------- re-checks queued by fact changes (spec §9.6)
 
@@ -520,6 +559,9 @@ select is((select array_agg(application_id order by id) from grant_retention_ass
   array[null::bigint], 'removing the application''s assignment keeps the workspace''s');
 select is((select (after ->> 'application_id')::bigint from audit_log where action = 'grant_retention.assign' order by id desc limit 1 offset 1),
   pg_temp.id('appX'), 'the assignment''s audit names the application');
+
+-- M-8: a record with applications is never deleted first (no product path deletes one; a stage policy must not silently stop applying)
+select throws_ok($$delete from grant_opportunities where id = pg_temp.id('open')$$, '23503', null, 'a record with applications cannot be deleted');
 
 -- ---------------------------------------------------------------- the 13 stages of DIR §14 (ruling T20-a)
 

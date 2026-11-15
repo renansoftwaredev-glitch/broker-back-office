@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { runCheck } from "@/lib/grants/check-service";
+import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { failureCode } from "@/lib/sync/worker";
@@ -12,14 +13,15 @@ import type { ActionResult } from "./result";
 // Grant intelligence Task 20 (spec §9.4, §8; ruling P7): start a grant application for a customer and check it, or withdraw it. Anyone who
 // reaches the workspace may (owners and admins on every workspace, staff on the ones they are assigned to: row-level security here, and
 // grant_application_start and grant_application_withdraw again). The check saves through grant_check_save, the service role's only, so it
-// runs with the service role only after the member's own session started the application. Each refusal is said in the house words.
+// runs with the service role only after the member's own session started the application; when it fails, it is queued as the
+// application's re-check, so the worker runs it again shortly. Each refusal is said in the house words.
 
 const NOT_FOUND = "This grant workspace was not found. Open Grant customers again.";
 const GRANT_NOT_FOUND = "This grant was not found. Open the Grant Finder again.";
 const APPLICATION_NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
 const ARCHIVED = "This grant workspace is archived. An owner or admin can restore it.";
 const WITHDRAWN = "This customer withdrew from this grant, so it cannot be started again.";
-const CHECK_FAILED = "The application was started, but its eligibility check could not run. Open the application and run the check again.";
+const CHECK_FAILED = "The application was started, but its eligibility check could not run. It will run again shortly.";
 const NOTE_REFUSED = "Say why the customer is withdrawing, in up to 500 characters and with no ID or card number.";
 
 // The workspace (or the application's workspace) through row-level security, with the grant desk on its client's plan.
@@ -42,7 +44,7 @@ const startSchema = z.object({
 export async function startApplication(input: z.input<typeof startSchema>): Promise<ActionResult<{ application_id: number; decision: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(startSchema, input);
-    await reachable(supabase, "grant_workspaces", data.workspace_id, NOT_FOUND);
+    const clientId = await reachable(supabase, "grant_workspaces", data.workspace_id, NOT_FOUND);
     const { data: id, error } = await supabase.rpc("grant_application_start", {
       p_workspace_id: data.workspace_id,
       p_opportunity_id: data.opportunity_id,
@@ -52,11 +54,14 @@ export async function startApplication(input: z.input<typeof startSchema>): Prom
     if (error?.code === "22023") throw fail(ARCHIVED);
     if (error?.code === "23505") throw fail(WITHDRAWN);
     if (error) throw dbFailure(error, "start the grant application"); // GR006 reads "This grant is closed."
+    const admin = createAdminSupabase();
     let decision: string;
     try {
-      ({ decision } = await runCheck(createAdminSupabase(), id, "manual", userId));
+      ({ decision } = await runCheck(admin, id, "manual", userId));
     } catch (cause) {
+      // the first check is not a job, so nothing would run it again: queue it as the re-check of this application (review 1, M-6)
       console.error("could not check a grant application", { applicationId: id, code: failureCode(cause) });
+      await enqueueGrantJob(admin, { kind: "recheck", payload: { application_id: id, trigger: "manual" }, clientId, dedupeKey: `recheck:application:${id}` });
       refresh();
       throw fail(CHECK_FAILED);
     }
