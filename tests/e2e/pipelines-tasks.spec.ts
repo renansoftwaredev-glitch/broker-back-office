@@ -430,6 +430,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await page.getByRole("button", { name: `Move ${deal}`, exact: true }).click();
     await page.getByRole("menuitem", { name: "Docs Needed", exact: true }).click();
     await expect(group("Documents").getByRole("region", { name: "Docs Needed", exact: true }).getByRole("listitem").filter({ hasText: deal })).toBeVisible();
+    await expect(page.getByRole("status").last()).toHaveText(`Moved ${deal} to Docs Needed.`); // the server answered before the reload
     await page.reload(); // saved, not only drawn
     await hydrated(page);
     await expect(card(page, "Docs Needed", deal)).toBeVisible();
