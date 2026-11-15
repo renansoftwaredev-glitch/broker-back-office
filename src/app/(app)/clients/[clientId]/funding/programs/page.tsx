@@ -120,7 +120,8 @@ export default async function ProgramsPage({ params, searchParams }: PageProps<"
         <>
           <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
             <nav aria-label="Program views" className="max-w-full min-w-0 overflow-x-auto">
-              <ul className="flex gap-5 border-b">
+              {/* fix round 1 (EN860, M2): the tabs wrap on a phone, so "Not yet" is never cut off */}
+              <ul className="flex flex-wrap gap-x-5 border-b">
                 {PROGRAM_TABS.map(({ key, words: tab }) => (
                   <li key={key} className="shrink-0">
                     <Link href={href(key)} aria-current={show === key ? "page" : undefined} className="tab-link -mb-px gap-1.5 text-sm font-medium whitespace-nowrap">
@@ -159,7 +160,7 @@ export default async function ProgramsPage({ params, searchParams }: PageProps<"
           {shown.length > 0 ? (
             <section aria-label={words} className="card overflow-hidden">
               {/* the columns' names for a wide screen; each row says its own figures in words */}
-              <div aria-hidden="true" className="hidden gap-x-5 border-b px-5 py-2.5 text-[0.78125rem] font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.6fr)_8.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)]">
+              <div aria-hidden="true" className="hidden gap-x-5 border-b px-5 py-2.5 text-[0.78125rem] font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.6fr)_10.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)]">
                 <span className="pl-5">Program and lender</span>
                 <span>Requirements</span>
                 <span>Products (from the research)</span>

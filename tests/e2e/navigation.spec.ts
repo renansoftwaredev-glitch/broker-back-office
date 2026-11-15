@@ -365,7 +365,7 @@ test.describe.serial("find your way", () => {
     await visit("/contacts");
     await page.reload();
     await hydrated(page);
-    expect(await expanded()).toEqual({ Funding: "true", Customers: "true", Automate: "true", "Get paid": "false" });
+    expect(await expanded()).toEqual({ Funding: "false", Customers: "true", Automate: "true", "Get paid": "false" }); // Funding: nothing saved
     // one fold state for the sidebar and the phone's menu
     await group("Automate").click();
     await page.setViewportSize({ width: 390, height: 844 });

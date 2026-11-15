@@ -141,16 +141,22 @@ export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean })
   ];
 }
 
-// ---- Folding (UI-1, EN858): each named group of the menu folds and unfolds, and the person's choice is kept in one cookie for a year, so the
-// server draws the menu as they left it. With no choice, a group holding the page is open, and a long client menu (more than FOLD_ABOVE links
-// above Settings: a funding client's, Trifecta's own) starts with Automate and Get paid folded, so the whole menu fits a 1366x768 laptop.
+// ---- Folding (UI-1, EN858; fix round 1, EN860 I3, I4): each named group of the menu folds and unfolds, and the person's choice is kept in
+// one cookie for a year, so the server draws the menu as they left it. The group holding the page opens on arrival whatever was saved, and
+// folds for that view only (`foldedHere`). With no choice, a short menu is open; a long one (more than FOLD_ABOVE links above Settings: a
+// funding client's, Trifecta's own) opens only the group holding the page, or on a page none holds the first, so it fits a 1366x768
+// laptop's page (about 650 px).
 export const NAV_COOKIE = "nav-groups";
 const FOLD_ABOVE = 13;
-const FOLDED_WHEN_LONG = ["Automate", "Get paid"];
 
-/** Whether a named group is open: the person's choice (`saved`), else open when it holds the page or the menu is short. */
-export const groupOpen = (label: string, saved: Record<string, boolean>, links: number, holdsPage: boolean): boolean =>
-  saved[label] ?? (holdsPage || links <= FOLD_ABOVE || !FOLDED_WHEN_LONG.includes(label));
+/** Whether a named group is open. `holding`: the group whose link is the page (null: none); `first`: the menu's first named group. */
+export function groupOpen(
+  label: string,
+  { saved, holding, foldedHere, links, first }: { saved: Record<string, boolean>; holding: string | null; foldedHere: string | null; links: number; first: string | null },
+): boolean {
+  if (label === holding) return foldedHere !== label;
+  return saved[label] ?? (links <= FOLD_ABOVE || (holding === null && label === first));
+}
 
 /** The cookie's value as written by navCookie (URL-encoded or not): group label to open; anything else is dropped. */
 export function readNavCookie(raw: string | undefined): Record<string, boolean> {

@@ -4,7 +4,7 @@ import { Building2, Check, ChevronDown, ChevronsUpDown } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -82,10 +82,20 @@ function useShellCount(what: keyof typeof ASK, id: number | undefined, pathname:
   return on && count && count.id === id ? count.n : 0;
 }
 
-// The menu's folded and opened groups, kept where the layout reads them (UI-1).
+// The menu's folded and opened groups (UI-1), one state for the sidebar and the phone's menu (fix round 1, EN860 M5: both stay mounted):
+// read from the cookie once in the browser, kept in it on every change (where the layout reads it), and every menu told.
+let folds: Record<string, boolean> | null = null;
+const foldWatchers = new Set<() => void>();
+const readFolds = () => (folds ??= readNavCookie(document.cookie.split("; ").find((c) => c.startsWith(`${NAV_COOKIE}=`))?.slice(NAV_COOKIE.length + 1)));
 function keepFolds(state: Record<string, boolean>) {
+  folds = state;
   document.cookie = navCookie(state);
+  for (const watcher of foldWatchers) watcher();
 }
+const watchFolds = (watcher: () => void) => {
+  foldWatchers.add(watcher);
+  return () => void foldWatchers.delete(watcher);
+};
 
 export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
   clients: SidebarClient[] | null;
@@ -95,15 +105,11 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
   navGroups: Record<string, boolean>;
 }) {
   const pathname = usePathname();
-  // UI-1 (EN858): the folded and opened groups, from the cookie as it is now once in the browser (the sheet mounts again after a change)
-  const [folds, setFolds] = useState(() =>
-    typeof document === "undefined" ? navGroups : readNavCookie(document.cookie.split("; ").find((c) => c.startsWith(`${NAV_COOKIE}=`))?.slice(NAV_COOKIE.length + 1)),
-  );
-  const toggle = (label: string, open: boolean) => {
-    const next = { ...folds, [label]: open };
-    setFolds(next);
-    keepFolds(next);
-  };
+  // UI-1 (EN858): the folded and opened groups (the server draws them from the layout's read of the cookie); fix round 1 (EN860 I3): the
+  // group holding the page folded on this page only, until the page changes
+  const saved = useSyncExternalStore(watchFolds, readFolds, () => navGroups);
+  const [here, setHere] = useState<{ path: string; label: string | null }>({ path: pathname, label: null });
+  const foldedHere = here.path === pathname ? here.label : null;
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
   const named = clientIdIn(pathname);
@@ -146,9 +152,16 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
           .map((g) => ({ label: g.label, items: clientNav(g.items, client).map(draw) }))
           .filter((g) => g.items.length > 0);
   const links = groups.reduce((n, g) => n + g.items.length, 0);
+  const holding = groups.find((g) => g.label !== null && g.items.some((item) => item.current))?.label ?? null;
+  const first = groups.find((g) => g.label !== null)?.label ?? null;
+  const toggle = (label: string, open: boolean) => {
+    keepFolds({ ...readFolds(), [label]: open });
+    if (label === holding) setHere({ path: pathname, label: open ? null : label });
+  };
   return (
     // UI-1 (EN858): tighter than before (rows of 32 px, smaller gaps), so with its long groups folded a funding client's menu fits 1366x768
-    <div ref={root} className="flex h-full min-h-0 flex-col gap-3 bg-sidebar px-3 py-3 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
+    // fix round 1 (EN860 I4): tighter again on a short screen (the `short` variant, at most 700 px tall): rows of 28 px, smaller gaps
+    <div ref={root} className="flex h-full min-h-0 flex-col gap-3 bg-sidebar px-3 py-3 text-sidebar-foreground [--ring:var(--sidebar-ring)] short:gap-2 short:py-2">
       <Logo rail={rail} />
       {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
       {/* Task DS-4: no demo prospect's client is listed (switcherClients) */}
@@ -157,7 +170,7 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
         {/* Only the groups scroll. `relative`: the labels kept for screen readers (sr-only, absolutely placed) stay inside this box, so they
             neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours,
             its thumb the muted ink (about 6.7:1; fix round 1, I2: a control the page styles needs 3:1 to be seen). */}
-        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-muted)_transparent] [scrollbar-width:thin]">
+        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-muted)_transparent] [scrollbar-width:thin] short:gap-2">
           {groups.map((group) =>
             group.label === null ? (
               // the top group has no heading on screen; screen readers still hear a name for its list
@@ -168,7 +181,7 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
                 label={group.label}
                 items={group.items}
                 rail={rail}
-                open={groupOpen(group.label, folds, links, group.items.some((item) => item.current))}
+                open={groupOpen(group.label, { saved, holding, foldedHere, links, first })}
                 onToggle={(open) => toggle(group.label!, open)}
               />
             ),
@@ -318,7 +331,7 @@ function NavGroupList({ label, items, rail, quiet = false, open = true, onToggle
               <span className="sr-only"> ({waiting} waiting)</span>
             </>
           )}
-          <ChevronDown aria-hidden="true" className={cn("ml-auto size-3.5 shrink-0 transition-transform", !open && "-rotate-90")} />
+          <ChevronDown aria-hidden="true" className={cn("ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none", !open && "-rotate-90")} />
         </button>
       )}
       <ul id={`${id}-list`} aria-labelledby={id} className={cn("flex flex-col", !open && "hidden", !open && rail && "max-xl:flex")}>
@@ -334,7 +347,7 @@ function NavGroupList({ label, items, rail, quiet = false, open = true, onToggle
 
 function NavLink({ item: { href, label, icon: Icon, current, count, countWords }, rail }: { item: Item; rail: boolean }) {
   const className = cn(
-    "flex h-8 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
+    "flex h-8 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors short:h-7",
     current
       ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_var(--sidebar-border)]"
       : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",

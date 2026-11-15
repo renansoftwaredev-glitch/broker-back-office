@@ -81,7 +81,7 @@ export function ProgramRow({ clientId, timeZone, canOpen, kit, program: p, gates
   }, [open, id]);
   return (
     <li id={id} className="scroll-mt-20">
-      <div className="grid gap-x-5 gap-y-1.5 px-4 py-3 md:grid-cols-[minmax(0,1.6fr)_8.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)] md:items-start md:px-5">
+      <div className="grid gap-x-5 gap-y-1.5 px-4 py-3 md:grid-cols-[minmax(0,1.6fr)_10.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)] md:items-start md:px-5">
         <div className="flex min-w-0 flex-col gap-0.5">
           <h3 id={`${id}-name`} className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">
             <button

@@ -32,7 +32,7 @@ import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/f
 import { MONEY_WORDS } from "@/lib/funding/money";
 import { missingItems, submissionEnded } from "@/lib/funding/missing";
 import { clocks, costPerDollar, declineWords, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
-import { clientPhase, dealPhase, fileStagePhase, type Phase, PHASE_NAMES, routeStops, stageWords } from "@/lib/funding/phases";
+import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import type { MatchRow, PackageAnswer } from "@/lib/funding/submissions";
@@ -576,9 +576,11 @@ export function FundingDealView(p: {
     ...(contact && p.deal.contactId && p.funding?.owner ? [`${contactName(contact)}, owner`] : []),
     `opened ${dayIn(p.deal.createdAt, timeZone)}${p.funding?.online ? " from the online application" : ""}`,
   ].join(" · ");
-  // The next stage in the same words: its name inside the phase, the phase too when the move leaves it ("Move to Documents · Docs Needed")
+  // The header leads with the phase the route marks Now, the stage as its detail (fix round 1, EN860 I1: one source with the route). The
+  // next stage in the same words: its name inside that phase, its own phase too when it is another ("Move to Documents · Docs Needed").
+  const where = p.stage ? whereWords(current, fromStage, p.stage.name) : { phase: null, detail: "No stage" };
   const nextPhase = p.next && fileStagePhase(p.pipeline.key, p.next.key, p.next.kind, p.stageOrder);
-  const next = p.next && { id: p.next.id, name: nextPhase === fromStage ? p.next.name : stageWords(nextPhase, p.next.name) };
+  const next = p.next && { id: p.next.id, name: nextPhase === current ? p.next.name : stageWords(nextPhase, p.next.name) };
   return (
     <FundingDeal
       header={
@@ -590,8 +592,8 @@ export function FundingDealView(p: {
               {/* UI-1 (EN858): the line leads with the phase, the stage as its detail ("Apply · New Application, day 5"); the route below shows
                   the progress, so no stage bar sits under the header */}
               <span>
-                {fromStage && <b className="font-semibold text-foreground">{PHASE_NAMES[fromStage]}</b>}
-                {`${fromStage ? " · " : ""}${p.stage?.name ?? "No stage"}, day ${p.inStage + 1} · ${metaLine}`}
+                {where.phase && <b className="font-semibold text-foreground">{where.phase}</b>}
+                {`${where.phase && where.detail ? " · " : ""}${where.detail ?? ""}, day ${p.inStage + 1} · ${metaLine}`}
               </span>
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {contact && p.deal.contactId ? <AppLink href={`/clients/${clientId}/contacts/${p.deal.contactId}`}>{contactName(contact)}</AppLink> : <span>No contact</span>}

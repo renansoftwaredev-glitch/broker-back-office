@@ -6,6 +6,8 @@
 @source not "../../docs";
 
 @custom-variant dark (&:is(.dark *));
+/* A short screen (a 1366x768 laptop's page is about 650 px tall): the menu tightens (UI-1 fix round 1, EN860 I4). */
+@custom-variant short (@media (max-height: 700px));
 
 @theme inline {
   --color-background: var(--background);

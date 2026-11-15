@@ -376,6 +376,8 @@ test.describe.serial("Funding HQ", () => {
     // Funding HQ, first in the funding client's sidebar after Home and its Results (Task 96: the funding group comes before Customers;
     // Task 91: Results sits with Home)
     const nav = page.getByRole("navigation", { name: "Main" });
+    // UI-1 fix round 1 (EN860, I4): on a deal page the menu opens the group holding it (Customers); Funding opens with its heading
+    await nav.getByRole("button", { name: /^Funding/ }).click();
     await expect(nav.getByRole("link").nth(2)).toHaveText("Funding HQ");
     await nav.getByRole("link", { name: "Funding HQ", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${hqPath()}$`));

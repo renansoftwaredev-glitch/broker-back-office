@@ -30,6 +30,12 @@ import { ACCESS_WORDS } from "@/lib/vault/access-log";
 
 export const metadata = { title: "Funding HQ" };
 
+// The two funding pipelines, and the word Funding HQ says for each when it splits the open files (fix round 1, EN860 M1).
+const FUNDING_BOARDS = [
+  { key: "business_funding", word: "business" },
+  { key: "personal_funding", word: "personal" },
+] as const;
+
 // A funding client's Funding HQ (Task F1-9, funding spec §17.2: MC's screen 2, "The route"; Funding Task 29 and Task 98-3a before it).
 // Funding clients only; any other client gets a 404. With the lender hub on the plan, top to bottom:
 //  * the header: the date and time on the client's calendar, All processors (`?owner=`: the route, the sentence, the stuck lines and the
@@ -136,7 +142,13 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
   const owner = hqOwner(param(query.owner));
   const asked = { from: param(query.from), to: param(query.to) };
   const period = hqPeriod(asked.from, asked.to, today);
-  const [route, card, money, statRows, programRows, broker, pipelineRow, [, team], waiting] = await Promise.all([
+  // fix round 1 (EN860, M1): each funding pipeline's open files (the route's own filter: open, and one processor's under All processors), so
+  // the headline's count opens a board whose count is its own
+  const openIn = (key: string) => {
+    const read = supabase.from("opportunities").select("id, pipelines!inner(key)", { count: "exact", head: true }).match({ ...mine, status: "open", "pipelines.key": key });
+    return owner ? read.eq("owner_user_id", owner) : read;
+  };
+  const [route, card, money, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts] = await Promise.all([
     hqRoute(supabase, id, owner),
     hqScorecard(supabase, id, period.from, period.to),
     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
@@ -146,10 +158,11 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     // Next lender to join: the programs, by their entry gates against the broker's computed figures (as Programs groups them)
     supabase.from("lender_programs").select("id, name, gates, products, opportunity_id, lenders!lender_programs_client_id_lender_id_fkey(name, status)").match(mine).order("name"),
     loadBroker(supabase, id, today),
-    supabase.from("pipelines").select("id").match({ ...mine, key: "business_funding" }).maybeSingle(),
+    supabase.from("pipelines").select("id, key").match(mine).in("key", FUNDING_BOARDS.map((b) => b.key)),
     shared,
     // F1-10 (§17.2 item 3): only a vault holder reads statement rows (G1); All processors keeps one owner's deals, as the route does
     powers.vault ? figuresWaiting(supabase, id).then((w) => ownersOnly(supabase, id, owner, w.deals)) : [],
+    Promise.all(FUNDING_BOARDS.map((b) => openIn(b.key))),
   ]);
   const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
   const upkeep = fundingNeeds(id, {
@@ -165,14 +178,20 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     [...FUNDING_PRODUCTS],
   );
   const next = nextProgram(ranked.open); // fix round 1 I2: not started, of a prospect lender, in Programs' order
-  const pipelineId = row(pipelineRow, "load the business funding pipeline")?.id ?? null;
+  const fundingPipelines = rows(pipelineRows, "load the funding pipelines");
+  const pipelineId = fundingPipelines.find((p) => p.key === "business_funding")?.id ?? null;
+  const boards = FUNDING_BOARDS.flatMap(({ key, word }, i) => {
+    const pipeline = fundingPipelines.find((p) => p.key === key);
+    const files = row({ data: openCounts[i]!.count, error: openCounts[i]!.error }, "count the open files") ?? 0;
+    return pipeline ? [{ href: `/clients/${id}/pipelines?pipeline=${pipeline.id}`, files, word }] : [];
+  });
   const boardHref = (phase: Phase) => fundingBoardHref(id, pipelineId, phase);
 
   return (
     <div className="flex min-w-0 flex-col gap-7">
       <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
-      {/* UI-1 (EN858): the open files' count opens the Business funding board */}
-      <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route, `/clients/${id}/pipelines${pipelineId === null ? "" : `?pipeline=${pipelineId}`}`)} route={route} boardHref={boardHref} />
+      {/* UI-1 (EN858): the open files' count opens their board, or one per funding pipeline (fix round 1, EN860 M1) */}
+      <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route, boards)} route={route} boardHref={boardHref} />
       {await needsList([...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no file is stuck and no lender needs upkeep.")}
       <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
         {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}

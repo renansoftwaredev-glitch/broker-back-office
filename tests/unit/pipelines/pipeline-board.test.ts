@@ -28,7 +28,8 @@ test("a funding board: one group per phase, named by its heading, each stage's c
   ]);
   // each group is named by its heading: the phase's name
   const named = [...html.matchAll(/role="group" aria-labelledby="([^"]+)"/g)].map((m) => m[1]!);
-  expect(named.map((id) => html.match(new RegExp(`<h2 id="${id}"[^>]*>([^<]+)<`))?.[1]?.trim())).toEqual(["Apply", "Documents", "Lost"]);
+  const heading = (id: string) => html.match(new RegExp(`<h2 id="${id}"[^>]*>(.*?)</h2>`))?.[1]?.replace(/<[^>]+>/g, "");
+  expect(named.map((id) => heading(id)?.split(" ")[0])).toEqual(["Apply", "Documents", "Lost"]);
   expect(html).toContain("1 deal"); // Apply's deals, counted beside its name (the card in New Application)
   // the stage columns keep their names, as h3 under the phase's h2, in the order given
   expect([...html.matchAll(/<h3 id="column-(\d+)"/g)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4]);

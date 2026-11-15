@@ -96,8 +96,20 @@ export function phaseGroups<S extends { key: string; kind: string }>(pipeline: s
   return groups;
 }
 
-// Where a file sits in words (UI-1): the phase first, the stage as its detail ("Apply · New Application"); a lost stage by its own name.
-export const stageWords = (phase: Phase | null, stage: string): string => (phase ? `${PHASE_NAMES[phase]} · ${stage}` : stage);
+// Where a file sits in words (UI-1): the phase first, the stage as its detail ("Apply · New Application"); a stage named as its phase once
+// ("Funded", fix round 1, EN860 M3); a lost stage by its own name.
+const sameName = (phase: Phase, stage: string) => PHASE_NAMES[phase].toLowerCase() === stage.trim().toLowerCase();
+export const stageWords = (phase: Phase | null, stage: string): string =>
+  phase === null ? stage : sameName(phase, stage) ? PHASE_NAMES[phase] : `${PHASE_NAMES[phase]} · ${stage}`;
+
+// The funding deal header's words (fix round 1, EN860 I1): the phase the route marks Now (`current`, dealPhase) leads; the stage is its
+// detail, "stage still …" when the records moved the file past the stage's own phase (`stagePhase`), left out when named as the phase. A
+// lost file (no current phase) says its stage alone.
+export function whereWords(current: Phase | null, stagePhase: Phase | null, stage: string): { phase: string | null; detail: string | null } {
+  if (current === null) return { phase: null, detail: stage };
+  if (stagePhase !== current) return { phase: PHASE_NAMES[current], detail: `stage still ${stage}` };
+  return { phase: PHASE_NAMES[current], detail: sameName(current, stage) ? null : stage };
+}
 
 // The deal page's current phase: the records first, a phase they prove done handing over to the next one; a stage the staff moved further
 // on wins, so a phase they work in is never ahead of the route (the stage rail above still shows the stage itself). null: lost. `stage`

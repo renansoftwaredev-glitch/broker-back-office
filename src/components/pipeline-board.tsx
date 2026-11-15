@@ -202,9 +202,12 @@ export function PipelineBoard({ clientId, pipelineId, stages, cards: saved, tota
         {phases
           ? phases.map((group, g) => (
               <div key={g} role="group" aria-labelledby={`phase-${g}`} className="flex shrink-0 flex-col gap-2.5">
-                <h2 id={`phase-${g}`} className="flex items-baseline gap-2 border-b-2 border-border pb-1.5 text-sm font-semibold">
-                  {group.name}{" "}
-                  <span className="meta font-normal tabular-nums">{plural(group.stages.reduce((n, id) => n + (totals[at.get(id)!]?.deals ?? 0), 0), "deal")}</span>
+                {/* the name stays in view while the board scrolls across its group (fix round 1, EN860 M4) */}
+                <h2 id={`phase-${g}`} className="border-b-2 border-border pb-1.5 text-sm font-semibold">
+                  <span className="sticky left-0 flex w-fit items-baseline gap-2">
+                    {group.name}{" "}
+                    <span className="meta font-normal tabular-nums">{plural(group.stages.reduce((n, id) => n + (totals[at.get(id)!]?.deals ?? 0), 0), "deal")}</span>
+                  </span>
                 </h2>
                 <div className="flex flex-1 gap-3">{group.stages.map((id) => column(stages[at.get(id)!]!, at.get(id)!, 3))}</div>
               </div>

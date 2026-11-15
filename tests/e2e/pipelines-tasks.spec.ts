@@ -399,7 +399,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     // Home: the card under the numbers is Business funding, and it says where the other open deal is, so the two agree
     await open(page, `/clients/${fundingId}`);
     const panel = page.getByRole("region", { name: "Business funding" });
-    await expect(panel).toContainText("Open value by stage · 1 deal · $0.00 · 1 more open deal in other pipelines");
+    await expect(panel).toContainText("Open value by stage · 1 deal · $0.00 · 1 more open deal in 1 other pipeline");
     await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("2 open deals");
     await expect(page.locator('[data-slot="page-header"]').getByRole("button", { name: /Find anything/ })).toHaveCount(0); // the top bar's search stays
 

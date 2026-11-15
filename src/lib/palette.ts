@@ -67,9 +67,10 @@ export function pageEntries(ctx: PageContext): PaletteEntry[] {
     ),
   );
   const actions: PaletteEntry[] = [
-    { id: "do:new-workflow", group: "Do something", label: "New workflow", detail: "Start from a ready-made workflow or build your own", href: `${base}/workflows/new`, icon: "plus" },
-    { id: "do:add-contact", group: "Do something", label: "Add a contact", href: `${base}/contacts/new`, icon: "plus" },
-    { id: "do:import", group: "Do something", label: "Import contacts", detail: "From a spreadsheet (CSV)", href: `${base}/contacts/import`, icon: "upload" },
+    // fix round 1 (EN860, I2): the words people type for each ("add contact", "create", "upload")
+    { id: "do:new-workflow", group: "Do something", label: "New workflow", detail: "Start from a ready-made workflow or build your own", href: `${base}/workflows/new`, icon: "plus", keywords: "add new create workflow automation follow-up" },
+    { id: "do:add-contact", group: "Do something", label: "Add a contact", href: `${base}/contacts/new`, icon: "plus", keywords: "add new create contact person lead customer" },
+    { id: "do:import", group: "Do something", label: "Import contacts", detail: "From a spreadsheet (CSV)", href: `${base}/contacts/import`, icon: "upload", keywords: "upload import spreadsheet csv excel contacts" },
     { id: "do:texting", group: "Do something", label: "Set up texting", detail: "Settings · Connections", href: `${base}/settings/connections`, icon: "message", keywords: "twilio sms connect" },
   ];
   const settingsHome = fromItem(clientFooter(ctx.clientId)[0]!, "Settings");
@@ -82,13 +83,18 @@ export const workflowEntries = (clientId: number, workflows: { id: number; name:
 export const clientEntries = (clients: SidebarClient[]): PaletteEntry[] =>
   clients.map((c) => ({ id: `client:${c.id}`, group: "Clients", label: c.name, detail: [c.city, c.pack].filter(Boolean).join(" · "), href: `/clients/${c.id}`, icon: "client" }));
 
-// 0: the name starts with the text; 1: a word of the name does; 2: the name holds it; 3: the detail or another word for it does.
+// 0: the name starts with the text; 1: a word of the name does; 2: the name holds it; 3: the detail or another word for it does; 4 (fix
+// round 1, EN860 I2): every word typed starts a word of the name, the detail or the other words ("add contact", "upload csv").
 function rank(entry: PaletteEntry, q: string): number | null {
   const label = entry.label.toLocaleLowerCase("en-US");
   if (label.startsWith(q)) return 0;
   if (label.split(/[\s/·-]+/).some((word) => word.startsWith(q))) return 1;
   if (label.includes(q)) return 2;
-  if (`${entry.detail ?? ""} ${entry.keywords ?? ""}`.toLocaleLowerCase("en-US").includes(q)) return 3;
+  const more = `${entry.detail ?? ""} ${entry.keywords ?? ""}`.toLocaleLowerCase("en-US");
+  if (more.includes(q)) return 3;
+  const typed = q.split(/\s+/);
+  const own = `${label} ${more}`.split(/[\s/·,()-]+/);
+  if (typed.length > 1 && typed.every((word) => own.some((w) => w.startsWith(word)))) return 4;
   return null;
 }
 

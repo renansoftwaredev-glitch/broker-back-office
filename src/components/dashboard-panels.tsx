@@ -136,7 +136,7 @@ export function StagePanel({ clientId, pipeline }: { clientId: number; pipeline:
           <p className="meta">
             Open value by stage · {count(pipeline.deals, "deal")} · {formatMoney(pipeline.valueCents)}
             {/* UI-1: the rest of the open deals counted above, so the two agree */}
-            {pipeline.others > 0 && ` · ${count(pipeline.others, "more open deal")} in other pipelines`}
+            {pipeline.others > 0 && ` · ${count(pipeline.others, "more open deal")} in ${count(pipeline.otherPipelines, "other pipeline")}`}
           </p>
         </div>
         <AppLink href={`/clients/${clientId}/pipelines`} className="inline-flex items-center gap-1 text-sm">

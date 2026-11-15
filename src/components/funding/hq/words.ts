@@ -92,17 +92,23 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
 /**
  * The facts line, from the route only, a part with no data left out: the open files and the dollars asked; the oldest stuck file (C437:
  * "has sat N days in <stage>" only when the stage is among its reasons, else the needs-you card's words for its first reason); the newest
- * late commission, which the route gives money-grant holders only. `filesHref`: where the open files' count links (UI-1, EN858: the Business
- * funding board).
+ * late commission, which the route gives money-grant holders only. `boards`: each funding pipeline's board, its open files and its word
+ * (UI-1, EN858; fix round 1, EN860 M1): the count opens the one board that holds the open files, else it is split by pipeline ("16 files
+ * are open (14 business, 2 personal)"), each part opening its own board, so every link's count is its board's.
  */
-export function headlineFacts(clientId: number, route: HqRoute, filesHref?: string): Part[][] {
+export type FilesBoard = { href: string; files: number; word: string };
+export function headlineFacts(clientId: number, route: HqRoute, boards: FilesBoard[] = []): Part[][] {
   const { files, asked_cents: asked } = route.open;
+  const holding = boards.filter((b) => b.files > 0);
   const lines: Part[][] = [
     files === 0
       ? [{ text: "No files are open." }]
       : [
-          { text: plural(files, "file"), strong: true, ...(filesHref ? { href: filesHref } : {}) },
+          { text: plural(files, "file"), strong: true, ...(holding.length === 1 ? { href: holding[0]!.href } : {}) },
           { text: ` ${files === 1 ? "is" : "are"} open` },
+          ...(holding.length > 1
+            ? [{ text: " (" }, ...holding.flatMap((b, i) => [...(i > 0 ? [{ text: ", " }] : []), { text: `${formatCount(b.files)} ${b.word}`, href: b.href }]), { text: ")" }]
+            : []),
           ...(asked > 0 ? [{ text: " with " }, { text: usd(asked), strong: true as const }, { text: " asked" }] : []),
           { text: "." },
         ],

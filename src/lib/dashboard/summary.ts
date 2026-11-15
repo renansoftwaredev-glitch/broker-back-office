@@ -18,8 +18,17 @@ export type DashboardSummary = {
   open: { valueCents: number; deals: number };
   won: { valueCents: number; deals: number; averageCents: number | null };
   leads: { count: number; sources: { label: string; count: number }[] };
-  /** `others`: the open deals in the client's other pipelines, so the panel adds up to the open deals above it (UI-1). */
-  pipeline: { id: number; name: string; deals: number; valueCents: number; others: number; stages: { id: number; name: string; deals: number; valueCents: number }[] } | null;
+  /** `others`: the open deals in the client's other pipelines, so the panel adds up to the open deals above it (UI-1); `otherPipelines`: how
+   *  many pipelines hold them (fix round 1, EN860 M6: "in 1 other pipeline"). */
+  pipeline: {
+    id: number;
+    name: string;
+    deals: number;
+    valueCents: number;
+    others: number;
+    otherPipelines: number;
+    stages: { id: number; name: string; deals: number; valueCents: number }[];
+  } | null;
 };
 
 /** The most leads whose sources are read; the lead count itself is not limited. */
@@ -55,6 +64,7 @@ export function summarizeDashboard({ pipelines, stages, openDeals, wonValues, le
       deals,
       valueCents: sum(totals.map((total) => total.value_cents)),
       others: openDeals.length - deals,
+      otherPipelines: new Set(openDeals.filter((deal) => deal.pipeline_id !== first.id).map((deal) => deal.pipeline_id)).size,
       stages: openStages.map((stage, index) => ({ id: stage.id, name: stage.name, deals: totals[index]!.deals, valueCents: totals[index]!.value_cents })),
     };
   }
