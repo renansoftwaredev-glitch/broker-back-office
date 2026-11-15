@@ -79,6 +79,8 @@ describe("filterEntries", () => {
     expect(actions("upload")).toEqual(["Import contacts"]);
     expect(actions("upload csv")).toEqual(["Import contacts"]);
     expect(actions("lender")).toEqual([]);
+    // a page's own sentence is prose, not words for it: "add contact" offers the action alone, never a page whose sentence says "added"
+    expect(filterEntries(entries, "add contact").map((e) => e.label)).toEqual(["Add a contact"]);
     const funding = pageEntries({ clientId: 5, funding: true, admin: true, packKey: "funding", offer: false, owner: false, access: { all: true, modules: [] } });
     expect(filterEntries(funding, "lender").map((e) => e.label)).toEqual(["Lenders"]);
   });

@@ -320,6 +320,10 @@ test.describe.serial("find your way", () => {
     // UI-1: a word that names a thing to do offers it, and only it
     await box.fill("workflow");
     await expect(results.getByRole("group", { name: "Do something" }).getByRole("option")).toHaveText([/^New workflow/]);
+    // fix round 1 (EN860, I2): the words people type for a thing to do find it, and it is the first option
+    await box.fill("add contact");
+    await expect(results.getByRole("option")).toHaveCount(1);
+    await expect(results.getByRole("option").first()).toContainText("Add a contact");
     await page.keyboard.press("Escape");
   });
 

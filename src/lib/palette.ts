@@ -92,8 +92,9 @@ function rank(entry: PaletteEntry, q: string): number | null {
   if (label.includes(q)) return 2;
   const more = `${entry.detail ?? ""} ${entry.keywords ?? ""}`.toLocaleLowerCase("en-US");
   if (more.includes(q)) return 3;
+  // a thing to do's other words count; a page's sentence (its keywords) is prose ("added up" is not "add"), so only its name and detail
   const typed = q.split(/\s+/);
-  const own = `${label} ${more}`.split(/[\s/·,()-]+/);
+  const own = `${label} ${entry.detail ?? ""} ${entry.group === "Do something" ? (entry.keywords ?? "") : ""}`.toLocaleLowerCase("en-US").split(/[\s/·,()-]+/);
   if (typed.length > 1 && typed.every((word) => own.some((w) => w.startsWith(word)))) return 4;
   return null;
 }
