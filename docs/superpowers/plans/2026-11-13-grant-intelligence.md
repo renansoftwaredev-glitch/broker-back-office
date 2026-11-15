@@ -14,7 +14,7 @@
 
 - Read `AGENTS.md`, then the guide for what you touch in `node_modules/next/dist/docs/`, before writing Next.js code. This Next.js has breaking changes.
 - Every model call uses `claude-opus-5-5` through `runAiStructured` in `src/lib/ai/step.ts`. No other model, no direct SDK call. Tests never call the real model or a paid API: they use recorded fixtures and `ANTHROPIC_BASE_URL` mocks.
-- New npm dependencies: only `yauzl` and `saxes` (Task 6, spec §7.2, F3). Pin exact versions that have been out at least 14 days, and check each on the npm registry and the GitHub advisory database before install, recording versions and findings in the ledger. If either fails the check, pick a maintained library with the same protections (entry-size validation, strict XML with no DTD) and record why. No other new dependency. PDF text reuses `src/lib/funding/statement-scan.ts`, which is the only file allowed to load pdfjs-dist (`tests/unit/signing/pdf-pages.test.ts` guards that).
+- New npm dependencies: only `yauzl` and `sax` (Task 6, spec §7.2, F3). Pin exact versions that have been out at least 14 days, and check each on the npm registry and the GitHub advisory database before install, recording versions and findings in the ledger. If either fails the check, pick a maintained library with the same protections (entry-size validation, strict XML with no DTD) and record why. No other new dependency. PDF text reuses `src/lib/funding/statement-scan.ts`, which is the only file allowed to load pdfjs-dist (`tests/unit/signing/pdf-pages.test.ts` guards that).
 - Client-facing and staff-facing words promise no results, give no win probability and name no AI vendor or model.
 - Logs hold codes and ids only, never document text, prompts, model output, facts or keys.
 - New database error codes (each mapped to words in `CODE_MESSAGES`, `src/lib/actions/common.ts`):
@@ -357,10 +357,10 @@ Run only once the e2e lock no longer names another holder.
 ### Task 6: Document text (PDF and DOCX)
 
 **Files:**
-- Modify: `package.json` and `package-lock.json` (`yauzl`, `saxes`, `@types/yauzl`, all exact versions after the Global Constraints check)
+- Modify: `package.json` and `package-lock.json` (`yauzl`, `sax`, `@types/sax`, `@types/yauzl`, all exact versions after the Global Constraints check)
 - Modify: `src/lib/funding/statement-scan.ts`: add the export `pdfPageTexts(bytes: Uint8Array, opts?: { deadlineMs?: number; maxPages?: number }): Promise<PageTextResult>`, reusing the same guarded `getDocument` call (`isEvalSupported: false`, `enableXfa: false`) and scan deadline. It stays the only file that loads pdfjs-dist.
 - Create:
-  - `src/lib/grants/extract/docx-text.ts`: yauzl and saxes glue, no hand-written ZIP or XML parsing
+  - `src/lib/grants/extract/docx-text.ts`: yauzl and sax glue, no hand-written ZIP or XML parsing
   - `src/lib/grants/extract/parse-worker.ts`: the `worker_threads` entry
   - `src/lib/grants/extract/text.ts`: runs the worker with limits
 - Test: `tests/unit/grants/text.test.ts`, with fixtures under `tests/fixtures/grants/docs/`. Small PDFs are built in the test with `@pdfme/pdf-lib`. DOCX and hostile zips are built in the test with `node:zlib` and a fixture writer that lives in the test file only.
@@ -370,10 +370,10 @@ Run only once the e2e lock no longer names another holder.
 export type PageText = { page: number; text: string };
 export type PageTextResult = { status: "read"; pages: PageText[] } | { status: "no_text" | "too_large" | "failed"; code: string };
 export async function documentPages(bytes: Uint8Array, mime: string): Promise<PageTextResult>; // text.ts: runs parse-worker.ts in a Worker with resourceLimits (256 MB old gen) and a 20 s terminate timer; applies EXTRACT_MAX_PAGES and EXTRACT_MAX_CHARS
-export async function docxText(bytes: Uint8Array): Promise<PageTextResult>; // docx-text.ts, called inside the worker: yauzl.fromBuffer({ lazyEntries: true, validateEntrySizes: true, strictFileNames: true }); checks [Content_Types].xml declares "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"; streams word/document.xml through a byte counter that aborts at DOCX_MAX_UNPACKED into a saxes parser; collects <w:t> text, a newline per </w:p>; one "page" per 3,000 characters [A]
+export async function docxText(bytes: Uint8Array): Promise<PageTextResult>; // docx-text.ts, called inside the worker: yauzl.fromBuffer({ lazyEntries: true, validateEntrySizes: true, strictFileNames: true }); checks [Content_Types].xml declares "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"; streams word/document.xml through a byte counter that aborts at DOCX_MAX_UNPACKED into a sax parser (strict mode, any doctype aborts as docx_dtd; ruling T6-d); collects <w:t> text, a newline per </w:p>; one "page" per 3,000 characters [A]
 ```
 
-- [ ] **Step 1:** Check `yauzl` and `saxes` on the npm registry (latest stable release at least 14 days old, maintainer activity) and in the GitHub advisory database. Record the versions and findings in the ledger, then `npm install --save-exact`.
+- [ ] **Step 1:** Check `yauzl` and `sax` on the npm registry (latest stable release at least 14 days old, maintainer activity) and in the GitHub advisory database. Record the versions and findings in the ledger, then `npm install --save-exact`.
 - [ ] **Step 2: Failing tests:**
   - a 2-page text PDF returns 2 pages with their words
   - an image-only PDF returns `no_text`
