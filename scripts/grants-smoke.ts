@@ -1,4 +1,4 @@
-// Usage: npx tsx --conditions=react-server scripts/grants-smoke.ts --target local
+// Usage: npx tsx --conditions=react-server scripts/grants-smoke.ts --target local [--keep]
 // LOCAL ONLY. Grant intelligence Task 26 (spec §13.1; R5, F4): the live smoke run, run by hand. It checks the real Grants.gov legacy API
 // against the mappers and one real sync page against this worktree's local database, then writes docs/grants/smoke/<UTC date>.md.
 // (--conditions=react-server: the sync job imports "server-only", which throws outside a server build.)
@@ -10,6 +10,10 @@
 //    local Supabase API. An attachment file is never requested.
 //  * Writes only what one syncGrantsGov page writes (live rows from https://api.grants.gov). The page-2 job that page queues is removed
 //    when this run queued it, so the local worker reads no more pages.
+//  * Ruling T26-a: the test suites share this database, so before the page writes, each id it names is read with its origin; after the
+//    checks, the rows the page wrote (new, or replaced: their retrieved_at moved) are deleted, with their requirements and change rows (on
+//    delete cascade) and the jobs this run queued. A row an application refers to is refused (restrict) and kept. The report lists each id,
+//    its origin before the run and what became of it. --keep skips the deletion.
 //  * Simpler.Grants.gov and SAM.gov run only when their key is set (SIMPLER_GRANTS_API_KEY, SAM_API_KEY, after .env.local), with at most
 //    3 SAM.gov API calls (10 a day without a SAM.gov role). No model is called.
 //  * No env value is printed or written: the report is refused if it would hold a key-like value from the environment.
@@ -52,8 +56,12 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type Check = { name: string; result: "pass" | "fail" | "not run" | "owed"; detail: string };
 export type Call = { step: string; method: string; endpoint: string; at: string; status: number | string };
 export type Coverage = { id: string; from: string; present: string[]; missing: string[] };
-export type Run = { date: string; startedAt: string; finishedAt: string; checks: Check[]; calls: Call[]; coverage: Coverage[]; notes: string[] };
+export type Cleanup = { source_id: string; before: string | null; outcome: string };
+export type Run = {
+  date: string; startedAt: string; finishedAt: string; checks: Check[]; calls: Call[]; coverage: Coverage[]; notes: string[]; keep: boolean; cleanup: Cleanup[];
+};
 export type SyncRow = { source_id: string; data_origin: string; retrieved_from: string | null; retrieved_at: string };
+export type RowState = { data_origin: string; retrieved_at: string };
 
 // ---------------------------------------------------------------- pure parts (tests/unit/grants/smoke-report.test.ts)
 
@@ -126,6 +134,24 @@ export function checkSyncRows(ids: readonly string[], rows: readonly SyncRow[], 
   });
 }
 
+/**
+ * The rows this run wrote, of the ids the sync page named: new (no row before) or replaced (every upsert sets retrieved_at, so it moved). A
+ * row the database refused keeps its retrieved_at and is not the run's. `before` holds each named id's state, read before the page wrote.
+ */
+export function writtenRows(before: ReadonlyMap<string, RowState | null>, after: readonly (RowState & { id: number; source_id: string })[]) {
+  return after.flatMap((r) => {
+    if (!before.has(r.source_id)) return [];
+    const prior = before.get(r.source_id) ?? null;
+    return prior === null || prior.retrieved_at !== r.retrieved_at ? [{ id: r.id, source_id: r.source_id, before: prior?.data_origin ?? null }] : [];
+  });
+}
+
+/** The jobs this run queued: newer than the last job before it, and either the page-2 job or one for a row it wrote (a re-check). */
+export function ownJobs(jobs: readonly { id: number; kind: string; dedupe_key: string | null; payload: unknown }[], lastBefore: number, rowIds: readonly number[], nextKey: string): number[] {
+  const opportunity = (p: unknown): unknown => (typeof p === "object" && p !== null ? (p as { opportunity_id?: unknown }).opportunity_id : undefined);
+  return jobs.filter((j) => j.id > lastBefore && (j.dedupe_key === nextKey || rowIds.some((id) => id === opportunity(j.payload)))).map((j) => j.id);
+}
+
 const cell = (s: string | number): string => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 const row = (cells: (string | number)[]): string => `| ${cells.map(cell).join(" | ")} |`;
 
@@ -136,7 +162,7 @@ export function renderReport(run: Run): string {
   return [
     `# Grants smoke run, ${run.date}`,
     "",
-    `- Command: \`${COMMAND}\``,
+    `- Command: \`${COMMAND}${run.keep ? " --keep" : ""}\``,
     `- Started ${run.startedAt}, finished ${run.finishedAt} (UTC).`,
     "- Database: this worktree's local Supabase stack (the local-only guard passed first).",
     `- Result: ${count("pass")} pass, ${count("fail")} fail, ${count("not run")} not run, ${count("owed")} owed.`,
@@ -160,6 +186,12 @@ export function renderReport(run: Run): string {
     row(["---", "---", "---", "---", "---"]),
     ...run.coverage.map((c) => row([c.id, c.from, c.present.length, c.present.join(", ") || "none", c.missing.join(", ") || "none"])),
     "",
+    "## Rows this run wrote (ruling T26-a)",
+    "",
+    ...(run.cleanup.length === 0
+      ? ["This run wrote no grant row."]
+      : [row(["Source id", "Before the run", "After the checks"]), row(["---", "---", "---"]), ...run.cleanup.map((c) => row([c.source_id, c.before ?? "none (new)", c.outcome]))]),
+    "",
     ...(run.notes.length > 0 ? ["## Notes", "", ...run.notes.map((n) => `- ${n.replace(/\r?\n/g, " ")}`), ""] : []),
   ].join("\n");
 }
@@ -168,7 +200,11 @@ export function renderReport(run: Run): string {
 
 class Refusal extends Error {}
 class RefusedRequest extends Error {}
-type Ctx = { run: Run; step: string; tap: string[] | null; refused: string[] };
+type Ctx = {
+  run: Run; step: string; tap: string[] | null; refused: string[];
+  onTap: ((text: string) => Promise<void>) | null; // runs before a tapped answer reaches the connector (the sync page's snapshot)
+  touched: Map<string, RowState | null>; jobsBefore: number; nextKey: string; // for the cleanup (T26-a)
+};
 type Answer = { status: number | string; text: string; json: unknown; headers: Headers | null };
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -217,15 +253,20 @@ function guardFetch(ctx: Ctx, localOrigin: string): void {
     if (new URL(url).origin === localOrigin) return real(input, init);
     const call: Call = { step: ctx.step, method: init?.method ?? (input instanceof Request ? input.method : "GET"), endpoint: endpointOf(url), at: new Date().toISOString(), status: "no answer" };
     ctx.run.calls.push(call);
+    let response: Response;
     try {
-      const response = await real(input, init);
+      response = await real(input, init);
       call.status = response.status;
-      if (ctx.tap) ctx.tap.push(await response.clone().text()); // a connector's own call, read here as well (the sync's search2, Simpler's search)
-      return response;
     } catch (error) {
       call.status = failureOf(error);
       throw error;
     }
+    if (ctx.tap) { // a connector's own call, read here as well (the sync's search2, Simpler's search)
+      const text = await response.clone().text();
+      ctx.tap.push(text);
+      await ctx.onTap?.(text); // a throw here stops the connector before it writes: no snapshot, no write
+    }
+    return response;
   }) as typeof fetch;
 }
 
@@ -258,9 +299,19 @@ async function smoke(ctx: Ctx, admin: Admin, keys: { simpler: string | null; sam
   // 1. One real sync page into the local database, on the legacy backend (its origin is the one checked; Simpler is checked on its own below)
   ctx.step = "sync page 1";
   const since = new Date().toISOString();
-  const nextKey = `sync_grants_gov:${since.slice(0, 10)}:2`;
-  const held = await admin.from("grant_jobs").select("id").eq("dedupe_key", nextKey).in("status", ["queued", "running"]).limit(1);
-  if (held.error) throw dbError("read the job queue", held.error);
+  ctx.nextKey = `sync_grants_gov:${since.slice(0, 10)}:2`;
+  const last = await admin.from("grant_jobs").select("id").order("id", { ascending: false }).limit(1);
+  if (last.error) throw dbError("read the job queue", last.error);
+  ctx.jobsBefore = last.data[0]?.id ?? 0;
+  // before the page writes: the state of every id its search names (T26-a)
+  ctx.onTap = async (text) => {
+    const answer = LegacyEnvelope.safeParse(parseJson(text)).data;
+    const named = (SearchData.safeParse(answer?.data).data?.oppHits ?? []).flatMap((h) => HitClose.safeParse(h).data?.id ?? []).filter((id) => !ctx.touched.has(id));
+    if (named.length === 0) return;
+    const read = await admin.from("grant_opportunities").select("source_id, data_origin, retrieved_at").eq("source_key", "grants_gov").in("source_id", named);
+    if (read.error) throw dbError("read the rows the sync page names", read.error);
+    for (const id of named) ctx.touched.set(id, read.data.find((r) => r.source_id === id) ?? null);
+  };
   const simplerKey = process.env.SIMPLER_GRANTS_API_KEY;
   delete process.env.SIMPLER_GRANTS_API_KEY;
   ctx.tap = [];
@@ -274,13 +325,12 @@ async function smoke(ctx: Ctx, admin: Admin, keys: { simpler: string | null; sam
   }
   const tapped = ctx.tap.at(-1); // the last search2 answer, after any retry
   ctx.tap = null;
+  ctx.onTap = null;
   check("syncGrantsGov page 1 into the local database (legacy backend)", syncError === null, syncError ?? "finished");
-  if (held.data.length > 0) run.notes.push(`Page 2's job (${nextKey}) was queued before this run; it was left as it is.`);
-  else {
-    const removed = await admin.from("grant_jobs").delete().eq("dedupe_key", nextKey).eq("status", "queued").select("id");
-    if (removed.error) throw dbError("remove the page-2 job", removed.error);
-    if (removed.data.length > 0) run.notes.push(`The sync page queued page 2 (${nextKey}); this run removed that job, so the local worker reads no more pages.`);
-  }
+  // a page-2 job queued before this run holds the same key with an older id and stays; this run's goes now, even with --keep
+  const removed = await admin.from("grant_jobs").delete().eq("dedupe_key", ctx.nextKey).eq("status", "queued").gt("id", ctx.jobsBefore).select("id");
+  if (removed.error) throw dbError("remove the page-2 job", removed.error);
+  if (removed.data.length > 0) run.notes.push(`The sync page queued page 2 (${ctx.nextKey}); this run removed that job, so the local worker reads no more pages.`);
 
   // 2. The sync's own search2 call (posted and forecasted, 25 rows) is the run's search: the rows checked are exactly the ones it wrote
   const envelope = LegacyEnvelope.safeParse(parseJson(tapped ?? ""));
@@ -480,14 +530,51 @@ async function smoke(ctx: Ctx, admin: Admin, keys: { simpler: string | null; sam
     ctx.refused.length > 0 ? `refused: ${ctx.refused.join(", ")}` : `${run.calls.length} calls, all on the list`);
 }
 
-async function main(): Promise<number> {
-  let target: string | undefined;
-  try {
-    target = parseArgs({ options: { target: { type: "string" } }, strict: true }).values.target;
-  } catch {
-    target = undefined;
+/** Ruling T26-a: deletes the rows the sync page wrote and the jobs this run queued (unless --keep), and records each row's fate. */
+async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
+  const { run } = ctx;
+  const name = "the run removed the rows it wrote (T26-a)";
+  ctx.step = "cleanup";
+  run.notes.push("The fixture seed (scripts/seed-grants-fixtures.ts, run by the e2e global setup) writes only source ids starting fixture-, and this run writes only the numeric ids search2 returns, so it never writes, replaces or deletes a seed row; the seed rewrites its rows on every run.");
+  const ids = [...ctx.touched.keys()];
+  if (ids.length === 0) return;
+  const now = await admin.from("grant_opportunities").select("id, source_id, data_origin, retrieved_at").eq("source_key", "grants_gov").in("source_id", ids);
+  if (now.error) throw dbError("read the rows the sync page wrote", now.error);
+  const written = writtenRows(ctx.touched, now.data);
+  const jobs = await admin.from("grant_jobs").select("id, kind, dedupe_key, payload").gt("id", ctx.jobsBefore);
+  if (jobs.error) throw dbError("read the jobs this run queued", jobs.error);
+  const own = ownJobs(jobs.data, ctx.jobsBefore, written.map((w) => w.id), ctx.nextKey);
+  if (run.keep) {
+    run.cleanup = written.map((w) => ({ source_id: w.source_id, before: w.before, outcome: "kept (--keep)" }));
+    run.notes.push(`--keep: the ${own.length} jobs this run queued were kept${own.length > 0 ? ` (ids ${own.join(", ")})` : ""}.`);
+    run.checks.push({ name, result: "not run", detail: "--keep" });
+    return;
   }
-  if (target !== "local") throw new Refusal(`Usage: ${COMMAND}`);
+  if (own.length > 0) {
+    const gone = await admin.from("grant_jobs").delete().in("id", own);
+    if (gone.error) throw dbError("remove the jobs this run queued", gone.error);
+    run.notes.push(`Removed the ${own.length} jobs this run queued (ids ${own.join(", ")}).`);
+  }
+  for (const w of written) {
+    const gone = await admin.from("grant_opportunities").delete().eq("id", w.id); // requirements, reviews, changes and checks cascade
+    const outcome = !gone.error ? "deleted, with its requirements and change rows"
+      : gone.error.code === "23503" ? "kept: an application refers to it (restrict)" : `kept: database error ${gone.error.code ?? "unknown"}`;
+    run.cleanup.push({ source_id: w.source_id, before: w.before, outcome });
+  }
+  const failed = run.cleanup.filter((c) => c.outcome.startsWith("kept: database error"));
+  const restricted = run.cleanup.filter((c) => c.outcome.includes("restrict")).length;
+  run.checks.push({ name, result: failed.length === 0 ? "pass" : "fail",
+    detail: `${run.cleanup.length - failed.length - restricted} deleted, ${restricted} kept by an application, ${failed.length} failed${failed.length > 0 ? `: ${failed.map((c) => c.source_id).join(", ")}` : ""}` });
+}
+
+async function main(): Promise<number> {
+  let args: { target?: string; keep?: boolean } = {};
+  try {
+    args = parseArgs({ options: { target: { type: "string" }, keep: { type: "boolean" } }, strict: true }).values;
+  } catch {
+    args = {};
+  }
+  if (args.target !== "local") throw new Refusal(`Usage: ${COMMAND} [--keep]`);
   try {
     process.loadEnvFile(".env.local");
   } catch {
@@ -508,7 +595,10 @@ async function main(): Promise<number> {
   const keys = { simpler: keyOf(env, "SIMPLER_GRANTS_API_KEY"), sam: keyOf(env, "SAM_API_KEY") };
   const secrets = secretValues(env);
   const startedAt = new Date().toISOString();
-  const ctx: Ctx = { run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [] }, step: "start", tap: null, refused: [] };
+  const ctx: Ctx = {
+    run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [], keep: args.keep === true, cleanup: [] },
+    step: "start", tap: null, refused: [], onTap: null, touched: new Map(), jobsBefore: 0, nextKey: "",
+  };
   guardFetch(ctx, new URL(env.NEXT_PUBLIC_SUPABASE_URL!).origin);
   let admin: Admin;
   try {
@@ -520,6 +610,11 @@ async function main(): Promise<number> {
     await smoke(ctx, admin, keys);
   } catch (error) {
     ctx.run.checks.push({ name: "the run finished", result: "fail", detail: `stopped at "${ctx.step}": ${messageOf(error)}` });
+  }
+  try {
+    await cleanup(ctx, admin); // after every check, and after a stop too: the shared database is left as the suites expect
+  } catch (error) {
+    ctx.run.checks.push({ name: "the run removed the rows it wrote (T26-a)", result: "fail", detail: `stopped: ${messageOf(error)}` });
   }
   ctx.run.finishedAt = new Date().toISOString();
   const report = renderReport(ctx.run);

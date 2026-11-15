@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  allowedRequest, assertNoSecrets, checkSyncRows, compareSearchDetail, fieldCoverage, keyOf, opportunityFields, refusedOverrides, renderReport,
-  secretValues, type Run, type SyncRow,
+  allowedRequest, assertNoSecrets, checkSyncRows, compareSearchDetail, fieldCoverage, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport,
+  secretValues, writtenRows, type Run, type SyncRow,
 } from "../../../scripts/grants-smoke";
 
 // Grant intelligence Task 26 (spec §13.1; R5, F4): the smoke run's pure parts. The live run itself is never part of a test.
@@ -137,6 +137,45 @@ describe("the sync rows check", () => {
   });
 });
 
+describe("what the run removes afterwards (ruling T26-a)", () => {
+  const at = "2026-11-15T12:00:00.000000+00:00";
+  const later = "2026-11-15T12:00:05.123456+00:00";
+  // the state of each id the sync page named, read before it wrote (null: no row yet)
+  const before = new Map([
+    ["1", null],
+    ["2", { data_origin: "simulated", retrieved_at: at }],
+    ["3", { data_origin: "live", retrieved_at: at }],
+    ["4", { data_origin: "fixture", retrieved_at: at }],
+  ]);
+
+  it("a row is the run's when it is new or its retrieved_at moved; a row the upsert refused, or one the page never named, is not", () => {
+    expect(writtenRows(before, [
+      { id: 11, source_id: "1", data_origin: "live", retrieved_at: later },
+      { id: 12, source_id: "2", data_origin: "live", retrieved_at: later },
+      { id: 13, source_id: "3", data_origin: "live", retrieved_at: at }, // refused by the database: untouched
+      { id: 14, source_id: "4", data_origin: "live", retrieved_at: later },
+      { id: 15, source_id: "9", data_origin: "live", retrieved_at: later }, // not on the page
+    ])).toEqual([
+      { id: 11, source_id: "1", before: null },
+      { id: 12, source_id: "2", before: "simulated" },
+      { id: 14, source_id: "4", before: "fixture" },
+    ]);
+    expect(writtenRows(before, [])).toEqual([]);
+  });
+
+  it("the run's jobs are the ones queued after it started: the page-2 job and its rows' jobs, never an older one or another row's", () => {
+    const jobs = [
+      { id: 100, kind: "recheck", dedupe_key: "recheck:11", payload: { opportunity_id: 11 } }, // queued before the run
+      { id: 101, kind: "sync_grants_gov", dedupe_key: "sync_grants_gov:2026-11-15:2", payload: { page: 2 } },
+      { id: 102, kind: "recheck", dedupe_key: "recheck:12", payload: { opportunity_id: 12 } },
+      { id: 103, kind: "recheck", dedupe_key: "recheck:77", payload: { opportunity_id: 77 } }, // another row's
+      { id: 104, kind: "extract_document", dedupe_key: null, payload: { document_id: 12 } },
+    ];
+    expect(ownJobs(jobs, 100, [11, 12], "sync_grants_gov:2026-11-15:2")).toEqual([101, 102]);
+    expect(ownJobs(jobs, 104, [11, 12], "sync_grants_gov:2026-11-15:2")).toEqual([]);
+  });
+});
+
 describe("the report", () => {
   const run: Run = {
     date: "2026-11-15",
@@ -154,6 +193,11 @@ describe("the report", () => {
       { id: "357305", from: "search2 hit", present: ["title"], missing: [] },
     ],
     notes: ["The sync queued page 2; this run removed that job."],
+    keep: false,
+    cleanup: [
+      { source_id: "357305", before: "simulated", outcome: "deleted, with its requirements and change rows" },
+      { source_id: "360001", before: null, outcome: "kept: an application refers to it (restrict)" },
+    ],
   };
   const report = renderReport(run);
 
@@ -182,5 +226,15 @@ describe("the report", () => {
 
   it("says so when no endpoint was called", () => {
     expect(renderReport({ ...run, calls: [] })).toContain("No endpoint was called.");
+  });
+
+  it("lists each row the run wrote with its origin before the run and what became of it", () => {
+    expect(report).toContain("| 357305 | simulated | deleted, with its requirements and change rows |");
+    expect(report).toContain("| 360001 | none (new) | kept: an application refers to it (restrict) |");
+    expect(renderReport({ ...run, cleanup: [] })).toContain("This run wrote no grant row.");
+  });
+
+  it("shows --keep in the command when the run kept its rows", () => {
+    expect(renderReport({ ...run, keep: true })).toContain("`npx tsx --conditions=react-server scripts/grants-smoke.ts --target local --keep`");
   });
 });
