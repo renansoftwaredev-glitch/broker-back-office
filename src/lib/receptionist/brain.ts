@@ -12,7 +12,7 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, asksForVisit, bookingYes, bookYesWord, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainNo, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, askedAddress, asksForPersonVoice, asksForVisit, bookingYes, bookYesWord, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainNo, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
 import { localDate } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
@@ -440,8 +440,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         const read = card ? "unclear" : addressTurn(event.text);
         // fix round 6 (EN571 S2; §10.7, EN514 Q2): code speaks the address back, so it must pass the word checks the service name passes (no
         // amount, link or vendor; fix round 6b, EN574: a long house number is no phone number); one that fails is asked for again. Fix round
-        // 6b (EN574 point 2): what is held and spoken is the address alone, without the caller's leading yes, correction or filler words
-        const held = addressWords(event.text);
+        // 6b (EN574 point 2): what is held and spoken is the address alone, without the caller's leading yes, correction or filler words.
+        // DS-10 fix round 2 (EN855): nor "I'm at" and the like, and of a line that names a time too, only its address
+        const held = askedAddress(event.text);
         const unspeakable = card || (read === "address" && addressProblem(held, ctx.business) !== null);
         // fix rounds 1 and 2 (EN556 M1, EN559 R1, R2): the caller is looking it up: the address stays open, with one short line
         if (read === "stall") {
@@ -582,8 +583,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the
       // next booking asks for it again. DS-8 round 4 (EN835 I1): a line with a yes word and no no word that is no plain yes ("Ok, what else
       // do you have?") keeps it: the next read-back says it again and still needs a plain yes, and nothing is written before that. DS-10 fix
-      // round 1 (EN852 R1): so does the typed demo's offer of the other times below, with the same rules
-      if (pending?.name === "book" && pending.address !== null && !bookYesWord(event.text)) s.address = null;
+      // round 1 (EN852 R1): so does the typed demo's offer of the other times below, with the same rules. Fix round 2 (re-review m1): once
+      // that offer is made, a no to a read-back that held none lets the kept address go too (the offer turn itself sets it back)
+      if (pending?.name === "book" && (pending.address !== null || s.othersOffered) && !bookYesWord(event.text)) s.address = null;
       // DS-10 (C554): the typed demo's first plain no to a read-back offers the other times code read, once; a second no goes on as any turn
       // does (the model ends the chat politely), and voice keeps its own path. Fix round 1 (review M3): never a denial ("That's not me")
       const others = pending?.name === "book" ? s.slots.filter((_, i) => i + 1 !== pending.choice) : [];
@@ -628,8 +630,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         // round 3 (EN832 M2): the read-back's own time said again ("Monday at 9 works", no yes word) keeps the address it read back
         if (pending?.name === "book" && pending.choice === pick && pending.address !== null) s.address = pending.address;
         // the address said with it is held as an asked one is (the same checks, masking and read-back), else bookChoice asks for it. DS-10
-        // fix round 1 (EN852 R1): it replaces one kept from before (the offer after a no)
-        const held = s.slots[pick - 1]!.address ? lineAddress(event.text) : null;
+        // fix round 1 (EN852 R1): it replaces one kept from before (the offer after a no), on voice too. Fix round 2 (re-review m1): whatever
+        // the visit's place, so a visit at the business's place carries the latest address the caller gave in its notes, never an older one
+        const held = lineAddress(event.text);
         if (held !== null && addressProblem(held, ctx.business) === null) s.address = held;
         bookChoice(pick);
       } else if (ctx.codeTimes && s.slots.length === 0 && !s.waiting.includes("find_times") && danger === null && asksForVisit(event.text)) {

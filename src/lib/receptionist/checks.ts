@@ -613,7 +613,14 @@ function phoneRun(run: string): boolean {
   return !stretches(groups).some(cardShaped) && pieces(groups);
 }
 const phoneRuns = (text: string) => (text.match(DIGIT_RUN) ?? []).every(phoneRun);
-// fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street")
-const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is)\b[\s,.!]*)+/i;
+// fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street"). DS-10 fix round 2
+// (EN855): and the usual ways of saying where ("I'm at", "I am at", "we're at", "my address is", "at")
+const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is|my address is|i'?m at|i am at|we're at|at)\b[\s,.!]*)+/i;
 /** The address as held and read back: the caller's turn without its leading yes, correction or filler words, or a clause calling it wrong. */
 export const addressWords = (text: string) => withoutWrong(text.replace(/[’]/g, "'")).replace(LEAD, "").replace(/[\s,;]+$/, "").trim();
+/** DS-10 fix round 2 (EN855): the answer to "What's the address for the visit?" as held and read back: of a line that also names a time
+ *  ("Monday at 12 works, I'm at 14 Oak Drive"), only its address part (lineAddress); else the turn as typed, without its lead-in words. */
+export function askedAddress(text: string): string {
+  const plain = text.replace(/[’]/g, "'");
+  return (plain.replace(MENTION, " ") !== plain ? lineAddress(plain) : null) ?? addressWords(plain);
+}
