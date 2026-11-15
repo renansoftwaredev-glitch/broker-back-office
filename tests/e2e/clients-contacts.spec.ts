@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, script } from "./helpers";
+import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, PAGE_LOAD_MS, script } from "./helpers";
 import { contactTags, deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
 
 const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
@@ -133,21 +133,28 @@ test.describe.serial("clients and contacts", () => {
 
   test("search, tag filter and segment picker narrow the contact list", async ({ page }) => {
     const row = page.getByRole("link", { name: contactName });
-    // Task 98-2a: the search runs as you type (and at once on Enter); there is no Search button
-    const search = async (term: string) => {
+    // Task 98-2a: the search runs as you type (and at once on Enter); there is no Search button. C543: each term is typed until its answer
+    // is said. Under next dev, React's Strict Mode runs a new page's effects twice, and the second run's cleanup clears a search typed just
+    // before it (WebKit types there most often; a built app runs them once), so that search is typed again
+    const search = async (term: string, answer: string) => {
       await open(page, contactsUrl);
-      await page.getByLabel("Search", { exact: true }).fill(term);
+      const box = page.getByLabel("Search", { exact: true });
+      await expect(async () => {
+        await box.fill("");
+        await box.fill(term);
+        await expect(page.getByText(answer, { exact: true })).toBeVisible({ timeout: 10_000 });
+      }).toPass({ timeout: PAGE_LOAD_MS });
     };
     await open(page, contactsUrl);
     await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
 
     for (const term of ["rivera", "pat riv", "PAT.RIVERA@EXAMPLE", "212456"]) {
-      await search(term);
+      await search(term, "1 contact on page 1.");
       await expect(row, `search "${term}"`).toBeVisible();
       // the text stays out of the address bar (and so out of request logs and history)
       expect(page.url()).toBe(new URL(contactsUrl, page.url()).href);
     }
-    await search("zzz, (nobody)");
+    await search("zzz, (nobody)", "No contacts match your search.");
     await expect(row).toBeHidden();
     await expect(page.getByText("No contacts match your search.")).toBeVisible();
     await page.getByLabel("Search", { exact: true }).fill("");
