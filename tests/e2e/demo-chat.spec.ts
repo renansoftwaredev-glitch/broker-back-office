@@ -331,6 +331,9 @@ test.describe.serial("the typed demo chat", () => {
         await cancel.getByRole("button", { name: "Keep it" }).click();
         await expect(cancel).toHaveCount(0);
       }
+      // before the thread: the inbox redraws itself when the thread is read (router.refresh()), and a page change during that redraw is cut
+      // off by Next.js's own reload of the inbox (WebKit)
+      await pageSends(page, clientId, true);
 
       await page.goto(`/clients/${clientId}/conversations?c=${conversation}`);
       await hydrated(page);
@@ -341,7 +344,6 @@ test.describe.serial("the typed demo chat", () => {
       await expect(page.getByText(NO_LIVE)).toHaveCount(2); // in place of Call <first> and of the composer
       await axe(page);
       if (books) await bookSendsNothing(page, page.getByRole("complementary", { name: `About ${first}` }));
-      await pageSends(page, clientId, true);
     });
   }
 
