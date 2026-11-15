@@ -84,7 +84,7 @@ Every task's requirements include this section. An implementer sees only this se
 | `SECTION_MAX_CHARS`; `WINDOW_CHARS`; `WINDOW_OVERLAP` | 60_000; 30_000; 1_500 |
 | `QUOTE_MIN_CHARS`; `QUOTE_MIN_WORDS`; `STATE_LOCAL_QUOTE_WORDS` | 30; 4; 30 |
 | `GRANT_RESEARCH_TIMEOUT_MS` | `grant_extract` 150_000, `grant_support` 60_000, `grant_infer` 240_000, `grant_brief` 240_000 |
-| `FEDERAL_DOMAINS` | A closed list in `knowledge/licence.ts` of the registrable domains of federal bodies (grants.gov, nsf.gov, nih.gov, hhs.gov, energy.gov, usda.gov, sba.gov, ed.gov, commerce.gov, eda.gov, osti.gov, ftc.gov, ecfr.gov, federalregister.gov, sam.gov, usaspending.gov). Only these, `.mil` and `.fed.us` are `public_domain_us_gov`; any other `.gov` host is `link_only` with 30 words (ruling P3-12). |
+| `FEDERAL_DOMAINS` | A closed list in `knowledge/licence.ts` of the registrable domains of federal bodies (grants.gov, nsf.gov, nih.gov, hhs.gov, energy.gov, usda.gov, sba.gov, ed.gov, commerce.gov, eda.gov, osti.gov, ftc.gov, ecfr.gov, govinfo.gov, federalregister.gov, sam.gov, usaspending.gov). Only these, `.mil` and `.fed.us` are `public_domain_us_gov`; any other `.gov` host is `link_only` with 30 words (ruling P3-12). |
 | `max_tokens` per kind | `grant_extract` 8_000, `grant_support` 1_500, `grant_infer` 12_000, `grant_brief` 12_000 |
 | Efforts | extract `medium`, support `low`, infer `high`, brief `high` |
 | `BATCH_SIZE`; `EXTRACT_MAX_ITEMS`; `INFER_MAX_ITEMS`; `BRIEF_MAX_CLAIMS_PER_SECTION`; `BRIEF_FACTS_MAX`; `COMPARABLES_MAX` | 6; 60; 40; 25; 200; 20 |
@@ -202,7 +202,7 @@ Milestone 3.0 (the foundation check) is done once the FC-1 residual round is com
 **Interfaces:**
 - Produces (SQL):
   - `grant_sources.coverage` check gains `economic_development`, `workforce_training`, `research_innovation`, `other`. New nullable columns: `home_url`, `allowed_hosts text[]`, `terms_reviewed_at`, `automation` (`allowed`, `manual_only`, `not_checked`), `check_interval_hours int default 168 check (>= 24)`, `created_by`.
-  - Seeded rows: `usaspending`, `nih_reporter`, `nsf_awards` (`federal`, `official_api`), `ca_grants_portal` (`state`, jurisdiction `CA`, `open_data`), `official_documents` (`federal`, `bulk_file`, `allowed_hosts = {law.cornell.edu}`: the mirror read for the CFR), `fac` (status `unavailable`, reason "Key not set"), `licensed_database` (`retrieval = 'licensed_feed'`, status `unavailable`, reason "No licence").
+  - Seeded rows: `usaspending`, `nih_reporter`, `nsf_awards` (`federal`, `official_api`), `ca_grants_portal` (`state`, jurisdiction `CA`, `open_data`), `official_documents` (`federal`, `bulk_file`, `allowed_hosts = {www.ecfr.gov, www.govinfo.gov, law.cornell.edu}`: the eCFR API and govinfo.gov bulk data are the official sources of the CFR; Cornell LII is a fallback mirror only, ruling P3-13), `fac` (status `unavailable`, reason "Key not set"), `licensed_database` (`retrieval = 'licensed_feed'`, status `unavailable`, reason "No licence").
   - `public.grant_source_register(p jsonb) returns text` and `public.grant_source_approve(p_key text, p_terms_url text, p_license_note text)`: both require `public.is_platform_owner()` (GR030) and are audited as `grant_source.register` and `grant_source.approve`. Register leaves the approval columns null; only approve sets `approved_by`, `approved_at` and `terms_reviewed_at`.
   - `private.grant_source_usable(p_key text) returns boolean`: true when `approved_at is not null`, or the key is one of the three Phase 2 sources (`grants_gov`, `sam_listings`, `staff`). Later SQL raises GR029 through `private.grant_source_require(p_key)`. `public.grant_source_usable(p_key text) returns boolean`, service role, is the wrapper TypeScript jobs call.
 - Produces (TS): `approveSource(input)` and `registerSource(input)` server actions; setup steps for spec §20 items 1 to 9 in `setup-steps.ts`, mirrored in `docs/grants/setup.md` (FAC: "request a key at https://api.fac.gov … the variable will be `FAC_API_KEY`"; licensed database: `CANDID_API_KEY` or `OPENGRANTS_API_KEY`; monitor identity: `GRANT_MONITOR_AGENT_NAME`, `GRANT_MONITOR_CONTACT_URL`).
@@ -347,7 +347,7 @@ Flow: starts from "Research this funder" (Task 16) or the daily cron (Task 13); 
 
 - [ ] **Step 1: Write the failing tests.**
   - pgTAP: a query matching a `link_only` item returns its title and `headline is null`; a superseded item is absent by default and present with `include_superseded`, carrying "Superseded by <title>"; agency B's search never returns agency A's playbook section; filter `section_kind = {eligibility}` returns only those.
-  - e2e: staff search "cost sharing" and see the fixture section with its licence status and retrieval date; a search with no hit shows "Nothing found. Search uses exact words; try the funder's own term."; an admin adds a source and sees it "Waiting for licence review"; on an item whose version `beforeAll` saved through `grant_knowledge_version_save` (with `official_documents` approved by superuser), the admin records the licence check and the item becomes searchable; an item whose last fetch failed shows "Could not re-check on <date>"; staff see no Add button; axe passes.
+  - e2e: staff search "cost sharing" and see the fixture section with its licence status and retrieval date; a search with no hit shows "Nothing found. Search uses exact words; try the funder's own term."; an admin adds a source and sees it "Waiting for licence review"; on an item whose version `beforeAll` saved through `grant_knowledge_version_save` (with `official_documents` approved by superuser), the admin records the licence check and the item becomes searchable; an item whose last fetch failed shows "Could not re-check on <date>"; an item with a `mirror_url` shows its official `source_url` as the source and the mirror only under the words "unofficial mirror"; staff see no Add button; axe passes.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3: Implement.** One primary action on the page: Search.
 - [ ] **Step 4:** Run. Expected: PASS.
@@ -361,19 +361,22 @@ Flow (spec §15.6): starts "Add a source"; lands on the Knowledge page as "Waiti
 - Create: `src/lib/grants/knowledge/seed.ts`, `supabase/migrations/20261115000900_grants_knowledge_seed.sql`, `supabase/tests/grants_p3_knowledge_seed.test.sql`, `tests/unit/grants/knowledge-seed.test.ts`, `docs/grants/knowledge-seed.md` (what was read, where, when)
 
 **Interfaces:**
-- Consumes: the knowledge and funder tables (Tasks 4, 5).
+- Consumes: the knowledge and funder tables (Tasks 4, 5); `grant_knowledge_search` (Task 8).
 - Produces:
-  - `KNOWLEDGE_SEED: readonly SeedItem[]` with `{ title, publisher, source_url, mirror_url, doc_type, scope, funder_key, evidence_label, licence_status, superseded }`: the three groups of spec §5.8. It is the test's source of truth.
-  - The migration inserts the same rows directly (as Phase 2 seeds `grant_sources`): `data_origin = 'live'`, `retrieved_from` the item's own host, `reviewed_by` null, `next_check_at` null, `on conflict do nothing` so it is re-runnable (ruling P3-12). It fetches nothing.
+  - `KNOWLEDGE_SEED: readonly SeedItem[]` with `{ title, publisher, citation, source_url, mirror_url, mirror_label, doc_type, scope, funder_key, evidence_label, licence_status, superseded }`: the three groups of spec §5.8. It is the test's source of truth.
+  - **CFR items (ruling P3-13).** The official source of 2 CFR 200 and 34 CFR is the eCFR API (`www.ecfr.gov`) or govinfo.gov bulk data (`www.govinfo.gov`). Each CFR item has `citation` naming the official section (for example "2 CFR 200.318") and `source_url` on one of those two hosts for that title and part. `mirror_url` (Cornell LII) is a fallback only, always with `mirror_label = "unofficial mirror"`, and is never shown or stored as the source. A CFR item is `verified` only when LIVE CHECK 18 read it on the official path; otherwise it is `reported`. No CFR item is `verified_mirror`.
+  - The migration inserts the same rows directly (as Phase 2 seeds `grant_sources`): `data_origin = 'live'`, `retrieved_from` the host of `source_url`, `reviewed_by` null, `next_check_at` null, `on conflict do nothing` so it is re-runnable (ruling P3-12). It fetches nothing.
 
 - [ ] **Step 1: LIVE CHECKs 7 to 13** (spec §5.9), one line each in the ledger and in `knowledge-seed.md`: whether OMB's Uniform Grants Regulation is final and 2 CFR 200 numbering changed; PAPPG Supplements 1 and 2; the FY27 NIH SBIR and STTR parent notices; the SBA Policy Directive in force; EDA, USDA RD and NIFA criteria pages; the GPA code of ethics page; the SF-424 certification wording. A page that returns 403 or cannot be read is recorded `open: not readable, <UTC>` and its item stays `reported`; that does not block the task. A page that contradicts the seed list (a different title, a superseded notice) is recorded and **stops the task with BLOCKED**.
-- [ ] **Step 2: Write the failing tests.**
-  - Unit: every seed item has an https `source_url`; the "read on the official page" group is `verified`, the 2 CFR 200 and 34 CFR items are `verified_mirror` with a `mirror_url` on `law.cornell.edu`, the reported group is `reported`; NIAID and NEH samples are `link_only` with `doc_type = 'sample_application'`; NIH PA-24-245 is entered as superseded; no seed item names a non-federal program (LIVE CHECK 14: those go through the candidate queue); every `source_url` of `KNOWLEDGE_SEED` appears in the migration file and the migration holds no other.
-  - pgTAP: the row count equals the seed's; every row is `live` with `reviewed_by` null; no row is retrievable by Phase 4 (`private.grant_knowledge_retrievable` is false for each); running the insert twice adds no row.
-- [ ] **Step 3:** Run. Expected: FAIL.
-- [ ] **Step 4: Implement** the list and the migration.
-- [ ] **Step 5:** Run. Expected: PASS; the Knowledge page lists the items "Waiting for licence review".
-- [ ] **Step 6: Commit.** `feat(grants): knowledge seed list with evidence labels`
+- [ ] **Step 2: LIVE CHECK 18 (ruling P3-13): the official read path for the CFR.** Before any seed code, read the eCFR API documentation and the govinfo.gov bulk-data documentation, and confirm one official path for each seeded part: the eCFR API endpoint for the title and part, or the govinfo.gov bulk-data URL for the CFR title and part. Make one free read of 2 CFR 200.318 and of 34 CFR 75.210 on the confirmed path, and write to the ledger the path, the URL, the UTC time and the section heading seen. A section whose official text differs from what spec §5.8 names (a renumbered or removed section) is recorded and **stops the task with BLOCKED**. If both official paths fail for an item, record `open: official path not readable, <UTC>`; that item stays `reported` with its mirror labelled "unofficial mirror", and the task goes on.
+- [ ] **Step 3: Write the failing tests.**
+  - Unit, every item: an https `source_url`; the "read on the official page" group is `verified` and the reported group is `reported`; NIAID and NEH samples are `link_only` with `doc_type = 'sample_application'`; NIH PA-24-245 is entered as superseded; no seed item names a non-federal program (LIVE CHECK 14: those go through the candidate queue); every `source_url` of `KNOWLEDGE_SEED` appears in the migration file and the migration holds no other.
+  - Unit, CFR items (2 CFR 200.1, 200.202 to 200.211, 200.300 to 200.301, 200.400 to 200.476, Appendix I; 34 CFR 75.210 and 77.1): the host of `source_url` is `www.ecfr.gov` or `www.govinfo.gov`, never `law.cornell.edu`; `citation` matches `/^(2|34) CFR \d+(\.\d+)?/`; `evidence_label` is `verified` or `reported`, never `verified_mirror`; an item with a `mirror_url` has `mirror_label === "unofficial mirror"` and its mirror host is `law.cornell.edu`; an item recorded `open` in Step 2 is `reported`.
+  - pgTAP: the row count equals the seed's; every row is `live` with `reviewed_by` null; no row is retrievable by Phase 4 (`private.grant_knowledge_retrievable` is false for each); running the insert twice adds no row; `grant_knowledge_search` returns the official `source_url` for a CFR item and never its `mirror_url`.
+- [ ] **Step 4:** Run. Expected: FAIL.
+- [ ] **Step 5: Implement** the list and the migration.
+- [ ] **Step 6:** Run. Expected: PASS; the Knowledge page lists the items "Waiting for licence review".
+- [ ] **Step 7: Commit.** `feat(grants): knowledge seed list with evidence labels`
 
 ### Task 10: Award tables and award search
 
@@ -726,15 +729,15 @@ Flow (spec §15.10): the AI rule starts here; lands on the grant page; owners an
   - `queueExtractBatch(admin: Admin, input: { versionId: number; opportunityId: number; batch: number; clientId: number; requestedBy: string | null }): Promise<"queued" | "cap_reached" | "done">`. It takes the batch's sections (6, in reading order), sums the worst case of every call not in the cache, and checks the limit **once**. Over the limit: one `cap_reached` run, one notice to owners and admins, nothing queued. Otherwise one `extract_section` job per section. With no section left it queues `infer_profile` with `final: true` and returns `done`.
   - `extractSection: GrantJobHandler`, payload `{ version_id: number; section_id: number; opportunity_id: number; batch: number; requested_by: string | null; step: "extract" | "support" }`; the job's `client_id` is the account that pays. Dedupe keys `extract:<version_id>:<section_id>` and `support:<version_id>:<section_id>`.
     - `extract`: a cache hit makes no call. A miss makes one call with `timeoutMs = 150_000`, in the order guard, call, `ai_usage_add`, run row, `verifyQuotes`, cache row.
-    - Support for the section's gating items runs in the same job only when both timeouts still fit (`Date.now() + 60_000 <= deadline + CALL_ROOM_MS` after the extract call); otherwise the job queues itself with `step: "support"`. A section with no gating item makes no support call.
+    - `support`: the support check is **always its own job** (plan fix round 2, revising P3-12): an `extract` job whose section has gating items ends by queuing one `support` job for it, and never makes the support call itself. That job makes one call with `timeoutMs = 60_000` and stores it under the support key. A section with no gating item queues none.
     - When every section of the batch has its extract output and, where it has gating items, its support output, the job queues `infer_profile` with `{ opportunity_id, final: false, requested_by }` (dedupe `infer:<opportunity_id>:<version_id>:<batch>`) and calls `queueExtractBatch` for the next batch.
 
 - [ ] **Step 1: Write the failing tests** (anthropic mock serving the Task 20 fixtures):
   - Unit `sectionResult`: a gating item answered `unclear` or `no` leaves `kept` and enters `unclear`; a gating item answered `yes` has `support: "code_model"`; a non-gating item has `support: "code"`; with `support` null and gating items present nothing gating is kept.
-  - 8 sections: batch 0 queues 6 jobs in reading order and batch 1 queues 2; **no job makes more than one extract call**, and every call carries `timeoutMs`.
+  - 8 sections: batch 0 queues 6 jobs in reading order and batch 1 queues 2; **no job makes more than one model call**, and every call carries `timeoutMs`.
   - **A second run over an unchanged document makes 0 model calls** and writes no run row.
   - **Reclaim.** A section job run a second time after its lock expired makes no second call for an output already cached, and queues no duplicate follow-on job.
-  - With too little time left for the support call, the job ends after the extract call and one `support` job is queued; that job makes one call and stores it under the support key. A new support `PROMPT_VERSION` re-runs support only.
+  - A section with gating items ends its extract job with one `support` job queued; that job makes one call and stores it under the support key. A reclaimed extract job bills no support call. A new support `PROMPT_VERSION` re-runs support only.
   - An item whose quote is not in the section is dropped and counted in `dropped_unsupported`.
   - **Over the limit, zero calls.** With used plus reserve over the cap, `queueExtractBatch` queues nothing, one `cap_reached` run is recorded, owners and admins get one notice, and the sections of earlier batches stay in the cache.
   - A refusal or a schema miss ends that section with a code, saves nothing for it, is not retried, and the other sections stand. A timeout bills the worst case and the section is retried at most twice.
@@ -1560,7 +1563,7 @@ Steps 3 to 8 cost money. Each is its own yes from the owner, asked with the figu
 - [ ] **Step 9: Write the report** in plain words, run through the `no-ai-slop` skill:
   - every eval set with its code-bar result and its review status ("draft, pending review by a grant professional");
   - every model bar as measured or "not measured", and the sentence "model steps tested on hand-written fixtures only" unless L1 ran;
-  - every LIVE CHECK item (1 to 17) as settled or open, with its ledger line;
+  - every LIVE CHECK item (1 to 18) as settled or open, with its ledger line;
   - the three unproven live paths (live Grants.gov after the fix waves; the real model request shape; the cron-to-worker chain, which needs the Vault secrets `grants_worker_url` and `worker_secret`);
   - the owner's setup steps (spec §20), including recording the NIH and NSF AI rules, and that until then those grants give strategy, outlines and review only;
   - the open owner questions (spec §22) and the lawyer packet (spec §23);
@@ -1600,7 +1603,7 @@ Steps 3 to 8 cost money. Each is its own yes from the owner, asked with the figu
 | §5.6 California portal | 45 |
 | §5.7 watched pages | held 49, 50 |
 | §5.8 seed list | 9 |
-| §5.9 LIVE CHECKs | 1: 11 · 2, 3, 17: 12 · 4, 5: 17 · 6: 45 · 7 to 13: 9 · 14: 48 · 15: 54 · 16: 47 |
+| §5.9 LIVE CHECKs | 1: 11 · 2, 3, 17: 12 · 4, 5: 17 · 6: 45 · 7 to 13: 9 · 14: 48 · 15: 54 · 16: 47 · 18 (added by ruling P3-13, the official CFR read path): 9 |
 | §6.1 to §6.3 steps, text, prompts | 6, 20, 23, 24, 35 |
 | §6.4, §6.5 labels and citations | 19, 22, 24, 26, 29, 34 |
 | §6.6 cache keys | 19, 21, 23, 29, 35 |
@@ -1656,6 +1659,7 @@ Steps 3 to 8 cost money. Each is its own yes from the owner, asked with the figu
 12. §17.4 says "CI"; the repository has no CI workflow. The plan makes `npm run eval:grants` a gate command.
 13. §17.1's "rolled-back transaction" for the packet test cannot work through a PostgREST client; Task 51 commits the rows and deletes them afterwards.
 14. GR012's words change to name drafted rules (Task 25); the Phase 1–2 constraints table pins the old words.
+15. **Override (ruling P3-13):** spec §5.5 and §5.8 read the CFR on a mirror and label it `verified_mirror`. The plan reads 2 CFR 200 and 34 CFR on the eCFR API or govinfo.gov bulk data (LIVE CHECK 18, Task 9); Cornell LII is a fallback labelled "unofficial mirror", and a CFR item is never `verified` from it.
 
 ## Appendix: Review response (plan review 1)
 
@@ -1715,3 +1719,5 @@ Every finding is fixed except the one part marked rejected.
 | M22 | Fixed: Task 4 |
 | M23 | Fixed: Task 25 (GR012's words) |
 | M24 | Fixed: Tasks 19, 23 (`origin` in the cache key) |
+
+**Round 2 (plan re-review 1).** N1 fixed in Tasks 3, 8 and 9 and Global Constraints (`FEDERAL_DOMAINS` gains govinfo.gov): the official CFR hosts are in `allowed_hosts`, LIVE CHECK 18 confirms the official read path before the seed code, every CFR citation names the official section and its official URL, and the mirror is a fallback labelled "unofficial mirror" (ruling P3-13). N2 fixed in Task 23: the support check is always its own job.
