@@ -57,3 +57,21 @@ test("a typed demo client's Move says why only where it took out the series' Tel
   expect(move(false)).not.toContain(DEMO_WORDS.noLive);
   expect(move(true, true)).not.toContain(DEMO_WORDS.noLive);
 });
+
+// DS-10 fix round 1 (EN852 R2): a new booking says why only where it took out a send too: the one-time link (a record's contact, on a
+// calendar whose page books) or the deposit. The receptionist's service menu has no booking page, so with no deposit it says nothing.
+const bookOn = (calendar: Partial<BookContext["calendars"][number]>, contact: boolean) =>
+  renderToStaticMarkup(
+    createElement(BookDialog, {
+      ctx: { ...ctx(true), calendars: [{ ...ctx(true).calendars[0]!, ...calendar }], contact: contact ? { id: 3, name: "Dana Reyes" } : null },
+      onClose: () => undefined,
+      onDone: () => undefined,
+    }),
+  );
+
+test("a typed demo client's new booking says why only where it took out the one-time link or the deposit", () => {
+  expect(bookOn({ type: "service_menu", deposit: false }, true)).not.toContain(DEMO_WORDS.noLive);
+  expect(bookOn({ deposit: false }, false)).not.toContain(DEMO_WORDS.noLive);
+  expect(bookOn({ deposit: false }, true)).toContain(DEMO_WORDS.noLive); // the one-time link
+  expect(bookOn({ deposit: true }, false)).toContain(DEMO_WORDS.noLive); // the deposit
+});

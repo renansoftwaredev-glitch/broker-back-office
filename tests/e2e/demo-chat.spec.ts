@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { SERIES_WORDS } from "@/lib/calendars/series";
@@ -24,6 +25,7 @@ const NO_LIVE = "Typed demo: no calls or messages";
 const ownerEmail = "e2e-demo-chat-owner@example.com";
 const adminEmail = "e2e-demo-chat-admin@example.com"; // DS-9 (C541): an admin and a staff member, who cannot read demo_prospects
 const staffEmail = "e2e-demo-chat-staff@example.com";
+const plainStaffEmail = "e2e-demo-chat-plain-staff@example.com"; // DS-10 fix round 1 (review M1): staff on the plain client
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ds-3";
 const FEE = LINES.feeQuote({ cents: 8_900, label: "diagnostic" });
 let owner: Credentials;
@@ -72,11 +74,14 @@ async function noLiveSends(page: Page) {
   for (const send of liveSends(page)) await expect(send).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Send / })).toHaveCount(0); // DS-9 fix round 1 (EN846 I1): the draft invoice's Send too
 }
-// DS-9 fix round 1 (EN846 I1): the Book dialog opened from `where` books but sends nothing: no one-time link, and the reason instead
+// DS-9 fix round 1 (EN846 I1): the Book dialog opened from `where` books but sends nothing: no one-time link. DS-10 fix round 1 (EN852 R2):
+// and says why only where it took one out; on the receptionist's service menu (no booking page, no deposit) it has none to take out
 async function bookSendsNothing(page: Page, where: Locator) {
   await where.getByRole("button", { name: "Book appointment" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText(NO_LIVE)).toBeVisible();
+  await dialog.getByLabel("Calendar").selectOption({ label: "Service visits" }); // a calendar whose page books is added by the test above
+  await expect(dialog.getByRole("button", { name: /^Book/ })).toBeVisible();
+  await expect(dialog.getByText(NO_LIVE)).toHaveCount(0);
   await expect(dialog.getByRole("region", { name: "Send a one-time link" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -93,8 +98,9 @@ async function changeSendsNothing(page: Page) {
   await expect(editor).toHaveCount(0);
 }
 // DS-10 (C551): Payments' New invoice, Documents' Send to many (and its page, opened by its address) and Win-back's Start, each with the
-// reason in its place on a demo client (`demo`), or there on any other client
-async function pageSends(page: Page, id: number, demo: boolean) {
+// reason in its place on a demo client (`demo`), or there on any other client. Fix round 1 (review M1): the Send to many form itself (each
+// client has a template the contact signs) and Start win-back too; `staff` are told that owners and admins start one
+async function pageSends(page: Page, id: number, demo: boolean, staff = false) {
   const at = async (path: string, heading: string) => {
     await page.goto(`/clients/${id}${path}`);
     await hydrated(page);
@@ -106,7 +112,17 @@ async function pageSends(page: Page, id: number, demo: boolean) {
   await at("/documents", "Documents");
   await expect(page.getByRole("link", { name: "Send to many" })).toHaveCount(demo ? 0 : 1);
   await at("/documents/bulk/new", "Send to many");
+  await expect(page.getByLabel("Which template")).toHaveCount(demo ? 0 : 1);
   await at("/win-back?audience=no_visit", "Who it reaches");
+  await expect(page.getByRole("button", { name: "Start win-back" })).toHaveCount(demo || staff ? 0 : 1);
+  await expect(page.getByText("Owners and admins start a win-back.")).toHaveCount(!demo && staff ? 1 : 0);
+}
+// DS-10 fix round 1 (review M1): a template the contact signs, so Send to many has its form (a stored file's row; the page reads no file)
+function seedTemplate(id: number) {
+  sql(`with d as (insert into public.vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+         values (${id}, 'contract', 'contract-1.pdf', 'application/pdf', 1000, 'stored', 'staff', '${id}/${randomUUID()}') returning id)
+       insert into public.signing_templates (client_id, name, title, document_id, original_sha256, page_count, roles)
+       select ${id}, 'Service agreement', 'Service agreement', d.id, decode(repeat('ab', 32), 'hex'), 1, '[{"position": 1, "role": "Client", "signer": "contact"}]' from d returning id`);
 }
 // DS-9 fix round 1 (EN846 I1): a demo contact with a deal, a draft invoice on that deal and a missed call, whose conversation the inbox opens
 function seedDemoRecords(first: string, phone: string): { contact: number; deal: number; conversation: number } {
@@ -146,6 +162,7 @@ test.describe.serial("the typed demo chat", () => {
     owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "hvac");
     prospectId = await seedDemoProspect(owner, clientId, BUSINESS, TRADE_FACTS.hvac.urgent);
+    seedTemplate(clientId);
   });
   test.afterAll(async () => {
     await claude?.close();
@@ -154,6 +171,7 @@ test.describe.serial("the typed demo chat", () => {
     await deleteUserByEmail(ownerEmail);
     await deleteUserByEmail(adminEmail);
     await deleteUserByEmail(staffEmail);
+    await deleteUserByEmail(plainStaffEmail);
   });
 
   test("at 1440: the fee, the honest answer, booking lines with no urgent offer; End and the contact page's Typed demo call; then urgent, yes, the on-call card", async ({ page, browserName }) => {
@@ -348,14 +366,18 @@ test.describe.serial("the typed demo chat", () => {
   }
 
   // DS-7 (C537): every other client is unchanged; DS-9 fix round 1 (EN846 M7): for an admin too
+  const plain = async () => {
+    if (plainId) return plainId;
+    plainId = await createPackClient(owner, PLAIN, "hvac");
+    await putOnPlan(plainId, { plan_key: "starter" }); // DS-10: Win-back's campaigns module, as the demo client has
+    seedTemplate(plainId);
+    return plainId;
+  };
   for (const role of ["owner", "admin"] as const) {
     test(`a client with no demo prospect keeps every call and send on its contact page (${role})`, async ({ page }) => {
       test.setTimeout(120_000);
       await page.setViewportSize({ width: 1440, height: 1000 });
-      if (!plainId) {
-        plainId = await createPackClient(owner, PLAIN, "hvac");
-        await putOnPlan(plainId, { plan_key: "starter" }); // DS-10: Win-back's campaigns module, as the demo client has
-      }
+      await plain();
       const member = role === "owner" ? owner : await signedUp(adminEmail, { role: "admin" });
       const contact = sql<{ id: number }>(`insert into public.contacts (client_id, first_name, phone) values (${plainId}, 'Pat', '+1610555014${role === "owner" ? 2 : 3}') returning id`)[0]!.id;
       await loginWithMfa(page, member);
@@ -367,4 +389,12 @@ test.describe.serial("the typed demo chat", () => {
       await pageSends(page, plainId, false); // DS-10 (C551)
     });
   }
+  // DS-10 fix round 1 (review M1): an assigned staff member on that client: New invoice, Send to many and its form; Start is for owners and
+  // admins, said in words
+  test("a client with no demo prospect keeps New invoice and Send to many for an assigned staff member", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const staff = await signedUp(plainStaffEmail, { role: "staff", clientIds: [await plain()] });
+    await loginWithMfa(page, staff);
+    await pageSends(page, plainId, false, true);
+  });
 });

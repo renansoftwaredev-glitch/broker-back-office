@@ -369,8 +369,9 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
   });
 
   it("EN832 M4: a pick-line address the caller says no to is let go: nothing is booked or written", async () => {
+    // DS-10 fix round 1 (EN852 R1): the typed demo's first no keeps it, in memory only, for the other times it offers; the next no lets it go
     const { tools, io } = staging(true);
-    const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.", "No"], ctx, io, initialState(), NOW);
+    const call = await chat([WATER_HEATER, "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.", "No", "Monday at 12 works", "No"], ctx, io, initialState(), NOW);
     expect(tools.some((r) => r.name === "book" || r.name === "set_field")).toBe(false);
     expect(call.state.address).toBeNull();
   });
@@ -451,23 +452,73 @@ describe("DS-8: a time the caller picks by its day and hour is booked", () => {
     expect(tools.map((r) => r.name)).toEqual(["find_times"]);
   });
 
-  it("C554: after the offer a time is picked and read back; a no to that read-back is the model's, with no second offer", async () => {
+  const AT_TWELVE = "That's Monday at 12 PM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?";
+
+  // DS-10 fix round 1 (EN852 R1): the address given before the no is kept for the times offered, read back again, and saved only on a yes
+  it("C554: after the offer a time is picked and read back with the address kept; a yes books it there", async () => {
+    const { model, tools, io } = scripted([]);
+    const call = await chat([WATER_HEATER, PICKED, "No", "Monday at 12 works", "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([TIMES_READ, [AT_NINE], [OTHERS], [AT_TWELVE], [LINES.booked("Monday at 12 PM")]]);
+    expect(model).not.toHaveBeenCalled();
+    expect(tools.map((r) => r.name)).toEqual(["find_times", "book", "set_field"]);
+    expect(tools[1]).toMatchObject({ name: "book", slot: OFFER[2], address: "12 Orchard Lane in Alburtis" });
+    expect(tools[2]).toMatchObject({ name: "set_field", input: { value: "12 Orchard Lane in Alburtis" } });
+  });
+
+  it("C554: a no to the kept read-back is the model's, with no second offer, and lets the address go", async () => {
     const { model, tools, io } = scripted([says("Okay, no booking has been made.")]);
-    const call = await chat([WATER_HEATER, PICKED, "No", "Monday at 12 works", "12 Orchard Lane in Alburtis", "Nope"], ctx, io, initialState(), NOW);
-    expect(call.said).toEqual([
-      TIMES_READ,
-      [AT_NINE],
-      [OTHERS],
-      [LINES.address], // the address said no to is let go (EN832 M4), so it is asked for again
-      [LINES.thanks, "That's Monday at 12 PM for your Diagnostic visit, at 12 Orchard Lane in Alburtis. Should I book it?"],
-      ["Okay, no booking has been made."],
-    ]);
+    const call = await chat([WATER_HEATER, PICKED, "No", "Monday at 12 works", "Nope"], ctx, io, initialState(), NOW);
+    expect(call.said).toEqual([TIMES_READ, [AT_NINE], [OTHERS], [AT_TWELVE], ["Okay, no booking has been made."]]);
     expect(model).toHaveBeenCalledTimes(1);
     expect(tools.some((r) => r.name === "book" || r.name === "set_field")).toBe(false);
+    expect(call.state.address).toBeNull();
+  });
+
+  it("C554: a new address said with the pick wins over the kept one", async () => {
+    const { tools, io } = scripted([]);
+    const call = await chat([WATER_HEATER, PICKED, "No", "Monday at 12 works, I'm at 14 Oak Drive in Emmaus.", "Yes"], ctx, io, initialState(), NOW);
+    expect(call.said[3]).toEqual(["That's Monday at 12 PM for your Diagnostic visit, at 14 Oak Drive in Emmaus. Should I book it?"]);
+    expect(tools.find((r) => r.name === "book")).toMatchObject({ address: "14 Oak Drive in Emmaus" });
+  });
+
+  it("C554: a visit at the business's own place reads back no address after the offer", async () => {
+    const { io } = scripted([], OFFER.map((slot) => ({ ...slot, address: false })));
+    const call = await chat([WATER_HEATER, "Monday at 9 works", "No", "Monday at 12 works"], ctx, io, initialState(), NOW);
+    expect(call.said.slice(1)).toEqual([
+      ["That's Monday at 9 AM for your Diagnostic visit. Should I book it?"],
+      [OTHERS],
+      ["That's Monday at 12 PM for your Diagnostic visit. Should I book it?"],
+    ]);
+    expect(call.state.address).toBeNull();
+  });
+
+  // review I1: the offer says only the other times, so a place in the order counts from those
+  it("C554: after the offer, a place in the order counts from the times offered, never the one turned down", async () => {
+    const second = scripted([]);
+    const call = await chat([WATER_HEATER, PICKED, "No", "The second one"], ctx, second.io, initialState(), NOW);
+    expect(call.said.slice(2)).toEqual([[OTHERS], [AT_TWELVE]]);
+    const first = scripted([]);
+    const friday = await chat([WATER_HEATER, "Friday at 4 works. I'm at 12 Orchard Lane in Alburtis.", "No", "The first one"], ctx, first.io, initialState(), NOW);
+    expect(friday.said.slice(2)).toEqual([
+      ["No problem. I also have Monday at 9 AM or Monday at 12 PM. Would one of those work?"],
+      [AT_NINE],
+    ]);
+  });
+
+  // review M2: after the offer, another day or a bare yes is the model's, and books nothing
+  it("C554: after the offer, \"What about Wednesday?\" or a bare \"Yes\" is the model's and books nothing", async () => {
+    for (const line of ["What about Wednesday?", "Yes"]) {
+      const { model, tools, io } = scripted([says("Let me check for you.")]);
+      const call = await chat([WATER_HEATER, PICKED, "No", line], ctx, io, initialState(), NOW);
+      expect(call.said.slice(2), line).toEqual([[OTHERS], ["Let me check for you."]]);
+      expect(model, line).toHaveBeenCalledTimes(1);
+      expect(tools.some((r) => r.name === "book" || r.name === "set_field"), line).toBe(false);
+    }
   });
 
   it("C554: a no that asks for something else, a question or no no at all is the model's; a yes after the offer books the time picked", async () => {
-    for (const line of ["No, do you have anything on Wednesday?", "No, Tuesday instead", "No?", "Thanks"]) {
+    // review M3: "That's not me" is a denial, and "No, that works for me" a yes
+    for (const line of ["No, do you have anything on Wednesday?", "No, Tuesday instead", "No?", "Thanks", "That's not me", "No, that works for me"]) {
       const elsewhere = scripted([says("Let me check for you.")]);
       const other = await chat([WATER_HEATER, PICKED, line], ctx, elsewhere.io, initialState(), NOW);
       expect(other.said.at(-1), line).toEqual(["Let me check for you."]);
