@@ -1,0 +1,98 @@
+// Grant intelligence Task 24 (spec §5.3, §10, §11): the Sources page's pure parts. A source's state in words (a missing key wins over a
+// state the last sync left; a source never synced is not called available), an error code in words, and this month's AI cost per customer
+// (formatMoney of microcents, a cost under a cent never shown as $0.00).
+import { describe, expect, it } from "vitest";
+import { costByWorkspace, costWords, monthStart } from "@/lib/grants/costs";
+import { errorWords, groupFailures, sourceStateView } from "@/lib/grants/sources";
+
+const synced = { status: "available", reason: null, errorCode: null, lastAttemptAt: "2026-11-14T07:30:00Z", retrieval: "official_api" } as const;
+
+describe("sourceStateView", () => {
+  it("a needed key that is not set: Unavailable: key not set, whatever the last sync left", () => {
+    expect(sourceStateView(synced, { needsKey: true, keyPresent: false })).toEqual({ tone: "warning", words: "Unavailable: key not set" });
+    expect(sourceStateView({ ...synced, status: "failing", errorCode: "http_401" }, { needsKey: true, keyPresent: false }).words).toBe("Unavailable: key not set");
+  });
+
+  it("available after a sync; not synced yet before the first", () => {
+    expect(sourceStateView(synced, { needsKey: true, keyPresent: true })).toEqual({ tone: "success", words: "Available" });
+    expect(sourceStateView({ ...synced, lastAttemptAt: null }, { needsKey: false, keyPresent: false })).toEqual({ tone: "neutral", words: "Not synced yet" });
+  });
+
+  it("failing: the sync's reason, else the error in words", () => {
+    expect(sourceStateView({ ...synced, status: "failing", errorCode: "quota_exceeded" }, { needsKey: true, keyPresent: true }))
+      .toEqual({ tone: "danger", words: "Failing: the daily call limit was reached" });
+    expect(sourceStateView({ ...synced, status: "failing", errorCode: "too_many_pages", reason: "SAM.gov lists more than 3 pages of programs." }, { needsKey: true, keyPresent: true }).words)
+      .toBe("Failing: SAM.gov lists more than 3 pages of programs.");
+  });
+
+  it("unavailable for want of a key that is set now: the next sync reads it", () => {
+    expect(sourceStateView({ ...synced, status: "unavailable", reason: "Key not set" }, { needsKey: true, keyPresent: true }))
+      .toEqual({ tone: "neutral", words: "Key set since the last sync: the next daily sync uses it" });
+  });
+
+  it("staff entry is never synced", () => {
+    expect(sourceStateView({ ...synced, retrieval: "staff_entry", lastAttemptAt: null }, { needsKey: false, keyPresent: false }))
+      .toEqual({ tone: "neutral", words: "Entered by staff: no sync" });
+  });
+});
+
+describe("errorWords", () => {
+  it.each([
+    ["http_401", "the source refused the key"],
+    ["http_403", "the source refused the key"],
+    ["http_503", "the source had a server error"],
+    ["quota_exceeded", "the daily call limit was reached"],
+    ["too_many_pages", "the source lists more pages than the daily sync reads"],
+    ["shape", "the source's answer changed shape"],
+    ["timeout", "the source did not answer in time"],
+    ["network", "the source could not be reached"],
+    ["lock_expired", "the job ran out of time"],
+    ["DB_57014", "an error"],
+  ])("%s: %s", (code, words) => {
+    expect(errorWords(code)).toBe(words);
+  });
+});
+
+describe("groupFailures", () => {
+  it("one line per kind, code and owner, in the order of the newest; the newest's time and tries", () => {
+    const job = (kind: string, code: string | null, at: string, client_job = false, attempts = 6) => ({ kind, last_error_code: code, finished_at: at, client_job, attempts });
+    expect(groupFailures([
+      job("sync_sam", "quota_exceeded", "2026-11-15T03:00:00Z", false, 1),
+      job("fetch_detail", "http_500", "2026-11-15T02:00:00Z"),
+      job("sync_sam", "quota_exceeded", "2026-11-14T03:00:00Z", false, 1),
+      job("fetch_detail", "http_500", "2026-11-14T02:00:00Z", true),
+      job("fetch_detail", "timeout", "2026-11-13T02:00:00Z"),
+    ])).toEqual([
+      { kind: "sync_sam", code: "quota_exceeded", clientJob: false, count: 2, lastAt: "2026-11-15T03:00:00Z", attempts: 1 },
+      { kind: "fetch_detail", code: "http_500", clientJob: false, count: 1, lastAt: "2026-11-15T02:00:00Z", attempts: 6 },
+      { kind: "fetch_detail", code: "http_500", clientJob: true, count: 1, lastAt: "2026-11-14T02:00:00Z", attempts: 6 },
+      { kind: "fetch_detail", code: "timeout", clientJob: false, count: 1, lastAt: "2026-11-13T02:00:00Z", attempts: 6 },
+    ]);
+  });
+});
+
+describe("AI cost this month", () => {
+  it("the month starts on the 1st at 00:00 UTC, as the AI use meter counts it", () => {
+    expect(monthStart(new Date("2026-11-15T03:00:00Z")).toISOString()).toBe("2026-11-01T00:00:00.000Z");
+    expect(monthStart(new Date("2026-12-01T00:00:00Z")).toISOString()).toBe("2026-12-01T00:00:00.000Z");
+  });
+
+  it("per workspace: runs and cost, the costliest first", () => {
+    expect(costByWorkspace([
+      { workspace_id: 1, cost_microcents: 1_000_000 },
+      { workspace_id: 2, cost_microcents: 5_000_000 },
+      { workspace_id: 1, cost_microcents: 500_000 },
+      { workspace_id: 3, cost_microcents: 0 },
+    ])).toEqual([
+      { workspaceId: 2, runs: 1, microcents: 5_000_000 },
+      { workspaceId: 1, runs: 2, microcents: 1_500_000 },
+      { workspaceId: 3, runs: 1, microcents: 0 },
+    ]);
+  });
+
+  it("in dollars through formatMoney; under a cent says so", () => {
+    expect(costWords(1_234_000_000)).toBe("$12.34");
+    expect(costWords(0)).toBe("$0.00");
+    expect(costWords(400_000)).toBe("Under $0.01");
+  });
+});

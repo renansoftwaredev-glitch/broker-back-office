@@ -5,6 +5,8 @@ import { contactName } from "@/lib/contacts/phone";
 import { allRows, one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
+import { loadMonthCosts } from "./costs";
+import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
 import type { RetentionRow } from "./retention";
@@ -508,5 +510,63 @@ export async function loadApplication(supabase: Supabase, applicationId: number,
   return {
     app, record, review, checks, latest, previous, events, findings, facts: new Map(facts.map((f) => [f.id, f])), changes, taskOpen: task ? task.done_at === null : false,
     judgements,
+  };
+}
+
+// ---------------------------------------------------------------- Task 24: the Sources page
+
+export type SourceView = {
+  key: string;
+  name: string;
+  needsKey: boolean;
+  retrieval: string;
+  status: string;
+  reason: string | null;
+  errorCode: string | null;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  records: number;
+  keyPresent: boolean; // Grants.gov: the optional Simpler.Grants.gov key; SAM.gov: its key; staff entry: none
+  rows: { live: number; simulated: number; fixture: number };
+  closeDefault: { time: string; tz: string; citation: string } | null;
+};
+
+// A key counts as set when its variable holds more than spaces (as the connectors trim it). Only this yes or no leaves the server: never
+// the value, a part of it or its length (spec §14).
+const keySet = (value: string | undefined) => (value?.trim() ?? "") !== "";
+
+// Spec §10, §11 (rulings T13-j, Task 18 carry): each source with its state, key, rows by origin and default closing time; the failed jobs,
+// public ones too (grant_failed_jobs: codes only); this month's AI cost per customer; the agency's rule for unscanned files. Owners and
+// admins only: the page checks the role before calling this, and grant_sources and grant_failed_jobs refuse anyone else.
+export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number) {
+  const keys: Readonly<Record<string, boolean>> = {
+    grants_gov: keySet(process.env.SIMPLER_GRANTS_API_KEY),
+    sam_listings: keySet(process.env.SAM_API_KEY),
+  };
+  const [sources, counts, failedJobs, costs, workspaces, policy] = await Promise.all([
+    supabase
+      .from("grant_sources")
+      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url")
+      .order("key")
+      .then((r) => rows(r, "load the grant sources")),
+    supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
+    supabase.rpc("grant_failed_jobs", { p_client_id: clientId }).then((r) => rows(r, "load the failed grant jobs")),
+    loadMonthCosts(supabase, clientId),
+    loadWorkspaceNames(supabase, clientId),
+    loadUnscannedPolicy(supabase, agencyId),
+  ]);
+  const count = (key: string, origin: string) => Number(counts.find((c) => c.source_key === key && c.data_origin === origin)?.n ?? 0);
+  const company = new Map(workspaces.map((w) => [w.id, w.company]));
+  return {
+    sources: sources.map((s): SourceView => ({
+      key: s.key, name: s.name, needsKey: s.needs_key, retrieval: s.retrieval, status: s.status, reason: s.status_reason, errorCode: s.last_error_code,
+      lastAttemptAt: s.last_attempt_at, lastSuccessAt: s.last_success_at, records: s.records, keyPresent: keys[s.key] ?? false,
+      rows: { live: count(s.key, "live"), simulated: count(s.key, "simulated"), fixture: count(s.key, "fixture") },
+      closeDefault: s.default_close_time && s.default_close_tz && s.default_close_citation_url
+        ? { time: s.default_close_time, tz: s.default_close_tz, citation: s.default_close_citation_url } : null,
+    })),
+    failedJobs: failedJobs as FailedJobRow[], // finished_at and last_error_code: null for a job that never ran (the generated types say string)
+    costs: costs.map((c) => ({ ...c, company: company.get(c.workspaceId) ?? "" })),
+    policy,
   };
 }

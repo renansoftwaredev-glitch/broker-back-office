@@ -1,0 +1,76 @@
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import { nextStep, SETUP_RULE, SETUP_STEPS, setupMarkdown } from "@/lib/grants/setup-steps";
+
+// Grant intelligence Task 24 (spec §14; rulings T24-b, Task 18 carry): the Sources page and docs/grants/setup.md render the same steps from
+// one constant, which keeps spec §14 word for word but step 2's last sentence (T24-b), names the real worker route and its function
+// duration, and has a step for every code a source notice can carry.
+const read = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+const T24B = "With no SAM.gov role the key allows 10 calls a day: about 3 calls for the daily refresh if SAM.gov accepts 1,000 listings a page, which is not yet confirmed. If it does not, a SAM.gov role (1,000 calls a day) is needed, and SAM_MAX_PAGES in the code must be raised.";
+const REPLACED = "With no SAM.gov role the key allows 10 calls a day, which is enough for the daily refresh.";
+
+describe("the setup steps", () => {
+  test("docs/grants/setup.md holds the steps the page shows, each step's every line", () => {
+    const doc = read("docs/grants/setup.md");
+    expect(doc).toContain(setupMarkdown());
+    for (const s of SETUP_STEPS) for (const text of [s.title, s.lead, ...s.items, ...(s.note ? [s.note] : [])]) expect(doc).toContain(text);
+    expect(doc).toContain(SETUP_RULE);
+  });
+
+  test("spec §14 word for word, except step 2's last sentence (ruling T24-b)", () => {
+    const spec = read("docs/superpowers/specs/2026-11-13-grant-intelligence-design.md");
+    const section = spec.slice(spec.indexOf("## 14. Setup Renan does"), spec.indexOf("## 15."));
+    const lines = section.split("\n").slice(1).filter((l) => l.trim() !== "");
+    expect(lines.length).toBeGreaterThan(10);
+    const ours = new Set(setupMarkdown().split("\n"));
+    expect(lines.filter((l) => l.trim() !== REPLACED && !ours.has(l))).toEqual([]);
+    expect(SETUP_STEPS[1]!.note).toBe(T24B);
+    expect(setupMarkdown()).not.toContain(REPLACED);
+  });
+
+  test("step 4 names the real worker route and the function duration its route sets", () => {
+    const route = "src/app/api/grants/worker/route.ts";
+    expect(existsSync(route)).toBe(true);
+    const seconds = /export const maxDuration = (\d+);/.exec(read(route))?.[1];
+    expect(seconds).toBeDefined();
+    const worker = SETUP_STEPS[3]!;
+    expect(worker.lead).toContain("`/api/grants/worker`");
+    expect(worker.note).toContain(`${seconds} seconds`);
+  });
+
+  test("SAM_MAX_PAGES is the name the code gives the page limit", () => {
+    expect(read("src/lib/grants/jobs/sync-sam.ts")).toMatch(/export const SAM_MAX_PAGES = \d+;/);
+  });
+
+  test("no step holds a key value: only the variables' names", () => {
+    expect(setupMarkdown()).not.toMatch(/(SAM_API_KEY|SIMPLER_GRANTS_API_KEY)\s*=/);
+  });
+});
+
+describe("nextStep: where a source's state points", () => {
+  const sam = SETUP_STEPS.find((s) => s.id === "sam")!;
+  const simpler = SETUP_STEPS.find((s) => s.id === "simpler")!;
+
+  test("SAM.gov with no key: its key step", () => {
+    expect(nextStep("sam_listings", { keyPresent: false, errorCode: null })).toEqual({ step: sam, number: 2, words: "Set the SAM.gov key." });
+  });
+
+  test("a refused key (http_401, http_403): the source's own key step", () => {
+    expect(nextStep("sam_listings", { keyPresent: true, errorCode: "http_401" })?.step).toBe(sam);
+    expect(nextStep("grants_gov", { keyPresent: true, errorCode: "http_403" })).toEqual({ step: simpler, number: 1, words: "Check the Simpler.Grants.gov key." });
+  });
+
+  test("quota_exceeded and too_many_pages: the SAM.gov step, with the role and the page limit", () => {
+    expect(nextStep("sam_listings", { keyPresent: true, errorCode: "quota_exceeded" })).toEqual({ step: sam, number: 2, words: "The daily limit was reached. A SAM.gov role raises it." });
+    expect(nextStep("sam_listings", { keyPresent: true, errorCode: "too_many_pages" })).toEqual({
+      step: sam, number: 2, words: "The daily sync reads at most SAM_MAX_PAGES pages. Raising it needs a SAM.gov role.",
+    });
+  });
+
+  test("an available source, or a failure no setup step fixes: none", () => {
+    expect(nextStep("sam_listings", { keyPresent: true, errorCode: null })).toBeNull();
+    expect(nextStep("grants_gov", { keyPresent: false, errorCode: null })).toBeNull(); // the keyless API needs no key
+    expect(nextStep("grants_gov", { keyPresent: false, errorCode: "http_500" })).toBeNull();
+    expect(nextStep("staff", { keyPresent: false, errorCode: null })).toBeNull();
+  });
+});

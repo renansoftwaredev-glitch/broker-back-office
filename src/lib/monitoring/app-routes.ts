@@ -70,6 +70,7 @@ export const APP_ROUTES: readonly string[] = [
   "/clients/[clientId]/grants/new",
   "/clients/[clientId]/grants/retention",
   "/clients/[clientId]/grants/review",
+  "/clients/[clientId]/grants/sources",
   "/clients/[clientId]/invoices",
   "/clients/[clientId]/opportunities/[opportunityId]",
   "/clients/[clientId]/opportunities/[opportunityId]/proposal",

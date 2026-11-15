@@ -75,6 +75,58 @@ export function jobErrorOf(key: SourceKey, error: unknown): JobError {
   return new JobError(code, !refused && !PERMANENT_CODES.has(error.code), error.retryAfterMs);
 }
 
+// ---------------------------------------------------------------- Task 24: the Sources page's words (spec §10, §11)
+
+const ERROR_WORDS: Readonly<Record<string, string>> = {
+  http_401: "the source refused the key",
+  http_403: "the source refused the key",
+  quota_exceeded: "the daily call limit was reached",
+  too_many_pages: "the source lists more pages than the daily sync reads",
+  shape: "the source's answer changed shape",
+  api_error: "the source answered with an error",
+  timeout: "the source did not answer in time",
+  network: "the source could not be reached",
+  unreachable: "the source could not be reached",
+  lock_expired: "the job ran out of time",
+};
+
+/** A job's or a source's error code in words, lower case ("the source refused the key"); the page shows the code beside it. */
+export const errorWords = (code: string): string => (/^http_5\d\d$/.test(code) ? "the source had a server error" : (ERROR_WORDS[code] ?? "an error"));
+
+export type SourceRow = { status: string; reason: string | null; errorCode: string | null; lastAttemptAt: string | null; retrieval: string };
+export type StateView = { tone: "success" | "warning" | "danger" | "neutral"; words: string };
+
+/**
+ * A source's state as the Sources page shows it. A needed key that is not set wins over what the last sync left (the next one stops on it,
+ * spec §5.3); a source no sync has tried yet is not called available; a key set after a sync found none is read by the next sync.
+ */
+export function sourceStateView(s: SourceRow, key: { needsKey: boolean; keyPresent: boolean }): StateView {
+  if (s.retrieval === "staff_entry") return { tone: "neutral", words: "Entered by staff: no sync" };
+  if (key.needsKey && !key.keyPresent) return { tone: "warning", words: "Unavailable: key not set" };
+  if (s.status === "failing") return { tone: "danger", words: `Failing: ${s.reason ?? errorWords(s.errorCode ?? "")}` };
+  if (s.status === "unavailable") {
+    if (key.needsKey && s.reason === "Key not set") return { tone: "neutral", words: "Key set since the last sync: the next daily sync uses it" };
+    return { tone: "warning", words: s.reason ? `Unavailable: ${s.reason.charAt(0).toLowerCase()}${s.reason.slice(1)}` : "Unavailable" };
+  }
+  if (s.lastAttemptAt === null) return { tone: "neutral", words: "Not synced yet" };
+  return { tone: "success", words: "Available" };
+}
+
+export type FailedJobRow = { kind: string; attempts: number; last_error_code: string | null; finished_at: string | null; client_job: boolean };
+export type FailureGroup = { kind: string; code: string | null; clientJob: boolean; count: number; lastAt: string | null; attempts: number };
+
+/** Failed jobs (newest first) grouped by kind, code and whose they are, each with how many and the newest one's time and tries. Pure. */
+export function groupFailures(jobs: readonly FailedJobRow[]): FailureGroup[] {
+  const groups = new Map<string, FailureGroup>();
+  for (const j of jobs) {
+    const key = `${j.kind}|${j.last_error_code ?? ""}|${j.client_job}`;
+    const g = groups.get(key);
+    if (g) g.count += 1;
+    else groups.set(key, { kind: j.kind, code: j.last_error_code, clientJob: j.client_job, count: 1, lastAt: j.finished_at, attempts: j.attempts });
+  }
+  return [...groups.values()];
+}
+
 /** A sync's failure: the source shows failing with its code (and `reason`, the words the Sources page shows); the returned JobError is the job's. */
 export async function sourceFailed(admin: Admin, key: SourceKey, error: unknown, reason?: string): Promise<JobError> {
   const failure = jobErrorOf(key, error);

@@ -6196,6 +6196,11 @@ isOneToOne: false
 "grant_facts_save_extracted":
 { Args: { "p_facts": Json,"p_run_id": number }; Returns: number
                            },
+"grant_failed_jobs":
+{ Args: { "p_client_id": number }; Returns: {
+              "attempts": number,"client_job": boolean,"created_at": string,"finished_at": string,"id": number,"kind": string,"last_error_code": string
+            }[]
+                           },
 "grant_job_enqueue":
 { Args: { "p_client_id": number,"p_dedupe_key": string,"p_kind": string,"p_payload": Json,"p_run_after": string }; Returns: number
                            },
@@ -6287,6 +6292,11 @@ isOneToOne: false
                            },
 "grant_settings_save":
 { Args: { "p_agency_id": number,"p_unscanned_policy": string }; Returns: undefined
+                           },
+"grant_source_rows":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "data_origin": string,"n": number,"source_key": string
+            }[]
                            },
 "grant_workspace_archive":
 { Args: { "p_workspace_id": number }; Returns: undefined

@@ -4,12 +4,12 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { one } from "@/lib/data/load";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
-import { GRANT_DOC_KINDS, type GrantDocKind, type LinkRefusal, linkRefusal } from "@/lib/grants/documents";
+import { GRANT_DOC_KINDS, type GrantDocKind, type LinkRefusal, linkRefusal, type UnscannedPolicy } from "@/lib/grants/documents";
 import { requireModule } from "@/lib/plans/entitlements";
 import { toBase64 } from "@/lib/vault/crypto";
 import { GRANT_UPLOAD_TYPES } from "@/lib/vault/files";
 import { newWrappedKey, signedUpload } from "@/lib/vault/server";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
+import { ADMIN_ONLY, attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requireClientAdmin, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant intelligence Task 11 (spec §4.3.1, §9.3, §11; rulings T11-a, T11-b, T11-d, T11-f, T11-h): the Documents tab. Anyone who reaches the
@@ -158,5 +158,28 @@ export async function retryExtraction(input: z.input<typeof documentSchema>): Pr
     if (error) throw refused(error, "read the document again", DOC_NOT_FOUND);
     refresh();
     return { ok: true, data: { document_id: data.document_id } };
+  });
+}
+
+const UNSCANNED_POLICIES = ["ask", "allow", "block"] as const satisfies readonly UnscannedPolicy[];
+const policySchema = z.object({
+  client_id: recordId(),
+  policy: z.enum(UNSCANNED_POLICIES, { error: "Choose what happens to files not scanned for malware" }),
+});
+
+// Task 24 (spec §4.3.1, §10, §11; F3): the agency's rule for files no scanner has checked, on the Sources page. Owners and admins of the
+// client's agency, with the grant desk on its plan, checked here and again by grant_settings_save (GR004), which audits a change.
+export async function saveUnscannedPolicy(input: z.input<typeof policySchema>): Promise<ActionResult<{ policy: UnscannedPolicy }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(policySchema, input);
+    await requireModule(data.client_id, "grant_desk");
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: client, error: readError } = await supabase.from("clients").select("agency_id").eq("id", data.client_id).maybeSingle();
+    if (readError) throw dbFailure(readError, "read the client");
+    if (!client) throw fail(ADMIN_ONLY);
+    const { error } = await supabase.rpc("grant_settings_save", { p_agency_id: client.agency_id, p_unscanned_policy: data.policy });
+    if (error) throw dbFailure(error, "save the rule for unscanned files");
+    refresh();
+    return { ok: true, data: { policy: data.policy } };
   });
 }

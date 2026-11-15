@@ -68,8 +68,9 @@ export default defineConfig({
       LICENCE_BASE_URL: "http://127.0.0.1:9",
       // grants Task 15: no e2e run reaches Grants.gov; a port where nothing listens until Task 25 adds its mock
       GRANTS_GOV_BASE_URL: "http://127.0.0.1:9",
-      // grants Task 16: nor Simpler.Grants.gov
-      SIMPLER_GRANTS_API_KEY: "",
+      // grants Task 16: nor Simpler.Grants.gov. Task 24 (ruling T24-a): a fake key, so the Sources page shows a key set and is checked never to
+      // hold its value (grants-sources.spec.ts); its base URL above is a port where nothing listens, so the key goes nowhere
+      SIMPLER_GRANTS_API_KEY: "e2e-simpler-key-xyz",
       SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9",
       SAM_API_KEY: "",
       SAM_BASE_URL: "http://127.0.0.1:9",

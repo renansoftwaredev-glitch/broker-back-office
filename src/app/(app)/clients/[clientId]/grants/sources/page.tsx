@@ -1,0 +1,221 @@
+import { TriangleAlert } from "lucide-react";
+import { notFound } from "next/navigation";
+import { Fragment, type ReactNode } from "react";
+import { Section } from "@/components/contact-sections";
+import { SourceLink } from "@/components/grants/source-line";
+import { UnscannedPolicyForm } from "@/components/grants/unscanned-policy-form";
+import { NotInPlan } from "@/components/not-in-plan";
+import { PageHeader } from "@/components/page-header";
+import { Chip } from "@/components/ui/chip";
+import { DataList } from "@/components/ui/data-list";
+import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { formatCount, formatDateTime, plural } from "@/lib/format";
+import { costWords } from "@/lib/grants/costs";
+import { loadSourcesView, type SourceView } from "@/lib/grants/data";
+import { nextStep, SETUP_RULE, SETUP_STEPS } from "@/lib/grants/setup-steps";
+import { errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
+import { DEADLINE_ZONES } from "@/lib/grants/time";
+import { moduleOn } from "@/lib/plans/entitlements";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "Sources" };
+
+const NO_DEFAULT = "No official default: times not stated are shown as unknown"; // ruling T15-f
+const KIND_WORDS: Readonly<Record<string, string>> = {
+  sync_grants_gov: "Grants.gov sync",
+  sync_sam: "SAM.gov sync",
+  fetch_detail: "Grants.gov record read again",
+  extract_document: "Document fact reading",
+  expire_facts: "Marking expired facts",
+  recheck: "Eligibility re-check",
+};
+const upper = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+const zoneName = (tz: string) => DEADLINE_ZONES.find(([id]) => id === tz)?.[1] ?? tz;
+
+// Setup text: `code` in backticks, an https address in them a link too.
+function SetupText({ text }: { text: string }) {
+  return text.split("`").map((part, i) =>
+    i % 2 === 0 ? (
+      <Fragment key={i}>{part}</Fragment>
+    ) : part.startsWith("https://") ? (
+      <SourceLink key={i} href={part}>{part}</SourceLink>
+    ) : (
+      <code key={i} className="rounded bg-muted px-1 font-mono text-[0.8125rem] [overflow-wrap:anywhere]">{part}</code>
+    ),
+  );
+}
+
+function Row({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0 md:grid-cols-[12rem_1fr] md:gap-4">
+      <dt className="text-sm font-medium">{term}</dt>
+      <dd className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{children}</dd>
+    </div>
+  );
+}
+
+function SourceCard({ s, timeZone }: { s: SourceView; timeZone: string }) {
+  const staff = s.retrieval === "staff_entry";
+  const state = sourceStateView(s, { needsKey: s.needsKey, keyPresent: s.keyPresent });
+  const step = nextStep(s.key as SourceKey | "staff", { keyPresent: s.keyPresent, errorCode: s.errorCode });
+  const when = (iso: string | null) => (iso ? formatDateTime(iso, timeZone) : "Never");
+  const test = s.rows.fixture + s.rows.simulated;
+  return (
+    <Section id={`source-${s.key}`} title={s.name} action={<Chip tone={state.tone} dot>{state.words.split(":")[0]}</Chip>}>
+      {step && (
+        <p className="text-sm">
+          {step.words}{" "}
+          <a href={`#setup-${step.step.id}`} className="font-medium underline underline-offset-2">
+            Setup step {step.number}: {step.step.title.replace(/^Optional: |\.$/g, "")}
+          </a>
+        </p>
+      )}
+      {s.rows.live > 0 && test > 0 && (
+        <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>Live records and test data are both stored for this source. Test data always shows as Test data and is never verified, but remove it before customers rely on this source.</span>
+        </p>
+      )}
+      <dl className="flex flex-col">
+        <Row term="State">{state.words}</Row>
+        {s.key === "grants_gov" && (
+          <Row term="Simpler.Grants.gov key">{s.keyPresent ? "Set: the sync uses the Simpler.Grants.gov API" : "Not set: the sync uses the keyless Grants.gov API"}</Row>
+        )}
+        {s.needsKey && <Row term="Key">{s.keyPresent ? "Set" : "Not set"}</Row>}
+        {!staff && (
+          <>
+            <Row term="Last attempt">{when(s.lastAttemptAt)}</Row>
+            <Row term="Last success">{when(s.lastSuccessAt)}</Row>
+            <Row term="Records at the last sync">{formatCount(s.records)}</Row>
+            <Row term="Last error">{s.errorCode ? `${upper(errorWords(s.errorCode))} (${s.errorCode})` : "None"}</Row>
+          </>
+        )}
+        <Row term="Stored records">
+          {`${formatCount(s.rows.live)} live · ${formatCount(test)} test data`}
+          {test > 0 && ` (${formatCount(s.rows.fixture)} fixture, ${formatCount(s.rows.simulated)} simulated)`}
+        </Row>
+        <Row term="Default closing time">
+          {s.closeDefault ? (
+            <>
+              {`${s.closeDefault.time.slice(0, 5)} ${zoneName(s.closeDefault.tz)}, from `}
+              <SourceLink href={s.closeDefault.citation}>the source&apos;s instructions</SourceLink>
+            </>
+          ) : (
+            NO_DEFAULT
+          )}
+        </Row>
+      </dl>
+    </Section>
+  );
+}
+
+// Sources (grant spec §5.3, §10, §11, §14; F2, F3, F4; rulings T13-j, T15-f, T24-a, T24-b, Task 18 carry): owners and admins only (staff get
+// the house 404 before anything is read, as on Review and Retention; the database refuses them too). Each source's state and why, its last
+// attempt and success, its records and last error, whether its key is set (yes or no: the value never leaves the server), its live and test
+// records with a warning when both are stored, and its default closing time with its citation or none. The failed grant jobs, public ones
+// too (grant_failed_jobs, codes only); this month's AI cost per customer; the malware scanner (none) and the agency's rule for unscanned
+// files; and the setup steps, which a failing or unavailable source and the source notices point to.
+export default async function SourcesPage({ params }: PageProps<"/clients/[clientId]/grants/sources">) {
+  const client = await getClient(parseId((await params).clientId));
+  if (client.pack_key !== "funding") notFound();
+  const admin = canManageBilling(await getMemberRoles(), client.agency_id);
+  if (!admin) notFound();
+  if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
+  const { sources, failedJobs, costs, policy } = await loadSourcesView(await createServerSupabase(), client.id, client.agency_id);
+  const attention = sources.filter((s) => ["warning", "danger"].includes(sourceStateView(s, s).tone)).length;
+  const total = costs.reduce((sum, c) => sum + c.microcents, 0);
+  const failures = groupFailures(failedJobs);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Sources"
+        intro="Where the grants come from and whether each source works: its last sync, its key (set or not, never its value), its records and errors, and the setup each one needs."
+        meta={attention > 0 ? `${plural(attention, "source")} need${attention === 1 ? "s" : ""} attention` : undefined}
+      />
+
+      {sources.map((s) => (
+        <SourceCard key={s.key} s={s} timeZone={client.timezone} />
+      ))}
+
+      <Section id="failed-jobs" title="Failed jobs">
+        <p className="text-sm text-muted-foreground">
+          Background jobs that stopped after their last try, from the newest 50 of the last 30 days: the source syncs and record reads every client
+          shares, and this client&apos;s own. Repeats of one failure are counted on one line.
+        </p>
+        {failures.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No grant job has failed.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Failed jobs">
+            {failures.map((g) => (
+              <li key={`${g.kind}|${g.code}|${g.clientJob}`} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <span className="font-medium">{KIND_WORDS[g.kind] ?? "A grant job"}{g.clientJob ? "" : " · shared by every client"}</span>
+                <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                  {g.code ? `${upper(errorWords(g.code))} (${g.code})` : "No error code"}
+                  {` · ${plural(g.count, "failure")}${g.lastAt ? `, ${g.count > 1 ? "the last " : ""}${formatDateTime(g.lastAt, client.timezone)}` : ""}, after ${plural(g.attempts, "try", "tries")}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section id="ai-cost" title="AI cost this month">
+        <p className="text-sm text-muted-foreground">Document fact reading for this client&apos;s grant customers since the 1st of the month (UTC).</p>
+        {costs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No document was read this month.</p>
+        ) : (
+          <>
+            <DataList
+              bare
+              className="rounded-lg border"
+              caption="AI cost this month by customer"
+              rows={costs}
+              rowKey={(c) => c.workspaceId}
+              columns={[
+                { header: "Customer", phone: "title", className: "[overflow-wrap:anywhere]", cell: (c) => <span className="font-medium">{c.company || "A grant customer"}</span> },
+                { header: "Runs", phone: "meta", num: true, unit: (c) => (c.runs === 1 ? "run" : "runs"), cell: (c) => formatCount(c.runs) },
+                { header: "Cost", phone: "aside", num: true, cell: (c) => costWords(c.microcents) },
+              ]}
+            />
+            <p className="meta tabular-nums">Total {costWords(total)}</p>
+          </>
+        )}
+      </Section>
+
+      <Section id="malware" title="Malware scanning">
+        <p className="text-sm">
+          <span className="font-medium">No malware scanner connected.</span> Every file shows Not scanned for malware. One opened in other software could still carry malware;
+          connecting a scanner (<a href="#setup-scanner" className="underline underline-offset-2">setup step 3</a>) closes that gap.
+        </p>
+        <UnscannedPolicyForm clientId={client.id} policy={policy} />
+      </Section>
+
+      <Section id="setup" title="Setup steps">
+        <p className="text-sm text-muted-foreground">Done by whoever runs this deployment. Keys are typed into Vercel or a terminal session, never into this page.</p>
+        <ol className="flex list-decimal flex-col gap-4 pl-5">
+          {SETUP_STEPS.map((step) => (
+            <li key={step.id} id={`setup-${step.id}`} className="scroll-mt-24 text-sm">
+              <span className="font-medium">{step.title}</span> <SetupText text={step.lead} />
+              {step.items.length > 0 && (
+                <ol className="mt-2 flex list-decimal flex-col gap-1 pl-5">
+                  {step.items.map((item) => (
+                    <li key={item}>
+                      <SetupText text={item} />
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {step.note && (
+                <p className="mt-2">
+                  <SetupText text={step.note} />
+                </p>
+              )}
+            </li>
+          ))}
+        </ol>
+        <p className="text-sm font-medium">{SETUP_RULE}</p>
+      </Section>
+    </div>
+  );
+}
