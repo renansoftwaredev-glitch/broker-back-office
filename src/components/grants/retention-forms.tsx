@@ -9,8 +9,7 @@ import { Chip } from "@/components/ui/chip";
 import { assignRetention, confirmDisposal, saveRetentionPolicy } from "@/lib/actions/grant-retention";
 import type { RetentionPolicy } from "@/lib/grants/data";
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS, type GrantDocKind } from "@/lib/grants/documents";
-import { dayWords } from "@/lib/format";
-import { humanize } from "@/lib/format";
+import { dayWords, humanize } from "@/lib/format";
 import {
   BASIS_LABELS, EVENT_LABELS, eventDateName, GRANT_STAGES, type GrantStage, type KeepView, RETENTION_BASES, RETENTION_EVENTS, type RetentionBasis,
   type RetentionEvent,

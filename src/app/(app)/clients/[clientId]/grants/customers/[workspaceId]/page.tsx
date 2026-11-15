@@ -11,9 +11,10 @@ import { contactName } from "@/lib/contacts/phone";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, plural } from "@/lib/format";
-import { countApplications, getWorkspace, loadFacts } from "@/lib/grants/data";
+import { countApplications, getWorkspace, loadFacts, loadJudgementsWaiting } from "@/lib/grants/data";
 import { ELIGIBILITY_KEYS, FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
-import { buildProfile, completeness, factsToReview } from "@/lib/grants/profile";
+import { buildProfile, completeness, factsToReview, reviewWords } from "@/lib/grants/profile";
+import { plainText } from "@/lib/grants/search";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -38,12 +39,13 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
   const supabase = await createServerSupabase();
   // shortcut: the company's first 200 contacts by id are offered as primary contact (the current one always is, below); a company with more
   // needs a search picker here
-  const [facts, documents, contactRows, team, applications] = await Promise.all([
+  const [facts, documents, contactRows, team, applications, judgements] = await Promise.all([
     loadFacts(supabase, workspace.id),
     supabase.from("grant_documents").select("id", { count: "exact", head: true }).eq("workspace_id", workspace.id),
     admin ? supabase.from("contacts").select("id, first_name, last_name, email, phone").match({ client_id: client.id, company_id: workspace.companyId }).order("id").limit(200) : null,
     admin ? getClientTeam(client.id) : [],
     countApplications(supabase, workspace.id),
+    loadJudgementsWaiting(supabase, client.id, workspace.id), // fix round 1 (M-1)
   ]);
   if (documents.error) throw new Error("Could not load the grant documents.");
   const base = `/clients/${client.id}/grants/customers/${workspace.id}`;
@@ -95,7 +97,24 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
         <Section id="contents" title="In this workspace">
           <dl className="flex flex-col">
             <Row term="Facts to review">
-              {toReview > 0 ? <>{plural(toReview, "fact")} wait for someone to confirm or reject them. <AppLink href={`${base}/evidence`}>Review facts</AppLink></> : "Nothing to review."}
+              {toReview === 0 && judgements.length === 0 ? (
+                "Nothing to review."
+              ) : (
+                <span className="flex flex-col gap-1">
+                  {judgements.length > 0 && <span>{reviewWords(toReview, judgements.length)}.</span>}
+                  {toReview > 0 && (
+                    <span>
+                      {plural(toReview, "fact")} wait for someone to confirm or reject them. <AppLink href={`${base}/evidence`}>Review facts</AppLink>
+                    </span>
+                  )}
+                  {judgements.map((j) => (
+                    <span key={j.fact_id} className="[overflow-wrap:anywhere]">
+                      A judgement on {plainText(j.title)} waits for an owner or admin.{" "}
+                      <AppLink href={`/clients/${client.id}/grants/applications/${j.application_id}#judge-${j.requirement_id}`}>Open the judgement</AppLink>
+                    </span>
+                  ))}
+                </span>
+              )}
             </Row>
             <Row term="Documents">
               {documentCount > 0 ? <>{plural(documentCount, "document")} linked. <AppLink href={`${base}/documents`}>Open documents</AppLink></> : "None yet. The last onboarding step uploads them; facts read from them come here to review."}

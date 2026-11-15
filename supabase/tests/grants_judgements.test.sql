@@ -115,8 +115,8 @@ select is(pg_temp.fact('j'), '(,staff_entry,unconfirmed,"{""outcome"": ""met""}"
 reset role;
 select is(pg_temp.queued(), '{}'::text[], 'recording an unconfirmed judgement queues no re-check (T20-c)');
 select is((select array_agg(row(user_id, link)::text) from notifications where engine_key like 'grant_judgement:%'),
-  array[format('(11111111-1111-1111-1111-111111111111,/clients/%s/grants/applications/%s)', (select f from fx), pg_temp.id('appO'))],
-  'the agency''s owners and admins are told, with a link to the application; the staff member who recorded it is not');
+  array[format('(11111111-1111-1111-1111-111111111111,/clients/%s/grants/applications/%s#judge-%s)', (select f from fx), pg_temp.id('appO'), pg_temp.id('rural'))],
+  'the agency''s owners and admins are told, with a link to the application''s finding; the staff member who recorded it is not');
 select is((select text from notifications where engine_key like 'grant_judgement:%'),
   'A staff judgement on Rural business grant j1 waits for an owner or admin to confirm it.', 'the notice names the grant, and no fact');
 select is((select after - 'requirement_id' - 'application_id' - 'workspace_id' from audit_log where action = 'grant_fact.judge'), '{"state": "unconfirmed"}'::jsonb,
@@ -134,8 +134,8 @@ select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('re
 select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rural'), 'maybe', 'A note')$$, '23514', null, 'an outcome is met or not_met');
 select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rural'), 'met', '   ')$$, '22023', 'Say what the judgement rests on.',
   'a judgement needs its note');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appC'), pg_temp.id('closingRule'), 'met', 'A note')$$, 'GR006', 'This grant is closed.',
-  'never on a certainly closed grant (T23-c)');
+select throws_ok($$select grant_judgement_add(pg_temp.id('appC'), pg_temp.id('closingRule'), 'met', 'A note')$$, '22023',
+  'This application has ended or its grant is closed, so its judgements no longer change.', 'never on a certainly closed grant (T23-c; fix round 1, M-2: 22023)');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rural'), 'met', 'A note')$$, '42501', 'application not found',
   'staff not assigned to the workspace reach no application (R1)');
@@ -187,8 +187,8 @@ select lives_ok($$select grant_fact_reject(pg_temp.id('j2'), 'The move is not fi
 reset role;
 select is(pg_temp.queued(), array['appO'], 'rejecting it re-checks the open application');
 select is((select array_agg(row(user_id, link, text)::text) from notifications where engine_key like 'grant_judgement_rejected:%'),
-  array[format('(44444444-4444-4444-4444-444444444444,/clients/%s/grants/applications/%s,"A judgement you recorded on Rural business grant j1 was rejected. Its application shows why.")',
-    (select f from fx), pg_temp.id('appO'))],
+  array[format('(44444444-4444-4444-4444-444444444444,/clients/%s/grants/applications/%s#judge-%s,"A judgement you recorded on Rural business grant j1 was rejected. Its application shows why.")',
+    (select f from fx), pg_temp.id('appO'), pg_temp.id('rural'))],
   'its author is told, pointed to the application');
 
 -- ---------------------------------------------------------------- the rule rebuilt: the judgement stays as history

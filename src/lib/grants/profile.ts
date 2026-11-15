@@ -2,6 +2,7 @@
 // unconfirmed one; never a rejected or expired one, one an edit superseded, one past its valid_until, or one whose value its key's schema
 // refuses.
 import { z } from "zod";
+import { plural } from "@/lib/format";
 import type { Judgement } from "./eligibility/types";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 
@@ -39,6 +40,13 @@ export function completeness(profile: ReadonlyMap<FactKey, ProfileEntry>, keys: 
 export function factsToReview(facts: readonly FactRow[]): number {
   const superseded = new Set(facts.map((fact) => fact.supersedes_id));
   return facts.filter((fact) => fact.state === "unconfirmed" && !superseded.has(fact.id) && !isJudgement(fact)).length;
+}
+
+// Fix round 1 (review 1, M-1): what "Facts to review" says on the overview and the customers list, the judgements waiting for an owner or
+// admin (grant_judgements_waiting) counted with the facts.
+export function reviewWords(facts: number, judgements: number): string {
+  const parts = [facts > 0 ? plural(facts, "fact") : null, judgements > 0 ? plural(judgements, "judgement") : null].filter(Boolean);
+  return parts.length > 0 ? `${parts.join(" and ")} to review` : "Nothing to review";
 }
 
 // Ruling T23-e: a staff judgement of an `other` rule is the one kind of fact with no key and a value (the table's checks hold that).

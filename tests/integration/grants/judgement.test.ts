@@ -11,9 +11,10 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { ADMIN_ONLY } from "@/lib/actions/common";
-import { startApplication } from "@/lib/actions/grant-applications";
+import { startApplication, withdrawApplication } from "@/lib/actions/grant-applications";
 import { decideJudgement, recordJudgement } from "@/lib/actions/grant-judgements";
 import type { Json } from "@/lib/database.types";
+import { loadJudgementsWaiting, loadReviewQueue } from "@/lib/grants/data";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -104,11 +105,20 @@ it("staff record a judgement: it waits for an owner or admin (facts to confirm),
   metId = (recorded as { data: { fact_id: number } }).data.fact_id;
   expect(await queued()).toEqual([]); // T20-c: an unconfirmed fact cannot change the decision
   const told = ok(await admin.from("notifications").select("user_id, link").eq("client_id", clientId).like("engine_key", "grant_judgement:%"), "read the notices");
-  expect(told).toContainEqual({ user_id: owner.id, link: `/clients/${clientId}/grants/applications/${applicationId}` });
+  expect(told).toContainEqual({ user_id: owner.id, link: `/clients/${clientId}/grants/applications/${applicationId}#judge-${ruleId}` }); // the finding (fix round 1, M-1)
   expect(told.map((n) => n.user_id)).not.toContain(staff.id);
   // a check run now reads it as unconfirmed
   expect(await startApplication({ workspace_id: workspaceId, opportunity_id: recordId })).toMatchObject({ ok: true, data: { decision: "needs_verification" } });
   expect(await latest()).toMatchObject({ reasons: ["facts_to_confirm"], other: { outcome: "unknown", fact_id: metId } });
+});
+
+// Fix round 1 (review 1, M-1): a waiting judgement is on the Review page and in its menu count (owners and admins), and on the workspace's
+// overview and the customers list (its own staff too), each with the application and rule it links to
+it("a waiting judgement is on the Review page and in its count, and its workspace's staff read it too (M-1)", async () => {
+  const expected = { fact_id: metId, application_id: applicationId, requirement_id: ruleId, workspace_id: workspaceId, requirement_text: RURAL, title: TITLE };
+  expect((await loadReviewQueue(owner.client, fx.agencyId, clientId)).judgements).toEqual([expect.objectContaining(expected)]);
+  expect((ok(await owner.client.rpc("grant_review_counts", { p_client_id: clientId }), "count the review") as { judgements: number }).judgements).toBe(1);
+  expect(await loadJudgementsWaiting(staff.client, clientId, workspaceId)).toEqual([expect.objectContaining(expected)]);
 });
 
 it("staff cannot confirm it: refused in code, and by the database (GR004)", async () => {
@@ -142,3 +152,17 @@ it("a newer not-met judgement, once confirmed, makes it INELIGIBLE; rejecting th
   const told = ok(await admin.from("notifications").select("user_id").eq("client_id", clientId).like("engine_key", `grant_judgement_rejected:${notMetId}:%`), "read the notices");
   expect(told).toEqual([{ user_id: staff.id }]);
 });
+
+it("once the application is withdrawn, no judgement is recorded, confirmed or rejected on it, in the house words (M-2), and none waits", async () => {
+  as(staff);
+  const pending = await recordJudgement({ application_id: applicationId, requirement_id: ruleId, outcome: "met", note: "Still rural after the move" });
+  const pendingId = (pending as { data: { fact_id: number } }).data.fact_id;
+  expect(await withdrawApplication({ application_id: applicationId, note: "The customer chose a state program" })).toMatchObject({ ok: true });
+  const ended = "This application has ended or its grant has closed, so its judgements can no longer change.";
+  expect(await recordJudgement({ application_id: applicationId, requirement_id: ruleId, outcome: "met", note: "One more" })).toEqual({ ok: false, error: ended });
+  as(owner);
+  expect(await decideJudgement({ fact_id: pendingId, approve: true, note: "Checked" })).toEqual({ ok: false, error: ended });
+  expect(await decideJudgement({ fact_id: pendingId, approve: false, note: "Wrong" })).toEqual({ ok: false, error: ended });
+  expect((await loadReviewQueue(owner.client, fx.agencyId, clientId)).judgements).toEqual([]);
+});
+

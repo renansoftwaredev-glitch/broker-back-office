@@ -13,8 +13,9 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // requirement review with the linked page marked "could not get", one sentence as a location rule, one as an employee limit and one as no
 // requirement; the owner's approval is refused in GR007's words, and the owner approves each rule. Once S marks the page read, the owner
 // approves the review, the worker runs the queued re-check, and Cedar's application is Eligible on its confirmed facts. axe passes on the
-// three pages; screenshots go to the plan's own folder (git-ignored, never staged). Cleanup deletes the applications on these records first
-// (ruling T20-d), then the client, then the records.
+// three pages; screenshots go to the plan's own folder (git-ignored, never staged). Task 23b fix round 1 (review 1, M-1): a staff judgement
+// waiting for confirmation is listed on Review, counted in the menu and linked to its finding on the application. Cleanup deletes the
+// applications on these records first (ruling T20-d), then the client, then the records.
 const ownerEmail = "e2e-grant-review-owner@example.com";
 const staffEmail = "e2e-grant-review-staff@example.com";
 const CLIENT = "E2E Grant Review";
@@ -264,5 +265,34 @@ test.describe.serial("grant review", () => {
     await expect(ownerPage.getByRole("main").getByRole("region", { name: "Eligibility" })).toContainText("Requirements reviewed for this version");
     await axe(ownerPage);
     await context.close();
+  });
+
+  test("M-1: a staff judgement waiting for confirmation is on Review, counts in the menu, and links to its finding", async ({ page }) => {
+    // Cedar's application on the grant has a staff `other` rule and a judgement of it waiting (written as grant_judgement_add writes one)
+    const [app] = localQuery<{ id: number }>(`select id from grant_applications where opportunity_id = ${grantId} and workspace_id = ${workspaceId}`);
+    const [rule] = localQuery<{ id: number }>(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url,
+        citation_section, severity, origin, review_state, approved_hash, reviewed_at)
+      select o.id, o.owner_agency_id, 'other', '{}', 'The studio must serve a rural county (synthetic).', o.official_url, 'Eligibility', 'hard', 'staff',
+        'approved', o.content_hash, now()
+      from grant_opportunities o where o.id = ${grantId} returning id`);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}`);
+    const menu = page.getByRole("navigation", { name: "Main" }).locator(`a[href="${base}/review"]`); // not the client's Reviews
+    const before = Number(/\((\d+) waiting\)/.exec(await menu.ariaSnapshot())?.[1] ?? 0); // the link's accessible name
+    superuser(`insert into grant_facts (client_id, workspace_id, claim, value, source, requirement_id, created_by)
+      select ${clientId}, ${workspaceId}, 'Cedar is in Bastrop County, rural on the USDA map (synthetic).', '{"outcome": "met"}', 'staff_entry', ${rule!.id}, id
+      from auth.users where email = '${staffEmail}'`);
+    await open(page, `/clients/${clientId}`);
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: `Review (${before + 1} waiting)` })).toBeVisible();
+    await open(page, `${base}/review`);
+    const judgements = page.getByRole("region", { name: "Judgements waiting for confirmation (1)" });
+    await expect(judgements).toContainText("The studio must serve a rural county (synthetic).");
+    await expect(judgements).toContainText(`${TITLE} · recorded by ${staffEmail}`);
+    const link = judgements.getByRole("link", { name: "Open the judgement: The studio must serve a rural county (synthetic)." });
+    await expect(link).toHaveAttribute("href", `${base}/applications/${app!.id}#judge-${rule!.id}`);
+    await axe(page);
+    await shots(page, "review-judgements");
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`/grants/applications/${app!.id}#judge-${rule!.id}$`));
   });
 });

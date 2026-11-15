@@ -354,6 +354,16 @@ export async function loadWorkspaceNames(supabase: Supabase, clientId: number): 
     .sort((a, b) => Number(a.archived) - Number(b.archived) || a.company.localeCompare(b.company, "en"));
 }
 
+// Fix round 1 (review 1, M-1): the judgements waiting for an owner or admin, of the client or of one workspace, oldest first, each with the
+// application and rule its link goes to (grant_judgements_waiting: through the caller's reach, so staff read their own workspaces' only).
+export type WaitingJudgement = { fact_id: number; workspace_id: number; application_id: number; requirement_id: number; requirement_text: string; title: string; claim: string; created_by: string | null; created_at: string };
+export async function loadJudgementsWaiting(supabase: Supabase, clientId: number, workspaceId?: number): Promise<WaitingJudgement[]> {
+  return allRows(
+    (from, to) => supabase.rpc("grant_judgements_waiting", { p_client_id: clientId, ...(workspaceId === undefined ? {} : { p_workspace_id: workspaceId }) }).range(from, to),
+    "load the judgements waiting for an owner or admin",
+  );
+}
+
 // ---------------------------------------------------------------- Task 22: the requirement review and the Review page
 
 export type StaffRule = {
@@ -385,9 +395,9 @@ export async function loadRequirementReview(supabase: Supabase, opportunityId: n
 // The Review page (spec §10; rulings T12-d, T13-l): what waits for the agency's owners and admins, as grant_review_counts counts it: staff-
 // entered grants waiting for review, staff rules waiting for a decision (pending, or approved for an older version of their grant), the
 // requirement reviews of a grant's current version waiting for approval (neither of a rejected staff grant), staff-entered grants past their re-check, and the client's
-// documents due for disposal (loadDueForDisposal exactly).
+// documents due for disposal (loadDueForDisposal exactly), and the staff judgements waiting for confirmation (fix round 1, M-1).
 export async function loadReviewQueue(supabase: Supabase, agencyId: number, clientId: number, now = new Date()) {
-  const [grants, rechecks, rules, reviews, disposals] = await Promise.all([
+  const [grants, rechecks, rules, reviews, disposals, judgements] = await Promise.all([
     allRows(
       (from, to) =>
         supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at").eq("owner_agency_id", agencyId).eq("review_state", "pending")
@@ -415,10 +425,12 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
       "load the requirement reviews waiting for approval",
     ),
     loadDueForDisposal(supabase, clientId),
+    loadJudgementsWaiting(supabase, clientId),
   ]);
   return {
     grants,
     rechecks,
+    judgements,
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);
       // a rejected staff grant's rules wait for nothing (fix round 1, Minor 8)

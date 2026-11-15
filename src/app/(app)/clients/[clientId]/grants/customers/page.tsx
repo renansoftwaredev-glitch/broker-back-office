@@ -12,9 +12,9 @@ import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { plural } from "@/lib/format";
-import { loadWorkspaces } from "@/lib/grants/data";
+import { loadJudgementsWaiting, loadWorkspaces } from "@/lib/grants/data";
 import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
-import { buildProfile, completeness, factsToReview } from "@/lib/grants/profile";
+import { buildProfile, completeness, factsToReview, reviewWords } from "@/lib/grants/profile";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -23,7 +23,7 @@ export const metadata = { title: "Grant customers" };
 
 // Grant customers (grant spec §10): the workspaces the viewer reaches (owners and admins: every one of the client; staff: the ones they are
 // assigned to, by row-level security), each with its staff, how much of what eligibility checks need is confirmed, and the facts waiting
-// for review, and its open applications (Task 23b: not submitted, awarded, declined or withdrawn; counted through the same row-level security,
+// for review (facts, and staff judgements waiting for an owner or admin: fix round 1, M-1), and its open applications (Task 23b: not submitted, awarded, declined or withdrawn; counted through the same row-level security,
 // so staff see only their workspaces' counts, R1). Funding clients only (404 otherwise); without the grant desk on the plan, the locked
 // page. Owners and admins add customers.
 export default async function GrantCustomersPage({ params }: PageProps<"/clients/[clientId]/grants/customers">) {
@@ -31,13 +31,15 @@ export default async function GrantCustomersPage({ params }: PageProps<"/clients
   if (client.pack_key !== "funding") notFound();
   const admin = canManageBilling(await getMemberRoles(), client.agency_id);
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
-  const [workspaces, team] = await Promise.all([loadWorkspaces(await createServerSupabase(), client.id), getClientTeam(client.id)]);
+  const supabase = await createServerSupabase();
+  const [workspaces, team, waiting] = await Promise.all([loadWorkspaces(supabase, client.id), getClientTeam(client.id), loadJudgementsWaiting(supabase, client.id)]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const today = localDate(new Date(), client.timezone);
   const base = `/clients/${client.id}/grants/customers`;
   const list = workspaces.map((w) => {
     const { have, unconfirmed } = completeness(buildProfile(w.facts, today), ELIGIBILITY_KEYS);
-    return { ...w, have: have.length, unconfirmed: unconfirmed.length, toReview: factsToReview(w.facts) };
+    // fix round 1 (M-1): the judgements waiting for an owner or admin count with the facts to review
+    return { ...w, have: have.length, unconfirmed: unconfirmed.length, toReview: reviewWords(factsToReview(w.facts), waiting.filter((j) => j.workspace_id === w.id).length) };
   });
 
   return (
@@ -97,7 +99,7 @@ export default async function GrantCustomersPage({ params }: PageProps<"/clients
             {
               header: "Facts to review",
               phone: "meta",
-              cell: (w) => (w.toReview > 0 ? `${plural(w.toReview, "fact")} to review` : "Nothing to review"),
+              cell: (w) => w.toReview,
             },
             {
               header: "Open applications",

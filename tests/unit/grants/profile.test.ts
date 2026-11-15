@@ -2,7 +2,7 @@
 // rejected, expired, lapsed or malformed one.
 import { describe, expect, it } from "vitest";
 import { ELIGIBILITY_KEYS, type FactRow } from "@/lib/grants/facts";
-import { buildJudgements, buildProfile, completeness, factsToReview, type JudgementRow } from "@/lib/grants/profile";
+import { buildJudgements, buildProfile, completeness, factsToReview, type JudgementRow, reviewWords } from "@/lib/grants/profile";
 
 const f = (id: number, field_key: FactRow["field_key"], value: unknown, state: FactRow["state"], created_at: string, valid_until: string | null = null,
            supersedes_id: number | null = null): FactRow => ({ id, field_key, value, state, created_at, valid_until, supersedes_id });
@@ -130,6 +130,16 @@ describe("buildJudgements", () => {
     const list = [keyed, j(2, null, "met", "confirmed", "2026-01-01"), j(3, 7, "maybe", "confirmed", "2026-01-01"), j(4, 8, "met", "confirmed", "2026-01-01"),
       { ...j(5, 9, "met", "confirmed", "2026-01-02"), supersedes_id: 4 }];
     expect([...buildJudgements(list, names).keys()]).toEqual([9]);
+  });
+});
+
+// Fix round 1 (review 1, M-1): "Facts to review" on the overview and the customers list counts the judgements waiting too
+describe("reviewWords", () => {
+  it("says the facts and the judgements waiting, or that nothing waits", () => {
+    expect(reviewWords(0, 0)).toBe("Nothing to review");
+    expect(reviewWords(2, 0)).toBe("2 facts to review");
+    expect(reviewWords(0, 1)).toBe("1 judgement to review");
+    expect(reviewWords(1, 2)).toBe("1 fact and 2 judgements to review");
   });
 });
 

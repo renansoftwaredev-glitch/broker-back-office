@@ -6,6 +6,7 @@ import { type ReviewItem, ReviewQueue, type RuleItem, RuleQueue } from "@/compon
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { dayIn, plural } from "@/lib/format";
 import { loadReviewQueue } from "@/lib/grants/data";
 import { ruleSummary } from "@/lib/grants/rule-form";
@@ -24,15 +25,17 @@ const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
 // staff rules, each decided on its own (a rejection's note reaches its author); requirement reviews of a grant's current version, approved
 // here (the database refuses while official documents are missing, a rule waits or the grant changed, in GR007's, GR012's and GR013's words);
 // grants entered by hand past their 30-day re-check; and the client's documents due for disposal (loadDueForDisposal exactly), confirmed on
-// Retention. Owners and admins only: staff get the house 404 before the plan is read, as on Retention; a client off the funding pack is a
-// 404 and one without the grant desk the locked page.
+// Retention; and staff judgements of `other` rules waiting for confirmation (fix round 1, M-1), each linking to its finding on the
+// application, where it is confirmed or rejected. Owners and admins only: staff get the house 404 before the plan is read, as on Retention;
+// a client off the funding pack is a 404 and one without the grant desk the locked page.
 export default async function ReviewPage({ params }: PageProps<"/clients/[clientId]/grants/review">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const admin = canManageBilling(await getMemberRoles(), client.agency_id);
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
-  const q = await loadReviewQueue(await createServerSupabase(), client.agency_id, client.id);
+  const [q, team] = await Promise.all([loadReviewQueue(await createServerSupabase(), client.agency_id, client.id), getClientTeam(client.id)]);
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
   const base = `/clients/${client.id}/grants`;
   const day = (iso: string | null) => (iso ? dayIn(iso, client.timezone) : "");
 
@@ -46,13 +49,13 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
     read: count(r.sources_read), total: reviewSources(r.grant).length, missing: count(r.missing_sources), resolved: r.eligibility_text_resolved,
     complete: r.outcome === "complete", note: r.outcome_note, saved: day(r.reviewed_at),
   }));
-  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length;
+  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length + q.judgements.length;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Review"
-        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote, requirement reviews to approve, grants due for their 30-day re-check and documents due for disposal."
+        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote, requirement reviews to approve, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
         meta={waiting > 0 ? `${plural(waiting, "item")} waiting` : "Nothing waiting"}
       />
 
@@ -73,6 +76,28 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
       <Section id="reviews" title={`Requirement reviews waiting for approval (${reviews.length})`}>
         <p className="text-sm text-muted-foreground">Approve a review once every official source is read and every rule on its grant is decided. Every open application on the grant is then checked again.</p>
         <ReviewQueue clientId={client.id} items={reviews} />
+      </Section>
+
+      <Section id="judgements" title={`Judgements waiting for confirmation (${q.judgements.length})`}>
+        <p className="text-sm text-muted-foreground">Staff judge by hand the requirements that fit no standard rule. Open each on its application to confirm it with what you checked, or reject it with why.</p>
+        {q.judgements.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No judgement waits for confirmation.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Judgements waiting for confirmation">
+            {q.judgements.map((j) => (
+              <li key={j.fact_id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <span className="font-medium [overflow-wrap:anywhere]">{plainText(j.requirement_text)}</span>
+                <span className="text-sm [overflow-wrap:anywhere]">{j.claim}</span>
+                <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                  {plainText(j.title)} · recorded by {j.created_by ? (emails.get(j.created_by) ?? "a former team member") : "a former team member"}, {day(j.created_at)}
+                </span>
+                <AppLink href={`${base}/applications/${j.application_id}#judge-${j.requirement_id}`} className="w-fit text-sm" aria-label={`Open the judgement: ${plainText(j.requirement_text)}`}>
+                  Open the judgement
+                </AppLink>
+              </li>
+            ))}
+          </ul>
+        )}
       </Section>
 
       <Section id="rechecks" title={`Re-checks due (${q.rechecks.length})`}>

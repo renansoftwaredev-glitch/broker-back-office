@@ -288,13 +288,29 @@ test.describe.serial("grant applications", () => {
     await expect(list).toContainText(JUDGED);
     await expect(judged.getByRole("button", { name: "Confirm judgement" })).toHaveCount(0); // owners and admins only
     await axe(page);
+
+    // fix round 1 (M-1): it counts with the facts to review, on the overview (linked to its finding) and on the customers list
+    await open(page, wsBase);
+    const contents = page.getByRole("region", { name: "In this workspace" });
+    await expect(contents).toContainText(`A judgement on ${RURAL} waits for an owner or admin.`);
+    await expect(contents.getByRole("link", { name: "Open the judgement" })).toHaveAttribute("href", new RegExp(`/grants/applications/${application(RURAL)!.id}#judge-\\d+$`));
+    await axe(page);
+    await open(page, `/clients/${clientId}/grants/customers`);
+    await expect(page.getByRole("table", { name: "Grant customers" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: JUNIPER }) }))
+      .toContainText("1 judgement to review");
   });
 
   test("T23-e: the owner confirms the judgement; checked again, the application is Eligible and the finding cites who confirmed it", async ({ page }) => {
     const ruralId = application(RURAL)!.id;
     await loginWithMfa(page, owner);
-    await open(page, `/clients/${clientId}/grants/applications/${ruralId}`);
+    // fix round 1 (M-1): the owner finds it on Review, which links to its finding
+    await open(page, `/clients/${clientId}/grants/review`);
+    const waiting = page.getByRole("region", { name: "Judgements waiting for confirmation (1)" });
+    await waiting.getByRole("link", { name: `Open the judgement: ${RURAL_RULE}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/grants/applications/${ruralId}#judge-\\d+$`));
+    await hydrated(page);
     const judged = page.getByRole("region", { name: "Judged by hand" }).getByRole("listitem", { name: RURAL_RULE });
+    await expect(judged).toBeInViewport();
     await judged.getByLabel("Your note (required)").fill(CHECKED);
     await judged.getByRole("button", { name: "Confirm judgement" }).click();
     await expect(judged.getByRole("status")).toHaveText("Confirmed. The check runs again shortly.");
@@ -312,6 +328,8 @@ test.describe.serial("grant applications", () => {
     expect(application(RURAL)!.d).toBe("eligible");
     await axe(page);
     await shots(page, "application-judgement");
+    await open(page, `/clients/${clientId}/grants/review`);
+    await expect(page.getByRole("region", { name: "Judgements waiting for confirmation (0)" })).toContainText("No judgement waits for confirmation.");
   });
 
   test("S2, not assigned, gets the house 404 for the application, the list and Find grants", async ({ page }) => {

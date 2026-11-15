@@ -77,3 +77,15 @@ test("decideJudgement is an owner's or admin's only, refused in code before the 
   fake.fail("rpc.grant_fact_confirm", failure("GR004"));
   expect(await decideJudgement({ fact_id: 90, approve: true, note: "Checked" })).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
 });
+
+test("fix round 1 (M-2): an ended application or a closed grant is refused in the house words, on record and on decide", async () => {
+  const ended = "This application has ended or its grant has closed, so its judgements can no longer change.";
+  const refusal = failure("22023", "This application has ended or its grant is closed, so its judgements no longer change.");
+  fake.fail("rpc.grant_judgement_add", refusal);
+  expect(await recordJudgement(judgement)).toEqual({ ok: false, error: ended });
+  fake.fail("rpc.grant_fact_confirm", refusal);
+  expect(await decideJudgement({ fact_id: 90, approve: true, note: "Checked" })).toEqual({ ok: false, error: ended });
+  fake.fail("rpc.grant_fact_reject", refusal);
+  expect(await decideJudgement({ fact_id: 90, approve: false, note: "Wrong" })).toEqual({ ok: false, error: ended });
+});
+

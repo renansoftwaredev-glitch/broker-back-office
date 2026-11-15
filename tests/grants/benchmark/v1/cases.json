@@ -545,6 +545,15 @@
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "judgements": [{"requirement_text": "Dairy producers must have produced milk in the United States and commercially marketed it.", "outcome": "met", "confirmed": true}],
       "expected": {"decision": "eligible", "reasons": []}
+    },
+    {
+      "id": "B58", "why": "As B51, but the funder states the rural rule as adjustable: a confirmed not-met judgement is shown and never decides (spec 7.1, T19-a); T23-e lets a not-met judgement give INELIGIBLE only on a hard rule, so with every other check met the decision is ELIGIBLE",
+      "customer": {"facts": {"entity_type": "llc"}},
+      "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
+      "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area.", "severity": "adjustable"}],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": true}],
+      "expected": {"decision": "eligible", "reasons": []}
     }
   ]
 }

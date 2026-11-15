@@ -6234,6 +6234,11 @@ isOneToOne: false
 "grant_judgement_add":
 { Args: { "p_application_id": number,"p_note": string,"p_outcome": string,"p_requirement_id": number }; Returns: number
                            },
+"grant_judgements_waiting":
+{ Args: { "p_client_id": number,"p_workspace_id"?: number }; Returns: {
+              "application_id": number,"claim": string,"created_at": string,"created_by": string,"fact_id": number,"requirement_id": number,"requirement_text": string,"title": string,"workspace_id": number
+            }[]
+                           },
 "grant_opportunity_add_staff":
 { Args: { "p": Json }; Returns: number
                            },
