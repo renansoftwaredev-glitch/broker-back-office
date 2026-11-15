@@ -4,13 +4,14 @@ import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { type Deadline, RequirementEditor, type ReviewItem, ReviewQueue, type RuleItem, RuleQueue, type SentenceItem } from "@/components/grants/requirement-editor";
 import type { SourceItem } from "@/components/grants/review-sources";
+import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { dayIn, plural } from "@/lib/format";
 import { loadRequirementReview, type StaffRule } from "@/lib/grants/data";
 import { ruleSummary } from "@/lib/grants/rule-form";
-import { httpsUrl, plainText } from "@/lib/grants/search";
+import { httpsUrl, plainText, sourceName } from "@/lib/grants/search";
 import { reviewSentences, reviewSources } from "@/lib/grants/sentences";
 import { zonedParts } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -52,11 +53,15 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
   const base = `/clients/${client.id}/grants`;
   const title = plainText(r.title);
   const header = (
-    <PageHeader
-      back={{ href: `${base}/${r.id}`, label: title }}
-      title="Requirement review"
-      intro={`${title}. Every official source read and every eligibility sentence turned into a rule or marked as no requirement: until an owner or admin approves a complete review of this version, no check returns Eligible.`}
-    />
+    <>
+      <PageHeader
+        back={{ href: `${base}/${r.id}`, label: title }}
+        title="Requirement review"
+        intro={`${title}. Every official source read and every eligibility sentence turned into a rule or marked as no requirement: until an owner or admin approves a complete review of this version, no check returns Eligible.`}
+      />
+      {/* Task 25 (F4, spec §6): a test record's review page carries the banner its own page does */}
+      <TestDataNote dataOrigin={r.data_origin} source={sourceName(r.source_key)} />
+    </>
   );
   if (r.owner_agency_id !== client.agency_id && applications.length === 0) {
     return (

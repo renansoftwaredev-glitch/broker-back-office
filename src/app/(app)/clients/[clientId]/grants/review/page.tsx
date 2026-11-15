@@ -42,12 +42,12 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
   const rules: RuleItem[] = q.rules.map((r) => ({
     id: r.id, grantTitle: plainText(r.title), grantHref: `${base}/${r.opportunity_id}/requirements`, quote: r.requirement_text, summary: ruleSummary(r.kind, r.rule),
     strict: r.severity === "adjustable" || r.kind === "request_range" ? "Can be adjusted" : "Must be met",
-    cite: { href: httpsUrl(r.citation_url), section: r.citation_section }, again: r.review_state === "approved",
+    cite: { href: httpsUrl(r.citation_url), section: r.citation_section }, again: r.review_state === "approved", testData: r.data_origin !== "live",
   }));
   const reviews: ReviewItem[] = q.reviews.map((r) => ({
     id: r.id, grantTitle: plainText(r.grant.title), grantHref: `${base}/${r.opportunity_id}`, reviewHref: `${base}/${r.opportunity_id}/requirements`,
     read: count(r.sources_read), total: reviewSources(r.grant).length, missing: count(r.missing_sources), resolved: r.eligibility_text_resolved,
-    complete: r.outcome === "complete", note: r.outcome_note, saved: day(r.reviewed_at),
+    complete: r.outcome === "complete", note: r.outcome_note, saved: day(r.reviewed_at), testData: r.grant.data_origin !== "live", // F4 (Task 25)
   }));
   const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length + q.judgements.length;
 

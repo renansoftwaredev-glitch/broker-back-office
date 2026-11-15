@@ -1,4 +1,3 @@
-import { FlaskConical } from "lucide-react";
 import { notFound } from "next/navigation";
 import { after } from "next/server";
 import { cache } from "react";
@@ -7,6 +6,7 @@ import { Details, Section } from "@/components/contact-sections";
 import { CheckForCustomer } from "@/components/grants/check-for-customer";
 import { SourceLine, SourceLink } from "@/components/grants/source-line";
 import { StatusBadge } from "@/components/grants/status-badge";
+import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
@@ -16,7 +16,7 @@ import { APPLICANT_CODES } from "@/lib/grants/codes";
 import { loadGrant, loadWorkspaceNames } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { awardWords, deadlineSourceWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
-import { effectiveDeadline, grantStatus, type StatusInput, STATUS_WORDS } from "@/lib/grants/status";
+import { effectiveDeadline, grantStatus, type StatusInput } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -57,7 +57,6 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   const reviewed = review?.approved_at && review.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null;
   const input = { ...r, reviewed_deadline: reviewed } as unknown as StatusInput; // the table's checks hold these unions
   const status = grantStatus(input, now);
-  const testData = r.data_origin !== "live";
   const program = r.record_type === "program";
   // as grant_application_start refuses it (private.grant_opportunity_closed): archived or past its archive date, closed, or posted past its deadline
   const closed = !program && (status.underlying === "historical" || (status.underlying === "closed" && ["closed", "posted", "open"].includes(r.source_status)));
@@ -85,16 +84,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         intro={[plainText(r.funder_name), r.opportunity_number && `Opportunity ${r.opportunity_number}`].filter(Boolean).join(" · ") || undefined}
         meta={<SourceLine sourceKey={r.source_key} dataOrigin={r.data_origin} retrievedAt={r.retrieved_at} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />}
       />
-      {testData && (
-        <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
-          <FlaskConical aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <span>
-            <strong className="font-semibold">{STATUS_WORDS.test_data}.</strong> This record comes from{" "}
-            {r.data_origin === "simulated" ? "a test server" : "recorded test files"}, not from {source} itself. It is never checked against the source,
-            and no screen shows it as a live opportunity.
-          </span>
-        </p>
-      )}
+      <TestDataNote dataOrigin={r.data_origin} source={source} />
 
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Section id="status" title="Status and deadline">
@@ -134,7 +124,8 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
             <ul className="flex flex-col">
               {applications.map((a) => (
                 <li key={a.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
-                  <span className="font-medium [overflow-wrap:anywhere]">{companyOf.get(a.workspace_id) ?? "A grant customer"}</span>
+                  {/* Task 25: the check's result lands on the application (spec §9.4), so each customer opens it; RLS lists only those the viewer reaches */}
+                  <AppLink href={`${base}/applications/${a.id}`} className="w-fit font-medium [overflow-wrap:anywhere]">{companyOf.get(a.workspace_id) ?? "A grant customer"}</AppLink>
                   <span className="text-sm text-muted-foreground">
                     {a.eligibility_decision ? DECISION[a.eligibility_decision] : "Not checked yet"} · {humanize(a.stage)}
                   </span>

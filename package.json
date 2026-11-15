@@ -16,6 +16,7 @@
     "test:e2e:writer": "playwright test -c playwright.writer.config.ts",
     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
     "seed:packs": "tsx scripts/seed-packs.ts",
+    "seed:grants": "tsx scripts/seed-grants-fixtures.ts",
     "add-member": "tsx scripts/add-member.ts",
     "reset-mfa": "tsx scripts/reset-mfa.ts",
     "demo:seed": "tsx scripts/seed-demo.ts",

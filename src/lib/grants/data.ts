@@ -415,14 +415,14 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     // shortcut: approved rules are read to find those approved for an older version; past a few thousand, compare the versions in SQL
     allRows(
       (from, to) =>
-        supabase.from("grant_requirements").select(`${STAFF_RULE_COLUMNS}, opportunity_id, grant_opportunities(title, content_hash, review_state)`).eq("owner_agency_id", agencyId)
+        supabase.from("grant_requirements").select(`${STAFF_RULE_COLUMNS}, opportunity_id, grant_opportunities(title, content_hash, review_state, data_origin)`).eq("owner_agency_id", agencyId)
           .eq("origin", "staff").in("review_state", ["pending", "approved"]).order("id").range(from, to),
       "load the rules waiting for a decision",
     ),
     allRows(
       (from, to) =>
         supabase.from("grant_requirement_reviews")
-          .select("id, opportunity_id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, outcome_note, reviewed_at, grant_opportunities(title, content_hash, review_state, official_url, additional_info_url, attachments)")
+          .select("id, opportunity_id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, outcome_note, reviewed_at, grant_opportunities(title, content_hash, review_state, official_url, additional_info_url, attachments, data_origin)")
           .eq("owner_agency_id", agencyId).is("approved_at", null).order("id").range(from, to),
       "load the requirement reviews waiting for approval",
     ),
@@ -436,7 +436,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);
       // a rejected staff grant's rules wait for nothing (fix round 1, Minor 8)
-      return grant && grant.review_state !== "rejected" && (q.review_state === "pending" || q.approved_hash !== grant.content_hash) ? [{ ...(q as StaffRule), opportunity_id: q.opportunity_id, title: grant.title }] : [];
+      return grant && grant.review_state !== "rejected" && (q.review_state === "pending" || q.approved_hash !== grant.content_hash) ? [{ ...(q as StaffRule), opportunity_id: q.opportunity_id, title: grant.title, data_origin: grant.data_origin }] : [];
     }),
     reviews: reviews.flatMap((r) => {
       const grant = one(r.grant_opportunities);

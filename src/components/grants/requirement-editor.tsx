@@ -14,6 +14,7 @@ import { COUNT_PERIODS, KIND_WORDS, listedCodes, RULE_KINDS, sizeNote } from "@/
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 import { FLAG_PARTS } from "@/lib/grants/wizard";
 import { ReviewSources, type SourceItem } from "./review-sources";
+import { TestDataTag } from "./test-data-note";
 
 // The requirement review (grant spec §7.1, §9.8; R2, F2; rulings T19-a, T19-b, T19-c, T19-d, T19-g, T22-a, T22-b). Any member of the agency
 // prepares it: the sources to read (ReviewSources), the funder's eligibility text sentence by sentence, each turned into a rule or marked "no
@@ -329,8 +330,10 @@ function RuleEditor({ i, kind, onKind, codes, cite, errors }: {
 
 // ---------------------------------------------------------------- an owner's or admin's decisions
 
+// testData: the grant is a test record, said beside its name where the list shows it (F4; the requirement review page has the banner)
 export type RuleItem = {
   id: number; grantTitle: string; grantHref: string; quote: string; summary: string; strict: string; cite: { href: string | null; section: string | null }; again: boolean;
+  testData?: boolean;
 };
 
 // The staff rules waiting for a decision (ruling T13-l), each approved or rejected on its own; a rejection needs its note, which the
@@ -347,6 +350,7 @@ export function RuleQueue({ clientId, items, showGrant = true }: { clientId: num
           {items.map((r) => (
             <li key={r.id} className="flex min-w-0 flex-col gap-2 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
               {showGrant && <AppLink href={r.grantHref} className="w-fit text-sm [overflow-wrap:anywhere]">{r.grantTitle}</AppLink>}
+              {showGrant && r.testData && <TestDataTag />}
               <p className="font-medium [overflow-wrap:anywhere]">{r.summary}</p>
               <p className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">&ldquo;{r.quote}&rdquo;</p>
               <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
@@ -390,7 +394,7 @@ function RuleDecision({ clientId, rule, onDone }: { clientId: number; rule: Rule
 
 export type ReviewItem = {
   id: number; grantTitle: string; grantHref: string; reviewHref: string; read: number; total: number; missing: number; resolved: boolean; complete: boolean;
-  note: string | null; saved: string;
+  note: string | null; saved: string; testData?: boolean;
 };
 
 // The requirement reviews waiting for approval. Approve is offered on each; the database refuses one with missing documents (GR007), a
@@ -407,6 +411,7 @@ export function ReviewQueue({ clientId, items, showGrant = true }: { clientId: n
           {items.map((r) => (
             <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
               {showGrant && <AppLink href={r.grantHref} className="w-fit font-medium [overflow-wrap:anywhere]">{r.grantTitle}</AppLink>}
+              {showGrant && r.testData && <TestDataTag />}
               <p className="text-sm">
                 <span className="font-medium">{r.complete ? "Complete" : "Incomplete"}</span>: {r.read} of {r.total} sources read
                 {r.missing > 0 ? `, ${r.missing} could not be got` : ""}; {r.resolved ? "every sentence resolved" : "sentences still to resolve"}.
