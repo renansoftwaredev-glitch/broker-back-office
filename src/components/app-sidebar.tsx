@@ -109,6 +109,8 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
   // group holding the page folded on this page only, until the page changes
   const saved = useSyncExternalStore(watchFolds, readFolds, () => navGroups);
   const [here, setHere] = useState<{ path: string; label: string | null }>({ path: pathname, label: null });
+  // fix round 2 (EN862, N1): a new page forgets it, so coming back (Back, the palette) opens the holding group again
+  if (here.path !== pathname && here.label !== null) setHere({ path: pathname, label: null });
   const foldedHere = here.path === pathname ? here.label : null;
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);

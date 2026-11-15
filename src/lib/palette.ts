@@ -8,7 +8,9 @@ import type { SidebarClient } from "@/lib/shell";
 export const PALETTE_GROUPS = ["Contacts", "Deals", "Workflows", "Clients", "Pages and settings", "Do something"] as const;
 export type PaletteGroup = (typeof PALETTE_GROUPS)[number];
 export type PaletteIcon = "contact" | "deal" | "workflow" | "client" | "page" | "settings" | "plus" | "upload" | "message";
-export type PaletteEntry = { id: string; group: PaletteGroup; label: string; detail?: string; href: string; icon: PaletteIcon; keywords?: string };
+// `keywords`: other words for it (a page's synonyms, a thing to do's verbs); `sentence`: a settings page's one line, read only by whole words
+// and only when nothing else matches (fix round 2, EN862 N2: "add" is not "address", "new" is not "new numbers")
+export type PaletteEntry = { id: string; group: PaletteGroup; label: string; detail?: string; href: string; icon: PaletteIcon; keywords?: string; sentence?: string };
 
 const MAX_QUERY = 100; // palette_search looks at the first 100 characters too
 
@@ -62,7 +64,8 @@ export function pageEntries(ctx: PageContext): PaletteEntry[] {
         detail: `Settings · ${group.label}`,
         href: `${base}/settings/${page.slug}`,
         icon: "settings",
-        keywords: [page.does, OTHER_WORDS[page.label]].filter(Boolean).join(" "),
+        keywords: OTHER_WORDS[page.label],
+        sentence: page.does,
       }),
     ),
   );
@@ -84,33 +87,38 @@ export const clientEntries = (clients: SidebarClient[]): PaletteEntry[] =>
   clients.map((c) => ({ id: `client:${c.id}`, group: "Clients", label: c.name, detail: [c.city, c.pack].filter(Boolean).join(" · "), href: `/clients/${c.id}`, icon: "client" }));
 
 // 0: the name starts with the text; 1: a word of the name does; 2: the name holds it; 3: the detail or another word for it does; 4 (fix
-// round 1, EN860 I2): every word typed starts a word of the name, the detail or the other words ("add contact", "upload csv").
+// round 1, EN860 I2): every word typed starts a word of the name, the detail or the other words ("add contact", "connect google"); 5 (fix
+// round 2, EN862 N2): every word typed is a whole word of the page's sentence ("holidays").
+const LAST_RESORT = 5;
+const lower = (text: string | undefined) => (text ?? "").toLocaleLowerCase("en-US");
 function rank(entry: PaletteEntry, q: string): number | null {
-  const label = entry.label.toLocaleLowerCase("en-US");
+  const label = lower(entry.label);
   if (label.startsWith(q)) return 0;
   if (label.split(/[\s/·-]+/).some((word) => word.startsWith(q))) return 1;
   if (label.includes(q)) return 2;
-  const more = `${entry.detail ?? ""} ${entry.keywords ?? ""}`.toLocaleLowerCase("en-US");
+  const more = `${lower(entry.detail)} ${lower(entry.keywords)}`;
   if (more.includes(q)) return 3;
-  // a thing to do's other words count; a page's sentence (its keywords) is prose ("added up" is not "add"), so only its name and detail
   const typed = q.split(/\s+/);
-  const own = `${label} ${entry.detail ?? ""} ${entry.group === "Do something" ? (entry.keywords ?? "") : ""}`.toLocaleLowerCase("en-US").split(/[\s/·,()-]+/);
+  const own = `${label} ${more}`.split(/[\s/·,()-]+/);
   if (typed.length > 1 && typed.every((word) => own.some((w) => w.startsWith(word)))) return 4;
+  const sentence = lower(entry.sentence).split(/[^\p{L}\p{N}'-]+/u);
+  if (entry.sentence && typed.every((word) => sentence.includes(word))) return LAST_RESORT;
   return null;
 }
 
 /** The entries that match the text, best first. With no text the things to do are all there is; with text they are filtered like the rest
- *  (UI-1, EN858: "lender" offers no unrelated action). */
+ *  (UI-1, EN858: "lender" offers no unrelated action). A page found only by its sentence is offered only when nothing else is (EN862). */
 export function filterEntries(entries: PaletteEntry[], text: string): PaletteEntry[] {
   const q = text.trim().toLocaleLowerCase("en-US");
   if (!q) return entries.filter((e) => e.group === "Do something");
-  return entries
+  const ranked = entries
     .flatMap((entry) => {
       const r = rank(entry, q);
       return r === null ? [] : [{ entry, r }];
     })
-    .sort((a, b) => a.r - b.r)
-    .map(({ entry }) => entry);
+    .sort((a, b) => a.r - b.r);
+  const named = ranked.filter(({ r }) => r < LAST_RESORT);
+  return (named.length > 0 ? named : ranked).map(({ entry }) => entry);
 }
 
 /** The entries in the palette's group order, each group at most `max` long. */
