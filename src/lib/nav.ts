@@ -19,7 +19,7 @@ export type NavItem = {
   below?: boolean;
   also?: string[];
   module?: ModuleKey;
-  count?: "approvals" | "attention" | "unread" | "prospecting";
+  count?: "approvals" | "attention" | "unread" | "prospecting" | "grantReview";
 };
 export type NavGroup = { label: string | null; items: NavItem[] };
 
@@ -66,7 +66,8 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
               { href: `${base}/grants/customers`, label: "Grant customers", icon: Briefcase, below: true, module: "grant_desk" as const },
               ...(grantAdmin
                 ? [
-                    { href: `${base}/grants/review`, label: "Review", icon: ClipboardCheck, below: true, module: "grant_desk" as const },
+                    // Task 22: its count is what waits there for an owner or admin
+                    { href: `${base}/grants/review`, label: "Review", icon: ClipboardCheck, below: true, module: "grant_desk" as const, count: "grantReview" as const },
                     { href: `${base}/grants/sources`, label: "Sources", icon: Database, below: true, module: "grant_desk" as const },
                     // grant spec §10 (Task 12): owners and admins only, as Review and Sources
                     { href: `${base}/grants/retention`, label: "Retention", icon: Archive, module: "grant_desk" as const },

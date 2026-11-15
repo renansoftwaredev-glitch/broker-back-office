@@ -69,7 +69,8 @@ export function grantStatus(r: StatusInput, now: Date): { shown: BaseStatus | "u
     if (r.source_key === "staff") {
       if (r.review_state !== "approved" || r.recheck_due === null || !(new Date(r.recheck_due) >= now)) {
         verification = "unreviewed";
-        reason = r.review_state !== "approved" ? "staff record not approved" : "re-check is due";
+        // Task 22: the Finder shows a pending one as "Unverified: awaiting review" (spec §9.7)
+        reason = r.review_state === "pending" ? "awaiting review" : r.review_state === "rejected" ? "rejected in review" : r.review_state !== "approved" ? "staff record not approved" : "re-check is due";
       }
     } else if (r.last_verified_at === null || !(now.getTime() - new Date(r.last_verified_at).getTime() <= STALE_MS)) {
       verification = "stale";

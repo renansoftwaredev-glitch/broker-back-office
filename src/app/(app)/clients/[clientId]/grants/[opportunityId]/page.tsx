@@ -102,6 +102,16 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
           <StatusBadge status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />
           <p className="text-sm">{program ? "A program, not an opportunity: it has no deadline of its own." : deadlineSourceWords(input, r)}</p>
           {r.close_date_text && <p className="text-sm text-muted-foreground">The source&apos;s own words: “{plainText(r.close_date_text)}”</p>}
+          {r.source_key === "staff" && (
+            // Task 22 (spec §9.7): a grant entered by hand, and its owner's or admin's review with the note its author reads
+            <p className="text-sm [overflow-wrap:anywhere]">
+              {r.review_state === "approved"
+                ? `Approved by an owner or admin${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note}` : "."}${r.recheck_due ? ` Its re-check is due ${dayIn(r.recheck_due, client.timezone)}.` : ""}`
+                : r.review_state === "rejected"
+                  ? `Rejected in review${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note}` : "."}`
+                  : "Entered by staff and waiting for an owner's or admin's review against its official page."}
+            </p>
+          )}
           <div className="border-t pt-4">
             {closed ? (
               <div className="flex flex-col gap-1">
@@ -195,6 +205,12 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
               ? `Requirements reviewed for this version${review.reviewed_at ? ` on ${dayIn(review.reviewed_at, client.timezone)}` : ""}, approved on ${dayIn(review.approved_at, client.timezone)}${review.outcome === "complete" ? "" : " as incomplete"}.`
               : `A requirements review of this version is saved${review.reviewed_at ? ` (${dayIn(review.reviewed_at, client.timezone)})` : ""} and waits for an owner's or admin's approval.`}
         </p>
+        {/* Task 22 (spec §9.8): the review is done for grants a customer is checked against, or the agency's own staff-entered grant */}
+        {(applications.length > 0 || r.owner_agency_id === client.agency_id) && (
+          <AppLink href={`${base}/${r.id}/requirements`} className="w-fit text-sm font-medium">
+            {review?.approved_at ? "Open the requirement review" : "Review the official requirements"}
+          </AppLink>
+        )}
       </Section>
 
       <Section id="requirements" title="Requirements">

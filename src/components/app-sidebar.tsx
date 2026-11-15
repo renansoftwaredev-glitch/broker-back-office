@@ -11,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, menuHome, type NavItem } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
-import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
+import { askAttention, askGrantReview, askProspecting, askUnread } from "@/lib/shell-client";
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
@@ -50,7 +50,8 @@ let refreshedList: SidebarClient[] | null | undefined;
 // "conversations:changed" event). A failed read shows no count, never a wrong one.
 const asked = new Map<string, { key: string; count: Promise<number> }>();
 // Task R6b-4 (carry C231): the Prospecting count, asked only in Trifecta's own account (`on`)
-const ASK = { attention: askAttention, unread: askUnread, prospecting: askProspecting } as const;
+// grant Task 22: the grants Review count, asked only of owners and admins of a funding client
+const ASK = { attention: askAttention, unread: askUnread, prospecting: askProspecting, grantReview: askGrantReview } as const;
 function useShellCount(what: keyof typeof ASK, id: number | undefined, pathname: string, on = true): number {
   const [count, setCount] = useState<{ id: number; n: number } | null>(null);
   const [changed, setChanged] = useState(0);
@@ -95,6 +96,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const attentionCount = useShellCount("attention", id, pathname);
   const unreadCount = useShellCount("unread", id, pathname);
   const prospectingCount = useShellCount("prospecting", id, pathname, client?.trifecta === true);
+  const grantReviewCount = useShellCount("grantReview", id, pathname, client?.packKey === "funding" && client?.admin === true);
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
   // brings the list, and with it the name in the switcher. A list already read for this address needs none, unless it could not be read.
@@ -122,7 +124,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
     icon: item.icon,
     current: item.href === home?.href ? currentOf(item, pathname) : undefined,
     count: item.count === "approvals" ? (client?.approvals ?? 0) : item.count === "attention" ? attentionCount : item.count === "unread" ? unreadCount
-      : item.count === "prospecting" ? prospectingCount : 0,
+      : item.count === "prospecting" ? prospectingCount : item.count === "grantReview" ? grantReviewCount : 0,
     countWords: item.count === "attention" ? "need attention" : item.count === "unread" ? "unread" : "waiting",
   });
   const groups = menu.map((g) => ({ label: g.label, items: g.items.map(draw) })).filter((g) => g.items.length > 0);

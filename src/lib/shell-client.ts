@@ -12,5 +12,6 @@ async function ask<T>(body: ShellRequest): Promise<T> {
 export const askAttention = async (clientId: number) => (await ask<{ count: number }>({ what: "attention", clientId })).count;
 export const askUnread = async (clientId: number) => (await ask<{ count: number }>({ what: "unread", clientId })).count;
 export const askProspecting = async (clientId: number) => (await ask<{ count: number }>({ what: "prospecting", clientId })).count;
+export const askGrantReview = async (clientId: number) => (await ask<{ count: number }>({ what: "grantReview", clientId })).count;
 export const askWorkflows = async (clientId: number) => (await ask<{ workflows: { id: number; name: string }[] }>({ what: "workflows", clientId })).workflows;
 export const askSearch = async (clientId: number | null, q: string) => (await ask<{ entries: PaletteEntry[] }>({ what: "search", clientId, q })).entries;

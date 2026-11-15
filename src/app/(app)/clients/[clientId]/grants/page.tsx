@@ -60,6 +60,12 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
         title="Grant Finder"
         intro="Federal grants from Grants.gov and SAM.gov. Each shows its status from its last check against the source, its deadline as the funder states it, and where it comes from."
         meta={total > 0 ? plural(total, query.other_types ? "record" : "grant") : undefined}
+        actions={
+          // Task 22 (spec §9.7): a grant the federal sources do not carry, entered by any member and reviewed by an owner or admin
+          <Link href={`${base}/new`} className={buttonVariants({ variant: "outline" })}>
+            Add a grant manually
+          </Link>
+        }
       />
       {failing.map((s) => (
         <p key={s.key} className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">

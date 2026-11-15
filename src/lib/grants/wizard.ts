@@ -93,6 +93,10 @@ export const ENTITY_WORDS: Record<EntityType, string> = {
   other: "Other",
 };
 
+// Task 22: the counting periods a head count's "What it counts" and a size rule's period both offer; the size check compares the two by
+// their words (rulings T19-f, T19-g), so the same choices on both forms make them match
+export const COUNT_PERIODS = ["Average of the last 24 months", "Average of the last 12 months", "Count on the day of application"] as const;
+
 // The parts of the two yes-or-no keys, as facts.ts's schemas name them, with their words.
 export const FLAG_PARTS: Record<"registrations" | "certifications", Record<string, string>> = {
   registrations: { sam_gov: "Active in SAM.gov", grants_gov: "Registered in Grants.gov", state_good_standing: "In good standing with the state" },

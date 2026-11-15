@@ -28,3 +28,30 @@ export function zonedWords(at: Date, tz: string): string {
 // "Nov 20, 2026" for a YYYY-MM-DD date.
 export const dateWords = (date: string): string =>
   new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
+
+// Task 22 (F2): the zones a deadline staff enter can be stated in: the US zones, then UTC (the manual-grant form and the requirement
+// review's "Funder's stated deadline"). Each is an IANA name the database's zone check takes.
+export const DEADLINE_ZONES: readonly (readonly [string, string])[] = [
+  ["America/New_York", "Eastern (New York)"],
+  ["America/Chicago", "Central (Chicago)"],
+  ["America/Denver", "Mountain (Denver)"],
+  ["America/Phoenix", "Mountain, no daylight saving (Phoenix)"],
+  ["America/Los_Angeles", "Pacific (Los Angeles)"],
+  ["America/Anchorage", "Alaska (Anchorage)"],
+  ["America/Adak", "Hawaii-Aleutian (Adak)"],
+  ["Pacific/Honolulu", "Hawaii (Honolulu)"],
+  ["America/Puerto_Rico", "Atlantic (Puerto Rico, U.S. Virgin Islands)"],
+  ["Pacific/Guam", "Chamorro (Guam, Northern Mariana Islands)"],
+  ["Pacific/Pago_Pago", "Samoa (American Samoa)"],
+  ["UTC", "UTC"],
+];
+export const isDeadlineZone = (tz: string): boolean => DEADLINE_ZONES.some(([id]) => id === tz);
+
+// An instant's wall-clock date ("YYYY-MM-DD") and time ("HH:mm") in an IANA zone: what a saved deadline shows in its form again.
+export function zonedParts(at: string, tz: string): { date: string; time: string } {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date(at)).map((p) => [p.type, p.value]),
+  );
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+}

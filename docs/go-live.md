@@ -478,6 +478,7 @@ Each job is listed once, `active` = `true`:
 | `grants-jobs-trim` | `30 5 * * *` | Finished grant jobs (done or failed) over 30 days old go (grants Task 18) |
 | `grants-recheck-retry` | `0 7 * * *` | Queues again the eligibility re-checks that failed in the last two days, of applications still open with no check since, and of changed grant records (at most 500 each; grants Task 20) |
 | `grants-sam-daily` | `30 7 * * *` | Queues the day's SAM.gov Assistance Listings sync; without `SAM_API_KEY` the source shows Unavailable, "Key not set" (grants Task 18) |
+| `grants-staff-recheck-due` | `0 13 * * *` | Tells the author of each staff-entered grant past its 30-day re-check, once per due date; the Review page lists it too (grants Task 22) |
 | `grants-sync-daily` | `0 7 * * *` | Queues page 1 of the day's Grants.gov sync; each page queues the next, and the last one re-reads records that left the search (grants Task 18) |
 | `grants-worker` | `* * * * *` | Runs the grant jobs that are due (fact extraction, the Grants.gov and SAM.gov syncs), only while one is due (section 3; grants Task 5) |
 | `health-check` | `*/15 * * * *` | The health check of step (h) |

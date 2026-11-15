@@ -2239,14 +2239,14 @@ isOneToOne: false
                   ]
                 },"grant_requirements": {
                   Row: {
-                    "approved_hash": string | null,"citation_section": string | null,"citation_url": string,"created_at": string,"created_by": string | null,"derived_from_hash": string | null,"id": number,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id": number | null,"requirement_text": string,"review_state": string,"reviewed_at": string | null,"reviewed_by": string | null,"rule": NonNullable<Json>,"severity": string,"updated_at": string
+                    "approved_hash": string | null,"citation_section": string | null,"citation_url": string,"created_at": string,"created_by": string | null,"derived_from_hash": string | null,"id": number,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id": number | null,"requirement_text": string,"review_note": string | null,"review_state": string,"reviewed_at": string | null,"reviewed_by": string | null,"rule": NonNullable<Json>,"severity": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_hash"?: string | null,"citation_section"?: string | null,"citation_url": string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id"?: number | null,"requirement_text": string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
+                    "approved_hash"?: string | null,"citation_section"?: string | null,"citation_url": string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id"?: number | null,"requirement_text": string,"review_note"?: string | null,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "approved_hash"?: string | null,"citation_section"?: string | null,"citation_url"?: string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind"?: string,"opportunity_id"?: number,"origin"?: string,"owner_agency_id"?: number | null,"requirement_text"?: string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
+                    "approved_hash"?: string | null,"citation_section"?: string | null,"citation_url"?: string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind"?: string,"opportunity_id"?: number,"origin"?: string,"owner_agency_id"?: number | null,"requirement_text"?: string,"review_note"?: string | null,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -6261,6 +6261,9 @@ isOneToOne: false
                            },
 "grant_retention_policy_save":
 { Args: { "p_active": boolean,"p_agency_id": number,"p_applies_kind": string,"p_applies_stage"?: string,"p_applies_to": string,"p_basis": string,"p_citation": string,"p_citation_url": string,"p_name": string,"p_period_months": number,"p_policy_id": number,"p_starts_on_event": string }; Returns: number
+                           },
+"grant_review_counts":
+{ Args: { "p_client_id": number }; Returns: Json
                            },
 "grant_scan_status":
 { Args: { "p_document_id": number }; Returns: string

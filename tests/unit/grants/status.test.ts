@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEADLINE_ZONES, isDeadlineZone, zonedParts } from "@/lib/grants/time";
 import { deadlineWords, effectiveDeadline, grantStatus, readiness, STATUS_WORDS, unknownTimeWindow, zonedInstant, type StatusInput } from "@/lib/grants/status";
 
 const now = new Date("2026-11-13T12:00:00Z");
@@ -51,6 +52,9 @@ describe("grantStatus: spec section 6 rows", () => {
   it("Unverified: staff record pending, rejected, or past its re-check", () => {
     for (const review_state of ["pending", "rejected", null] as const) expect(grantStatus(staff({ review_state }), now)).toMatchObject({ shown: "unverified", underlying: "open", verification: "unreviewed" });
     expect(grantStatus(staff({ recheck_due: iso(1) }), now)).toMatchObject({ shown: "unverified", verification: "unreviewed" });
+    // Task 22: why, in the Finder's words (spec §9.7, "Unverified: awaiting review")
+    expect([grantStatus(staff({ review_state: "pending" }), now).reason, grantStatus(staff({ review_state: "rejected" }), now).reason, grantStatus(staff({ recheck_due: iso(1) }), now).reason])
+      .toEqual(["awaiting review", "rejected in review", "re-check is due"]);
   });
   it("Unverified with a reason when posted with no close date and not rolling", () => expect(grantStatus(posted(null), now)).toMatchObject({ shown: "unverified", underlying: "open", verification: "no_close_date", reason: "no close date stated" }));
 });
@@ -149,4 +153,15 @@ describe("fix round 1", () => {
 
 describe("STATUS_WORDS", () => {
   it("has the exact words", () => expect(STATUS_WORDS).toEqual({ open: "Open", upcoming: "Upcoming", closed: "Closed", historical: "Historical", program_only: "Program only", unverified: "Unverified", test_data: "Test data: not a real funding opportunity" }));
+});
+
+// Task 22: a saved deadline shows in its form again as the funder stated it, also on the days the clocks change
+describe("zonedParts", () => {
+  it("reads back the date and time zonedInstant made, in the deadline's zone", () => {
+    for (const [date, time, tz] of [["2026-11-01", "01:30", "America/New_York"], ["2027-03-14", "17:00", "America/Chicago"], ["2026-12-31", "23:59", "Pacific/Guam"], ["2026-06-01", "00:00", "UTC"]] as const) {
+      expect(zonedParts(zonedInstant(date, time, tz).toISOString(), tz)).toEqual({ date, time });
+    }
+    expect(DEADLINE_ZONES.every(([tz]) => isDeadlineZone(tz))).toBe(true);
+    expect(isDeadlineZone("EST")).toBe(false);
+  });
 });

@@ -1,0 +1,109 @@
+import { notFound } from "next/navigation";
+import { AppLink } from "@/components/app-link";
+import { Section } from "@/components/contact-sections";
+import { GrantQueue } from "@/components/grants/manual-grant-form";
+import { type ReviewItem, ReviewQueue, type RuleItem, RuleQueue } from "@/components/grants/requirement-editor";
+import { NotInPlan } from "@/components/not-in-plan";
+import { PageHeader } from "@/components/page-header";
+import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { dayIn, plural } from "@/lib/format";
+import { loadReviewQueue } from "@/lib/grants/data";
+import { ruleSummary } from "@/lib/grants/rule-form";
+import { httpsUrl, plainText } from "@/lib/grants/search";
+import { reviewSources } from "@/lib/grants/sentences";
+import { dateWords } from "@/lib/grants/time";
+import { moduleOn } from "@/lib/plans/entitlements";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "Review" };
+
+const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+
+// Review (grant spec §3.3, §8, §9.7, §9.8, §10; rulings T12-d, T13-l, T22-a): what waits for the agency's owners and admins, as the menu's
+// count counts it (grant_review_counts). Grants entered by hand, each approved or rejected with a note after its official page is checked;
+// staff rules, each decided on its own (a rejection's note reaches its author); requirement reviews of a grant's current version, approved
+// here (the database refuses while official documents are missing, a rule waits or the grant changed, in GR007's, GR012's and GR013's words);
+// grants entered by hand past their 30-day re-check; and the client's documents due for disposal (loadDueForDisposal exactly), confirmed on
+// Retention. Owners and admins only: staff get the house 404 before the plan is read, as on Retention; a client off the funding pack is a
+// 404 and one without the grant desk the locked page.
+export default async function ReviewPage({ params }: PageProps<"/clients/[clientId]/grants/review">) {
+  const client = await getClient(parseId((await params).clientId));
+  if (client.pack_key !== "funding") notFound();
+  const admin = canManageBilling(await getMemberRoles(), client.agency_id);
+  if (!admin) notFound();
+  if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
+  const q = await loadReviewQueue(await createServerSupabase(), client.agency_id, client.id);
+  const base = `/clients/${client.id}/grants`;
+  const day = (iso: string | null) => (iso ? dayIn(iso, client.timezone) : "");
+
+  const rules: RuleItem[] = q.rules.map((r) => ({
+    id: r.id, grantTitle: plainText(r.title), grantHref: `${base}/${r.opportunity_id}/requirements`, quote: r.requirement_text, summary: ruleSummary(r.kind, r.rule),
+    strict: r.severity === "adjustable" || r.kind === "request_range" ? "Can be adjusted" : "Must be met",
+    cite: { href: httpsUrl(r.citation_url), section: r.citation_section }, again: r.review_state === "approved",
+  }));
+  const reviews: ReviewItem[] = q.reviews.map((r) => ({
+    id: r.id, grantTitle: plainText(r.grant.title), grantHref: `${base}/${r.opportunity_id}`, reviewHref: `${base}/${r.opportunity_id}/requirements`,
+    read: count(r.sources_read), total: reviewSources(r.grant).length, missing: count(r.missing_sources), resolved: r.eligibility_text_resolved,
+    complete: r.outcome === "complete", note: r.outcome_note, saved: day(r.reviewed_at),
+  }));
+  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Review"
+        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote, requirement reviews to approve, grants due for their 30-day re-check and documents due for disposal."
+        meta={waiting > 0 ? `${plural(waiting, "item")} waiting` : "Nothing waiting"}
+      />
+
+      <Section id="grants" title={`Grants waiting for review (${q.grants.length})`}>
+        <p className="text-sm text-muted-foreground">Open each official page and check the grant against it. Approving verifies it for 30 days; rejecting tells its author why.</p>
+        <GrantQueue
+          clientId={client.id}
+          items={q.grants.map((g) => ({ id: g.id, title: plainText(g.title), funder: g.funder_name ? plainText(g.funder_name) : null, officialUrl: httpsUrl(g.official_url), when: `Entered ${day(g.created_at)}` }))}
+          empty="No grant entered by hand waits for review."
+        />
+      </Section>
+
+      <Section id="rules" title={`Rules waiting for a decision (${rules.length})`}>
+        <p className="text-sm text-muted-foreground">Each rule quotes the funder&apos;s sentence it comes from. Check the rule says what the sentence says.</p>
+        <RuleQueue clientId={client.id} items={rules} />
+      </Section>
+
+      <Section id="reviews" title={`Requirement reviews waiting for approval (${reviews.length})`}>
+        <p className="text-sm text-muted-foreground">Approve a review once every official source is read and every rule on its grant is decided. Every open application on the grant is then checked again.</p>
+        <ReviewQueue clientId={client.id} items={reviews} />
+      </Section>
+
+      <Section id="rechecks" title={`Re-checks due (${q.rechecks.length})`}>
+        <p className="text-sm text-muted-foreground">Grants entered by hand show Unverified once 30 days pass since their review. Check the official page again, then approve or reject.</p>
+        <GrantQueue
+          clientId={client.id}
+          again
+          items={q.rechecks.map((g) => ({ id: g.id, title: plainText(g.title), funder: g.funder_name ? plainText(g.funder_name) : null, officialUrl: httpsUrl(g.official_url), when: `Re-check due ${day(g.recheck_due)}` }))}
+          empty="No grant is due for its re-check."
+        />
+      </Section>
+
+      <Section id="disposals" title={`Documents due for disposal (${q.disposals.length})`}>
+        {q.disposals.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No grant document of this client is due for disposal.</p>
+        ) : (
+          <>
+            <ul className="flex flex-col">
+              {q.disposals.map((d) => (
+                <li key={d.vault_document_id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                  <span className="font-medium [overflow-wrap:anywhere]">{d.file_name}</span>
+                  <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{d.company}{d.keep_until ? ` · kept until ${dateWords(d.keep_until)}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-sm">
+              Confirm each disposal, with your note, on <AppLink href={`${base}/retention`}>Retention</AppLink>.
+            </p>
+          </>
+        )}
+      </Section>
+    </div>
+  );
+}

@@ -375,21 +375,39 @@ const kind = <S extends z.ZodType>(schema: S, check: (rule: z.infer<S>, ctx: Com
   return parsed.success ? check(parsed.data, ctx) : ruleGap("This rule could not be read", null, "Correct this rule's parameters");
 };
 
+// Each kind's rule as the engine reads it: the staff rule form (Task 22, rule-form.ts) writes exactly these shapes.
+export const RULE_SCHEMAS = {
+  applicant_type: CodesSchema,
+  small_business_size: SizeSchema,
+  for_profit: z.object({ for_profit: z.boolean() }),
+  location: z.object({ states: z.array(z.enum(STATES)).min(1), basis: z.enum(["state", "service_area"]).default("state") }),
+  naics: z.object({ prefixes: z.array(z.string().regex(/^[0-9]{2,6}$/)).min(1) }),
+  max_employees: z.object({ max: z.number().int().min(0) }),
+  min_years: z.object({ years: z.number().int().min(0).max(200) }),
+  min_revenue: z.object({ cents }),
+  max_revenue: z.object({ cents }),
+  certification: z.object({ name: flagName("certifications") }),
+  registration: z.object({ name: flagName("registrations") }),
+  cost_share: z.object({ required: z.literal(true).optional(), share_pct: z.number().positive().max(1000).optional() }),
+  request_range: z.object({ floor_cents: cents.nullish(), ceiling_cents: cents.nullish() }).refine((r) => r.floor_cents != null || r.ceiling_cents != null),
+  other: z.object({}),
+} satisfies Record<RequirementKind, z.ZodType>;
+
 const CHECKS: Record<RequirementKind, (rule: unknown, ctx: CompareContext) => Comparison> = {
-  applicant_type: kind(z.object({ codes: z.array(z.string().regex(/^\d{2}$/)).min(1) }), applicantType),
-  small_business_size: kind(SizeSchema, size),
-  for_profit: kind(z.object({ for_profit: z.boolean() }), forProfit),
-  location: kind(z.object({ states: z.array(z.enum(STATES)).min(1), basis: z.enum(["state", "service_area"]).default("state") }), location),
-  naics: kind(z.object({ prefixes: z.array(z.string().regex(/^[0-9]{2,6}$/)).min(1) }), naics),
-  max_employees: kind(z.object({ max: z.number().int().min(0) }), maxEmployees),
-  min_years: kind(z.object({ years: z.number().int().min(0).max(200) }), minYears),
-  min_revenue: kind(z.object({ cents }), revenue(true)),
-  max_revenue: kind(z.object({ cents }), revenue(false)),
-  certification: kind(z.object({ name: flagName("certifications") }), flag("certifications")),
-  registration: kind(z.object({ name: flagName("registrations") }), flag("registrations")),
-  cost_share: kind(z.object({ required: z.literal(true).optional(), share_pct: z.number().positive().max(1000).optional() }), costShare),
-  request_range: kind(z.object({ floor_cents: cents.nullish(), ceiling_cents: cents.nullish() }).refine((r) => r.floor_cents != null || r.ceiling_cents != null), requestRange),
-  other: kind(z.object({}), other),
+  applicant_type: kind(RULE_SCHEMAS.applicant_type, applicantType),
+  small_business_size: kind(RULE_SCHEMAS.small_business_size, size),
+  for_profit: kind(RULE_SCHEMAS.for_profit, forProfit),
+  location: kind(RULE_SCHEMAS.location, location),
+  naics: kind(RULE_SCHEMAS.naics, naics),
+  max_employees: kind(RULE_SCHEMAS.max_employees, maxEmployees),
+  min_years: kind(RULE_SCHEMAS.min_years, minYears),
+  min_revenue: kind(RULE_SCHEMAS.min_revenue, revenue(true)),
+  max_revenue: kind(RULE_SCHEMAS.max_revenue, revenue(false)),
+  certification: kind(RULE_SCHEMAS.certification, flag("certifications")),
+  registration: kind(RULE_SCHEMAS.registration, flag("registrations")),
+  cost_share: kind(RULE_SCHEMAS.cost_share, costShare),
+  request_range: kind(RULE_SCHEMAS.request_range, requestRange),
+  other: kind(RULE_SCHEMAS.other, other),
 };
 
 // T19-c: a hard applicant rule allowing 22 but not 23 makes every size rule only the definition of small, with no finding of its own

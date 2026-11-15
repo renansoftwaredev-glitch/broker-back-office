@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { FACT_CATALOGUE, type FactKey, STATES } from "@/lib/grants/facts";
-import { ENTITY_OPTIONS, FIELDS, FLAG_PARTS } from "@/lib/grants/wizard";
+import { COUNT_PERIODS, ENTITY_OPTIONS, FIELDS, FLAG_PARTS } from "@/lib/grants/wizard";
 
 // One input per fact catalogue key (grant spec §4.2.1, Task 10), by its input kind (src/lib/grants/wizard.ts, which reads the inputs back
 // as the key's typed value with readAnswer). Inputs are named "<key>" or "<key>.<part>", after `prefix` (an evidence row's edit form,
@@ -66,7 +66,13 @@ export function FactField({ factKey, prefix = "", values, error }: { factKey: Fa
       return (
         <Group id={id()} label={label} hint={hint} error={error}>
           <TextField label="Number" {...part("count")} inputMode="numeric" autoComplete="off" />
-          <TextField label="What it counts" {...part("basis")} autoComplete="off" maxLength={200} placeholder="Average of the last 24 months" />
+          <TextField label="What it counts" {...part("basis")} autoComplete="off" maxLength={200} placeholder="Average of the last 24 months" list={`${id()}-periods`} />
+          {/* Task 22: the size rule offers the same words, which the size check compares (T19-f, T19-g) */}
+          <datalist id={`${id()}-periods`}>
+            {COUNT_PERIODS.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
         </Group>
       );
     case "flags":

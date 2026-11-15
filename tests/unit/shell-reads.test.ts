@@ -26,3 +26,12 @@ test("Trifecta's own account: the Ready leads plus the follow-ups in To review, 
   expect(fake.one("rpc.outreach_review_queue").payload).toEqual({ p_client_id: 7, p_limit: 0 });
   expect(fake.one("outbound_leads.select").filters).toEqual([["eq", "client_id", 7], ["eq", "state", "ready"]]);
 });
+
+// Grant intelligence Task 22 (spec §3.3; carried from Task 8): the Review item's count, owners and admins only (the sidebar asks only for them;
+// the database refuses anyone else, GR004): what waits on the Review page, in one read
+test("the Review count sums what waits on the Review page, in one read", async () => {
+  fake.ok("rpc.grant_review_counts", { grants: 1, rules: 2, reviews: 1, rechecks: 0, disposals: 3 });
+  expect(await readShell({ what: "grantReview", clientId: 7 })).toEqual({ count: 7 });
+  expect(fake.one("rpc.grant_review_counts").payload).toEqual({ p_client_id: 7 });
+  expect(fake.calls.map((c) => c.key)).toEqual(["rpc.grant_review_counts"]);
+});

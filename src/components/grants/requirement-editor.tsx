@@ -1,0 +1,444 @@
+"use client";
+
+import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { AppLink } from "@/components/app-link";
+import { Section } from "@/components/contact-sections";
+import { FocusedError } from "@/components/focused-error";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+import { useSubmit } from "@/components/use-submit";
+import { Button } from "@/components/ui/button";
+import { approveRequirementReview, decideRule, saveRequirementReview } from "@/lib/actions/grant-reviews";
+import { APPLICANT_CODES } from "@/lib/grants/codes";
+import type { RequirementKind } from "@/lib/grants/eligibility/types";
+import { COUNT_PERIODS, KIND_WORDS, listedCodes, RULE_KINDS, sizeNote } from "@/lib/grants/rule-form";
+import { DEADLINE_ZONES } from "@/lib/grants/time";
+import { FLAG_PARTS } from "@/lib/grants/wizard";
+import { ReviewSources, type SourceItem } from "./review-sources";
+
+// The requirement review (grant spec §7.1, §9.8; R2, F2; rulings T19-a, T19-b, T19-c, T19-d, T19-g, T22-a, T22-b). Any member of the agency
+// prepares it: the sources to read (ReviewSources), the funder's eligibility text sentence by sentence, each turned into a rule or marked "no
+// requirement" (its quote is saved), the funder's stated deadline and a note. A sentence a rule of the agency already quotes shows that rule
+// and its state; a rejected rule shows the note its author reads, and the sentence is open again. Saving adds the new rules (pending until an
+// owner or admin decides each) and saves the review, which then waits for approval. RuleQueue and ReviewQueue are the owner's and admin's
+// decisions, here and on the Review page.
+
+export type SentenceItem = {
+  quote: string;
+  resolution: "open" | "none" | "existing";
+  rules: { id: number; summary: string; state: string }[];
+  rejected: { id: number; summary: string; note: string | null }[];
+};
+export type Deadline = { date: string; time: string; tz: string; quote: string; url: string };
+type Resolution = "open" | "rule" | "none";
+
+const RESOLUTIONS: readonly [Resolution, string][] = [["open", "Not resolved yet"], ["rule", "It sets a rule"], ["none", "No requirement"]];
+const DEADLINE_KEYS = ["date", "time", "tz", "quote", "url"] as const;
+
+export function RequirementEditor({ clientId, opportunityId, sources, sentences, codes, deadline, outcomeNote, today }: {
+  clientId: number;
+  opportunityId: number;
+  sources: SourceItem[];
+  sentences: SentenceItem[];
+  codes: string[];
+  deadline: Deadline;
+  outcomeNote: string;
+  today: string;
+}) {
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [resolutions, setResolutions] = useState<Resolution[]>(sentences.map((s) => (s.resolution === "none" ? "none" : "open")));
+  const [kinds, setKinds] = useState<(RequirementKind | "")[]>(sentences.map(() => ""));
+  const [status, setStatus] = useState("");
+  const cite = sources.flatMap((s, i) => (s.link ? [{ index: i, name: s.name }] : []));
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    const get = (name: string) => String(form.get(name) ?? "");
+    const fieldsOf = (i: number) => {
+      const prefix = `s${i}-f-`;
+      const out: Record<string, string> = {};
+      for (const [key, value] of form.entries()) if (key.startsWith(prefix) && key !== `${prefix}codes`) out[key.slice(prefix.length)] = String(value);
+      out.codes = form.getAll(`${prefix}codes`).map(String).join(",");
+      return out;
+    };
+    setStatus("");
+    const saved = await submit(() =>
+      saveRequirementReview({
+        client_id: clientId,
+        opportunity_id: opportunityId,
+        sources: sources.map((s, i) => ({
+          index: i, url: s.url, state: (get(`src-${i}-state`) || "unread") as "unread", retrieved_on: get(`src-${i}-retrieved_on`), reason: get(`src-${i}-reason`),
+        })),
+        sentences: sentences.flatMap((s, i) => s.resolution === "existing" ? [] : [{
+          index: i,
+          quote: s.quote,
+          resolution: resolutions[i]!,
+          ...(kinds[i] ? { kind: kinds[i] as RequirementKind } : {}),
+          severity: get(`s${i}-severity`) === "adjustable" ? "adjustable" as const : "hard" as const,
+          fields: fieldsOf(i),
+          source: Number(get(`s${i}-source`) || cite[0]?.index || 0),
+          section: get(`s${i}-section`),
+        }]),
+        outcome_note: get("review-note"),
+        deadline: Object.fromEntries(DEADLINE_KEYS.map((k) => [k, get(`dl-${k}`)])) as Deadline,
+      }),
+    );
+    if (saved) setStatus("Saved. An owner or admin approves it on Review once every source is read and every sentence is resolved.");
+  }
+
+  const problems = Object.keys(fieldErrors).length;
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex min-w-0 flex-col gap-6">
+      <datalist id="count-periods">
+        {COUNT_PERIODS.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+      <Section id="sources" title="Sources to read">
+        <p className="text-sm text-muted-foreground">Read each one in full. The review is complete only when every source is read; one you could not get keeps every check at Needs verification.</p>
+        <ReviewSources sources={sources} today={today} errors={fieldErrors} />
+      </Section>
+
+      <Section id="sentences" title="Eligibility text, sentence by sentence">
+        {sentences.length === 0 ? (
+          <p className="text-sm text-muted-foreground">The record gives no eligibility text. The sources above still have to be read.</p>
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">Each sentence becomes a rule, quoted as the funder wrote it, or is marked as setting no requirement. Rules wait for an owner&apos;s or admin&apos;s decision.</p>
+            <ol className="flex flex-col">
+              {sentences.map((s, i) => (
+                <li key={i} className="border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
+                  <fieldset className="flex min-w-0 flex-col gap-3">
+                    <legend className="flex min-w-0 flex-col gap-1">
+                      <span className="meta">Sentence {i + 1}:</span>{" "}
+                      <span className="max-w-[75ch] font-medium [overflow-wrap:anywhere]">&ldquo;{s.quote}&rdquo;</span>
+                    </legend>
+                    {s.rejected.map((r) => (
+                      <p key={r.id} className="rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
+                        A rule for this sentence was rejected ({r.summary}){r.note ? `: ${r.note}` : "."}
+                      </p>
+                    ))}
+                    {s.resolution === "existing" ? (
+                      <ul className="flex flex-col gap-1 text-sm">
+                        {s.rules.map((r) => (
+                          <li key={r.id}>
+                            <span className="font-medium">{r.summary}</span> <span className="text-muted-foreground">· {r.state}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap gap-x-5 gap-y-1">
+                          {RESOLUTIONS.map(([value, words]) => (
+                            <label key={value} className="flex min-h-8 items-center gap-2 text-sm">
+                              <input type="radio" name={`s${i}-resolution`} value={value} checked={resolutions[i] === value}
+                                onChange={() => setResolutions((all) => all.map((v, j) => (j === i ? value : v)))} className="size-4 shrink-0" />
+                              {words}
+                            </label>
+                          ))}
+                        </div>
+                        {resolutions[i] === "rule" && (
+                          <RuleEditor i={i} kind={kinds[i] ?? ""} onKind={(k) => setKinds((all) => all.map((v, j) => (j === i ? k : v)))} codes={codes} cite={cite} errors={fieldErrors} />
+                        )}
+                      </>
+                    )}
+                  </fieldset>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </Section>
+
+      <Section id="deadline" title="Funder's stated deadline">
+        <p className="text-sm text-muted-foreground">
+          Only when the official documents state the deadline&apos;s time: it is kept with its zone and quote, and it decides the grant&apos;s status for
+          your agency. Leave every field blank otherwise.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <TextField label="Date" id="dl-date" type="date" defaultValue={deadline.date} error={fieldErrors["deadline.date"]} />
+          <TextField label="Time" id="dl-time" type="time" defaultValue={deadline.time} error={fieldErrors["deadline.time"]} />
+          <SelectField label="Time zone" id="dl-tz" defaultValue={deadline.tz} error={fieldErrors["deadline.tz"]}>
+            <option value="">Choose the time zone</option>
+            {DEADLINE_ZONES.map(([tz, words]) => (
+              <option key={tz} value={tz}>
+                {words}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+        <TextField label="The funder's words" id="dl-quote" defaultValue={deadline.quote} maxLength={1000} autoComplete="off" error={fieldErrors["deadline.quote"]}
+          hint="Quoted from the document, such as: Applications must be received by 11:59 PM Eastern Time on March 3, 2027." />
+        <TextField label="Page that says it (https)" id="dl-url" type="url" defaultValue={deadline.url} autoComplete="off" error={fieldErrors["deadline.url"]} />
+      </Section>
+
+      <Section id="note" title="Note">
+        <TextAreaField label="Note on the review (optional)" id="review-note" defaultValue={outcomeNote} maxLength={2000} error={fieldErrors.outcome_note}
+          hint="Anything the approver should know, such as why a source could not be got." />
+      </Section>
+
+      <FocusedError id="review-error" message={problems > 0 ? `${error ?? "Check the highlighted fields."} ${problems === 1 ? "One field needs" : `${problems} fields need`} a change.` : error} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" focusableWhenDisabled disabled={busy}>
+          {busy ? "Saving…" : "Save the review"}
+        </Button>
+        <p role="status" className="text-sm empty:sr-only">{status}</p>
+      </div>
+    </form>
+  );
+}
+
+// One sentence's rule: what it requires, that kind's fields (named s<n>-f-<field>, as rulesFromFields reads them), how strict it is and
+// where it says so. The form states what each choice means for the check: the record's listed codes stay under code 25 (T19-b), a size
+// rule under only 22 or 23 defines "small" (T19-c), cost sharing and a share are two rules (T19-d), an award range never decides (T19-a),
+// and a hard Other rule stays at Needs verification (T22-b).
+function RuleEditor({ i, kind, onKind, codes, cite, errors }: {
+  i: number; kind: RequirementKind | ""; onKind: (kind: RequirementKind | "") => void; codes: string[]; cite: { index: number; name: string }[]; errors: Record<string, string>;
+}) {
+  const at = (field: string) => `s${i}-f-${field}`;
+  const err = (field: string) => errors[`sentences.${i}.${field}`];
+  const field = (label: string, name: string, more: Partial<Parameters<typeof TextField>[0]> = {}) => (
+    <TextField label={label} id={at(name)} autoComplete="off" error={err(name)} {...more} />
+  );
+  const listed = listedCodes(codes);
+  const note = (text: string) => <p className="text-sm text-muted-foreground">{text}</p>;
+  const params: Partial<Record<RequirementKind, ReactNode>> = {
+    applicant_type: (
+      <fieldset className="flex min-w-0 flex-col gap-1.5" aria-describedby={err("codes") ? `${at("codes")}-error` : undefined}>
+        <legend className="mb-1 text-sm font-medium">Types of applicant it admits</legend>
+        {listed.length > 0 && note(`This grant's record lists codes ${listed.join(", ")} and sends the rest to its eligibility text. Each applicant rule must hold on its own, so the listed types stay ticked: add the types this sentence names.`)}
+        <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+          {Object.entries(APPLICANT_CODES).filter(([c]) => c !== "25" && c !== "99").map(([c, words]) => (
+            <label key={c} className="flex min-h-8 items-start gap-2 text-sm">
+              <input type="checkbox" name={at("codes")} value={c} defaultChecked={listed.includes(c)} className="mt-0.5 size-4 shrink-0" />
+              {words} ({c})
+            </label>
+          ))}
+        </div>
+        <FormError id={`${at("codes")}-error`} message={err("codes") ?? null} />
+      </fieldset>
+    ),
+    for_profit: (
+      <SelectField label="The applicant must be" id={at("for_profit")} defaultValue="" error={err("for_profit")}>
+        <option value="" disabled>Choose</option>
+        <option value="yes">A for-profit</option>
+        <option value="no">Not a for-profit</option>
+      </SelectField>
+    ),
+    small_business_size: (
+      <>
+        {sizeNote(codes) && note(sizeNote(codes)!)}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SelectField label="Size standard" id={at("standard")} defaultValue="program" error={err("standard")}>
+            <option value="program">The program&apos;s own limits</option>
+            <option value="sba_naics">The SBA standard for the customer&apos;s NAICS code</option>
+          </SelectField>
+          <SelectField label="Counted on" id={at("basis")} defaultValue="employees" error={err("basis")}>
+            <option value="employees">Employees</option>
+            <option value="receipts">Average annual receipts</option>
+            <option value="either">Employees or receipts (either limit met)</option>
+            <option value="both">Employees and receipts (both limits met)</option>
+          </SelectField>
+          {field("Most employees (the program's limit)", "max_employees", { inputMode: "numeric" })}
+          {field("Most average annual receipts (USD, the program's limit)", "max_receipts", { inputMode: "decimal" })}
+          {field("Counting period for employees", "employee_period", { list: "count-periods", maxLength: 200, hint: "In the funder's words; the same choices as the customer's head count. Blank if it states none." })}
+          {field("Years receipts are averaged over", "receipts_years", { inputMode: "numeric", hint: "Blank if it states none." })}
+        </div>
+        <label className="flex min-h-8 items-center gap-2 text-sm">
+          <input type="checkbox" name={at("include_affiliates")} className="size-4 shrink-0" />
+          Affiliates count toward the size
+        </label>
+        {note("For the SBA standard, the limit comes from the customer's cited size standard fact; the rule needs the period it counts over.")}
+      </>
+    ),
+    location: (
+      <div className="grid gap-4 sm:grid-cols-2">
+        {field("State codes", "states", { hint: "Such as TX, OK." })}
+        <SelectField label="Where" id={at("basis")} defaultValue="state" error={err("basis")}>
+          <option value="state">Located in</option>
+          <option value="service_area">Serves</option>
+        </SelectField>
+      </div>
+    ),
+    naics: field("NAICS codes it starts with", "prefixes", { hint: "2 to 6 digits each, such as 3118." }),
+    max_employees: field("Most employees", "max", { inputMode: "numeric" }),
+    min_years: field("Least years in business", "years", { inputMode: "numeric" }),
+    min_revenue: field("Least annual revenue (USD)", "amount", { inputMode: "decimal" }),
+    max_revenue: field("Most annual revenue (USD)", "amount", { inputMode: "decimal" }),
+    certification: (
+      <SelectField label="Certification" id={at("name")} defaultValue="" error={err("name")}>
+        <option value="" disabled>Choose</option>
+        {Object.entries(FLAG_PARTS.certifications).map(([k, words]) => <option key={k} value={k}>{words}</option>)}
+      </SelectField>
+    ),
+    registration: (
+      <SelectField label="Registration" id={at("name")} defaultValue="" error={err("name")}>
+        <option value="" disabled>Choose</option>
+        {Object.entries(FLAG_PARTS.registrations).map(([k, words]) => <option key={k} value={k}>{words}</option>)}
+      </SelectField>
+    ),
+    cost_share: (
+      <>
+        {field("Required share (percent, optional)", "share_pct", { inputMode: "decimal" })}
+        {note("Cost sharing is saved as its own rule. A share stated here is saved as a second rule, both quoting this sentence.")}
+      </>
+    ),
+    request_range: (
+      <>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {field("Smallest award (USD)", "floor", { inputMode: "decimal" })}
+          {field("Largest award (USD)", "ceiling", { inputMode: "decimal" })}
+        </div>
+        {note("An award range is shown beside the decision and never decides eligibility, so it is saved as adjustable.")}
+      </>
+    ),
+    other: note("Until a staff judgement can be recorded for each customer, a hard Other rule keeps every check at Needs verification."),
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4 border-t pt-4">
+      <SelectField label="What it requires" id={`s${i}-kind`} value={kind} onChange={(event) => onKind(event.target.value as RequirementKind | "")} error={err("kind")}>
+        <option value="">Choose what it requires</option>
+        {RULE_KINDS.map((k) => (
+          <option key={k} value={k}>
+            {KIND_WORDS[k]}
+          </option>
+        ))}
+      </SelectField>
+      {kind && params[kind]}
+      <div className="grid gap-4 sm:grid-cols-3">
+        {kind !== "request_range" && (
+          <SelectField label="How strict" id={`s${i}-severity`} defaultValue="hard" error={err("severity")}>
+            <option value="hard">Must be met</option>
+            <option value="adjustable">Can be adjusted: shown, never decides</option>
+          </SelectField>
+        )}
+        <SelectField label="Where it says so" id={`s${i}-source`} defaultValue={String(cite[0]?.index ?? 0)} error={err("source")}>
+          {cite.map((c) => (
+            <option key={c.index} value={c.index}>
+              {c.name}
+            </option>
+          ))}
+        </SelectField>
+        <TextField label="Section or page" id={`s${i}-section`} autoComplete="off" maxLength={300} error={err("section")} placeholder="Section C.1, page 12" />
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- an owner's or admin's decisions
+
+export type RuleItem = {
+  id: number; grantTitle: string; grantHref: string; quote: string; summary: string; strict: string; cite: { href: string | null; section: string | null }; again: boolean;
+};
+
+// The staff rules waiting for a decision (ruling T13-l), each approved or rejected on its own; a rejection needs its note, which the
+// rule's author reads on the requirement review (T22-a). The notice of the last decision stays above the list.
+export function RuleQueue({ clientId, items, showGrant = true }: { clientId: number; items: RuleItem[]; showGrant?: boolean }) {
+  const [done, setDone] = useState("");
+  return (
+    <>
+      <p role="status" className="text-sm font-medium empty:hidden">{done}</p>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No rule waits for a decision.</p>
+      ) : (
+        <ul className="flex flex-col">
+          {items.map((r) => (
+            <li key={r.id} className="flex min-w-0 flex-col gap-2 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
+              {showGrant && <AppLink href={r.grantHref} className="w-fit text-sm [overflow-wrap:anywhere]">{r.grantTitle}</AppLink>}
+              <p className="font-medium [overflow-wrap:anywhere]">{r.summary}</p>
+              <p className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">&ldquo;{r.quote}&rdquo;</p>
+              <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                {r.strict} · {r.cite.href ? (
+                  <a href={r.cite.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                    {r.cite.section || "the source"}
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                ) : (r.cite.section || "no citation")}
+                {r.again && " · approved for an earlier version of the grant: decide it again"}
+              </p>
+              <RuleDecision clientId={clientId} rule={r} onDone={setDone} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function RuleDecision({ clientId, rule, onDone }: { clientId: number; rule: RuleItem; onDone: (notice: string) => void }) {
+  const uid = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  async function decide(approve: boolean) {
+    if (busy || !formRef.current) return;
+    const note = String(new FormData(formRef.current).get(`${uid}note`) ?? "");
+    if ((await submit(() => decideRule({ client_id: clientId, rule_id: rule.id, approve, note }))) === null) return;
+    onDone(approve ? `Approved the rule: ${rule.summary}.` : `Rejected the rule: ${rule.summary}. Its author reads your note.`);
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex min-w-0 flex-col gap-2">
+      <TextAreaField label="Note (needed to reject)" id={`${uid}note`} maxLength={2000} error={fieldErrors.note} hint="Its author reads it, such as: the page says Oklahoma, not Texas." />
+      <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void decide(true)}>Approve</Button>
+        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide(false)}>Reject</Button>
+      </div>
+    </form>
+  );
+}
+
+export type ReviewItem = {
+  id: number; grantTitle: string; grantHref: string; reviewHref: string; read: number; total: number; missing: number; resolved: boolean; complete: boolean;
+  note: string | null; saved: string;
+};
+
+// The requirement reviews waiting for approval. Approve is offered on each; the database refuses one with missing documents (GR007), a
+// waiting staff rule (GR012) or a grant that changed since it was saved (GR013), and the refusal is said on the review in those words.
+export function ReviewQueue({ clientId, items, showGrant = true }: { clientId: number; items: ReviewItem[]; showGrant?: boolean }) {
+  const [done, setDone] = useState("");
+  return (
+    <>
+      <p role="status" className="text-sm font-medium empty:hidden">{done}</p>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No requirement review waits for approval.</p>
+      ) : (
+        <ul className="flex flex-col">
+          {items.map((r) => (
+            <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
+              {showGrant && <AppLink href={r.grantHref} className="w-fit font-medium [overflow-wrap:anywhere]">{r.grantTitle}</AppLink>}
+              <p className="text-sm">
+                <span className="font-medium">{r.complete ? "Complete" : "Incomplete"}</span>: {r.read} of {r.total} sources read
+                {r.missing > 0 ? `, ${r.missing} could not be got` : ""}; {r.resolved ? "every sentence resolved" : "sentences still to resolve"}.
+              </p>
+              <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                Saved {r.saved}{r.note ? ` · ${r.note}` : ""} · <AppLink href={r.reviewHref}>Open the review</AppLink>
+              </p>
+              <ApproveReview clientId={clientId} review={r} onDone={setDone} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function ApproveReview({ clientId, review, onDone }: { clientId: number; review: ReviewItem; onDone: (notice: string) => void }) {
+  const uid = useId();
+  const { busy, error, submit } = useSubmit();
+  async function approve() {
+    if (busy) return;
+    if ((await submit(() => approveRequirementReview({ client_id: clientId, review_id: review.id }))) === null) return;
+    onDone(`Approved the review of ${review.grantTitle}. Every open application on it is checked again.`);
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-2 pt-1">
+      <FocusedError id={`${uid}error`} message={error} />
+      <div>
+        <Button type="button" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void approve()}>
+          {busy ? "Approving…" : "Approve the review"}
+        </Button>
+      </div>
+    </div>
+  );
+}
