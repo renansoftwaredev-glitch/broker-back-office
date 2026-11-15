@@ -67,6 +67,21 @@ describe("filterEntries", () => {
     expect(actions("workflow")).toEqual(["New workflow"]);
     expect(actions("twilio")).toEqual(["Set up texting"]); // by another word for it
   });
+  // fix round 1 (EN860, I2): every typed word counts, and each thing to do has the words people use for it
+  it("finds a thing to do by the words people type for it, and still nothing unrelated", () => {
+    const actions = (text: string) => filterEntries(entries, text).filter((e) => e.group === "Do something").map((e) => e.label);
+    expect(actions("add contact")).toEqual(["Add a contact"]);
+    expect(actions("new contact")).toEqual(["Add a contact"]);
+    expect(actions("create contact")).toEqual(["Add a contact"]);
+    expect(actions("add workflow")).toEqual(["New workflow"]);
+    expect(actions("new workflow")).toEqual(["New workflow"]);
+    expect(actions("create")).toEqual(expect.arrayContaining(["Add a contact", "New workflow"]));
+    expect(actions("upload")).toEqual(["Import contacts"]);
+    expect(actions("upload csv")).toEqual(["Import contacts"]);
+    expect(actions("lender")).toEqual([]);
+    const funding = pageEntries({ clientId: 5, funding: true, admin: true, packKey: "funding", offer: false, owner: false, access: { all: true, modules: [] } });
+    expect(filterEntries(funding, "lender").map((e) => e.label)).toEqual(["Lenders"]);
+  });
 });
 
 describe("clientEntries and groupEntries", () => {

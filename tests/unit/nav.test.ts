@@ -181,20 +181,32 @@ describe("settings", () => {
 // client's whole menu fits a 1366x768 laptop without scrolling
 describe("folding the menu's groups", () => {
   const links = (groups: ReturnType<typeof clientMenu>) => groups.reduce((n, g) => n + g.items.length, 0);
-  it("a long client menu (a funding client's, Trifecta's own) starts with Automate and Get paid folded; a shorter one starts open", () => {
+  // fix round 1 (EN860, I4): a long menu (more than 13 links: a funding client's, Trifecta's own) starts with every named group folded but
+  // the one holding the page (on a page none holds, the first), so it fits a 1366x650 laptop page; a shorter menu starts open
+  const opened = (groups: ReturnType<typeof clientMenu>, holding: string | null, saved: Record<string, boolean> = {}) =>
+    groups.filter((g) => g.label).map((g) => [g.label, groupOpen(g.label!, { saved, holding, foldedHere: null, links: links(groups), first: groups.find((x) => x.label)!.label })]);
+  it("a long client menu starts folded but for the group holding the page, else the first; a shorter one starts open", () => {
     const funding = clientMenu(7, { funding: true });
     expect(links(funding)).toBe(17);
-    const open = (groups: ReturnType<typeof clientMenu>) => groups.filter((g) => g.label).map((g) => [g.label, groupOpen(g.label!, {}, links(groups), false)]);
-    expect(open(funding)).toEqual([["Funding", true], ["Customers", true], ["Automate", false], ["Get paid", false]]);
-    expect(open(clientMenu(7, { funding: false, audits: true, prospecting: true })).filter(([, o]) => !o).map(([l]) => l)).toEqual(["Automate", "Get paid"]);
-    expect(open(clientMenu(7, { funding: false })).every(([, o]) => o)).toBe(true);
-    expect(open(clientMenu(7, { funding: false, audits: true })).every(([, o]) => o)).toBe(true);
-    expect(agencyMenu({ offer: true, owner: true }).filter((g) => g.label).every((g) => groupOpen(g.label!, {}, links(agencyMenu({ offer: true, owner: true })), false))).toBe(true);
+    expect(opened(funding, null)).toEqual([["Funding", true], ["Customers", false], ["Automate", false], ["Get paid", false]]);
+    expect(opened(funding, "Customers")).toEqual([["Funding", false], ["Customers", true], ["Automate", false], ["Get paid", false]]);
+    const own = clientMenu(7, { funding: false, audits: true, prospecting: true });
+    expect(opened(own, null).filter(([, o]) => o).map(([l]) => l)).toEqual(["Customers"]);
+    expect(opened(clientMenu(7, { funding: false }), null).every(([, o]) => o)).toBe(true);
+    expect(opened(clientMenu(7, { funding: false, audits: true }), "Automate").every(([, o]) => o)).toBe(true);
+    const agency = agencyMenu({ offer: true, owner: true });
+    expect(opened(agency, null).every(([, o]) => o)).toBe(true);
   });
-  it("a group holding the page opens; the person's own choice wins over both", () => {
-    expect(groupOpen("Get paid", {}, 17, true)).toBe(true);
-    expect(groupOpen("Get paid", { "Get paid": true }, 17, false)).toBe(true);
-    expect(groupOpen("Customers", { Customers: false }, 12, true)).toBe(false);
+  // fix round 1 (EN860, I3): the group holding the page opens on arrival whatever was saved, and folds for this view only; a saved choice
+  // holds everywhere else
+  it("the person's choice holds on every page but the holding group's own, which opens on arrival and folds for that view only", () => {
+    const funding = clientMenu(7, { funding: true });
+    expect(opened(funding, "Customers", { Funding: true, Customers: false })).toEqual([["Funding", true], ["Customers", true], ["Automate", false], ["Get paid", false]]);
+    expect(opened(funding, null, { Customers: false, Automate: true })).toEqual([["Funding", true], ["Customers", false], ["Automate", true], ["Get paid", false]]);
+    const ctx = { saved: { Customers: true }, holding: "Customers", links: 17, first: "Funding" };
+    expect(groupOpen("Customers", { ...ctx, foldedHere: "Customers" })).toBe(false);
+    expect(groupOpen("Customers", { ...ctx, foldedHere: null })).toBe(true);
+    expect(groupOpen("Get paid", { ...ctx, saved: { "Get paid": false }, links: 12, foldedHere: null })).toBe(false);
   });
   it("keeps the choices in one cookie, and reads back only what it wrote", () => {
     const cookie = navCookie({ Automate: true, "Get paid": false });

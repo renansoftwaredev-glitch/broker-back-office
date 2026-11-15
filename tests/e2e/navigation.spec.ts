@@ -323,10 +323,12 @@ test.describe.serial("find your way", () => {
     await page.keyboard.press("Escape");
   });
 
-  // UI-1 (EN858): at 1366x768 a funding client's whole menu shows without scrolling: rows of 32 px, and Automate and Get paid start folded;
-  // a group folds and opens with its heading, the choice is kept across pages and reloads, and every target stays at least 24 px
-  test("the menu fits a 1366x768 laptop; its groups fold and remember it", async ({ page }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
+  // UI-1 (EN858), fix round 1 (EN860, I3, I4, M5): with nothing saved, a funding client's whole menu shows without scrolling on a real
+  // 1366x768 laptop page (1366x650): every named group folded but the one holding the page (on Home, the first); a group folds and opens
+  // with its heading and the choice is kept across pages, reloads and the phone's menu; the group holding the page opens on arrival
+  // whatever was saved, and folds for that view only; every target stays at least 24 px
+  test("the menu fits a 1366x650 laptop page; its groups fold, remember it, and open where the page is", async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 650 });
     await loginWithMfa(page);
     await page.context().clearCookies({ name: "nav-groups" });
     await page.goto(`/clients/${fundingId}`);
@@ -334,29 +336,46 @@ test.describe.serial("find your way", () => {
     const nav = page.getByRole("navigation", { name: "Main" });
     const scrolls = () => nav.evaluate((el) => (el.firstElementChild as HTMLElement).scrollHeight > (el.firstElementChild as HTMLElement).clientHeight);
     const group = (name: string) => nav.getByRole("button", { name: new RegExp(`^${name}`) });
+    const expanded = async () => Object.fromEntries(await Promise.all(["Funding", "Customers", "Automate", "Get paid"].map(async (name) => [name, await group(name).getAttribute("aria-expanded")])));
+    const visit = async (path: string) => {
+      await page.goto(`/clients/${fundingId}${path}`);
+      await hydrated(page);
+    };
     expect(await scrolls()).toBe(false);
-    for (const name of ["Funding", "Customers"]) await expect(group(name)).toHaveAttribute("aria-expanded", "true");
-    for (const name of ["Automate", "Get paid"]) await expect(group(name)).toHaveAttribute("aria-expanded", "false");
-    await expect(nav.getByRole("link", { name: "Workflows", exact: true })).toBeHidden();
+    expect(await expanded()).toEqual({ Funding: "true", Customers: "false", Automate: "false", "Get paid": "false" });
     await expect(nav.getByRole("link", { name: "Agency HQ", exact: true })).toBeInViewport();
     const smallest = await nav.evaluate((el) => Math.min(...[...el.querySelectorAll("a, button")].map((a) => a.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => Math.min(r.width, r.height))));
     expect(smallest).toBeGreaterThanOrEqual(24);
     await axe(page);
-    // opened, Automate stays open on the next page and after a reload; folded again, so does that
+    // the group holding the page is the open one, and the menu still fits
+    await visit("/contacts");
+    expect(await expanded()).toEqual({ Funding: "false", Customers: "true", Automate: "false", "Get paid": "false" });
+    expect(await scrolls()).toBe(false);
+    // folded here, Customers stays folded on Home; it opens again on arrival at another of its pages
+    await group("Customers").click();
+    await expect(group("Customers")).toHaveAttribute("aria-expanded", "false");
+    await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toBeHidden();
+    await visit("/pipelines");
+    await expect(group("Customers")).toHaveAttribute("aria-expanded", "true");
+    await expect(nav.getByRole("link", { name: "Deals", exact: true })).toHaveAttribute("aria-current", "page");
+    await visit("");
+    await expect(group("Customers")).toHaveAttribute("aria-expanded", "false");
+    // opened on Home, Automate stays open on other pages and after a reload
     await group("Automate").click();
-    await expect(group("Automate")).toHaveAttribute("aria-expanded", "true");
-    await nav.getByRole("link", { name: "Workflows", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/workflows$`));
+    await visit("/contacts");
     await page.reload();
     await hydrated(page);
-    await expect(group("Automate")).toHaveAttribute("aria-expanded", "true");
-    await group("Funding").click();
-    await expect(nav.getByRole("link", { name: "Funding HQ", exact: true })).toBeHidden();
-    await page.goto(`/clients/${fundingId}/contacts`);
-    await hydrated(page);
-    await expect(group("Funding")).toHaveAttribute("aria-expanded", "false");
-    await group("Funding").click();
-    await expect(nav.getByRole("link", { name: "Funding HQ", exact: true })).toBeVisible();
+    expect(await expanded()).toEqual({ Funding: "true", Customers: "true", Automate: "true", "Get paid": "false" });
+    // one fold state for the sidebar and the phone's menu
+    await group("Automate").click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: /^Open navigation/ }).click();
+    const sheet = page.getByRole("dialog", { name: "Navigation" });
+    await expect(sheet.getByRole("button", { name: /^Automate/ })).toHaveAttribute("aria-expanded", "false");
+    await sheet.getByRole("button", { name: /^Get paid/ }).click();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await expect(group("Get paid")).toHaveAttribute("aria-expanded", "true");
     // the HVAC client's shorter menu and the agency's start open, and fit too
     await page.context().clearCookies({ name: "nav-groups" });
     for (const path of [`/clients/${clientId}`, "/hq"]) {

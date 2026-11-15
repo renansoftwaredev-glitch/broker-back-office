@@ -57,6 +57,7 @@ describe("summarizeDashboard", () => {
       deals: 3,
       valueCents: 450,
       others: 1,
+      otherPipelines: 1,
       stages: [
         { id: 10, name: "Stage 10", deals: 1, valueCents: 100 },
         { id: 11, name: "Stage 11", deals: 2, valueCents: 350 },
@@ -75,6 +76,10 @@ describe("summarizeDashboard", () => {
     expect(summary.pipeline).toMatchObject({ id: 3, name: "Business funding", deals: 2, valueCents: 7500, others: 1 });
     expect(summary.open.deals).toBe(summary.pipeline!.deals + summary.pipeline!.others);
     expect(summarizeDashboard({ ...input, packKey: "hvac" }).pipeline).toMatchObject({ id: 1, name: "Sales", deals: 1, others: 2 });
+    // fix round 1 (EN860, M6): how many other pipelines hold them, so the line can say "in 1 other pipeline"
+    expect(summary.pipeline!.otherPipelines).toBe(1);
+    const third = { id: 4, name: "Renewals", key: "renewals" };
+    expect(summarizeDashboard({ ...input, pipelines: [sales, funding, third], stages: [...stages, stage(40, 4)], openDeals: [...input.openDeals, deal(4, 40, 10)] }).pipeline).toMatchObject({ others: 2, otherPipelines: 2 });
   });
 });
 

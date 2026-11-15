@@ -101,12 +101,19 @@ describe("the header and the headline card", () => {
     expect(facts[0]!.filter((p) => p.strong).map((p) => p.text)).toEqual(["20 files", "$1,320,000"]);
   });
 
-  // UI-1 (EN858): "1 file is open" opens the open files (the board it is given); no files, no link
-  test("the open files' count links to them", () => {
-    const board = "/clients/7/pipelines?pipeline=3";
-    expect(headlineFacts(7, ROUTE, board)[0]![0]).toEqual({ text: "20 files", strong: true, href: board });
-    expect(headlineFacts(7, { ...STAFF, open: { files: 1, asked_cents: 0 }, stuck: { files: 0, oldest: null } }, board)[0]![0]).toEqual({ text: "1 file", strong: true, href: board });
-    expect(headlineFacts(7, { ...STAFF, open: { files: 0, asked_cents: 0 }, stuck: { files: 0, oldest: null } }, board)[0]!.some((p) => p.href)).toBe(false);
+  // UI-1 (EN858), fix round 1 (EN860, M1): the open files' count opens a board whose count matches it: one board when it holds every open
+  // file, else a count per funding pipeline, each with its own link; no files, no link
+  test("the open files' count links to the board that holds them, or splits by pipeline", () => {
+    const business = { href: "/clients/7/pipelines?pipeline=3", files: 20, word: "business" };
+    const personal = { href: "/clients/7/pipelines?pipeline=4", files: 0, word: "personal" };
+    expect(headlineFacts(7, ROUTE, [business, personal])[0]![0]).toEqual({ text: "20 files", strong: true, href: business.href });
+    const one = { ...STAFF, open: { files: 1, asked_cents: 0 }, stuck: { files: 0, oldest: null } };
+    expect(headlineFacts(7, one, [{ ...personal, files: 1 }, { ...business, files: 0 }])[0]![0]).toEqual({ text: "1 file", strong: true, href: personal.href });
+    const split = headlineFacts(7, ROUTE, [{ ...business, files: 14 }, { ...personal, files: 6 }]);
+    expect(text(split)).toContain("20 files are open (14 business, 6 personal) with $1,320,000 asked.");
+    expect(split[0]!.filter((p) => p.href).map((p) => [p.text, p.href])).toEqual([["14 business", business.href], ["6 personal", personal.href]]);
+    const none = { ...STAFF, open: { files: 0, asked_cents: 0 }, stuck: { files: 0, oldest: null } };
+    expect(headlineFacts(7, none, [{ ...business, files: 0 }, personal]).flat().some((p) => p.href)).toBe(false);
     expect(headlineFacts(7, ROUTE).flat().some((p) => p.href)).toBe(false);
   });
 

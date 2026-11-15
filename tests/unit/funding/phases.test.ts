@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
   CLIENT_STOPS, clientPhase, clientStop, clientStopWords, dealPhase, type FileRecords, fileStagePhase, type Phase, phaseGroups, PHASE_STAGES, phaseNeeds, PHASES,
-  routeStops, stagePhase, stageWords,
+  routeStops, stagePhase, stageWords, whereWords,
 } from "@/lib/funding/phases";
 
 // F1-6a (spec §17.0, §13.3): the route's six phases over both funding pipelines, the client's phase from the records first, the client's
@@ -141,6 +141,22 @@ describe("phaseGroups: the board's columns under their phase", () => {
   test("any other pipeline has no phases", () => {
     expect(phaseGroups("sales", order)).toBeNull();
     expect(phaseGroups("business_credit", pipeline("business_credit"))).toBeNull();
+  });
+});
+
+// fix round 1 (EN860, I1, M3): the header leads with the route's current phase (from the records); the stage is its detail, said as
+// "stage still …" when the records moved the file past the stage's phase; a stage named as its phase is not said twice
+describe("whereWords: the deal header's phase and stage", () => {
+  test("the route's phase first; the stage as detail, or still behind it", () => {
+    expect(whereWords("apply", "apply", "New Application")).toEqual({ phase: "Apply", detail: "New Application" });
+    expect(whereWords("documents", "apply", "New Application")).toEqual({ phase: "Documents", detail: "stage still New Application" });
+    expect(whereWords("funded", "funded", "Funded")).toEqual({ phase: "Funded", detail: null });
+    expect(whereWords("review", "review", "In Review")).toEqual({ phase: "Review", detail: "In Review" });
+    expect(whereWords(null, null, "Changed Mind")).toEqual({ phase: null, detail: "Changed Mind" });
+  });
+  test("stageWords drops a stage named as its phase", () => {
+    expect(stageWords("funded", "Funded")).toBe("Funded");
+    expect(stageWords("funded", "Closing")).toBe("Funded · Closing");
   });
 });
 

@@ -941,6 +941,9 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Signed: the application's signing request is the record; the emailed one left live shows with Void, and has no Replace", async () => {
     const page = await open("owner", deals.signed);
     expect(await states(page)).toEqual(["done", "current", "not yet", "not yet", "not yet", "not yet"]); // signed: Apply proved, Documents next
+    // fix round 1 (EN860, I1): the header leads with the phase the route marks Now; the stage is behind it, and the move names its phase
+    await expect(page.getByText(/^Documents · stage still New Application, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move to Apply · Pre-qualified", exact: true })).toBeVisible();
     const apply = await openPhase(page, "Apply");
     const application = apply.getByRole("region", { name: "The application" });
     await expect(application).toContainText(`Dana signed the application on ${dayWords(localDate(new Date(Date.now() - 86_400_000), "America/Chicago"))}.`);
