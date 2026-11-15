@@ -11,23 +11,25 @@ import { allRows, one } from "@/lib/data/load";
 import type { Json } from "@/lib/database.types";
 import { localDate } from "@/lib/time";
 import { checkEligibility, ENGINE_VERSION, type EligibilityResult, type Requirement, type ReviewSummary } from "./eligibility";
-import type { FactRow } from "./facts";
+import type { FactKey, FactRow } from "./facts";
 import { type Admin, JobError } from "./jobs/queue";
-import { buildProfile } from "./profile";
+import { buildProfile, type ProfileEntry } from "./profile";
 import { grantStatus, readiness, type StatusInput } from "./status";
 import { dateWords } from "./time";
 
 export const CHECK_TRIGGERS = ["manual", "fact_change", "opportunity_change", "fact_expired", "review_approved"] as const;
 export type CheckTrigger = (typeof CHECK_TRIGGERS)[number];
 
-type RequirementRow = Omit<Requirement, "approved" | "kind" | "severity"> & {
+export type RequirementRow = Omit<Requirement, "approved" | "kind" | "severity"> & {
   kind: string; severity: string; origin: string; review_state: string; approved_hash: string | null;
 };
-type ReviewRow = {
+export type ReviewRow = {
   id: number; content_hash: string; sources_read: unknown; missing_sources: unknown; eligibility_text_resolved: boolean; outcome: string;
-  approved_at: string | null;
+  approved_at: string | null; deadline_at?: string | null; deadline_tz?: string | null;
 };
 type RecordSources = { content_hash: string; additional_info_url: string | null; attachments: unknown };
+// The record as the engine reads it: its status fields (StatusInput's), its sources and its eligibility text and codes.
+export type EngineRecord = RecordSources & { official_url: string; eligibility_text: string | null; applicant_codes: string[] };
 
 /**
  * The rules the engine is given. Rejected ones are left out; `approved` holds only for a rule approved for this version of the record: a
@@ -94,9 +96,29 @@ export function whatChanged(trigger: CheckTrigger, change: { fields: string[]; d
   }[trigger];
 }
 
-const RECORD_COLUMNS = "id, source_key, record_type, source_status, data_origin, title, official_url, additional_info_url, eligibility_text, applicant_codes, attachments, content_hash, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due, grant_sources(name)";
-const RULE_COLUMNS = "id, kind, rule, requirement_text, citation_url, citation_section, severity, origin, review_state, approved_hash";
-const REVIEW_COLUMNS = "id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, approved_at, deadline_at, deadline_tz";
+/**
+ * One record checked for one customer, built the same way for a stored check (runCheck) and for Find grants (bulk.ts, ruling T23-a): the
+ * agency's review of this version, else its newest (which the engine reads as void); the status with the funder's deadline from that
+ * review when it is approved for this version; and the engine's decision. `reviews` are the agency's, newest first.
+ */
+export function evaluate(record: EngineRecord, rules: readonly RequirementRow[], reviews: readonly ReviewRow[], profile: Map<FactKey, ProfileEntry>, today: string, now: Date) {
+  const review = reviews.find((r) => r.content_hash === record.content_hash) ?? reviews[0] ?? null;
+  const current = review && review.content_hash === record.content_hash && review.approved_at !== null ? review : null;
+  const reviewed = current?.deadline_at && current.deadline_tz ? { at: current.deadline_at, tz: current.deadline_tz } : null;
+  const statusInput = { ...record, reviewed_deadline: reviewed } as unknown as StatusInput; // the table's checks hold these unions
+  const status = grantStatus(statusInput, now);
+  const result = checkEligibility({
+    requirements: engineRequirements(rules, record.content_hash), profile, status, review: reviewSummary(review, record), today,
+    record: { official_url: record.official_url, eligibility_text: record.eligibility_text, applicant_codes: record.applicant_codes },
+  });
+  return { review, statusInput, status, result };
+}
+
+// the record's columns the engine reads (staff cannot read grant_sources: T13-j, so runCheck alone, on the service role, adds its name)
+export const ENGINE_RECORD_COLUMNS = "id, source_key, record_type, source_status, data_origin, title, official_url, additional_info_url, eligibility_text, applicant_codes, attachments, content_hash, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due";
+const RECORD_COLUMNS = `${ENGINE_RECORD_COLUMNS}, grant_sources(name)` as const;
+export const RULE_COLUMNS = "id, kind, rule, requirement_text, citation_url, citation_section, severity, origin, review_state, approved_hash";
+export const REVIEW_COLUMNS = "id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, approved_at, deadline_at, deadline_tz";
 
 type Result<T> = { data: T | null; error: { code?: string } | null };
 function maybe<T>(result: Result<T>, what: string): T | null {
@@ -142,19 +164,9 @@ export async function runCheck(db: Admin | Supabase, applicationId: number, trig
     trigger === "opportunity_change" ? changesSince(db, record.id, app.latest_check_id) : [],
   ]);
 
-  // the agency's review of this version, else its newest (which the engine reads as void)
-  const review = reviews.find((r) => r.content_hash === record.content_hash) ?? reviews[0] ?? null;
-  const current = review && review.content_hash === record.content_hash && review.approved_at !== null ? review : null;
-  const reviewed = current?.deadline_at && current.deadline_tz ? { at: current.deadline_at, tz: current.deadline_tz } : null;
-  const statusInput = { ...record, reviewed_deadline: reviewed } as unknown as StatusInput; // the table's checks hold these unions
   const today = localDate(now, client.timezone);
   const profile = buildProfile(facts as FactRow[], today);
-  const status = grantStatus(statusInput, now);
-  const result = checkEligibility({
-    requirements: engineRequirements(rules as RequirementRow[], record.content_hash), profile, status,
-    review: reviewSummary(review, record), today,
-    record: { official_url: record.official_url, eligibility_text: record.eligibility_text, applicant_codes: record.applicant_codes },
-  });
+  const { review, statusInput, status, result } = evaluate(record, rules as RequirementRow[], reviews, profile, today, now);
   const ready = readiness(statusInput, app.prep_days, now);
   const source = one(record.grant_sources)?.name ?? "The source";
 

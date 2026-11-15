@@ -101,3 +101,14 @@ export function readiness(r: Pick<StatusInput, "close_date" | "close_at" | "clos
   if (target < now) return { level: null, daysLeft };
   return { level: daysLeft >= prepDays ? "on_track" : daysLeft >= prepDays / 2 ? "tight" : "not_enough_time", daysLeft };
 }
+
+// Task 23a (spec §9.4, R3): whether a grant is closed, as grant_application_start refuses it (private.grant_opportunity_closed: archived
+// or past its archive date, closed at the source, or posted past its deadline), and the day of its deadline when that has passed, for
+// "Closed on <date>: the deadline has passed". A closed grant never changes an eligibility decision.
+export function closedOn(r: StatusInput, s: ReturnType<typeof grantStatus>, now: Date): { closed: boolean; on: string | null } {
+  const closed = r.record_type !== "program" && (s.underlying === "historical" || (s.underlying === "closed" && ["closed", "posted", "open"].includes(r.source_status)));
+  if (!closed) return { closed, on: null };
+  const e = effectiveDeadline(r);
+  if (e) return { closed, on: now >= e.at ? dateWords(localDate(e.at, e.tz ?? "America/New_York")) : null };
+  return { closed, on: r.close_date && now > unknownTimeWindow(r.close_date).end ? dateWords(r.close_date) : null };
+}

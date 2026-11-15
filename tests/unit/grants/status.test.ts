@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEADLINE_ZONES, isDeadlineZone, zonedParts } from "@/lib/grants/time";
-import { deadlineWords, effectiveDeadline, grantStatus, readiness, STATUS_WORDS, unknownTimeWindow, zonedInstant, type StatusInput } from "@/lib/grants/status";
+import { closedOn, deadlineWords, effectiveDeadline, grantStatus, readiness, STATUS_WORDS, unknownTimeWindow, zonedInstant, type StatusInput } from "@/lib/grants/status";
 
 const now = new Date("2026-11-13T12:00:00Z");
 const iso = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
@@ -163,5 +163,19 @@ describe("zonedParts", () => {
     }
     expect(DEADLINE_ZONES.every(([tz]) => isDeadlineZone(tz))).toBe(true);
     expect(isDeadlineZone("EST")).toBe(false);
+  });
+});
+
+describe("closedOn (Task 23a)", () => {
+  const closed = (r: StatusInput, when: Date) => closedOn(r, grantStatus(r, when), when);
+  it("a passed deadline is closed on its day, in the funder's zone", () => {
+    expect(closed(posted(), new Date("2026-12-01T22:00:00Z"))).toEqual({ closed: true, on: "Dec 1, 2026" });
+    expect(closed(posted(), now)).toEqual({ closed: false, on: null });
+  });
+  it("with the time unknown, closed only once the close day ended everywhere; closed at the source without a passed date names no day", () => {
+    expect(closed(posted(unknown), new Date("2026-11-21T10:00:00Z"))).toEqual({ closed: false, on: null });
+    expect(closed(posted(unknown), new Date("2026-11-21T12:00:00Z"))).toEqual({ closed: true, on: "Nov 20, 2026" });
+    expect(closed(posted({ source_status: "closed" }), now)).toEqual({ closed: true, on: null });
+    expect(closed(program(), now)).toEqual({ closed: false, on: null });
   });
 });

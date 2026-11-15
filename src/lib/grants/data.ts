@@ -407,3 +407,59 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     disposals,
   };
 }
+
+// ---------------------------------------------------------------- Task 23a: applications
+
+const APPLICATION_RECORD = "id, source_key, record_type, data_origin, title, funder_name, official_url, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due, content_hash, retrieved_at";
+const CHECK_COLUMNS = "id, decision, reasons, opportunity_status, readiness, days_left, trigger, checked_by, checked_at";
+
+// A workspace's applications (spec §10), newest first: each with its grant as the status reads it (row-level security: the caller reaches
+// the workspace, and reads public records and the agency's own) and its latest check's time.
+export async function loadApplications(supabase: Supabase, workspaceId: number) {
+  return allRows(
+    (from, to) =>
+      supabase.from("grant_applications")
+        .select(`id, opportunity_id, stage, eligibility_decision, prep_days, created_at, grant_opportunities(${APPLICATION_RECORD}), grant_eligibility_checks!grant_applications_latest_check_fkey(checked_at)`)
+        .eq("workspace_id", workspaceId).order("id", { ascending: false }).range(from, to),
+    "load the grant applications",
+  );
+}
+
+// One application as its page shows it (spec §9.4, §9.6, §10), or null when the caller does not reach its workspace (row-level security):
+// its grant and the agency's approved review of the grant's current version (the funder's stated deadline), every check newest first, the
+// latest check's findings in order with the facts they cite, the stage history newest first, the record's changes the latest check read
+// since the one before ("What changed"), and whether its missing-information task is still open.
+export async function loadApplication(supabase: Supabase, applicationId: number, agencyId: number) {
+  const app = row(
+    await supabase.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id, prep_days, missing_task_id, created_at")
+      .eq("id", applicationId).maybeSingle(),
+    "load the grant application",
+  );
+  if (!app) return null;
+  const [record, checks, events, findings, task] = await Promise.all([
+    supabase.from("grant_opportunities").select(APPLICATION_RECORD).eq("id", app.opportunity_id).maybeSingle().then((r) => row(r, "load the grant")),
+    allRows((from, to) => supabase.from("grant_eligibility_checks").select(CHECK_COLUMNS).eq("application_id", app.id).eq("workspace_id", app.workspace_id)
+      .order("checked_at", { ascending: false }).order("id", { ascending: false }).range(from, to), "load the eligibility checks"),
+    allRows((from, to) => supabase.from("grant_application_events").select("id, at, actor, from_stage, to_stage, note").eq("application_id", app.id).eq("workspace_id", app.workspace_id)
+      .order("at", { ascending: false }).order("id", { ascending: false }).range(from, to), "load the application's history"),
+    app.latest_check_id === null ? [] : allRows((from, to) => supabase.from("grant_eligibility_findings")
+      .select("id, kind, outcome, severity, requirement_text, citation_url, citation_section, fact_id, explanation, missing, action")
+      .eq("check_id", app.latest_check_id!).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the findings"),
+    app.missing_task_id === null ? null : supabase.from("tasks").select("done_at").eq("id", app.missing_task_id).maybeSingle().then((r) => row(r, "load the task")),
+  ]);
+  if (!record) return null;
+  const latest = checks.find((c) => c.id === app.latest_check_id) ?? null;
+  const previous = latest ? (checks[checks.indexOf(latest) + 1] ?? null) : null;
+  const factIds = [...new Set(findings.flatMap((f) => (f.fact_id === null ? [] : [f.fact_id])))];
+  const [review, facts, changes] = await Promise.all([
+    supabase.from("grant_requirement_reviews").select("deadline_at, deadline_tz").eq("opportunity_id", record.id).eq("owner_agency_id", agencyId)
+      .eq("content_hash", record.content_hash).not("approved_at", "is", null).maybeSingle().then((r) => row(r, "load the grant's requirement review")),
+    factIds.length > 0 ? supabase.from("grant_facts").select("id, field_key, claim, state").eq("workspace_id", app.workspace_id).in("id", factIds).then((r) => rows(r, "load the facts the findings cite")) : [],
+    latest?.trigger === "opportunity_change" && previous
+      ? supabase.from("grant_opportunity_changes").select("id, detected_at, fields, before_close:before->>close_date, after_close:after->>close_date").eq("opportunity_id", record.id)
+          .gt("detected_at", previous.checked_at).lte("detected_at", latest.checked_at).order("detected_at", { ascending: false }).order("id", { ascending: false }).limit(50)
+          .then((r) => rows(r, "load what changed"))
+      : [],
+  ]);
+  return { app, record, review, checks, latest, previous, events, findings, facts: new Map(facts.map((f) => [f.id, f])), changes, taskOpen: task ? task.done_at === null : false };
+}

@@ -1,3 +1,5 @@
+import { ExternalLink } from "lucide-react";
+import type { ReactNode } from "react";
 import { sourceLineWords } from "@/lib/grants/search";
 
 // Where a grant record comes from (spec §6, provenance): "From Grants.gov, retrieved Nov 13, 2026, 7:02 AM CST, last verified Nov 13, 2026",
@@ -12,4 +14,15 @@ export function SourceLine({ sourceKey, dataOrigin, retrievedAt, lastVerifiedAt,
   short?: boolean;
 }) {
   return <>{sourceLineWords({ source_key: sourceKey, data_origin: dataOrigin, retrieved_at: retrievedAt, last_verified_at: lastVerifiedAt }, timeZone, short)}</>;
+}
+
+// A source's own link: https only (pass httpsUrl's address), in a new tab, telling the other site nothing about this one
+export function SourceLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
+      {children}
+      <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
 }

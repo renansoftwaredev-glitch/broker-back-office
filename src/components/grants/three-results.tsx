@@ -1,0 +1,82 @@
+import { CircleCheck, CircleHelp, CircleX, Clock, type LucideIcon, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { StatusBadge } from "@/components/grants/status-badge";
+import { Chip, type ChipTone } from "@/components/ui/chip";
+import { plural } from "@/lib/format";
+import { REASON_WORDS } from "@/lib/grants/bulk";
+import type { NvReason } from "@/lib/grants/eligibility";
+import type { GrantStatus } from "@/lib/grants/search";
+import type { readiness } from "@/lib/grants/status";
+
+type Decision = "eligible" | "ineligible" | "needs_verification";
+const DECISION: Readonly<Record<Decision | "none", { words: string; tone: ChipTone; Icon: LucideIcon }>> = {
+  eligible: { words: "Eligible", tone: "success", Icon: CircleCheck },
+  ineligible: { words: "Ineligible", tone: "danger", Icon: CircleX },
+  needs_verification: { words: "Needs verification", tone: "warning", Icon: TriangleAlert },
+  none: { words: "Not checked yet", tone: "neutral", Icon: CircleHelp },
+};
+// a warning only (R3): never the danger tone, which reads as a refusal
+const READY: Readonly<Record<"on_track" | "tight" | "not_enough_time", { words: string; tone: ChipTone }>> = {
+  on_track: { words: "On track", tone: "success" },
+  tight: { words: "Tight", tone: "warning" },
+  not_enough_time: { words: "Not enough time", tone: "warning" },
+};
+
+// The three separate results of an application (spec §7.1, R3), side by side and each with its own words: the grant's status now (with
+// "Closed on <date>: the deadline has passed" once it closed), the eligibility decision of the latest check with why, and preparation
+// readiness, a warning only ("12 days left; this application usually needs 21"). None of them changes another: a closed grant keeps its
+// decision, and too little time is never a reason for Ineligible.
+export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedOn, decision, reasons, ready, prepDays }: {
+  status: GrantStatus; lastVerifiedAt: string | null; timeZone: string;
+  closed: boolean; closedOn: string | null; // closedOn: the day its deadline passed, when it closed that way
+  decision: Decision | null; reasons: readonly NvReason[];
+  ready: ReturnType<typeof readiness>; prepDays: number;
+}) {
+  const d = DECISION[decision ?? "none"];
+  const level = ready.level ? READY[ready.level] : null;
+  return (
+    // one row of three on a wide screen, stacked on a phone, divided by rules rather than boxed (the section is the card)
+    <dl className="grid min-w-0 divide-y md:grid-cols-3 md:divide-x md:divide-y-0">
+      <Result term="Grant status">
+        <StatusBadge status={status} lastVerifiedAt={lastVerifiedAt} timeZone={timeZone} />
+        {closed && <p className="text-sm font-medium">{closedOn ? `Closed on ${closedOn}: the deadline has passed` : "Closed at its source"}</p>}
+      </Result>
+      <Result term="Eligibility decision">
+        <Chip tone={d.tone} className="w-fit"><d.Icon aria-hidden="true" />{d.words}</Chip>
+        {decision === "needs_verification" && reasons.length > 0 ? (
+          <ul aria-label="Why it needs verification" className="flex list-disc flex-col gap-0.5 pl-5 text-sm text-muted-foreground">
+            {reasons.map((r) => <li key={r}>{REASON_WORDS[r]}</li>)}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {decision === "eligible"
+              ? "Every reviewed rule is met on confirmed facts. Ready for strategy research."
+              : decision === "ineligible"
+                ? "A rule the funder sets is not met on a confirmed fact. The findings below show which."
+                : decision === "needs_verification"
+                  ? "The findings below show what to settle."
+                  : "Choose Check eligibility to run the first check."}
+          </p>
+        )}
+      </Result>
+      <Result term="Preparation time">
+        <Chip tone={level?.tone ?? "neutral"} className="w-fit"><Clock aria-hidden="true" />{level?.words ?? (closed ? "Deadline passed" : ready.daysLeft === null ? "No deadline to count from" : "Closes today")}</Chip>
+        <p className="text-sm text-muted-foreground">
+          {level && ready.daysLeft !== null
+            ? `${plural(ready.daysLeft, "day")} left; this application usually needs ${prepDays}`
+            : closed ? "No time is left to prepare." : ready.daysLeft === null ? "The grant states no close date." : "The closing time is not stated, so no full day is left."}
+        </p>
+        <p className="text-xs text-muted-foreground">A warning only: it never changes the eligibility decision.</p>
+      </Result>
+    </dl>
+  );
+}
+
+function Result({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 py-4 first:pt-0 last:pb-0 md:px-5 md:py-0 md:first:pl-0 md:last:pr-0">
+      <dt className="text-sm font-medium">{term}</dt>
+      <dd className="flex min-w-0 flex-col gap-1.5">{children}</dd>
+    </div>
+  );
+}

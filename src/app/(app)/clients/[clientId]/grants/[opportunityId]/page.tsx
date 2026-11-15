@@ -1,12 +1,11 @@
-import { ExternalLink, FlaskConical } from "lucide-react";
+import { FlaskConical } from "lucide-react";
 import { notFound } from "next/navigation";
 import { after } from "next/server";
-import type { ReactNode } from "react";
 import { cache } from "react";
 import { AppLink } from "@/components/app-link";
 import { Details, Section } from "@/components/contact-sections";
 import { CheckForCustomer } from "@/components/grants/check-for-customer";
-import { SourceLine } from "@/components/grants/source-line";
+import { SourceLine, SourceLink } from "@/components/grants/source-line";
 import { StatusBadge } from "@/components/grants/status-badge";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
@@ -267,16 +266,5 @@ function Paragraphs({ title, lines }: { title: string; lines: string[] }) {
         ))}
       </div>
     </div>
-  );
-}
-
-// A source's own link: https only (httpsUrl), in a new tab, telling the other site nothing about this one
-function SourceLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
-      {children}
-      <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="sr-only">(opens in a new tab)</span>
-    </a>
   );
 }

@@ -8,7 +8,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 // fix round 1 (M-6): one check can be made to fail, as a database timeout would
-const flaky = vi.hoisted(() => ({ fail: false }));
+const flaky = vi.hoisted(() => ({ fail: false, queue: false }));
 vi.mock("@/lib/grants/check-service", async (original) => {
   const real = await original<typeof import("@/lib/grants/check-service")>();
   return {
@@ -21,10 +21,24 @@ vi.mock("@/lib/grants/check-service", async (original) => {
   };
 });
 
+// Task 23a (Task 20 re-review Minor): the re-check of a failed first check can be made to fail to queue too
+vi.mock("@/lib/grants/jobs/queue", async (original) => {
+  const real = await original<typeof import("@/lib/grants/jobs/queue")>();
+  return {
+    ...real,
+    enqueueGrantJob: (...args: Parameters<typeof real.enqueueGrantJob>) => {
+      if (!flaky.queue) return real.enqueueGrantJob(...args);
+      flaky.queue = false;
+      return Promise.reject(new Error("Could not queue the grant job (database error 57014)"));
+    },
+  };
+});
+
 import type { Json } from "@/lib/database.types";
 import { startApplication, withdrawApplication } from "@/lib/actions/grant-applications";
+import { bulkCheck } from "@/lib/grants/bulk";
 import { runCheck } from "@/lib/grants/check-service";
-import { loadWorkspaces } from "@/lib/grants/data";
+import { loadApplication, loadApplications, loadWorkspaces } from "@/lib/grants/data";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -41,6 +55,8 @@ let staff: Member;
 let openId = 0;
 let closedId = 0;
 let retryId = 0;
+let nonprofitId = 0;
+let unqueuedId = 0;
 let factId = 0;
 let applicationId = 0;
 
@@ -84,6 +100,8 @@ beforeAll(async () => {
   openId = ok(await record(`${STAMP}-open`, {}), "write the open record")[0]!.id;
   closedId = ok(await record(`${STAMP}-closed`, { source_status: "closed" }), "write the closed record")[0]!.id;
   retryId = ok(await record(`${STAMP}-retry`, {}), "write the record whose first check fails")[0]!.id;
+  nonprofitId = ok(await record(`${STAMP}-nonprofit`, { applicant_codes: ["12"] }), "write a record for nonprofits only")[0]!.id;
+  unqueuedId = ok(await record(`${STAMP}-unqueued`, {}), "write the record whose first check fails and cannot be queued")[0]!.id;
   // the customer said it is an LLC; nobody has confirmed it yet
   factId = ok(await staff.client.rpc("grant_fact_add", { p_workspace_id: workspaceId, p_field_key: "entity_type", p_claim: "An LLC", p_value: "llc", p_source: "staff_entry", p_confirm: false, p_note: null as unknown as string }), "add the fact");
 });
@@ -158,6 +176,44 @@ it("approving a complete review queues a re-check: eligible, the stage returns t
   }]);
 });
 
+it("Find grants checks the open grants that admit the customer's confirmed type, stores nothing, and lists the eligible one with its application (Task 23a)", async () => {
+  as(staff);
+  const stored = async () => (await admin.from("grant_eligibility_checks").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId)).count;
+  const before = await stored();
+  const { groups } = await bulkCheck(staff.client, workspaceId);
+  const listed = Object.values(groups).flat();
+  expect(groups.eligible.find((r) => r.id === openId)).toMatchObject({ applicationId, status: { shown: "open" } });
+  expect(listed.find((r) => r.id === retryId)).toMatchObject({ applicationId: null });
+  // the SQL pre-filter: a closed record, and one for nonprofits only (the LLC is confirmed), are never read
+  expect(listed.map((r) => r.id)).not.toContain(closedId);
+  expect(listed.map((r) => r.id)).not.toContain(nonprofitId);
+  expect(listed.filter((r) => r.id === openId)).toHaveLength(1);
+  expect(await stored()).toBe(before);
+});
+
+it("the application page and the Applications list read what they show through the staff member's session (Task 23a)", async () => {
+  const list = await loadApplications(staff.client, workspaceId);
+  const mine = list.find((a) => a.id === applicationId)!;
+  expect(mine).toMatchObject({ stage: "eligibility_review", eligibility_decision: "eligible", grant_opportunities: { title: TITLE } });
+  expect(mine.grant_eligibility_checks).toMatchObject({ checked_at: expect.any(String) });
+  const page = (await loadApplication(staff.client, applicationId, fx.agencyId))!;
+  expect(page.record.title).toBe(TITLE);
+  expect(page.latest).toMatchObject({ decision: "eligible", trigger: "review_approved" });
+  expect(page.previous).toMatchObject({ decision: "needs_verification" });
+  expect(page.findings.length).toBeGreaterThan(0);
+  expect(page.facts.get(factId)).toMatchObject({ field_key: "entity_type", state: "confirmed" });
+  expect(page.events.at(-1)).toMatchObject({ from_stage: "discovered", to_stage: "eligibility_review", note: "Application started" });
+  expect(page.review).toEqual({ deadline_at: null, deadline_tz: null }); // the approved review of this version, which states no deadline
+  expect(page.taskOpen).toBe(true);
+  // R1: another agency's member reaches no workspace of this client, so the page is none (the house 404)
+  const other = await Fixture.create(admin);
+  try {
+    expect(await loadApplication((await other.owner()).client, applicationId, other.agencyId)).toBeNull();
+  } finally {
+    await other.cleanup();
+  }
+});
+
 it("two re-checks saved in reverse order leave latest_check_id on the newest reading", async () => {
   const newer = await runCheck(admin, applicationId, "fact_change", null);
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -206,4 +262,20 @@ it("a first check that fails is queued to run again shortly, and the worker runs
   await drain();
   expect(ok(await admin.from("grant_eligibility_checks").select("trigger, decision").eq("application_id", id), "read the checks"))
     .toEqual([{ trigger: "manual", decision: "needs_verification" }]);
+});
+
+it("a first check that fails and cannot be queued either says so, and how to run it by hand (Task 23a)", async () => {
+  as(staff);
+  flaky.fail = true;
+  flaky.queue = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await startApplication({ workspace_id: workspaceId, opportunity_id: unqueuedId })).toEqual({
+    ok: false,
+    error: "The application was started, but its eligibility check did not run. Open it under the customer's Applications and choose Check eligibility.",
+  });
+  // Check eligibility on the application page starts it again: the same application, now checked
+  const again = await startApplication({ workspace_id: workspaceId, opportunity_id: unqueuedId });
+  expect(again).toMatchObject({ ok: true, data: { decision: "needs_verification" } });
+  const id = (again as { data: { application_id: number } }).data.application_id;
+  expect(ok(await admin.from("grant_eligibility_checks").select("trigger").eq("application_id", id), "read the checks")).toEqual([{ trigger: "manual" }]);
 });

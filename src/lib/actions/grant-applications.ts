@@ -22,6 +22,7 @@ const APPLICATION_NOT_FOUND = "This grant application was not found. Open the wo
 const ARCHIVED = "This grant workspace is archived. An owner or admin can restore it.";
 const WITHDRAWN = "This customer withdrew from this grant, so it cannot be started again.";
 const CHECK_FAILED = "The application was started, but its eligibility check could not run. It will run again shortly.";
+const CHECK_NOT_RUN = "The application was started, but its eligibility check did not run. Open it under the customer's Applications and choose Check eligibility.";
 const NOTE_REFUSED = "Say why the customer is withdrawing, in up to 500 characters and with no ID or card number.";
 
 // The workspace (or the application's workspace) through row-level security, with the grant desk on its client's plan.
@@ -61,9 +62,16 @@ export async function startApplication(input: z.input<typeof startSchema>): Prom
     } catch (cause) {
       // the first check is not a job, so nothing would run it again: queue it as the re-check of this application (review 1, M-6)
       console.error("could not check a grant application", { applicationId: id, code: failureCode(cause) });
-      await enqueueGrantJob(admin, { kind: "recheck", payload: { application_id: id, trigger: "manual" }, clientId, dedupeKey: `recheck:application:${id}` });
+      // Task 23a (Task 20 re-review Minor): when the re-check cannot be queued either, nothing runs it, so say how to run it by hand
+      let queued = true;
+      try {
+        await enqueueGrantJob(admin, { kind: "recheck", payload: { application_id: id, trigger: "manual" }, clientId, dedupeKey: `recheck:application:${id}` });
+      } catch (queueCause) {
+        queued = false;
+        console.error("could not queue a grant re-check", { applicationId: id, code: failureCode(queueCause) });
+      }
       refresh();
-      throw fail(CHECK_FAILED);
+      throw fail(queued ? CHECK_FAILED : CHECK_NOT_RUN);
     }
     refresh();
     return { ok: true, data: { application_id: id, decision } };

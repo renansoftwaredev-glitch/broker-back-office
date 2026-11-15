@@ -1,0 +1,154 @@
+import { notFound } from "next/navigation";
+import { cache } from "react";
+import { AppLink } from "@/components/app-link";
+import { Section } from "@/components/contact-sections";
+import { ApplicationActions } from "@/components/grants/application-actions";
+import { FindingsTable } from "@/components/grants/findings-table";
+import { ThreeResults } from "@/components/grants/three-results";
+import { NotInPlan } from "@/components/not-in-plan";
+import { PageHeader } from "@/components/page-header";
+import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
+import { dayIn, formatDateTime, humanize } from "@/lib/format";
+import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
+import { getWorkspace, loadApplication } from "@/lib/grants/data";
+import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
+import { originWords, plainText } from "@/lib/grants/search";
+import { closedOn, grantStatus, readiness, type StatusInput } from "@/lib/grants/status";
+import { dateWords } from "@/lib/grants/time";
+import { moduleOn } from "@/lib/plans/entitlements";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+const getApplication = cache(async (applicationId: number, agencyId: number) => loadApplication(await createServerSupabase(), applicationId, agencyId));
+
+export async function generateMetadata({ params }: PageProps<"/clients/[clientId]/grants/applications/[applicationId]">) {
+  const { clientId, applicationId } = await params;
+  const client = await getClient(parseId(clientId));
+  const found = client.pack_key === "funding" ? await getApplication(parseId(applicationId), client.agency_id) : null;
+  return { title: found && found.app.client_id === client.id ? plainText(found.record.title) || "Grant application" : "Grant application" };
+}
+
+const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineligible: "Ineligible", needs_verification: "Needs verification" };
+const TRIGGER: Readonly<Record<string, string>> = {
+  manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
+  review_approved: "the grant's rules were reviewed",
+};
+const ENDED = new Set(["submitted", "awarded", "declined", "withdrawn"]);
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// One grant application (grant spec §7.1, §9.4, §9.6, §10; R1, R2, R3, F4; ruling T23-a): the grant's status, the eligibility decision and
+// preparation readiness side by side, each with its own words (a closed grant says "Closed on <date>: the deadline has passed", keeps its
+// decision and still offers Withdraw); what changed at the latest check; the findings with their citations and next steps; and the
+// history. Check eligibility runs the check again; Withdraw asks why. Checked in the house order: the client is a funding client, the grant
+// desk is on its plan, and the application is one the viewer reaches (row-level security on its workspace: owners and admins every one of
+// the client's, staff the ones assigned to them), else the house 404.
+export default async function ApplicationPage({ params }: PageProps<"/clients/[clientId]/grants/applications/[applicationId]">) {
+  const { clientId, applicationId } = await params;
+  const client = await getClient(parseId(clientId));
+  if (client.pack_key !== "funding") notFound();
+  if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
+  const found = await getApplication(parseId(applicationId), client.agency_id);
+  if (!found || found.app.client_id !== client.id) notFound();
+  const workspace = await getWorkspace(found.app.workspace_id);
+  if (!workspace) notFound();
+  const { app, record: r, review, checks, latest, previous, events, findings, facts, changes, taskOpen } = found;
+  const team = await getClientTeam(client.id);
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const who = (id: string | null) => (id === null ? "The automatic re-check" : (emails.get(id) ?? "A former team member"));
+
+  const now = new Date();
+  const input = { ...r, reviewed_deadline: review?.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null } as unknown as StatusInput;
+  const status = grantStatus(input, now);
+  const closed = closedOn(input, status, now);
+  const grants = `/clients/${client.id}/grants`;
+  const wsBase = `${grants}/customers/${workspace.id}`;
+  const origin = originWords(r);
+  const decision = (latest?.decision ?? null) as "eligible" | "ineligible" | "needs_verification" | null;
+  const reasons = (latest?.reasons ?? []).filter((x): x is NvReason => (NV_REASONS as readonly string[]).includes(x));
+  const withdrawal = events.find((e) => e.to_stage === "withdrawn");
+  const ended = !ENDED.has(app.stage)
+    ? null
+    : app.stage === "withdrawn"
+      ? `Withdrawn${withdrawal ? ` on ${dayIn(withdrawal.at, client.timezone)}${withdrawal.note ? `: ${withdrawal.note}` : ""}` : ""}`
+      : `This application has ended: ${humanize(app.stage)}.`;
+  const history = [
+    ...events.map((e) => ({ key: `e${e.id}`, at: e.at, text: `${e.from_stage ? `${humanize(e.from_stage)} to ` : ""}${humanize(e.to_stage)}${e.note ? `: ${e.note}` : ""}`, by: who(e.actor) })),
+    ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${TRIGGER[c.trigger] ?? "re-check"})`, by: who(c.checked_by) })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader
+        back={{ href: `${wsBase}/applications`, label: "Applications" }}
+        title={plainText(r.title)}
+        intro={[workspace.company, plainText(r.funder_name)].filter(Boolean).join(" · ")}
+        meta={
+          <span className="flex flex-wrap gap-x-3 gap-y-1">
+            <span>Stage: {humanize(app.stage)}</span>
+            <span>Started {dayIn(app.created_at, client.timezone)}</span>
+            <AppLink href={`${grants}/${r.id}`}>Open the grant</AppLink>
+          </span>
+        }
+      />
+
+      <Section id="results" title="Status, decision and preparation time">
+        <ThreeResults
+          status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} closed={closed.closed} closedOn={closed.on}
+          decision={decision} reasons={reasons} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
+        />
+        {latest && previous && (
+          <div className="flex flex-col gap-0.5 text-sm">
+            <p>
+              <span className="font-medium">What changed:</span>{" "}
+              {capital(whatChanged(latest.trigger as CheckTrigger, changes.length > 0 ? { fields: changes.flatMap((c) => c.fields), detected_at: changes[0]!.detected_at, source: origin.subject } : null))}
+              {previous.decision !== latest.decision ? `. The decision was ${DECISION[previous.decision] ?? previous.decision} before.` : "."}
+            </p>
+            {changes.filter((c) => c.fields.includes("close_date")).slice(0, 1).map((c) => (
+              <p key={c.id} className="text-muted-foreground">
+                Close date: {c.before_close ? dateWords(c.before_close) : "not stated"} to {c.after_close ? dateWords(c.after_close) : "not stated"}
+              </p>
+            ))}
+          </div>
+        )}
+        {taskOpen && !ended && (
+          <p className="text-sm text-muted-foreground">
+            A task to get the missing information is open on {workspace.contact ? <AppLink href={`/clients/${client.id}/contacts/${workspace.contact.id}`}>{workspace.contact.name}</AppLink> : "the customer's primary contact"}. It is completed when the application is withdrawn.
+          </p>
+        )}
+        <div className="border-t pt-4">
+          <ApplicationActions workspaceId={workspace.id} opportunityId={r.id} applicationId={app.id} checked={latest !== null} ended={ended} />
+        </div>
+      </Section>
+
+      {/* the table is its own card, so the findings are a plain section rather than a card around one */}
+      <section aria-labelledby="findings-heading" className="flex min-w-0 flex-col gap-2">
+        <h2 id="findings-heading" className="section-title">Findings</h2>
+        {latest ? (
+          <>
+            <p className="meta">
+              Checked {formatDateTime(latest.checked_at, client.timezone)} ({TRIGGER[latest.trigger] ?? "re-check"}). Each requirement cites where the funder states it.
+            </p>
+            {findings.length > 0 ? (
+              <FindingsTable findings={findings} facts={facts} links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements` }} />
+            ) : (
+              <p className="text-sm text-muted-foreground">This check found nothing to list.</p>
+            )}
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">Not checked yet. Check eligibility runs the first check on {workspace.company}&apos;s facts.</p>
+        )}
+      </section>
+
+      <Section id="history" title="History">
+        <ul className="flex flex-col">
+          {history.map((h) => (
+            <li key={h.key} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+              <p className="text-sm [overflow-wrap:anywhere]">{h.text}</p>
+              <p className="meta">{formatDateTime(h.at, client.timezone)} · {h.by}</p>
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </div>
+  );
+}
