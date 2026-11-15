@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  allowedRequest, assertNoSecrets, checkSyncRows, compareSearchDetail, fieldCoverage, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport,
+  allowedRequest, assertNoSecrets, checkSyncRows, cleanupOutcomes, compareSearchDetail, deleteSql, fieldCoverage, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport,
   secretValues, writtenRows, type Run, type SyncRow,
 } from "../../../scripts/grants-smoke";
 
@@ -173,6 +173,25 @@ describe("what the run removes afterwards (ruling T26-a)", () => {
     ];
     expect(ownJobs(jobs, 100, [11, 12], "sync_grants_gov:2026-11-15:2")).toEqual([101, 102]);
     expect(ownJobs(jobs, 104, [11, 12], "sync_grants_gov:2026-11-15:2")).toEqual([]);
+  });
+
+  // live run 1 (2026-11-15): the service role may only read grant rows, so the delete runs as the local superuser, as the seed writes
+  it("deletes by id only, as one statement, and never a row an application refers to", () => {
+    expect(deleteSql([11, 12])).toBe(
+      "delete from public.grant_opportunities o where o.id = any('{11,12}'::bigint[]) and not exists (select 1 from public.grant_applications a where a.opportunity_id = o.id);",
+    );
+    expect(() => deleteSql([])).toThrow();
+    expect(() => deleteSql([1.5])).toThrow();
+    expect(() => deleteSql([Number.NaN])).toThrow();
+  });
+
+  it("names each row's fate from what is still there after the delete", () => {
+    const written = [{ id: 11, source_id: "1", before: null }, { id: 12, source_id: "2", before: "simulated" }, { id: 13, source_id: "3", before: "live" }];
+    expect(cleanupOutcomes(written, new Set([12, 13]), new Set([12]))).toEqual([
+      { source_id: "1", before: null, outcome: "deleted, with its requirements and change rows" },
+      { source_id: "2", before: "simulated", outcome: "kept: an application refers to it (restrict)" },
+      { source_id: "3", before: "live", outcome: "kept: still there after the delete" },
+    ]);
   });
 });
 

@@ -11,13 +11,14 @@
 //  * Writes only what one syncGrantsGov page writes (live rows from https://api.grants.gov). The page-2 job that page queues is removed
 //    when this run queued it, so the local worker reads no more pages.
 //  * Ruling T26-a: the test suites share this database, so before the page writes, each id it names is read with its origin; after the
-//    checks, the rows the page wrote (new, or replaced: their retrieved_at moved) are deleted, with their requirements and change rows (on
-//    delete cascade) and the jobs this run queued. A row an application refers to is refused (restrict) and kept. The report lists each id,
+//    checks, the rows the page wrote (new, or replaced: their retrieved_at moved) are deleted as the local superuser, with their
+//    requirements and change rows (on delete cascade), and so are the jobs this run queued. A row an application refers to is refused (restrict) and kept. The report lists each id,
 //    its origin before the run and what became of it. --keep skips the deletion.
 //  * Simpler.Grants.gov and SAM.gov run only when their key is set (SIMPLER_GRANTS_API_KEY, SAM_API_KEY, after .env.local), with at most
 //    3 SAM.gov API calls (10 a day without a SAM.gov role). No model is called.
 //  * No env value is printed or written: the report is refused if it would hold a key-like value from the environment.
 // Exit: 0 when no check failed, 1 when one did (the report is written either way), 2 on a bad argument or a refusal (nothing was called).
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -150,6 +151,21 @@ export function writtenRows(before: ReadonlyMap<string, RowState | null>, after:
 export function ownJobs(jobs: readonly { id: number; kind: string; dedupe_key: string | null; payload: unknown }[], lastBefore: number, rowIds: readonly number[], nextKey: string): number[] {
   const opportunity = (p: unknown): unknown => (typeof p === "object" && p !== null ? (p as { opportunity_id?: unknown }).opportunity_id : undefined);
   return jobs.filter((j) => j.id > lastBefore && (j.dedupe_key === nextKey || rowIds.some((id) => id === opportunity(j.payload)))).map((j) => j.id);
+}
+
+/** The cleanup's one statement: the written rows by id, but never one an application refers to (its foreign key restricts the delete). */
+export function deleteSql(ids: readonly number[]): string {
+  if (ids.length === 0 || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) throw new RangeError("The cleanup deletes rows by their numeric ids only.");
+  return `delete from public.grant_opportunities o where o.id = any('{${ids.join(",")}}'::bigint[]) and not exists (select 1 from public.grant_applications a where a.opportunity_id = o.id);`;
+}
+
+/** Each written row's fate, from the ids still there after the delete and the ones an application refers to. */
+export function cleanupOutcomes(written: readonly { id: number; source_id: string; before: string | null }[], left: ReadonlySet<number>, referenced: ReadonlySet<number>): Cleanup[] {
+  return written.map((w) => ({
+    source_id: w.source_id, before: w.before,
+    outcome: !left.has(w.id) ? "deleted, with its requirements and change rows"
+      : referenced.has(w.id) ? "kept: an application refers to it (restrict)" : "kept: still there after the delete",
+  }));
 }
 
 const cell = (s: string | number): string => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
@@ -555,13 +571,18 @@ async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
     if (gone.error) throw dbError("remove the jobs this run queued", gone.error);
     run.notes.push(`Removed the ${own.length} jobs this run queued (ids ${own.join(", ")}).`);
   }
-  for (const w of written) {
-    const gone = await admin.from("grant_opportunities").delete().eq("id", w.id); // requirements, reviews, changes and checks cascade
-    const outcome = !gone.error ? "deleted, with its requirements and change rows"
-      : gone.error.code === "23503" ? "kept: an application refers to it (restrict)" : `kept: database error ${gone.error.code ?? "unknown"}`;
-    run.cleanup.push({ source_id: w.source_id, before: w.before, outcome });
-  }
-  const failed = run.cleanup.filter((c) => c.outcome.startsWith("kept: database error"));
+  const rowIds = written.map((w) => w.id);
+  if (rowIds.length === 0) return void run.checks.push({ name, result: "pass", detail: "the run wrote no row" });
+  // The service role may only read grant rows (the app never deletes a record), so the delete runs as the local superuser through the
+  // Supabase CLI, as the fixture seed writes and the e2e specs clean up (--local: never a linked database). Requirements, reviews, change
+  // rows and eligibility checks cascade. Live run 1 (2026-11-15) met 42501 deleting through the service role.
+  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", deleteSql(rowIds)], { encoding: "utf8", stdio: "pipe" });
+  const left = await admin.from("grant_opportunities").select("id").in("id", rowIds);
+  if (left.error) throw dbError("read what the cleanup left", left.error);
+  const referenced = await admin.from("grant_applications").select("opportunity_id").in("opportunity_id", rowIds);
+  if (referenced.error) throw dbError("read the applications on the rows", referenced.error);
+  run.cleanup = cleanupOutcomes(written, new Set(left.data.map((r) => r.id)), new Set(referenced.data.map((a) => a.opportunity_id)));
+  const failed = run.cleanup.filter((c) => c.outcome === "kept: still there after the delete");
   const restricted = run.cleanup.filter((c) => c.outcome.includes("restrict")).length;
   run.checks.push({ name, result: failed.length === 0 ? "pass" : "fail",
     detail: `${run.cleanup.length - failed.length - restricted} deleted, ${restricted} kept by an application, ${failed.length} failed${failed.length > 0 ? `: ${failed.map((c) => c.source_id).join(", ")}` : ""}` });
