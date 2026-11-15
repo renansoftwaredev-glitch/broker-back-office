@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import {
-  awardWords, detailDue, FINDER_PAGE, finderQuerySchema, fundingLabel, httpsUrl, originWords, parseFinderQuery, plainText, requirementState, searchOpportunities,
+  awardWords, deadlineSourceWords, detailDue, FINDER_PAGE, finderQuerySchema, fundingLabel, httpsUrl, originWords, parseFinderQuery, plainText, requirementState, searchOpportunities,
   sourceLineWords, sourceName, sourceText, statusReason,
 } from "@/lib/grants/search";
 
@@ -194,6 +194,11 @@ describe("provenance words (fix round 1, Minors 2, 3, 4)", () => {
       });
     }
     expect(sourceLineWords({ source_key: "grants_gov", data_origin: "fixture", retrieved_at: at, last_verified_at: null }, "America/Chicago", true)).toBe("Test data, loaded Nov 15, 2026");
+  });
+  it("a test record's source-default deadline never names a real source (re-review 1)", () => {
+    const r = { close_date: "2026-11-20", close_at: "2026-11-20T22:00:00Z", close_tz: "America/New_York", close_time_basis: "source_default" as const };
+    for (const data_origin of ["fixture", "simulated"]) expect(deadlineSourceWords(r, { source_key: "grants_gov", data_origin })).not.toMatch(/Grants\.gov/);
+    expect(deadlineSourceWords(r, { source_key: "grants_gov", data_origin: "live" })).toMatch(/Grants\.gov default, cited/);
   });
   it("says a live record's source, when it was retrieved and last verified", () => {
     expect(sourceLineWords({ source_key: "grants_gov", data_origin: "live", retrieved_at: at, last_verified_at: at }, "America/Chicago")).toBe(

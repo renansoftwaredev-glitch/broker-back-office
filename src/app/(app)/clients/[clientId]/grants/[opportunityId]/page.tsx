@@ -16,8 +16,8 @@ import { whatChanged } from "@/lib/grants/check-service";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
 import { loadGrant, loadWorkspaceNames } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
-import { awardWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
-import { deadlineWords, effectiveDeadline, grantStatus, type StatusInput, STATUS_WORDS } from "@/lib/grants/status";
+import { awardWords, deadlineSourceWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
+import { effectiveDeadline, grantStatus, type StatusInput, STATUS_WORDS } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -100,7 +100,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Section id="status" title="Status and deadline">
           <StatusBadge status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />
-          <p className="text-sm">{program ? "A program, not an opportunity: it has no deadline of its own." : deadlineWords(input, source)}</p>
+          <p className="text-sm">{program ? "A program, not an opportunity: it has no deadline of its own." : deadlineSourceWords(input, r)}</p>
           {r.close_date_text && <p className="text-sm text-muted-foreground">The source&apos;s own words: “{plainText(r.close_date_text)}”</p>}
           <div className="border-t pt-4">
             {closed ? (

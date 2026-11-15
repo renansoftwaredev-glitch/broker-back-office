@@ -209,7 +209,7 @@ function finderRow(r: ListRecord, reviewed: Reviewed, now: Date): FinderRow {
     title: plainText(s.title),
     funder: s.funder_name ? plainText(s.funder_name) || null : null,
     status: grantStatus(input, now),
-    deadline: s.record_type === "program" ? "A program: no deadline of its own" : deadlineWords(input, sourceName(s.source_key)),
+    deadline: s.record_type === "program" ? "A program: no deadline of its own" : deadlineSourceWords(input, s),
     award: awardWords(s.award_floor_cents, s.award_ceiling_cents),
     funding: fundingLabel(s.instruments, s.is_grant, s.record_type),
     sourceKey: s.source_key,
@@ -249,6 +249,11 @@ export function statusReason(s: GrantStatus, lastVerifiedAt: string | null, time
 }
 
 type Provenance = { source_key: string; data_origin: string };
+
+/** deadlineWords naming the source only for live data: a test record's source default never names a real source (F4; Task 21 re-review 1). */
+export function deadlineSourceWords(r: Parameters<typeof deadlineWords>[0], p: Provenance): string {
+  return deadlineWords(r, p.data_origin === "live" ? sourceName(p.source_key) : "the test data's");
+}
 
 /**
  * Where a record comes from, in words (spec §6 provenance; F4; fix round 1, Minors 2 and 3). Test data never names a real source: it says
