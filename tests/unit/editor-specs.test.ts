@@ -21,6 +21,8 @@ const METHODS = new Set([
   // locators and pages
   ...["getByRole", "getByLabel", "getByText", "locator", "filter", "first", "last", "nth", "or"],
   ...["goto", "reload", "url", "content", "context", "newPage", "setViewportSize", "scrollIntoViewIfNeeded", "waitForEvent", "waitForTimeout"],
+  // waits on the network (EN857: the uploads spec waits for the page's own refresh request to end; reads only, no input)
+  ...["waitForRequest", "response", "finished", "race", "then"],
   // page scripts, read by their own rules below
   ...["evaluate", "waitForFunction"],
   // real input: the mouse, page.keyboard, a locator's click, press, hover and focus, the file chooser (type and setInputFiles: rules below)
