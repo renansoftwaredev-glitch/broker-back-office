@@ -415,6 +415,16 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR013: "This grant changed after the review was saved. Save the review again before approving it.",
   // grants Task 20: grant_application_start on a record that is certainly closed (Task 14's deadline rule)
   GR006: "This grant is closed.",
+  // fix wave C (controller addition 1): the application, judgement and retention refusals by code, never by message text
+  GR021: "This grant was not found. Open the Grant Finder again.",
+  GR022: "Write the note in the length shown, with no ID or card number.",
+  GR023: "This rule is no longer on the grant. Open the application again.",
+  GR024: "This application has ended or its grant has closed, so its judgements can no longer change.",
+  GR025: "This retention rule was not found. Open Retention again.",
+  GR026: "This document was not found. Open Retention again.",
+  GR027: "This grant application was not found. Open Retention again.",
+  // fix wave C (L5): staff's fourth Try again on one document in a UTC day (grant_document_retry); owners and admins are not capped
+  GR028: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

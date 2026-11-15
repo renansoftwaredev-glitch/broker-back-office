@@ -193,7 +193,8 @@ export function simplerBackend(apiKey: string, opts: { fetchImpl?: typeof fetch;
     const url = `${testBase("SIMPLER_GRANTS_BASE_URL") ?? ORIGIN}${path}`; // refused in production when set (Task 89)
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await providerFetch("simpler.grants.gov", url, { method, headers, body: body && JSON.stringify(body), cache: "no-store" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl, mapError: (status, body) => (status === 404 && NotFoundBody.safeParse(body).success ? NOT_FOUND : null) });
+        // redirect "error" (fix wave C, L2): the X-API-Key header never follows a redirect to another origin or to http
+        const response = await providerFetch("simpler.grants.gov", url, { method, headers, body: body && JSON.stringify(body), cache: "no-store", redirect: "error" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl, mapError: (status, body) => (status === 404 && NotFoundBody.safeParse(body).success ? NOT_FOUND : null) });
         // a body that stops part-way (a timeout or a reset connection) is a network failure like any other, never a shape change
         const received = await response.text().catch((error: unknown) => {
           const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");

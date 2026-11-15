@@ -39,7 +39,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   {
     id: "worker",
     title: "Local and staging configuration.",
-    lead: "On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.",
+    lead: "On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. The address must start with `https://`; `http://` works only for `localhost` or `127.0.0.1` on a local run. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.",
     items: [],
     note: "In Vercel, the worker runs for up to 300 seconds (`maxDuration` in its route), so the project's function duration limit must allow 300 seconds.",
   },

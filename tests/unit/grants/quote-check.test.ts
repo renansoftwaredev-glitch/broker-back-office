@@ -78,8 +78,9 @@ describe("checkQuotes", () => {
   });
 
   it("withholds a fact whose claim, value or quote holds an ID number, counted apart, and keeps a NAICS code and an amount (T7-l)", () => {
-    const text = [{ page: 1, text: "Our NAICS code is 541511 and we bake bread every day." }];
+    const text = [{ page: 1, text: "Our NAICS code is 541511 and we bake bread every day. Revenue in fiscal year 2025 was $850,000." }];
     const plain = "we bake bread every day";
+    const revenue = "Revenue in fiscal year 2025 was $850,000";
     const r = checkQuotes(
       [
         fact(plain, { claim: "The owner's SSN is 123-45-6789." }),
@@ -88,7 +89,7 @@ describe("checkQuotes", () => {
         fact(plain, { claim: "Its UEI is ABC123DEF456." }),
         fact("account 12345678 at the bank"), // 8 digits in a quote, even one not in the document
         fact("Our NAICS code is 541511", { field_key: "naics", value: '"541511"' }),
-        fact(plain, { field_key: "annual_revenue", value: '{"cents": 85000000, "fiscal_year": 2025}' }), // a number is not an ID
+        fact(revenue, { field_key: "annual_revenue", value: '{"cents": 85000000, "fiscal_year": 2025}' }), // a number is not an ID
         fact(plain, { claim: "Ships to 12 states in 2025." }),
       ],
       text,
@@ -110,5 +111,71 @@ describe("checkQuotes", () => {
 
   it("reads a quote that came back with the step's escaped <", () => {
     expect(checkQuotes([fact("a \\u003c b holds for")], [{ page: 1, text: "where a < b holds for every case" }]).kept[0]).toMatchObject({ quote: "a < b holds for", page: 1 });
+  });
+});
+
+// Fix wave C, F-C1 (security review M1): spaced and dashed card and ID numbers are withheld too (findSensitive beside the T7-l patterns)
+describe("F-C1: spaced and dashed ID and card numbers", () => {
+  const forms = ["4111 1111 1111 1111", "4111-1111-1111-1111", "123 45 6789", "12 3456789"];
+  const text = (n: string) => [{ page: 1, text: `The statement lists number ${n} on its first line.` }];
+
+  it.each(forms)("withholds %s in a quote, a claim or a value", (n) => {
+    const quote = `lists number ${n} on its first line`;
+    expect(checkQuotes([fact(quote)], text(n))).toMatchObject({ kept: [], withheld: 1, unsupported: 0 });
+    expect(checkQuotes([fact("The statement lists number", { claim: `The number is ${n}.` })], text(n)).withheld).toBe(1);
+    expect(checkQuotes([fact("The statement lists number", { field_key: "legal_name", value: `"Sunrise ${n}"` })], text(n)).withheld).toBe(1);
+  });
+
+  it("keeps a spaced phone number and a year range", () => {
+    const plain = [{ page: 1, text: "Call 512 555 0100 for the 2023 2024 report." }];
+    expect(checkQuotes([fact("Call 512 555 0100 for the 2023 2024 report")], plain)).toMatchObject({ withheld: 0, unsupported: 0 });
+  });
+});
+
+// Fix wave C, L4: a number, date or code value is kept only when the quote writes it (separators and the common date forms read as the
+// same); otherwise the fact is a free claim with no value, and the quote stays
+describe("L4: a typed number, date or code must be written in its quote", () => {
+  const kept = (quote: string, field_key: Proposed["field_key"], value: string) => {
+    const r = checkQuotes([fact(quote, { field_key, value })], [{ page: 1, text: `${quote}.` }]);
+    expect(r.kept).toHaveLength(1);
+    expect(r.kept[0]!.quote).toBe(quote);
+    return [r.kept[0]!.field_key, r.kept[0]!.value];
+  };
+
+  it("keeps an amount written with commas, spaces or cents, and a count", () => {
+    expect(kept("Revenue for fiscal year 2025 was $1,250,000", "annual_revenue", '{"cents": 125000000, "fiscal_year": 2025}')).toEqual(["annual_revenue", { cents: 125_000_000, fiscal_year: 2025 }]);
+    expect(kept("We ask for 50 000 dollars in total", "desired_amount", "5000000")).toEqual(["desired_amount", 5_000_000]);
+    expect(kept("Matching funds of $12,500.50 are set aside", "matching_funds", "1250050")).toEqual(["matching_funds", 1_250_050]);
+    expect(kept("We employ 12 people full time", "employees", '{"count": 12, "basis": "full time"}')).toEqual(["employees", { count: 12, basis: "full time" }]);
+    expect(kept("Average receipts over 2023, 2024 and 2025 were $900,000", "average_annual_receipts", '{"cents": 90000000, "years": [2023, 2024, 2025]}'))
+      .toEqual(["average_annual_receipts", { cents: 90_000_000, years: [2023, 2024, 2025] }]);
+  });
+
+  it("makes a free claim of an amount, year or count the quote does not write", () => {
+    expect(kept("Revenue for fiscal year 2025 was $1.25 million", "annual_revenue", '{"cents": 125000000, "fiscal_year": 2025}')).toEqual([null, null]);
+    expect(kept("Revenue last year was $1,250,000", "annual_revenue", '{"cents": 125000000, "fiscal_year": 2025}')).toEqual([null, null]);
+    expect(kept("We employ a dozen people full time", "employees", '{"count": 12, "basis": "full time"}')).toEqual([null, null]);
+    expect(kept("We ask for 50,000 dollars in total", "desired_amount", "500000")).toEqual([null, null]); // $5,000 is not written
+    expect(kept("Average receipts over 2023 to 2025 were $900,000", "average_annual_receipts", '{"cents": 90000000, "years": [2023, 2024, 2025]}')).toEqual([null, null]);
+  });
+
+  it("keeps a date in ISO, US numeric or month-name form, and frees one the quote does not state", () => {
+    for (const quote of ["The company was founded on 2019-03-05", "The company was founded on 03/05/2019", "The company was founded on March 5, 2019",
+      "The company was founded on Mar. 5th 2019", "The company was founded on 5 March 2019"]) {
+      expect(kept(quote, "founded_on", "2019-03-05")).toEqual(["founded_on", "2019-03-05"]);
+    }
+    expect(kept("The company was founded in 2019", "founded_on", "2019-01-01")).toEqual([null, null]);
+    expect(kept("The project starts on 04/06/2027", "project_start", "2027-06-04")).toEqual([null, null]); // read as April 6
+  });
+
+  it("keeps a NAICS code only when the quote writes it whole", () => {
+    expect(kept("Our NAICS code is 541511 for software", "naics", "541511")).toEqual(["naics", "541511"]);
+    expect(kept("Our NAICS code is 5415110 for software", "naics", "541511")).toEqual([null, null]);
+    expect(kept("We write software for clients", "naics", "541511")).toEqual([null, null]);
+  });
+
+  it("leaves text, code-list and yes-or-no keys as they were", () => {
+    expect(kept("Sunrise Bakery is based in Texas", "state", '"TX"')).toEqual(["state", "TX"]);
+    expect(kept("Sunrise Bakery has no affiliates at all", "has_affiliates", "false")).toEqual(["has_affiliates", false]);
   });
 });

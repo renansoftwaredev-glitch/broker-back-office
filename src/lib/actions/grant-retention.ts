@@ -18,9 +18,6 @@ const RULE_NOT_FOUND = "This retention rule was not found. Open Retention again.
 const WORKSPACE_NOT_FOUND = "This grant workspace was not found. Open Retention again.";
 const DOC_NOT_FOUND = "This document was not found. Open Retention again.";
 const NOTE_NEEDED = "Say why it can be disposed of";
-// grant_dispose_confirm's own refusals of a note and of a document that is not protected (22023), by their text
-const NOTE_REFUSED = "Say why it can be disposed of, in up to 500 characters and with no ID or card number.";
-const NOT_PROTECTED = "This is not a grant document waiting for disposal.";
 
 // The caller owns or administers the client's agency (spec §8), with the grant desk on the client's plan; returns the agency.
 async function adminOf(supabase: Supabase, userId: string, clientId: number): Promise<number> {
@@ -91,9 +88,9 @@ const assignSchema = z.object({
   event_date: optionalDay, // blank: not known yet, and the documents are kept
   on: z.boolean(),
 });
+// grant_retention_assign's not-found refusals by code (fix wave C); 42501 is the workspace
 const ASSIGN_REFUSED: Record<string, string> = {
-  "workspace not found": WORKSPACE_NOT_FOUND, "policy not found": RULE_NOT_FOUND, "document not found": DOC_NOT_FOUND,
-  "application not found": "This grant application was not found. Open Retention again.",
+  GR025: RULE_NOT_FOUND, GR026: DOC_NOT_FOUND, GR027: "This grant application was not found. Open Retention again.",
 };
 
 // Applies a rule to a workspace (every document of it) or to one of its documents, with the event date once known; the same call with a
@@ -113,7 +110,8 @@ export async function assignRetention(input: z.input<typeof assignSchema>): Prom
       p_on: data.on,
       p_application_id: data.application_id as number, // null: the workspace's own (the generated types call it a number)
     });
-    if (error?.code === "42501") throw fail(ASSIGN_REFUSED[error.message ?? ""] ?? WORKSPACE_NOT_FOUND);
+    if (error?.code && Object.hasOwn(ASSIGN_REFUSED, error.code)) throw fail(ASSIGN_REFUSED[error.code]!);
+    if (error?.code === "42501") throw fail(WORKSPACE_NOT_FOUND);
     if (error) throw dbFailure(error, "apply the retention rule");
     refresh();
     return { ok: true, data: { workspace_id: data.workspace_id } };
@@ -133,8 +131,8 @@ export async function confirmDisposal(input: z.input<typeof disposeSchema>): Pro
     if (!doc) throw fail(DOC_NOT_FOUND);
     await adminOf(supabase, userId, doc.client_id);
     const { error } = await supabase.rpc("grant_dispose_confirm", { p_document_id: data.document_id, p_note: data.note });
-    if (error?.code === "22023" && error.message === NOTE_REFUSED) throw invalid({ note: "Say why in up to 500 characters, with no ID or card number." });
-    if (error?.code === "22023" && error.message === NOT_PROTECTED) throw fail("This document is not waiting for disposal. Open Retention again.");
+    if (error?.code === "GR022") throw invalid({ note: "Say why in up to 500 characters, with no ID or card number." });
+    if (error?.code === "22023") throw fail("This document is not waiting for disposal. Open Retention again.");
     if (error?.code === "GR003") throw fail("This document must still be kept: a legal hold, a later keep-until date or its use keeps it. Open Retention again to see why.");
     if (error?.code === "42501") throw fail(DOC_NOT_FOUND);
     if (error) throw dbFailure(error, "dispose of the document");

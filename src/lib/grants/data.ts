@@ -5,6 +5,7 @@ import { contactName } from "@/lib/contacts/phone";
 import { allRows, one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
+import { chunked } from "./bulk";
 import { loadMonthCosts } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
@@ -121,7 +122,8 @@ export async function loadFactRecords(supabase: Supabase, workspaceId: number): 
     "load the grant facts",
   )) as FactRecord[];
   const ids = [...new Set(facts.flatMap((f) => (f.document_id === null ? [] : [f.document_id])))];
-  const found = ids.length > 0 ? rows(await supabase.from("vault_documents").select("id, file_name").in("id", ids), "load the documents the facts cite") : [];
+  // fix wave C: 200 ids a request, so the address stays short however many documents the facts cite
+  const found = (await Promise.all(chunked(ids).map((part) => supabase.from("vault_documents").select("id, file_name").in("id", part).then((r) => rows(r, "load the documents the facts cite"))))).flat();
   return { facts, documents: new Map(found.map((d) => [d.id, d.file_name])) };
 }
 
@@ -430,9 +432,10 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     loadJudgementsWaiting(supabase, clientId),
   ]);
   // Task 25 fix round 1 (I-6, F4): whether each waiting judgement's grant is test data, read through its application (row-level security)
-  // shortcut: one id list of the waiting judgements' applications; past a few hundred waiting, add data_origin to grant_judgements_waiting
+  // the waiting judgements' applications, 200 ids a request (fix wave C)
   const ids = [...new Set(judgements.map((j) => j.application_id))];
-  const origins = ids.length === 0 ? [] : rows(await supabase.from("grant_applications").select("id, grant_opportunities(data_origin)").in("id", ids), "load the judgements' grants");
+  const origins = (await Promise.all(chunked(ids).map((part) =>
+    supabase.from("grant_applications").select("id, grant_opportunities(data_origin)").in("id", part).then((r) => rows(r, "load the judgements' grants"))))).flat();
   const origin = new Map(origins.map((a) => [a.id, one(a.grant_opportunities)?.data_origin]));
   return {
     grants,

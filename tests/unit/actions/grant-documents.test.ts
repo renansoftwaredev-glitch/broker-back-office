@@ -150,6 +150,11 @@ test("T11-f: Try again re-queues through grant_document_retry; GR009 asks for Re
   expect(CODE_MESSAGES.GR011).toBe("This upload has not finished. If it stopped, upload the file again.");
   fake.failOnce("rpc.grant_document_retry", failure("GR019", "raw"));
   expect(await retryExtraction({ workspace_id: 31, document_id: 5 })).toEqual({ ok: false, error: "This document has nothing to read again. Open Documents again to see where it stands." });
+  // fix wave C (L5): staff's fourth Try again of the day, in plain words with no code
+  fake.failOnce("rpc.grant_document_retry", failure("GR028", "raw"));
+  const capped = await retryExtraction({ workspace_id: 31, document_id: 5 });
+  expect(capped).toEqual({ ok: false, error: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow." });
+  expect(JSON.stringify(capped)).not.toMatch(/GR0|\d{5}/);
 });
 
 // Task 24 fix round 1 (review 1, Minor 1): the Sources page's rule for unscanned files reaches grant_settings_save with the client's agency

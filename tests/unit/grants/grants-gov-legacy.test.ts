@@ -230,6 +230,7 @@ describe("legacyBackend", () => {
     expect(page.records).toHaveLength(25);
     expect(calls[0]!.url).toMatch(/\/v1\/api\/search2$/);
     expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.init.redirect).toBe("error"); // fix wave C (L2): a redirect never carries the request on
     expect(new Headers(calls[0]!.init.headers).get("user-agent")).toBe("TrifectaCRM-grants/1.0");
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ oppStatuses: "forecasted|posted", rows: 25, startRecordNum: 0 });
     await legacyBackend({ fetchImpl }).search(3);
@@ -274,6 +275,7 @@ describe("legacyBackend", () => {
     const r = await legacyBackend({ fetchImpl, closeDefault: ET_DEFAULT }).fetch("357305");
     expect(r).toMatchObject({ source_id: "357305", close_time_basis: "source_default" });
     expect(calls[0]!.url).toMatch(/\/v1\/api\/fetchOpportunity$/);
+    expect(calls[0]!.init.redirect).toBe("error");
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ opportunityId: 357305 });
     await expect(legacyBackend({ fetchImpl }).fetch("35x")).rejects.toThrow(RangeError);
   });

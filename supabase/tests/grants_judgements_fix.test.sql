@@ -24,7 +24,7 @@ end $$;
 
 -- Grant intelligence Task 23b fix round 1 (spec §3.3, §8, §10; review 1 M-1, M-2; ruling T23-e):
 --  * M-2: a judgement is recorded, confirmed or rejected only on an application still open whose grant is not certainly closed; otherwise
---    22023, "This application has ended or its grant is closed, so its judgements no longer change." (the UI hides what the database refuses).
+--    GR024 (22023 before fix wave C), "This application has ended or its grant is closed, so its judgements no longer change." (the UI hides what the database refuses).
 --  * M-1: grant_judgements_waiting(client, workspace) lists the judgements waiting for an owner or admin (unconfirmed, on a rule not rejected,
 --    on an open application of an active workspace whose grant is not certainly closed), each with its application and rule, through the
 --    caller's reach (staff: their workspaces); grant_review_counts counts them as `judgements`.
@@ -108,17 +108,17 @@ reset role;
 -- ---------------------------------------------------------------- M-2: nothing changes on an ended application or a closed grant
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appE'), pg_temp.id('endedRule'), 'met', 'A note')$$, '22023', (select t from ended_words),
+select throws_ok($$select grant_judgement_add(pg_temp.id('appE'), pg_temp.id('endedRule'), 'met', 'A note')$$, 'GR024', (select t from ended_words),
   'no judgement is recorded on a withdrawn application');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appC'), pg_temp.id('closingRule'), 'met', 'A note')$$, '22023', (select t from ended_words),
+select throws_ok($$select grant_judgement_add(pg_temp.id('appC'), pg_temp.id('closingRule'), 'met', 'A note')$$, 'GR024', (select t from ended_words),
   'nor on a certainly closed grant (T23-c), in the same words');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select throws_ok($$select grant_fact_confirm(pg_temp.id('jE'), 'Checked the map')$$, '22023', (select t from ended_words),
+select throws_ok($$select grant_fact_confirm(pg_temp.id('jE'), 'Checked the map')$$, 'GR024', (select t from ended_words),
   'a judgement on a withdrawn application is not confirmed');
-select throws_ok($$select grant_fact_reject(pg_temp.id('jE'), 'Wrong county')$$, '22023', (select t from ended_words), 'nor rejected');
-select throws_ok($$select grant_fact_confirm(pg_temp.id('jC'), 'Checked the map')$$, '22023', (select t from ended_words),
+select throws_ok($$select grant_fact_reject(pg_temp.id('jE'), 'Wrong county')$$, 'GR024', (select t from ended_words), 'nor rejected');
+select throws_ok($$select grant_fact_confirm(pg_temp.id('jC'), 'Checked the map')$$, 'GR024', (select t from ended_words),
   'a judgement on a closed grant is not confirmed');
-select throws_ok($$select grant_fact_reject(pg_temp.id('jC'), 'Wrong county')$$, '22023', (select t from ended_words), 'nor rejected');
+select throws_ok($$select grant_fact_reject(pg_temp.id('jC'), 'Wrong county')$$, 'GR024', (select t from ended_words), 'nor rejected');
 reset role;
 select is((select array_agg(state order by id) from grant_facts where id in (pg_temp.id('jE'), pg_temp.id('jC'))), array['unconfirmed', 'unconfirmed'],
   'both stay as they were');

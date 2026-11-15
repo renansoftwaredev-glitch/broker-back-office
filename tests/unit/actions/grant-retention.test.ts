@@ -135,11 +135,14 @@ test("T12-a: an assignment's input is checked first; the database's not-found re
   fake.ok("grant_workspaces.select", null);
   expect(await assignRetention(assignment)).toEqual({ ok: false, error: "This grant workspace was not found. Open Retention again." });
   fake.ok("grant_workspaces.select", { client_id: 7 });
-  fake.fail("rpc.grant_retention_assign", failure("42501", "policy not found"));
+  // fix wave C: each by its code, never by its text
+  fake.fail("rpc.grant_retention_assign", failure("GR025", "any text"));
   expect(await assignRetention(assignment)).toEqual({ ok: false, error: "This retention rule was not found. Open Retention again." });
-  fake.fail("rpc.grant_retention_assign", failure("42501", "document not found"));
+  fake.fail("rpc.grant_retention_assign", failure("GR026", "any text"));
   expect(await assignRetention(assignment)).toEqual({ ok: false, error: "This document was not found. Open Retention again." });
-  fake.fail("rpc.grant_retention_assign", failure("42501", "workspace not found"));
+  fake.fail("rpc.grant_retention_assign", failure("GR027", "any text"));
+  expect(await assignRetention(assignment)).toEqual({ ok: false, error: "This grant application was not found. Open Retention again." });
+  fake.fail("rpc.grant_retention_assign", failure("42501", "policy not found"));
   expect(await assignRetention(assignment)).toEqual({ ok: false, error: "This grant workspace was not found. Open Retention again." });
 });
 
@@ -159,9 +162,9 @@ test("a disposal the database refuses says why, never its text", async () => {
   expect(await confirmDisposal({ document_id: 50, note: NOTE })).toEqual({
     ok: false, error: "This document must still be kept: a legal hold, a later keep-until date or its use keeps it. Open Retention again to see why.",
   });
-  fake.fail("rpc.grant_dispose_confirm", failure("22023", "Say why it can be disposed of, in up to 500 characters and with no ID or card number."));
+  fake.fail("rpc.grant_dispose_confirm", failure("GR022", "any text")); // fix wave C: by code, never by text
   expect(await confirmDisposal({ document_id: 50, note: "SSN 123-45-6789" })).toMatchObject({ ok: false, fieldErrors: { note: "Say why in up to 500 characters, with no ID or card number." } });
-  fake.fail("rpc.grant_dispose_confirm", failure("22023", "This is not a grant document waiting for disposal."));
+  fake.fail("rpc.grant_dispose_confirm", failure("22023", "Say why it can be disposed of, in up to 500 characters and with no ID or card number."));
   expect(await confirmDisposal({ document_id: 50, note: NOTE })).toEqual({ ok: false, error: "This document is not waiting for disposal. Open Retention again." });
   fake.fail("rpc.grant_dispose_confirm", failure("42501", "document not found"));
   expect(await confirmDisposal({ document_id: 50, note: NOTE })).toEqual({ ok: false, error: "This document was not found. Open Retention again." });

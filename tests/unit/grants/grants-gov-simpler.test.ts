@@ -228,6 +228,7 @@ describe("simplerBackend", () => {
     const page = await simplerBackend(KEY, { fetchImpl }).search(1);
     expect(calls[0]!.url).toBe("http://127.0.0.1:9/v1/opportunities/search"); // the test override, never the real API
     expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.init.redirect).toBe("error"); // fix wave C (L2): a redirect never carries the X-API-Key header on
     const headers = new Headers(calls[0]!.init.headers);
     expect(headers.get("x-api-key")).toBe(KEY);
     expect(headers.get("authorization")).toBeNull();

@@ -145,7 +145,8 @@ export function samListings(apiKey: string | null, opts: { fetchImpl?: typeof fe
     const url = `${testBase("SAM_BASE_URL") ?? ORIGIN}/assistance-listings/v1/search?${query}`; // refused in production when set (Task 89)
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await providerFetch("sam", url, { method: "GET", headers: HEADERS, cache: "no-store" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl });
+        // redirect "error" (fix wave C, L2): the api_key in the query never follows a redirect to another origin or to http
+        const response = await providerFetch("sam", url, { method: "GET", headers: HEADERS, cache: "no-store", redirect: "error" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl });
         // a body that stops part-way (a timeout or a reset connection) is a network failure like any other, never a shape change
         const received = await response.text().catch((error: unknown) => {
           const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");

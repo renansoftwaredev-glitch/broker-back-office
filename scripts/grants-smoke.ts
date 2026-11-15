@@ -175,6 +175,8 @@ const row = (cells: (string | number)[]): string => `| ${cells.map(cell).join(" 
 export function renderReport(run: Run): string {
   const count = (r: Check["result"]) => run.checks.filter((c) => c.result === r).length;
   const result = (c: Check) => (c.result === "fail" ? "FAIL" : c.result === "not run" ? `not run: ${c.detail}` : c.result);
+  const deleted = run.cleanup.filter((c) => c.outcome.startsWith("deleted"));
+  const replaced = deleted.filter((c) => c.before !== null).map((c) => c.source_id);
   return [
     `# Grants smoke run, ${run.date}`,
     "",
@@ -208,6 +210,11 @@ export function renderReport(run: Run): string {
       ? ["This run wrote no grant row."]
       : [row(["Source id", "Before the run", "After the checks"]), row(["---", "---", "---"]), ...run.cleanup.map((c) => row([c.source_id, c.before ?? "none (new)", c.outcome]))]),
     "",
+    // fix wave C (Task 26 review Minors 4 and 5)
+    ...(deleted.length > 0 ? ["The delete ran as the local database superuser through the Supabase CLI (`supabase db query --local`): the service role may only read grant rows.", ""] : []),
+    ...(replaced.length > 0
+      ? [`A row that was there before the run and that the sync replaced (${replaced.join(", ")}) is deleted, not restored: its earlier content, requirements and reviews are gone. A concurrent writer to the same id would be counted as this run's.`, ""]
+      : []),
     ...(run.notes.length > 0 ? ["## Notes", "", ...run.notes.map((n) => `- ${n.replace(/\r?\n/g, " ")}`), ""] : []),
   ].join("\n");
 }
@@ -546,14 +553,27 @@ async function smoke(ctx: Ctx, admin: Admin, keys: { simpler: string | null; sam
     ctx.refused.length > 0 ? `refused: ${ctx.refused.join(", ")}` : `${run.calls.length} calls, all on the list`);
 }
 
+/**
+ * The cleanup's delete, as the local superuser through the Supabase CLI (--local: never a linked database). A failure says only a fixed
+ * sentence and the exit status: the CLI's own text can hold the local database address (fix wave C, Task 26 review Minor 1).
+ */
+export function superuserDelete(ids: readonly number[], exec: (file: string, args: readonly string[], options: object) => unknown = execFileSync): void {
+  try {
+    exec(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", deleteSql(ids)], { encoding: "utf8", stdio: "pipe" });
+  } catch (error) {
+    const status = (error as { status?: unknown } | null)?.status;
+    throw new Error(`The local superuser delete failed (exit status ${typeof status === "number" ? status : "unknown"}). Nothing else was read from it.`);
+  }
+}
+
 /** Ruling T26-a: deletes the rows the sync page wrote and the jobs this run queued (unless --keep), and records each row's fate. */
-async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
+export async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
   const { run } = ctx;
   const name = "the run removed the rows it wrote (T26-a)";
   ctx.step = "cleanup";
   run.notes.push("The fixture seed (scripts/seed-grants-fixtures.ts, run by the e2e global setup) writes only source ids starting fixture-, and this run writes only the numeric ids search2 returns, so it never writes, replaces or deletes a seed row; the seed rewrites its rows on every run.");
   const ids = [...ctx.touched.keys()];
-  if (ids.length === 0) return;
+  if (ids.length === 0) return void run.checks.push({ name, result: "pass", detail: "no row was named" }); // fix wave C (Minor 2): never silent
   const now = await admin.from("grant_opportunities").select("id, source_id, data_origin, retrieved_at").eq("source_key", "grants_gov").in("source_id", ids);
   if (now.error) throw dbError("read the rows the sync page wrote", now.error);
   const written = writtenRows(ctx.touched, now.data);
@@ -576,7 +596,7 @@ async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
   // The service role may only read grant rows (the app never deletes a record), so the delete runs as the local superuser through the
   // Supabase CLI, as the fixture seed writes and the e2e specs clean up (--local: never a linked database). Requirements, reviews, change
   // rows and eligibility checks cascade. Live run 1 (2026-11-15) met 42501 deleting through the service role.
-  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", deleteSql(rowIds)], { encoding: "utf8", stdio: "pipe" });
+  superuserDelete(rowIds);
   const left = await admin.from("grant_opportunities").select("id").in("id", rowIds);
   if (left.error) throw dbError("read what the cleanup left", left.error);
   const referenced = await admin.from("grant_applications").select("opportunity_id").in("opportunity_id", rowIds);

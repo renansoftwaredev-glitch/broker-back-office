@@ -190,7 +190,8 @@ export function legacyBackend(opts: { fetchImpl?: typeof fetch; closeDefault?: C
       let response: Response;
       let received: string;
       try {
-        response = await providerFetch("grants.gov", url, { method: "POST", headers: HEADERS, body: JSON.stringify(body), cache: "no-store" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl });
+        // redirect "error" (fix wave C, L2): a request never follows a redirect to another origin or to http
+        response = await providerFetch("grants.gov", url, { method: "POST", headers: HEADERS, body: JSON.stringify(body), cache: "no-store", redirect: "error" }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl });
         // a body that stops part-way (a timeout or a reset connection) is a network failure like any other, never a shape change
         received = await response.text().catch((error: unknown) => {
           const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");

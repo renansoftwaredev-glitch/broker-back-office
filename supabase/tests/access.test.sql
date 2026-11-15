@@ -420,7 +420,8 @@ create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
-                    'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads']) t -- F1-3b: the vault grant's (G1)
+                    'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads', -- F1-3b: the vault grant's (G1)
+                    'grant_ai_runs']) t -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
   where to_regclass('public.' || t) is not null
 $$;
 

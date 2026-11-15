@@ -16,7 +16,7 @@ The list below is `setupMarkdown()` in `src/lib/grants/setup-steps.ts`, copied h
    4. Add `SAM_API_KEY` in Vercel.
    With no SAM.gov role the key allows 10 calls a day: about 3 calls for the daily refresh if SAM.gov accepts 1,000 listings a page, which is not yet confirmed. If it does not, a SAM.gov role (1,000 calls a day) is needed, and SAM_MAX_PAGES in the code must be raised.
 3. **A malware scanner (recommended).** Until one is connected, every upload shows "Not scanned for malware", and reading its facts needs a person's click (the `ask` policy). The choice of scanner is yours: a self-hosted ClamAV service or a commercial scanning API. Wiring it in is one adapter behind `scanFile`.
-4. **Local and staging configuration.** On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.
+4. **Local and staging configuration.** On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. The address must start with `https://`; `http://` works only for `localhost` or `127.0.0.1` on a local run. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.
    In Vercel, the worker runs for up to 300 seconds (`maxDuration` in its route), so the project's function duration limit must allow 300 seconds.
 
 No key is ever pasted into chat, committed or printed. The Sources page shows whether each key is present (yes or no), never its value.

@@ -1,8 +1,11 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  allowedRequest, assertNoSecrets, checkSyncRows, cleanupOutcomes, compareSearchDetail, deleteSql, fieldCoverage, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport,
-  secretValues, writtenRows, type Run, type SyncRow,
+  allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, deleteSql, fieldCoverage, keyOf, opportunityFields, ownJobs, refusedOverrides,
+  renderReport, secretValues, superuserDelete, writtenRows, type Run, type SyncRow,
 } from "../../../scripts/grants-smoke";
 
 // Grant intelligence Task 26 (spec §13.1; R5, F4): the smoke run's pure parts. The live run itself is never part of a test.
@@ -256,4 +259,63 @@ describe("the report", () => {
   it("shows --keep in the command when the run kept its rows", () => {
     expect(renderReport({ ...run, keep: true })).toContain("`npx tsx --conditions=react-server scripts/grants-smoke.ts --target local --keep`");
   });
+
+  // fix wave C (Task 26 review Minors 4 and 5): the report says how the delete ran, and that a replaced row's earlier content is gone
+  it("says the delete ran as the local superuser through the CLI, and that a replaced row was deleted, not restored", () => {
+    expect(report).toContain("The delete ran as the local database superuser through the Supabase CLI (`supabase db query --local`)");
+    expect(report).toContain("A row that was there before the run and that the sync replaced (357305) is deleted, not restored");
+    const onlyNew = renderReport({ ...run, cleanup: [{ source_id: "360002", before: null, outcome: "deleted, with its requirements and change rows" }] });
+    expect(onlyNew).toContain("local database superuser");
+    expect(onlyNew).not.toContain("is deleted, not restored");
+    expect(renderReport({ ...run, cleanup: [] })).not.toContain("local database superuser");
+  });
+});
+
+// fix wave C (Task 26 review Minor 1): the superuser delete's failure reaches the report as a fixed sentence and the exit status only,
+// never the CLI's stderr (it can hold the local database address)
+describe("the superuser delete", () => {
+  it("runs the CLI with --local and the delete, and reports a failure without its message", () => {
+    const seen: string[][] = [];
+    superuserDelete([7, 9], (_file, args) => void seen.push([...args]));
+    expect(seen).toEqual([["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", deleteSql([7, 9])]]);
+    const failing = () => {
+      throw Object.assign(new Error("Command failed: postgresql://postgres:postgres@127.0.0.1:58322/postgres refused"), { status: 3 });
+    };
+    expect(() => superuserDelete([7], failing)).toThrow("The local superuser delete failed (exit status 3). Nothing else was read from it.");
+    try {
+      superuserDelete([7], failing);
+    } catch (error) {
+      expect(String(error)).not.toMatch(/postgres|127\.0\.0\.1|refused/);
+    }
+  });
+});
+
+// fix wave C (Task 26 review Minor 2): a run whose sync named no row still says the cleanup had nothing to do
+describe("the cleanup", () => {
+  it("records a pass, 'no row was named', when the sync page named no id", async () => {
+    const run: Run = { date: "2026-11-15", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, cleanup: [] };
+    await cleanup({ run, touched: new Map(), jobsBefore: 0, nextKey: "", step: "", tap: null, refused: [], onTap: null }, {} as never);
+    expect(run.checks).toEqual([{ name: "the run removed the rows it wrote (T26-a)", result: "pass", detail: "no row was named" }]);
+  });
+});
+
+// fix wave C (Task 26 review Minor 3): main's order. A non-local NEXT_PUBLIC_SUPABASE_URL is refused (exit 2) before any client, request or
+// file. Run in an empty folder, so no .env.local is ever loaded and no report can land in the worktree.
+describe("main's guard order", () => {
+  it("exits 2 with no report for a non-local Supabase address", () => {
+    const dir = mkdtempSync(join(tmpdir(), "grants-smoke-"));
+    try {
+      const root = process.cwd();
+      const run = spawnSync(process.execPath, [join(root, "node_modules/tsx/dist/cli.mjs"), "--conditions=react-server", "--tsconfig", join(root, "tsconfig.json"),
+        join(root, "scripts/grants-smoke.ts"), "--target", "local"], {
+        cwd: dir, encoding: "utf8", timeout: 60_000,
+        env: { NODE_ENV: "test", PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co" },
+      });
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain("Refusing to run: NEXT_PUBLIC_SUPABASE_URL is not a local address");
+      expect(existsSync(join(dir, "docs"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
 });

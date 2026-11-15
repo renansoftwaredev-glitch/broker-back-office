@@ -3,7 +3,9 @@
 // and its page is the one where it starts (never the model's word). Dropped and counted as unsupported: a quote not found, one under 12
 // characters or of one word once folded (too short to back a fact, T7-k), a blank or over-long claim or quote, and one the table cannot
 // store (a NUL). A fact whose claim, value or quote holds an ID number is withheld (never saved, counted apart, spec §4.2.1, T7-l). A typed
-// value that fails its key's schema, or that the table would refuse, makes the fact a free claim with no value. Pure.
+// value that fails its key's schema, that the table would refuse, or (fix wave C, L4) a number, date or code its quote does not write,
+// makes the fact a free claim with no value. Pure.
+import { findSensitive } from "@/lib/funding/sensitive";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import type { PageText } from "./text";
 
@@ -16,10 +18,45 @@ const QUOTE_MIN = 12; // [A] T7-k: characters, after folding, and at least 2 wor
 const VALUE_MAX = 16_000; // grant_facts.value is at most 16,384 bytes; well under it in characters too
 const fold = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
-// T7-l: an SSN (ddd-dd-dddd or 9 digits in a row), an EIN (dd-ddddddd), a UEI-like token (12 capital letters or digits, both kinds), or
-// any 8 or more digits in a row. Only the dashes listed count as separators.
-const ID_NUMBER = [/\b\d{3}-\d{2}-\d{4}\b/, /\b\d{2}-\d{7}\b/, /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{12}\b/, /\d{8,}/];
-const holdsId = (text: string) => ID_NUMBER.some((pattern) => pattern.test(text));
+// T7-l: an SSN (ddd-dd-dddd or 9 digits in a row), an EIN (dd-ddddddd, or with a space: fix wave C), a UEI-like token (12 capital letters
+// or digits, both kinds), or any 8 or more digits in a row. Fix wave C (F-C1): also the house detector's spaced or dashed SSNs and card
+// numbers (findSensitive, the twin of private.sensitive_kind, which grant_facts' triggers run).
+const ID_NUMBER = [/\b\d{3}-\d{2}-\d{4}\b/, /\b\d{2}[- ]\d{7}\b/, /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{12}\b/, /\d{8,}/];
+const holdsId = (text: string) => ID_NUMBER.some((pattern) => pattern.test(text)) || findSensitive(text) !== null;
+
+// Fix wave C (L4): a number, date or code value is kept only when the quote writes it, as the document writes it. Thousands separators
+// (commas, spaces) are read away; dates are read in ISO, US numeric (month first) and month-name forms. Amounts are cents written as dollars.
+const DOLLAR_KEYS = new Set<FactKey>(["affiliate_receipts", "matching_funds", "desired_amount"]);
+const DATE_KEYS = new Set<FactKey>(["founded_on", "project_start", "project_end"]);
+const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const numbersIn = (quote: string): number[] =>
+  [...quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "").matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+function datesIn(quote: string): Set<string> {
+  const text = quote.replace(/\s+/g, " ");
+  const out = new Set<string>();
+  const add = (y: string, m: string | number, d: string) => out.add(`${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`);
+  const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
+  for (const m of text.matchAll(/(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/g)) add(m[1]!, m[2]!, m[3]!);
+  for (const m of text.matchAll(/(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)/g)) add(m[3]!, m[1]!, m[2]!);
+  for (const m of text.matchAll(new RegExp(`\\b(${MONTH})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)`, "gi"))) add(m[3]!, month(m[1]!), m[2]!);
+  for (const m of text.matchAll(new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)? (?:of )?(${MONTH})\\.?,? (\\d{4})(?!\\d)`, "gi"))) add(m[3]!, month(m[2]!), m[1]!);
+  return out;
+}
+/** Whether the quote writes the value's numbers, date or code; true for every other key. */
+export function literalIn(key: FactKey, value: unknown, quote: string): boolean {
+  const numbers = numbersIn(quote);
+  const has = (n: number) => numbers.includes(n);
+  const dollars = (cents: number) => numbers.some((n) => Math.round(n * 100) === cents);
+  const v = value as { cents: number; fiscal_year: number; years: number[]; count: number };
+  if (key === "annual_revenue") return dollars(v.cents) && has(v.fiscal_year);
+  if (key === "average_annual_receipts") return dollars(v.cents) && v.years.every(has);
+  if (key === "employees" || key === "affiliate_employees") return has(v.count);
+  if (DOLLAR_KEYS.has(key)) return dollars(value as number);
+  if (DATE_KEYS.has(key)) return datesIn(quote).has(value as string);
+  if (key === "naics") return new RegExp(`(?<!\\d)${value as string}(?!\\d)`).test(quote); // digits only (its schema)
+  return true;
+}
 // the strings inside a value (its numbers are checked by the key's schema: cents and counts are not ID numbers)
 const strings = (value: unknown): string[] =>
   typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(strings) : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
@@ -77,10 +114,11 @@ export function checkQuotes(facts: readonly Proposed[], pages: readonly PageText
       unsupported++;
       continue;
     }
+    const typedOk = value.ok && literalIn(fact.field_key!, value.value, quote);
     kept.push({
-      field_key: value.ok ? fact.field_key : null,
+      field_key: typedOk ? fact.field_key : null,
       claim,
-      value: value.ok ? value.value : null,
+      value: typedOk ? value.value : null,
       quote,
       page: starts.findLast((start) => start.at <= at)!.page,
       confidence: Math.min(1, Math.max(0, Number.isFinite(fact.confidence) ? fact.confidence : 0)),

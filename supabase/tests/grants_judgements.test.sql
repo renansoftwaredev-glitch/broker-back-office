@@ -125,17 +125,17 @@ select is((select after - 'requirement_id' - 'application_id' - 'workspace_id' f
 -- ---------------------------------------------------------------- what cannot be judged
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('applicant'), 'met', 'A note')$$, '42501', 'requirement not found',
+select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('applicant'), 'met', 'A note')$$, 'GR023', 'requirement not found',
   'only an other rule is judged by hand');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('elsewhere'), 'met', 'A note')$$, '42501', 'requirement not found',
+select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('elsewhere'), 'met', 'A note')$$, 'GR023', 'requirement not found',
   'only a rule of the application''s own grant');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rejected'), 'met', 'A note')$$, '42501', 'requirement not found',
+select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rejected'), 'met', 'A note')$$, 'GR023', 'requirement not found',
   'never a rejected rule');
 select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rural'), 'maybe', 'A note')$$, '23514', null, 'an outcome is met or not_met');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rural'), 'met', '   ')$$, '22023', 'Say what the judgement rests on.',
+select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rural'), 'met', '   ')$$, 'GR022', 'Say what the judgement rests on.',
   'a judgement needs its note');
-select throws_ok($$select grant_judgement_add(pg_temp.id('appC'), pg_temp.id('closingRule'), 'met', 'A note')$$, '22023',
-  'This application has ended or its grant is closed, so its judgements no longer change.', 'never on a certainly closed grant (T23-c; fix round 1, M-2: 22023)');
+select throws_ok($$select grant_judgement_add(pg_temp.id('appC'), pg_temp.id('closingRule'), 'met', 'A note')$$, 'GR024',
+  'This application has ended or its grant is closed, so its judgements no longer change.', 'never on a certainly closed grant (T23-c; fix round 1, M-2; GR024 since fix wave C)');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select throws_ok($$select grant_judgement_add(pg_temp.id('appO'), pg_temp.id('rural'), 'met', 'A note')$$, '42501', 'application not found',
   'staff not assigned to the workspace reach no application (R1)');

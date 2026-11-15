@@ -14,7 +14,8 @@ import type { ActionResult } from "./result";
 // reaches the workspace may (owners and admins on every workspace, staff on the ones they are assigned to: row-level security here, and
 // grant_application_start and grant_application_withdraw again). The check saves through grant_check_save, the service role's only, so it
 // runs with the service role only after the member's own session started the application; when it fails, it is queued as the
-// application's re-check, so the worker runs it again shortly. Each refusal is said in the house words.
+// application's re-check, so the worker runs it again shortly. Each refusal is said in the house words,
+// read by its code (SQLSTATE or GR code, fix wave C), never by the message text.
 
 const NOT_FOUND = "This grant workspace was not found. Open Grant customers again.";
 const GRANT_NOT_FOUND = "This grant was not found. Open the Grant Finder again.";
@@ -24,7 +25,6 @@ const WITHDRAWN = "This customer withdrew from this grant, so it cannot be start
 const CHECK_FAILED = "The application was started, but its eligibility check could not run. It will run again shortly.";
 const CLOSED_NOT_CHECKED = "This grant is closed, so its eligibility is not checked again. The application keeps its last result.";
 const CHECK_NOT_RUN = "The application was started, but its eligibility check did not run. Open it under the customer's Applications and choose Check eligibility.";
-const NOTE_REFUSED = "Say why the customer is withdrawing, in up to 500 characters and with no ID or card number.";
 
 // The workspace (or the application's workspace) through row-level security, with the grant desk on its client's plan.
 async function reachable(supabase: Supabase, table: "grant_workspaces" | "grant_applications", id: number, notFound: string): Promise<number> {
@@ -52,7 +52,8 @@ export async function startApplication(input: z.input<typeof startSchema>): Prom
       p_opportunity_id: data.opportunity_id,
       p_prep_days: data.prep_days,
     });
-    if (error?.code === "42501") throw fail(error.message === "grant not found" ? GRANT_NOT_FOUND : NOT_FOUND);
+    if (error?.code === "GR021") throw fail(GRANT_NOT_FOUND);
+    if (error?.code === "42501") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(ARCHIVED);
     if (error?.code === "23505") throw fail(WITHDRAWN);
     if (error) throw dbFailure(error, "start the grant application"); // GR006 reads "This grant is closed."
@@ -89,7 +90,7 @@ export async function withdrawApplication(input: z.input<typeof withdrawSchema>)
     await reachable(supabase, "grant_applications", data.application_id, APPLICATION_NOT_FOUND);
     const { error } = await supabase.rpc("grant_application_withdraw", { p_application_id: data.application_id, p_note: data.note });
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
-    if (error?.code === "22023" && error.message === NOTE_REFUSED) throw invalid({ note: "Say why in up to 500 characters, with no ID or card number." });
+    if (error?.code === "GR022") throw invalid({ note: "Say why in up to 500 characters, with no ID or card number." });
     if (error?.code === "22023") throw fail("This application has ended, so it cannot be withdrawn.");
     if (error) throw dbFailure(error, "withdraw the grant application");
     refresh();

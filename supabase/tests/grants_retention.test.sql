@@ -217,7 +217,7 @@ select throws_ok($$select grant_retention_policy_save((select agency from fx), n
   '23514', null, 'a period is at least a month');
 select throws_ok($$select grant_retention_policy_save((select agency from fx), null, 'x', 'agency', null, null, 12, 'custom_date', 'kind', null, false)$$,
   '23514', null, 'a policy for one kind names the kind');
-select throws_ok($$select grant_retention_assign(pg_temp.id('Wy'), pg_temp.id('P2'), (select dg from fx), null, true)$$, '42501', null,
+select throws_ok($$select grant_retention_assign(pg_temp.id('Wy'), pg_temp.id('P2'), (select dg from fx), null, true)$$, 'GR025', null,
   'another agency''s policy cannot be assigned');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P1'), null, null, true)$$, 'GR004', null, 'staff cannot assign one');
@@ -259,7 +259,7 @@ select throws_ok($$select grant_dispose_confirm((select dg from fx), 'Retention 
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select throws_ok($$select grant_dispose_confirm((select dg from fx), 'Retention ended')$$, '42501', null, 'nor another agency');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select throws_ok($$select grant_dispose_confirm((select dg from fx), '  ')$$, '22023', null, 'a disposal says why');
+select throws_ok($$select grant_dispose_confirm((select dg from fx), '  ')$$, 'GR022', null, 'a disposal says why');
 select lives_ok($$select grant_dispose_confirm((select dg from fx), 'Retention ended')$$, 'after the date with no hold, the owner disposes of Dg');
 reset role;
 select is((select status || ' ' || (disposed_at is not null) from vault_documents where id = (select dg from fx)), 'disposed true',

@@ -52,8 +52,8 @@ type BulkData = {
   applications: ReadonlyMap<number, { id: number; stage: string }>; judgements: ReadonlyMap<number, Judgement>; today: string; now: Date;
 };
 type Checked = { groups: Record<BulkGroup, BulkRow[]>; ineligible: number; ineligibleRows: BulkRow[] };
-const ID_CHUNK = 200; // record ids per request, so an address stays short
-const chunked = <T>(list: T[]) => Array.from({ length: Math.ceil(list.length / ID_CHUNK) }, (_, i) => list.slice(i * ID_CHUNK, (i + 1) * ID_CHUNK));
+const ID_CHUNK = 200; // record ids per request, so an address stays short (data.ts chunks with it too)
+export const chunked = <T>(list: T[]) => Array.from({ length: Math.ceil(list.length / ID_CHUNK) }, (_, i) => list.slice(i * ID_CHUNK, (i + 1) * ID_CHUNK));
 
 /** The pure half of the bulk check: each record decided, then listed in its group, or set apart (and counted) when INELIGIBLE. */
 export function groupChecked(records: readonly BulkRecord[], d: BulkData): Checked {

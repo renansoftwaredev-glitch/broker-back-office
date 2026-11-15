@@ -18,9 +18,8 @@ const ARCHIVED = "This grant workspace is archived. An owner or admin can restor
 const JUDGEMENT_NOT_FOUND = "This judgement was not found. Open the application again.";
 const CHANGED = "This judgement was decided meanwhile, or the workspace was archived. Open the application again to see it.";
 const NOTE_NEEDED = "Say what the judgement rests on: the fact or document it cites";
-// fix round 1 (M-2): the database's refusal on an application that ended or a grant that closed, by its text
-const ENDED_REFUSED = "This application has ended or its grant is closed, so its judgements no longer change.";
-const ENDED = "This application has ended or its grant has closed, so its judgements can no longer change.";
+// fix round 1 (M-2): the database's refusal on an application that ended or a grant that closed (GR024 since fix wave C, read by code)
+const ENDED ="This application has ended or its grant has closed, so its judgements can no longer change.";
 
 const recordSchema = z.object({
   application_id: recordId(),
@@ -43,9 +42,10 @@ export async function recordJudgement(input: z.input<typeof recordSchema>): Prom
       p_outcome: data.outcome,
       p_note: data.note,
     });
-    if (error?.code === "42501") throw fail(error.message === "requirement not found" ? RULE_NOT_FOUND : APPLICATION_NOT_FOUND);
-    if (error?.code === "22023" && error.message === "Say what the judgement rests on.") throw invalid({ note: NOTE_NEEDED });
-    if (error?.code === "22023" && error.message === ENDED_REFUSED) throw fail(ENDED);
+    if (error?.code === "GR023") throw fail(RULE_NOT_FOUND);
+    if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
+    if (error?.code === "GR022") throw invalid({ note: NOTE_NEEDED });
+    if (error?.code === "GR024") throw fail(ENDED);
     if (error?.code === "22023") throw fail(ARCHIVED);
     if (error) throw dbFailure(error, "record the judgement"); // GR006 reads "This grant is closed."
     refresh();
@@ -69,7 +69,8 @@ export async function decideJudgement(input: z.input<typeof decideSchema>): Prom
     await requireModule(fact.client_id, "grant_desk");
     await requireClientAdmin(supabase, userId, fact.client_id);
     const { error } = await supabase.rpc(data.approve ? "grant_fact_confirm" : "grant_fact_reject", { p_fact_id: data.fact_id, p_note: data.note });
-    if (error?.code === "22023") throw fail(error.message === ENDED_REFUSED ? ENDED : CHANGED);
+    if (error?.code === "GR024") throw fail(ENDED);
+    if (error?.code === "22023") throw fail(CHANGED);
     if (error?.code === "42501") throw fail(JUDGEMENT_NOT_FOUND);
     if (error) throw dbFailure(error, data.approve ? "confirm the judgement" : "reject the judgement");
     refresh();

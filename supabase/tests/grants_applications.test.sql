@@ -181,7 +181,7 @@ select throws_ok($$select grant_application_start(pg_temp.id('Wx'), pg_temp.id('
   'a closed record raises GR006');
 select throws_ok($$select grant_application_start(pg_temp.id('Wy'), pg_temp.id('open'))$$, '42501', 'workspace not found',
   'staff of Wx cannot start one on Wy');
-select throws_ok($$select grant_application_start(pg_temp.id('Wx'), 999999999)$$, '42501', 'grant not found', 'a record that does not exist');
+select throws_ok($$select grant_application_start(pg_temp.id('Wx'), 999999999)$$, 'GR021', 'grant not found', 'a record that does not exist');
 select throws_ok($$select grant_application_start(pg_temp.id('Wx'), pg_temp.id('w'), 0)$$, '23514', null, 'prep days from 1');
 insert into ids select 'appW', grant_application_start(pg_temp.id('Wx'), pg_temp.id('w'), 30);
 select is((select prep_days from grant_applications where id = pg_temp.id('appW')), 30, 'prep days as given');
@@ -358,8 +358,8 @@ select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok($$select grant_application_withdraw(pg_temp.id('appW'), 'Not a fit')$$, '42501', 'application not found',
   'staff of Wy cannot withdraw Wx''s application');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_application_withdraw(pg_temp.id('appW'), ' ')$$, '22023', null, 'a withdrawal needs its reason');
-select throws_ok($$select grant_application_withdraw(pg_temp.id('appW'), 'SSN 123-45-6789')$$, '22023', null, 'never a sensitive number in it');
+select throws_ok($$select grant_application_withdraw(pg_temp.id('appW'), ' ')$$, 'GR022', null, 'a withdrawal needs its reason');
+select throws_ok($$select grant_application_withdraw(pg_temp.id('appW'), 'SSN 123-45-6789')$$, 'GR022', null, 'never a sensitive number in it');
 select lives_ok($$select grant_application_withdraw(pg_temp.id('appW'), 'The customer chose another program')$$, 'staff of Wx withdraw it');
 select lives_ok($$select grant_application_withdraw(pg_temp.id('appW'), 'again')$$, 'withdrawing again changes nothing');
 select throws_ok($$select grant_application_start(pg_temp.id('Wx'), pg_temp.id('w'))$$, '23505', 'This customer withdrew from this grant.',
@@ -547,7 +547,7 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P_app'), null, '2020-01-01', true, pg_temp.id('appX'))$$, 'GR004', null,
   'staff cannot assign one');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select throws_ok($$select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P_app'), null, '2020-01-01', true, pg_temp.id('appY'))$$, '42501',
+select throws_ok($$select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P_app'), null, '2020-01-01', true, pg_temp.id('appY'))$$, 'GR027',
   'application not found', 'an application of another workspace');
 select lives_ok($$select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P_app'), null, '2020-01-01', true, pg_temp.id('appX'))$$,
   'owners assign a rule to one application');

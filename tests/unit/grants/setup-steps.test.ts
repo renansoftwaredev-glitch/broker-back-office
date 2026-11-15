@@ -36,6 +36,8 @@ describe("the setup steps", () => {
     const worker = SETUP_STEPS[3]!;
     expect(worker.lead).toContain("`/api/grants/worker`");
     expect(worker.note).toContain(`${seconds} seconds`);
+    // fix wave C (L6): private.call_grants_worker calls only https, or http on this machine
+    expect(worker.lead).toContain("The address must start with `https://`; `http://` works only for `localhost` or `127.0.0.1` on a local run.");
   });
 
   test("SAM_MAX_PAGES is the name the code gives the page limit", () => {

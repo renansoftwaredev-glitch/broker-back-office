@@ -465,7 +465,7 @@ UNVERIFIED: the full assistance-type and applicant-type code lists. They are rea
 | Unverified, "closes today, time unknown" | Time `unknown`, and now falls between the close date's start in the earliest US zone (`Pacific/Guam`) and its end in the latest. The grant may already be closed, so it is never shown as Open. |
 | Historical | `archived`, or the archive date has passed |
 | Program only | A SAM.gov listing. It never says "accepting applications". When a Grants.gov opportunity shares its Assistance Listing number, the listing links to it. |
-| Unverified | Shown in place of the above when API data was last verified more than 72 hours ago [A], or a staff record is pending, rejected or past its 30-day re-check. The underlying status shows second, e.g. "Unverified (last seen Open, Nov 10)". |
+| Unverified | Shown in place of Open or Upcoming when API data was last verified more than 72 hours ago [A], or a staff record is pending, rejected or past its 30-day re-check. Closed, Historical and Program only stand as they are: a closed record leaves the sync, so it is never turned Unverified by age. The underlying status shows second, e.g. "Unverified (last seen Open, Nov 10)". |
 
 A posted record with neither a close date nor a stated rolling deadline shows **Unverified**, with the reason "no close date stated".
 
@@ -583,7 +583,7 @@ An owner or admin approves the review, and every customer reuses the rules for t
    - PDF text comes from `pdfjs-dist`, already used and guarded by `src/lib/funding/statement-scan.ts` (scripting off, no eval, scan deadline), one page at a time.
    - DOCX is read with maintained, widely used libraries, not hand-written ZIP or XML code (F3):
      - `yauzl`, a ZIP reader built to resist zip bombs: it checks each entry's real inflated size against its declared size, and the reader stops past 20 MB unpacked or 2,000 entries [A]
-     - `saxes`, a strict streaming XML parser, reading only `word/document.xml` text runs and paragraph breaks
+     - `sax` in strict mode, a streaming XML parser, reading only `word/document.xml` text runs and paragraph breaks
      - any DTD or entity declaration is refused, as is a macro-enabled content type
      - exact versions are chosen at build time after checking the npm registry and the GitHub advisory database, and recorded in the ledger
    - No text layer means `text_status = 'no_text'` and the message "No readable text. Enter the facts by hand." Phase 1 has no OCR.
@@ -743,7 +743,7 @@ Each flow states where it starts, what it creates, where the result shows, who i
   - the application page (decision, findings table, sources)
   - the workspace's Applications list
   - the grant detail page's "Customers checked" panel, showing only workspaces the viewer reaches
-- **Told**: on NEEDS VERIFICATION, the stage becomes `client_information_needed` and a CRM task "Get missing grant information for <grant>" is created on the workspace's primary contact. It is assigned to the first assigned staff member, or the person who ran the check, lists the missing facts and links to the application. INELIGIBLE and ELIGIBLE tell nobody, because the person who ran the check sees the result.
+- **Told**: on NEEDS VERIFICATION, the stage becomes `client_information_needed` and a CRM task "Get missing grant information" is created on the workspace's primary contact. It is assigned to the first assigned staff member, or the person who ran the check. The task says only how many items are missing and links to the application; the list itself stays on the application page, behind the workspace's access rules (R1). INELIGIBLE and ELIGIBLE tell nobody, because the person who ran the check sees the result.
 - **Next**:
   - ELIGIBLE shows "Ready for strategy research". That belongs to Phase 3, so there is no dead button before then.
   - INELIGIBLE shows the failed requirement and offers "Withdraw".
@@ -776,7 +776,8 @@ Each flow states where it starts, what it creates, where the result shows, who i
 - **Creates**: a `grant_requirement_reviews` row for the record's current version.
   - The screen lists the sources to read: the record, each attachment, and each linked eligibility page. Each is ticked as read, with its retrieved date, or marked "could not get" with a reason.
   - The eligibility text is shown sentence by sentence, and each sentence becomes a rule or "no requirement".
-  - The result is `complete` or `incomplete`.
+  - Staff can also add a requirement from any listed source: the funding announcement, an attachment or the linked eligibility page. Each one carries its verbatim quote and the source it came from. It is a staff rule like any other: it starts pending and is approved or rejected on its own.
+  - The result is `complete` or `incomplete`. The database works it out from what the review stores: every sentence has a rule or a "no requirement", and every listed source was read, none marked "could not get". The reviewer's screen does not decide it.
 - **Shows**: the grant detail page ("Requirements reviewed for this version on Nov 14 by …, approved by …") and every check on that grant.
 - **Told**: owners and admins get "A requirement review is waiting for approval". On approval, the assigned staff of every workspace with an application on the grant get the re-check results.
 - **Next**: approval re-checks every open application on the grant. A later record change voids the review and puts the grant back on the Review page.
@@ -807,7 +808,7 @@ Labels (DIR §16): **Verified**, **Provisional** (staff-entered and approved, or
 ## 11. Errors, monitoring and cost
 
 - **Job retries.** Each job retries up to 5 times with exponential backoff (1, 2, 4, 8, 16 minutes) plus jitter. A 429 waits for Retry-After. After the last try the job is `failed`, owners and admins are notified once a day per source [A], and the Sources page shows it.
-- **Worker.** Each run has a 35-second budget inside a 60-second function (house pattern). A job that runs past `locked_until` can be claimed again, and a handler must be safe to run twice.
+- **Worker.** Each run has a 35-second budget inside a 300-second function (`maxDuration` 300: one document's extraction call may take up to 240 seconds). A job that runs past `locked_until` can be claimed again, and a handler must be safe to run twice. The cron job sends the worker secret only to an https address, or to http on `localhost` or `127.0.0.1` for local runs; any other address calls nothing.
 - **Logging.** Logs hold codes and ids only, never document text, prompts, outputs or customer facts, as the AI step already does.
 - **Malware scanning boundary (F3).**
   - Uploads keep the vault's type and size checks (25 MB) and magic-byte sniffing. DOCX must carry the standard main-document content type, so macro-enabled files are refused.
@@ -818,6 +819,40 @@ Labels (DIR §16): **Verified**, **Provisional** (staff-entered and approved, or
   - The risk that remains, recorded for Renan: an unscanned file that staff choose to open in their own software could carry malware. The warning says so, and connecting a scanner closes this gap.
 - **Cost tracking.** `grant_ai_runs` per customer and workflow, and `ai_usage` per client account and month. The Sources page shows this month's runs and cost per customer. API calls to Grants.gov and SAM.gov are free; their counts are on `grant_sources`.
 - **Retention.** Archiving a workspace keeps its records. Grant documents are kept until the latest date of every policy that applies, and a legal hold keeps them regardless (§4.3.2). Disposal needs an owner or admin's confirmation, and nothing in the grant class is disposed automatically. Company, client, workspace and direct deletes cannot remove a protected grant document: the five guards of §4.3.2 refuse with `GR003` and the reason. The retention defaults go on the lawyer packet for counsel.
+- **Error codes.** The database refuses with a code, and the app shows fixed words for each code. It never shows the database's own text, and the actions read the code, never the text. Each code's words are in `CODE_MESSAGES` (`src/lib/actions/common.ts`). An action may say the refusal in its own words for its screen, as the notes below say.
+
+  | Code | Meaning, and the words shown |
+  |---|---|
+  | `GR001` | "This document belongs to another company or to none." |
+  | `GR002` | "A document linked to a grant workspace cannot change company." |
+  | `GR003` | "This company has grant documents that must still be kept." |
+  | `GR004` | "Only owners and admins can do this for grants." |
+  | `GR005` | "This person is not assigned to this client account." |
+  | `GR006` | "This grant is closed." |
+  | `GR007` | "This review cannot be approved while official documents are missing." |
+  | `GR008` | "Test data can only be written by the seed scripts." |
+  | `GR009` | "This file has not been scanned for malware. Choose Read it anyway to continue." |
+  | `GR010` | "Your agency does not read files that have not been scanned for malware." |
+  | `GR011` | Try again on an upload whose file has not arrived: "This upload has not finished. If it stopped, upload the file again." |
+  | `GR012` | "Approve or reject each staff rule on this grant before approving the review." |
+  | `GR013` | "This grant changed after the review was saved. Save the review again before approving it." A review save on an old version uses the same code; the review page says the grant changed since the page loaded. |
+  | `GR014` | "This grant workspace is archived. An owner or admin can restore it." |
+  | `GR015` | "This document was disposed of under the retention schedule." |
+  | `GR016` | "ID documents, credit reports, credit repair files and consent records are never grant evidence." |
+  | `GR017` | "Only owners, admins and staff with vault access can use an existing vault document as grant evidence." |
+  | `GR018` | "This file needs no choice: it is read as it is, or never read." |
+  | `GR019` | "This document has nothing to read again. Open Documents again to see where it stands." |
+  | `GR020` | "This document is being read now. Try again in a minute." |
+  | `GR021` | Starting an application on a grant the agency cannot see: "This grant was not found. Open the Grant Finder again." |
+  | `GR022` | A note that is missing, too long or holds an ID or card number. The screen marks the note field with its own words. |
+  | `GR023` | A judgement on a rule that is no longer on the grant: "This rule is no longer on the grant. Open the application again." |
+  | `GR024` | A judgement on an application that ended or a grant that closed: "This application has ended or its grant has closed, so its judgements can no longer change." |
+  | `GR025` | "This retention rule was not found. Open Retention again." |
+  | `GR026` | "This document was not found. Open Retention again." |
+  | `GR027` | "This grant application was not found. Open Retention again." |
+  | `GR028` | Staff's fourth Try again on one document in a UTC day: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow." |
+
+  A spaced or dashed SSN or card number in a fact's claim, quote, value or notes is refused with the house code `CR020`. During extraction, such a fact is skipped and counted as withheld, so it never stops the run.
 
 ## 12. Implementation milestones
 
@@ -889,9 +924,10 @@ The checks in each task: `npm run typecheck`, `npm run lint`, `npm test`, `npm r
    2. Open your profile (Workspace → Profile → Public API Key).
    3. Reveal or generate the key. SAM.gov emails a one-time code.
    4. Add `SAM_API_KEY` in Vercel.
-   With no SAM.gov role the key allows 10 calls a day, which is enough for the daily refresh.
+   With no SAM.gov role the key allows 10 calls a day: about 3 calls for the daily refresh if SAM.gov accepts 1,000 listings a page, which is not yet confirmed. If it does not, a SAM.gov role (1,000 calls a day) is needed, and SAM_MAX_PAGES in the code must be raised.
 3. **A malware scanner (recommended).** Until one is connected, every upload shows "Not scanned for malware", and reading its facts needs a person's click (the `ask` policy). The choice of scanner is yours: a self-hosted ClamAV service or a commercial scanning API. Wiring it in is one adapter behind `scanFile`.
-4. **Local and staging configuration.** On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.
+4. **Local and staging configuration.** On the target database, the worker needs the pg_cron Vault secret `grants_worker_url`, set to the deployed `/api/grants/worker` address. The address must start with `https://`; `http://` works only for `localhost` or `127.0.0.1` on a local run. It reuses the existing `WORKER_SECRET`, and AI calls use the existing AI provider key.
+   In Vercel, the worker runs for up to 300 seconds (`maxDuration` in its route), so the project's function duration limit must allow 300 seconds.
 
 No key is ever pasted into chat, committed or printed. The Sources page shows whether each key is present (yes or no), never its value.
 

@@ -43,13 +43,17 @@ test("recordJudgement checks its input before any call: an outcome of met or not
 });
 
 test("recordJudgement says each refusal in the house words", async () => {
-  fake.fail("rpc.grant_judgement_add", failure("42501", "requirement not found"));
+  fake.fail("rpc.grant_judgement_add", failure("GR023", "any text")); // fix wave C: by code, never by text
   expect(await recordJudgement(judgement)).toEqual({ ok: false, error: "This rule is no longer on the grant. Open the application again: a rebuilt rule needs a new judgement." });
-  fake.fail("rpc.grant_judgement_add", failure("42501", "application not found"));
+  fake.fail("rpc.grant_judgement_add", failure("42501", "requirement not found"));
   expect(await recordJudgement(judgement)).toEqual({ ok: false, error: "This grant application was not found. Open the workspace's applications again." });
   fake.fail("rpc.grant_judgement_add", failure("GR006"));
   expect(await recordJudgement(judgement)).toEqual({ ok: false, error: CODE_MESSAGES.GR006 });
   fake.fail("rpc.grant_judgement_add", failure("22023", "This grant workspace is archived."));
+  expect(await recordJudgement(judgement)).toEqual({ ok: false, error: "This grant workspace is archived. An owner or admin can restore it." });
+  fake.fail("rpc.grant_judgement_add", failure("GR022", "any text"));
+  expect(await recordJudgement(judgement)).toMatchObject({ ok: false, fieldErrors: { note: "Say what the judgement rests on: the fact or document it cites" } });
+  fake.fail("rpc.grant_judgement_add", failure("22023", "Say what the judgement rests on."));
   expect(await recordJudgement(judgement)).toEqual({ ok: false, error: "This grant workspace is archived. An owner or admin can restore it." });
   fake.ok("grant_applications.select", null);
   expect(await recordJudgement(judgement)).toEqual({ ok: false, error: "This grant application was not found. Open the workspace's applications again." });
@@ -80,12 +84,15 @@ test("decideJudgement is an owner's or admin's only, refused in code before the 
 
 test("fix round 1 (M-2): an ended application or a closed grant is refused in the house words, on record and on decide", async () => {
   const ended = "This application has ended or its grant has closed, so its judgements can no longer change.";
-  const refusal = failure("22023", "This application has ended or its grant is closed, so its judgements no longer change.");
+  const refusal = failure("GR024", "any text"); // fix wave C: by code, never by text
   fake.fail("rpc.grant_judgement_add", refusal);
   expect(await recordJudgement(judgement)).toEqual({ ok: false, error: ended });
   fake.fail("rpc.grant_fact_confirm", refusal);
   expect(await decideJudgement({ fact_id: 90, approve: true, note: "Checked" })).toEqual({ ok: false, error: ended });
   fake.fail("rpc.grant_fact_reject", refusal);
   expect(await decideJudgement({ fact_id: 90, approve: false, note: "Wrong" })).toEqual({ ok: false, error: ended });
+  // the old text under 22023 is no longer read as ended
+  fake.fail("rpc.grant_fact_confirm", failure("22023", "This application has ended or its grant is closed, so its judgements no longer change."));
+  expect(await decideJudgement({ fact_id: 90, approve: true, note: "Checked" })).toEqual({ ok: false, error: "This judgement was decided meanwhile, or the workspace was archived. Open the application again to see it." });
 });
 

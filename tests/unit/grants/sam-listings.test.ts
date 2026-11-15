@@ -225,6 +225,7 @@ describe("page()", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ api_key: KEY, pageSize: "1000", pageNumber: "1", status: "Active" });
     expect([...url.searchParams.keys()].at(-1)).toBe("api_key"); // last, so a log that truncates the URL never prints its start
     expect(calls[0]!.init.method).toBe("GET");
+    expect(calls[0]!.init.redirect).toBe("error"); // fix wave C (L2): a redirect never carries the key in the query on
     const headers = new Headers(calls[0]!.init.headers);
     expect(headers.get("authorization")).toBeNull();
     expect(headers.get("x-api-key")).toBeNull(); // the key is in the query string only, once
