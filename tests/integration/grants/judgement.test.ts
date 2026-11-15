@@ -116,7 +116,8 @@ it("staff record a judgement: it waits for an owner or admin (facts to confirm),
 // overview and the customers list (its own staff too), each with the application and rule it links to
 it("a waiting judgement is on the Review page and in its count, and its workspace's staff read it too (M-1)", async () => {
   const expected = { fact_id: metId, application_id: applicationId, requirement_id: ruleId, workspace_id: workspaceId, requirement_text: RURAL, title: TITLE };
-  expect((await loadReviewQueue(owner.client, fx.agencyId, clientId)).judgements).toEqual([expect.objectContaining(expected)]);
+  // Task 25 fix round 1 (I-6): a live grant's judgement carries no test data tag (the journey e2e shows a fixture grant's does)
+  expect((await loadReviewQueue(owner.client, fx.agencyId, clientId)).judgements).toEqual([expect.objectContaining({ ...expected, testData: false })]);
   expect((ok(await owner.client.rpc("grant_review_counts", { p_client_id: clientId }), "count the review") as { judgements: number }).judgements).toBe(1);
   expect(await loadJudgementsWaiting(staff.client, clientId, workspaceId)).toEqual([expect.objectContaining(expected)]);
 });

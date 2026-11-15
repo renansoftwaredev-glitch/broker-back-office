@@ -429,10 +429,15 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     loadDueForDisposal(supabase, clientId),
     loadJudgementsWaiting(supabase, clientId),
   ]);
+  // Task 25 fix round 1 (I-6, F4): whether each waiting judgement's grant is test data, read through its application (row-level security)
+  // shortcut: one id list of the waiting judgements' applications; past a few hundred waiting, add data_origin to grant_judgements_waiting
+  const ids = [...new Set(judgements.map((j) => j.application_id))];
+  const origins = ids.length === 0 ? [] : rows(await supabase.from("grant_applications").select("id, grant_opportunities(data_origin)").in("id", ids), "load the judgements' grants");
+  const origin = new Map(origins.map((a) => [a.id, one(a.grant_opportunities)?.data_origin]));
   return {
     grants,
     rechecks,
-    judgements,
+    judgements: judgements.map((j) => ({ ...j, testData: (origin.get(j.application_id) ?? "live") !== "live" })),
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);
       // a rejected staff grant's rules wait for nothing (fix round 1, Minor 8)

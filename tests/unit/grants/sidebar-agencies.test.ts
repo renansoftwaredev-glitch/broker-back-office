@@ -9,13 +9,13 @@ import type { Shell } from "@/lib/data/load";
 // funding client only. The real layout and the real sidebar in a DOM; the shell read, the router and the shell's counts are stand-ins.
 const path = vi.hoisted(() => ({ current: "/clients/3" }));
 const shell = vi.hoisted(() => ({ value: null as Shell | null }));
-vi.mock("@/lib/data/load", () => ({
+// only the reads are stand-ins: the agency rule under test is the real canManageBilling
+vi.mock("@/lib/data/load", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/data/load")>()),
   getClaims: async () => ({ claims: { aal: "aal2", email: "me@example.com" } }),
   getShell: async () => shell.value,
   getTrifectaClientIds: async () => new Set<number>(),
   getDemoProspectClientIds: async () => new Set<number>(),
-  canManageBilling: (roles: { agency_id: number; role: string }[], agencyId?: number) =>
-    roles.some((m) => (agencyId === undefined || m.agency_id === agencyId) && (m.role === "owner" || m.role === "admin")),
 }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn(), usePathname: () => path.current, useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("next/link", () => ({

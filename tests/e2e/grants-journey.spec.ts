@@ -106,8 +106,16 @@ async function runWorker(page: Page) {
 
 // an application's latest check, as grant_check_save left it
 const latest = (id: number) =>
-  localQuery<{ decision: string; reasons: string[]; readiness: string | null; stage: string; task: number | null }>(`select k.decision, k.reasons, k.readiness, a.stage,
-    a.missing_task_id as task from grant_applications a join grant_eligibility_checks k on k.id = a.latest_check_id where a.id = ${id}`)[0];
+  localQuery<{ decision: string; reasons: string[]; readiness: string | null; stage: string; task: number | null; trigger: string }>(`select k.decision, k.reasons,
+    k.readiness, a.stage, a.missing_task_id as task, k.trigger from grant_applications a join grant_eligibility_checks k on k.id = a.latest_check_id where a.id = ${id}`)[0];
+// the grant worker run until no re-check job waits, so the next one a step queues is that step's alone
+async function drainRechecks(page: Page) {
+  await expect.poll(async () => {
+    await runWorker(page);
+    return localQuery<{ n: number }>(`select count(*)::int as n from grant_jobs where kind = 'recheck' and status in ('queued', 'running')
+      and (payload ->> 'application_id')::bigint in (${appId}, ${staffAppId})`)[0]!.n;
+  }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(0);
+}
 
 // where an application's missing-information task lands: the primary contact, assigned to the first assigned staff member (S1), with no
 // grant words in it (T20-b)
@@ -199,6 +207,7 @@ test.describe.serial("grant journey", () => {
     await open(page, `/clients/${clientId}`);
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant customers", exact: true }).click();
     await hydrated(page);
+    await axe(page);
     await page.getByRole("link", { name: "Add customer" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/grants/customers/new$`));
     await hydrated(page);
@@ -224,6 +233,11 @@ test.describe.serial("grant journey", () => {
     expect(localQuery<{ n: number }>(`select count(*)::int as n from notifications n join auth.users u on u.id = n.user_id
       where u.email = '${s1Email}' and n.text = 'You were assigned to ${COMPANY}''s grant workspace.'`)[0]!.n).toBe(1); // spec §9.1: who is told
     await axe(page);
+    // review 1 (I-3): the owner's Grant customers list with the customer's row
+    await open(page, `/clients/${clientId}/grants/customers`);
+    await expect(page.getByRole("table", { name: "Grant customers" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: COMPANY }) })).toContainText(s1Email);
+    await axe(page);
+    await open(page, ws);
     await page.getByRole("region", { name: "Next step" }).getByRole("link", { name: "Start onboarding" }).click();
 
     // step 1: what the company is and where; the two facts the grants' rules read are confirmed with a note
@@ -463,6 +477,12 @@ test.describe.serial("grant journey", () => {
     const confirmed = page.getByRole("region", { name: /^Confirmed/ }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Employees", exact: true }) });
     await expect(confirmed).toContainText("Payroll report for the last 24 months (synthetic).");
     await axe(page);
+
+    // review 1 (I-1): the re-checks the confirm queued run now, so step 7's Eligible can only come from the review's approval. The staff
+    // grant is left needing only its review; the fixture grant's reasons are unchanged (its review is still to come)
+    await drainRechecks(page);
+    expect(latest(staffAppId)).toMatchObject({ decision: "needs_verification", reasons: ["not_reviewed"], trigger: "fact_change" });
+    expect(latest(appId)).toMatchObject({ decision: "needs_verification", reasons: ["not_reviewed", "text_unresolved", "source_stale"], trigger: "fact_change" });
   });
 
   test("7 (staff-entered): S1 completes the review, the owner approves it, and the re-check is Eligible with readiness shown", async ({ page, browser }) => {
@@ -490,7 +510,7 @@ test.describe.serial("grant journey", () => {
       await runWorker(ownerPage);
       return latest(staffAppId)?.decision;
     }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe("eligible");
-    expect(latest(staffAppId)).toMatchObject({ reasons: [], readiness: "on_track", stage: "eligibility_review" });
+    expect(latest(staffAppId)).toMatchObject({ reasons: [], readiness: "on_track", stage: "eligibility_review", trigger: "review_approved" });
     await open(ownerPage, `/clients/${clientId}/grants/applications/${staffAppId}`);
     const results = ownerPage.getByRole("region", { name: "Status, decision and preparation time" });
     await expect(results.locator("[data-slot=grant-status]")).toHaveText("Open");
@@ -555,7 +575,7 @@ test.describe.serial("grant journey", () => {
       await runWorker(page);
       return latest(appId)?.reasons;
     }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toEqual(["source_stale"]);
-    expect(latest(appId)).toMatchObject({ decision: "needs_verification", readiness: "on_track", stage: "client_information_needed" });
+    expect(latest(appId)).toMatchObject({ decision: "needs_verification", readiness: "on_track", stage: "client_information_needed", trigger: "review_approved" });
 
     await open(page, `${ws}/applications`);
     visited.push(`${ws}/applications`);
@@ -590,6 +610,25 @@ test.describe.serial("grant journey", () => {
     await axe(page);
   });
 
+  test("review 1 (I-6): a staff judgement on the fixture grant waits on Review beside the test data tag", async ({ page }) => {
+    // an `other` rule of the agency on the fixture grant and S1's judgement of it, written as grant_judgement_add writes one (grants-review's
+    // M-1 test does the same on a staff grant); cleanup removes both with the agency's rules on the seeded grant and the client
+    const [rule] = localQuery<{ id: number }>(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url,
+        citation_section, severity, origin, review_state, approved_hash, reviewed_at)
+      select o.id, c.agency_id, 'other', '{}', 'The bakery must serve its own neighborhood (synthetic).', o.official_url, 'Eligibility', 'hard', 'staff',
+        'approved', o.content_hash, now()
+      from grant_opportunities o, clients c where o.id = ${grantId} and c.id = ${clientId} returning id`);
+    superuser(`insert into grant_facts (client_id, workspace_id, claim, value, source, requirement_id, created_by)
+      select ${clientId}, ${workspaceId}, 'Most sales are walk-in customers from nearby streets (synthetic).', '{"outcome": "met"}', 'staff_entry', ${rule!.id}, id
+      from auth.users where email = '${s1Email}'`);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/grants/review`);
+    const item = page.getByRole("region", { name: /^Judgements waiting for confirmation/ }).getByRole("listitem").filter({ hasText: TITLE });
+    await expect(item).toContainText("The bakery must serve its own neighborhood (synthetic).");
+    await testDataOnly(item);
+    await axe(page);
+  });
+
   test("S2, staff of the client but not assigned, gets the house 404 at every workspace and application address of the journey", async ({ page }) => {
     await loginWithMfa(page, s2);
     const notFound = [...new Set([...visited, `${ws}/find`, `/clients/${clientId}/grants/customers/new`, `/clients/${clientId}/grants/review`])];
@@ -618,6 +657,11 @@ test.describe.serial("grant journey", () => {
     await expect(page.getByRole("main").getByRole("note")).toHaveCount(0); // the staff grant is the agency's own, not test data
     await open(page, `/clients/${clientId}/grants/${grantId}/requirements`);
     await expect(page.getByRole("main")).toContainText("No customer is pursuing this grant yet");
+    await expect(page.getByText(COMPANY)).toHaveCount(0);
+    await axe(page);
+    // review 1 (I-2): the staff grant's requirement review is the agency's own, so S2 reads it, and it names no customer
+    await open(page, `/clients/${clientId}/grants/${staffGrantId}/requirements`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Requirement review");
     await expect(page.getByText(COMPANY)).toHaveCount(0);
     await axe(page);
     // the contact's tasks are the client's (S2 works on the client), and they name no grant (T20-b)
@@ -674,10 +718,19 @@ test.describe.serial("grant journey", () => {
     await expect(page.getByRole("region", { name: "Workspace settings" })).toHaveCount(0);
     await axe(page);
     await shots(page, "archived");
+    // review 1 (I-4): saved, not only on screen
+    const status = () => localQuery<{ status: string }>(`select status from grant_workspaces where id = ${workspaceId}`)[0]!.status;
+    expect(status()).toBe("archived");
+    await open(page, ws);
+    await expect(archived).toBeVisible();
     await archived.getByRole("button", { name: "Restore workspace" }).click();
     await expect(archived).toHaveCount(0);
     await expect(page.locator("#next-step-action")).toBeFocused();
     await expect(page.getByRole("region", { name: "Workspace settings" })).toBeVisible();
     await axe(page);
+    expect(status()).toBe("active");
+    await open(page, ws);
+    await expect(archived).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Workspace settings" })).toBeVisible();
   });
 });

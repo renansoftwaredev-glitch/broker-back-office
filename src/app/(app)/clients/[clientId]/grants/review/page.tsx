@@ -3,6 +3,7 @@ import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { GrantQueue } from "@/components/grants/manual-grant-form";
 import { type ReviewItem, ReviewQueue, type RuleItem, RuleQueue } from "@/components/grants/requirement-editor";
+import { TestDataTag } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
@@ -88,6 +89,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
               <li key={j.fact_id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
                 <span className="font-medium [overflow-wrap:anywhere]">{plainText(j.requirement_text)}</span>
                 <span className="text-sm [overflow-wrap:anywhere]">{j.claim}</span>
+                {j.testData && <TestDataTag />}
                 <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                   {plainText(j.title)} · recorded by {j.created_by ? (emails.get(j.created_by) ?? "a former team member") : "a former team member"}, {day(j.created_at)}
                 </span>
