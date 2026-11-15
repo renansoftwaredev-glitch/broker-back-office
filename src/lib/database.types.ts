@@ -1947,6 +1947,70 @@ isOneToOne: false
       referencedColumns: ["workspace_id","vault_document_id"]
     }
                   ]
+                },"grant_application_events": {
+                  Row: {
+                    "actor": string | null,"application_id": number,"at": string,"client_id": number,"created_at": string,"from_stage": string | null,"id": number,"note": string | null,"to_stage": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "actor"?: string | null,"application_id": number,"at"?: string,"client_id": number,"created_at"?: string,"from_stage"?: string | null,"id"?: never,"note"?: string | null,"to_stage": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "actor"?: string | null,"application_id"?: number,"at"?: string,"client_id"?: number,"created_at"?: string,"from_stage"?: string | null,"id"?: never,"note"?: string | null,"to_stage"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_application_events_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_application_events_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
+                },"grant_applications": {
+                  Row: {
+                    "client_id": number,"created_at": string,"created_by": string | null,"eligibility_decision": string | null,"id": number,"latest_check_id": number | null,"missing_task_id": number | null,"opportunity_id": number,"prep_days": number,"stage": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id": number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id"?: number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_applications_client_id_missing_task_id_fkey"
+      columns: ["client_id","missing_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_applications_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_applications_latest_check_fkey"
+      columns: ["latest_check_id"]
+isOneToOne: false
+      referencedRelation: "grant_eligibility_checks"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_applications_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_documents": {
                   Row: {
                     "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"retried_at": string | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
@@ -1971,6 +2035,76 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","company_id","id"]
+    }
+                  ]
+                },"grant_eligibility_checks": {
+                  Row: {
+                    "application_id": number,"checked_at": string,"checked_by": string | null,"client_id": number,"created_at": string,"days_left": number | null,"decision": string,"engine_version": string,"facts_used": NonNullable<Json>,"id": number,"opportunity_hash": string,"opportunity_id": number,"opportunity_status": string,"readiness": string | null,"reasons": (string)[],"requirement_review_id": number | null,"trigger": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"checked_at": string,"checked_by"?: string | null,"client_id": number,"created_at"?: string,"days_left"?: number | null,"decision": string,"engine_version": string,"facts_used"?: NonNullable<Json>,"id"?: never,"opportunity_hash": string,"opportunity_id": number,"opportunity_status": string,"readiness"?: string | null,"reasons"?: (string)[],"requirement_review_id"?: number | null,"trigger": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"checked_at"?: string,"checked_by"?: string | null,"client_id"?: number,"created_at"?: string,"days_left"?: number | null,"decision"?: string,"engine_version"?: string,"facts_used"?: NonNullable<Json>,"id"?: never,"opportunity_hash"?: string,"opportunity_id"?: number,"opportunity_status"?: string,"readiness"?: string | null,"reasons"?: (string)[],"requirement_review_id"?: number | null,"trigger"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_eligibility_checks_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_eligibility_checks_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_eligibility_checks_requirement_review_id_fkey"
+      columns: ["requirement_review_id"]
+isOneToOne: false
+      referencedRelation: "grant_requirement_reviews"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_eligibility_checks_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
+                },"grant_eligibility_findings": {
+                  Row: {
+                    "action": string | null,"check_id": number,"citation_section": string | null,"citation_url": string,"created_at": string,"explanation": string,"fact_id": number | null,"id": number,"kind": string,"missing": string | null,"outcome": string,"requirement_id": number | null,"requirement_text": string,"severity": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "action"?: string | null,"check_id": number,"citation_section"?: string | null,"citation_url": string,"created_at"?: string,"explanation": string,"fact_id"?: number | null,"id"?: never,"kind": string,"missing"?: string | null,"outcome": string,"requirement_id"?: number | null,"requirement_text": string,"severity": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "action"?: string | null,"check_id"?: number,"citation_section"?: string | null,"citation_url"?: string,"created_at"?: string,"explanation"?: string,"fact_id"?: number | null,"id"?: never,"kind"?: string,"missing"?: string | null,"outcome"?: string,"requirement_id"?: number | null,"requirement_text"?: string,"severity"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_eligibility_findings_requirement_id_fkey"
+      columns: ["requirement_id"]
+isOneToOne: false
+      referencedRelation: "grant_requirements"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_eligibility_findings_workspace_id_check_id_fkey"
+      columns: ["workspace_id","check_id"]
+isOneToOne: false
+      referencedRelation: "grant_eligibility_checks"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_eligibility_findings_workspace_id_fact_id_fkey"
+      columns: ["workspace_id","fact_id"]
+isOneToOne: false
+      referencedRelation: "grant_facts"
+      referencedColumns: ["workspace_id","id"]
     }
                   ]
                 },"grant_facts": {
@@ -2105,14 +2239,14 @@ isOneToOne: false
                   ]
                 },"grant_requirements": {
                   Row: {
-                    "citation_section": string | null,"citation_url": string,"created_at": string,"created_by": string | null,"derived_from_hash": string | null,"id": number,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id": number | null,"requirement_text": string,"review_state": string,"reviewed_at": string | null,"reviewed_by": string | null,"rule": NonNullable<Json>,"severity": string,"updated_at": string
+                    "approved_hash": string | null,"citation_section": string | null,"citation_url": string,"created_at": string,"created_by": string | null,"derived_from_hash": string | null,"id": number,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id": number | null,"requirement_text": string,"review_state": string,"reviewed_at": string | null,"reviewed_by": string | null,"rule": NonNullable<Json>,"severity": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "citation_section"?: string | null,"citation_url": string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id"?: number | null,"requirement_text": string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
+                    "approved_hash"?: string | null,"citation_section"?: string | null,"citation_url": string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind": string,"opportunity_id": number,"origin": string,"owner_agency_id"?: number | null,"requirement_text": string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "citation_section"?: string | null,"citation_url"?: string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind"?: string,"opportunity_id"?: number,"origin"?: string,"owner_agency_id"?: number | null,"requirement_text"?: string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
+                    "approved_hash"?: string | null,"citation_section"?: string | null,"citation_url"?: string,"created_at"?: string,"created_by"?: string | null,"derived_from_hash"?: string | null,"id"?: never,"kind"?: string,"opportunity_id"?: number,"origin"?: string,"owner_agency_id"?: number | null,"requirement_text"?: string,"review_state"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"rule"?: NonNullable<Json>,"severity"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2131,17 +2265,23 @@ isOneToOne: false
                   ]
                 },"grant_retention_assignments": {
                   Row: {
-                    "client_id": number,"created_at": string,"event_date": string | null,"id": number,"policy_id": number,"set_by": string | null,"updated_at": string,"vault_document_id": number | null,"workspace_id": number
+                    "application_id": number | null,"client_id": number,"created_at": string,"event_date": string | null,"id": number,"policy_id": number,"set_by": string | null,"updated_at": string,"vault_document_id": number | null,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"event_date"?: string | null,"id"?: never,"policy_id": number,"set_by"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null,"workspace_id": number
+                    "application_id"?: number | null,"client_id": number,"created_at"?: string,"event_date"?: string | null,"id"?: never,"policy_id": number,"set_by"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null,"workspace_id": number
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"event_date"?: string | null,"id"?: never,"policy_id"?: number,"set_by"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null,"workspace_id"?: number
+                    "application_id"?: number | null,"client_id"?: number,"created_at"?: string,"event_date"?: string | null,"id"?: never,"policy_id"?: number,"set_by"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null,"workspace_id"?: number
                   }
                   Relationships: [
                     {
+      foreignKeyName: "grant_retention_assignments_application_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
       foreignKeyName: "grant_retention_assignments_client_id_workspace_id_fkey"
       columns: ["client_id","workspace_id"]
 isOneToOne: false
@@ -2163,14 +2303,14 @@ isOneToOne: false
                   ]
                 },"grant_retention_policies": {
                   Row: {
-                    "active": boolean,"applies_kind": string | null,"applies_to": string,"approved_at": string | null,"approved_by": string | null,"basis": string,"citation": string | null,"citation_url": string | null,"created_at": string,"created_by": string | null,"id": number,"name": string,"owner_agency_id": number,"period_months": number,"starts_on_event": string,"updated_at": string
+                    "active": boolean,"applies_kind": string | null,"applies_stage": string | null,"applies_to": string,"approved_at": string | null,"approved_by": string | null,"basis": string,"citation": string | null,"citation_url": string | null,"created_at": string,"created_by": string | null,"id": number,"name": string,"owner_agency_id": number,"period_months": number,"starts_on_event": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "active"?: boolean,"applies_kind"?: string | null,"applies_to"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"basis": string,"citation"?: string | null,"citation_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name": string,"owner_agency_id": number,"period_months": number,"starts_on_event": string,"updated_at"?: string
+                    "active"?: boolean,"applies_kind"?: string | null,"applies_stage"?: string | null,"applies_to"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"basis": string,"citation"?: string | null,"citation_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name": string,"owner_agency_id": number,"period_months": number,"starts_on_event": string,"updated_at"?: string
                   }
                   Update: {
-                    "active"?: boolean,"applies_kind"?: string | null,"applies_to"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"basis"?: string,"citation"?: string | null,"citation_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name"?: string,"owner_agency_id"?: number,"period_months"?: number,"starts_on_event"?: string,"updated_at"?: string
+                    "active"?: boolean,"applies_kind"?: string | null,"applies_stage"?: string | null,"applies_to"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"basis"?: string,"citation"?: string | null,"citation_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name"?: string,"owner_agency_id"?: number,"period_months"?: number,"starts_on_event"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4663,14 +4803,14 @@ isOneToOne: false
                   ]
                 },"tasks": {
                   Row: {
-                    "assignee_user_id": string | null,"checklist_item": number | null,"checklist_stage_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"done_at": string | null,"due_at": string | null,"engine_key": string | null,"id": number,"opportunity_id": number | null,"title": string,"updated_at": string
+                    "assignee_user_id": string | null,"checklist_item": number | null,"checklist_stage_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"description": string | null,"done_at": string | null,"due_at": string | null,"engine_key": string | null,"id": number,"opportunity_id": number | null,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"engine_key"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title": string,"updated_at"?: string
+                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"done_at"?: string | null,"due_at"?: string | null,"engine_key"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"engine_key"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title"?: string,"updated_at"?: string
+                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"done_at"?: string | null,"due_at"?: string | null,"engine_key"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -5998,6 +6138,15 @@ isOneToOne: false
 "grant_ai_run_add":
 { Args: { "p_client_id": number,"p_cost_microcents": number,"p_error_code": string,"p_grant_document_id": number,"p_input_tokens": number,"p_model": string,"p_outcome": string,"p_output_tokens": number,"p_unsupported": number,"p_withheld": number }; Returns: number
                            },
+"grant_application_start":
+{ Args: { "p_opportunity_id": number,"p_prep_days"?: number,"p_workspace_id": number }; Returns: number
+                           },
+"grant_application_withdraw":
+{ Args: { "p_application_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_check_save":
+{ Args: { "p": Json,"p_application_id": number }; Returns: number
+                           },
 "grant_dispose_confirm":
 { Args: { "p_document_id": number,"p_note": string }; Returns: undefined
                            },
@@ -6087,6 +6236,9 @@ isOneToOne: false
               "changed": (string)[],"created": boolean,"id": number
             }[]
                            },
+"grant_recheck_fanout":
+{ Args: { "p_opportunity_id": number }; Returns: number
+                           },
 "grant_requirement_add":
 { Args: { "p": Json,"p_opportunity_id": number }; Returns: number
                            },
@@ -6100,7 +6252,7 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: number
                            },
 "grant_retention_assign":
-{ Args: { "p_event_date": string,"p_on": boolean,"p_policy_id": number,"p_vault_document_id": number,"p_workspace_id": number }; Returns: undefined
+{ Args: { "p_application_id"?: number,"p_event_date": string,"p_on": boolean,"p_policy_id": number,"p_vault_document_id": number,"p_workspace_id": number }; Returns: undefined
                            },
 "grant_retention_documents":
 { Args: { "p_client_id": number }; Returns: {
@@ -6108,7 +6260,7 @@ isOneToOne: false
             }[]
                            },
 "grant_retention_policy_save":
-{ Args: { "p_active": boolean,"p_agency_id": number,"p_applies_kind": string,"p_applies_to": string,"p_basis": string,"p_citation": string,"p_citation_url": string,"p_name": string,"p_period_months": number,"p_policy_id": number,"p_starts_on_event": string }; Returns: number
+{ Args: { "p_active": boolean,"p_agency_id": number,"p_applies_kind": string,"p_applies_stage"?: string,"p_applies_to": string,"p_basis": string,"p_citation": string,"p_citation_url": string,"p_name": string,"p_period_months": number,"p_policy_id": number,"p_starts_on_event": string }; Returns: number
                            },
 "grant_scan_status":
 { Args: { "p_document_id": number }; Returns: string

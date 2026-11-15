@@ -22,7 +22,7 @@ export const opportunity = (
 ): Tables<"opportunities"> =>
   ({ ...base, location_id: null, contact_id: null, company_id: null, value_cents: 0, status: "open", owner_user_id: null, custom: {}, closed_at: null, stage_entered_at: STAMP, ...o });
 export const task = (o: Pick<Tables<"tasks">, "id" | "title"> & Partial<Tables<"tasks">>): Tables<"tasks"> =>
-  ({ ...base, contact_id: null, opportunity_id: null, due_at: null, assignee_user_id: null, done_at: null, checklist_stage_id: null, checklist_item: null, engine_key: null, ...o });
+  ({ ...base, contact_id: null, opportunity_id: null, due_at: null, assignee_user_id: null, done_at: null, checklist_stage_id: null, checklist_item: null, engine_key: null, description: null, ...o });
 export const note = (o: Pick<Tables<"activities">, "id"> & { text: string } & Partial<Tables<"activities">>): Tables<"activities"> => {
   const { text, ...rest } = o;
   return { ...base, contact_id: null, opportunity_id: null, type: "note", body: { text }, actor_user_id: null, ...rest };

@@ -21,7 +21,11 @@ export type WorkspaceListRow = {
   archived: boolean;
   staff: string[]; // user ids
   facts: FactRow[];
+  openApplications: number; // Task 20: applications still being worked on (the Grant customers column is Task 23's)
 };
+
+// Task 20: an application is no longer open once submitted, decided by the funder or withdrawn (as private.grant_stage_open)
+const CLOSED_STAGES = new Set(["submitted", "awarded", "declined", "withdrawn"]);
 
 // The client's workspaces the caller reaches, active first, then by company name; each with its staff and its facts (for completeness).
 export async function loadWorkspaces(supabase: Supabase, clientId: number): Promise<WorkspaceListRow[]> {
@@ -29,7 +33,7 @@ export async function loadWorkspaces(supabase: Supabase, clientId: number): Prom
     (from, to) =>
       supabase
         .from("grant_workspaces")
-        .select(`id, status, companies(name), grant_workspace_staff(user_id), grant_facts(${FACT_COLUMNS})`)
+        .select(`id, status, companies(name), grant_workspace_staff(user_id), grant_facts(${FACT_COLUMNS}), grant_applications!grant_applications_client_id_workspace_id_fkey(stage)`)
         .eq("client_id", clientId)
         .order("id")
         .range(from, to),
@@ -42,6 +46,7 @@ export async function loadWorkspaces(supabase: Supabase, clientId: number): Prom
       archived: w.status === "archived",
       staff: w.grant_workspace_staff.map((s) => s.user_id),
       facts: w.grant_facts as FactRow[], // the field_key check list is the catalogue's keys (facts.test.ts); buildProfile checks each value
+      openApplications: w.grant_applications.filter((a) => !CLOSED_STAGES.has(a.stage)).length,
     }))
     .sort((a, b) => Number(a.archived) - Number(b.archived) || a.company.localeCompare(b.company, "en"));
 }

@@ -4,11 +4,12 @@ import "server-only";
 import { extractDocument } from "./extract-document";
 import { fetchDetail } from "./fetch-detail";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
+import { recheck } from "./recheck";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
 
 // Task 18 (spec §9.6): the daily fact expiry. grant_facts_expire tells each affected workspace's people how many expired; Task 20's
-// triggers queue the re-checks.
+// trigger on grant_facts queues the re-checks.
 const expireFacts: GrantJobHandler = async (_job, { admin }) => {
   const { error } = await admin.rpc("grant_facts_expire");
   if (error) throw new Error(`Could not expire grant facts (database error ${error.code ?? "unknown"})`);
@@ -20,7 +21,5 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   sync_sam: syncSam, // Task 18: every SAM.gov Assistance Listings page
   fetch_detail: fetchDetail, // Task 18: one Grants.gov record in full
   expire_facts: expireFacts, // Task 18
-  // shortcut: a no-op until Task 20's eligibility re-check replaces it, so the re-checks the syncs queue end done instead of failing
-  // no_handler (and telling the owners and admins) every day
-  recheck: async () => {},
+  recheck, // Task 20: one application's eligibility re-check, or the fan-out of a changed record's
 };

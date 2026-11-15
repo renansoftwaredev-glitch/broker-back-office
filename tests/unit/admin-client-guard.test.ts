@@ -146,6 +146,10 @@ const ALLOWED = [
   // hands it to runGrantWorker, which claims and ends jobs across clients (grant_jobs_claim, grant_job_finish: service role only) and hands
   // it to each kind's handler; pinned in GRANT_WORKER_DIRECT_CALLS
   "src/app/api/grants/worker/route.ts",
+  // Grants Task 20 (spec §9.4, ruling P7): Start a grant application. The member's own session reads the workspace (row-level security, aal2)
+  // and starts it (grant_application_start checks the reach again, and that the grant is not closed); only then does the check run with the
+  // service role for that one application (runCheck: its reads, and grant_check_save, service role only)
+  "src/lib/actions/grant-applications.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -533,6 +537,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-detail.ts: handed to sourceCloseDefault",
   "src/lib/grants/jobs/handlers.ts: rpc grant_facts_expire", // the daily expiry (service role only; it tells each workspace's people)
   "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
+  // Task 20: one application's re-check (runCheck reads that application's own rows and the public record, and saves through
+  // grant_check_save), or a changed record's fan-out to its open applications (one job each, for its own client)
+  "src/lib/grants/jobs/recheck.ts: handed to runCheck",
+  "src/lib/grants/jobs/recheck.ts: rpc grant_recheck_fanout",
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_opportunities", // the last page: public Grants.gov records this run did not see
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a changed record's re-check (saveRecord)
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // the next page

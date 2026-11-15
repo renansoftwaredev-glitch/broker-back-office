@@ -67,6 +67,7 @@ const CODES = [
   "grant_document.remove", // grants Task 11 fix round 1: a link's removal (private.grant_document_removed)
   "grant_opportunity.add", "grant_opportunity.review", "grant_requirement.add", "grant_requirement.decide", // grants Task 13
   "grant_requirement_review.save", "grant_requirement_review.approve",
+  "grant_application.start", "grant_application.withdraw", // grants Task 20
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

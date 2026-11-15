@@ -218,6 +218,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_retention.policy_save": "Saved a grant retention policy",
   "grant_retention.assign": "Changed which retention policies apply to a grant workspace",
   "grant_document.dispose": "Disposed of a grant document after its retention date",
+  // grants Task 20: grant_application_start and grant_application_withdraw (with the reason)
+  "grant_application.start": "Started a grant application",
+  "grant_application.withdraw": "Withdrew a grant application",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

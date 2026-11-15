@@ -1,0 +1,83 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { z } from "zod";
+import { runCheck } from "@/lib/grants/check-service";
+import { requireModule } from "@/lib/plans/entitlements";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { failureCode } from "@/lib/sync/worker";
+import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, type Supabase } from "./common";
+import type { ActionResult } from "./result";
+
+// Grant intelligence Task 20 (spec §9.4, §8; ruling P7): start a grant application for a customer and check it, or withdraw it. Anyone who
+// reaches the workspace may (owners and admins on every workspace, staff on the ones they are assigned to: row-level security here, and
+// grant_application_start and grant_application_withdraw again). The check saves through grant_check_save, the service role's only, so it
+// runs with the service role only after the member's own session started the application. Each refusal is said in the house words.
+
+const NOT_FOUND = "This grant workspace was not found. Open Grant customers again.";
+const GRANT_NOT_FOUND = "This grant was not found. Open the Grant Finder again.";
+const APPLICATION_NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
+const ARCHIVED = "This grant workspace is archived. An owner or admin can restore it.";
+const WITHDRAWN = "This customer withdrew from this grant, so it cannot be started again.";
+const CHECK_FAILED = "The application was started, but its eligibility check could not run. Open the application and run the check again.";
+const NOTE_REFUSED = "Say why the customer is withdrawing, in up to 500 characters and with no ID or card number.";
+
+// The workspace (or the application's workspace) through row-level security, with the grant desk on its client's plan.
+async function reachable(supabase: Supabase, table: "grant_workspaces" | "grant_applications", id: number, notFound: string): Promise<number> {
+  const { data, error } = await supabase.from(table).select("client_id").eq("id", id).maybeSingle();
+  if (error) throw dbFailure(error, "read the grant workspace");
+  if (!data) throw fail(notFound);
+  await requireModule(data.client_id, "grant_desk");
+  return data.client_id;
+}
+
+const startSchema = z.object({
+  workspace_id: recordId(),
+  opportunity_id: recordId(),
+  prep_days: z.int({ error: "Enter a whole number of days" }).min(1, "Enter at least 1 day").max(365, "Enter at most 365 days").optional(),
+});
+
+// Starts the customer's application for a grant (the same grant again opens the one it has) and runs its first check. A closed grant is
+// refused (GR006). NEEDS VERIFICATION moves it to "client information needed" and opens one task on the primary contact (spec §9.4).
+export async function startApplication(input: z.input<typeof startSchema>): Promise<ActionResult<{ application_id: number; decision: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(startSchema, input);
+    await reachable(supabase, "grant_workspaces", data.workspace_id, NOT_FOUND);
+    const { data: id, error } = await supabase.rpc("grant_application_start", {
+      p_workspace_id: data.workspace_id,
+      p_opportunity_id: data.opportunity_id,
+      p_prep_days: data.prep_days,
+    });
+    if (error?.code === "42501") throw fail(error.message === "grant not found" ? GRANT_NOT_FOUND : NOT_FOUND);
+    if (error?.code === "22023") throw fail(ARCHIVED);
+    if (error?.code === "23505") throw fail(WITHDRAWN);
+    if (error) throw dbFailure(error, "start the grant application"); // GR006 reads "This grant is closed."
+    let decision: string;
+    try {
+      ({ decision } = await runCheck(createAdminSupabase(), id, "manual", userId));
+    } catch (cause) {
+      console.error("could not check a grant application", { applicationId: id, code: failureCode(cause) });
+      refresh();
+      throw fail(CHECK_FAILED);
+    }
+    refresh();
+    return { ok: true, data: { application_id: id, decision } };
+  });
+}
+
+const withdrawSchema = z.object({ application_id: recordId(), note: requiredText("Say why the customer is withdrawing", 500) });
+
+// Withdraws an application by hand, with the reason (spec §4.5). Withdrawing one already withdrawn changes nothing.
+export async function withdrawApplication(input: z.input<typeof withdrawSchema>): Promise<ActionResult<{ application_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(withdrawSchema, input);
+    await reachable(supabase, "grant_applications", data.application_id, APPLICATION_NOT_FOUND);
+    const { error } = await supabase.rpc("grant_application_withdraw", { p_application_id: data.application_id, p_note: data.note });
+    if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
+    if (error?.code === "22023" && error.message === NOTE_REFUSED) throw invalid({ note: "Say why in up to 500 characters, with no ID or card number." });
+    if (error?.code === "22023") throw fail("This application has ended, so it cannot be withdrawn.");
+    if (error) throw dbFailure(error, "withdraw the grant application");
+    refresh();
+    return { ok: true, data: { application_id: data.application_id } };
+  });
+}

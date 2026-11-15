@@ -385,13 +385,14 @@ select is((select array_agg(f || ' ' || r order by f, r)
            where has_function_privilege(r, f, 'execute')),
   null, 'no API role calls this migration''s private functions');
 select is((select array_agg(f || ' ' || r order by f, r)
-           from unnest(array['public.grant_retention_policy_save(bigint, bigint, text, text, text, text, int, text, text, text, boolean)',
-                             'public.grant_retention_assign(bigint, bigint, bigint, date, boolean)', 'public.grant_dispose_confirm(bigint, text)',
+           -- Task 20 re-created the two with a last, defaulted parameter (applies_stage, application_id)
+           from unnest(array['public.grant_retention_policy_save(bigint, bigint, text, text, text, text, int, text, text, text, boolean, text)',
+                             'public.grant_retention_assign(bigint, bigint, bigint, date, boolean, bigint)', 'public.grant_dispose_confirm(bigint, text)',
                              'public.vault_dispose_due(int, text, bigint)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute')),
-  array['public.grant_dispose_confirm(bigint, text) authenticated', 'public.grant_retention_assign(bigint, bigint, bigint, date, boolean) authenticated',
-        'public.grant_retention_policy_save(bigint, bigint, text, text, text, text, int, text, text, text, boolean) authenticated',
+  array['public.grant_dispose_confirm(bigint, text) authenticated', 'public.grant_retention_assign(bigint, bigint, bigint, date, boolean, bigint) authenticated',
+        'public.grant_retention_policy_save(bigint, bigint, text, text, text, text, int, text, text, text, boolean, text) authenticated',
         'public.vault_dispose_due(int, text, bigint) service_role'],
   'the three user functions are callable by authenticated only; the disposal listing stays the service role''s');
 select is((select count(*) from pg_proc p

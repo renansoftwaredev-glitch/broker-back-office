@@ -340,6 +340,17 @@ insert into grant_retention_assignments (client_id, workspace_id, policy_id)
   select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
 -- grants Task 5: a job for each client (the service role's only, so no member sees it; owners and admins read codes via grant_job_status)
 insert into grant_jobs (client_id, kind, payload) select id, 'recheck', '{}' from clients;
+-- grants Task 20: each workspace's application on a public record, its event and a check (written by grant_application_start,
+-- grant_application_withdraw and grant_check_save only)
+insert into grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
+  values ('grants_gov', 'access-1', 'live', 'A grant', 'https://grants.gov/search-results-detail/1', 'posted', 'h1');
+insert into grant_applications (client_id, workspace_id, opportunity_id)
+  select w.client_id, w.id, o.id from grant_workspaces w, grant_opportunities o where o.source_id = 'access-1';
+insert into grant_application_events (client_id, workspace_id, application_id, to_stage)
+  select client_id, workspace_id, id, 'discovered' from grant_applications;
+insert into grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash,
+                                      engine_version, trigger, checked_at)
+  select client_id, workspace_id, id, opportunity_id, 'needs_verification', 'open', 'h1', 'grants-eligibility-1', 'manual', now() from grant_applications;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

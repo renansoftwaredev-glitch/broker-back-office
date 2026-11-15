@@ -476,6 +476,7 @@ Each job is listed once, `active` = `true`:
 | `estimate-expiry` | `13 * * * *` | Open estimates past their last valid day (the client's own date) expire and start the "Estimate expired" workflows |
 | `grants-expire-daily` | `0 6 * * *` | Queues the day's grant fact expiry: facts past their valid date expire and each workspace's people are told how many (grants Task 18) |
 | `grants-jobs-trim` | `30 5 * * *` | Finished grant jobs (done or failed) over 30 days old go (grants Task 18) |
+| `grants-recheck-retry` | `0 7 * * *` | Queues again the eligibility re-checks that failed in the last two days, of applications still open with no check since, and of changed grant records (at most 500 each; grants Task 20) |
 | `grants-sam-daily` | `30 7 * * *` | Queues the day's SAM.gov Assistance Listings sync; without `SAM_API_KEY` the source shows Unavailable, "Key not set" (grants Task 18) |
 | `grants-sync-daily` | `0 7 * * *` | Queues page 1 of the day's Grants.gov sync; each page queues the next, and the last one re-reads records that left the search (grants Task 18) |
 | `grants-worker` | `* * * * *` | Runs the grant jobs that are due (fact extraction, the Grants.gov and SAM.gov syncs), only while one is due (section 3; grants Task 5) |

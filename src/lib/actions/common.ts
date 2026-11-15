@@ -405,6 +405,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR008: "Test data can only be written by the seed scripts.",
   GR012: "Approve or reject each staff rule on this grant before approving the review.",
   GR013: "This grant changed after the review was saved. Save the review again before approving it.",
+  // grants Task 20: grant_application_start on a record that is certainly closed (Task 14's deadline rule)
+  GR006: "This grant is closed.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

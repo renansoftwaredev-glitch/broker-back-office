@@ -165,7 +165,8 @@ it("POST /api/grants/worker: 500 unconfigured, 401 without the secret, 405 on GE
   const id = await enqueue();
   const response = await call(`Bearer ${SECRET}`);
   expect([response.status, await response.json()]).toEqual([200, { processed: 1 }]);
-  expect(await row(id)).toMatchObject({ status: "done", last_error_code: null }); // the route runs the production handlers: recheck's no-op until Task 20
+  // the route runs the production handlers: Task 20's re-check refuses a payload with no application or record at once
+  expect(await row(id)).toMatchObject({ status: "failed", last_error_code: "bad_payload" });
   expect(maxDuration).toBe(300); // T7-a: a fact extraction's call runs up to 240 s
 });
 
