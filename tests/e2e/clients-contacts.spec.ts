@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, PAGE_LOAD_MS, script } from "./helpers";
+import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, script } from "./helpers";
 import { contactTags, deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
 
 const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
@@ -135,15 +135,17 @@ test.describe.serial("clients and contacts", () => {
     const row = page.getByRole("link", { name: contactName });
     // Task 98-2a: the search runs as you type (and at once on Enter); there is no Search button. C543: each term is typed until its answer
     // is said. Under next dev, React's Strict Mode runs a new page's effects twice, and the second run's cleanup clears a search typed just
-    // before it (WebKit types there most often; a built app runs them once), so that search is typed again
+    // before it (WebKit types there most often; a built app runs them once), so that search is typed again. Fix round 1 (review M5): at
+    // most 5 times, so a search that keeps losing what was typed still fails
     const search = async (term: string, answer: string) => {
       await open(page, contactsUrl);
       const box = page.getByLabel("Search", { exact: true });
-      await expect(async () => {
+      for (let tries = 1; ; tries++) {
         await box.fill("");
         await box.fill(term);
-        await expect(page.getByText(answer, { exact: true })).toBeVisible({ timeout: 10_000 });
-      }).toPass({ timeout: PAGE_LOAD_MS });
+        if (await page.getByText(answer, { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false)) return;
+        if (tries === 5) throw new Error(`the search for "${term}" did not answer "${answer}" in ${tries} tries`);
+      }
     };
     await open(page, contactsUrl);
     await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
