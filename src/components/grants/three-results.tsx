@@ -6,7 +6,7 @@ import { plural } from "@/lib/format";
 import { REASON_WORDS } from "@/lib/grants/bulk";
 import type { NvReason } from "@/lib/grants/eligibility";
 import type { GrantStatus } from "@/lib/grants/search";
-import type { readiness } from "@/lib/grants/status";
+import type { checkedWords, readiness } from "@/lib/grants/status";
 
 type Decision = "eligible" | "ineligible" | "needs_verification";
 const DECISION: Readonly<Record<Decision | "none", { words: string; tone: ChipTone; Icon: LucideIcon }>> = {
@@ -25,11 +25,13 @@ const READY: Readonly<Record<"on_track" | "tight" | "not_enough_time", { words: 
 // The three separate results of an application (spec §7.1, R3), side by side and each with its own words: the grant's status now (with
 // "Closed on <date>: the deadline has passed" once it closed), the eligibility decision of the latest check with why, and preparation
 // readiness, a warning only ("12 days left; this application usually needs 21"). None of them changes another: a closed grant keeps its
-// decision, and too little time is never a reason for Ineligible.
-export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedOn, decision, reasons, ready, prepDays }: {
+// decision, and too little time is never a reason for Ineligible. The decision says when it was checked, or that it may be out of date once
+// the check is over 36 hours old (fix wave A, F-A4: the daily re-check runs once it is a day old).
+export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedOn, decision, reasons, checked, ready, prepDays }: {
   status: GrantStatus; lastVerifiedAt: string | null; timeZone: string;
   closed: boolean; closedOn: string | null; // closedOn: the day its deadline passed, when it closed that way
   decision: Decision | null; reasons: readonly NvReason[];
+  checked: ReturnType<typeof checkedWords>;
   ready: ReturnType<typeof readiness>; prepDays: number;
 }) {
   const d = DECISION[decision ?? "none"];
@@ -45,6 +47,7 @@ export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedO
       </Result>
       <Result term="Eligibility decision">
         <Chip tone={d.tone} className="w-fit"><d.Icon aria-hidden="true" />{d.words}</Chip>
+        {decision !== null && <p className={checked.stale ? "text-sm font-medium text-warning" : "meta"}>{checked.words}</p>}
         {decision === "needs_verification" && reasons.length > 0 ? (
           <ul aria-label="Why it needs verification" className="flex list-disc flex-col gap-0.5 pl-5 text-sm text-muted-foreground">
             {reasons.map((r) => <li key={r}>{REASON_WORDS[r]}</li>)}

@@ -17,6 +17,7 @@ import type { Json } from "@/lib/database.types";
 import { loadJudgementsWaiting, loadReviewQueue } from "@/lib/grants/data";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
+import { reviewSentences } from "@/lib/grants/sentences";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 
 const admin = localAdmin();
@@ -74,9 +75,12 @@ beforeAll(async () => {
     p: { agency_id: fx.agencyId, kind: "other", rule: {}, requirement_text: RURAL, citation_url: `https://grants.gov/search-results-detail/${STAMP}-rural`, citation_section: "Eligibility" } as Json,
   }), "add the rule");
   expect((await owner.client.rpc("grant_requirement_decide", { p_id: ruleId, p_approve: true, p_note: "Matches the NOFO" })).error).toBeNull();
+  // fix wave A, F-A5: the version read and every sentence (the rural one is the rule's); the database derives that it is complete
+  const read = ok(await admin.from("grant_opportunities").select("content_hash, eligibility_text").eq("id", recordId).single(), "read the record");
+  const sentences = reviewSentences(read.eligibility_text);
   const reviewId = ok(await owner.client.rpc("grant_requirement_review_save", {
-    p: { agency_id: fx.agencyId, opportunity_id: recordId, sources_read: [{ url: `https://grants.gov/search-results-detail/${STAMP}-rural`, retrieved_on: inDays(0) }],
-         missing_sources: [], eligibility_text_resolved: true, outcome: "complete" } as Json,
+    p: { agency_id: fx.agencyId, opportunity_id: recordId, content_hash: read.content_hash, sources_read: [{ url: `https://grants.gov/search-results-detail/${STAMP}-rural`, retrieved_on: inDays(0) }],
+         missing_sources: [], sentences, no_requirement: sentences.filter((s) => s !== RURAL).map((quote) => ({ quote })) } as Json,
   }), "save the review");
   expect((await owner.client.rpc("grant_requirement_review_approve", { p_id: reviewId })).error).toBeNull();
 });

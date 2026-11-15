@@ -115,6 +115,12 @@ test.describe.serial("grant applications", () => {
       select o.id, o.owner_agency_id, 'location', '{"states": ["CA"], "basis": "state"}', '${IN_CALIFORNIA}', o.official_url, 'Eligibility', 'hard', 'staff',
         'approved', o.content_hash, now()
       from grant_opportunities o where o.source_id = 'e2e-apps-ca'`);
+    // who may apply, an approved staff rule on the staff and rural grants: ELIGIBLE needs one (fix wave A, F-A1), and Juniper, an LLC, meets it
+    superuser(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin,
+        review_state, approved_hash, reviewed_at)
+      select o.id, o.owner_agency_id, 'applicant_type', '{"codes": ["22", "23"]}', 'For-profit businesses may apply (synthetic).', o.official_url, 'Eligibility',
+        'hard', 'staff', 'approved', o.content_hash, now()
+      from grant_opportunities o where o.source_id in ('e2e-apps-staff', 'e2e-apps-rural')`);
     // T23-e: the rural grant's one rule fits no standard kind, and the agency reviewed the grant in full
     superuser(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin,
         review_state, approved_hash, reviewed_at)
@@ -183,6 +189,7 @@ test.describe.serial("grant applications", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(JUNIPER);
     const list = page.getByRole("table", { name: "Applications" });
     await expect(list.getByRole("row").filter({ hasText: STAFF })).toContainText("Needs verification");
+    await expect(list.getByRole("row").filter({ hasText: STAFF })).toContainText(/Checked [A-Z][a-z]{2} \d{1,2}, \d{4}/); // F-A4
     await expect(list.getByRole("row").filter({ hasText: FIXTURE }).locator("[data-slot=grant-status]")).toHaveText(TEST_DATA);
     await axe(page);
     await shots(page, "applications");
@@ -195,6 +202,7 @@ test.describe.serial("grant applications", () => {
     // R3: three separate results, each with its words
     await expect(results.locator("[data-slot=grant-status]")).toHaveText("Open");
     await expect(results.getByRole("definition").nth(1)).toContainText("Needs verification");
+    await expect(results.getByRole("definition").nth(1)).toContainText(/Checked [A-Z][a-z]{2} \d{1,2}, \d{4}/); // F-A4: when it was checked
     await expect(results.getByRole("list", { name: "Why it needs verification" })).toHaveText("No known disqualifier; rules not reviewed yet");
     await expect(results.getByRole("definition").nth(2)).toContainText("On track");
     await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left; this application usually needs 21/);

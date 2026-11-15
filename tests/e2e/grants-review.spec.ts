@@ -12,7 +12,9 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // owner is told. The owner approves it on Review. S checks Cedar against it (needs verification: no review yet), then prepares the
 // requirement review with the linked page marked "could not get", one sentence as a location rule, one as an employee limit and one as no
 // requirement; the owner's approval is refused in GR007's words, and the owner approves each rule. Once S marks the page read, the owner
-// approves the review, the worker runs the queued re-check, and Cedar's application is Eligible on its confirmed facts. axe passes on the
+// approves the review, the worker runs the queued re-check, and Cedar's application is Eligible on its confirmed facts. Fix wave A: who may
+// apply is on the linked page, not in the eligibility text, so S adds it from that page under "Requirements in the other sources" (F-A2) and
+// the owner approves it too (ELIGIBLE needs it, F-A1); a stated deadline on another day than the close date warns (Minor 8). axe passes on the
 // three pages; screenshots go to the plan's own folder (git-ignored, never staged). Task 23b fix round 1 (review 1, M-1): a staff judgement
 // waiting for confirmation is listed on Review, counted in the menu and linked to its finding on the application. Cleanup deletes the
 // applications on these records first (ruling T20-d), then the client, then the records.
@@ -25,6 +27,8 @@ const TITLE = "Harbor Arts Community Grant (synthetic e2e review)";
 const OFFICIAL = "https://example.org/grants/e2e-harbor-arts";
 const LINKED = "https://example.org/grants/e2e-harbor-arts/eligibility";
 const SENTENCES = ["Applicants must be located in Texas.", "Applicants must have 50 or fewer employees.", "Funds may be used for equipment."];
+const WHO = "Arts businesses of any size may apply (synthetic).";
+const WHO_RULE = "Applicants: For-profits other than small businesses (22); Small businesses (23)";
 const GR007 = "This review cannot be approved while official documents are missing.";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 const today = localDate(new Date(), "America/Chicago");
@@ -77,10 +81,11 @@ test.describe.serial("grant review", () => {
       select client_id, company_id, id, (select id from auth.users where email = '${ownerEmail}') from c returning id`);
     workspaceId = made!.id;
     superuser(`insert into grant_workspace_staff (client_id, workspace_id, user_id) select ${clientId}, ${workspaceId}, id from auth.users where email = '${staffEmail}'`);
-    // the customer's confirmed facts, which meet every rule the review writes: in Texas, 12 employees
+    // the customer's confirmed facts, which meet every rule the review writes: an LLC in Texas, 12 employees
     superuser(`insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
       select ${clientId}, ${workspaceId}, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', u.id, now(), 'Checked against the state filing (synthetic)'
-      from auth.users u, (values ('state', 'Based in Texas', '"TX"'), ('employees', '12 employees', '{"count": 12, "basis": "Average of the last 24 months"}')) f (k, claim, v)
+      from auth.users u, (values ('entity_type', 'An LLC', '"llc"'), ('state', 'Based in Texas', '"TX"'),
+                              ('employees', '12 employees', '{"count": 12, "basis": "Average of the last 24 months"}')) f (k, claim, v)
       where u.email = '${ownerEmail}'`);
     const record = JSON.stringify({
       source_key: "grants_gov", source_id: "e2e-review-dup", data_origin: "fixture", retrieved_from: "tests/e2e/grants-review.spec.ts", source_status: "posted",
@@ -197,6 +202,12 @@ test.describe.serial("grant review", () => {
     await sentence(1).getByLabel("Most employees").fill("50");
     await sentence(1).getByLabel("Section or page").fill("Eligibility, paragraph 1");
     await sentence(2).getByRole("radio", { name: "No requirement" }).check();
+    // Minor 8: a stated deadline on another day than the record's close date warns before it is saved (then cleared: none is stated)
+    const deadline = main.getByRole("region", { name: "Funder's stated deadline" });
+    await deadline.getByLabel("Date", { exact: true }).fill(addDays(closes, 365));
+    await expect(deadline.getByRole("status")).toContainText("This date is not the record's close date");
+    await deadline.getByLabel("Date", { exact: true }).fill("");
+    await expect(deadline.getByRole("status")).toHaveCount(0);
     await axe(page);
     await main.getByRole("button", { name: "Save the review" }).click();
     await expect(main.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
@@ -236,8 +247,20 @@ test.describe.serial("grant review", () => {
     const main = page.getByRole("main");
     await expect(main.getByRole("group", { name: /^Sentence 3:/ }).getByRole("radio", { name: "No requirement" })).toBeChecked();
     await main.getByRole("group", { name: "The linked eligibility page" }).getByRole("radio", { name: "Read in full" }).check();
+    // F-A2 (C-2): the linked page says who may apply, which the eligibility text does not: added as a rule quoted from that page
+    const other = main.getByRole("region", { name: "Requirements in the other sources" });
+    await other.getByRole("button", { name: "Add a requirement from a source" }).click();
+    const added = other.getByRole("group", { name: "New requirement 1" });
+    await added.getByLabel("The requirement, quoted as the source states it").fill(WHO);
+    await added.getByLabel("What it requires").selectOption({ label: "Who may apply" });
+    for (const type of ["For-profits other than small businesses (22)", "Small businesses (23)"]) await added.getByRole("checkbox", { name: type }).check();
+    await added.getByLabel("Where it says so").selectOption({ label: "The linked eligibility page" });
+    await added.getByLabel("Section or page").fill("Who may apply");
+    await axe(page);
     await main.getByRole("button", { name: "Save the review" }).click();
     await expect(main.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+    await expect(other.getByRole("list", { name: "Requirements added from the other sources" }).getByRole("listitem").filter({ hasText: WHO }))
+      .toContainText(`${WHO_RULE} · waiting for review`);
     await expect(main.getByRole("region", { name: "This version's review" })).toContainText("Complete");
     await expect(main.getByRole("region", { name: "This version's review" })).not.toContainText("Incomplete");
     await axe(page);
@@ -249,6 +272,12 @@ test.describe.serial("grant review", () => {
     const reviews = ownerPage.getByRole("region", { name: /^Requirement reviews waiting for approval/ });
     const waiting = reviews.getByRole("listitem").filter({ hasText: TITLE });
     await expect(waiting).toContainText("2 of 2 sources read");
+    // the rule from the linked page is decided like any other first (GR012)
+    const rules = ownerPage.getByRole("region", { name: /^Rules waiting for a decision/ });
+    const who = rules.getByRole("listitem").filter({ hasText: WHO_RULE });
+    await expect(who).toContainText(WHO);
+    await who.getByRole("button", { name: "Approve" }).click();
+    await expect(rules.getByRole("status")).toContainText("Approved the rule");
     await waiting.getByRole("button", { name: "Approve the review" }).click();
     await expect(reviews.getByRole("status")).toContainText(`Approved the review of ${TITLE}`);
     await axe(ownerPage);

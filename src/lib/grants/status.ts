@@ -112,3 +112,12 @@ export function closedOn(r: StatusInput, s: ReturnType<typeof grantStatus>, now:
   if (e) return { closed, on: now >= e.at ? dateWords(localDate(e.at, e.tz ?? "America/New_York")) : null };
   return { closed, on: r.close_date && now > unknownTimeWindow(r.close_date).end ? dateWords(r.close_date) : null };
 }
+
+// Fix wave A, F-A4 (I-1): a daily job checks every open application again once its check is a day old; a check older than this may no
+// longer hold (a record gone stale, a close day reached, a year in business crossed), so the screens say so instead of its date.
+export const CHECK_STALE_HOURS = 36;
+export function checkedWords(checkedAt: string | null, now: Date, timeZone: string): { words: string; stale: boolean } {
+  if (checkedAt === null) return { words: "Not checked yet", stale: false };
+  if (now.getTime() - Date.parse(checkedAt) > CHECK_STALE_HOURS * 3_600_000) return { words: "This result may be out of date", stale: true };
+  return { words: `Checked ${dateWords(localDate(new Date(checkedAt), timeZone))}`, stale: false };
+}

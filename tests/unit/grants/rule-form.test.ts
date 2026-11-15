@@ -27,17 +27,18 @@ test("each kind's fields make the rule the engine reads", () => {
 });
 
 test("a size rule: the program's own limits with the counting period as stated, or the SBA standard with its period (T19-g, NI-3)", () => {
-  expect(rows("small_business_size", { standard: "program", basis: "employees", max_employees: "500", employee_period: "Average of the last 24 months", include_affiliates: "on" })).toEqual([
+  expect(rows("small_business_size", { standard: "program", basis: "employees", max_employees: "500", employee_period: "Average of the last 24 months", include_affiliates: "yes" })).toEqual([
     { kind: "small_business_size", rule: { standard: "program", basis: "employees", max_employees: 500, employee_period: "Average of the last 24 months", include_affiliates: true }, severity: "hard" },
   ]);
   // the funder states no period: none is assumed
-  expect(rows("small_business_size", { standard: "program", basis: "both", max_employees: "100", max_receipts: "8,000,000" })[0]!.rule).toEqual({
+  expect(rows("small_business_size", { standard: "program", basis: "both", max_employees: "100", max_receipts: "8,000,000", include_affiliates: "no" })[0]!.rule).toEqual({
     standard: "program", basis: "both", max_employees: 100, max_receipts_cents: 800_000_000, include_affiliates: false,
   });
-  expect(rows("small_business_size", { standard: "sba_naics", basis: "receipts", receipts_years: "5", include_affiliates: "on" })[0]!.rule).toEqual({
+  // F-A7 (I-4): the SBA counts affiliates always, whatever is sent
+  expect(rows("small_business_size", { standard: "sba_naics", basis: "receipts", receipts_years: "5", include_affiliates: "no" })[0]!.rule).toEqual({
     standard: "sba_naics", basis: "receipts", receipts_years: 5, include_affiliates: true,
   });
-  expect(rulesFromFields("small_business_size", { standard: "program", basis: "employees" }, "hard").errors).toEqual({ max_employees: "Enter the most employees the program allows" });
+  expect(rulesFromFields("small_business_size", { standard: "program", basis: "employees", include_affiliates: "no" }, "hard").errors).toEqual({ max_employees: "Enter the most employees the program allows" });
   expect(rulesFromFields("small_business_size", { standard: "sba_naics", basis: "employees" }, "hard").errors).toEqual({
     employee_period: "Enter the period the SBA standard counts employees over",
   });

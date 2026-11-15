@@ -49,7 +49,9 @@ const catalogue = {
   // fiscal_year: the year the financial year ends in
   annual_revenue: { step: "financial", label: "Annual revenue", schema: z.strictObject({ cents, fiscal_year: year }), expires: "fiscal_year" },
   average_annual_receipts: {
-    step: "financial", label: "Average annual receipts", schema: z.strictObject({ cents, years: z.array(year).min(1).max(10) }), expires: "fiscal_year",
+    // each year once (fix wave A, Minor 4): a repeated year would pass the size rule's "averaged over N years" check
+    step: "financial", label: "Average annual receipts", expires: "fiscal_year",
+    schema: z.strictObject({ cents, years: z.array(year).min(1).max(10).refine((ys) => new Set(ys).size === ys.length, "Name each year once") }),
   },
   employees: { step: "financial", label: "Employees", schema: headcount },
   has_affiliates: { step: "financial", label: "Has affiliates", schema: z.boolean() },

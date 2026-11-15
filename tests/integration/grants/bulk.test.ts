@@ -77,11 +77,13 @@ beforeAll(async () => {
   }
 
   // F2: the funder's stated deadline, from an approved review, is later than the record's close date
-  reviewedId = await upsert(record(`${STAMP}-reviewed`, { close_date: addDays(today, -3) }));
+  // code 99 (unrestricted) gives its source-field rule saying who may apply, which ELIGIBLE needs (fix wave A, F-A1), for all three types
+  reviewedId = await upsert(record(`${STAMP}-reviewed`, { close_date: addDays(today, -3), applicant_codes: ["99"] }));
   ids.push(reviewedId);
+  const hash = ok(await admin.from("grant_opportunities").select("content_hash").eq("id", reviewedId).single(), "read the version").content_hash;
   const reviewId = ok(await owner.client.rpc("grant_requirement_review_save", {
-    p: { agency_id: fx.agencyId, opportunity_id: reviewedId, sources_read: [{ url: `https://grants.gov/search-results-detail/${STAMP}-reviewed`, retrieved_on: today }],
-         missing_sources: [], eligibility_text_resolved: true, outcome: "complete", deadline_at: new Date(Date.now() + 10 * 86_400_000).toISOString(), deadline_tz: "America/New_York",
+    p: { agency_id: fx.agencyId, opportunity_id: reviewedId, content_hash: hash, sources_read: [{ url: `https://grants.gov/search-results-detail/${STAMP}-reviewed`, retrieved_on: today }],
+         missing_sources: [], deadline_at: new Date(Date.now() + 10 * 86_400_000).toISOString(), deadline_tz: "America/New_York",
          deadline_citation: { quote: "Applications are due in ten days (synthetic).", url: "https://grants.gov/nofo.pdf" } } as Json,
   }), "save the review");
   expect((await owner.client.rpc("grant_requirement_review_approve", { p_id: reviewId })).error).toBeNull();

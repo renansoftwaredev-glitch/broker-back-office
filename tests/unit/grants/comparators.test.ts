@@ -152,7 +152,7 @@ describe("small_business_size (F1)", () => {
   it("an SBA standard says when it took effect, and says so when the rule names another basis (M-5)", () => {
     const r = req("small_business_size", { standard: "sba_naics", basis: "employees", receipts_years: 1, include_affiliates: false });
     const std = { naics: "541511", basis: "receipts", limit: 34_000_000_00, effective_on: "2023-03-17", source_url: "https://www.sba.gov/document/support-table-size-standards" };
-    const out = run(r, ctx({ naics: "541511", size_standard: std, average_annual_receipts: { cents: 1_00, years: [2025] } }));
+    const out = run(r, ctx({ naics: "541511", size_standard: std, average_annual_receipts: { cents: 1_00, years: [2025] }, has_affiliates: false })); // the SBA counts affiliates (F-A7)
     expect(out.outcome).toBe("met");
     expect(out.explanation).toContain("in effect since 2023-03-17");
     expect(out.explanation).toContain("the rule names employees, but the SBA standard for this NAICS code counts receipts");
@@ -162,7 +162,7 @@ describe("small_business_size (F1)", () => {
     const r = req("small_business_size", { standard: "sba_naics", basis: "employees", employee_period: "average of the last 12 months", include_affiliates: false });
     const std = { naics: "333111", basis: "employees", limit: 1000, effective_on: "2027-01-01", source_url: "https://www.sba.gov/document/support-table-size-standards" };
     expect(run(r, ctx({ naics: "333111", size_standard: std, employees: emp(10) }))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
-    expect(run(r, ctx({ naics: "333111", size_standard: { ...std, effective_on: "2023-03-17" }, employees: emp(10) })).outcome).toBe("met");
+    expect(run(r, ctx({ naics: "333111", size_standard: { ...std, effective_on: "2023-03-17" }, employees: emp(10), has_affiliates: false })).outcome).toBe("met");
   });
 
   it("compares employees only on the period the standard counts over (NI-3)", () => {

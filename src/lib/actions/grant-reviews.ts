@@ -14,11 +14,14 @@ import type { ActionResult } from "./result";
 // Grant intelligence Task 22 (spec §4.4, §7.1, §8, §9.8; R2, F2; rulings T13-l, T22-a): the requirement review. Any member of the agency
 // prepares it: each official source is read in full or could not be got (with the reason), each sentence of the funder's eligibility text
 // becomes a staff rule (pending until an owner or admin decides it) or "no requirement" with its quote, and the funder's stated deadline is
-// recorded with its zone and citation. It is complete only when every source is read and every sentence is resolved. An owner or admin
-// decides each staff rule (a note is needed to reject; the rule's author reads it) and then approves the review; the database refuses while
-// official documents are missing (GR007), a staff rule waits (GR012) or the grant changed since the save (GR013), in CODE_MESSAGES' words.
-// Approval queues the re-check of every open application on the grant (the database's trigger). The sentences and sources are the
-// record's own: the action derives them as the page does and refuses a page that no longer matches.
+// recorded with its zone and citation. A requirement the other sources state (the funding announcement, an attachment, the linked page)
+// is added as a staff rule with its quote and its source (fix wave A, F-A2). The database decides whether the review is complete (F-A5):
+// the action sends the version the page showed and every sentence of the text, never its own verdict; a version no longer current reads as
+// "changed since the page loaded". An owner or admin decides each staff rule (a note is needed to reject; the rule's author reads it) and
+// then approves the review; the database refuses while official documents are missing or the record was never read in full (GR007), a
+// staff rule waits (GR012) or the grant changed since the save (GR013), in CODE_MESSAGES' words. Approval, a staff rule added or decided and
+// an approved review saved again queue the re-check of every open application on the grant (the database's triggers). The sentences and
+// sources are the record's own: the action derives them as the page does and refuses a page that no longer matches.
 
 const GRANT_NOT_FOUND = "This grant was not found. Open the Grant Finder again.";
 const CHANGED = "This grant's eligibility text or sources changed since the page loaded. Open the requirement review again.";
@@ -40,20 +43,26 @@ const sorted = (v: unknown): unknown =>
 const rowKey = (quote: string, kind: string, rule: unknown) => JSON.stringify([quote, kind, sorted(rule)]);
 
 const text = (max: number) => z.string().max(max, `Use ${max} characters or fewer`).default("");
+const ruleFields = {
+  kind: z.enum(RULE_KINDS).optional(),
+  severity: z.enum(["hard", "adjustable"]).default("hard"),
+  fields: z.record(z.string(), z.string().max(500)).default({}),
+  source: z.int().min(0).default(0),
+  section: text(300),
+};
 const reviewSchema = z.object({
   client_id: recordId(),
   opportunity_id: recordId(),
+  content_hash: z.string().min(1).max(200), // the version the page showed (F-A5)
   sources: z.array(z.object({ index: z.int().min(0), url: z.string().nullable(), state: z.enum(["unread", "read", "missing"]), retrieved_on: text(10), reason: text(500) })).max(500),
   sentences: z.array(z.object({
     index: z.int().min(0),
     quote: z.string().max(5000),
     resolution: z.enum(["open", "rule", "none"]),
-    kind: z.enum(RULE_KINDS).optional(),
-    severity: z.enum(["hard", "adjustable"]).default("hard"),
-    fields: z.record(z.string(), z.string().max(500)).default({}),
-    source: z.int().min(0).default(0),
-    section: text(300),
+    ...ruleFields,
   })).max(2000),
+  // F-A2 (C-2): requirements the other sources state, each quoted from the source it names
+  extra: z.array(z.object({ quote: text(5000), ...ruleFields })).max(50).default([]),
   outcome_note: blankText(2000),
   deadline: z.object({ date: text(10), time: text(5), tz: text(64), quote: text(1000), url: text(2000) }),
 });
@@ -97,26 +106,31 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
       }
     }
 
-    // a sentence a rule of this agency already quotes (not a rejected one) is resolved by that rule
+    // the agency's live staff rules on the grant, so a save sent again adds only the rows still missing (the database decides what they resolve)
     const { data: rules, error: rulesError } = await supabase.from("grant_requirements").select("requirement_text, kind, rule, review_state")
       .eq("opportunity_id", record.id).eq("owner_agency_id", agencyId).eq("origin", "staff");
     if (rulesError) throw dbFailure(rulesError, "read the grant's rules");
     const live = (rules ?? []).filter((r) => r.review_state !== "rejected");
-    const quoted = new Set(live.map((r) => r.requirement_text));
     const kept = new Set(live.map((r) => rowKey(r.requirement_text, r.kind, r.rule)));
     const adding: { quote: string; rows: RuleRow[]; citation_url: string; section: string }[] = [];
     const none: { quote: string }[] = [];
-    for (const s of d.sentences) {
-      if (s.resolution === "none") none.push({ quote: s.quote });
-      if (s.resolution !== "rule") continue;
-      const at = `sentences.${s.index}`;
-      const built = s.kind ? rulesFromFields(s.kind, s.fields, s.severity) : { rows: [], errors: { kind: "Choose what the sentence requires" } };
+    const ruleOf = (at: string, quote: string, s: (typeof d.extra)[number], what: string) => {
+      const built = s.kind ? rulesFromFields(s.kind, s.fields, s.severity) : { rows: [], errors: { kind: `Choose what the ${what} requires` } };
       for (const [field, message] of Object.entries(built.errors)) errors[`${at}.${field}`] = message;
       const cite = sources[s.source]?.link;
       if (!cite) errors[`${at}.source`] = "Choose a source with a secure (https) address";
       if (!s.section.trim()) errors[`${at}.section`] = "Enter where it says so, such as Section C.1, page 12";
-      if (built.rows.length > 0 && cite && s.section.trim()) adding.push({ quote: s.quote, rows: built.rows, citation_url: cite, section: s.section.trim() });
+      if (built.rows.length > 0 && cite && s.section.trim() && quote) adding.push({ quote, rows: built.rows, citation_url: cite, section: s.section.trim() });
+    };
+    for (const s of d.sentences) {
+      if (s.resolution === "none") none.push({ quote: s.quote });
+      if (s.resolution === "rule") ruleOf(`sentences.${s.index}`, s.quote, s, "sentence");
     }
+    d.extra.forEach((x, i) => {
+      const quote = x.quote.trim();
+      if (!quote) errors[`extra.${i}.quote`] = "Quote the requirement as the source states it";
+      ruleOf(`extra.${i}`, quote, x, "requirement");
+    });
 
     // F2: the funder's stated deadline, all of it or none; a time only with its zone
     const dl = Object.fromEntries(Object.entries(d.deadline).map(([k, v]) => [k, v.trim()])) as typeof d.deadline;
@@ -141,23 +155,21 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
           p: { agency_id: agencyId, kind: row.kind, rule: row.rule as Json, requirement_text: a.quote, citation_url: a.citation_url, citation_section: a.section, severity: row.severity },
         });
         if (addError?.code === "42501") throw fail(GRANT_NOT_FOUND);
+        if (addError?.code === "23505") continue; // a save sent twice at once: the other one added it
         if (addError) throw dbFailure(addError, "save a rule");
       }
-      quoted.add(a.quote);
     }
 
-    const noneQuotes = new Set(none.map((n) => n.quote));
-    const resolved = sentences.every((s) => quoted.has(s) || noneQuotes.has(s));
-    const complete = resolved && missing.length === 0 && read.length === sources.length;
+    // the database decides whether the review is complete (F-A5): it is sent every sentence of the text and the version the page showed
     const { data: id, error: saveError } = await supabase.rpc("grant_requirement_review_save", {
       p: {
         agency_id: agencyId,
         opportunity_id: record.id,
+        content_hash: d.content_hash,
         sources_read: read,
         missing_sources: missing,
         no_requirement: none,
-        eligibility_text_resolved: resolved,
-        outcome: complete ? "complete" : "incomplete",
+        sentences,
         outcome_note: d.outcome_note,
         deadline_at: deadline?.deadline_at ?? null,
         deadline_tz: deadline?.deadline_tz ?? null,
@@ -165,7 +177,8 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
       },
     });
     if (saveError?.code === "42501") throw fail(GRANT_NOT_FOUND);
-    if (saveError) throw dbFailure(saveError, "save the requirement review");
+    if (saveError?.code === "GR013") throw fail(CHANGED);
+    if (saveError) throw dbFailure(saveError, "save the requirement review"); // GR007 for a record never read in full (F-A1)
     refresh();
     return { ok: true, data: { review_id: id } };
   });

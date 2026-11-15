@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import { cache } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
-import { type Deadline, RequirementEditor, type ReviewItem, ReviewQueue, type RuleItem, RuleQueue, type SentenceItem } from "@/components/grants/requirement-editor";
+import { type Deadline, type ExtraItem, RequirementEditor, type ReviewItem, ReviewQueue, type RuleItem, RuleQueue, type SentenceItem } from "@/components/grants/requirement-editor";
 import type { SourceItem } from "@/components/grants/review-sources";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
@@ -10,9 +11,10 @@ import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { dayIn, plural } from "@/lib/format";
 import { loadRequirementReview, type StaffRule } from "@/lib/grants/data";
+import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { ruleSummary } from "@/lib/grants/rule-form";
-import { httpsUrl, plainText, sourceName } from "@/lib/grants/search";
-import { reviewSentences, reviewSources } from "@/lib/grants/sentences";
+import { detailDue, httpsUrl, plainText, sourceName } from "@/lib/grants/search";
+import { eligibilityTooLong, reviewSentences, reviewSources } from "@/lib/grants/sentences";
 import { zonedParts } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -40,7 +42,9 @@ const stateOf = (q: StaffRule, hash: string) =>
 // any member of the agency prepares it. Owners and admins decide each staff rule and approve the review here or on Review. A rule's author
 // reads why it was rejected on its sentence. The review is done for grants a workspace is pursuing (spec §9.8): one a customer of this
 // client the viewer works with is checked against, or the agency's own staff-entered grant; any other says so and links to its page. A
-// record the caller does not read, or another agency's, is the house 404.
+// record the caller does not read, or another agency's, is the house 404. Fix wave A: requirements from the other sources are added here
+// (F-A2); a Grants.gov record never read in full says so, cannot be completed, and is asked for in full after the page is sent (F-A1, as
+// the grant's page does); an eligibility text too long to review says so (Minor 6).
 export default async function RequirementReviewPage({ params }: PageProps<"/clients/[clientId]/grants/[opportunityId]/requirements">) {
   const { clientId, opportunityId } = await params;
   const client = await getClient(parseId(clientId));
@@ -77,6 +81,9 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
     );
   }
 
+  const now = new Date();
+  if (detailDue(r, now)) after(() => queueDetailFetch(r.id, now));
+  const unreadRecord = r.source_key === "grants_gov" && r.detail_retrieved_at === null; // F-A1: a search hit only
   const read = list(review?.sources_read);
   const missing = list(review?.missing_sources);
   const sources: SourceItem[] = reviewSources(r).map((s) => {
@@ -86,7 +93,8 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
     return { ...s, state: wasRead ? "read" : wasMissing ? "missing" : "unread", retrievedOn: str(wasRead?.retrieved_on), reason: str(wasMissing?.reason) };
   });
   const none = new Set(list(review?.no_requirement).map((n) => str(n.quote)));
-  const sentences: SentenceItem[] = reviewSentences(r.eligibility_text).map((quote) => {
+  const quotes = reviewSentences(r.eligibility_text);
+  const sentences: SentenceItem[] = quotes.map((quote) => {
     const own = rules.filter((q) => q.requirement_text === quote);
     const live = own.filter((q) => q.review_state !== "rejected");
     return {
@@ -96,6 +104,11 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
       rejected: own.filter((q) => q.review_state === "rejected").map((q) => ({ id: q.id, summary: ruleSummary(q.kind, q.rule), note: q.review_note })),
     };
   });
+  // F-A2: the staff rules that quote no sentence came from another source
+  const extras: ExtraItem[] = rules.filter((q) => !quotes.includes(q.requirement_text)).map((q) => ({
+    id: q.id, quote: q.requirement_text, summary: ruleSummary(q.kind, q.rule), section: q.citation_section,
+    state: q.review_state === "rejected" ? "rejected" : stateOf(q, r.content_hash), rejected: q.review_state === "rejected", rejectedNote: q.review_note,
+  }));
   const citation = (review?.deadline_citation ?? null) as Record<string, unknown> | null;
   const deadline: Deadline = review?.deadline_at && review.deadline_tz
     ? { ...zonedParts(review.deadline_at, review.deadline_tz), tz: review.deadline_tz, quote: str(citation?.quote), url: str(citation?.url) }
@@ -128,6 +141,12 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
     <div className="flex min-w-0 flex-col gap-6">
       {header}
       <Section id="summary" title="This version's review">
+        {unreadRecord && (
+          <p className="text-sm font-medium">
+            The full record has not been read from Grants.gov yet, so its applicant types, eligibility text and documents are not here. The review can
+            be saved but not completed until it is read. It was asked for when this page opened; open the page again later.
+          </p>
+        )}
         {review ? (
           <>
             <p className="text-sm">
@@ -162,9 +181,13 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
       <RequirementEditor
         clientId={client.id}
         opportunityId={r.id}
+        contentHash={r.content_hash}
         sources={sources}
         sentences={sentences}
+        extras={extras}
+        textTooLong={eligibilityTooLong(r.eligibility_text)}
         codes={r.applicant_codes}
+        closeDate={r.close_date}
         deadline={deadline}
         outcomeNote={review?.outcome_note ?? ""}
         today={localDate(new Date(), client.timezone)}

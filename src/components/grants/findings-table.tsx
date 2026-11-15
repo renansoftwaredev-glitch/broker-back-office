@@ -27,7 +27,8 @@ const keyOf = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[
 // own (the database's foreign key, R1). Its state is the one the check read (the check's facts_used, `checkedStates`), and says so when it
 // changed since, as a confirm does in place until the re-check lands (review 1, Minor 5). An `other` rule's fact is its staff judgement,
 // whose next step is the page's own "Judged by hand" (ruling T23-e).
-const STATE_WORDS: Readonly<Record<string, string>> = { confirmed: "confirmed", unconfirmed: "not confirmed", rejected: "rejected", expired: "expired" };
+// stale: a confirmed judgement the facts changed after (fix wave A, F-A6)
+const STATE_WORDS: Readonly<Record<string, string>> = { confirmed: "confirmed", unconfirmed: "not confirmed", rejected: "rejected", expired: "expired", stale: "out of date: confirm it again" };
 const stateWords = (s: string) => STATE_WORDS[s] ?? "not confirmed";
 export function FindingsTable({ findings, facts, checkedStates, links }: {
   findings: FindingRow[];

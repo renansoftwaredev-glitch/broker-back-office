@@ -105,6 +105,8 @@ select lives_ok(format('select grant_requirement_decide(%s, false, %L)', pg_temp
 select lives_ok(format('select grant_requirement_decide(%s, true, %L)', pg_temp.id('r2'), 'Matches the page'), 'and approves one with a note');
 select lives_ok(format('select grant_requirement_decide(%s, true, null)', pg_temp.id('r3')), 'and one without');
 reset role;
+-- the rejection happened before the review saved below (one transaction shares now(); fix wave A, Minor 3 counts a tie as after it)
+update grant_requirements set reviewed_at = now() - interval '1 minute' where id = pg_temp.id('r1');
 
 select results_eq(format('select review_state, review_note from grant_requirements where id in (%s, %s, %s, %s) order by id',
                          pg_temp.id('r1'), pg_temp.id('r2'), pg_temp.id('r3'), pg_temp.id('r4')),
@@ -125,6 +127,7 @@ select ok(not has_function_privilege('anon', 'public.grant_requirement_decide(bi
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'v1', grant_requirement_review_save(jsonb_build_object('agency_id', ag1, 'opportunity_id', pg_temp.id('g1'),
+  'content_hash', (select content_hash from grant_opportunities where id = pg_temp.id('g1')),
   'sources_read', '[{"url": "https://example.org/arts", "name": "The official page", "retrieved_on": "2026-11-15"}]'::jsonb)) from fx;
 reset role;
 select is(pg_temp.told('grant_review:review:' || pg_temp.id('v1')),
@@ -135,8 +138,9 @@ update notifications set read_at = now() where engine_key like 'grant_review:rev
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(grant_requirement_review_save(jsonb_build_object('agency_id', ag1, 'opportunity_id', pg_temp.id('g1'),
-  'sources_read', '[{"url": "https://example.org/arts", "name": "The official page", "retrieved_on": "2026-11-15"}]'::jsonb,
-  'eligibility_text_resolved', true, 'outcome', 'complete')), pg_temp.id('v1'), 'saving it again keeps the one review') from fx;
+  'content_hash', (select content_hash from grant_opportunities where id = pg_temp.id('g1')),
+  'sources_read', '[{"url": "https://example.org/arts", "name": "The official page", "retrieved_on": "2026-11-15"}]'::jsonb)),
+  pg_temp.id('v1'), 'saving it again keeps the one review') from fx;
 reset role;
 select results_eq($$ select count(*)::int, min(repeats), bool_and(read_at is null) from notifications where engine_key like 'grant_review:review:%' $$,
   $$ values (2, 2, true) $$, 'saving again repeats the same notice and marks it unread, never a second one');

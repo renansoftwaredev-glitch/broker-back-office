@@ -149,10 +149,24 @@ async function writeRules(main: Locator, sentences: number) {
   if (sentences > 2) await sentence(2).getByRole("radio", { name: "No requirement" }).check();
 }
 
+// Fix wave A, F-A2: who may apply, added from the official page (the staff grant's eligibility text does not say it, and ELIGIBLE needs it:
+// F-A1), as a rule quoted from that page.
+const WHO = "For-profit businesses may apply (synthetic).";
+const WHO_RULE = "Applicants: For-profits other than small businesses (22); Small businesses (23)";
+async function addWhoMayApply(main: Locator) {
+  const other = main.getByRole("region", { name: "Requirements in the other sources" });
+  await other.getByRole("button", { name: "Add a requirement from a source" }).click();
+  const added = other.getByRole("group", { name: "New requirement 1" });
+  await added.getByLabel("The requirement, quoted as the source states it").fill(WHO);
+  await added.getByLabel("What it requires").selectOption({ label: "Who may apply" });
+  for (const type of ["For-profits other than small businesses (22)", "Small businesses (23)"]) await added.getByRole("checkbox", { name: type }).check();
+  await added.getByLabel("Section or page").fill("Who may apply");
+}
+
 // The owner, on Review: each rule of the grant (the database refuses a review while a rule of its grant waits: GR012).
-async function approveRules(page: Page, title: string, testData: boolean) {
+async function approveRules(page: Page, title: string, testData: boolean, more: string[] = []) {
   const rules = page.getByRole("region", { name: /^Rules waiting for a decision/ });
-  for (const words of ["Located in TX", "At most 50 employees"]) {
+  for (const words of ["Located in TX", "At most 50 employees", ...more]) {
     const rule = rules.getByRole("listitem").filter({ hasText: words }).filter({ hasText: title });
     if (testData) await testDataOnly(rule); // Task 25 F4 fix: the queue says the grant is test data
     else await expect(rule.locator("[data-slot=grant-status]")).toHaveCount(0);
@@ -417,9 +431,11 @@ test.describe.serial("grant journey", () => {
     const main = page.getByRole("main");
     await expect(main.getByRole("note")).toHaveCount(0); // a live staff grant carries no test data banner
     await writeRules(main, 2);
+    await addWhoMayApply(main);
     await main.getByRole("button", { name: "Save the review" }).click();
     await expect(main.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
     await expect(main.getByRole("region", { name: "This version's review" })).toContainText("Incomplete");
+    await expect(main.getByRole("region", { name: "Requirements in the other sources" })).toContainText(`${WHO_RULE} · waiting for review`);
     await axe(page);
   });
 
@@ -432,7 +448,7 @@ test.describe.serial("grant journey", () => {
     await item.getByLabel("Note").fill("Checked the official page: open, Texas only (synthetic).");
     await item.getByRole("button", { name: "Approve" }).click();
     await expect(grants.getByRole("status")).toContainText(`Approved ${STAFF_TITLE}`);
-    await approveRules(page, STAFF_TITLE, false);
+    await approveRules(page, STAFF_TITLE, false, [WHO_RULE]);
     await axe(page);
 
     await open(page, `/clients/${clientId}/grants/${staffGrantId}`);

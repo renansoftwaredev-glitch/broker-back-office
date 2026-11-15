@@ -152,7 +152,7 @@
       "expected": { "decision": "needs_verification", "reasons": ["missing_facts"] }
     },
     {
-      "id": "B19", "why": "SBA standard for the customer's NAICS 541511 from a confirmed, cited size_standard fact: $12M average receipts is under the $34M limit",
+      "id": "B19", "why": "SBA standard for the customer's NAICS 541511 from a confirmed, cited size_standard fact: $12M average receipts is under the $34M limit Fix wave A, F-A7 (final review I-4): an SBA standard always counts affiliates (13 CFR 121.103), and whether this customer has affiliates is not on file, so the size is unknown: NEEDS VERIFICATION, missing_facts.",
       "customer": { "facts": { "entity_type": "llc", "naics": "541511", "size_standard": { "naics": "541511", "basis": "receipts", "limit": 3400000000, "effective_on": "2023-03-17", "source_url": "https://www.sba.gov/document/support-table-size-standards" }, "average_annual_receipts": { "cents": 1200000000, "years": [2021, 2022, 2023, 2024, 2025] } } },
       "record": { "staff": { "official_url": "https://www.example.gov/tech/sbir-style-grant", "eligibility_text": null, "close_date": "2026-12-31" } },
       "requirements": [
@@ -160,7 +160,7 @@
         { "kind": "small_business_size", "rule": { "standard": "sba_naics", "basis": "receipts", "receipts_years": 5, "include_affiliates": false }, "requirement_text": "Applicants must be small under the SBA size standard for their primary NAICS code." }
       ],
       "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "eligible", "reasons": [] }
+      "expected": {"decision": "needs_verification", "reasons": ["missing_facts"]}
     },
     {
       "id": "B20", "why": "The size_standard fact on file is for NAICS 541512, not the customer's 541511: unknown",
@@ -187,7 +187,7 @@
       "expected": { "decision": "ineligible", "reasons": [] }
     },
     {
-      "id": "B22", "why": "Revenue and certification are met, but the SAM.gov registration expired on 2026-10-01: an expired fact is unknown, never met",
+      "id": "B22", "why": "Revenue and certification are met, but the SAM.gov registration expired on 2026-10-01: an expired fact is unknown, never met Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": { "facts": { "entity_type": "llc", "annual_revenue": { "cents": 80000000, "fiscal_year": 2025 }, "certifications": { "woman_owned": { "yes": true, "expires_on": null } }, "registrations": { "sam_gov": { "yes": true, "expires_on": "2026-10-01" } } } },
       "record": { "staff": { "official_url": "https://www.example.org/foundation/women-founders-fund", "eligibility_text": null, "close_date": "2026-12-31" } },
       "requirements": [
@@ -197,7 +197,7 @@
         { "kind": "registration", "rule": { "name": "sam_gov" }, "requirement_text": "Active SAM.gov registration." }
       ],
       "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "needs_verification", "reasons": ["missing_facts"] }
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "missing_facts"]}
     },
     {
       "id": "B23", "why": "Nonprofits only; a confirmed LLC is a for-profit",
@@ -208,25 +208,25 @@
       "expected": { "decision": "ineligible", "reasons": [] }
     },
     {
-      "id": "B24", "why": "A 50% match on $200,000 needs $100,000 and $50,000 in cash is on file; in-kind contributions are not, so the share is unknown (T19-d), and the staff rule awaits approval, so it cannot decide",
+      "id": "B24", "why": "A 50% match on $200,000 needs $100,000 and $50,000 in cash is on file; in-kind contributions are not, so the share is unknown (T19-d), and the staff rule awaits approval, so it cannot decide Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc", "desired_amount": 20000000, "matching_funds": 5000000}},
       "record": {"staff": {"official_url": "https://www.example.gov/county/main-street-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
       "requirements": [
         {"kind": "cost_share", "rule": {"required": true, "share_pct": 50}, "requirement_text": "Applicants match 50% of the award.", "approved": false}
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
-      "expected": {"decision": "needs_verification", "reasons": ["missing_facts", "rule_pending"]}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "missing_facts", "rule_pending"]}
     },
     {
-      "id": "B25", "why": "A staff-entered grant still pending its record review is Unverified, even with every rule met",
+      "id": "B25", "why": "A staff-entered grant still pending its record review is Unverified, even with every rule met Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": { "facts": { "entity_type": "llc" } },
       "record": { "staff": { "official_url": "https://www.example.com/corporate/small-shop-grant", "eligibility_text": null, "close_date": "2026-12-31" }, "status": { "review_state": "pending" } },
       "requirements": [{ "kind": "for_profit", "rule": { "for_profit": true }, "requirement_text": "For-profit businesses may apply." }],
       "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "needs_verification", "reasons": ["source_stale"] }
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "source_stale"]}
     },
     {
-      "id": "B26", "why": "Cost sharing required (official field, no share) plus an approved 25% share rule: $150,000 covers the $100,000 match on $400,000",
+      "id": "B26", "why": "Cost sharing required (official field, no share) plus an approved 25% share rule: $150,000 covers the $100,000 match on $400,000 Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": { "facts": { "entity_type": "llc", "desired_amount": 40000000, "matching_funds": 15000000 } },
       "record": { "staff": { "official_url": "https://www.example.gov/state/manufacturing-grant", "eligibility_text": null, "close_date": "2026-12-31" } },
       "requirements": [
@@ -234,7 +234,7 @@
         { "kind": "cost_share", "rule": { "share_pct": 25 }, "requirement_text": "The match is 25% of the requested amount." }
       ],
       "review": { "approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true },
-      "expected": { "decision": "eligible", "reasons": [] }
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
       "id": "B27", "why": "A public college meets the DOE rule on an unconfirmed entity type: met on an unconfirmed fact is not ELIGIBLE",
@@ -330,14 +330,14 @@
       "expected": {"decision": "eligible", "reasons": []}
     },
     {
-      "id": "B37", "why": "Service-area rule for Alaska; a nonprofit that serves the whole country serves Alaska",
+      "id": "B37", "why": "Service-area rule for Alaska; a nonprofit that serves the whole country serves Alaska Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "nonprofit_501c3", "service_area": "national"}},
       "record": {"staff": {"official_url": "https://www.example.org/foundation/alaska-health-fund", "eligibility_text": null, "close_date": "2026-12-31"}},
       "requirements": [
         {"kind": "location", "rule": {"states": ["AK"], "basis": "service_area"}, "requirement_text": "Projects must serve Alaska residents."}
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
-      "expected": {"decision": "eligible", "reasons": []}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
       "id": "B38", "why": "INELIGIBLE does not wait for the review: a confirmed LLC fails the OMH forecast's approved applicant codes on a verified record",
@@ -348,7 +348,7 @@
       "expected": {"decision": "ineligible", "reasons": []}
     },
     {
-      "id": "B39", "why": "A staff award range entered as hard is still adjustable (I-2, spec 7.1): $90,000 above the $50,000 ceiling is a warning only",
+      "id": "B39", "why": "A staff award range entered as hard is still adjustable (I-2, spec 7.1): $90,000 above the $50,000 ceiling is a warning only Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc", "desired_amount": 9000000}},
       "record": {"staff": {"official_url": "https://www.example.com/corporate/growth-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
       "requirements": [
@@ -356,10 +356,10 @@
         {"kind": "request_range", "rule": {"ceiling_cents": 5000000}, "requirement_text": "Awards up to $50,000."}
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
-      "expected": {"decision": "eligible", "reasons": []}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
-      "id": "B40", "why": "Cost sharing required (hard) with its 50% share entered as adjustable: the unmet match takes the adjustable severity and never decides (T19-a)",
+      "id": "B40", "why": "Cost sharing required (hard) with its 50% share entered as adjustable: the unmet match takes the adjustable severity and never decides (T19-a) Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc", "desired_amount": 1000000, "matching_funds": 1000}},
       "record": {"staff": {"official_url": "https://www.example.gov/county/storefront-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
       "requirements": [
@@ -368,7 +368,7 @@
         {"kind": "cost_share", "rule": {"share_pct": 50}, "requirement_text": "A 50% match is expected and can be discussed.", "severity": "adjustable"}
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
-      "expected": {"decision": "eligible", "reasons": []}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
       "id": "B41", "why": "Only 23 with two approved size definitions (500 and 100 employees) that disagree on 300 employees: unknown, in any order (I-3)",
@@ -405,7 +405,7 @@
       "expected": {"decision": "ineligible", "reasons": []}
     },
     {
-      "id": "B44", "why": "Cost sharing required (hard) with only an adjustable 50% share, and no matching funds on file: the hard check that the customer has matching funds is unknown (T19-d)",
+      "id": "B44", "why": "Cost sharing required (hard) with only an adjustable 50% share, and no matching funds on file: the hard check that the customer has matching funds is unknown (T19-d) Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc", "desired_amount": 1000000}},
       "record": {"staff": {"official_url": "https://www.example.gov/county/storefront-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
       "requirements": [
@@ -414,10 +414,10 @@
         {"kind": "cost_share", "rule": {"share_pct": 50}, "requirement_text": "A 50% match is expected and can be discussed.", "severity": "adjustable"}
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
-      "expected": {"decision": "needs_verification", "reasons": ["missing_facts"]}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "missing_facts"]}
     },
     {
-      "id": "B45", "why": "Same with $0 matching funds confirmed: the catalogue's fact is cash only, so in-kind contributions are not on file and the match is unknown, not missing (T19-d)",
+      "id": "B45", "why": "Same with $0 matching funds confirmed: the catalogue's fact is cash only, so in-kind contributions are not on file and the match is unknown, not missing (T19-d) Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc", "desired_amount": 1000000, "matching_funds": 0}},
       "record": {"staff": {"official_url": "https://www.example.gov/county/storefront-grant", "eligibility_text": null, "close_date": "2026-12-31"}},
       "requirements": [
@@ -426,7 +426,7 @@
         {"kind": "cost_share", "rule": {"share_pct": 50}, "requirement_text": "A 50% match is expected and can be discussed.", "severity": "adjustable"}
       ],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
-      "expected": {"decision": "needs_verification", "reasons": ["missing_facts"]}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "missing_facts"]}
     },
     {
       "id": "B46", "why": "The program counts employees as a 24-month average; the count on file is a 12-month average, so it is not compared (NI-3, F1)",
@@ -472,13 +472,13 @@
       "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
-      "id": "B50", "why": "Approved staff grant, complete review with the text resolved, one approved hard other rule (rural area). A staff judgement says it is met and an owner confirmed it: ruling T23-e makes a confirmed judgement the finding's outcome, every hard finding is met on confirmed facts of a verified record, so ELIGIBLE",
+      "id": "B50", "why": "Approved staff grant, complete review with the text resolved, one approved hard other rule (rural area). A staff judgement says it is met and an owner confirmed it: ruling T23-e makes a confirmed judgement the finding's outcome, every hard finding is met on confirmed facts of a verified record, so ELIGIBLE Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc"}},
       "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
       "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "met", "confirmed": true}],
-      "expected": {"decision": "eligible", "reasons": []}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
     },
     {
       "id": "B51", "why": "As B50, but the confirmed judgement says not met: a hard, approved rule not met on a confirmed judgement of a verified record is INELIGIBLE (T23-e: only through the existing INELIGIBLE conditions)",
@@ -490,40 +490,40 @@
       "expected": {"decision": "ineligible", "reasons": []}
     },
     {
-      "id": "B52", "why": "As B50, but no owner or admin has confirmed the judgement yet: an unconfirmed judgement is unknown with facts to confirm (T23-e)",
+      "id": "B52", "why": "As B50, but no owner or admin has confirmed the judgement yet: an unconfirmed judgement is unknown with facts to confirm (T23-e) Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc"}},
       "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
       "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "met", "confirmed": false}],
-      "expected": {"decision": "needs_verification", "reasons": ["facts_to_confirm"]}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "facts_to_confirm"]}
     },
     {
-      "id": "B53", "why": "As B51, but unconfirmed: an unconfirmed not-met judgement never gives INELIGIBLE; it is unknown with facts to confirm (T23-e)",
+      "id": "B53", "why": "As B51, but unconfirmed: an unconfirmed not-met judgement never gives INELIGIBLE; it is unknown with facts to confirm (T23-e) Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc"}},
       "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
       "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": false}],
-      "expected": {"decision": "needs_verification", "reasons": ["facts_to_confirm"]}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "facts_to_confirm"]}
     },
     {
-      "id": "B54", "why": "A confirmed not-met judgement of a staff rule that still awaits approval: INELIGIBLE needs an approved rule, so NEEDS VERIFICATION with the rule pending (T23-e, spec 7.1)",
+      "id": "B54", "why": "A confirmed not-met judgement of a staff rule that still awaits approval: INELIGIBLE needs an approved rule, so NEEDS VERIFICATION with the rule pending (T23-e, spec 7.1) Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc"}},
       "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
       "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area.", "approved": false}],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": true}],
-      "expected": {"decision": "needs_verification", "reasons": ["rule_pending"]}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "rule_pending"]}
     },
     {
-      "id": "B55", "why": "A confirmed not-met judgement on a staff grant past its 30-day re-check: INELIGIBLE needs a verified record, so NEEDS VERIFICATION with the source out of date (T23-e, spec 7.1)",
+      "id": "B55", "why": "A confirmed not-met judgement on a staff grant past its 30-day re-check: INELIGIBLE needs a verified record, so NEEDS VERIFICATION with the source out of date (T23-e, spec 7.1) Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc"}},
       "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}, "status": {"recheck_due": "2026-11-01T00:00:00Z"}},
       "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area."}],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": true}],
-      "expected": {"decision": "needs_verification", "reasons": ["source_stale"]}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved", "source_stale"]}
     },
     {
       "id": "B56", "why": "The rule was rebuilt under a new id and the confirmed judgement is of the old id: a judgement applies to that requirement id only, so the new rule is not judged yet (T23-e, M-4: text_unresolved)",
@@ -547,13 +547,32 @@
       "expected": {"decision": "eligible", "reasons": []}
     },
     {
-      "id": "B58", "why": "As B51, but the funder states the rural rule as adjustable: a confirmed not-met judgement is shown and never decides (spec 7.1, T19-a); T23-e lets a not-met judgement give INELIGIBLE only on a hard rule, so with every other check met the decision is ELIGIBLE",
+      "id": "B58", "why": "As B51, but the funder states the rural rule as adjustable: a confirmed not-met judgement is shown and never decides (spec 7.1, T19-a); T23-e lets a not-met judgement give INELIGIBLE only on a hard rule, so with every other check met the decision is ELIGIBLE Fix wave A, F-A1 (final review C-1): no approved hard rule says who may apply, so text_unresolved is added (R2: never ELIGIBLE by absence).",
       "customer": {"facts": {"entity_type": "llc"}},
       "record": {"staff": {"official_url": "https://example.org/grants/rural-business", "eligibility_text": "The project must be in a rural area.", "close_date": "2027-03-01"}},
       "requirements": [{"kind": "other", "rule": {}, "requirement_text": "The project must be in a rural area.", "severity": "adjustable"}],
       "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
       "judgements": [{"requirement_text": "The project must be in a rural area.", "outcome": "not_met", "confirmed": true}],
-      "expected": {"decision": "eligible", "reasons": []}
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B59", "why": "Final review C-1, fix wave A F-A1: the NIH record of B01 as the daily sync stores it from search alone, never read in full: no applicant codes, no eligibility text, no attachments, so no source-field rule. A customer with no facts and an approved complete review (which the database now refuses for such a record) still has no approved rule saying who may apply: NEEDS VERIFICATION, text_unresolved, never ELIGIBLE by absence (R2)",
+      "customer": {"facts": {}},
+      "record": {"fixture": "grants-gov/search2-posted#3"},
+      "requirements": [],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "needs_verification", "reasons": ["text_unresolved"]}
+    },
+    {
+      "id": "B60", "why": "Final review I-4, fix wave A F-A7: a small-businesses-only grant (code 23) defined by the SBA standard for NAICS 334111, 1,250 employees, with the rule's affiliates box left off. SBA size always counts affiliates (13 CFR 121.103): 900 own plus 500 at affiliates is 1,400 employees, over the limit, so the customer is not small. Every fact confirmed, the rules approved, the review complete and approved, the record verified: INELIGIBLE",
+      "customer": {"facts": {"entity_type": "llc", "naics": "334111", "employees": {"count": 900, "basis": "average of the last 12 months"}, "has_affiliates": true, "affiliate_employees": {"count": 500, "basis": "average of the last 12 months"}, "size_standard": {"naics": "334111", "basis": "employees", "limit": 1250, "effective_on": "2023-03-17", "source_url": "https://www.sba.gov/document/support-table-size-standards"}}},
+      "record": {"staff": {"official_url": "https://www.example.gov/manufacturing/small-maker-grant", "eligibility_text": null, "close_date": "2026-12-31", "applicant_codes": ["23"]}},
+      "requirements": [
+        {"kind": "applicant_type", "rule": {"codes": ["23"]}, "requirement_text": "Only small businesses may apply."},
+        {"kind": "small_business_size", "rule": {"standard": "sba_naics", "basis": "employees", "employee_period": "average of the last 12 months", "include_affiliates": false}, "requirement_text": "Applicants must be small under the SBA size standard for their primary NAICS code."}
+      ],
+      "review": {"approved": true, "complete": true, "missingSources": 0, "textResolved": true, "hashMatches": true},
+      "expected": {"decision": "ineligible", "reasons": []}
     }
   ]
 }

@@ -41,6 +41,7 @@ import { runCheck } from "@/lib/grants/check-service";
 import { loadApplication, loadApplications, loadWorkspaces } from "@/lib/grants/data";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
+import { reviewSentences } from "@/lib/grants/sentences";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 
 const admin = localAdmin();
@@ -155,10 +156,12 @@ it("confirming the missing fact queues a re-check; the worker runs it as a fact_
 });
 
 it("approving a complete review queues a re-check: eligible, the stage returns to eligibility_review, the task stays and the staff are told", async () => {
-  const opportunity = ok(await admin.from("grant_opportunities").select("official_url").eq("id", openId).single(), "read the record");
+  const opportunity = ok(await admin.from("grant_opportunities").select("official_url, content_hash, eligibility_text").eq("id", openId).single(), "read the record");
+  // fix wave A, F-A5: the version read and every sentence, each a "no requirement" here; the database derives that it is complete
+  const sentences = reviewSentences(opportunity.eligibility_text);
   const reviewId = ok(await owner.client.rpc("grant_requirement_review_save", {
-    p: { agency_id: fx.agencyId, opportunity_id: openId, sources_read: [{ url: opportunity.official_url, retrieved_on: inDays(0) }], missing_sources: [],
-         eligibility_text_resolved: true, outcome: "complete" } as Json,
+    p: { agency_id: fx.agencyId, opportunity_id: openId, content_hash: opportunity.content_hash, sources_read: [{ url: opportunity.official_url, retrieved_on: inDays(0) }],
+         missing_sources: [], sentences, no_requirement: sentences.map((quote) => ({ quote })) } as Json,
   }), "save the review");
   expect(await queued()).toEqual([]); // a saved review is not approved yet
   expect((await owner.client.rpc("grant_requirement_review_approve", { p_id: reviewId })).error).toBeNull();

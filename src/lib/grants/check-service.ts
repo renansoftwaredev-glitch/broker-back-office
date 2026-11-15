@@ -18,7 +18,7 @@ import { buildJudgements, buildProfile, type JudgementRow, type ProfileEntry } f
 import { grantStatus, readiness, type StatusInput } from "./status";
 import { dateWords } from "./time";
 
-export const CHECK_TRIGGERS = ["manual", "fact_change", "opportunity_change", "fact_expired", "review_approved"] as const;
+export const CHECK_TRIGGERS = ["manual", "fact_change", "opportunity_change", "fact_expired", "review_approved", "scheduled"] as const; // scheduled: the daily re-check (F-A4)
 export type CheckTrigger = (typeof CHECK_TRIGGERS)[number];
 
 export type RequirementRow = Omit<Requirement, "approved" | "kind" | "severity"> & {
@@ -94,6 +94,7 @@ export function whatChanged(trigger: CheckTrigger, change: { fields: string[]; d
     fact_expired: "a customer fact expired",
     review_approved: "the grant's eligibility rules were reviewed", // a review approved, or a staff rule approved or rejected (M-3)
     opportunity_change: "the grant's record changed",
+    scheduled: "the daily re-check ran on the data as it stands now", // time alone: a record gone stale, a close day reached (F-A4)
   }[trigger];
 }
 
@@ -122,8 +123,9 @@ export const ENGINE_RECORD_COLUMNS = "id, source_key, record_type, source_status
 const RECORD_COLUMNS = `${ENGINE_RECORD_COLUMNS}, grant_sources(name)` as const;
 export const RULE_COLUMNS = "id, kind, rule, requirement_text, citation_url, citation_section, severity, origin, review_state, approved_hash";
 export const REVIEW_COLUMNS = "id, content_hash, sources_read, missing_sources, eligibility_text_resolved, outcome, approved_at, deadline_at, deadline_tz";
-// a workspace's facts as the engine reads them: the profile's columns, and a staff judgement's requirement, note and confirmation (T23-e)
-export const ENGINE_FACT_COLUMNS = "id, field_key, value, state, created_at, valid_until, supersedes_id, requirement_id, claim, confirmed_by, confirm_note";
+// a workspace's facts as the engine reads them: the profile's columns, a staff judgement's requirement, note and confirmation (T23-e), and
+// when each was confirmed or rejected, which dates a judgement against the facts (fix wave A, F-A6)
+export const ENGINE_FACT_COLUMNS = "id, field_key, value, state, created_at, valid_until, supersedes_id, requirement_id, claim, confirmed_by, confirm_note, confirmed_at, rejected_at";
 
 type Result<T> = { data: T | null; error: { code?: string } | null };
 function maybe<T>(result: Result<T>, what: string): T | null {
@@ -175,7 +177,7 @@ export async function runCheck(db: Admin, applicationId: number, trigger: CheckT
   const profile = buildProfile(facts as JudgementRow[], today);
   // who confirmed each judgement, as its explanation says (T23-e); the service role reads the emails
   const emails = await emailsById(db, (facts as JudgementRow[]).flatMap((f) => (f.requirement_id !== null && f.confirmed_by ? [f.confirmed_by] : [])));
-  const judgements = buildJudgements(facts as JudgementRow[], (id) => emails.get(id) ?? null);
+  const judgements = buildJudgements(facts as JudgementRow[], (id) => emails.get(id) ?? null, today);
   const { review, statusInput, status, result } = evaluate(record, rules as RequirementRow[], reviews, profile, today, now, judgements);
   const ready = readiness(statusInput, app.prep_days, now);
   const source = one(record.grant_sources)?.name ?? "The source";
@@ -187,7 +189,7 @@ export async function runCheck(db: Admin, applicationId: number, trigger: CheckT
     opportunity_hash: record.content_hash, engine_version: ENGINE_VERSION, trigger, checked_by: actor, checked_at: now.toISOString(),
     facts_used: [
       ...[...profile.values()].map((f) => ({ fact_id: f.factId, key: f.key, state: f.confirmed ? "confirmed" : "unconfirmed", value: f.value })),
-      ...[...judgements].map(([requirementId, j]) => ({ fact_id: j.factId, key: null, requirement_id: requirementId, state: j.confirmed ? "confirmed" : "unconfirmed", value: { outcome: j.outcome } })),
+      ...[...judgements].map(([requirementId, j]) => ({ fact_id: j.factId, key: null, requirement_id: requirementId, state: j.stale ? "stale" : j.confirmed ? "confirmed" : "unconfirmed", value: { outcome: j.outcome } })),
     ],
     findings: result.findings,
     what_changed: whatChanged(trigger, changes.length > 0 ? { fields: changes.flatMap((c) => c.fields), detected_at: changes[0]!.detected_at, source } : null),

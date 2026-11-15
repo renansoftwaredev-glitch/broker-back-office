@@ -86,6 +86,10 @@ create function pg_temp.rec(p_id text, p jsonb default '{}') returns jsonb langu
            'instruments', array['grant'], 'source_status', 'posted', 'close_date', '2027-06-01', 'close_time_basis', 'unknown',
            'applicant_codes', array['22', '23'], 'eligibility_text', 'For-profit businesses.', 'attachments', '[]'::jsonb) || p
 $$;
+-- the version of a named record now (fix wave A, F-A5: a review names the version it read)
+create function pg_temp.hash(p_name text) returns text language sql stable security definer as $$
+  select content_hash from public.grant_opportunities where id = (select id from ids where name = p_name)
+$$;
 -- a check as runCheck saves it, with p's keys replacing the base ones
 create function pg_temp.chk(p_decision text, p_at timestamptz, p jsonb default '{}') returns jsonb language sql stable as $$
   select jsonb_build_object('decision', p_decision,
@@ -127,12 +131,15 @@ insert into ids select 'program', id from grant_opportunity_upsert('{"source_key
   "source_status": "inactive"}'::jsonb);
 reset role;
 
--- agency 1's approved review of "reviewed", with the funder's stated deadline (it wins over close_at, as Task 14's effectiveDeadline)
+-- agency 1's approved review of "reviewed", with the funder's stated deadline (it wins over close_at, as Task 14's effectiveDeadline); the
+-- record read in full first (fix wave A, F-A1), and its one sentence resolved (F-A5: the database derives complete)
+update grant_opportunities set detail_retrieved_at = now() where id = pg_temp.id('reviewed');
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 insert into ids select 'rv', grant_requirement_review_save(jsonb_build_object('agency_id', ag1, 'opportunity_id', pg_temp.id('reviewed'),
+  'content_hash', pg_temp.hash('reviewed'), 'sentences', '["For-profit businesses."]'::jsonb, 'no_requirement', '[{"quote": "For-profit businesses."}]'::jsonb,
   'sources_read', '[{"url": "https://grants.gov/search-results-detail/a5", "retrieved_on": "2026-11-14"}]'::jsonb, 'missing_sources', '[]'::jsonb,
-  'eligibility_text_resolved', true, 'outcome', 'complete', 'deadline_at', '2026-11-25T22:00:00Z', 'deadline_tz', 'America/New_York',
+  'deadline_at', '2026-11-25T22:00:00Z', 'deadline_tz', 'America/New_York',
   'deadline_citation', '{"quote": "Applications are due Nov 25 at 5 PM ET.", "url": "https://grants.gov/nofo.pdf"}'::jsonb)) from fx;
 select grant_requirement_review_approve(pg_temp.id('rv'));
 reset role;
@@ -409,11 +416,12 @@ reset role;
 -- ---------------------------------------------------------------- re-checks queued by review and rule approvals, and the sync's fan-out
 
 select pg_temp.clear_jobs();
+update grant_opportunities set detail_retrieved_at = now() where id in (pg_temp.id('open'), pg_temp.id('rules')); -- read in full (F-A1)
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 insert into ids select 'rv_open', grant_requirement_review_save(jsonb_build_object('agency_id', ag1, 'opportunity_id', pg_temp.id('open'),
-  'sources_read', '[{"url": "https://grants.gov/search-results-detail/a1", "retrieved_on": "2026-11-14"}]'::jsonb, 'missing_sources', '[]'::jsonb,
-  'eligibility_text_resolved', true, 'outcome', 'complete')) from fx;
+  'content_hash', pg_temp.hash('open'), 'sentences', '["For-profit businesses."]'::jsonb, 'no_requirement', '[{"quote": "For-profit businesses."}]'::jsonb,
+  'sources_read', '[{"url": "https://grants.gov/search-results-detail/a1", "retrieved_on": "2026-11-14"}]'::jsonb, 'missing_sources', '[]'::jsonb)) from fx;
 select is(pg_temp.rechecks(), '{}'::text[], 'saving a review queues nothing');
 select grant_requirement_review_approve(pg_temp.id('rv_open'));
 select is(pg_temp.rechecks(), array['appX review_approved recheck:application:# queued', 'appY review_approved recheck:application:# queued'],
@@ -425,7 +433,10 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'r1', grant_requirement_add(pg_temp.id('open'), jsonb_build_object('agency_id', ag1, 'kind', 'max_employees',
   'rule', '{"max": 500}'::jsonb, 'requirement_text', 'Fewer than 500 employees.', 'citation_url', 'https://grants.gov/nofo.pdf',
   'citation_section', 'NOFO p. 3')) from fx;
-select is(pg_temp.rechecks(), '{}'::text[], 'adding a pending rule queues nothing');
+-- fix wave A, F-A3 (C-3): a new staff rule holds the decision at Needs verification, so it re-checks too
+select is(pg_temp.rechecks(), array['appX review_approved recheck:application:# queued', 'appY review_approved recheck:application:# queued'],
+  'adding a pending rule re-checks that agency''s open applications on the grant');
+select pg_temp.clear_jobs();
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select grant_requirement_decide(pg_temp.id('r1'), true, null);
 select is(pg_temp.rechecks(), array['appX review_approved recheck:application:# queued', 'appY review_approved recheck:application:# queued'],
@@ -491,8 +502,8 @@ reset role;
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 insert into ids select 'rv_rules', grant_requirement_review_save(jsonb_build_object('agency_id', ag1, 'opportunity_id', pg_temp.id('rules'),
-  'sources_read', '[{"url": "https://grants.gov/search-results-detail/a8", "retrieved_on": "2026-11-14"}]'::jsonb, 'missing_sources', '[]'::jsonb,
-  'eligibility_text_resolved', true, 'outcome', 'complete')) from fx;
+  'content_hash', pg_temp.hash('rules'), 'sentences', '["For-profit businesses."]'::jsonb, 'no_requirement', '[{"quote": "For-profit businesses."}]'::jsonb,
+  'sources_read', '[{"url": "https://grants.gov/search-results-detail/a8", "retrieved_on": "2026-11-14"}]'::jsonb, 'missing_sources', '[]'::jsonb)) from fx;
 select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv_rules'))$$, 'GR012', null,
   'a staff rule approved for the old version holds the review like a pending one');
 select lives_ok($$select grant_requirement_decide(pg_temp.id('r2'), true, null)$$, 'it is approved again for the new version');

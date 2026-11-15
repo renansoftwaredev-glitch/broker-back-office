@@ -2,7 +2,7 @@
 // staff-style records; the engine must agree on every case. Prints precision and recall per decision.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { mapDetail } from "@/lib/grants/connectors/grants-gov-legacy";
+import { mapDetail, mapSearchHit } from "@/lib/grants/connectors/grants-gov-legacy";
 import type { NormalizedOpportunity } from "@/lib/grants/connectors/normalized";
 import { mapListing } from "@/lib/grants/connectors/sam-listings";
 import { checkEligibility, type EligibilityResult, type Judgement, NV_REASONS, type NvReason, type Requirement, type ReviewSummary } from "@/lib/grants/eligibility";
@@ -25,11 +25,21 @@ type Case = {
 };
 const { cases } = JSON.parse(readFileSync("tests/grants/benchmark/v1/cases.json", "utf8")) as { cases: Case[] };
 
-// "grants-gov/fetch-357305" or "sam/search#0", mapped as the sync maps it
+// A search-only Grants.gov row as the daily sync stores it (fix wave A, C-1): the hit's fields, the table's defaults for the rest
+const searchOnly = (hit: unknown) => {
+  const h = mapSearchHit(hit, null);
+  return h && ({
+    applicant_codes: [], eligibility_text: null, cost_sharing: null, award_floor_cents: null, award_ceiling_cents: null, attachments: [], additional_info_url: null,
+    rolling: false, archive_date: null, close_date: null, close_at: null, close_tz: null, close_time_basis: "unknown", ...h,
+  } as NormalizedOpportunity);
+};
+
+// "grants-gov/fetch-357305", "grants-gov/search2-posted#3" (a search hit only) or "sam/search#0", mapped as the sync maps it
 function fixture(name: string): NormalizedOpportunity {
   const [file, index] = name.split("#");
   const body = JSON.parse(readFileSync(`tests/fixtures/grants/${file}.json`, "utf8")).response;
-  const mapped = file!.startsWith("sam/") ? mapListing(body.assistanceListingsData[Number(index)]) : mapDetail(body.data, null);
+  const mapped = file!.startsWith("sam/") ? mapListing(body.assistanceListingsData[Number(index)])
+    : file!.includes("/search2-") ? searchOnly(body.data.oppHits[Number(index)]) : mapDetail(body.data, null);
   if (!mapped) throw new Error(`fixture ${name} does not map`);
   return mapped;
 }

@@ -16,7 +16,7 @@ import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
 import { getWorkspace, loadApplication } from "@/lib/grants/data";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
-import { closedOn, grantStatus, readiness, type StatusInput } from "@/lib/grants/status";
+import { checkedWords, closedOn, grantStatus, readiness, type StatusInput } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -33,7 +33,7 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineligible: "Ineligible", needs_verification: "Needs verification" };
 const TRIGGER: Readonly<Record<string, string>> = {
   manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
-  review_approved: "the grant's rules were reviewed",
+  review_approved: "the grant's rules were reviewed", scheduled: "the daily re-check",
 };
 const ENDED = new Set(["submitted", "awarded", "declined", "withdrawn"]);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -87,7 +87,9 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   const judged = findings.filter((f) => f.kind === "other" && f.requirement_id !== null).map((f) => ({
     finding: f,
     items: judgements.filter((j) => j.requirement_id === f.requirement_id).map((j): JudgementItem => ({
-      id: j.id, outcome: (j.value as { outcome?: string } | null)?.outcome === "not_met" ? "not_met" : "met", state: j.state, note: j.claim,
+      id: j.id, outcome: (j.value as { outcome?: string } | null)?.outcome === "not_met" ? "not_met" : "met", note: j.claim,
+      // F-A6: a confirmed one the latest check read as out of date (the facts changed after it) says so, and a new one can be recorded
+      state: j.state === "confirmed" && checkedStates.get(j.id) === "stale" ? "stale" : j.state,
       recorded: `Recorded by ${person(j.created_by)}, ${formatDateTime(j.created_at, client.timezone)}`,
       decided: j.state === "confirmed" && j.confirmed_at ? `Confirmed by ${person(j.confirmed_by)}, ${formatDateTime(j.confirmed_at, client.timezone)}: ${j.confirm_note ?? ""}`
         : j.state === "rejected" && j.rejected_at ? `Rejected by ${person(j.rejected_by)}, ${formatDateTime(j.rejected_at, client.timezone)}${j.reject_note ? `: ${j.reject_note}` : ""}` : null,
@@ -116,7 +118,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
       <Section id="results" title="Status, decision and preparation time">
         <ThreeResults
           status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} closed={closed.closed} closedOn={closed.on}
-          decision={decision} reasons={reasons} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
+          decision={decision} reasons={reasons} checked={checkedWords(latest?.checked_at ?? null, now, client.timezone)} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
         />
         {latest && previous && (
           <div className="flex flex-col gap-0.5 text-sm">

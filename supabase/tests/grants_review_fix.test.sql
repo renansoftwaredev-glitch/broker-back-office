@@ -50,12 +50,14 @@ create function pg_temp.rule(p_grant bigint, p_text text default 'Applicants mus
   select grant_requirement_add(p_grant, jsonb_build_object('agency_id', (select ag from fx), 'kind', 'location', 'rule', '{"states": ["TX"]}'::jsonb,
                                                            'requirement_text', p_text, 'citation_url', 'https://example.org/probe', 'citation_section', 'Eligibility'))
 $$;
--- a review as the action saves one: every source read, every sentence resolved, complete (or p's keys instead)
+-- a review as the action saves one, of the version the caller reads: every source read and the text's one sentence sent (or p's keys
+-- instead); the database decides whether it is resolved and complete (fix wave A, F-A5)
 create function pg_temp.save(p_grant bigint, p jsonb default '{}') returns bigint language sql as $$
   select grant_requirement_review_save(jsonb_build_object('agency_id', (select ag from fx), 'opportunity_id', p_grant,
+    'content_hash', (select content_hash from grant_opportunities where id = p_grant),
     'sources_read', jsonb_build_array(jsonb_build_object('url', (select official_url from grant_opportunities where id = p_grant), 'name', 'The grant''s official page',
                                                          'retrieved_on', '2026-11-15')),
-    'eligibility_text_resolved', true, 'outcome', 'complete') || p)
+    'sentences', (select jsonb_build_array(eligibility_text) from grant_opportunities where id = p_grant)) || p)
 $$;
 create function pg_temp.review_row(p_id bigint) returns text language sql security definer as $$
   select row(r.outcome, r.eligibility_text_resolved, r.approved_at is not null)::text from public.grant_requirement_reviews r where r.id = p_id
@@ -71,7 +73,9 @@ insert into ids select 'v', pg_temp.save(pg_temp.id('g'));
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$select grant_requirement_decide(pg_temp.id('r'), false, 'The page says Oklahoma, not Texas.')$$, 'the owner rejects the only rule');
 select is(pg_temp.review_row(pg_temp.id('v')), '(incomplete,f,f)', 'its review is now unresolved, incomplete and unapproved: the sentence must be resolved again');
-select throws_ok($$select grant_requirement_review_approve(pg_temp.id('v'))$$, 'GR007', 'This review cannot be approved while official documents are missing.',
+-- the rule was rejected after the review was saved, so GR013 ("save the review again") comes before GR007 (fix wave A, Minor 3: a
+-- rejection in the save's own transaction counts as after it, as it is in time)
+select throws_ok($$select grant_requirement_review_approve(pg_temp.id('v'))$$, 'GR013', 'This grant changed after the review was saved. Save the review again before approving it.',
   'so the review cannot be approved (the probe: it was)');
 reset role;
 select is((select count(*)::int from audit_log where action = 'grant_requirement_review.reopen' and object_id = pg_temp.id('v')::text
@@ -83,7 +87,11 @@ set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$select grant_requirement_review_approve(pg_temp.id('v'))$$, 'GR013', 'This grant changed after the review was saved. Save the review again before approving it.',
   'a rule rejected after the save refuses approval (GR013): save the review again');
--- saved again after the rejection (with the sentence resolved another way): approved
+-- saved again after the rejection (with the sentence resolved another way): approved. One transaction shares now(), so the rejection is
+-- dated before this save, as it is in time (fix wave A, Minor 3: a rejection at the save's own moment counts as after it)
+reset role;
+update grant_requirements set reviewed_at = now() - interval '2 minutes' where id = pg_temp.id('r');
+set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.save(pg_temp.id('g'), '{"no_requirement": [{"quote": "Applicants must be located in Texas."}]}'), pg_temp.id('v'), 'staff resolve the sentence again and save');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -116,7 +124,7 @@ select is(pg_temp.review_row(pg_temp.id('old')), '(complete,t,f)', 'the older ve
 -- ---------------------------------------------------------------- I-1: only a complete review is approved
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'g2', grant_opportunity_add_staff(pg_temp.grant_of('Unread source grant'));
-insert into ids select 'v2', pg_temp.save(pg_temp.id('g2'), '{"outcome": "incomplete", "no_requirement": [{"quote": "Applicants must be located in Texas."}]}');
+insert into ids select 'v2', pg_temp.save(pg_temp.id('g2'), '{"sources_read": [], "no_requirement": [{"quote": "Applicants must be located in Texas."}]}');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$select grant_requirement_review_approve(pg_temp.id('v2'))$$, 'GR007', 'This review cannot be approved while official documents are missing.',
   'an incomplete review (a source left unread) is not approved, in GR007''s words');

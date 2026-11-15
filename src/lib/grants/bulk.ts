@@ -107,7 +107,7 @@ async function customer(supabase: Supabase, workspaceId: number, now: Date) {
   return {
     agencyId: client.agency_id, today, profile: buildProfile(facts as JudgementRow[], today), applications: new Map(applications.map((a) => [a.opportunity_id, a])),
     // T23-e: the rows here show a failed rule's words, never an explanation, so who confirmed a judgement is not looked up
-    judgements: buildJudgements(facts as JudgementRow[], () => null),
+    judgements: buildJudgements(facts as JudgementRow[], () => null, today),
   };
 }
 

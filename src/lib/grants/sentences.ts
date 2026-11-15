@@ -2,6 +2,7 @@
 // sentence, each kept exactly as the funder wrote it, so the quote a rule or a "no requirement" carries is the funder's own words; and the
 // official sources to read, in the order the screen lists them. Pure: the page and the save action derive both the same way, so the action
 // can check that each sentence and source it is sent is the record's own.
+import { eligibilityTooLong } from "./eligibility/types";
 import { sourceText } from "./search";
 
 // A list item's marker: a bullet or dash, "1." or "1)", "a)" or "(a)"
@@ -36,8 +37,14 @@ export function eligibilitySentences(text: string): string[] {
   return out;
 }
 
-/** The record's eligibility text as its page shows it (the source's HTML as plain paragraphs), sentence by sentence. */
-export const reviewSentences = (eligibilityText: string | null | undefined): string[] => eligibilitySentences(sourceText(eligibilityText).join("\n"));
+export { ELIGIBILITY_MAX_CHARS, eligibilityTooLong } from "./eligibility/types";
+
+/**
+ * The record's eligibility text as its page shows it (the source's HTML as plain paragraphs), sentence by sentence; none for a text too long
+ * to review here (the page says so, and the engine reads it as unresolved).
+ */
+export const reviewSentences = (eligibilityText: string | null | undefined): string[] =>
+  eligibilityTooLong(eligibilityText) ? [] : eligibilitySentences(sourceText(eligibilityText).join("\n"));
 
 export type ReviewSource = { url: string | null; name: string; link: string | null };
 

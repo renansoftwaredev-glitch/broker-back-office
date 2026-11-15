@@ -437,7 +437,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
   return {
     grants,
     rechecks,
-    judgements: judgements.map((j) => ({ ...j, testData: (origin.get(j.application_id) ?? "live") !== "live" })),
+    judgements: judgements.map((j) => ({ ...j, testData: origin.get(j.application_id) !== "live" })), // an origin not read is test data (Minor 1, F4)
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);
       // a rejected staff grant's rules wait for nothing (fix round 1, Minor 8)

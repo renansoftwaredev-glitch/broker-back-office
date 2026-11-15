@@ -71,12 +71,14 @@ create function pg_temp.rule(p_agency bigint, p jsonb default '{}') returns json
            'requirement_text', 'Applicants must have fewer than 500 employees.', 'citation_url', 'https://www.example.org/nofo.pdf',
            'citation_section', 'NOFO p. 3, C.1') || p
 $$;
--- a requirement review by agency 1 of p_opportunity, with p's keys replacing the base ones
+-- a requirement review by agency 1 of p_opportunity's current version (the one the caller reads), with p's keys replacing the base ones:
+-- its one sentence resolved as "no requirement" (fix wave A, F-A5: the database derives what is resolved and complete)
 create function pg_temp.review(p_opportunity bigint, p jsonb default '{}') returns jsonb language sql stable as $$
   select jsonb_build_object('agency_id', (select ag1 from fx), 'opportunity_id', p_opportunity,
+           'content_hash', (select content_hash from grant_opportunities where id = p_opportunity),
            'sources_read', '[{"url": "https://grants.gov/search-results-detail/9001", "retrieved_on": "2026-11-14"}]'::jsonb,
            'missing_sources', '[{"name": "NOFO", "reason": "The link returns an error."}]'::jsonb,
-           'eligibility_text_resolved', true, 'outcome', 'incomplete') || p
+           'sentences', '["For-profit businesses in rural areas."]'::jsonb, 'no_requirement', '[{"quote": "For-profit businesses in rural areas."}]'::jsonb) || p
 $$;
 grant execute on all functions in schema pg_temp to authenticated, service_role;
 
@@ -343,6 +345,12 @@ select throws_ok($$select grant_requirement_decide(pg_temp.id('rule2'), true, nu
 
 -- ---------------------------------------------------------------- the requirement review (R2)
 
+-- the detail fetch reads the record in full (fix wave A, F-A1: a search hit alone is never reviewed complete), and the rejection above
+-- happened before the review below (one transaction shares now(): Minor 3's belt counts a tie as after)
+reset role;
+update grant_opportunities set detail_retrieved_at = now() where id = pg_temp.id('g');
+update grant_requirements set reviewed_at = now() - interval '1 minute' where id = pg_temp.id('rule2');
+set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$insert into ids select 'rv', grant_requirement_review_save(pg_temp.review(pg_temp.id('g')))$$,
   'staff prepare a review with the NOFO missing');
@@ -358,7 +366,7 @@ select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 
   'This review cannot be approved while official documents are missing.', 'approving with missing_sources raises GR007');
 
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is(grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"missing_sources": [], "eligibility_text_resolved": false}')),
+select is(grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"missing_sources": [], "sentences": []}')),
   pg_temp.id('rv'), 'saving again keeps one row per agency, record and version');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'GR007', null,
@@ -378,10 +386,10 @@ select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.i
   '23514', null, 'and its zone');
 select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"deadline_at": "2026-11-20T22:00:00Z", "deadline_tz": "EST5EDT", "deadline_citation": {"quote": "5:00 PM ET", "url": "https://www.example.org/nofo.pdf"}}'))$$,
   '23514', null, 'an IANA zone');
-select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"sources_read": {}}'))$$, '23514', null,
+select throws_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"sources_read": {}}'))$$, '22023', null,
   'the sources read are a list');
 select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'),
-    '{"missing_sources": [], "outcome": "complete", "no_requirement": [{"quote": "Applications are scored on merit."}],
+    '{"missing_sources": [], "no_requirement": [{"quote": "For-profit businesses in rural areas."}, {"quote": "Applications are scored on merit."}],
       "deadline_at": "2026-11-20T22:00:00Z", "deadline_tz": "America/New_York",
       "deadline_citation": {"quote": "Applications are due by 5:00 PM Eastern Time.", "url": "https://www.example.org/nofo.pdf"}}'))$$,
   'staff complete the review, with the funder''s stated deadline and its quote');
@@ -400,7 +408,7 @@ select is((select review_state from grant_requirements where id = pg_temp.id('ru
 set local role authenticated;
 
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"missing_sources": [], "outcome": "complete"}'))$$,
+select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id('g'), '{"missing_sources": []}'))$$,
   'staff edit the approved review');
 select is((select approved_at from grant_requirement_reviews where id = pg_temp.id('rv')), null, 'an edited review needs approval again');
 reset role;

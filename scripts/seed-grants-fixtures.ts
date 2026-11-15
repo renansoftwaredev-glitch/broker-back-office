@@ -10,7 +10,8 @@
 // as the local superuser by the Supabase CLI (--local: never a linked database). The upsert leaves an unchanged record as it is, so running
 // it again changes nothing. Dates are fixed, never "today": a second run on another day writes the same rows too.
 // No grant document, workspace, client or agency row is written, so the e2e suite's single-agency check and `delete from public.agencies`
-// cleanups are untouched (grants Task 4 minor).
+// cleanups are untouched (grants Task 4 minor). Each record is written as read in full (`detail`), as a detail fetch writes it, so its
+// requirement review can be completed (fix wave A, F-A1).
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,12 +32,12 @@ export function fixtureRecords(): Record<string, unknown>[] {
     const file = `tests/fixtures/grants/grants-gov/fetch-${id}.json`;
     const mapped = mapDetail(JSON.parse(readFileSync(file, "utf8")).response.data, null);
     if (!mapped) throw new Error(`${file} no longer maps: the seed would leave its record out`);
-    return { ...mapped, source_id: `fixture-${id}`, title: TEST_PREFIX + mapped.title, data_origin: "fixture", retrieved_from: file };
+    return { ...mapped, source_id: `fixture-${id}`, title: TEST_PREFIX + mapped.title, data_origin: "fixture", retrieved_from: file, detail: true };
   });
   const synthetic = (id: string, fields: Record<string, unknown>) => ({
     source_key: "grants_gov", source_id: `fixture-${id}`, record_type: "opportunity", data_origin: "fixture", retrieved_from: "scripts/seed-grants-fixtures.ts",
     official_url: `https://example.org/test-data/grants/fixture-${id}`, description: "Written by the grant fixture seed. Not a real funding opportunity.",
-    attachments: [], ...fields,
+    attachments: [], detail: true, ...fields,
   });
   return [
     ...recorded,

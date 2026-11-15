@@ -8,10 +8,10 @@ import { RowLink } from "@/components/row-link";
 import { buttonVariants } from "@/components/ui/button";
 import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, one, parseId } from "@/lib/data/load";
-import { dayIn, humanize } from "@/lib/format";
+import { humanize } from "@/lib/format";
 import { getWorkspace, loadApplications } from "@/lib/grants/data";
 import { deadlineSourceWords, plainText, reviewedDeadlines, statusInput } from "@/lib/grants/search";
-import { closedOn, grantStatus } from "@/lib/grants/status";
+import { checkedWords, closedOn, grantStatus } from "@/lib/grants/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -77,7 +77,8 @@ export default async function ApplicationsPage({ params }: PageProps<"/clients/[
             { header: "Decision", phone: "meta", cell: (a) => (a.decision ? DECISION[a.decision] : "Not checked yet") },
             { header: "Grant status", phone: "below", className: "md:max-w-56", cell: (a) => <StatusBadge status={a.status} lastVerifiedAt={a.lastVerifiedAt} timeZone={client.timezone} /> },
             { header: "Deadline", phone: "below", className: "md:min-w-44", cell: (a) => a.deadline },
-            { header: "Last checked", phone: "meta", cell: (a) => (a.checkedAt ? dayIn(a.checkedAt, client.timezone) : "Not yet") },
+            // F-A4: "Checked <date>", or "This result may be out of date" once the check is over 36 hours old
+            { header: "Last checked", phone: "meta", cell: (a) => checkedWords(a.checkedAt, now, client.timezone).words },
           ]}
         />
       ) : (

@@ -29,6 +29,12 @@ export function zonedWords(at: Date, tz: string): string {
 export const dateWords = (date: string): string =>
   new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
 
+/** Minor 8: the warning for a stated deadline on another day than the record's close date (a typo of the year keeps a grant open). */
+export function deadlineMismatch(date: string, closeDate: string | null): string | null {
+  if (!date || !closeDate || date === closeDate) return null;
+  return `This date is not the record's close date, ${dateWords(closeDate)}. Check the day and the year before saving.`;
+}
+
 // Task 22 (F2): the zones a deadline staff enter can be stated in: the US zones, then UTC (the manual-grant form and the requirement
 // review's "Funder's stated deadline"). Each is an IANA name the database's zone check takes.
 export const DEADLINE_ZONES: readonly (readonly [string, string])[] = [

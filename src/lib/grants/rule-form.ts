@@ -69,7 +69,10 @@ export function rulesFromFields(kind: RequirementKind, f: Record<string, string>
       const basis = ["employees", "receipts", "either", "both"].includes(f.basis ?? "") ? f.basis! : "employees";
       const employees = basis !== "receipts";
       const receipts = basis !== "employees";
-      const rule: Record<string, unknown> = { standard, basis, include_affiliates: f.include_affiliates === "on" };
+      // F-A7 (I-4): the SBA counts affiliates always (13 CFR 121.103), so its rule saves them as counted and asks nothing; a program's rule
+      // says whether they count, with no default
+      const rule: Record<string, unknown> = { standard, basis, include_affiliates: standard === "sba_naics" || f.include_affiliates === "yes" };
+      if (standard === "program" && f.include_affiliates !== "yes" && f.include_affiliates !== "no") errors.include_affiliates = "Choose whether affiliates count toward the size";
       const period = (f.employee_period ?? "").trim().replace(/\s+/g, " ");
       const years = (f.receipts_years ?? "").trim();
       if (standard === "program" && employees) {
@@ -181,7 +184,7 @@ export function ruleSummary(kind: string, rule: unknown): string {
     case "for_profit":
       return r.for_profit ? "Must be a for-profit" : "Must not be a for-profit";
     case "small_business_size": {
-      const s = r as { standard: string; basis: string; max_employees?: number; max_receipts_cents?: number; employee_period?: string; receipts_years?: number; include_affiliates: boolean };
+      const s = r as { standard: string; basis: string; max_employees?: number; max_receipts_cents?: number; employee_period?: string; receipts_years?: number; include_affiliates?: boolean };
       const parts = [
         s.max_employees !== undefined && `at most ${s.max_employees} employees${s.employee_period ? ` (${s.employee_period})` : ""}`,
         s.max_receipts_cents !== undefined && `at most ${formatMoney(s.max_receipts_cents)} in average annual receipts${s.receipts_years ? ` over ${s.receipts_years} years` : ""}`,
@@ -189,7 +192,7 @@ export function ruleSummary(kind: string, rule: unknown): string {
       const head = s.standard === "sba_naics"
         ? `SBA size standard for the customer's NAICS code, counting ${s.basis}${s.employee_period ? `, employees as ${s.employee_period}` : ""}${s.receipts_years ? `, receipts over ${s.receipts_years} years` : ""}`
         : `Program size standard: ${parts.join(s.basis === "either" ? " or " : " and ")}`;
-      return `${head}${s.include_affiliates ? ", affiliates counted" : ""}`;
+      return `${head}${s.standard === "sba_naics" ? ", affiliates counted (13 CFR 121.103)" : s.include_affiliates ? ", affiliates counted" : ", affiliates not counted"}`;
     }
     case "location":
       return `${r.basis === "service_area" ? "Serves" : "Located in"} ${list(r.states as string[])}`;

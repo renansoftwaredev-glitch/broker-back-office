@@ -139,9 +139,9 @@ function bySize(onlySmall: boolean, entity: ProfileEntry, ctx: CompareContext): 
 const SizeSchema = z.object({
   standard: z.enum(["program", "sba_naics"]), basis: z.enum(["employees", "receipts", "either", "both"]),
   max_employees: z.number().int().positive().optional(), max_receipts_cents: z.number().int().positive().optional(),
-  employee_period: z.string().max(200).optional(), receipts_years: z.number().int().min(1).max(10).optional(), include_affiliates: z.boolean(),
-}).refine((r) => r.standard === "sba_naics"
-  || ((r.basis === "receipts" || r.max_employees !== undefined) && (r.basis === "employees" || r.max_receipts_cents !== undefined))) satisfies z.ZodType<SizeRule>;
+  employee_period: z.string().max(200).optional(), receipts_years: z.number().int().min(1).max(10).optional(), include_affiliates: z.boolean().optional(),
+}).refine((r) => r.standard === "sba_naics" // F-A7: a program rule says whether affiliates count, with no default; the SBA always counts them
+  || (r.include_affiliates !== undefined && (r.basis === "receipts" || r.max_employees !== undefined) && (r.basis === "employees" || r.max_receipts_cents !== undefined))) satisfies z.ZodType<SizeRule>;
 
 // a confirmed fact, or the unknown its absence or its unconfirmed state gives
 function strict(ctx: CompareContext, key: FactKey, need: string): ProfileEntry | Comparison {
@@ -150,7 +150,9 @@ function strict(ctx: CompareContext, key: FactKey, need: string): ProfileEntry |
 }
 const isGap = (x: ProfileEntry | Comparison): x is Comparison => "outcome" in x;
 
-function size(r: SizeRule, ctx: CompareContext): Comparison {
+function size(rule: SizeRule, ctx: CompareContext): Comparison {
+  // F-A7 (I-4): SBA size always counts affiliates (13 CFR 121.103, 121.104, 121.106), so the rule's own flag is never read for it
+  const r = rule.standard === "sba_naics" ? { ...rule, include_affiliates: true } : rule;
   if (r.standard === "sba_naics") {
     const need = "Needs the SBA size standard for this customer's NAICS code";
     const std = strict(ctx, "size_standard", need);
@@ -375,6 +377,9 @@ function other(_: unknown, ctx: CompareContext, id: number): Comparison {
       "A staff judgement of this requirement, citing the fact it rests on", "Judge this requirement and record the judgement as a confirmed fact");
   }
   const said = `A staff judgement says this is ${j.outcome === "met" ? "met" : "not met"}: ${j.note.replace(/[.\s]+$/, "")}`; // its own full stop once
+  if (j.stale) { // F-A6 (I-3): confirmed, but the facts it may rest on changed since
+    return { ...unknown(`${said} (confirmed, but the customer's facts changed after it was confirmed)`, "facts_to_confirm", null, "Confirm the judgement again"), fact_id: j.factId };
+  }
   if (!j.confirmed) {
     return { ...unknown(`${said} (not confirmed yet)`, "facts_to_confirm", null, "An owner or admin confirms or rejects this judgement"), fact_id: j.factId };
   }

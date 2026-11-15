@@ -15,11 +15,20 @@ import { ThreeResults } from "@/components/grants/three-results";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const status = (underlying: string, shown = underlying) => ({ shown, underlying, reason: null, verification: "verified" }) as never;
-const results = (underlying: string, closed: boolean) =>
+const results = (underlying: string, closed: boolean, checked = { words: "Checked Nov 14, 2026", stale: false }) =>
   text(renderToStaticMarkup(createElement(ThreeResults, {
-    status: status(underlying), lastVerifiedAt: null, timeZone: "America/Chicago", closed, closedOn: null, decision: "eligible", reasons: [],
+    status: status(underlying), lastVerifiedAt: null, timeZone: "America/Chicago", closed, closedOn: null, decision: "eligible", reasons: [], checked,
     ready: { level: "on_track", daysLeft: 30 }, prepDays: 21,
   })));
+
+describe("ThreeResults: when the decision was checked (fix wave A, F-A4)", () => {
+  it("says the day, or that the result may be out of date instead", () => {
+    expect(results("open", false)).toContain("Checked Nov 14, 2026");
+    const old = results("open", false, { words: "This result may be out of date", stale: true });
+    expect(old).toContain("This result may be out of date");
+    expect(old).not.toContain("Checked Nov");
+  });
+});
 
 describe("ThreeResults readiness (Minor 3)", () => {
   it("counts the days for an open grant", () => expect(results("open", false)).toContain("30 days left; this application usually needs 21"));
@@ -91,6 +100,13 @@ describe("staff judgements on the application page (T23-e)", () => {
     expect(out).toContain("Not judged yet, so this rule needs verification.");
     expect(out).toContain("Record judgement");
     expect(out).not.toContain("Record a new judgement");
+  });
+  it("a confirmed judgement the facts changed after says it is out of date, and offers to record it again (fix wave A, F-A6)", () => {
+    const out = panel([item({ state: "stale", decided: "Confirmed by o@example.com: Checked the map" })], true, true);
+    expect(out).toContain("Out of date: the customer&#x27;s facts changed after it was confirmed");
+    expect(out).not.toContain("Confirm judgement");
+    expect(out).toContain("Record judgement");
+    expect(out).not.toContain("Record a new judgement"); // the form is open, not folded away
   });
   it("only an owner or admin is offered Confirm and Reject, and only on a judgement waiting for them", () => {
     expect(panel([item()], true, true)).toContain("Confirm judgement");

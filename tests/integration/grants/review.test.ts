@@ -2,7 +2,9 @@
 // actions: staff add a grant by hand (one the Finder has is shown, not added; a time without a zone is refused), the owner approves it, staff
 // check a customer against it and prepare the requirement review, the owner's approval is refused while a source is missing (GR007) and while
 // a rule waits (GR012), a rejected rule keeps its note for its author, and once the review is complete and approved the worker's re-check
-// makes the application Eligible on the customer's confirmed facts. No request leaves the machine.
+// makes the application Eligible on the customer's confirmed facts. Fix wave A: the save sends the version the page showed (F-A5) and a
+// requirement from another source is added with its quote and its source (F-A2): here, who may apply, which ELIGIBLE needs (F-A1). No
+// request leaves the machine.
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -34,6 +36,7 @@ let staff: Member;
 let dupId = 0;
 let grantId = 0;
 let applicationId = 0;
+let grantHash = ""; // the version the review page showed (F-A5)
 
 const as = (member: Member) => (session.client = member.client);
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -49,7 +52,7 @@ async function drain() {
   throw new Error("the queue never emptied");
 }
 const review = (sources: ("read" | "missing")[], over: Partial<RequirementReviewInput> = {}): RequirementReviewInput => ({
-  client_id: clientId, opportunity_id: grantId,
+  client_id: clientId, opportunity_id: grantId, content_hash: grantHash,
   sources: [OFFICIAL, LINKED].map((url, index) => ({ index, url, state: sources[index]!, retrieved_on: inDays(0), reason: "It returned an error" })),
   sentences: [
     { index: 0, quote: SENTENCES[0]!, resolution: "rule", kind: "location", fields: { states: "TX", basis: "state" }, source: 0, section: "Eligibility" },
@@ -69,7 +72,7 @@ beforeAll(async () => {
   owner = await fx.owner();
   staff = await fx.member("staff", [clientId]);
   workspaceId = ok(await owner.client.rpc("grant_workspace_create", { p_client_id: clientId, p_company_id: company, p_primary_contact_id: contact, p_staff: [staff.id] }), "make the workspace");
-  for (const [key, claim, value] of [["state", "In Texas", "TX"], ["employees", "12 employees", { count: 12, basis: "Average of the last 24 months" }]] as const) {
+  for (const [key, claim, value] of [["state", "In Texas", "TX"], ["employees", "12 employees", { count: 12, basis: "Average of the last 24 months" }], ["entity_type", "An LLC", "llc"]] as const) {
     ok(await staff.client.rpc("grant_fact_add", { p_workspace_id: workspaceId, p_field_key: key, p_claim: claim, p_value: value as Json, p_source: "staff_entry", p_confirm: true, p_note: "Checked the state filing" }), "add a fact");
   }
   dupId = ok(await admin.rpc("grant_opportunity_upsert", {
@@ -123,6 +126,11 @@ it("staff check the customer and prepare the review; approval is refused while a
   const started = await startApplication({ workspace_id: workspaceId, opportunity_id: grantId });
   expect(started).toMatchObject({ ok: true, data: { decision: "needs_verification" } });
   applicationId = (started as { data: { application_id: number } }).data.application_id;
+  grantHash = ok(await admin.from("grant_opportunities").select("content_hash").eq("id", grantId).single(), "read the version").content_hash;
+  // F-A5: a version that is no longer current is refused, in the page's words
+  expect(await saveRequirementReview(review(["read", "missing"], { content_hash: "an-older-version" }))).toEqual({
+    ok: false, error: "This grant's eligibility text or sources changed since the page loaded. Open the requirement review again.",
+  });
   // a sentence that is not the record's own is refused
   expect(await saveRequirementReview(review(["read", "missing"], { sentences: [{ index: 0, quote: "Anyone may apply.", resolution: "none" }] }))).toEqual({
     ok: false, error: "This grant's eligibility text or sources changed since the page loaded. Open the requirement review again.",
@@ -180,13 +188,18 @@ it("a rejected rule keeps its note for its author and reopens its sentence; once
   const reviewId = (again as { data: { review_id: number } }).data.review_id;
   expect(ok(await admin.from("grant_requirement_reviews").select("outcome, eligibility_text_resolved").eq("id", reviewId).single(), "read it")).toEqual({ outcome: "incomplete", eligibility_text_resolved: false });
   const sentences = review(["read", "read"]).sentences.map((s) => (s.index === 1 ? { ...s, fields: { max: "25" } } : s));
-  expect(await saveRequirementReview(review(["read", "read"], { sentences }))).toEqual({ ok: true, data: { review_id: reviewId } });
+  // F-A2 (C-2): who may apply is in the linked page, not the eligibility text: quoted from it, a staff rule like any other
+  const who = { quote: "For-profit businesses may apply.", kind: "applicant_type" as const, fields: { codes: "22,23" }, source: 1, section: "Who may apply" };
+  expect(await saveRequirementReview(review(["read", "read"], { sentences, extra: [{ ...who, quote: "" }] }))).toMatchObject({
+    ok: false, fieldErrors: { "extra.0.quote": "Quote the requirement as the source states it" },
+  });
+  expect(await saveRequirementReview(review(["read", "read"], { sentences, extra: [who] }))).toEqual({ ok: true, data: { review_id: reviewId } });
   expect(ok(await admin.from("grant_requirement_reviews").select("outcome").eq("id", reviewId).single(), "read it").outcome).toBe("complete");
-  const fresh = ok(await admin.from("grant_requirements").select("id, rule").eq("opportunity_id", grantId).eq("review_state", "pending"), "read the new rule");
-  expect(fresh).toMatchObject([{ rule: { max: 25 } }]);
+  const fresh = ok(await admin.from("grant_requirements").select("id, rule, requirement_text, citation_url, citation_section").eq("opportunity_id", grantId).eq("review_state", "pending").order("id"), "read the new rules");
+  expect(fresh).toMatchObject([{ rule: { max: 25 } }, { rule: { codes: ["22", "23"] }, requirement_text: who.quote, citation_url: LINKED, citation_section: "Who may apply" }]);
 
   as(owner);
-  expect(await decideRule({ client_id: clientId, rule_id: fresh[0]!.id, approve: true, note: "Matches the page" })).toEqual({ ok: true, data: { rule_id: fresh[0]!.id } });
+  for (const rule of fresh) expect(await decideRule({ client_id: clientId, rule_id: rule.id, approve: true, note: "Matches the page" })).toEqual({ ok: true, data: { rule_id: rule.id } });
   ok(await admin.from("grant_jobs").update({ status: "failed", last_error_code: "test_set_aside", locked_until: null }).in("status", ["queued", "running"]).select("id"), "set aside the rules' re-checks");
   expect(await approveRequirementReview({ client_id: clientId, review_id: reviewId })).toEqual({ ok: true, data: { review_id: reviewId } });
   await drain();
@@ -207,8 +220,9 @@ it("a grant rejected in review can be entered again, corrected (review 1, I-2); 
   const againId = (again as { data: { opportunity_id: number } }).data.opportunity_id;
 
   // a cost-share sentence is two rows; one lost between them comes back on the next save, and none is added twice
+  const hash = ok(await admin.from("grant_opportunities").select("content_hash").eq("id", againId).single(), "read the version").content_hash;
   const share = (): RequirementReviewInput => ({
-    client_id: clientId, opportunity_id: againId,
+    client_id: clientId, opportunity_id: againId, content_hash: hash,
     sources: [url, LINKED].map((u, index) => ({ index, url: u, state: "read" as const, retrieved_on: inDays(0), reason: "" })),
     sentences: [{ index: 0, quote: "A 25% cost share is required.", resolution: "rule", kind: "cost_share", fields: { share_pct: "25" }, severity: "adjustable", source: 0, section: "C.2" }],
     outcome_note: "", deadline: { date: "", time: "", tz: "", quote: "", url: "" },

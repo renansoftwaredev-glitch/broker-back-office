@@ -9,7 +9,8 @@ test("every record is test data, titled TEST DATA, with an id no live record has
   const records = fixtureRecords();
   expect(records.map((r) => r.source_id)).toEqual(["fixture-329436", "fixture-355824", "fixture-357305", "fixture-grant-1", "fixture-loan-1", "fixture-closed-1"]);
   for (const r of records) {
-    expect(r).toMatchObject({ source_key: "grants_gov", data_origin: "fixture" });
+    // read in full, as a detail fetch writes it: a review of a record never read in full cannot be completed (fix wave A, F-A1)
+    expect(r).toMatchObject({ source_key: "grants_gov", data_origin: "fixture", detail: true });
     expect(String(r.title).startsWith(TEST_PREFIX)).toBe(true);
     expect(r.retrieved_from).toEqual(expect.any(String));
     expect(String(r.official_url).startsWith("https://")).toBe(true);

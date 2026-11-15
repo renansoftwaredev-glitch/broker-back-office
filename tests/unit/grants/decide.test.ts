@@ -353,7 +353,7 @@ describe("checkEligibility: F1, size never defaults", () => {
 
   it("sba_naics uses only a confirmed, cited size_standard fact for the customer's NAICS", () => {
     const run = (values: Partial<Record<FactKey, unknown>>, unconfirmed: FactKey[] = []) =>
-      check({ requirements: [ONLY_23, sba], profile: profileOf({ entity_type: "llc", naics: "541511", average_annual_receipts: receipts, ...values }, unconfirmed) });
+      check({ requirements: [ONLY_23, sba], profile: profileOf({ entity_type: "llc", naics: "541511", average_annual_receipts: receipts, has_affiliates: false, ...values }, unconfirmed) });
     expect(run({}).findings[1]).toMatchObject({ outcome: "unknown", missing: "SBA size standard" });
     expect(run({ size_standard: { ...STD, naics: "541512" } }).findings[1]).toMatchObject({ outcome: "unknown", explanation: expect.stringContaining("541512") });
     expect(run({ size_standard: STD }, ["size_standard"])).toMatchObject({ decision: "needs_verification", reasons: ["facts_to_confirm"] });
@@ -361,6 +361,9 @@ describe("checkEligibility: F1, size never defaults", () => {
     expect(met.findings[1]).toMatchObject({ outcome: "met", explanation: expect.stringContaining("$12,000,000.00") });
     expect(met.decision).toBe("eligible");
     expect(run({ size_standard: STD, average_annual_receipts: { ...receipts, cents: 40_000_000_00 } }).decision).toBe("ineligible");
+    // F-A7 (I-4): the SBA counts affiliates whatever the rule's box says; unknown affiliates are unknown, and theirs count toward the limit
+    const unknownAffiliates = check({ requirements: [ONLY_23, sba], profile: profileOf({ entity_type: "llc", naics: "541511", average_annual_receipts: receipts, size_standard: STD }) });
+    expect(unknownAffiliates.findings[1]).toMatchObject({ outcome: "unknown", missing: "Has affiliates" });
   });
 
   it("never assumes an employee count", () => {

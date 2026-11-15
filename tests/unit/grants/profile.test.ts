@@ -40,14 +40,18 @@ describe("buildProfile", () => {
   });
 
   it("skips a value its key's schema refuses, as if it were missing", () => {
-    // a direct call could store any jsonb: the newer malformed values never reach the profile
+    // a direct call could store any jsonb: the newer malformed values never reach the profile, and (fix wave A, Minor 9) a key whose newest
+    // confirmed value is refused is left out, never read from an older one
     const p = buildProfile([
       f(1, "state", "CA", "confirmed", "2026-01-01"),
       f(2, "state", "Texas", "confirmed", "2026-02-01"),
       f(3, "employees", { count: "many", basis: "guess" }, "confirmed", "2026-02-01"),
+      f(4, "city", "Austin", "confirmed", "2026-01-01"),
+      f(5, "city", "", "unconfirmed", "2026-02-01"),
     ], "2026-11-13");
-    expect(p.get("state")?.factId).toBe(1);
+    expect(p.has("state")).toBe(false);
     expect(p.has("employees")).toBe(false);
+    expect(p.get("city")?.factId).toBe(4); // a refused unconfirmed value leaves the confirmed one
   });
 
   it("leaves out free claims and keys outside the catalogue", () => {
@@ -105,23 +109,24 @@ describe("factsToReview", () => {
 // Ruling T23-e: a staff judgement of an `other` rule is a grant fact with no key, linked to the requirement; the engine reads, per
 // requirement, the newest confirmed one, failing that the newest unconfirmed one, as the profile reads facts.
 describe("buildJudgements", () => {
+  const TODAY = "2026-11-13";
   const j = (id: number, requirement_id: number | null, outcome: unknown, state: FactRow["state"], created_at: string, o: Partial<JudgementRow> = {}): JudgementRow => ({
     ...f(id, null, { outcome }, state, created_at), requirement_id, claim: `Judgement ${id}`, confirmed_by: state === "confirmed" ? "u-owner" : null,
-    confirm_note: state === "confirmed" ? "Checked the map" : null, ...o,
+    confirm_note: state === "confirmed" ? "Checked the map" : null, confirmed_at: state === "confirmed" ? created_at : null, rejected_at: null, ...o,
   });
   const names = (id: string) => (id === "u-owner" ? "owner@example.com" : null);
 
   it("keys each by its requirement, with the note, the outcome and who confirmed it in words", () => {
-    expect(buildJudgements([j(1, 7, "met", "confirmed", "2026-01-01")], names).get(7)).toEqual({
-      factId: 1, outcome: "met", note: "Judgement 1", confirmed: true, confirmedBy: "owner@example.com", confirmNote: "Checked the map",
+    expect(buildJudgements([j(1, 7, "met", "confirmed", "2026-01-01")], names, TODAY).get(7)).toEqual({
+      factId: 1, outcome: "met", note: "Judgement 1", confirmed: true, confirmedBy: "owner@example.com", confirmNote: "Checked the map", stale: false,
     });
-    expect(buildJudgements([j(1, 7, "met", "confirmed", "2026-01-01", { confirmed_by: "u-gone" })], names).get(7)?.confirmedBy).toBeNull();
+    expect(buildJudgements([j(1, 7, "met", "confirmed", "2026-01-01", { confirmed_by: "u-gone" })], names, TODAY).get(7)?.confirmedBy).toBeNull();
   });
 
   it("prefers the newest confirmed one, falls back to the newest unconfirmed, and never reads a rejected or expired one", () => {
     const list = [j(1, 7, "met", "confirmed", "2026-01-01"), j(2, 7, "not_met", "unconfirmed", "2026-02-01"), j(3, 8, "met", "unconfirmed", "2026-01-01"),
       j(4, 8, "not_met", "unconfirmed", "2026-03-01"), j(5, 9, "met", "rejected", "2026-01-01"), j(6, 9, "not_met", "expired", "2026-01-02")];
-    const out = buildJudgements(list, names);
+    const out = buildJudgements(list, names, TODAY);
     expect([...out].map(([id, x]) => [id, x.factId, x.outcome, x.confirmed])).toEqual([[7, 1, "met", true], [8, 4, "not_met", false]]);
   });
 
@@ -129,7 +134,7 @@ describe("buildJudgements", () => {
     const keyed = { ...j(1, 7, "met", "confirmed", "2026-01-01"), field_key: "state" as const, value: "TX" };
     const list = [keyed, j(2, null, "met", "confirmed", "2026-01-01"), j(3, 7, "maybe", "confirmed", "2026-01-01"), j(4, 8, "met", "confirmed", "2026-01-01"),
       { ...j(5, 9, "met", "confirmed", "2026-01-02"), supersedes_id: 4 }];
-    expect([...buildJudgements(list, names).keys()]).toEqual([9]);
+    expect([...buildJudgements(list, names, TODAY).keys()]).toEqual([9]);
   });
 });
 

@@ -5,7 +5,7 @@
 // independent of input order: requirements are read and returned by id (fix round 1, I-3).
 import type { Verification } from "../status";
 import { compare, sizeIsDefinitionOnly } from "./comparators";
-import { NV_REASONS, type EligibilityInput, type EligibilityResult, type Finding, type NvReason } from "./types";
+import { eligibilityTooLong, NV_REASONS, type EligibilityInput, type EligibilityResult, type Finding, type NvReason } from "./types";
 
 // what staff can do when the record is not verified; test data is never a real opportunity, so it is never decided either
 const SOURCE_ACTION: Record<Exclude<Verification, "verified">, string> = {
@@ -21,7 +21,8 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
   const requirements = [...input.requirements].sort((a, b) => a.id - b.id);
   const today = input.today.slice(0, 10); // a full ISO timestamp reads as its date (M-6)
   const current = review !== null && review.hashMatches; // a review of another version is void
-  const textResolved = current && review.textResolved;
+  const tooLong = eligibilityTooLong(record.eligibility_text); // Minor 6: never reviewed from a cut copy
+  const textResolved = current && review.textResolved && !tooLong;
   const verified = status.verification === "verified";
   const reasons = new Set<NvReason>();
   const findings: Finding[] = [];
@@ -41,8 +42,9 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
   }
   if (record.eligibility_text?.trim() && !textResolved) {
     reasons.add("text_unresolved");
-    note("eligibility_text", record.eligibility_text, "Eligibility text", "The funder's eligibility text is not yet fully turned into rules", null,
-      "Turn each eligibility sentence into a rule, or mark it as no requirement");
+    note("eligibility_text", record.eligibility_text, "Eligibility text",
+      tooLong ? "The funder's eligibility text is too long to review here" : "The funder's eligibility text is not yet fully turned into rules", null,
+      tooLong ? "Review the eligibility text in the official documents and record each rule it sets" : "Turn each eligibility sentence into a rule, or mark it as no requirement");
   }
   if (status.verification !== "verified") {
     reasons.add("source_stale");
@@ -58,6 +60,15 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
       requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: `Eligible applicant codes: ${record.applicant_codes.join(", ")}`,
       citation_url: record.official_url, citation_section: "Eligible applicants", fact_id: null,
       explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: null, action: SOURCE_ACTION.stale,
+    });
+  } else if (!requirements.some((q) => q.kind === "applicant_type" && q.approved && q.severity === "hard")) {
+    // fix wave A, F-A1 (C-1, R2): who may apply is part of every grant's rules; with no approved hard rule saying it (a search-only record
+    // has no codes to build one from) the rules were not fully recorded, so never ELIGIBLE
+    reasons.add("text_unresolved");
+    findings.push({
+      requirement_id: null, kind: "applicant_type", outcome: "unknown", severity: "hard", requirement_text: "Who may apply", citation_url: record.official_url,
+      citation_section: "Eligible applicants", fact_id: null, explanation: "No approved rule of this grant says who may apply",
+      missing: "Who may apply is not recorded", action: "Add a rule saying who may apply, quoted from the official documents",
     });
   }
 

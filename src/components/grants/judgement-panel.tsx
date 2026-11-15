@@ -24,6 +24,8 @@ export type JudgementItem = {
 const STATE: Readonly<Record<string, { words: string; tone: ChipTone }>> = {
   unconfirmed: { words: "Waiting for an owner or admin", tone: "warning" },
   confirmed: { words: "Confirmed", tone: "success" },
+  // fix wave A, F-A6: confirmed, but the customer's facts changed after it, so the check read it as unconfirmed: record it again
+  stale: { words: "Out of date: the customer's facts changed after it was confirmed", tone: "warning" },
   rejected: { words: "Rejected", tone: "neutral" },
   expired: { words: "Expired", tone: "neutral" },
 };
