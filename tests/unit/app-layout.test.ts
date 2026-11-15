@@ -12,7 +12,10 @@ const read = vi.hoisted(() => ({
   ownAsks: 0,
   prospects: [] as number[] | Error, // Task DS-4: getDemoProspectClientIds' answer (an Error: the read failed)
   prospectAsks: 0,
+  navCookie: undefined as string | undefined, // UI-1: the nav-groups cookie's value
 }));
+
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => (name === "nav-groups" && read.navCookie !== undefined ? { name, value: read.navCookie } : undefined) }) }));
 
 vi.mock("@/lib/data/load", () => ({
   getClaims: async () => {
@@ -88,8 +91,8 @@ test("no session redirects to /login and a session without MFA to /mfa, before t
 test("a failed shell read still renders the shell, with an unknown client list, no Plans and prices or Incidents, and no counts", async () => {
   read.shell = null;
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props).toMatchObject({ clients: null, offer: false, owner: false });
-  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: null, offer: false, owner: false, tasks: null });
+  expect(find(tree, AppSidebar)?.props).toMatchObject({ clients: null, offer: false, owner: false, navGroups: {} });
+  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: null, offer: false, owner: false, tasks: null, navGroups: {} });
 });
 
 test("the clients come in one read with their pack names; a pack with no name is named by its key", async () => {
@@ -210,4 +213,15 @@ test("each client says whether the user is an owner or admin of that client's ow
   read.shell = shell({ clients: [{ ...acme, id: 3, name: "A", agency_id: 1 }, { ...acme, id: 4, name: "B", agency_id: 2 }] });
   const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
   expect(clients.map((c) => [c.id, c.admin])).toEqual([[3, true], [4, false]]);
+});
+
+// UI-1 (EN858): the menu's groups as the person left them, from the nav-groups cookie, to both menus (the sidebar and the sheet)
+test("the folded and opened groups reach the sidebar and the sheet from the cookie; a bad cookie is no choice", async () => {
+  read.navCookie = encodeURIComponent(JSON.stringify({ Automate: true, Funding: false }));
+  let tree = await AppLayout({ children: "page" });
+  for (const props of [find(tree, AppSidebar)?.props, find(tree, TopBar)?.props]) expect(props?.navGroups).toEqual({ Automate: true, Funding: false });
+  read.navCookie = "%7Bbroken";
+  tree = await AppLayout({ children: "page" });
+  expect(find(tree, AppSidebar)?.props.navGroups).toEqual({});
+  read.navCookie = undefined;
 });

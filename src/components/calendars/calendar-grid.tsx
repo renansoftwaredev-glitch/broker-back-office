@@ -9,6 +9,7 @@ import {
   appointmentName,
   BOARD_WORDS,
   type BoardAppointment,
+  cardDetail,
   clock,
   dayLong,
   dayShort,
@@ -175,7 +176,8 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
                             {a.statusName}
                           </span>
                         ) : (
-                          <span aria-hidden="true" className="max-w-full truncate tabular-nums">{`${clock(a.startsAt, timeZone).replace(/ [AP]M$/, "")}${a.person ? ` · ${a.person.email}` : ""}`}</span>
+                          // UI-1 (EN858): the time and the service, never the person's email
+                          <span aria-hidden="true" className="max-w-full truncate tabular-nums">{[clock(a.startsAt, timeZone).replace(/ [AP]M$/, ""), cardDetail(a)].filter(Boolean).join(" · ")}</span>
                         )}
                         {a.payment?.chip && h >= 40 && (
                           <span aria-hidden="true" className="max-w-full truncate font-medium">{a.payment.chip}</span>
@@ -369,7 +371,7 @@ export function Agenda({ days, today, appointments, hours, nowIso, timeZone, fol
                     <b className="block truncate font-semibold">{a.contact?.name ?? a.title}</b>
                     <span className="meta flex min-w-0 items-center gap-1.5">
                       {a.calendar && <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: tint(a.calendar.color)["--c-sw"] }} />}
-                      <span className="truncate">{[a.calendar?.name ?? BOARD_WORDS.noCalendar, a.person?.email].filter(Boolean).join(" · ")}</span>
+                      <span className="truncate">{[a.calendar?.name ?? BOARD_WORDS.noCalendar, cardDetail(a)].filter(Boolean).join(" · ")}</span>
                     </span>
                   </span>
                   <span aria-hidden="true" className="flex flex-col items-end gap-1">

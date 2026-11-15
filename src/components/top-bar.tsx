@@ -22,14 +22,21 @@ import { currentClient, monogram, showDemoBadge, type SidebarClient } from "@/li
 // sign of which client the page acts on), Find anything and the Demo data badge; My tasks, the alerts and the account move into the sheet.
 // Each of those is mounted once, where it is shown (useWide), so there is one alerts poll and one live region.
 // `clients`: null when the shell read failed (the sheet's sidebar then keeps a client page's menu; everything else reads it as empty).
-export function TopBar({ email, clients, offer, owner, tasks }: { email: string; clients: SidebarClient[] | null; offer: boolean; owner: boolean; tasks: number | null }) {
+export function TopBar({ email, clients, offer, owner, tasks, navGroups }: {
+  email: string;
+  clients: SidebarClient[] | null;
+  offer: boolean;
+  owner: boolean;
+  tasks: number | null;
+  navGroups: Record<string, boolean>; // the menu's folded and opened groups (UI-1), for the sheet's menu
+}) {
   const pathname = usePathname();
   const listed = clients ?? [];
   const demo = showDemoBadge(pathname, listed);
   const wide = useWide();
   return (
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
-      <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} />
+      <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} navGroups={navGroups} />
       <BarTitle pathname={pathname} client={currentClient(pathname, listed)?.name} wide={wide} />
       <CommandPalette clients={listed} offer={offer} owner={owner} />
       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
@@ -131,6 +138,7 @@ function MobileNav({
   tasks,
   email,
   wide,
+  navGroups,
 }: {
   clients: SidebarClient[] | null;
   offer: boolean;
@@ -138,6 +146,7 @@ function MobileNav({
   tasks: number | null;
   email: string;
   wide: boolean;
+  navGroups: Record<string, boolean>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const foot = useRef<HTMLDivElement>(null);
@@ -185,7 +194,7 @@ function MobileNav({
           <X aria-hidden="true" />
         </Button>
         <div className="min-h-0 flex-1">
-          <SidebarContent clients={clients} rail={false} offer={offer} owner={owner} />
+          <SidebarContent clients={clients} rail={false} offer={offer} owner={owner} navGroups={navGroups} />
         </div>
         {/* below 768 px: My tasks, the alerts and the account live here; their popups open inside the sheet */}
         {!wide && (

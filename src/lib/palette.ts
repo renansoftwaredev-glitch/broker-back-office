@@ -92,20 +92,18 @@ function rank(entry: PaletteEntry, q: string): number | null {
   return null;
 }
 
-/** The entries that match the text, best first. The things to do are always offered (those that match first), so "New workflow" is one
- *  key away whatever was typed; with no text they are all there is. */
+/** The entries that match the text, best first. With no text the things to do are all there is; with text they are filtered like the rest
+ *  (UI-1, EN858: "lender" offers no unrelated action). */
 export function filterEntries(entries: PaletteEntry[], text: string): PaletteEntry[] {
   const q = text.trim().toLocaleLowerCase("en-US");
-  const actions = entries.filter((e) => e.group === "Do something");
-  if (!q) return actions;
-  const matched = entries
+  if (!q) return entries.filter((e) => e.group === "Do something");
+  return entries
     .flatMap((entry) => {
       const r = rank(entry, q);
       return r === null ? [] : [{ entry, r }];
     })
     .sort((a, b) => a.r - b.r)
     .map(({ entry }) => entry);
-  return [...matched, ...actions.filter((a) => !matched.includes(a))];
 }
 
 /** The entries in the palette's group order, each group at most `max` long. */

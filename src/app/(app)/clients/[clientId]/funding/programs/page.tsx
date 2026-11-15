@@ -5,14 +5,14 @@ import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { FilterForm } from "@/components/filter-form";
 import { LoadLenderDirectory } from "@/components/funding/lender-form";
-import { type ProgramCardData, ProgramRow } from "@/components/funding/program-card";
+import { FigureRow, type ProgramCardData, ProgramRow } from "@/components/funding/program-card";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, one, param, parseId, rows } from "@/lib/data/load";
 import { loadBroker } from "@/lib/data/lenders";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { formatCount, plural } from "@/lib/format";
-import { figureWords, gatesWords, packAnswers, PROGRAM_TABS, PROGRAM_WORDS, type ProgramTab, readGates, readQuestions } from "@/lib/funding/lenders";
+import { figureItems, gatesWords, packAnswers, PROGRAM_TABS, PROGRAM_WORDS, type ProgramTab, readGates, readQuestions } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 import { rankPrograms } from "@/lib/funding/programs";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -22,9 +22,9 @@ import { localDate } from "@/lib/time";
 export const metadata = { title: "Programs" };
 
 // The program hub of a funding client (Funding Task 22, spec §5.2): every lender program loaded from the research, in three groups by
-// their entry gates against the broker's computed figures, "Open now", "Gates not published" and "Not yet" (each gap in words, no
-// score), programs covering more of the funding pack's products first. Each card has its application pack. Funding clients only; any
-// other client gets a 404. Owners and admins load the programs (Task 21's loadLenderDirectory, carry 1). The lender hub must be on the
+// their entry gates (on screen "requirements", UI-1) against the broker's computed figures, "Open now", "Requirements not published" and
+// "Not yet" (each gap in words, no score), programs covering more of the funding pack's products first. Each card has its application
+// pack. Funding clients only; any other client gets a 404. Owners and admins load the programs (Task 21's loadLenderDirectory, carry 1). The lender hub must be on the
 // client's plan (plans spec §9.4): otherwise the locked page. Task 98-3d: the page says once, at the top, what starting an application
 // does, and an empty "Open now" says what to do. Its review m2: one group at a time in tabs with counts and a search (the Lenders pattern),
 // each program one row whose details open in place; `?program=` (where "see how to join" leads) opens that program's tab and details.
@@ -109,17 +109,11 @@ export default async function ProgramsPage({ params, searchParams }: PageProps<"
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <PageHeader
-        title="Programs"
-        intro={PROGRAM_WORDS.intro}
-        meta={
-          <>
-            <span className="text-foreground">Your figures: {figureWords(broker.figures)}.</span> Computed from the deals, submissions and lenders here, never
-            typed; the rest is on the {profile}.
-          </>
-        }
-        actions={powers.admin && <LoadLenderDirectory clientId={client.id} compact />}
-      />
+      <PageHeader title="Programs" intro={PROGRAM_WORDS.intro} actions={powers.admin && <LoadLenderDirectory clientId={client.id} compact />} />
+      {/* UI-1 (EN858): the figures programs read, as one compact summary row */}
+      <section aria-label="Your figures" className="border-y py-3">
+        <FigureRow figures={figureItems(broker.figures)}>Your figures, computed from the records here; the rest is on the {profile}.</FigureRow>
+      </section>
       {programs.length === 0 ? (
         <p className="card meta px-5 py-4">No programs yet.{powers.admin ? " Load them from the research with the button above." : " An owner or admin loads them from the research."}</p>
       ) : (
@@ -167,7 +161,7 @@ export default async function ProgramsPage({ params, searchParams }: PageProps<"
               {/* the columns' names for a wide screen; each row says its own figures in words */}
               <div aria-hidden="true" className="hidden gap-x-5 border-b px-5 py-2.5 text-[0.78125rem] font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.6fr)_8.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)]">
                 <span className="pl-5">Program and lender</span>
-                <span>Entry gates</span>
+                <span>Requirements</span>
                 <span>Products (from the research)</span>
                 <span>Application</span>
               </div>
@@ -186,7 +180,7 @@ export default async function ProgramsPage({ params, searchParams }: PageProps<"
               <p className="font-medium">{PROGRAM_WORDS.noneOpen}</p>
               <p className="meta">
                 {notYet.length > 0 ? `The ${notYet.length === 1 ? "program" : `${notYet.length} programs`} under Not yet each say what is missing. ` : ""}
-                Gates that read your figures change once the {profile} or the funded deals here do.
+                Requirements that read your figures change once the {profile} or the funded deals here do.
               </p>
             </div>
           ) : (

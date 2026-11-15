@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Check, ChevronsUpDown } from "lucide-react";
+import { Building2, Check, ChevronDown, ChevronsUpDown } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, type NavItem } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, hasAudits, NAV_COOKIE, type NavItem, navCookie, readNavCookie } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, menuClientId, monogram, type SidebarClient, switcherClients } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
@@ -20,13 +20,15 @@ import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
 // `offer`: the user is an owner or admin somewhere, so Plans and prices, Team, Audit log and State rules are there.
 // `owner`: the user is an owner somewhere, so Incidents is there too (owners only, Funding Task 17).
 // `clients`: null when the shell read failed (an unknown list, not an empty one: fix round 1, M2).
-export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[] | null; offer: boolean; owner: boolean }) {
+// `navGroups`: the groups the person folded or opened (UI-1, EN858: the nav-groups cookie, read by the layout so the menu is drawn as they
+// left it).
+export function AppSidebar({ clients, offer, owner, navGroups }: { clients: SidebarClient[] | null; offer: boolean; owner: boolean; navGroups: Record<string, boolean> }) {
   return (
     // The column stretches to the page's full height (its ink reaches the bottom of a long page); the menu inside stays in view as the page
     // scrolls.
     <aside className="hidden w-18 shrink-0 self-stretch border-r border-sidebar-border bg-sidebar md:block xl:w-64">
       <div className="sticky top-0 h-dvh">
-        <SidebarContent clients={clients} rail offer={offer} owner={owner} />
+        <SidebarContent clients={clients} rail offer={offer} owner={owner} navGroups={navGroups} />
       </div>
     </aside>
   );
@@ -80,8 +82,28 @@ function useShellCount(what: keyof typeof ASK, id: number | undefined, pathname:
   return on && count && count.id === id ? count.n : 0;
 }
 
-export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[] | null; rail: boolean; offer: boolean; owner: boolean }) {
+// The menu's folded and opened groups, kept where the layout reads them (UI-1).
+function keepFolds(state: Record<string, boolean>) {
+  document.cookie = navCookie(state);
+}
+
+export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
+  clients: SidebarClient[] | null;
+  rail: boolean;
+  offer: boolean;
+  owner: boolean;
+  navGroups: Record<string, boolean>;
+}) {
   const pathname = usePathname();
+  // UI-1 (EN858): the folded and opened groups, from the cookie as it is now once in the browser (the sheet mounts again after a change)
+  const [folds, setFolds] = useState(() =>
+    typeof document === "undefined" ? navGroups : readNavCookie(document.cookie.split("; ").find((c) => c.startsWith(`${NAV_COOKIE}=`))?.slice(NAV_COOKIE.length + 1)),
+  );
+  const toggle = (label: string, open: boolean) => {
+    const next = { ...folds, [label]: open };
+    setFolds(next);
+    keepFolds(next);
+  };
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
   const named = clientIdIn(pathname);
@@ -123,25 +145,38 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
       : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true })
           .map((g) => ({ label: g.label, items: clientNav(g.items, client).map(draw) }))
           .filter((g) => g.items.length > 0);
+  const links = groups.reduce((n, g) => n + g.items.length, 0);
   return (
-    <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
+    // UI-1 (EN858): tighter than before (rows of 32 px, smaller gaps), so with its long groups folded a funding client's menu fits 1366x768
+    <div ref={root} className="flex h-full min-h-0 flex-col gap-3 bg-sidebar px-3 py-3 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
       <Logo rail={rail} />
       {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
       {/* Task DS-4: no demo prospect's client is listed (switcherClients) */}
       <ClientSwitcher clients={switcherClients(listed, client)} current={client} rail={rail} menuContainer={rail ? undefined : root} />
-      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-3">
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-2">
         {/* Only the groups scroll. `relative`: the labels kept for screen readers (sr-only, absolutely placed) stay inside this box, so they
             neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours,
             its thumb the muted ink (about 6.7:1; fix round 1, I2: a control the page styles needs 3:1 to be seen). */}
-        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-muted)_transparent] [scrollbar-width:thin]">
-          {groups.map((group) => (
-            // the top group has no heading on screen; screen readers still hear a name for its list
-            <NavGroupList key={group.label ?? "top"} label={group.label ?? (id === undefined ? "Agency" : "Start")} quiet={group.label === null} items={group.items} rail={rail} />
-          ))}
+        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-muted)_transparent] [scrollbar-width:thin]">
+          {groups.map((group) =>
+            group.label === null ? (
+              // the top group has no heading on screen; screen readers still hear a name for its list
+              <NavGroupList key="top" label={id === undefined ? "Agency" : "Start"} quiet items={group.items} rail={rail} />
+            ) : (
+              <NavGroupList
+                key={group.label}
+                label={group.label}
+                items={group.items}
+                rail={rail}
+                open={groupOpen(group.label, folds, links, group.items.some((item) => item.current))}
+                onToggle={(open) => toggle(group.label!, open)}
+              />
+            ),
+          )}
         </div>
         {/* Pinned at the bottom of a client's menu, outside the scroll (QA-1 G3): its Settings, and Agency HQ, which leaves the client. */}
         {id !== undefined && (
-          <div className={cn("relative shrink-0 border-t border-sidebar-border pt-3", rail && "max-xl:pt-4")}>
+          <div className={cn("relative shrink-0 border-t border-sidebar-border pt-2", rail && "max-xl:pt-4")}>
             <NavGroupList label="Settings and agency" quiet items={clientFooter(id).map(draw)} rail={rail} />
           </div>
         )}
@@ -244,15 +279,49 @@ function ClientSwitcher({
   );
 }
 
-// A group of the menu: a list named by its heading. `quiet`: the heading is for screen readers only (the top group, the pinned items).
-function NavGroupList({ label, items, rail, quiet = false }: { label: string; items: Item[]; rail: boolean; quiet?: boolean }) {
+// A group of the menu: a list named by its heading. `quiet`: the heading is for screen readers only (the top group, the pinned items). A named
+// group's heading is a button that folds and opens it (UI-1, EN858: `open`, `onToggle`); folded, it shows what waits inside. On the icon
+// rail (768 to 1279 px) every group is open and its button is gone: the list keeps its name.
+function NavGroupList({ label, items, rail, quiet = false, open = true, onToggle }: {
+  label: string;
+  items: Item[];
+  rail: boolean;
+  quiet?: boolean;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
+}) {
   const id = useId();
+  const waiting = items.reduce((n, item) => n + (item.count ?? 0), 0);
   return (
     <div className={cn(rail && "max-xl:not-first:border-t max-xl:not-first:border-sidebar-border max-xl:not-first:pt-4")}>
-      <p id={id} className={cn("px-3 pb-1.5 text-xs font-medium tracking-wide text-sidebar-muted uppercase", rail && "max-xl:sr-only", quiet && "sr-only")}>
-        {label}
-      </p>
-      <ul aria-labelledby={id} className="flex flex-col gap-0.5">
+      {quiet || !onToggle ? (
+        <p id={id} className={cn("px-3 pb-1 text-xs font-medium tracking-wide text-sidebar-muted uppercase", rail && "max-xl:sr-only", quiet && "sr-only")}>
+          {label}
+        </p>
+      ) : (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={`${id}-list`}
+          onClick={() => onToggle(!open)}
+          className={cn(
+            "flex h-6 w-full items-center gap-1.5 rounded-md px-3 text-left text-xs font-medium tracking-wide text-sidebar-muted uppercase transition-colors hover:text-sidebar-foreground",
+            rail && "max-xl:hidden",
+          )}
+        >
+          <span id={id}>{label}</span>
+          {!open && waiting > 0 && (
+            <>
+              <span aria-hidden="true" className="rounded-full bg-sidebar-primary px-1.5 text-xs leading-5 font-semibold tracking-normal text-sidebar normal-case">
+                {waiting}
+              </span>
+              <span className="sr-only"> ({waiting} waiting)</span>
+            </>
+          )}
+          <ChevronDown aria-hidden="true" className={cn("ml-auto size-3.5 shrink-0 transition-transform", !open && "-rotate-90")} />
+        </button>
+      )}
+      <ul id={`${id}-list`} aria-labelledby={id} className={cn("flex flex-col", !open && "hidden", !open && rail && "max-xl:flex")}>
         {items.map((item) => (
           <li key={item.href}>
             <NavLink item={item} rail={rail} />
@@ -265,7 +334,7 @@ function NavGroupList({ label, items, rail, quiet = false }: { label: string; it
 
 function NavLink({ item: { href, label, icon: Icon, current, count, countWords }, rail }: { item: Item; rail: boolean }) {
   const className = cn(
-    "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
+    "flex h-8 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
     current
       ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_var(--sidebar-border)]"
       : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",

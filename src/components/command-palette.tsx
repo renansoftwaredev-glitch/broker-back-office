@@ -321,13 +321,11 @@ export function CommandPalette({ clients, offer, owner }: { clients: SidebarClie
   );
 }
 
-/** A button elsewhere on the page that opens the palette (Home's "Find anything"). `kbd`: show the shortcut beside the words. */
-export function OpenPaletteButton({ className, children, kbd = false }: { className?: string; children: React.ReactNode; kbd?: boolean }) {
-  const mac = useMac();
+/** A button elsewhere on the page that opens the palette (Home's "Where things are"). */
+export function OpenPaletteButton({ className, children }: { className?: string; children: React.ReactNode }) {
   return (
     <button type="button" onClick={openPalette} aria-keyshortcuts="Control+K Meta+K /" className={className}>
       {children}
-      {kbd && <Kbd className="max-md:hidden">{mac ? "⌘K" : "Ctrl K"}</Kbd>}
     </button>
   );
 }

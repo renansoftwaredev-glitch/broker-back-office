@@ -1,7 +1,9 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
 import { canManageBilling, getClaims, getDemoProspectClientIds, getShell, getTrifectaClientIds } from "@/lib/data/load";
+import { NAV_COOKIE, readNavCookie } from "@/lib/nav";
 import { toEntitlements } from "@/lib/plans/entitlements";
 import { toSidebarClients } from "@/lib/shell";
 
@@ -10,7 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The shell's reads (one rpc, Task 99) start with the claims check, not after it: they go through row-level security (which needs aal2), so
   // a session without full MFA reads nothing, and nothing is rendered before the redirects below. The pages of this render take their
   // client, roles and plan from the same answer (getShell).
-  const [data, shell] = await Promise.all([getClaims(), getShell()]);
+  const [data, shell, jar] = await Promise.all([getClaims(), getShell(), cookies()]);
   if (!data) redirect("/login");
   if (data.claims.aal !== "aal2") redirect("/mfa");
 
@@ -47,6 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         return new Set<number>();
       })
     : new Set<number>();
+  const navGroups = readNavCookie(jar.get(NAV_COOKIE)?.value);
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
     const agency = agencyOf.get(client.id);
@@ -64,9 +67,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </a>
       <div className="flex flex-1">
         {/* null: the shell read failed, so the list is unknown, not empty (a client page keeps its menu: QA-1 fix round 1, M2) */}
-        <AppSidebar clients={shell ? sidebarClients : null} offer={offer} owner={owner} />
+        {/* UI-1 (EN858): the menu's groups as the person folded or opened them */}
+        <AppSidebar clients={shell ? sidebarClients : null} offer={offer} owner={owner} navGroups={navGroups} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar email={data.claims.email ?? "Account"} clients={shell ? sidebarClients : null} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} />
+          <TopBar email={data.claims.email ?? "Account"} clients={shell ? sidebarClients : null} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} navGroups={navGroups} />
           {/* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). A utility, so it wins
               over pb-10 (as a component rule it never applied: QA-1 G20). */}
           <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none max-md:has-[[data-pinned-bar]]:pb-24 md:px-8">

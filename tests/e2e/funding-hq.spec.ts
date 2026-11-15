@@ -433,6 +433,8 @@ test.describe.serial("Funding HQ", () => {
     // the sentence counts for a member without the money grant; the facts name the stuck file's days in its stage (C437)
     await expect(staff.getByRole("heading", { level: 2, name: `1 file funded so far in ${monthName()}.` })).toBeVisible();
     await expect(headline(staff)).toContainText("1 file is open. One has sat 10 days in Docs Needed.");
+    // UI-1 (EN858): the open files' count opens them, on the Business funding board
+    await expect(headline(staff).getByRole("link", { name: "1 file", exact: true })).toHaveAttribute("href", `/clients/${clientId}/pipelines?pipeline=${businessFunding()}`);
     await expect(stop(staff, "Documents")).toContainText("1 stuck, 10 days");
     await expect(stop(staff, "Documents")).toHaveAccessibleName(/^Phase 2 of 6, Documents, needs you: 1 open file/);
     // the stuck file is a card of Needs you, with one button to the file

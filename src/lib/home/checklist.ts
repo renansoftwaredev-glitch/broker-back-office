@@ -63,7 +63,7 @@ export function clientChecklist(clientId: number, facts: ClientFacts): Checklist
     {
       key: "email",
       title: "Choose who emails come from",
-      sentence: "Connect Google or Resend so emails come from your business.",
+      sentence: "Connect your Google account or another email service so emails come from your business.", // UI-1: no vendor named
       time: "About 5 minutes",
       done: facts.email,
       action: { label: "Choose a sender", href: `${base}/settings/connections` },

@@ -55,7 +55,8 @@ export type HeadlineFacts = {
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
 export type ActionKey = "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "invoice_fee" | "call" | "email" | "programs" | "missing" | "application";
 export type HeadlineAction = { key: ActionKey; label: string };
-export type Part = { text: string; strong?: true };
+// `href`: the part is a link there (Funding HQ's open files, UI-1)
+export type Part = { text: string; strong?: true; href?: string };
 
 const COUNT_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

@@ -14,6 +14,24 @@ import { formatDateTime } from "@/lib/format";
 import { BEFORE_SUBMITTED, dayWords, followUpWords, NOT_STATED, type PackAnswer, PRODUCTS_HEADING, PROGRAM_WORDS, replyWords } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 
+// The broker's computed figures (figureItems) as one compact summary row (UI-1, EN858): each label and its value side by side, wrapping on
+// a narrow screen; `children`: a short note under it.
+export function FigureRow({ figures, children }: { figures: [string, string][]; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5 text-sm">
+        {figures.map(([label, value]) => (
+          <div key={label} className="flex items-baseline gap-1.5">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="font-semibold tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {children && <p className="meta">{children}</p>}
+    </div>
+  );
+}
+
 export type ProgramCardData = {
   id: number;
   key: string;
@@ -37,7 +55,7 @@ const https = (url: string | null): url is string => url !== null && /^https:\/\
 const link = "underline underline-offset-4 hover:no-underline [overflow-wrap:anywhere]";
 
 // One program on the hub as a row (Funding Task 22, spec §5.2; Task 98-3 review m2): its name (a button that opens its details in place),
-// its lender with the lender's status words, how many of its entry gates are met, the products the research lists for its lender (never
+// its lender with the lender's status words, how many of its requirements (entry gates) are met, the products the research lists for its lender (never
 // claimed for the program's own page, Task 19 M3) and its application (Start, then its tracker deal and Mark submitted). The details: what is
 // missing in words, its source and the day it was last verified, the stated reply time or "not stated", how to apply and the application
 // pack (the products are on the row). Its id is the anchor "see how to join" links to from other pages (with ?program=, which opens it);
@@ -48,7 +66,7 @@ export function ProgramRow({ clientId, timeZone, canOpen, kit, program: p, gates
   canOpen: boolean;
   kit: { id: number; file_name: string }[];
   program: ProgramCardData;
-  gates: string; // "2 of 4 gates met", "Every gate met" or "Gates not published"
+  gates: string; // "2 of 4 requirements met", "Every requirement met" or "Requirements not published"
   open?: boolean;
 }) {
   const [open, setOpen] = useState(initial);

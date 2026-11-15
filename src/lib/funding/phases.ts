@@ -82,6 +82,23 @@ export function fileStagePhase(pipeline: string, key: string, kind: string, orde
   return before.map((s) => stagePhase(pipeline, s.key)).findLast((p) => p !== null) ?? "apply";
 }
 
+// The board's columns under the route (UI-1, EN858): the stages in order, in runs of one phase each (fileStagePhase, so a stage a client
+// added sits with the stage before it), each run named by its phase; the lost stages, in none, under "Lost". null: not a route pipeline.
+export function phaseGroups<S extends { key: string; kind: string }>(pipeline: string, stages: readonly S[]): { phase: Phase | null; name: string; stages: S[] }[] | null {
+  if (!isRoutePipeline(pipeline)) return null;
+  const groups: { phase: Phase | null; name: string; stages: S[] }[] = [];
+  for (const stage of stages) {
+    const phase = fileStagePhase(pipeline, stage.key, stage.kind, stages);
+    const last = groups.at(-1);
+    if (last && last.phase === phase) last.stages.push(stage);
+    else groups.push({ phase, name: phase ? PHASE_NAMES[phase] : "Lost", stages: [stage] });
+  }
+  return groups;
+}
+
+// Where a file sits in words (UI-1): the phase first, the stage as its detail ("Apply · New Application"); a lost stage by its own name.
+export const stageWords = (phase: Phase | null, stage: string): string => (phase ? `${PHASE_NAMES[phase]} · ${stage}` : stage);
+
 // The deal page's current phase: the records first, a phase they prove done handing over to the next one; a stage the staff moved further
 // on wins, so a phase they work in is never ahead of the route (the stage rail above still shows the stage itself). null: lost. `stage`
 // null: no phase from the stage, so the records alone.

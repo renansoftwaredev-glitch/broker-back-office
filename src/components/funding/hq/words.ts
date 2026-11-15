@@ -35,7 +35,7 @@ export const HQ_WORDS = {
   periodRefused: "Those dates could not be read as a period, so the scorecard shows Jan 1 to today.",
   noLenders: "No lender to show yet. Lenders you add show here.",
   moneyHidden: "Commission columns show only to people with money access.",
-  joinLead: "Its entry gates match your broker profile.",
+  joinLead: "Its requirements match your broker profile.", // UI-1 (EN858): the word Programs uses
   join: "Start the application",
   joinNone: "No program is open to you now. Programs says what each one still needs.",
   noHub: "The route, the commissions and the lender scorecard come with the lender hub, which is not on this client's plan.",
@@ -92,15 +92,16 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
 /**
  * The facts line, from the route only, a part with no data left out: the open files and the dollars asked; the oldest stuck file (C437:
  * "has sat N days in <stage>" only when the stage is among its reasons, else the needs-you card's words for its first reason); the newest
- * late commission, which the route gives money-grant holders only.
+ * late commission, which the route gives money-grant holders only. `filesHref`: where the open files' count links (UI-1, EN858: the Business
+ * funding board).
  */
-export function headlineFacts(clientId: number, route: HqRoute): Part[][] {
+export function headlineFacts(clientId: number, route: HqRoute, filesHref?: string): Part[][] {
   const { files, asked_cents: asked } = route.open;
   const lines: Part[][] = [
     files === 0
       ? [{ text: "No files are open." }]
       : [
-          { text: plural(files, "file"), strong: true },
+          { text: plural(files, "file"), strong: true, ...(filesHref ? { href: filesHref } : {}) },
           { text: ` ${files === 1 ? "is" : "are"} open` },
           ...(asked > 0 ? [{ text: " with " }, { text: usd(asked), strong: true as const }, { text: " asked" }] : []),
           { text: "." },

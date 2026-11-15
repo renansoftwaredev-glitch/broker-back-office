@@ -291,7 +291,8 @@ test.describe.serial("find your way", () => {
     const results = dialog.getByRole("listbox", { name: "Results" });
     await expect(results.getByRole("group", { name: "Contacts" }).getByRole("option", { name: /Marcus Lindqvist/ })).toBeVisible();
     await expect(results.getByRole("group", { name: "Deals" }).getByRole("option", { name: /Marcus web lead/ })).toBeVisible();
-    await expect(results.getByRole("group", { name: "Do something" }).getByRole("option", { name: /New workflow/ })).toBeVisible();
+    // UI-1 (EN858): the things to do are filtered by the words too, so "mar" offers none of them
+    await expect(results.getByRole("group", { name: "Do something" })).toHaveCount(0);
     // the first option is the active one; Enter opens the contact
     await expect(box).toHaveAttribute("aria-activedescendant", (await results.getByRole("option").first().getAttribute("id"))!);
     await expect(results.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
@@ -316,7 +317,54 @@ test.describe.serial("find your way", () => {
     await expect(dialog).toBeVisible();
     await box.fill("tags");
     await expect(results.getByRole("option", { name: /^Tags Settings · Sales setup/ })).toBeVisible();
+    // UI-1: a word that names a thing to do offers it, and only it
+    await box.fill("workflow");
+    await expect(results.getByRole("group", { name: "Do something" }).getByRole("option")).toHaveText([/^New workflow/]);
     await page.keyboard.press("Escape");
+  });
+
+  // UI-1 (EN858): at 1366x768 a funding client's whole menu shows without scrolling: rows of 32 px, and Automate and Get paid start folded;
+  // a group folds and opens with its heading, the choice is kept across pages and reloads, and every target stays at least 24 px
+  test("the menu fits a 1366x768 laptop; its groups fold and remember it", async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await loginWithMfa(page);
+    await page.context().clearCookies({ name: "nav-groups" });
+    await page.goto(`/clients/${fundingId}`);
+    await hydrated(page);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const scrolls = () => nav.evaluate((el) => (el.firstElementChild as HTMLElement).scrollHeight > (el.firstElementChild as HTMLElement).clientHeight);
+    const group = (name: string) => nav.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(await scrolls()).toBe(false);
+    for (const name of ["Funding", "Customers"]) await expect(group(name)).toHaveAttribute("aria-expanded", "true");
+    for (const name of ["Automate", "Get paid"]) await expect(group(name)).toHaveAttribute("aria-expanded", "false");
+    await expect(nav.getByRole("link", { name: "Workflows", exact: true })).toBeHidden();
+    await expect(nav.getByRole("link", { name: "Agency HQ", exact: true })).toBeInViewport();
+    const smallest = await nav.evaluate((el) => Math.min(...[...el.querySelectorAll("a, button")].map((a) => a.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => Math.min(r.width, r.height))));
+    expect(smallest).toBeGreaterThanOrEqual(24);
+    await axe(page);
+    // opened, Automate stays open on the next page and after a reload; folded again, so does that
+    await group("Automate").click();
+    await expect(group("Automate")).toHaveAttribute("aria-expanded", "true");
+    await nav.getByRole("link", { name: "Workflows", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/workflows$`));
+    await page.reload();
+    await hydrated(page);
+    await expect(group("Automate")).toHaveAttribute("aria-expanded", "true");
+    await group("Funding").click();
+    await expect(nav.getByRole("link", { name: "Funding HQ", exact: true })).toBeHidden();
+    await page.goto(`/clients/${fundingId}/contacts`);
+    await hydrated(page);
+    await expect(group("Funding")).toHaveAttribute("aria-expanded", "false");
+    await group("Funding").click();
+    await expect(nav.getByRole("link", { name: "Funding HQ", exact: true })).toBeVisible();
+    // the HVAC client's shorter menu and the agency's start open, and fit too
+    await page.context().clearCookies({ name: "nav-groups" });
+    for (const path of [`/clients/${clientId}`, "/hq"]) {
+      await page.goto(path);
+      await hydrated(page);
+      expect(await scrolls(), path).toBe(false);
+      await expect(nav.getByRole("button", { expanded: false }), path).toHaveCount(0);
+    }
   });
 
   test("at 390 px the bar names the client in full; My tasks, the alerts and the account are in the menu sheet", async ({ page }) => {

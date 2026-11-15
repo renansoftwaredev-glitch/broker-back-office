@@ -141,6 +141,31 @@ export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean })
   ];
 }
 
+// ---- Folding (UI-1, EN858): each named group of the menu folds and unfolds, and the person's choice is kept in one cookie for a year, so the
+// server draws the menu as they left it. With no choice, a group holding the page is open, and a long client menu (more than FOLD_ABOVE links
+// above Settings: a funding client's, Trifecta's own) starts with Automate and Get paid folded, so the whole menu fits a 1366x768 laptop.
+export const NAV_COOKIE = "nav-groups";
+const FOLD_ABOVE = 13;
+const FOLDED_WHEN_LONG = ["Automate", "Get paid"];
+
+/** Whether a named group is open: the person's choice (`saved`), else open when it holds the page or the menu is short. */
+export const groupOpen = (label: string, saved: Record<string, boolean>, links: number, holdsPage: boolean): boolean =>
+  saved[label] ?? (holdsPage || links <= FOLD_ABOVE || !FOLDED_WHEN_LONG.includes(label));
+
+/** The cookie's value as written by navCookie (URL-encoded or not): group label to open; anything else is dropped. */
+export function readNavCookie(raw: string | undefined): Record<string, boolean> {
+  try {
+    const value: unknown = JSON.parse(raw?.startsWith("%") ? decodeURIComponent(raw) : (raw ?? ""));
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([, open]) => typeof open === "boolean")) as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+/** The Set-Cookie line (document.cookie) that keeps the choices. */
+export const navCookie = (state: Record<string, boolean>): string => `${NAV_COOKIE}=${encodeURIComponent(JSON.stringify(state))}; Path=/; Max-Age=31536000; SameSite=Lax`;
+
 /** "page" on the item's own page; "true" on a page it is the menu home of; undefined elsewhere. */
 export function currentOf(item: Pick<NavItem, "href" | "below" | "also">, pathname: string): "page" | "true" | undefined {
   if (pathname === item.href) return "page";

@@ -494,6 +494,9 @@ test.describe.serial("the funding deal page as a route", () => {
     test.setTimeout(120_000); // several saves and reloads; the step-up waits for the next 30-second code
     const page = await open("owner", deals.review);
     await expect(page.getByRole("heading", { level: 2, name: "Statements are in. Read them next." })).toBeVisible(); // statement-4 and 5 unread
+    // UI-1 (EN858): a move that leaves the phase names the phase it goes to
+    await expect(page.getByText(/^Review · In Review, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move to Lenders · Matching", exact: true })).toBeVisible();
     const reviewPhase = phase(page, "Review");
     await expect(reviewPhase).toContainText(`$84,200true monthly revenue, ${monthSpan(months[1]!, months[3]!)}`);
     await expect(reviewPhase).toContainText("Read from 3 statements. A person confirms each number before a lender sees it.");
@@ -914,6 +917,11 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Apply: Send the application, from the headline to the header's panel", async () => {
     const page = await open("owner", deals.apply);
     await expect(page.getByRole("heading", { level: 2, name: "Application started. Dana signs next." })).toBeVisible();
+    // UI-1 (EN858): one vocabulary: the header says the phase first and the stage as its detail, the move names where the deal goes in
+    // the same words, and no stage bar sits under the header (the route shows the progress)
+    await expect(page.getByText(/^Apply · New Application, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move to Pre-qualified", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Where this deal is" })).toHaveCount(0);
     const send = page.getByRole("region", { name: "Application started. Dana signs next." }).getByRole("link", { name: "Send the application", exact: true });
     await expect(send).toHaveAttribute("href", "#panel-application");
     await send.click();
@@ -953,8 +961,9 @@ test.describe.serial("the funding deal page as a route", () => {
     const route = page.getByRole("list", { name: "The file's route: closed" });
     await expect(route.locator('li[aria-current="step"]')).toHaveCount(0);
     expect(await states(page)).toEqual(Array(6).fill("closed"));
-    // Task QF-2 (QA-1 F3): made at Changed Mind with no move, so the stage rail reads no stage as done, never every open stage
-    await expect(page.getByRole("region", { name: "Where this deal is" }).getByText("(done)")).toHaveCount(0);
+    // UI-1 (EN858): a lost stage is in no phase, so the header names the stage alone; no stage bar (QF-2's rail stays on other deals)
+    await expect(page.getByText(/^Changed Mind, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Where this deal is" })).toHaveCount(0);
     for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Funded"])
       await expect(phase(page, area).getByRole("button", { name: `Open ${area}` })).toHaveAttribute("aria-expanded", "false");
     await expect(phase(page, "Funded")).toContainText("Closed before funding.");
@@ -968,19 +977,5 @@ test.describe.serial("the funding deal page as a route", () => {
     await noSideways(page);
     await axe(page);
     await shot(page, "lost-390");
-
-    // QF-2 review M1 (QA-1 F3): moved to Changed Mind from the third open stage, the lost file is done only before that stage, never through it
-    const stages = localQuery<{ id: number; name: string }>(
-      `select s.id, s.name from public.pipeline_stages s join public.opportunities o on o.pipeline_id = s.pipeline_id where o.id = ${deals.lost} and s.kind = 'open' order by s.position, s.id`,
-    );
-    localQuery(
-      `insert into public.activities (client_id, contact_id, opportunity_id, type, body)
-       select client_id, contact_id, id, 'stage_change', jsonb_build_object('from_stage_id', ${stages[2]!.id}, 'to_stage_id', stage_id) from public.opportunities where id = ${deals.lost} returning id`,
-    );
-    await open("owner", deals.lost);
-    const rail = page.getByRole("region", { name: "Where this deal is" });
-    await expect(rail.getByText("(done)")).toHaveCount(2);
-    for (const name of [stages[0]!.name, stages[1]!.name]) await expect(rail.getByRole("listitem").filter({ hasText: name }).first()).toContainText("(done)");
-    await expect(rail.getByRole("listitem").filter({ hasText: stages[2]!.name }).first()).not.toContainText("(done)");
   });
 });

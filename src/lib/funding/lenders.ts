@@ -1,7 +1,7 @@
 // The words and fields of the lender screens (Funding Task 21, spec §5.3). Pure: the lender pages, their forms and the actions import it.
 // A code (a class, a status, a channel, a criterion column) never reaches a screen as itself: each one has its words here, and what a
 // lender or an agreement does not state reads "not stated", never a market figure (spec §5.3; DL §4.2).
-import { dayWords, formatMoney, plural } from "@/lib/format";
+import { dayWords, formatCount, formatMoney, plural } from "@/lib/format";
 import { dollarsText } from "@/lib/money";
 import { pct, usd } from "@/lib/proposals/figure";
 import { isRecord } from "@/lib/record";
@@ -259,11 +259,11 @@ export const CRITERIA_COLUMNS =
 // The hub's own words; each passes claimProblems (a test checks). Gaps are gateGap's sentences, unchanged.
 export const PROGRAM_WORDS = {
   // the page's one help sentence (Task 98-3d, its review m2: one sentence): what starting an application does, said once, not on every row
-  intro: "Lender programs from the research, by whether your figures meet their entry gates; starting an application tracks it as a deal and marks its lender as applying.",
+  intro: "Lender programs from the research, by whether your figures meet their requirements; starting an application tracks it as a deal and marks its lender as applying.",
   open: "Open now",
-  notPublished: "Gates not published",
+  notPublished: "Requirements not published", // UI-1 (EN858): "Requirements", never "gates", in the tabs and the cells
   notYet: "Not yet",
-  noneOpen: "No program has every gate met yet.",
+  noneOpen: "No program has every requirement met yet.",
   none: "None.",
   missing: "What is missing",
   start: "Start the application",
@@ -273,7 +273,7 @@ export const PROGRAM_WORDS = {
   kitAsked: "Documents it asks for",
   kitFiles: "Broker kit files, each its own download (every download is recorded)",
   noKit: "No broker kit files yet — add them on the broker profile",
-  everyGate: "Every gate met",
+  everyGate: "Every requirement met",
   details: "Details",
 } as const;
 
@@ -284,9 +284,9 @@ export const PROGRAM_TABS: { key: ProgramTab; words: string }[] = [
   { key: "not-published", words: PROGRAM_WORDS.notPublished },
   { key: "not-yet", words: PROGRAM_WORDS.notYet },
 ];
-// "2 of 4 gates met" for a program with unmet gates; every gate met; or none published.
+// "2 of 4 requirements met" for a program with unmet requirements (its gates); every requirement met; or none published.
 export const gatesWords = (tab: ProgramTab, met: number, total: number) =>
-  tab === "open" ? PROGRAM_WORDS.everyGate : tab === "not-published" ? PROGRAM_WORDS.notPublished : `${met} of ${total} gates met`;
+  tab === "open" ? PROGRAM_WORDS.everyGate : tab === "not-published" ? PROGRAM_WORDS.notPublished : `${met} of ${total} requirements met`;
 export const PRODUCTS_HEADING = "Products this lender offers (from the research)";
 export const NOT_ON_FILE = "Not on file yet — add it on the broker profile";
 export const FUNDED_30D_LABEL = "Total funded in the last 30 days (all lenders)";
@@ -303,15 +303,15 @@ export function followUpWords(hours: number | null, text: string | null): string
   return `Adds a follow-up task due in ${NO_REPLY_BUSINESS_DAYS} business days, at 5 pm (reply time: ${replyWords(hours, text)}).`;
 }
 
-// The broker's computed figures on one line (spec §5.2): never typed.
-export const figureWords = (f: BrokerFigures) =>
-  [
-    `Months in business ${f.monthsInBusiness ?? "not on file"}`,
-    `Funded in the last 30 days ${usd(f.funded30dCents)}`,
-    `in 90 days ${usd(f.funded90dCents)}`,
-    `Submissions in the last 30 days ${f.submissions30d}`,
-    `Lender relationships ${f.lenderRelationships}`,
-  ].join(" · ");
+// The broker's computed figures (spec §5.2), never typed, as labels and values: one compact summary row on Programs and the broker profile
+// (UI-1, EN858).
+export const figureItems = (f: BrokerFigures): [string, string][] => [
+  ["Months in business", f.monthsInBusiness === null ? "Not on file" : formatCount(f.monthsInBusiness)],
+  ["Funded, last 30 days", usd(f.funded30dCents)],
+  ["Funded, last 90 days", usd(f.funded90dCents)],
+  ["Submissions, last 30 days", formatCount(f.submissions30d)],
+  ["Lender relationships", formatCount(f.lenderRelationships)],
+];
 
 const GATE_KINDS: readonly string[] = ["months_in_business", "monthly_funded_volume_cents", "monthly_submissions", "insurance", "secure_site"];
 // A gate this page cannot read is never met: gateGap says "has a requirement that is not a number".

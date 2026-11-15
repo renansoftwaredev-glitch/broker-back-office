@@ -171,7 +171,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
   return (
     <div className="flex min-w-0 flex-col gap-7">
       <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
-      <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route)} route={route} boardHref={boardHref} />
+      {/* UI-1 (EN858): the open files' count opens the Business funding board */}
+      <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route, `/clients/${id}/pipelines${pipelineId === null ? "" : `?pipeline=${pipelineId}`}`)} route={route} boardHref={boardHref} />
       {await needsList([...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no file is stuck and no lender needs upkeep.")}
       <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
         {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}

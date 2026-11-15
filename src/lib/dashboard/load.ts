@@ -18,6 +18,7 @@ export async function loadDashboard(
   clientId: number,
   timeZone: string,
   now: Date,
+  packKey: string | null,
 ): Promise<
   DashboardSummary & { tasks: { today: number; overdue: number; due: DueTask[] }; collectedCents: number; reviews: { count: number; locations: ReviewLocationSnapshot[] } }
 > {
@@ -44,7 +45,7 @@ export async function loadDashboard(
   // still kept (EN172)
   const reviewsSince = new Date(now.getTime() - REVIEW_DAYS * 86_400_000).toISOString();
   const [pipelines, stages, openDeals, wonDeals, leadCount, leadSources, overdue, today, due, collected, reviewLocations, newReviews] = await Promise.all([
-    supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
+    supabase.from("pipelines").select("id, name, key").eq("client_id", clientId).order("position").order("id"),
     supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id"),
     // ponytail: one row per open deal; switch the stage part to opportunity_stage_totals (parity Task 28) when it lands
     allRows(
@@ -94,6 +95,7 @@ export async function loadDashboard(
     openDeals,
     wonValues: wonDeals.map((deal) => deal.value_cents),
     leadSources: leadSources.map((lead) => lead.source),
+    packKey,
   });
   return {
     ...summary,

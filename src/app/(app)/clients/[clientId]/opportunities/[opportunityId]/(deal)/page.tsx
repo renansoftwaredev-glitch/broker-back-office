@@ -614,7 +614,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         stage={stage ? { key: stage.key, name: stage.name, kind: stage.kind } : null}
         stageOrder={stages.map(({ key, kind }) => ({ key, kind }))}
         inStage={inStage}
-        next={next && { id: next.id, name: next.name }}
+        next={next && { id: next.id, name: next.name, key: next.key, kind: next.kind }}
         custom={custom}
         fields={fieldDefs}
         links={link?.links ?? []}
@@ -666,7 +666,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         }
         referredBy={<ReferredBy clientId={clientId} opportunityId={deal.id} />}
         panels={{ funded: fundedPanel, move: movePanel, edit: editPanel }}
-        rail={<StageRail stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} next={next} leftFrom={leftFrom} slim />}
         parts={{ owner, signing, linkPanel, vaultPanel, readiness, money: moneySection || null }}
         more={{
           details: (
