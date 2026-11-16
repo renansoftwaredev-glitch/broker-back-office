@@ -53,6 +53,9 @@ const savedRead = (dealId: number, documentId: number, month: string, deposits: 
   return read!.id;
 };
 let today = "";
+// C571: Dana's signature time, worked out once: the seed writes it and the Signed test reads its Chicago date, so the two can never fall
+// either side of midnight
+const signedAt = new Date(Date.now() - 86_400_000).toISOString();
 // C465: the statements item is held only by read statements of the 3 months before the client's month, so the Review deal's months move
 // with the client's today (Chicago): months[1..3] are the 3 read, months[0] the older month a later read adds (I2)
 let months: string[] = [];
@@ -187,10 +190,10 @@ test.describe.serial("the funding deal page as a route", () => {
       const original = vaultRow(deals.signed, "contract", `application-${status === "sent" ? 1 : 2}.pdf`);
       const signed = status === "signed" ? vaultRow(deals.signed, "contract", "application-3.pdf") : null;
       const [r] = localQuery<{ id: number }>(
-        `insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count, purpose, status, sent_by, sent_at, signed_at, signed_document_id, signed_sha256) values (${clientId}, ${dana}, ${deals.signed}, 'Application for business funding', 'upload', ${original}, sha256(convert_to('${original}', 'UTF8')), 2, 'funding_application', '${status}', ${sentBy ? `'${sentBy}'` : "null"}, now() - interval '3 days', ${signed ? "now() - interval '1 day'" : "null"}, ${signed ?? "null"}, ${signed ? `sha256(convert_to('${signed}', 'UTF8'))` : "null"}) returning id`,
+        `insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count, purpose, status, sent_by, sent_at, signed_at, signed_document_id, signed_sha256) values (${clientId}, ${dana}, ${deals.signed}, 'Application for business funding', 'upload', ${original}, sha256(convert_to('${original}', 'UTF8')), 2, 'funding_application', '${status}', ${sentBy ? `'${sentBy}'` : "null"}, now() - interval '3 days', ${signed ? `'${signedAt}'` : "null"}, ${signed ?? "null"}, ${signed ? `sha256(convert_to('${signed}', 'UTF8'))` : "null"}) returning id`,
       );
       localQuery(
-        `insert into public.signing_signers (client_id, request_id, contact_id, name, email, token_hash, expires_at, status, signed_at, signed_name, method) values (${clientId}, ${r!.id}, ${dana}, 'Dana Whitfield', 'dana.whitfield@example.com', sha256(convert_to('${randomUUID()}', 'UTF8')), now() + interval '20 days', '${status}', ${status === "signed" ? "now() - interval '1 day', 'Dana Whitfield', 'typed'" : "null, null, null"}) returning id`,
+        `insert into public.signing_signers (client_id, request_id, contact_id, name, email, token_hash, expires_at, status, signed_at, signed_name, method) values (${clientId}, ${r!.id}, ${dana}, 'Dana Whitfield', 'dana.whitfield@example.com', sha256(convert_to('${randomUUID()}', 'UTF8')), now() + interval '20 days', '${status}', ${status === "signed" ? `'${signedAt}', 'Dana Whitfield', 'typed'` : "null, null, null"}) returning id`,
       );
       return r!.id;
     };
@@ -964,7 +967,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByRole("button", { name: "Move to Apply · Pre-qualified", exact: true })).toBeVisible();
     const apply = await openPhase(page, "Apply");
     const application = apply.getByRole("region", { name: "The application" });
-    await expect(application).toContainText(`Dana signed the application on ${dayWords(localDate(new Date(Date.now() - 86_400_000), "America/Chicago"))}.`);
+    await expect(application).toContainText(`Dana signed the application on ${dayWords(localDate(new Date(signedAt), "America/Chicago"))}.`);
     await expect(application).toContainText("still waits for a signature and reminds Dana every 3 days");
     await expect(application.getByRole("button", { name: "Void" })).toBeVisible();
     await expect(application.getByRole("link", { name: "Sign again" })).toHaveAttribute("href", "#panel-application");
