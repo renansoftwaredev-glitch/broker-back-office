@@ -14,12 +14,16 @@ type Parsed = { value: unknown } | { error: string };
 const emailSchema = z.email();
 const urlSchema = z.url({ protocol: /^https?$/ }); // never javascript: or data: links
 
-// C576 (EN899): the server's bound on each type that keeps typed text, whatever the browser sent. Definitions carry no maximum of their
-// own; text is one type for short answers and for GHL's large text, so it gets the long bound. The database refuses longer (CF001).
-const MAX_LENGTH: Record<string, number> = { text: 2000, email: 254, url: 2000 };
-// shortcut: a ZIP is known by its key ("zip", "home_zip", "zip_code"), there being no ZIP type; add one if clients name ZIP fields otherwise.
-const ZIP_KEY = /(^|_)zip(_?code)?$/;
-const ZIP = /^\d{5}(-\d{4})?$/;
+// C576 (EN899, EN900): the server's bound on each type that keeps typed text, whatever the browser sent. Definitions carry no maximum of
+// their own; text is one type for short answers and for GHL's large text, so it gets the codebase's long-text bound, 5000. The database
+// refuses longer (CF001). Imports cut text to it instead (fitCustom, ruling 49).
+export const MAX_LENGTH: Record<string, number> = { text: 5000, email: 254, url: 5000 };
+// Code points, as Postgres length counts. A UTF-16 length within the bound is always within it, so most text is never spread.
+export const overBound = (text: string, max: number) => text.length > max && [...text].length > max;
+// shortcut: a ZIP is a text field known by its key ("zip", "home_zip", "zip_code"), US ZIP codes only, there being no ZIP type; add one if
+// clients name ZIP fields otherwise or need other countries' postal codes.
+export const isZipField = (def: FieldDefinition) => def.type === "text" && /(^|_)zip(_?code)?$/.test(def.key);
+export const ZIP = /^\d{5}(-\d{4})?$/;
 const named = (def: FieldDefinition) => def.label?.trim() || "This field";
 
 // Number or numeric string. Hex, exponents, NaN and Infinity are refused.
@@ -43,10 +47,10 @@ function parseValue(def: FieldDefinition, raw: unknown): Parsed {
   const oneOf = { error: `Must be one of: ${options.join(", ")}` };
   const text = typeof raw === "string" ? raw.trim() : null;
   const max = MAX_LENGTH[def.type];
-  if (max !== undefined && text !== null && [...text].length > max) return { error: `${named(def)} can be at most ${max} characters` };
+  if (max !== undefined && text !== null && overBound(text, max)) return { error: `${named(def)} can be at most ${max} characters` };
   switch (def.type) {
     case "text":
-      if (text !== null && ZIP_KEY.test(def.key) && !ZIP.test(text)) return { error: `${named(def)} must be 5 digits, or ZIP+4 like 30309-1234` };
+      if (text !== null && isZipField(def) && !ZIP.test(text)) return { error: `${named(def)} must be 5 digits, or ZIP+4 like 30309-1234` };
       return text === null ? { error: "Enter text" } : { value: text };
     case "number": {
       const n = toNumber(raw);
@@ -109,16 +113,22 @@ export function validateCustom(defs: FieldDefinition[], input: Record<string, un
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value: Object.fromEntries(entries) };
 }
 
+// C576 fix round 1 (EN900): an edit form sends every field back. A value sent as it is stored is the stored value, kept and not checked
+// again, so a value stored before a rule (an import, C576's bounds) never blocks saving the rest. Line breaks are left out of the
+// comparison: a single-line input drops them from an imported value.
+const unchanged = (sent: unknown, was: unknown) =>
+  sent === was || (typeof sent === "string" && typeof was === "string" && sent.replace(/[\r\n]/g, "") === was.replace(/[\r\n]/g, ""));
+
 // An update's partial `custom` laid over the stored values (controller ruling 22): unsent keys stay, a key sent
 // as null (or blank) is removed, and required fields must be present in the result.
-// Only the sent values are validated and converted. Stored values are already in stored form (money is cents),
-// so validating them again would multiply money by 100, and one stale stored value would block every edit.
+// Only the sent values that differ from the stored ones are validated and converted. Stored values are already in stored form (money is
+// cents), so validating them again would multiply money by 100, and one stale stored value would block every edit.
 export function mergeCustom(
   defs: FieldDefinition[],
   stored: Record<string, unknown>,
   patch: Record<string, unknown>,
 ): CustomResult {
-  const sent = Object.entries(patch).filter(([, value]) => value !== undefined);
+  const sent = Object.entries(patch).filter(([key, value]) => value !== undefined && !(Object.hasOwn(stored, key) && unchanged(value, stored[key])));
   const sentValues = Object.fromEntries(sent.filter(([, value]) => !isBlank(value)));
   const checked = validateCustom(defs.filter((def) => Object.hasOwn(sentValues, def.key)), sentValues);
   const errors = checked.ok ? {} : { ...checked.errors };

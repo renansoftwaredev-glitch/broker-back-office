@@ -1,5 +1,5 @@
--- C576 (EN899): no string in a contact's, company's or deal's custom values is longer than 2000 characters, the most any custom field type
--- takes (src/lib/fields/validate.ts). The server actions check each field first, so this catches a write that skips them (a crafted
+-- C576 (EN899, EN900): no string in a contact's, company's or deal's custom values is longer than 5000 characters (code points, as
+-- validateCustom counts them), the most any custom field type takes (src/lib/fields/validate.ts). The server actions check each field first, so this catches a write that skips them (a crafted
 -- request straight to the API). As reject_sensitive does, only strings new to the row are measured: a row that already holds a longer
 -- value keeps it, still takes unrelated updates, and is refused only when a new long value is written.
 create function private.reject_long_custom() returns trigger
@@ -13,10 +13,10 @@ begin
   end if;
   if exists (
     select 1 from private.json_strings(new.custom) as s (value)
-    where length(s.value) > 2000
+    where length(s.value) > 5000
       and not exists (select 1 from private.json_strings(v_old) as o (value) where o.value = s.value)
   ) then
-    raise exception 'A custom field value is longer than 2000 characters' using errcode = 'CF001';
+    raise exception 'A custom field value is longer than 5000 characters' using errcode = 'CF001';
   end if;
   return new;
 end;

@@ -73,8 +73,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR039: "This is not the fee the client agreed to. Their fee consent names the fee; ask for a new one on their link to change it.",
   // Task QF-2 (QA-1 F4): an agreement's signed file is tied to another lender (private.lender_agreement_retain)
   CR040: "This file is another lender's agreement. Choose one of this lender's files.",
-  // C576 (EN899): a custom value past 2000 characters that skipped validateCustom (private.reject_long_custom)
-  CF001: "A custom field value is too long. Keep each one to 2000 characters or fewer.",
+  // C576 (EN899, EN900): a custom value past 5000 characters that skipped validateCustom (private.reject_long_custom)
+  CF001: "A custom field value is too long. Keep each one to 5000 characters or fewer.",
   // Task F1-1 (funding spec §18.4): a funding marketing email with no business address on the broker profile (src/lib/funding/footer.ts;
   // transactional mail still goes), and the send gate's FUNDING_TEXT_NOT_ALLOWED (a funding text that is no status update or reminder)
   FN001: "Add the business address in Broker profile first: funding marketing emails must show it.",

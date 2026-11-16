@@ -105,8 +105,8 @@ export const REASON_TEXT: Record<string, string> = {
   FIELD_INVALID: "the value does not fit the field",
   TIER2_LOCKED: "the Tier 2 checklist opens after enough verified tradelines",
   TIMEZONE_INVALID: "the client's time zone is not valid",
+  CF001: "the custom field value was longer than 5000 characters", // C576: private.reject_long_custom
   CR020: "the text held a sensitive number",
-  CF001: "the custom field value was longer than 2000 characters", // C576: private.reject_long_custom
   CR021: "these funding figures are locked",
   CR024: "funding deals are closed with Mark funded",
   CR033: "these funding figures are locked",
