@@ -66,8 +66,9 @@ const TEMPLATE_VALUES: Partial<Record<Approved, z.ZodType>> = {
   owner_sign_ready: z.strictObject({ contact_id: recordId("Choose the owner") }),
   growth_steps: z.strictObject({
     steps: requiredText("Add the steps", 800)
-      // F2-G: the stored values hold at most 2,000 bytes (client_messages_values check), so the steps at most 1,500 of them
-      .refine((steps) => new TextEncoder().encode(steps).length <= 1500, "These steps are too long for one email. Shorten them or take one out.")
+      // F2-G: the stored values hold at most 2,000 bytes as JSON text (client_messages_values check), so the steps at most 1,500 as stored:
+      // measured as JSON (fix round 1, EN887 M6: the quotes, and each line break as two characters)
+      .refine((steps) => new TextEncoder().encode(JSON.stringify(steps)).length <= 1500, "These steps are too long for one email. Shorten them or take one out.")
       .superRefine((steps, ctx) => {
         const problem = stepsProblem(steps);
         if (problem) ctx.addIssue({ code: "custom", message: problem });

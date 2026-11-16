@@ -114,6 +114,9 @@ export async function sendClientMessage(
   if (error) throw new DbError("read the contact", error.code);
   if (!contact) return done("task", null, "NO_CONTACT");
   const person = contact as { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
+  // Task F2-G fix round 1 (EN887, I4): an offer email goes by email or not at all (funding is never offered by text, nor by a person's
+  // other way), so a contact with no address skips it with its reason, never the staff task to reach them another way
+  if (CLIENT_TEMPLATES[template].content_class === "offer" && !person.email?.trim()) return done("skipped", null, "NO_EMAIL");
   // the message's own token for its link (R3: the token pushes the link's expiry), made here and seen only in the email's address
   let link: string | null = null;
   if (linked) {

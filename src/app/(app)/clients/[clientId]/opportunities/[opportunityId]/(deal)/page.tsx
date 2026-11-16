@@ -690,6 +690,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           history: historySection(3),
         }}
         now={now}
+        // F2-G fix round 1 (EN887, M4): what the growth card reads, all loaded above (no read of its own): the checklist's business lane
+        // blockers (vault grant), the recheck task's assignee (the deal's owner, else the person pressing, M2), the demo flag and the
+        // contact's business credit deal
+        growth={{ blockedBy: readinessCard?.result.business.blockedBy ?? null, owner: deal.owner_user_id ?? userId, demo, creditDeal }}
       />
     );
   }

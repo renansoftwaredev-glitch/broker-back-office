@@ -14,12 +14,19 @@ export type GrowthStep = { line: string; lenders: number; on: string | null }; /
 
 // The card's words (§11.4). The claims and plain-words tests read every entry.
 export const GROWTH_WORDS = {
-  title: (business: string, funded: boolean) => `What would get ${business} ${funded ? "more" : "funded"}`,
+  title: (business: string, funded: boolean) => `What would get ${business} ${funded ? "more funding" : "funded"}`,
   lead: "What the lenders you work with ask for, and where this business stands.",
   none: "No lender you work with has entered its requirements yet, so there is nothing to compare. Add them on each lender's page.",
   met: "This business meets every requirement the lenders you work with have entered.",
+  // fix round 1 (EN887, I1): not met, though no step shows: a figure the deal lacks, or a state or industry the lenders do not fund
+  missing: "Some figures lenders ask about are not on this deal yet. Add them in Edit deal.",
+  excluded: "The lenders you work with do not fund this business's state or industry.",
   noProduct: "This deal has no product yet, so it cannot be compared with what lenders ask for. Add it in Edit deal.",
+  // I3: a funded deal's product cannot be set any more (CR033)
+  noProductFunded: "This deal was marked funded without a product, so it cannot be compared with what lenders ask for. Set the product on this business's next deal.",
   openCredit: "Open business credit",
+  openChecklist: "Open the readiness checklist", // the contact has no business credit deal yet
+  noEmail: (first: string) => `Add ${first}'s email address to email these steps.`, // I4: funding is never offered by text
   email: (first: string) => `Email these steps to ${first}`,
   recheck: (day: string) => `Recheck on ${dayWords(day)}`,
   task: (business: string) => `Recheck ${business} for funding`,
@@ -44,17 +51,17 @@ const WORDS: Record<RuleKey, Words> = {
     const on = addMonths(today, Math.ceil(need - d.months_in_business!)); // part of a month still to go counts as a whole one
     return { line: `Reaches ${plural(need, "month")} in business on ${dayWords(on)}`, on };
   },
-  monthly_revenue: (rows, d) => ({ line: `Shows ${usd(least(rows.map((c) => c.min_monthly_revenue_cents)))} in monthly revenue · now ${usd(d.monthly_revenue_cents!)}` }),
-  annual_revenue: (rows, d) => ({ line: `Shows ${usd(least(rows.map((c) => c.min_annual_revenue_cents)))} in yearly revenue · now ${usd(d.monthly_revenue_cents! * 12)}` }),
-  deposits: (rows, d) => ({ line: `Shows ${usd(least(rows.map((c) => c.min_avg_deposits_cents)))} in monthly deposits · now ${usd(d.avg_monthly_deposits_cents!)}` }),
-  daily_balance: (rows, d) => ({ line: `Keeps an average daily balance of ${usd(least(rows.map((c) => c.min_avg_daily_balance_cents)))} · now ${usd(d.avg_daily_balance_cents!)}` }),
+  monthly_revenue: (rows, d) => ({ line: `Monthly revenue of ${usd(least(rows.map((c) => c.min_monthly_revenue_cents)))} or more · now ${usd(d.monthly_revenue_cents!)}` }),
+  annual_revenue: (rows, d) => ({ line: `Yearly revenue of ${usd(least(rows.map((c) => c.min_annual_revenue_cents)))} or more · now ${usd(d.monthly_revenue_cents! * 12)}` }),
+  deposits: (rows, d) => ({ line: `Monthly deposits of ${usd(least(rows.map((c) => c.min_avg_deposits_cents)))} or more · now ${usd(d.avg_monthly_deposits_cents!)}` }),
+  daily_balance: (rows, d) => ({ line: `An average daily balance of ${usd(least(rows.map((c) => c.min_avg_daily_balance_cents)))} or more · now ${usd(d.avg_daily_balance_cents!)}` }),
   nsfs: (rows, d) => {
     const allows = most(rows.map((c) => c.max_nsfs_90d));
     return { line: `${allows === 0 ? "No bounced payments" : `At most ${plural(allows, "bounced payment")}`} in 90 days · now ${d.nsfs_90d}` };
   },
   negative_days: (rows, d) => {
     const allows = most(rows.map((c) => c.max_negative_days_90d));
-    return { line: `${allows === 0 ? "No days" : `At most ${plural(allows, "day")}`} below zero in 90 days · now ${d.negative_days_90d}` };
+    return { line: `${allows === 0 ? "No days" : `At most ${plural(allows, "day")}`} with the bank balance below zero in 90 days · now ${d.negative_days_90d}` };
   },
   positions: (rows, d) => {
     const allows = most(rows.map((c) => c.max_positions));
@@ -68,28 +75,43 @@ const WORDS: Record<RuleKey, Words> = {
   amount: (rows, d) => {
     const ask = d.amount_cents!;
     const gap = (c: Criteria) => Math.max((c.min_amount_cents ?? ask) - ask, ask - (c.max_amount_cents ?? ask)); // how far the ask is off
-    const nearest = rows.reduce((a, b) => (gap(b) < gap(a) ? b : a));
-    return { line: `Asks for ${amountRange(nearest.min_amount_cents, nearest.max_amount_cents)} · now ${usd(ask)}` };
+    const { min_amount_cents: low, max_amount_cents: high } = rows.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+    return { line: `An amount ${low !== null && high !== null ? "from " : low !== null ? "of " : ""}${amountRange(low, high)} · asked for ${usd(ask)}` };
   },
-  score: (rows, d) => ({ line: `A credit score of ${least(rows.map((c) => c.min_score))} · stated ${d.credit_range}` }),
+  score: (rows, d) => ({ line: `A credit score of ${least(rows.map((c) => c.min_score))} or higher · you told us ${d.credit_range}` }),
 };
 const ORDER = Object.keys(RULES) as RuleKey[];
 
-// `entered`: a lender you work with has requirements for the deal's product (else the card says GROWTH_WORDS.none); `of`: how many do.
-export function growthSteps(deal: DealFacts, lenders: LenderForMatch[], today: string): { entered: boolean; of: number; steps: GrowthStep[] } {
+export type Growth = {
+  entered: boolean; // a lender you work with has requirements for the deal's product (else the card says GROWTH_WORDS.none)
+  of: number; // how many do
+  steps: GrowthStep[];
+  // fix round 1 (EN887, I1): met, every rule of every such lender holds (none fails or lacks its figure); missing, some rule lacks the deal's
+  // figure; excluded, some lender does not fund the business's state or industry (never a step)
+  met: boolean;
+  missing: boolean;
+  excluded: boolean;
+};
+
+export function growthSteps(deal: DealFacts, lenders: LenderForMatch[], today: string): Growth {
   const rows = lenders
     .filter((l) => l.status === "active" && l.hasActiveAgreement)
     .flatMap((l) => l.criteria.find((c) => c.product === deal.product) ?? []); // criteria are per (lender, product)
-  const steps = ORDER.flatMap((rule) => {
-    const failing = rows.filter((c) => {
-      const verdict = RULES[rule](deal, c);
-      return verdict !== null && "fail" in verdict;
-    });
+  const verdicts = ORDER.map((rule) => ({ rule, of: rows.map((c) => ({ c, v: RULES[rule](deal, c) })) }));
+  const steps = verdicts.flatMap(({ rule, of }) => {
+    const failing = of.flatMap(({ c, v }) => (v !== null && "fail" in v ? [c] : []));
     const words = failing.length > 0 ? WORDS[rule](failing, deal, today) : null;
     return words ? [{ line: words.line, lenders: failing.length, on: words.on ?? null }] : [];
   });
-  // a stable sort: a tie keeps the rules' order
-  return { entered: rows.length > 0, of: rows.length, steps: steps.sort((a, b) => b.lenders - a.lenders).slice(0, 3) };
+  const all = verdicts.flatMap(({ rule, of }) => of.map(({ v }) => ({ rule, v })));
+  return {
+    entered: rows.length > 0,
+    of: rows.length,
+    steps: steps.sort((a, b) => b.lenders - a.lenders).slice(0, 3), // a stable sort: a tie keeps the rules' order
+    met: rows.length > 0 && all.every(({ v }) => v === null || "met" in v),
+    missing: all.some(({ v }) => v !== null && "missing" in v),
+    excluded: all.some(({ rule, v }) => (rule === "state" || rule === "industry") && v !== null && "fail" in v),
+  };
 }
 
 // [A] The recheck task's default day (§11.2): the earliest day a step is met, else 90 days from today.

@@ -30,6 +30,7 @@ import { dayIn, dayWords } from "@/lib/format";
 import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
 import { CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { growthSteps } from "@/lib/funding/gaps";
+import { monthsInBusiness } from "@/lib/funding/intake";
 import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import type { LenderForMatch } from "@/lib/funding/match";
 import { MONEY_WORDS } from "@/lib/funding/money";
@@ -118,6 +119,7 @@ export function FundingDealView(p: {
   parts: { owner: ReactNode; signing: ReactNode; linkPanel: ReactNode; vaultPanel: ReactNode; readiness: ReactNode; money: ReactNode };
   more: { details: ReactNode; fields: ReactNode; invoices: ReactNode; tasks: ReactNode; appointments: ReactNode; history: ReactNode };
   now: Date;
+  growth: { blockedBy: string[] | null; owner: string; demo: boolean; creditDeal: number | null }; // the growth card's data (F2-G, M4)
 }) {
   const { clientId, contact, custom, timeZone } = p;
   const first = contact?.first_name?.trim() ?? "";
@@ -572,11 +574,12 @@ export function FundingDealView(p: {
     },
   };
 
-  // F2-G (spec §11): the growth card, on a lost or funded business funding file with the lender hub. The gaps are worked out here from the
-  // rows the page loaded; the card loads the rest itself
+  // F2-G (spec §11): the growth card, on a lost or funded business funding file with the lender hub, from the rows the page loaded. Fix
+  // round 1 (EN887, I2): the months in business from the day the business started when the deal has it, so an old file's date does not drift
   const today = localDate(p.now, timeZone);
   const { open: openIds, declined: declinedIds } = submissionLenderIds(p.submissions);
-  const growthFacts = dealFacts(custom, openIds, declinedIds);
+  const started = typeof custom.business_started_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(custom.business_started_on) ? custom.business_started_on : null;
+  const growthFacts = { ...dealFacts(custom, openIds, declinedIds), ...(started && { months_in_business: monthsInBusiness(started.slice(0, 7), new Date(today)) }) };
   const growth = p.pipeline.key === "business_funding" && (p.deal.status === "lost" || p.deal.status === "won") && p.match && (
     <GrowthCard
       ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
@@ -586,9 +589,9 @@ export function FundingDealView(p: {
       noProduct={growthFacts.product === null}
       today={today}
       timeZone={timeZone}
-      canVault={!!x?.canVault}
-      to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email } : null}
+      to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email?.trim() || null } : null}
       footer={x?.footer ?? null}
+      {...p.growth}
     />
   );
 
