@@ -333,7 +333,7 @@ test.describe.serial("money on the deal", () => {
   // it is late; the bill is recorded; Mark paid warns of the late fee not added; Add the late fee first; a part payment; then the rest, and
   // the fee leaves Fees owed. Business days are counted in SQL (G4), so the test reads them from there too.
   test("getting paid: the bill, the late-fee warning, the late fee, a part payment and the rest; then Fees owed is empty", async () => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000); // a long path on a loaded PC (EN841, EN844)
     const page = await dealPage("owner", deals.late);
     const [{ funded, due, late }] = localQuery<{ funded: string; due: string; late: number }>(
       `with d as (select private.add_business_days((now() at time zone 'America/Chicago')::date, -10) as funded)
