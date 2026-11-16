@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { consentLine, factsText, headline, type HeadlineFacts, mostCash, phaseLines } from "@/lib/funding/headline";
 import type { FeeFigures } from "@/lib/funding/money";
+import type { WatchRow } from "@/lib/funding/watch";
 import { PHASES } from "@/lib/funding/phases";
 
 // F1-6a (spec §17.1 item 2): the headline card's sentence, facts line and actions from today's records, and each phase's line on the route
@@ -434,4 +435,62 @@ test("every sentence, fact, action and line passes the claims check", () => {
     ];
     expect(all.flatMap((t) => claimProblems(t)), all.join(" | ")).toEqual([]);
   }
+});
+
+// F2-E (funding F-2 spec §8.4) and C570: the lost headline names the 120-day watch's next step and the growth card's.
+describe("F2-E: the lost headline, the watch and the growth card", () => {
+  const WATCH: WatchRow = {
+    watch_id: 7, opportunity_id: 3, business: "Brightline Plumbing LLC", lenders: [{ id: 1, name: "Harbor" }, { id: 2, name: "Bayview" }],
+    starts_on: "2026-11-30", ends_on: "2027-03-30", mid_on: "2027-01-29", mid_done_on: null, outcome: null, outcome_lender: null, outcome_on: null, fee_id: null,
+  };
+  const lost = (l: HeadlineFacts["lost"], over: Partial<HeadlineFacts> = {}) => f({ phase: null, status: "lost", stageName: "Changed Mind", lost: l, ...over });
+
+  test("an open watch: until when and which lenders, and Record what you found", () => {
+    expect(said(lost({ byClient: true, watch: WATCH, growth: null }))).toEqual({
+      sentence: "Closed: Changed Mind (closed by the client). Watching until Mar 30, 2027 for funding from Harbor or Bayview.",
+      actions: ["watch: Record what you found"],
+    });
+    // C570: the growth card's next step follows as the second action
+    expect(said(lost({ byClient: false, watch: WATCH, growth: "email" }))).toEqual({
+      sentence: "Closed: Changed Mind. Watching until Mar 30, 2027 for funding from Harbor or Bayview.",
+      actions: ["watch: Record what you found", "growth: See the growth steps"],
+    });
+  });
+
+  test("a watch that ended: nothing found, or funded elsewhere with the fee's next step", () => {
+    expect(said(lost({ byClient: false, watch: { ...WATCH, outcome: "none", outcome_on: "2027-03-30" }, growth: null }))).toEqual({
+      sentence: "Closed: Changed Mind. Watch ended Mar 30, 2027: nothing found.",
+      actions: [],
+    });
+    const elsewhere = { ...WATCH, outcome: "funded_elsewhere" as const, outcome_lender: "Harbor", outcome_on: "2027-02-02", fee_id: 9 };
+    expect(said(lost({ byClient: false, watch: elsewhere, growth: null }))).toEqual({ sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made.", actions: [] });
+    // a money-grant holder sees the fee line's next step (the page passes no fee to anyone else, G8)
+    expect(said(lost({ byClient: false, watch: elsewhere, growth: null }, { fee: FEE })).actions).toEqual(["record_bill: Record the bill you sent"]);
+  });
+
+  test("C570: with no open watch, the growth card's next step is the headline's", () => {
+    expect(said(lost({ byClient: false, watch: null, growth: "email" }))).toEqual({
+      sentence: "Closed: Changed Mind. Email Dana the growth steps next.",
+      actions: ["growth: See the growth steps"],
+    });
+    expect(said(lost({ byClient: false, watch: null, growth: "see" }, { first: "" }))).toEqual({
+      sentence: "Closed: Changed Mind. See what would get Brightline Plumbing LLC funded next.",
+      actions: ["growth: See what lenders ask for"],
+    });
+    expect(said(lost({ byClient: false, watch: { ...WATCH, outcome: "none", outcome_on: "2027-03-30" }, growth: "email" })).sentence).toBe(
+      "Closed: Changed Mind. Watch ended Mar 30, 2027: nothing found. Email Dana the growth steps next.",
+    );
+  });
+
+  test("a watch whose lenders all declined since it opened names none", () =>
+    expect(said(lost({ byClient: false, watch: { ...WATCH, lenders: [] }, growth: null })).sentence).toBe("Closed: Changed Mind. Watching until Mar 30, 2027."));
+
+  test("every string passes the claims check", () => {
+    for (const growth of [null, "email", "see"] as const)
+      for (const watch of [WATCH, { ...WATCH, outcome: "none" as const, outcome_on: "2027-03-30" }, null]) {
+        const h = headline(lost({ byClient: true, watch, growth }));
+        const all = [...h.sentence, ...h.actions.map((a) => a.label)];
+        expect(all.flatMap((t) => claimProblems(t)), all.join(" | ")).toEqual([]);
+      }
+  });
 });

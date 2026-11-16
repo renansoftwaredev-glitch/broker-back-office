@@ -1,0 +1,81 @@
+import { describe, expect, test } from "vitest";
+import { claimProblems } from "@/lib/funding/claims";
+import { askLine, checkDue, either, watchCard, watchCheck, watchRows, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
+
+// F2-E (funding F-2 spec §8.3, §8.4): the 120-day watch in words, for Funding HQ's "Closed files we are watching", its needs-you card and
+// the deal's dialog. A watch opened on Nov 30, 2026: the midway check Jan 29, 2027, the last day Mar 30, 2027.
+const W: WatchRow = {
+  watch_id: 7, opportunity_id: 3, business: "Brightline", lenders: [{ id: 1, name: "Harbor" }, { id: 2, name: "Bayview" }],
+  starts_on: "2026-11-30", ends_on: "2027-03-30", mid_on: "2027-01-29", mid_done_on: null, outcome: null, outcome_lender: null, outcome_on: null, fee_id: null,
+};
+const w = (over: Partial<WatchRow>): WatchRow => ({ ...W, ...over });
+
+describe("lists of lenders", () => {
+  test("joined with and, or or", () => {
+    expect(either(["Harbor"], "or")).toBe("Harbor");
+    expect(either(["Harbor", "Bayview"], "and")).toBe("Harbor and Bayview");
+    expect(either(["Harbor", "Bayview", "Cedar"], "or")).toBe("Harbor, Bayview or Cedar");
+  });
+});
+
+describe("a row: which lenders, until when, and the next check", () => {
+  test("the row's words and its deal", () =>
+    expect(watchRows(4, [W], "2026-12-10")).toEqual([
+      { key: 7, watch: W, business: "Brightline", href: "/clients/4/opportunities/3", sent: "Sent to Harbor, Bayview · watching until Mar 30, 2027", check: "Midway check due Jan 29, 2027", due: false },
+    ]));
+
+  test("the midway check, then the last; was due once the day has passed", () => {
+    expect(watchCheck(W, "2027-01-29")).toBe("Midway check due Jan 29, 2027");
+    expect(watchCheck(W, "2027-02-01")).toBe("Midway check was due Jan 29, 2027");
+    expect(watchCheck(w({ mid_done_on: "2027-01-29" }), "2027-02-01")).toBe("Last check due Mar 30, 2027");
+    expect(watchCheck(W, "2027-04-02")).toBe("Last check was due Mar 30, 2027");
+  });
+
+  test("a check is due from its day on, until it is recorded", () => {
+    expect(checkDue(W, "2027-01-28")).toBe(false);
+    expect(checkDue(W, "2027-01-29")).toBe(true);
+    expect(checkDue(w({ mid_done_on: "2027-01-29" }), "2027-03-29")).toBe(false);
+    expect(checkDue(w({ mid_done_on: "2027-01-29" }), "2027-03-30")).toBe(true);
+  });
+
+  test("ended watches are not listed; a watch whose lenders all declined since says so", () => {
+    expect(watchRows(4, [w({ outcome: "none", outcome_on: "2027-03-30" }), w({ watch_id: 8, outcome: "funded_elsewhere", fee_id: 2 })], "2027-04-01")).toEqual([]);
+    expect(watchRows(4, [w({ lenders: [] })], "2026-12-10")[0]!.sent).toBe("Watching until Mar 30, 2027");
+  });
+});
+
+describe("the needs-you card", () => {
+  test("none while no check is due", () => expect(watchCard([W], "2027-01-28")).toBeNull());
+
+  test("Watch: 1 check due, with what to ask", () =>
+    expect(watchCard([W, w({ watch_id: 8, outcome: "none", outcome_on: "2027-01-02" })], "2027-01-29")).toEqual({
+      key: "watches",
+      kind: "overdue_work",
+      tone: "info",
+      who: "Watch",
+      title: "1 check due",
+      sentence: "Ask Harbor and Bayview whether Brightline funded with them.",
+      action: { label: "See the watch", href: "#watches" },
+    }));
+
+  test("the last check's words, and the count", () => {
+    const card = watchCard([w({ mid_done_on: "2027-01-29" }), w({ watch_id: 9, business: "Lakeshore" })], "2027-03-30");
+    expect(card?.title).toBe("2 checks due");
+    expect(card?.sentence).toBe("Last check for Brightline: did it fund with Harbor or Bayview?");
+  });
+
+  test("what to ask follows the watch's next check", () => {
+    expect(askLine(W, "2026-12-01")).toBe("Ask Harbor and Bayview whether Brightline funded with them.");
+    expect(askLine(w({ mid_done_on: "2027-01-29" }), "2027-02-01")).toBe("Last check for Brightline: did it fund with Harbor or Bayview?");
+  });
+});
+
+test("every word passes the claims check", () => {
+  const all = [
+    ...Object.values(WATCH_WORDS).map((v) => (typeof v === "function" ? v("Mar 30, 2027") : v)),
+    ...watchRows(4, [W], "2026-12-10").flatMap((r) => [r.sent, r.check]),
+    askLine(W, "2026-12-01"),
+    askLine(w({ mid_done_on: "2027-01-29" }), "2027-02-01"),
+  ];
+  expect(all.flatMap((t) => claimProblems(t)), all.join(" | ")).toEqual([]);
+});
