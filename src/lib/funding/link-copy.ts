@@ -114,7 +114,8 @@ export const LINK_COPY = {
   feeNoneLender: "No fee from us on this offer: we charge no fee on this lender's offers.",
   notStated: "not stated",
   notComputed: "cannot be worked out: a figure it needs is not stated",
-  figuresDoNotAddUp: "The lender's figures do not add up. Check the payback, the net and the payoff.", // F2-1: a total cost under zero
+  figuresDoNotAddUp: "The lender's figures do not add up. Check the payback, the net and the payoff.", // F2-1: staff screens
+  figuresChecking: "We are checking these figures with the lender.", // F2-1 fix round 1 (EN873): the same case on the client's link
   monthUnit: "month",
   monthsUnit: "months",
   figureAmount: "Amount offered",

@@ -11,6 +11,7 @@ import { useSubmit } from "@/components/use-submit";
 import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
 import { dollarsText } from "@/lib/money";
 import { LINK_COPY } from "@/lib/funding/link-copy";
+import { MONEY_WORDS } from "@/lib/funding/money";
 import { comparisonRows, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures, type StatedFigures } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 
@@ -102,8 +103,8 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
 // The form's fields: the offers columns as the lender states them (null is blank, "not stated").
 const MONEY = [
   ["amount", "Amount", "amount_cents", "In dollars"],
-  // F2-1, EN868: the cash after the fees and the payoff, which the total cost takes off the payback
-  ["net_disbursed", "Cash to the business (net)", "net_disbursed_cents", "What lands in the business's bank account, after the lender's fees and any payoff."],
+  // F2-1, EN868: the cash after the fees and the payoff, which the total cost takes off the payback; Mark funded's words (fix round 1)
+  ["net_disbursed", MONEY_WORDS.net, "net_disbursed_cents", MONEY_WORDS.netHint],
   ["total_repayment", "Total repayment or purchased amount", "total_repayment_cents", "In dollars"],
   ["payment", "Payment amount", "payment_cents", "In dollars"],
 ] as const;

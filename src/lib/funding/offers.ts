@@ -23,8 +23,12 @@ const totalCost = (o: CostFigures) =>
 // amount, the fees and the net are stated, so a net typed before the payoff never shows as a cheaper offer
 const netAddsUp = (o: CostFigures) =>
   o.amount_cents == null || o.lender_fees_cents == null || o.net_disbursed_cents == null || o.net_disbursed_cents === o.amount_cents - o.lender_fees_cents - (o.payoff_cents ?? 0);
-// A total cost under zero, or a net that is not the amount less the fees and the payoff: no figure, and the card says so.
-export const figuresDoNotAddUp = (o: CostFigures) => !netAddsUp(o) || (totalCost(o) ?? 0) < 0;
+// A total cost under zero, or a net that is not the amount less the fees and the payoff: no figure, and the card says so. Only when there is
+// a total to show (fix round 1, EN873): without the payback or the net the row says it cannot be worked out.
+export const figuresDoNotAddUp = (o: CostFigures) => {
+  const cost = totalCost(o);
+  return cost !== null && (cost < 0 || !netAddsUp(o));
+};
 export const computedTotalCost = (o: CostFigures): { value: number; label: "computed" } | null => {
   const cost = totalCost(o);
   return cost === null || figuresDoNotAddUp(o) ? null : { value: cost, label: "computed" };
@@ -91,15 +95,16 @@ const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
 ];
 
 // One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), then "Total cost (computed)",
-// null for an offer that does not state both figures it needs, and the do-not-add-up line for figures that do not add up (F2-1).
-export function comparisonRows(offers: OfferFigures[]): { label: string; values: (string | null)[]; computed: boolean }[] {
+// null for an offer that does not state both figures it needs, and for figures that do not add up the staff's line, or on the client's link
+// (offerView) the client's (F2-1 fix round 1, EN873).
+export function comparisonRows(offers: OfferFigures[], notAddingUp: string = LINK_COPY.figuresDoNotAddUp): { label: string; values: (string | null)[]; computed: boolean }[] {
   return [
     ...FIGURES.map(([label, say]) => ({ label, values: offers.map(say), computed: false })),
     {
       label: LINK_COPY.figureTotalCost,
       values: offers.map((o) => {
         const cost = computedTotalCost(o);
-        return cost !== null ? formatMoney(cost.value) : figuresDoNotAddUp(o) ? LINK_COPY.figuresDoNotAddUp : null;
+        return cost !== null ? formatMoney(cost.value) : figuresDoNotAddUp(o) ? notAddingUp : null;
       }),
       computed: true,
     },
@@ -139,7 +144,7 @@ export function offerView(
     id: o.id,
     lender: o.lender,
     hasDisclosure: o.disclosure_document_id !== null,
-    figures: comparisonRows([o]).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
+    figures: comparisonRows([o], LINK_COPY.figuresChecking).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
     stated: {
       lenderFeesCents: o.lender_fees_cents ?? null,
       payoffCents: o.payoff_cents ?? null,

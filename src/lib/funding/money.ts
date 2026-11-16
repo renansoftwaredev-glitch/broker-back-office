@@ -90,8 +90,9 @@ export const MONEY_WORDS = {
   chooseLender: "Choose the lender",
   fundedOn: "Funded on",
   funded: "Funded amount",
-  net: "Net disbursed",
-  netHint: "What the lender paid out to the client.",
+  // F2-1 fix round 1 (EN873): the offer form's name and hint for the net (EN868), so one name means one thing
+  net: "Cash to the business (net)",
+  netHint: "What lands in the business's bank account, after the lender's fees and any payoff.",
   marked: "Marked funded.",
   already: "Already marked funded.",
   feeMade: "A fee line was made, to invoice.",
