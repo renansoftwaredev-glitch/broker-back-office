@@ -1,0 +1,100 @@
+// Phase 3 Task 5 (spec §7.2, §7.3, §24; ruling P3-12): what each licence status allows, the licence an attachment enters with, quote
+// limits and re-check intervals.
+import { readFileSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import {
+  autoLicence,
+  FEDERAL_DOMAINS,
+  freshnessDays,
+  LICENCE_USES,
+  licenceAllows,
+  quoteWithinLimit,
+  type LicenceFields,
+} from "@/lib/grants/knowledge/licence";
+
+const TODAY = "2026-11-16";
+const item = (licence_status: string, extra: Partial<LicenceFields> = {}): LicenceFields => ({
+  licence_status, licence_scope: null, licence_expires_on: null, revoked_at: null, ...extra,
+});
+const allowed = (fields: LicenceFields) => LICENCE_USES.filter((use) => licenceAllows(fields, use, TODAY));
+const ALL = ["store", "quote", "summarize", "model_processing"];
+
+describe("licenceAllows", () => {
+  test("each of the seven statuses against each use", () => {
+    expect(allowed(item("public_domain_us_gov"))).toEqual(ALL);
+    expect(allowed(item("agency_owned"))).toEqual(ALL);
+    expect(allowed(item("open_licence", { licence_scope: ALL }))).toEqual(ALL);
+    expect(allowed(item("licensed", { licence_scope: ["store", "quote"] }))).toEqual(["store", "quote"]);
+    expect(allowed(item("permission_on_file", { licence_scope: ["summarize"] }))).toEqual(["summarize"]);
+    expect(allowed(item("link_only", { licence_scope: ALL }))).toEqual([]);
+    expect(allowed(item("excluded", { licence_scope: ALL }))).toEqual([]);
+  });
+
+  test("an open licence without commercial use and derivatives behaves as link_only", () => {
+    expect(allowed(item("open_licence"))).toEqual([]);
+    expect(allowed(item("open_licence", { licence_scope: ["store", "quote"] }))).toEqual([]);
+  });
+
+  test("licensed and permission_on_file allow only what the scope names, and nothing without one", () => {
+    expect(allowed(item("licensed"))).toEqual([]);
+    expect(allowed(item("permission_on_file", { licence_scope: [] }))).toEqual([]);
+    expect(allowed(item("licensed", { licence_scope: ["model_processing"] }))).toEqual(["model_processing"]);
+  });
+
+  test("an expired licence or a revoked one allows nothing; the expiry day itself still allows", () => {
+    expect(allowed(item("licensed", { licence_scope: ALL, licence_expires_on: "2026-11-15" }))).toEqual([]);
+    expect(allowed(item("public_domain_us_gov", { revoked_at: "2026-11-01T00:00:00Z" }))).toEqual([]);
+    expect(allowed(item("licensed", { licence_scope: ALL, licence_expires_on: TODAY }))).toEqual(ALL);
+  });
+
+  test("an unknown status allows nothing", () => {
+    expect(allowed(item("client_confidential"))).toEqual([]);
+  });
+});
+
+describe("autoLicence", () => {
+  test("a federal host is public domain with no quote limit", () => {
+    expect(autoLicence("grants.nih.gov")).toEqual({
+      licence_status: "public_domain_us_gov", licence_basis: "17 U.S.C. 105; federal notice from grants.nih.gov", max_quote_words: null,
+    });
+    expect(autoLicence("NSF.gov").licence_status).toBe("public_domain_us_gov");
+    expect(autoLicence("www.army.mil").licence_status).toBe("public_domain_us_gov");
+    expect(autoLicence("www.fs.fed.us").licence_status).toBe("public_domain_us_gov");
+  });
+
+  test("a state or city site on .gov is not a federal work, and neither is any other host", () => {
+    for (const host of ["www.energy.ca.gov", "boston.gov", "example.org", "wed.gov", "nsf.gov.example.org"]) {
+      const licence = autoLicence(host);
+      expect(licence.licence_status, host).toBe("link_only");
+      expect(licence.max_quote_words, host).toBe(30);
+      expect(licence.licence_basis, host).toContain(host);
+    }
+  });
+
+  test("the migration's federal list is FEDERAL_DOMAINS", () => {
+    const sql = readFileSync("supabase/migrations/20261115000500_grants_knowledge.sql", "utf8");
+    const list = sql.match(/-- FEDERAL_DOMAINS\r?\n\s*array\[([^\]]+)\]/)?.[1];
+    expect(list?.split(",").map((d) => d.trim().replace(/^'|'$/g, ""))).toEqual([...FEDERAL_DOMAINS]);
+  });
+});
+
+describe("quoteWithinLimit and freshnessDays", () => {
+  test("a quote of 30 words is within 30, one of 31 is not; null is no limit", () => {
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+    expect(quoteWithinLimit(words(30), 30)).toBe(true);
+    expect(quoteWithinLimit(`  ${words(30)}\n`, 30)).toBe(true);
+    expect(quoteWithinLimit(words(31), 30)).toBe(false);
+    expect(quoteWithinLimit(words(500), null)).toBe(true);
+    expect(quoteWithinLimit("one", 0)).toBe(false);
+  });
+
+  test("re-check intervals by document type", () => {
+    expect(freshnessDays("nofo", true)).toBe(7);
+    expect(freshnessDays("faq", true)).toBe(7);
+    expect(freshnessDays("nofo", false)).toBeNull();
+    expect(freshnessDays("policy_guide", false)).toBe(90);
+    expect(freshnessDays("regulation", false)).toBe(180);
+    expect(freshnessDays("playbook", false)).toBeNull();
+    expect(freshnessDays("sample_application", true)).toBeNull();
+  });
+});

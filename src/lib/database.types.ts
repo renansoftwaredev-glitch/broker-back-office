@@ -2217,6 +2217,108 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_knowledge_items": {
+                  Row: {
+                    "assistance_listings": (string)[],"attribution_text": string | null,"author_type": string,"created_at": string,"created_by": string | null,"current_version_id": number | null,"data_origin": string,"doc_type": string,"effective_date": string | null,"evidence_label": string,"excluded_reason": string | null,"freshness_days": number | null,"funder_id": number | null,"id": number,"last_check_code": string | null,"last_checked_at": string | null,"licence_basis": string | null,"licence_expires_on": string | null,"licence_reference": string | null,"licence_scope": (string)[] | null,"licence_status": string,"max_quote_words": number | null,"mirror_url": string | null,"next_check_at": string | null,"opportunity_id": number | null,"owner_agency_id": number | null,"publisher": string | null,"retrieved_from": string,"reviewed_at": string | null,"reviewed_by": string | null,"revoked_at": string | null,"scope": string,"source_url": string | null,"summary_note": string | null,"superseded_by": number | null,"third_party_flags": (string)[],"title": string,"updated_at": string,"version_label": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "assistance_listings"?: (string)[],"attribution_text"?: string | null,"author_type"?: string,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"data_origin": string,"doc_type": string,"effective_date"?: string | null,"evidence_label": string,"excluded_reason"?: string | null,"freshness_days"?: number | null,"funder_id"?: number | null,"id"?: never,"last_check_code"?: string | null,"last_checked_at"?: string | null,"licence_basis"?: string | null,"licence_expires_on"?: string | null,"licence_reference"?: string | null,"licence_scope"?: (string)[] | null,"licence_status": string,"max_quote_words"?: number | null,"mirror_url"?: string | null,"next_check_at"?: string | null,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"publisher"?: string | null,"retrieved_from": string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"revoked_at"?: string | null,"scope": string,"source_url"?: string | null,"summary_note"?: string | null,"superseded_by"?: number | null,"third_party_flags"?: (string)[],"title": string,"updated_at"?: string,"version_label"?: string | null
+                  }
+                  Update: {
+                    "assistance_listings"?: (string)[],"attribution_text"?: string | null,"author_type"?: string,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"data_origin"?: string,"doc_type"?: string,"effective_date"?: string | null,"evidence_label"?: string,"excluded_reason"?: string | null,"freshness_days"?: number | null,"funder_id"?: number | null,"id"?: never,"last_check_code"?: string | null,"last_checked_at"?: string | null,"licence_basis"?: string | null,"licence_expires_on"?: string | null,"licence_reference"?: string | null,"licence_scope"?: (string)[] | null,"licence_status"?: string,"max_quote_words"?: number | null,"mirror_url"?: string | null,"next_check_at"?: string | null,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"publisher"?: string | null,"retrieved_from"?: string,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"revoked_at"?: string | null,"scope"?: string,"source_url"?: string | null,"summary_note"?: string | null,"superseded_by"?: number | null,"third_party_flags"?: (string)[],"title"?: string,"updated_at"?: string,"version_label"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_knowledge_items_current_version_fkey"
+      columns: ["current_version_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_versions"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_knowledge_items_funder_id_fkey"
+      columns: ["funder_id"]
+isOneToOne: false
+      referencedRelation: "grant_funders"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_knowledge_items_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_knowledge_items_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_knowledge_items_superseded_by_fkey"
+      columns: ["superseded_by"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_items"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_knowledge_sections": {
+                  Row: {
+                    "char_end": number,"char_start": number,"created_at": string,"heading": string | null,"id": number,"item_id": number,"owner_agency_id": number | null,"page_from": number | null,"page_to": number | null,"search": unknown,"section_hash": string,"section_kind": string,"section_no": number,"text": string | null,"updated_at": string,"version_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "char_end": number,"char_start": number,"created_at"?: string,"heading"?: string | null,"id"?: never,"item_id": number,"owner_agency_id"?: number | null,"page_from"?: number | null,"page_to"?: number | null,"search"?: never,"section_hash": string,"section_kind"?: string,"section_no": number,"text"?: string | null,"updated_at"?: string,"version_id": number
+                  }
+                  Update: {
+                    "char_end"?: number,"char_start"?: number,"created_at"?: string,"heading"?: string | null,"id"?: never,"item_id"?: number,"owner_agency_id"?: number | null,"page_from"?: number | null,"page_to"?: number | null,"search"?: never,"section_hash"?: string,"section_kind"?: string,"section_no"?: number,"text"?: string | null,"updated_at"?: string,"version_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_knowledge_sections_item_id_fkey"
+      columns: ["item_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_items"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_knowledge_sections_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_knowledge_sections_version_id_fkey"
+      columns: ["version_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_versions"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_knowledge_versions": {
+                  Row: {
+                    "bytes": number | null,"created_at": string,"data_origin": string,"etag": string | null,"final_url": string | null,"fold_version": number,"http_status": number | null,"id": number,"item_id": number,"last_modified": string | null,"mime": string | null,"owner_agency_id": number | null,"page_starts": (number)[],"pages": number | null,"raw_sha256": string | null,"retrieved_at": string,"retrieved_from": string,"text_hash": string,"text_status": string,"text_stored": boolean,"updated_at": string,"url_fetched": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bytes"?: number | null,"created_at"?: string,"data_origin": string,"etag"?: string | null,"final_url"?: string | null,"fold_version"?: number,"http_status"?: number | null,"id"?: never,"item_id": number,"last_modified"?: string | null,"mime"?: string | null,"owner_agency_id"?: number | null,"page_starts": (number)[],"pages"?: number | null,"raw_sha256"?: string | null,"retrieved_at"?: string,"retrieved_from": string,"text_hash": string,"text_status": string,"text_stored"?: boolean,"updated_at"?: string,"url_fetched"?: string | null
+                  }
+                  Update: {
+                    "bytes"?: number | null,"created_at"?: string,"data_origin"?: string,"etag"?: string | null,"final_url"?: string | null,"fold_version"?: number,"http_status"?: number | null,"id"?: never,"item_id"?: number,"last_modified"?: string | null,"mime"?: string | null,"owner_agency_id"?: number | null,"page_starts"?: (number)[],"pages"?: number | null,"raw_sha256"?: string | null,"retrieved_at"?: string,"retrieved_from"?: string,"text_hash"?: string,"text_status"?: string,"text_stored"?: boolean,"updated_at"?: string,"url_fetched"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_knowledge_versions_item_id_fkey"
+      columns: ["item_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_items"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_knowledge_versions_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_opportunities": {
                   Row: {
                     "activities": string | null,"additional_info_url": string | null,"applicant_codes": (string)[],"archive_date": string | null,"assistance_listings": (string)[],"attachments": NonNullable<Json>,"award_ceiling_cents": number | null,"award_floor_cents": number | null,"backend": string | null,"close_at": string | null,"close_date": string | null,"close_date_text": string | null,"close_time_basis": string,"close_tz": string | null,"content_hash": string,"cost_sharing": boolean | null,"created_at": string,"created_by": string | null,"data_origin": string,"description": string | null,"detail_retrieved_at": string | null,"eligibility_text": string | null,"expected_awards": number | null,"funder_code": string | null,"funder_name": string | null,"id": number,"instruments": (string)[],"is_grant": boolean | null,"last_verified_at": string | null,"locations": (string)[] | null,"official_url": string,"open_date": string | null,"opportunity_number": string | null,"owner_agency_id": number | null,"raw": Json | null,"recheck_due": string | null,"record_type": string,"retrieved_at": string,"retrieved_from": string | null,"review_note": string | null,"review_state": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"rolling": boolean,"search": unknown,"simpler_id": string | null,"source_id": string,"source_key": string,"source_status": string,"source_updated_at": string | null,"submission_text": string | null,"title": string,"total_funding_cents": number | null,"updated_at": string
@@ -6307,6 +6409,30 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_workspace_id"?: number }; Returns: {
               "application_id": number,"claim": string,"created_at": string,"created_by": string,"fact_id": number,"requirement_id": number,"requirement_text": string,"title": string,"workspace_id": number
             }[]
+                           },
+"grant_knowledge_item_add":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_knowledge_item_auto":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_knowledge_item_checked":
+{ Args: { "p_code": string,"p_item_id": number }; Returns: undefined
+                           },
+"grant_knowledge_item_exclude":
+{ Args: { "p_id": number,"p_reason": string }; Returns: undefined
+                           },
+"grant_knowledge_item_review":
+{ Args: { "p": Json,"p_id": number }; Returns: undefined
+                           },
+"grant_knowledge_item_revoke":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"grant_knowledge_playbook_save":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_knowledge_version_save":
+{ Args: { "p": Json }; Returns: number
                            },
 "grant_opportunity_add_staff":
 { Args: { "p": Json }; Returns: number

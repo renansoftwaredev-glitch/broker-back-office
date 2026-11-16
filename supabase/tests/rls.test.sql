@@ -382,6 +382,13 @@ insert into grant_eligibility_checks (client_id, workspace_id, application_id, o
 insert into grant_eligibility_findings (workspace_id, check_id, kind, outcome, severity, requirement_text, citation_url, explanation)
   select workspace_id, id, 'review', 'unknown', 'hard', 'A review', 'https://grants.gov/search-results-detail/1', 'Not reviewed yet'
   from grant_eligibility_checks;
+-- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
+insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+  values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
+insert into grant_knowledge_versions (item_id, text_hash, text_status, page_starts, retrieved_from, data_origin)
+  select id, repeat('a', 64), 'read', '{0}', 'https://www.ecfr.gov', 'live' from grant_knowledge_items where source_url = 'https://www.ecfr.gov/rls-1';
+insert into grant_knowledge_sections (version_id, item_id, section_no, char_start, char_end, section_hash)
+  select id, item_id, 1, 0, 10, repeat('b', 64) from grant_knowledge_versions where text_hash = repeat('a', 64);
 
 create temp table fx as
 select
@@ -478,6 +485,7 @@ select is(
                                                      'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
                                                      'grant_requirement_reviews', -- grants Task 13: shared or an agency's, no client_id
                                                      'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: public funders, no client_id
+                                                     'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: shared or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
                                                      'grant_jobs')), -- grants Task 5: the service role's queue (members read codes through grant_job_status)
   'the same check finds the member''s own client in every client table');
@@ -721,6 +729,7 @@ select is(
                                  'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
                                  'grant_requirement_reviews', -- grants Task 13: written by the service role and the grant_opportunity_* and grant_requirement_* functions only
                                  'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
+                                 'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

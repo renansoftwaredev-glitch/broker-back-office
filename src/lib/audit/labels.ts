@@ -229,6 +229,12 @@ export const AUDIT_LABELS: Record<string, string> = {
   // grants Phase 3 Task 3: grant_source_register and grant_source_approve, the platform owner's (on the platform's own agency)
   "grant_source.register": "Added a grant source",
   "grant_source.approve": "Recorded that a grant source's terms allow its use",
+  // grants Phase 3 Task 5: the grant_knowledge_* writers (a shared item's on the platform's own agency)
+  "grant_knowledge.add": "Added a grant knowledge item",
+  "grant_knowledge.review": "Recorded the licence check of a knowledge item",
+  "grant_knowledge.exclude": "Excluded a knowledge item from use",
+  "grant_knowledge.revoke": "Revoked the licence of a knowledge item",
+  "grant_knowledge.playbook_save": "Saved a grant playbook",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

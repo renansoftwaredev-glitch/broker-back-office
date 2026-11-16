@@ -168,6 +168,7 @@ select is(
                                  'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only, the service role included
                                  'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements', 'grant_requirement_reviews', -- grants Task 13: written by grant_opportunity_upsert and the agency's grant_opportunity_* and grant_requirement_* functions only, the service role included
                                  'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
+                                 'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings') -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state (Phase 3 Task 3: through column

@@ -1,0 +1,66 @@
+// Grant knowledge: what each licence status allows (spec §7.2), the licence a grant's own document enters with (ruling P3-12: only federal
+// bodies' hosts are public domain; state and city .gov sites are not federal works), quote limits and re-check intervals (spec §7.3). Pure.
+// The migration 20261115000500_grants_knowledge.sql holds the same licence and host rules in SQL.
+
+export const LICENCE_USES = ["store", "quote", "summarize", "model_processing"] as const;
+export type LicenceUse = (typeof LICENCE_USES)[number];
+
+// The columns of grant_knowledge_items the rule reads; licence_status is a string, as the database types give it.
+export type LicenceFields = {
+  licence_status: string;
+  licence_scope: readonly string[] | null;
+  licence_expires_on: string | null; // YYYY-MM-DD
+  revoked_at: string | null;
+};
+
+// The registrable domains of federal bodies (plan values table). Only these, .mil and .fed.us are public_domain_us_gov.
+export const FEDERAL_DOMAINS: readonly string[] = [
+  "grants.gov", "nsf.gov", "nih.gov", "hhs.gov", "energy.gov", "usda.gov", "sba.gov", "ed.gov", "commerce.gov", "eda.gov", "osti.gov", "ftc.gov",
+  "ecfr.gov", "govinfo.gov", "federalregister.gov", "sam.gov", "usaspending.gov",
+];
+
+export const STATE_LOCAL_QUOTE_WORDS = 30;
+
+// today: YYYY-MM-DD. A licence still allows on its expiry day.
+export function licenceAllows(item: LicenceFields, use: LicenceUse, today: string): boolean {
+  if (item.revoked_at !== null || (item.licence_expires_on !== null && item.licence_expires_on < today)) return false;
+  const scope = item.licence_scope ?? [];
+  switch (item.licence_status) {
+    case "public_domain_us_gov":
+    case "agency_owned":
+      return true;
+    case "open_licence": // one that permits commercial use and derivatives is recorded with every use in its scope; any other is link_only
+      return LICENCE_USES.every((u) => scope.includes(u));
+    case "licensed":
+    case "permission_on_file":
+      return scope.includes(use);
+    default: // link_only, excluded
+      return false;
+  }
+}
+
+export function autoLicence(host: string): {
+  licence_status: "public_domain_us_gov" | "link_only";
+  licence_basis: string;
+  max_quote_words: number | null;
+} {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  const federal = h.endsWith(".mil") || h.endsWith(".fed.us") || FEDERAL_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+  return federal
+    ? { licence_status: "public_domain_us_gov", licence_basis: `17 U.S.C. 105; federal notice from ${h}`, max_quote_words: null }
+    : { licence_status: "link_only", licence_basis: `Not a federal work (${h}): link only`, max_quote_words: STATE_LOCAL_QUOTE_WORDS };
+}
+
+export function quoteWithinLimit(quote: string, maxQuoteWords: number | null): boolean {
+  return maxQuoteWords === null || quote.split(/\s+/).filter(Boolean).length <= maxQuoteWords;
+}
+
+const PURSUED_DOCS = ["nofo", "application_guide", "rubric", "faq"];
+const GUIDANCE_DOCS = ["notice", "policy_guide", "guidance_page", "reviewer_guidance", "form_instructions"];
+
+// Days between fetches; null: not fetched on a schedule (a grant's own documents only while it is pursued; samples and playbooks by hand).
+export function freshnessDays(docType: string, pursued: boolean): number | null {
+  if (PURSUED_DOCS.includes(docType)) return pursued ? 7 : null;
+  if (GUIDANCE_DOCS.includes(docType)) return 90;
+  return docType === "regulation" ? 180 : null;
+}
