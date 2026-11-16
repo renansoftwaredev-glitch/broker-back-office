@@ -81,19 +81,54 @@ const LAYOUTS: Layout[] = [
 ];
 
 type Heading = { at: number; kind: SectionKind; heading: string };
+const MATCH_CAP = 300; // shortcut: only the first 300 matches of a layout are weighed (the choice below is quadratic); a real document has under 50
+const MIN_HEADINGS = 3; // a family counts only with 3 or more headings, so prose such as "Section I. The applicant." makes none
+
+/**
+ * The headings of one layout, chosen over the whole text: the chain of matches with strictly rising rank that has the most headings;
+ * among equal chains the one whose smallest section is largest (a table of contents or a cross-reference makes tiny sections).
+ * best[i][k] = (k = number of headings) the largest possible smallest section of a chain of k headings ending at match i.
+ */
 function headingsOf(text: string, layout: Layout): Heading[] {
-  const out: Heading[] = [];
-  let last = -1;
-  const matches = [...text.matchAll(layout.pattern)];
-  for (const [i, m] of matches.entries()) {
-    const title = text.slice(m.index, Math.min(m.index + 80, matches[i + 1]?.index ?? Infinity));
+  const all = [...text.matchAll(layout.pattern)].slice(0, MATCH_CAP);
+  const picked = all.flatMap((m, i) => {
+    const title = text.slice(m.index, Math.min(m.index + 80, all[i + 1]?.index ?? Infinity));
     const entry = layout.entry(m as RegExpExecArray, title);
-    if (!entry || entry.rank <= last) continue;
-    last = entry.rank;
-    // shortcut: the heading's end is not marked in flat text, so it is the next 70 characters cut at a word; fine for a label
-    out.push({ at: m.index, kind: entry.kind, heading: title.slice(0, 70).replace(/\s\S*$/, "") });
+    // shortcut: the heading's end is not marked in flat text, so the label is the next 70 characters, cut at a word only when cut
+    const label = title.length > 70 ? title.slice(0, 70).replace(/sS*$/, "") : title.trim();
+    return entry ? [{ at: m.index, rank: entry.rank, kind: entry.kind, heading: label }] : [];
+  });
+  const best: number[][] = [];
+  const from: number[][] = [];
+  for (const [i, h] of picked.entries()) {
+    best[i] = [-1, Infinity]; // a chain of 1 (index 1): the first section is cut from offset 0 anyway
+    from[i] = [-1, -1];
+    for (let j = 0; j < i; j++) {
+      if (picked[j]!.rank >= h.rank) continue;
+      for (let k = 1; k < best[j]!.length; k++) {
+        const size = Math.min(best[j]![k]!, h.at - picked[j]!.at); // a chain of k + 1 headings ending at i
+        if (size > (best[i]![k + 1] ?? -1)) {
+          best[i]![k + 1] = size;
+          from[i]![k + 1] = j;
+        }
+      }
+    }
   }
-  return out;
+  let end = -1, length = 0, score = -1;
+  for (const [i, h] of picked.entries()) {
+    for (let k = 1; k < best[i]!.length; k++) {
+      const value = Math.min(best[i]![k]!, text.length - h.at);
+      if (k > length || (k === length && value > score)) {
+        end = i;
+        length = k;
+        score = value;
+      }
+    }
+  }
+  if (length < MIN_HEADINGS) return [];
+  const chain: Heading[] = [];
+  for (let i = end, k = length; i >= 0 && k >= 1; i = from[i]![k]!, k--) chain.unshift(picked[i]!);
+  return chain;
 }
 
 const pageOf = (pageStarts: readonly number[], at: number) => Math.max(1, pageStarts.findLastIndex((start) => start <= at) + 1);

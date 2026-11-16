@@ -10,7 +10,8 @@ export type { PageText, PageTextResult } from "@/lib/funding/statement-scan";
 
 export const EXTRACT_MAX_PAGES = 150; // [A] spec §16
 export const EXTRACT_MAX_CHARS = 400_000; // [A] spec §16
-export const OFFICIAL_LIMITS = { maxPages: 400, maxChars: 1_500_000 }; // Phase 3 spec §16: an official funder document, never a customer upload
+// Phase 3 spec §16: an official funder document, never a customer upload
+export const OFFICIAL_LIMITS = Object.freeze({ maxPages: 400, maxChars: 1_500_000 } as const);
 export type ReadLimits = { maxPages: number; maxChars: number };
 const PARSE_TIMEOUT_MS = 20_000; // [A] spec §16: the parse worker's hard timeout
 const PARSE_LIMITS = { maxOldGenerationSizeMb: 256 }; // [A] spec §16
@@ -49,10 +50,10 @@ function docxInWorker(bytes: Uint8Array, maxChars: number): Promise<PageTextResu
 }
 
 /**
- * The document's text by page, with `limits` applied (the customer limits EXTRACT_MAX_PAGES and EXTRACT_MAX_CHARS unless a caller passes OFFICIAL_LIMITS) (each worker also stops collecting past the char cap,
- * so a small file that inflates to megabytes of text never ships them here); a type other than PDF or DOCX starts no worker.
+ * The document's text by page, with `limits` applied (the customer limits unless a caller passes OFFICIAL_LIMITS). Each worker also
+ * stops collecting past the char cap, so a small file that inflates to megabytes of text never ships them here; a type other than PDF or DOCX starts no worker.
  */
-export async function documentPages(bytes: Uint8Array, mime: string, limits: ReadLimits = { maxPages: EXTRACT_MAX_PAGES, maxChars: EXTRACT_MAX_CHARS }): Promise<PageTextResult> {
+export async function documentPages(bytes: Uint8Array, mime: string, limits: Readonly<ReadLimits> = { maxPages: EXTRACT_MAX_PAGES, maxChars: EXTRACT_MAX_CHARS }): Promise<PageTextResult> {
   const read =
     mime === PDF
       ? await pdfPageTexts(bytes, limits).catch(() => failed("parse_crashed")) // fix round 1: never a throw

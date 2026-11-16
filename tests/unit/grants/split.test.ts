@@ -82,6 +82,51 @@ describe("split", () => {
   });
 });
 
+describe("split on messy documents", () => {
+  const real = NOFO.slice(NOFO.indexOf("Section A."));
+  const kinds = (text: string) => split(text, [0]).map((s) => s.section_kind);
+  const base = kinds(NOFO);
+  it("a table of contents before the real headings changes nothing but the first section", () => {
+    const text = `Contents Section A. Program Description 1 Section B. Federal Award Information 2 Section C. Eligibility Information 3 ${real}`;
+    const sections = split(text, [0]);
+    expect(sections).toHaveLength(8);
+    expect(sections.map((s) => s.section_kind)).toEqual(base);
+    expect(sections[0]!.char_start).toBe(0);
+    expect(sections[0]!.heading.startsWith("Section A. Program Description")).toBe(true);
+  });
+  it("a cross-reference before and one after Section D change nothing", () => {
+    const text = NOFO.replace("See Section C for", "see Section C. Eligibility for").replace("Section E.", "Applicants see Section C. Eligibility Information first. Section E.");
+    const sections = split(text, [0]);
+    expect(sections).toHaveLength(8);
+    expect(sections.map((s) => s.section_kind)).toEqual(base);
+    expect(sections[2]!.heading.startsWith("Section C. Eligibility Information Counties")).toBe(true);
+  });
+  it("one plain-text 'Section I. The applicant.' gives one Document section, and so does a pair", () => {
+    for (const text of ["Intro. Section I. The applicant. Pays.", "Section I. The applicant. Section II. Then."]) {
+      const sections = split(text, [0]);
+      expect(sections).toHaveLength(1);
+      expect(sections[0]!.heading).toBe("Document");
+    }
+  });
+  it("keeps the whole heading label when nothing was cut", () => {
+    expect(split("Section A. Program Description", [0])).toHaveLength(1);
+    const text = "Section A. X Section B. Awards Section C. Eligibility";
+    expect(split(text, [0])[0]!.heading).toBe("Section A. X");
+  });
+  it("splits a 60,000-character section whole and a 60,001 one into windows, with a short last window", () => {
+    const head = "Section A. Program Description ";
+    expect(split(head + "a".repeat(60_000 - head.length), [0])).toHaveLength(1);
+    const over = split(head + "a".repeat(60_001 - head.length), [0]);
+    expect(over.map((s) => [s.char_start, s.char_end])).toEqual([[0, 30_000], [28_500, 58_500], [57_000, 60_001]]);
+  });
+  it("reports pages by the last start at or before an offset when a page is empty", () => {
+    expect(normalizeText(["a", "", "b"]).pageStarts).toEqual([0, 1, 2]);
+    expect(normalizeText(["", "abc"]).pageStarts).toEqual([0, 0]);
+    const [one] = split("abc", normalizeText(["", "abc"]).pageStarts);
+    expect(one!.page_from).toBe(2); // an offset on an empty page's start belongs to the later page; a separator space may name the empty page (cosmetic)
+  });
+});
+
 describe("readingOrder", () => {
   it("puts eligibility before program_description, then the rest in document order", () => {
     const sections = split(NOFO, [0]);
