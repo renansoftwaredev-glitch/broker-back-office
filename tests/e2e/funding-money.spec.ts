@@ -561,7 +561,8 @@ test.describe.serial("money on the deal", () => {
     page.once("dialog", (dialog) => void dialog.accept());
     await rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.remove}: Cedar Funding` }).click();
     await expect(rows).toHaveCount(2);
-    await expect(card).not.toContainText("Cedar Funding");
+    await expect(card.getByRole("list", { name: ADVANCE_WORDS.title })).not.toContainText("Cedar Funding");
+    await expect(card.getByRole("status")).toHaveText("Cedar Funding is removed.");
   });
 
   // Task 36 (FR60, concern 3): the deal page's won stage and Mark funded follow the client's pack, not the pipeline's key
