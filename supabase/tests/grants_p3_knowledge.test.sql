@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(95);
+select plan(107);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -442,9 +442,11 @@ select public.grant_knowledge_playbook_save(pg_temp.pb(pg_temp.pb_id('Revert pla
 reset role;
 select is((select count(*)::int from grant_knowledge_sections where item_id in (pg_temp.pb_id('Second playbook'), pg_temp.pb_id('Our SBIR playbook'))
            and text is not null), 0, 'neither the link_only nor the revoked playbook holds text');
-select results_eq($$select v.text_hash, (select count(*)::int from grant_knowledge_versions w where w.item_id = i.id)
-                    from grant_knowledge_items i join grant_knowledge_versions v on v.id = i.current_version_id where i.title = 'Revert playbook'$$,
-  $$values (pg_temp.h('Alpha text.'), 2)$$, 'saving A, then B, then A leaves A current, with two versions');
+-- (fix round 2: a playbook's text_hash also covers its headings and kinds, so A is identified as the item's first version)
+select results_eq($$select i.current_version_id = (select min(w.id) from grant_knowledge_versions w where w.item_id = i.id),
+                           (select count(*)::int from grant_knowledge_versions w where w.item_id = i.id)
+                    from grant_knowledge_items i where i.title = 'Revert playbook'$$,
+  $$values (true, 2)$$, 'saving A, then B, then A leaves A current, with two versions');
 
 -- I7: once the licence allows store, the unchanged document's text is stored when it is saved again
 set local role authenticated;
@@ -460,6 +462,76 @@ select results_eq($$select count(*) filter (where s.text is not null)::int, bool
                     from grant_knowledge_sections s join grant_knowledge_versions v on v.id = s.version_id
                     where s.item_id = pg_temp.item('https://www.energy.ca.gov/a.pdf')$$,
   $$values (2, true, 1)$$, 'the same text saved after an open-licence review stores its sections'' text, in the same version');
+
+-- ================================================================ fix round 2 (task-5-rereview.md; migration 20261115000520)
+
+-- 1: verified_mirror names the mirror that was read
+select throws_ok($$insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+  values ('global', 'other', 'x', 'https://x.gov/vm', 'link_only', 'verified_mirror', 'live', 'https://x.gov')$$,
+  '23514', null, 'the table refuses verified_mirror without a mirror_url');
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select pg_temp.review('{"licence_status": "link_only", "evidence_label": "verified_mirror"}')$$, '22023', null,
+  'a review cannot record verified_mirror on an item with no mirror_url');
+select throws_ok($$select public.grant_knowledge_item_add(jsonb_build_object('agency_id', pg_temp.agency('agency-a'), 'scope', 'global', 'doc_type', 'other',
+  'title', 'x', 'source_url', 'https://www.example.org/vm', 'evidence_label', 'verified_mirror'))$$, '22023', null,
+  'an item cannot be added as verified_mirror with no mirror_url');
+
+-- 3: an address the table would refuse is refused by the writer first, with 22023
+select throws_ok($$select public.grant_knowledge_item_add(jsonb_build_object('agency_id', pg_temp.agency('agency-a'), 'scope', 'global', 'doc_type', 'other',
+  'title', 'x', 'source_url', 'https://www.example.org/caf' || chr(233) || '.pdf', 'evidence_label', 'verified'))$$, '22023', null,
+  'item_add refuses a raw non-ASCII address with 22023');
+select throws_ok($$select public.grant_knowledge_item_add(jsonb_build_object('agency_id', pg_temp.agency('agency-a'), 'scope', 'global', 'doc_type', 'other',
+  'title', 'x', 'source_url', 'https://www.example.org/m', 'mirror_url', 'https://mirror.org' || chr(92) || 'x', 'evidence_label', 'verified'))$$,
+  '22023', null, 'item_add refuses a mirror_url the table would refuse, with 22023');
+
+-- 4: unexclude follows the other writers' refusals
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select public.grant_knowledge_item_unexclude(pg_temp.item('https://www.example.org/guide'))$$, 'GR004', null, 'staff cannot unexclude');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select public.grant_knowledge_item_unexclude(pg_temp.a_item())$$, 'P0002', null, 'agency B''s admin cannot unexclude agency A''s item (P0002)');
+select throws_ok($$select public.grant_knowledge_item_unexclude(pg_temp.item('https://xnsf.gov/a.pdf'))$$, 'GR030', null,
+  'only the platform owner can unexclude a shared item');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.grant_knowledge_item_unexclude(pg_temp.item('https://www.example.org/target'))$$, '22023', null,
+  'an item that is not excluded cannot be unexcluded');
+reset role;
+
+-- 3 (service role) and 2: item_auto refuses a raw non-ASCII address with 22023; text_stored is true only when a section holds text
+set local role service_role;
+select throws_ok($$select public.grant_knowledge_item_auto(jsonb_build_object('opportunity_id', pg_temp.grant_id('p3k-1'),
+  'source_url', 'https://www.nsf.gov/caf' || chr(233) || '.pdf', 'title', 'x', 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'))$$,
+  '22023', null, 'item_auto refuses a raw non-ASCII address with 22023');
+select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://WWW.NSF.GOV/upper.pdf'), 'e1') - 'sections' || '{"text_status": "no_text"}'::jsonb);
+select public.grant_knowledge_item_auto(jsonb_build_object('opportunity_id', pg_temp.grant_id('p3k-1'), 'source_url', 'https://www.example.org/repeat.pdf',
+  'title', 'Repeat', 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'));
+select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/repeat.pdf'), 'r1'));
+reset role;
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select public.grant_knowledge_item_review(pg_temp.item('https://www.example.org/repeat.pdf'), '{"licence_status": "open_licence", "licence_basis": "CC BY 4.0",
+  "licence_reference": "https://creativecommons.org/licenses/by/4.0/", "attribution_text": "Example",
+  "licence_scope": ["store", "quote", "summarize", "model_processing"]}'::jsonb);
+reset role;
+set local role service_role;
+select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/repeat.pdf'), 'r1') - 'sections');
+reset role;
+select is(array[(select bool_or(text_stored) from grant_knowledge_versions where item_id = pg_temp.item('https://WWW.NSF.GOV/upper.pdf')),
+                (select bool_or(text_stored) from grant_knowledge_versions where item_id = pg_temp.item('https://www.example.org/repeat.pdf'))],
+  array[false, false], 'text_stored stays false while no section holds text (a version with no sections; the same text again with no sections)');
+
+-- 5: a playbook save that changes only a heading or a section kind is a new version
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select public.grant_knowledge_playbook_save(pg_temp.pb(null, 'Heading playbook', 'Same words.'));
+select public.grant_knowledge_playbook_save(jsonb_build_object('id', pg_temp.pb_id('Heading playbook'), 'agency_id', pg_temp.agency('agency-a'),
+  'title', 'Heading playbook', 'sections', jsonb_build_array(jsonb_build_object('heading', 'Changed heading', 'text', 'Same words.'))));
+select public.grant_knowledge_playbook_save(jsonb_build_object('id', pg_temp.pb_id('Heading playbook'), 'agency_id', pg_temp.agency('agency-a'),
+  'title', 'Heading playbook', 'sections', jsonb_build_array(jsonb_build_object('heading', 'Changed heading', 'text', 'Same words.', 'section_kind', 'budget'))));
+reset role;
+select results_eq($$select (select count(*)::int from grant_knowledge_versions v where v.item_id = i.id), s.heading, s.section_kind
+                    from grant_knowledge_items i join grant_knowledge_sections s on s.version_id = i.current_version_id where i.title = 'Heading playbook'$$,
+  $$values (3, 'Changed heading'::text, 'budget'::text)$$, 'a heading change and then a kind change each make a new, current version');
 
 -- ---------------------------------------------------------------- the gate (kept for Task 18)
 
