@@ -110,7 +110,10 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const who = f.first || "the client";
   const Who = cap(who);
   if (f.phase === null) return lostRow(f);
-  if (f.status === "funded") return feeRow(f);
+  if (f.status === "funded") {
+    const fee = feeRow(f);
+    return [[...(fee.funded ? [funded(f.fundedOn)] : []), ...fee.lines], fee.actions];
+  }
 
   const mark: HeadlineAction[] = [{ key: "mark_funded", label: "Mark funded" }];
   if (f.chosen !== null && f.conditions > 0) return [[`${Who} chose ${f.chosen}.`, `Clear ${counted(f.conditions, "closing condition")} next.`], [{ key: "missing", label: `Ask ${who}` }]];
@@ -190,12 +193,18 @@ function lostRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const open = w !== null && w.outcome === null;
   const growth = l?.growth ?? null;
   const growthLine = growth === "email" ? `Email ${f.first || "the client"} the growth steps next.` : `See what would get ${f.business} funded next.`;
-  const fee = f.fee ? feeRow(f)[1] : [];
+  // EN921 (I1): the fee's state and next step follow the watch's line (a fee reaches only money-grant holders' pages, G8)
+  const fee = f.fee ? feeRow(f) : { funded: false, lines: [], actions: [] };
   return [
-    [`Closed: ${f.stageName}${l?.byClient ? " (closed by the client)" : ""}.`, ...(w ? [watchLine(w)] : []), ...(growth && !open && fee.length === 0 ? [growthLine] : [])],
+    [
+      `Closed: ${f.stageName}${l?.byClient ? " (closed by the client)" : ""}.`,
+      ...(w ? [watchLine(w)] : []),
+      ...fee.lines,
+      ...(growth && !open && fee.actions.length === 0 ? [growthLine] : []),
+    ],
     [
       ...(open ? [{ key: "watch" as const, label: WATCH_WORDS.record }] : []),
-      ...fee,
+      ...fee.actions,
       ...(growth ? [{ key: "growth" as const, label: growth === "email" ? "See the growth steps" : "See what lenders ask for" }] : []),
     ],
   ];
@@ -204,11 +213,13 @@ function lostRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
 const funded = (on: string | null) => (on ? `Funded ${dayWords(on)}.` : "Funded.");
 
 // F2-A (spec §5.3): a funded file's fee, its state and next step, for a money-grant holder (the page passes no fee to anyone else, G8). Late
-// is counted in business days in SQL (funding_fees_owed); once the fee itself is paid the file is no longer late, only owed.
-function feeRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
+// is counted in business days in SQL (funding_fees_owed); once the fee itself is paid the file is no longer late, only owed. EN921 (I1): the
+// lines come apart from the "Funded ..." line (`funded`: the funded row leads with it), so a lost file's watch fee says them too.
+type FeeLines = { funded: boolean; lines: string[]; actions: HeadlineAction[] };
+function feeRow(f: HeadlineFacts): FeeLines {
   const fee = f.fee;
-  if (!fee || fee.status === "void") return [[funded(f.fundedOn)], []];
-  if (fee.status === "paid") return [[funded(f.fundedOn), fee.paid_on ? `Fee paid ${dayWords(fee.paid_on)}.` : "Fee paid."], []];
+  if (!fee || fee.status === "void") return { funded: true, lines: [], actions: [] };
+  if (fee.status === "paid") return { funded: true, lines: [fee.paid_on ? `Fee paid ${dayWords(fee.paid_on)}.` : "Fee paid."], actions: [] };
   const who = f.first || "the client";
   const amount = money(fee.amount_cents);
   const late = fee.late && fee.late_stops_on === null ? fee.late.days : 0;
@@ -216,18 +227,20 @@ function feeRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const bill: HeadlineAction[] = [{ key: "record_bill", label: "Record the bill you sent" }];
   const paid: HeadlineAction[] = [{ key: "mark_paid", label: "Mark paid" }];
   if (fee.status === "to_invoice")
-    return late > 0 ? [[lateWords, "Bill it in FastAppPros next."], bill] : [[funded(f.fundedOn), `Bill the ${amount} fee in FastAppPros next${fee.due_on ? `: due ${dayWords(fee.due_on)}` : ""}.`], bill];
+    return late > 0
+      ? { funded: false, lines: [lateWords, "Bill it in FastAppPros next."], actions: bill }
+      : { funded: true, lines: [`Bill the ${amount} fee in FastAppPros next${fee.due_on ? `: due ${dayWords(fee.due_on)}` : ""}.`], actions: bill };
   if ((fee.paid_cents ?? 0) > 0)
-    return [[`Part paid: ${money(owedCents(fee))} of ${money(fee.amount_cents + fee.late_fee_cents)} still owed.`, "Mark paid when the rest arrives."], paid];
+    return { funded: false, lines: [`Part paid: ${money(owedCents(fee))} of ${money(fee.amount_cents + fee.late_fee_cents)} still owed.`, "Mark paid when the rest arrives."], actions: paid };
   if (late > 0) {
     const add = (fee.late?.so_far_cents ?? 0) > fee.late_fee_cents;
     const call: HeadlineAction[] = f.phone ? [{ key: "call", label: `Call ${who} · ${f.phone}` }] : [];
     const next = add ? (f.phone ? `Add the late fee or call ${who}.` : "Add the late fee next.") : f.phone ? `Call ${who} to collect it.` : "Mark paid when it arrives.";
     const actions: HeadlineAction[] = [...(add ? [{ key: "add_late_fee" as const, label: "Add the late fee" }] : []), ...call];
-    return [[lateWords, next], actions.length > 0 ? actions : paid];
+    return { funded: false, lines: [lateWords, next], actions: actions.length > 0 ? actions : paid };
   }
   const billed = fee.invoiced_on ? `Fee billed ${dayWords(fee.invoiced_on)}` : "Fee billed";
-  return [[`${billed}: ${amount} ${fee.due_on ? `due ${dayWords(fee.due_on)}` : "owed"}.`], paid];
+  return { funded: false, lines: [`${billed}: ${amount} ${fee.due_on ? `due ${dayWords(fee.due_on)}` : "owed"}.`], actions: paid };
 }
 
 // "Brightline asked for $60,000. The most cash so far is $58,800 from Harbor. Bayview's offer waits on 3 items from Dana." Records only;

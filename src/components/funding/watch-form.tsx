@@ -9,13 +9,14 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { recordWatch } from "@/lib/actions/watches";
 import { dayWords } from "@/lib/format";
-import { askLine, WATCH_WORDS, type WatchRow, watchLine } from "@/lib/funding/watch";
+import { askLine, fundedMax, nothingHint, WATCH_WORDS, type WatchRow, watchLine } from "@/lib/funding/watch";
 
 const box = "mt-0.5 size-4 shrink-0 accent-primary";
 
 // "What did you find?" (funding F-2 spec §8.4, F2-E): what to ask, then "They funded with one of these lenders" (which lender, funded on,
 // amount funded) or "Nothing found", and Save. Recording a fee is the money grant's (G8): without it, or with no lender left on the watch,
-// that choice is off and says why. `onSaved`: the result in words.
+// that choice is off and says why. `onSaved`: the result in words. EN921: the hint follows the midway check (M3); the funded day is at most
+// today and the watch's last day (M4); a watch ended with nothing found takes only the fee (M5).
 export function WatchForm({ watch, today, money, onSaved }: { watch: WatchRow; today: string; money: boolean; onSaved: (words: string) => void }) {
   const p = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -23,6 +24,7 @@ export function WatchForm({ watch, today, money, onSaved }: { watch: WatchRow; t
   const [pickError, setPickError] = useState<string | null>(null);
   const firstRef = useRef<HTMLInputElement>(null);
   const canFee = money && watch.lenders.length > 0;
+  const ended = watch.outcome === "none";
   const ends = dayWords(watch.ends_on);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -47,13 +49,15 @@ export function WatchForm({ watch, today, money, onSaved }: { watch: WatchRow; t
         ? WATCH_WORDS.savedFee(watch.business, watch.lenders.find((l) => l.id === lenderId)?.name ?? "the lender")
         : done.result === "ended"
           ? WATCH_WORDS.savedEnded
-          : WATCH_WORDS.savedMidway(ends),
+          : done.result === "already"
+            ? WATCH_WORDS.savedAlready
+            : WATCH_WORDS.savedMidway(ends),
     );
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-      <p className="max-w-[62ch] text-sm">{askLine(watch, today)}</p>
+      <p className="max-w-[62ch] text-sm">{ended ? WATCH_WORDS.afterEnd(ends) : askLine(watch, today)}</p>
       <fieldset className="flex min-w-0 flex-col gap-3" aria-describedby={pickError ? `${p}pick` : undefined}>
         <legend className="sr-only">{WATCH_WORDS.dialog}</legend>
         <div className="flex flex-col gap-1">
@@ -86,30 +90,32 @@ export function WatchForm({ watch, today, money, onSaved }: { watch: WatchRow; t
                 </option>
               ))}
             </SelectField>
-            <TextField label={WATCH_WORDS.fundedOn} id={`${p}on`} type="date" defaultValue={today} max={today} hint={WATCH_WORDS.fundedOnHint} error={fieldErrors.funded_on ?? null} />
+            <TextField label={WATCH_WORDS.fundedOn} id={`${p}on`} type="date" defaultValue={fundedMax(watch, today)} max={fundedMax(watch, today)} hint={WATCH_WORDS.fundedOnHint} error={fieldErrors.funded_on ?? null} />
             <div className="sm:col-span-2">
               <TextField label={WATCH_WORDS.amount} id={`${p}amount`} inputMode="decimal" autoComplete="off" hint={WATCH_WORDS.amountHint} error={fieldErrors.amount ?? null} />
             </div>
           </div>
         )}
-        <div className="flex flex-col gap-1">
-          <label className="flex items-start gap-2 text-sm font-medium">
-            <input
-              ref={canFee ? undefined : firstRef}
-              type="radio"
-              name={`${p}found`}
-              value="nothing"
-              checked={found === "nothing"}
-              onChange={() => setFound("nothing")}
-              aria-describedby={`${p}nothing`}
-              className={box}
-            />
-            {WATCH_WORDS.nothing}
-          </label>
-          <p id={`${p}nothing`} className="ml-6 text-sm text-muted-foreground">
-            {WATCH_WORDS.nothingHint(ends)}
-          </p>
-        </div>
+        {!ended && (
+          <div className="flex flex-col gap-1">
+            <label className="flex items-start gap-2 text-sm font-medium">
+              <input
+                ref={canFee ? undefined : firstRef}
+                type="radio"
+                name={`${p}found`}
+                value="nothing"
+                checked={found === "nothing"}
+                onChange={() => setFound("nothing")}
+                aria-describedby={`${p}nothing`}
+                className={box}
+              />
+              {WATCH_WORDS.nothing}
+            </label>
+            <p id={`${p}nothing`} className="ml-6 text-sm text-muted-foreground">
+              {nothingHint(watch)}
+            </p>
+          </div>
+        )}
         <FormError id={`${p}pick`} message={pickError} />
       </fieldset>
       <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
@@ -123,7 +129,8 @@ export function WatchForm({ watch, today, money, onSaved }: { watch: WatchRow; t
 }
 
 // The deal's header panel (#panel-watch, the lost headline's Record what you found): the form while the watch is open, its line once it
-// ended. The result line stays here after the page refreshes onto the new state.
+// ended (EN921, M5: with the form still, for a money holder, when it ended with nothing found). The result line stays here after the page
+// refreshes onto the new state.
 export function WatchPanel({ watch, today, money }: { watch: WatchRow; today: string; money: boolean }) {
   const router = useRouter();
   const [done, setDone] = useState("");
@@ -133,7 +140,8 @@ export function WatchPanel({ watch, today, money }: { watch: WatchRow; today: st
   }, [done]);
   return (
     <div className="flex flex-col gap-3">
-      {watch.outcome === null ? (
+      {watch.outcome !== null && <p className="text-sm">{watchLine(watch)}</p>}
+      {(watch.outcome === null || (watch.outcome === "none" && money)) && (
         <WatchForm
           watch={watch}
           today={today}
@@ -143,8 +151,6 @@ export function WatchPanel({ watch, today, money }: { watch: WatchRow; today: st
             router.refresh();
           }}
         />
-      ) : (
-        <p className="text-sm">{watchLine(watch)}</p>
       )}
       <p ref={doneRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {done}

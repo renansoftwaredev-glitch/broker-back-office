@@ -5741,7 +5741,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: Json
                            },
 "funding_watches_list":
-{ Args: { "p_client_id": number }; Returns: {
+{ Args: { "p_client_id": number,"p_opportunity_id"?: number }; Returns: {
               "business": string,"ends_on": string,"fee_id": number,"lenders": Json,"mid_done_on": string,"mid_on": string,"opportunity_id": number,"outcome": string,"outcome_lender": string,"outcome_on": string,"starts_on": string,"watch_id": number
             }[]
                            },

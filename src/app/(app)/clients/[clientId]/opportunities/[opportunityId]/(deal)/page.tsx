@@ -363,7 +363,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, deal.company_id ?? one(deal.contacts)?.company_id ?? null, applicationsP, p.vault, p.money))
       : null,
     // F2-E (§8.4): a lost funding deal's 120-day watches not cancelled (no money in them; every member reads them)
-    lenderDeal && deal.status === "lost" ? supabase.rpc("funding_watches_list", { p_client_id: clientId }).eq("opportunity_id", id) : null,
+    lenderDeal && deal.status === "lost" ? supabase.rpc("funding_watches_list", { p_client_id: clientId, p_opportunity_id: id }) : null,
   ]);
   const dealWatches = watchRead ? watchRowsOf(rows(watchRead, "load the watch")) : [];
   // the open watch, else the newest (the read's order is by end day)

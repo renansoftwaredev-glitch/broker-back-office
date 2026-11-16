@@ -30,8 +30,9 @@ const schema = z.discriminatedUnion("found", [
 
 export type WatchFound = { found: "nothing"; watch_id: number } | { found: "funded"; watch_id: number; lender_id: number; funded_on: string; amount: string };
 
-// 'midway': the midway check recorded, the watch stays open; 'ended': nothing found at the end; 'fee': the fee line is made.
-type Recorded = { result: "midway" | "ended" | "fee" };
+// 'midway': the midway check recorded, the watch stays open; 'already': it was saved before (EN921, M3); 'ended': nothing found at the end;
+// 'fee': the fee line is made.
+type Recorded = { result: "midway" | "already" | "ended" | "fee" };
 export async function recordWatch(input: WatchFound): Promise<ActionResult<Recorded>> {
   return attempt<Recorded>(async () => {
     const { data, supabase } = await begin(schema, input);
@@ -39,7 +40,7 @@ export async function recordWatch(input: WatchFound): Promise<ActionResult<Recor
     if (data.found === "nothing") {
       const { data: result, error } = await supabase.rpc("watch_nothing_found", { p_watch_id: data.watch_id });
       if (error) throw failure(error, "record the check");
-      return { ok: true, data: { result: result === "ended" ? "ended" : "midway" } };
+      return { ok: true, data: { result: result === "ended" || result === "already" ? result : "midway" } };
     }
     const { error } = await supabase.rpc("watch_fee_record", { p_watch_id: data.watch_id, p_lender_id: data.lender_id, p_funded_on: data.funded_on, p_funded_cents: data.amount });
     if (error) throw failure(error, "record the fee");

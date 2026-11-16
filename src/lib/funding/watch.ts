@@ -36,6 +36,8 @@ export const WATCH_WORDS = {
   amount: "Amount funded",
   amountHint: "What the lender paid out. The fee line is the fee agreement's share of it, and goes to Fees owed.",
   nothingHint: (ends: string) => `Before ${ends} this records the midway check and the watch stays open. From ${ends} on, it ends the watch.`,
+  afterEnd: (ends: string) => `If you learn the client funded with one of these lenders by ${ends}, record it here. The fee is still owed.`, // EN921 (M5)
+  nothingHintDone: (ends: string) => `The midway check is saved. From ${ends} on, Nothing found ends the watch.`, // EN921 (M3)
   noMoney: "Only people with money access record a fee. Ask an owner or admin.",
   noLender: "No lender is left on this watch: each one has declined the file since it closed.",
   pick: "Choose what you found.",
@@ -46,6 +48,8 @@ export const WATCH_WORDS = {
   savedFee: (business: string, lender: string) => `Saved: ${business} funded with ${lender}. The fee line is in Fees owed.`,
   savedMidway: (ends: string) => `Saved: nothing found at the midway check. The watch stays open until ${ends}.`,
   savedEnded: "Saved: the watch ended with nothing found.",
+  savedAlready: "Already saved: nothing found at the midway check.", // EN921 (M3): pressed again before the last day
+  fundedPhase: (lender: string, day: string) => `Funded with ${lender} on ${day} (120-day watch)`, // EN921 (M2)
 };
 
 /** "Harbor", "Harbor and Bayview", "Harbor, Bayview or Cedar" (the twin of private.funding_watch_either). */
@@ -60,6 +64,16 @@ export function watchLine(w: WatchRow): string {
   if (w.outcome === "none") return `Watch ended ${dayWords(w.outcome_on!)}: nothing found.`;
   return `Watching until ${dayWords(w.ends_on)}${w.lenders.length > 0 ? ` for funding from ${either(names(w), "or")}` : ""}.`;
 }
+
+/** EN921 (M2): the Funded phase's words once the watch made the fee line; null otherwise. */
+export const fundedWith = (w: WatchRow): string | null =>
+  w.outcome === "funded_elsewhere" ? WATCH_WORDS.fundedPhase(w.outcome_lender ?? "a watched lender", dayWords(w.outcome_on!)) : null;
+
+/** EN921 (M3): what "Nothing found" does now: before the midway check is saved, it saves it; after, it only ends the watch from the last day. */
+export const nothingHint = (w: WatchRow): string => (w.mid_done_on === null ? WATCH_WORDS.nothingHint : WATCH_WORDS.nothingHintDone)(dayWords(w.ends_on));
+
+/** EN921 (M4): the latest funded day the watch takes: today, or its last day once that has passed. */
+export const fundedMax = (w: WatchRow, today: string): string => (today < w.ends_on ? today : w.ends_on);
 
 /** "Midway check due Jan 29, 2027", then the last check; "was due" once its day has passed. */
 export function watchCheck(w: WatchRow, today: string): string {

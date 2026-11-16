@@ -174,7 +174,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     powers.vault ? figuresWaiting(supabase, id).then((w) => ownersOnly(supabase, id, owner, w.deals)) : [],
     Promise.all(FUNDING_BOARDS.map((b) => openIn(b.key))),
     // F2-E (§8.3): the open 120-day watches, for every member (no money in them)
-    supabase.rpc("funding_watches_list", { p_client_id: id }).is("outcome", null),
+    supabase.rpc("funding_watches_list", { p_client_id: id }), // EN921 (M7): without a deal, the open watches only
   ]);
   const owed = owedRows ? rows(owedRows, "load the fees owed") : null;
   const feesCard = owed ? feesOwedCard(owed) : null;
