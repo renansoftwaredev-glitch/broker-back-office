@@ -170,6 +170,7 @@ select is(
                                  'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
                                  'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
                                  'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: written by the grant_award_* functions only
+                                 'grant_ai_use_rules', -- grants P3 Task 15: written by the grant_ai_rule_* functions only; nothing deletes a rule
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings') -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state (Phase 3 Task 3: through column

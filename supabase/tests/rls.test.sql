@@ -395,6 +395,10 @@ insert into grant_awards (source_id, official_url, content_hash, retrieved_from,
 insert into grant_award_links (award_id, opportunity_id, match_level)
   select a.id, o.id, 'program' from grant_awards a, grant_opportunities o where a.source_id = 'rls-award-1' and o.source_id = 'rls-1';
 insert into grant_award_listings (listing, data_origin, retrieved_from) values ('00.001', 'live', 'https://api.usaspending.gov');
+-- grants P3 Task 15: a funder-level AI-use rule citing that section (written by the grant_ai_rule_* functions only)
+insert into grant_ai_use_rules (funder_id, rule, section_id, quote, source_url)
+  select f.id, 'no_substantial_ai', s.id, 'A quote of the rule as it is written.', 'https://www.ecfr.gov/rls-1'
+  from grant_funders f, grant_knowledge_sections s where f.funder_key = 'us:nsf' and s.section_hash = repeat('b', 64);
 
 create temp table fx as
 select
@@ -493,6 +497,7 @@ select is(
                                                      'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: public funders, no client_id
                                                      'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: shared or an agency's, no client_id
                                                      'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: public awards (a link by its grant's rule), no client_id
+                                                     'grant_ai_use_rules', -- grants P3 Task 15: a funder's (shared) or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
                                                      'grant_jobs')), -- grants Task 5: the service role's queue (members read codes through grant_job_status)
   'the same check finds the member''s own client in every client table');
@@ -738,6 +743,7 @@ select is(
                                  'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
                                  'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
                                  'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: written by the grant_award_* functions only
+                                 'grant_ai_use_rules', -- grants P3 Task 15: written by the grant_ai_rule_* functions only; nothing deletes a rule
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

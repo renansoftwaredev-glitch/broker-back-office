@@ -1947,6 +1947,50 @@ isOneToOne: false
       referencedColumns: ["workspace_id","vault_document_id"]
     }
                   ]
+                },"grant_ai_use_rules": {
+                  Row: {
+                    "approved_at": string | null,"approved_by": string | null,"created_at": string,"disclosure_text": string | null,"funder_id": number | null,"id": number,"opportunity_id": number | null,"owner_agency_id": number | null,"quote": string,"recorded_at": string,"recorded_by": string | null,"rule": string,"section_id": number,"source_url": string,"superseded_at": string | null,"superseded_by": number | null,"superseded_note": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"disclosure_text"?: string | null,"funder_id"?: number | null,"id"?: never,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"quote": string,"recorded_at"?: string,"recorded_by"?: string | null,"rule": string,"section_id": number,"source_url": string,"superseded_at"?: string | null,"superseded_by"?: number | null,"superseded_note"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"disclosure_text"?: string | null,"funder_id"?: number | null,"id"?: never,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"quote"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"rule"?: string,"section_id"?: number,"source_url"?: string,"superseded_at"?: string | null,"superseded_by"?: number | null,"superseded_note"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_ai_use_rules_funder_id_fkey"
+      columns: ["funder_id"]
+isOneToOne: false
+      referencedRelation: "grant_funders"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_ai_use_rules_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_ai_use_rules_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_ai_use_rules_section_id_fkey"
+      columns: ["section_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_sections"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_ai_use_rules_superseded_by_fkey"
+      columns: ["superseded_by"]
+isOneToOne: false
+      referencedRelation: "grant_ai_use_rules"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_application_events": {
                   Row: {
                     "actor": string | null,"application_id": number,"at": string,"client_id": number,"created_at": string,"from_stage": string | null,"id": number,"note": string | null,"to_stage": string,"updated_at": string,"workspace_id": number
@@ -6354,6 +6398,20 @@ isOneToOne: false
 { Args: { "p_appointment"?: number,"p_limit": number }; Returns: {
               "appointment_id": number,"client_id": number,"client_zone": string,"ends_at": string,"event_id": string,"event_user": string,"first_name": string,"gen": number,"holder_on": boolean,"invite": boolean,"location": string,"locked_until": string,"meeting_url": string,"own": boolean,"person": string,"person_email": string,"service": string,"starts_at": string,"status": string,"target_on": boolean,"time_zone": string,"tries": number,"video": boolean,"writer": string
             }[]
+                           },
+"grant_ai_drafting_scope":
+{ Args: { "p_application_id": number }; Returns: {
+              "rule": string,"rule_id": number,"scope": string
+            }[]
+                           },
+"grant_ai_rule_approve":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"grant_ai_rule_record":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_ai_rule_supersede":
+{ Args: { "p_id": number,"p_new": Json,"p_note": string }; Returns: number
                            },
 "grant_ai_run_add":
 { Args: { "p_client_id": number,"p_cost_microcents": number,"p_error_code": string,"p_grant_document_id": number,"p_input_tokens": number,"p_model": string,"p_outcome": string,"p_output_tokens": number,"p_unsupported": number,"p_withheld": number }; Returns: number
