@@ -228,7 +228,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase
       .from("opportunities")
       .select(
-        "id, name, value_cents, status, closed_at, created_at, stage_entered_at, custom, pipeline_id, stage_id, contact_id, company_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone, custom), companies(name)",
+        "id, name, value_cents, status, closed_at, created_at, stage_entered_at, custom, pipeline_id, stage_id, contact_id, company_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone, custom, company_id), companies(name)",
       )
       .match({ ...mine, id })
       .maybeSingle(),
@@ -350,7 +350,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       : null,
     // the funding deal page's new data (F1-6b), the contact line's consent from F1-1's loader among it (C414)
     lenderDeal && powersP && applicationsP
-      ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, deal.company_id, applicationsP, p.vault, p.money))
+      ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, deal.company_id ?? one(deal.contacts)?.company_id ?? null, applicationsP, p.vault, p.money))
       : null,
   ]);
   const creditDeal = creditRows ? (rows(creditRows, "load the business credit deal")[0]?.id ?? null) : null;

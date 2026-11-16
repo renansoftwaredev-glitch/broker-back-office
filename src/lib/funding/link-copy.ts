@@ -250,7 +250,7 @@ export const LINK_COPY = {
   // EN908 (I2): an owner's end states
   ownerSigned: "You signed your copy on {date}. Nothing more is needed from you.",
   ownerClosed: "This file is closed. Nothing more is needed from you.",
-  ownerNotSigning: "You are no longer listed as an owner who signs this application. Nothing more is needed from you.",
+  ownerNotSigning: "You are not listed as an owner who signs this application. Nothing more is needed from you.",
   ownerStepDetails: "Your details",
   ownerHintDetails: "Your home address",
   ownerStepNumbers: "Your identity numbers (secure)",
