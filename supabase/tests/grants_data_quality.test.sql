@@ -6,6 +6,13 @@ do $$ begin
   if statement_timestamp() = transaction_timestamp() then
     raise exception 'run inside the test file''s transaction';
   end if;
+  delete from public.agencies;
+end $$;
+
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
   delete from public.grant_opportunities;
   delete from public.grant_jobs;
 end $$;

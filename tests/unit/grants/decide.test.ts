@@ -170,7 +170,7 @@ describe("checkEligibility: §7.1 decision rules", () => {
     expect(r.findings.find((f) => f.requirement_id === null && f.kind === "applicant_type")).toMatchObject({
       outcome: "unknown", severity: "hard",
       explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
-      missing: "Who may apply is not recorded as a rule that must be met", action: "Add a rule on who may apply that must be met, quoted from the official documents",
+      missing: "Who may apply is not recorded as a rule that must be met", action: "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents",
     });
   });
 

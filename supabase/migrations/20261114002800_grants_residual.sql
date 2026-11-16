@@ -125,8 +125,9 @@ begin
   if private.grant_application_closed(v_app.id) then
     raise exception 'This grant is closed.' using errcode = 'GR006';
   end if;
-  -- E1 (foundation check): ELIGIBLE only as the engine can reach it (R2), whoever saves it. The check names its agency's approved, complete
-  -- review of the record's current version and that version; the record is live (F4) and, from Grants.gov, read in full (F-A1).
+  -- E1 (foundation check): a backstop for ELIGIBLE (R2), whoever saves it. It checks only that the check names its agency's approved, complete
+  -- review of the record's current version and that version, that the record is live (F4) and, from Grants.gov, read in full (F-A1).
+  -- Freshness, staff-record approval, the hard applicant rule and confirmed facts stay the engine's: every caller saves through runCheck.
   if v_new = 'eligible' then
     -- for share: the worker's upsert cannot move the version while this save runs
     select o.* into v_record from public.grant_opportunities o where o.id = v_app.opportunity_id for share;

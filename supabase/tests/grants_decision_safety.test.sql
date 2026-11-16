@@ -12,6 +12,12 @@ do $$ begin
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
+end $$;
+
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
   delete from public.grant_opportunities;
   delete from public.grant_jobs;
 end $$;
@@ -228,7 +234,7 @@ select pg_temp.clear_jobs();
 select is(private.grant_rechecks_daily(2), 2, 'it takes the oldest checks first, up to its limit');
 select is(pg_temp.queued(), array['appF', 'appM'], 'the never-checked one started 3 days ago, then the one checked 30 hours ago');
 select pg_temp.clear_jobs();
-select is(private.grant_rechecks_daily(), 3, 'every open application checked over 24 hours ago, at most 1,000');
+select is(private.grant_rechecks_daily(), 3, 'every open application checked over 20 hours ago, at most 1,000');
 select is(pg_temp.queued(), array['appB', 'appF', 'appM'], 'never one checked within the day, nor one on a closed grant');
 select is((select string_agg(distinct payload ->> 'trigger', ',') from grant_jobs where kind = 'recheck'), 'scheduled', 'each as the scheduled re-check');
 set local role service_role;

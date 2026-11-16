@@ -63,7 +63,7 @@ export function checkEligibility(input: EligibilityInput): EligibilityResult {
       citation_url: record.official_url, citation_section: "Eligible applicants", fact_id: null,
       ...(adjustable
         ? { explanation: "The rule on who may apply is marked Can be adjusted, and a rule that can be adjusted never decides eligibility",
-            missing: "Who may apply is not recorded as a rule that must be met", action: "Add a rule on who may apply that must be met, quoted from the official documents" }
+            missing: "Who may apply is not recorded as a rule that must be met", action: "Ask an owner or admin to reject the rule marked Can be adjusted, then add it again as a rule that must be met, quoted from the official documents" }
         : { explanation: "The record lists eligible applicant codes, but no rule was built from them", missing: null, action: SOURCE_ACTION.stale }),
     });
   } else if (!requirements.some((q) => q.kind === "applicant_type" && q.approved && q.severity === "hard")) {

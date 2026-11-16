@@ -12,6 +12,12 @@ do $$ begin
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
+end $$;
+
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
   delete from public.grant_opportunities;
   delete from public.grant_jobs;
 end $$;
@@ -173,13 +179,13 @@ select is((select row(eligibility_decision, latest_check_id)::text from grant_ap
 -- ---------------------------------------------------------------- I-N1: the daily re-check, at its boundary
 
 set local role service_role;
-select grant_check_save(pg_temp.id('app_q1'), pg_temp.chk('needs_verification', null, 'h', now() - interval '23 hours 59 minutes'));
-select grant_check_save(pg_temp.id('app_q2'), pg_temp.chk('needs_verification', null, 'h', now() - interval '2 hours'));
+select grant_check_save(pg_temp.id('app_q1'), pg_temp.chk('needs_verification', null, 'h', now() - interval '20 hours 30 minutes'));
+select grant_check_save(pg_temp.id('app_q2'), pg_temp.chk('needs_verification', null, 'h', now() - interval '19 hours 30 minutes'));
 reset role;
 select pg_temp.clear_jobs();
 select is(private.grant_rechecks_daily(), 1, 'one application is due');
 select is(pg_temp.queued(), array['app_q1'],
-  'yesterday''s scheduled check, a few minutes under a day old at the 08:00 run, is queued again; one 2 hours old is not, nor any checked just now');
+  'a check 20 hours 30 minutes old is queued again (so yesterday''s scheduled check is); one 19 hours 30 minutes old is not, nor any checked just now');
 
 -- ---------------------------------------------------------------- I-N2: the text key breaks only at block tags, as the page does
 
