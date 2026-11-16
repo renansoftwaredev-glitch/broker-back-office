@@ -15,7 +15,7 @@ import { MoveStageForm } from "@/components/move-stage-form";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
 import { markFunded, recordClawback, recordCommission, recordReturned, updateFee } from "@/lib/actions/money";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEE_STATUS_WORDS, feePercent, feeTermsWords, markFundedState, markFundedWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import { FEE_STATUS_WORDS, feePercent, feeTermsWords, markFundedState, markFundedWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, shortWords, varianceWords } from "@/lib/funding/money";
 import { addDays, localDate } from "@/lib/time";
 import { fake, textOf } from "./fake-supabase";
 
@@ -154,7 +154,8 @@ describe("the fee line and the commission", () => {
     fake.ok("rpc.commission_record", null);
     fake.ok("rpc.commission_clawback", null);
     fake.ok("rpc.commission_returned", null);
-    expect(await recordCommission({ commission_id: 8, received: "1,450.00", received_on: "2026-10-10" })).toEqual({ ok: true, data: { id: 8 } });
+    // F2-3: the cents saved come back, so the form can say how short a payout is
+    expect(await recordCommission({ commission_id: 8, received: "1,450.00", received_on: "2026-10-10" })).toEqual({ ok: true, data: { id: 8, received_cents: 145_000 } });
     expect(fake.one("rpc.commission_record").payload).toEqual({ p_commission_id: 8, p_received_cents: 145_000, p_received_on: "2026-10-10" });
     expect(await recordClawback({ commission_id: 8, amount: "100", on: "2026-10-11", reason: " The client defaulted " })).toEqual({ ok: true, data: { id: 8 } });
     expect(fake.one("rpc.commission_clawback").payload).toEqual({ p_commission_id: 8, p_cents: 10_000, p_on: "2026-10-11", p_reason: "The client defaulted" });
@@ -192,6 +193,16 @@ describe("words", () => {
     expect(varianceWords(150_000, 160_050)).toBe("$100.50 more than expected");
     expect(varianceWords(150_000, 150_000)).toBe("As expected");
     expect(varianceWords(null, 150_000)).toBe("not stated");
+  });
+
+  // F2-3 (spec §13): a short payout keeps the late task open, and the save says by how much; the field is the running total
+  test("a short payout says by how much; a full one, or one with nothing expected, says nothing more", () => {
+    expect(shortWords(240_000, 180_000)).toBe("Short by $600: $1,800 of $2,400 received.");
+    expect(shortWords(150_000, 145_050)).toBe("Short by $49.50: $1,450.50 of $1,500 received.");
+    expect(shortWords(240_000, 240_000)).toBeNull();
+    expect(shortWords(240_000, 250_000)).toBeNull();
+    expect(shortWords(null, 180_000)).toBeNull();
+    expect(MONEY_WORDS.amountReceived).toBe("Total received so far");
   });
 
   test("Mark funded's result in words, never a code", () => {

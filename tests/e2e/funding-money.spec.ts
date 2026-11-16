@@ -193,7 +193,7 @@ test.describe.serial("money on the deal", () => {
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.opportunities where id = ${deals.bakery}`)).toEqual([{ n: 1 }]);
   });
 
-  test("recording a payout closes the late-payout task", async () => {
+  test("a short payout keeps the late-payout task open; the full total closes it (F2-3)", async () => {
     const page = await dealPage("grant", deals.bakery);
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
     const task = () =>
@@ -205,16 +205,22 @@ test.describe.serial("money on the deal", () => {
     await payout.getByLabel(MONEY_WORDS.receivedOn).fill(today);
     await payout.getByRole("button", { name: MONEY_WORDS.savePayout }).click();
     const status = money.getByRole("status");
-    await expect(status).toHaveText(MONEY_WORDS.payoutSaved);
+    await expect(status).toHaveText("Short by $50: $1,450 of $1,500 received.");
     await expect(status).toBeFocused();
     await expect(money).toContainText(`PayoutReceived ${dayWords(today)}`);
     await expect(money).toContainText("Variance$50 less than expected");
-    expect(task()).toEqual([{ done: true }]);
-    // fix round 1, M5: a corrected payout says the same words, and they are announced again
+    expect(task()).toEqual([{ done: false }]);
+    // the total received so far reaches the expected amount: the task closes
     await expand(page, MONEY_WORDS.recordPayout);
     await payout.getByLabel(MONEY_WORDS.amountReceived).fill("1,500");
     await payout.getByRole("button", { name: MONEY_WORDS.savePayout }).click();
     await expect(money).toContainText("VarianceAs expected");
+    await expect(status).toHaveText(MONEY_WORDS.payoutSaved);
+    await expect(status).toBeFocused();
+    expect(task()).toEqual([{ done: true }]);
+    // fix round 1, M5: a corrected payout says the same words, and they are announced again
+    await expand(page, MONEY_WORDS.recordPayout);
+    await payout.getByRole("button", { name: MONEY_WORDS.savePayout }).click();
     await expect(status).toHaveText(MONEY_WORDS.payoutSaved);
     await expect(status).toBeFocused();
 

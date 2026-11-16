@@ -9,6 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
+import { AgreementForm } from "@/components/funding/agreement-form";
 import { ChoiceBoxes } from "@/components/funding/criteria-form";
 import { LendersTable } from "@/components/funding/lender-form";
 import { CODE_MESSAGES } from "@/lib/actions/common";
@@ -20,10 +21,10 @@ import { directoryRows } from "@/lib/data/lenders";
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import {
   AGREEMENT_FILE, AGREEMENT_TERMS, agreementTermWords, CHANNELS, commissionRuleWords, CREDENTIALS_PASSWORD, CRITERIA, CRITERIA_COLUMNS, criterionFormValue, ENTITY_TYPES,
-  LENDER_CLASSES, LENDER_STATUSES, MONEY_ONLY, NOT_STATED, percentFormValue, SOURCE_MISSING, type TermKey, termFormValue,
+  LENDER_CLASSES, LENDER_STATUSES, MONEY_ONLY, NOT_STATED, percentFormValue, RENEWAL_CHECK_HINT, SOURCE_MISSING, type TermKey, termFormValue,
 } from "@/lib/funding/lenders";
 import { DIRECTORY } from "@/lib/funding/programs";
-import { fake, failure } from "./fake-supabase";
+import { fake, failure, textOf } from "./fake-supabase";
 
 beforeEach(() => {
   fake.reset();
@@ -364,6 +365,19 @@ describe("the lender screens say words, never codes", () => {
     expect(words.find((t) => t.key === "auto_renew")).toMatchObject({ value: "No", section: null });
     expect(words.find((t) => t.key === "volume_minimum_cents")?.value).toBe("$250,000.00");
     expect(words.find((t) => t.key === "ends_on")?.value).toBe("Sep 30, 2027");
+  });
+
+  // F2-3 (spec §13): Mark funded reads this term as days from funding to the renewal check, not as the agreement's own renewal
+  test("the renewal check term is named for what Mark funded uses it for, with its hint on the form", () => {
+    const label = "Days after funding to check for a renewal";
+    expect(AGREEMENT_TERMS.find((t) => t.key === "renewal_check_days")?.label).toBe(label);
+    expect(RENEWAL_CHECK_HINT).toBe("Used only when the funded offer has no payment schedule. It is not this agreement's own renewal.");
+    const form = textOf(renderToStaticMarkup(createElement(AgreementForm, { clientId: 1, lenderId: 2, agreement: null, programs: [], files: [] })));
+    const at = form.indexOf(label);
+    expect(at).toBeGreaterThan(-1);
+    expect(form.indexOf(RENEWAL_CHECK_HINT, at)).toBeGreaterThan(at); // the hint sits on this field, before the next term
+    expect(form.indexOf(RENEWAL_CHECK_HINT, at)).toBeLessThan(form.indexOf("Clawback window", at));
+    expect(form).not.toContain("Check before it renews");
   });
 
   test("the criteria editor offers exactly the funding pack's six entity types", () => {
