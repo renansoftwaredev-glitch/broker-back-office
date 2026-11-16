@@ -49,13 +49,16 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     await checked("source_not_approved");
     throw new JobError("source_not_approved", false);
   }
-  // a source whose terms allow no automated reads (manual_only) lends the fetcher none of its hosts
-  const { data: sources, error: sourcesError } = await admin.from("grant_sources").select("allowed_hosts, automation").not("approved_at", "is", null);
-  if (sourcesError) throw dbError("read the approved sources", sourcesError);
+  // an approved source lends the fetcher its hosts; a source whose terms allow no automated reads (manual_only, approved or not) blocks
+  // its hosts, a .gov or .mil one too (fix round 2: blocked_terms)
+  const { data: sources, error: sourcesError } = await admin.from("grant_sources").select("allowed_hosts, automation, approved_at");
+  if (sourcesError) throw dbError("read the sources", sourcesError);
+  const hostsOf = (keep: (s: NonNullable<typeof sources>[number]) => boolean) => sources.filter(keep).flatMap((s) => s.allowed_hosts ?? []);
 
   const read = item.version?.text_status === "read"; // a version that was not read is fetched in full again, never kept behind a 304
   const result = await fetchOfficial(item.source_url, {
-    allowedHosts: sources.filter((s) => s.automation !== "manual_only").flatMap((s) => s.allowed_hosts ?? []),
+    allowedHosts: hostsOf((s) => s.approved_at !== null && s.automation !== "manual_only"),
+    blockedHosts: hostsOf((s) => s.automation === "manual_only"),
     etag: read ? item.version?.etag : null,
     lastModified: read ? item.version?.last_modified : null,
   });

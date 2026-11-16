@@ -124,6 +124,25 @@ describe("fetchOfficial refusals", () => {
     expect(await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request, lookup: PUBLIC() })).toEqual({ status: "failed", code: "redirect_not_allowed" });
   });
 
+  it("refuses a .gov host a manual_only source lists (blocked_terms), before any lookup", async () => {
+    const lookup = PUBLIC();
+    const { request, calls } = fakeRequest(() => PDF);
+    expect(await fetchOfficial("https://WWW.ECFR.GOV/current/title-2", { allowedHosts: [], blockedHosts: ["www.ecfr.gov"], request, lookup }))
+      .toEqual({ status: "blocked_terms", code: "blocked_terms" });
+    expect([lookup.mock.calls.length, calls.length]).toEqual([0, 0]);
+    // a listed host is blocked even when another source lists it too
+    expect(await fetchOfficial("https://www.law.cornell.edu/cfr", { allowedHosts: ["www.law.cornell.edu"], blockedHosts: ["www.law.cornell.edu"], request, lookup }))
+      .toEqual({ status: "blocked_terms", code: "blocked_terms" });
+    expect(await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], blockedHosts: ["www.ecfr.gov"], request, lookup: PUBLIC() })).toMatchObject({ status: "ok" });
+  });
+
+  it("refuses a redirect to a manual_only host the same way (blocked_terms)", async () => {
+    const { request, calls } = fakeRequest(() => ({ status: 302, headers: { location: "https://www.ecfr.gov/current/title-2" } }));
+    expect(await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], blockedHosts: ["www.ecfr.gov"], request, lookup: PUBLIC() }))
+      .toEqual({ status: "blocked_terms", code: "blocked_terms" });
+    expect(calls.map((c) => c.options.hostname)).not.toContain("www.ecfr.gov");
+  });
+
   it("refuses a host that resolves to a private, loopback, metadata or IPv6 loopback address (private_address), and sends nothing", async () => {
     for (const ip of ["10.0.0.5", "127.0.0.1", "169.254.169.254", "::1"]) {
       const { request, calls } = fakeRequest(() => PDF);

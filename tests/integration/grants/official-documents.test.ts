@@ -4,8 +4,8 @@
 // to H) becomes a read version of 8 sections; an unchanged ETag, a changed body, a page that needs JavaScript, a 404, a state attachment
 // (link only) and an address the tables refuse each end as the spec says. Fix round 1: a refused address and any other fetch failure no
 // retry can change are recorded on the item and end the job done; only a transient failure (5xx, 408, 429, network, timeout) is retried;
-// the item's code names the parse result; a version that was not read is fetched in full again; a source marked manual_only lends the
-// fetcher no hosts. The official_documents source is approved for the run.
+// the item's code names the parse result; a version that was not read is fetched in full again. Fix round 2: a host a source marked
+// manual_only lists is blocked_terms, a .gov one too. The official_documents source is approved for the run.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
@@ -26,6 +26,7 @@ const NOFO_URL = `https://www.nsf.gov/${STAMP}/nofo.pdf`;
 const STATE_URL = `https://www.energy.ca.gov/${STAMP}/notice.pdf`;
 const ORG_URL = `https://www.example.org/${STAMP}/plan.pdf`; // on no allowlist
 const CORNELL_URL = `https://www.law.cornell.edu/${STAMP}/cfr.html`; // on official_documents' list (the unofficial mirror)
+const ECFR_URL = `https://www.ecfr.gov/${STAMP}/part-200.html`; // a .gov host official_documents also lists
 const WORD_URL = `https://www.nsf.gov/${STAMP}/form.doc`;
 const HUGE_URL = `https://www.nsf.gov/${STAMP}/huge.html`;
 const INFO_URL = `https://www.nsf.gov/${STAMP}/info.html`;
@@ -72,6 +73,7 @@ beforeAll(async () => {
   docs.pages.set(`/${STAMP}/notice.pdf`, { body: NOFO, etag: '"s1"' });
   docs.pages.set(`/${STAMP}/form.doc`, { type: "application/msword", body: NOFO, etag: '"w1"' }); // a type the reader does not take
   page(`/${STAMP}/cfr.html`, "<html><body><p>2 CFR 200.1 Definitions.</p></body></html>");
+  page(`/${STAMP}/part-200.html`, "<html><body><p>Part 200 Uniform Administrative Requirements.</p></body></html>");
   page(`/${STAMP}/huge.html`, `<html><body><p>${"x".repeat(1_500_001)}</p></body></html>`); // markup over OFFICIAL_LIMITS.maxChars
   page(`/${STAMP}/info.html`, "<html><head><script>renderApp()</script></head><body></body></html>");
   page(`/${STAMP}/plan.pdf`, "never read");
@@ -84,6 +86,7 @@ beforeAll(async () => {
         { name: "State energy notice", url: STATE_URL, mime: "application/pdf", size: NOFO.length },
         { name: "Partner plan", url: ORG_URL, mime: "application/pdf", size: 1 },
         { name: "Uniform guidance", url: CORNELL_URL, mime: "text/html", size: 1 },
+        { name: "Uniform guidance on eCFR", url: ECFR_URL, mime: "text/html", size: 1 },
         { name: "Application form", url: WORD_URL, mime: "application/msword", size: 1 },
         { name: "Full program text", url: HUGE_URL, mime: "text/html", size: 1 },
         { name: "Odd link", url: ODD_URL, mime: "application/pdf", size: 1 },
@@ -115,7 +118,7 @@ it("registers the grant's documents, one job each, and reads the NOFO into 8 sec
   const items = ok(await admin.from("grant_knowledge_items").select("id, source_url, title").eq("opportunity_id", grantId).order("id"), "read the items");
   expect(items.map((i) => [i.source_url, i.title])).toEqual([
     [PAGE_URL, "The grant's official page"], [NOFO_URL, "Notice of funding opportunity"], [STATE_URL, "State energy notice"], [ORG_URL, "Partner plan"],
-    [CORNELL_URL, "Uniform guidance"], [WORD_URL, "Application form"], [HUGE_URL, "Full program text"], [INFO_URL, "The linked eligibility page"],
+    [CORNELL_URL, "Uniform guidance"], [ECFR_URL, "Uniform guidance on eCFR"], [WORD_URL, "Application form"], [HUGE_URL, "Full program text"], [INFO_URL, "The linked eligibility page"],
   ]);
   for (const i of items) expect([i.source_url, await job(`fetch_doc:${i.id}`)]).toEqual([i.source_url, { status: "done", last_error_code: null }]);
   // every other address was registered and queued first; the skipped one is the registration's own code (M5), never a retry
@@ -257,19 +260,23 @@ it("a version that cannot be saved is recorded as save_failed and retried (M5)",
   expect(await versions(nofoId)).toHaveLength(2);
 });
 
-it("a source marked manual_only lends the fetcher none of its hosts", async () => {
+it("a host a manual_only source lists is blocked_terms, a .gov one too: recorded, the job done, nothing requested (fix round 2)", async () => {
   const cornell = await item(CORNELL_URL);
-  expect(cornell.last_check_code).toBe("ok"); // read while official_documents allowed automation
-  const sent = requested(`/${STAMP}/cfr.html`).length;
+  const ecfr = await item(ECFR_URL);
+  expect([cornell.last_check_code, ecfr.last_check_code]).toEqual(["ok", "ok"]); // read while official_documents allowed automation
+  const sent = [requested(`/${STAMP}/cfr.html`).length, requested(`/${STAMP}/part-200.html`).length];
   superuserExec("update public.grant_sources set automation = 'manual_only' where key = 'official_documents'");
   try {
     await fetchAgain(cornell.id);
+    await fetchAgain(ecfr.id);
   } finally {
     superuserExec("update public.grant_sources set automation = 'allowed' where key = 'official_documents'");
   }
-  expect((await item(CORNELL_URL)).last_check_code).toBe("host_not_allowed");
-  expect(await job(`fetch_doc:${cornell.id}`)).toEqual({ status: "done", last_error_code: null });
-  expect(requested(`/${STAMP}/cfr.html`)).toHaveLength(sent);
+  for (const i of [cornell, ecfr]) {
+    expect(await job(`fetch_doc:${i.id}`)).toEqual({ status: "done", last_error_code: null });
+  }
+  expect([(await item(CORNELL_URL)).last_check_code, (await item(ECFR_URL)).last_check_code]).toEqual(["blocked_terms", "blocked_terms"]);
+  expect([requested(`/${STAMP}/cfr.html`).length, requested(`/${STAMP}/part-200.html`).length]).toEqual(sent);
 });
 
 it("before the platform owner approves the source, nothing is fetched and the check records source_not_approved", async () => {

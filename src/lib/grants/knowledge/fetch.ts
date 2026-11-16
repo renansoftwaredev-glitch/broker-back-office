@@ -3,8 +3,9 @@ import "server-only";
 // is exactly a host of an approved source's allowed_hosts (ruling T7-a). Being fetched is not being public domain: the licence comes from
 // autoLicence and grant_knowledge_item_auto. Each hop waits its host's turn, resolves the host once, refuses unless every address is
 // public, and connects only to the checked addresses (Host header and TLS server name the original host); at most 3 redirects, each
-// checked as the first request; one 30 s deadline covers the lookups and every hop. The body streams up to 25 MB and is only ever
-// returned as bytes: never executed, never written to disk. Failures are codes, never a URL.
+// checked as the first request; a host a manual_only source lists is blocked_terms on any hop, under the .gov and .mil rule too; one 30 s
+// deadline covers the lookups and every hop. The body streams up to 25 MB and is only ever returned as bytes: never executed, never
+// written to disk. Failures are codes, never a URL.
 import dns from "node:dns";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
@@ -26,6 +27,7 @@ export type FetchResult =
   | { status: "too_large" | "failed" | "blocked_terms"; code: string };
 type FetchOptions = {
   allowedHosts: readonly string[];
+  blockedHosts?: readonly string[]; // fix round 2: the hosts of a source marked manual_only, refused even under the .gov and .mil rule
   etag?: string | null;
   lastModified?: string | null;
   request?: typeof https.request;
@@ -63,11 +65,12 @@ class Refused extends Error {
 const failed = (code: string): FetchResult => ({ status: "failed", code });
 
 // Why an address may not be requested, or null when it may.
-function refusal(url: URL | null, allowedHosts: readonly string[]): string | null {
+function refusal(url: URL | null, opts: FetchOptions): string | null {
   if (url && url.protocol !== "https:") return "not_https";
   if (!url || officialUrl(url.href) === null) return "bad_url";
   if (url.port !== "") return "port_not_allowed"; // the parser drops a written-out :443, so any port left is another one
-  return hostAllowed(url.hostname, allowedHosts) ? null : "host_not_allowed";
+  if (opts.blockedHosts?.some((h) => h.toLowerCase() === url.hostname)) return "blocked_terms"; // hostname is lower case already
+  return hostAllowed(url.hostname, opts.allowedHosts) ? null : "host_not_allowed";
 }
 
 export async function fetchOfficial(url: string, opts: FetchOptions): Promise<FetchResult> {
@@ -77,7 +80,9 @@ export async function fetchOfficial(url: string, opts: FetchOptions): Promise<Fe
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     for (let redirects = 0; ; redirects++) {
-      const refused = refusal(target, opts.allowedHosts);
+      const refused = refusal(target, opts);
+      // a source's terms refuse automated reads on any hop; any other refusal of a redirect is redirect_not_allowed
+      if (refused === "blocked_terms") return { status: "blocked_terms", code: "blocked_terms" };
       if (refused) return failed(redirects === 0 ? refused : "redirect_not_allowed");
       if (!base) await hostTurn(target!.hostname); // the mock is no host to spare
       // started after the first host's turn; a later hop's turn counts against it
