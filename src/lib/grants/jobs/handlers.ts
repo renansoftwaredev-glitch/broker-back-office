@@ -3,6 +3,7 @@ import "server-only";
 // claimed job whose kind has none is failed with no_handler (and reported: private.grant_job_failed, Task 18).
 import { extractDocument } from "./extract-document";
 import { fetchDetail } from "./fetch-detail";
+import { fetchOfficialDocument } from "./fetch-official-document";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
 import { syncGrantsGov } from "./sync-grants-gov";
@@ -22,4 +23,5 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   fetch_detail: fetchDetail, // Task 18: one Grants.gov record in full
   expire_facts: expireFacts, // Task 18
   recheck, // Task 20: one application's eligibility re-check, or the fan-out of a changed record's
+  fetch_official_document: fetchOfficialDocument, // Phase 3 Task 7: a grant's documents registered, or one official document read
 };

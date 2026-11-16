@@ -542,6 +542,18 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-detail.ts: from grant_opportunities", // the job's one record: its source and source id
   "src/lib/grants/jobs/fetch-detail.ts: handed to saveRecord",
   "src/lib/grants/jobs/fetch-detail.ts: handed to sourceCloseDefault",
+  // Phase 3 Task 7: official documents. Public data and shared or agency-owned knowledge rows only, written through the service role's
+  // definers (grant_knowledge_item_auto, grant_knowledge_version_save, grant_knowledge_item_checked); the reads are the job's one grant or
+  // item and the approved sources' allowed hosts; the queue through enqueueGrantJob
+  "src/lib/grants/jobs/fetch-official-document.ts: from grant_knowledge_items", // the job's one item and its current version's ETag
+  "src/lib/grants/jobs/fetch-official-document.ts: from grant_opportunities", // the job's one grant: its page, attachments and linked page
+  "src/lib/grants/jobs/fetch-official-document.ts: from grant_sources", // the approved sources' allowed hosts
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to enqueueGrantJob", // one fetch job per registered item
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to registerDocuments", // the { opportunity_id } payload, below
+  "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_auto",
+  "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_checked",
+  "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_version_save",
+  "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_source_usable", // GR029's gate, before any request
   "src/lib/grants/jobs/handlers.ts: rpc grant_facts_expire", // the daily expiry (service role only; it tells each workspace's people)
   "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
   // Task 20: one application's re-check (runCheck reads that application's own rows and the public record, and saves through

@@ -310,7 +310,7 @@ export function httpsUrl(value: unknown): string | null {
 
 // ---------------------------------------------------------------- source text
 
-const MAX_HTML = 200_000; // RAW_MAX_BYTES: no stored field is longer
+export const MAX_HTML = 200_000; // RAW_MAX_BYTES: no stored field is longer (Phase 3 Task 7: a longer official page is too_large)
 const SKIP = new Set(["script", "style", "template", "noscript", "head", "iframe", "object", "svg", "math"]);
 // private.grant_text_key (SQL) breaks the text at exactly these tags and drops SKIP's like this walk: change both together (I-N2)
 const BLOCK = new Set(["address", "article", "blockquote", "br", "dd", "div", "dl", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre",
