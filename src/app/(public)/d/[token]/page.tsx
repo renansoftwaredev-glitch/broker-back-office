@@ -46,6 +46,10 @@ const text = (value: unknown) => (typeof value === "string" && value.trim() !== 
 const SIGN_BOXES: string[] = ["data_sharing", "credit_pull", "fee_terms"]; // the boxes ticked with the signature (§12; the sign route's)
 const OWNER_BOXES: string[] = ["data_sharing", "credit_pull"]; // F2-C2: an owner's, never a fee
 const HOME = ["home_street", "home_city", "home_state", "home_zip", "home_phone"] as const;
+// EN908 (M5): who listed the owner, on which business's application; EN913: the deal's company, else its contact's (the application's legal
+// name), as the application itself reads it
+const ownerLead = (applicant: string | null, business: string | null) =>
+  applicant && business ? LINK_COPY.ownerLeadNamed.replace("{applicant}", applicant).replace("{business}", business) : LINK_COPY.ownerLead;
 
 // §11.3's summary for the notes, by the client's booking slug (funding_intake_view, as the public page reads it); null without one.
 async function noteSummary(clientId: number) {
@@ -119,7 +123,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       <OwnerSteps
         business={link.business}
         logoUrl={portal.logoUrl}
-        intro={owner.applicant && owner.business ? LINK_COPY.ownerLeadNamed.replace("{applicant}", owner.applicant).replace("{business}", owner.business) : LINK_COPY.ownerLead}
+        intro={ownerLead(owner.applicant, owner.business ?? text(a.legal_name))}
         startAt={startAt}
         home={home}
         details={portal.details}
