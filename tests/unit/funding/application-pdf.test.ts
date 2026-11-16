@@ -117,6 +117,16 @@ test("F2-C1: Neither asks nothing more; a mortgage reads as one; a row with no p
   expect(owed).toContain("Loan or advance: Cedar Funding, $5,000.00 still owed\n");
 });
 
+// EN918 (M6): with the client's rows listed, the count line counts them (the stated count says only "2 or more"); without any, the count
+// as stated
+test("F2-D: the advances count is the rows listed, when there are any", () => {
+  const row = (lender: string) => ({ lender, balanceCents: 100_000, paymentCents: null, every: null });
+  const three = lines({ ...ANSWERS, stated: { ...ANSWERS.stated, existingAdvances: 2, advances: [row("A"), row("B"), row("C")] } });
+  expect(three).toContain("Advances you have now, as you told us: 3\n");
+  const none = lines({ ...ANSWERS, stated: { ...ANSWERS.stated, existingAdvances: 2, advances: [] } });
+  expect(none).toContain("Advances you have now, as you told us: 2 or more\n");
+});
+
 test("identity numbers read on file, ending 1234, and never a full number", async () => {
   const text = lines();
   expect(text).toContain("SSN: on file, ending 1234");

@@ -389,6 +389,10 @@ test.describe.serial("the online application", () => {
     ]) {
       await expect(sign).toContainText(line);
     }
+    // Task F2-D (EN918, M8): the advance step 2 posted is a row of the deal's current advances, the client's, made by no person
+    expect(localQuery<{ lender_name: string; balance_cents: number; source: string; created_by: string | null }>(
+      `select a.lender_name, a.balance_cents, a.source, a.created_by from public.funding_advances a where a.client_id = ${clientId} order by a.id`,
+    )).toEqual([{ lender_name: "Summit Ridge Capital", balance_cents: 1_420_000, source: "client", created_by: null }]);
     await expect(sign.locator("details").filter({ hasText: CERTIFICATION })).toHaveCount(1);
     await expect(sign.locator(":scope > p", { hasText: CERTIFICATION })).toBeVisible();
     expect(await sign.innerHTML()).not.toContain("123-45-6789");

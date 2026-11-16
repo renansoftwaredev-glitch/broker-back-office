@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(67);
+select plan(73);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -74,7 +74,9 @@ select is((pg_temp.deal('Nina') ->> 'renewal_of_deal')::int, 7, 'a value step 2 
 select is(pg_temp.deal('Nina') ->> 'existing_advances', '1', 'the posted count is not taken: the rows make it');
 
 -- the count follows the rows; a no keeps none
--- F2-D: a row a person added (from the statements here) is theirs: step 2 posted again replaces only the rows step 2 made
+-- F2-D: a row a person added (from the statements here) is theirs: step 2 posted again changes only the rows step 2 made. EN918 (M1): it
+-- changes them in place, in order (so each keeps its id), adds any more and removes the rest
+create temp table nina_first as select id from funding_advances where lender_name = 'Summit Ridge Capital';
 insert into funding_advances (client_id, opportunity_id, lender_name, payment_cents, payment_every, source, as_of, created_by)
   select o.client_id, o.id, 'CEDAR FUNDING', 21000, 'daily', 'statements', current_date, '00000000-0000-0000-0000-000000000001'
   from opportunities o where o.contact_id = pg_temp.k('Nina');
@@ -82,7 +84,24 @@ select lives_ok($$select pg_temp.two('Nina', '{"advances": [{"lender": "A", "bal
 select is(pg_temp.deal('Nina') ->> 'existing_advances', '2', 'three rows are 2 or more');
 select is((select string_agg(a.lender_name || ':' || a.source || ':' || coalesce(a.payment_cents::text, '-'), ', ' order by a.id) from funding_advances a
            where a.opportunity_id = (select id from opportunities where contact_id = pg_temp.k('Nina'))),
-  'CEDAR FUNDING:statements:21000, A:client:-, B:client:-, C:client:-', 'each row kept in its order, the one a person added kept too; a row without a payment keeps none');
+  'A:client:-, CEDAR FUNDING:statements:21000, B:client:-, C:client:-', 'each row kept in its order, the one a person added kept too; a row without a payment keeps none');
+select is((select id from funding_advances where lender_name = 'A'), (select id from nina_first), 'EN918 (M1): the first row is Summit''s, changed in place');
+-- an offer pays off A, and B was marked paid off by hand: posted again with two rows, both survive and C goes
+insert into lenders (client_id, name, class, status) select id, 'Harbor Capital', 'term', 'active' from clients;
+insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', 'offer', now(), '{}' from opportunities o join lenders l on l.client_id = o.client_id where o.contact_id = pg_temp.k('Nina');
+insert into offers (client_id, submission_id, opportunity_id, amount_cents, payoff_advance_id)
+  select s.client_id, s.id, s.opportunity_id, 1000000, (select id from funding_advances where lender_name = 'A') from submissions s;
+update funding_advances set status = 'paid_off', as_of = date '2026-11-02' where lender_name = 'B';
+create temp table nina_kept as select lender_name, id from funding_advances where lender_name in ('A', 'B');
+select lives_ok($$select pg_temp.two('Nina', '{"advances": [{"lender": "A", "balance_cents": 5}, {"lender": "B", "balance_cents": 2}]}')$$, 'posted again with two rows');
+select is((select string_agg(a.lender_name || ':' || a.balance_cents || ':' || a.status, ', ' order by a.id) from funding_advances a
+           where a.opportunity_id = (select id from opportunities where contact_id = pg_temp.k('Nina')) and a.source = 'client'),
+  'A:5:open, B:2:paid_off', 'EN918 (M1): A takes its new balance; B stays paid off by hand; C is gone');
+select is((select array_agg(a.id order by a.id) from funding_advances a join nina_kept k on k.lender_name = a.lender_name), (select array_agg(id order by id) from nina_kept),
+  'each keeps its id');
+select is((select o.payoff_advance_id from offers o), (select id from nina_kept where lender_name = 'A'), 'so the offer still pays off A');
+select is((select as_of from funding_advances where lender_name = 'B'), date '2026-11-02', 'and B keeps the day it was paid off');
 select lives_ok($$select pg_temp.two('Nina', '{"has_advances": false, "advances": []}')$$, 'no loans or advances now');
 select is(pg_temp.deal('Nina') ->> 'existing_advances', '0', 'a no is 0');
 select is((select string_agg(a.lender_name, ', ') from funding_advances a where a.opportunity_id = (select id from opportunities where contact_id = pg_temp.k('Nina'))),

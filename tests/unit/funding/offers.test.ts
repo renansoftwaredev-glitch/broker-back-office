@@ -447,12 +447,13 @@ test("F2-D: Which advance it pays off lists the open advances, the offer's own p
   const html = renderToStaticMarkup(createElement(OfferForm, { submissionId: 61, offer: formRow({ stated: { ...formRow().stated!, payoff_advance_id: 4 } }), advances: open }));
   const pick = html.match(/<select[^>]*id="offer-3-payoff_advance"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
   expect([...pick.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([
-    ["", "Not one on the list"], ["4", "Summit Ridge Capital · $14,200 still owed"], ["5", "CEDAR FUNDING · balance not given"],
+    ["", "Not one on the list"], ["4", "$14,200 · Summit Ridge Capital"], ["5", "Balance not given · CEDAR FUNDING"], // EN918 (M4): the balance first
   ]);
   expect(pick).toMatch(/<option value="4" selected="">/);
   expect(label(html, OFFER_WORDS.payoffWhich)).toBeLessThan(label(html, OFFER_WORDS.payoff)); // the choice, then the amount it fills
   expect(textOf(html)).toContain(OFFER_WORDS.payoffWhichHint);
-  expect(OFFER_WORDS.payoffWhichHint).toBe("Its balance fills in the payoff. Paying off two? Pick the larger, type the total payoff, then mark the other one paid off in Current advances.");
+  // EN918 (I1): the other one is marked paid off once the offer funds
+  expect(OFFER_WORDS.payoffWhichHint).toBe("Its balance fills in the payoff. Paying off two? Pick the larger, type the total payoff, then, once it is funded, mark the other one paid off in Current advances.");
   expect(formHtml(formRow())).not.toContain("payoff_advance");
 });
 

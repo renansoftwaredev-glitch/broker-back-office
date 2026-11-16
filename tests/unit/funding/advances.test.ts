@@ -11,7 +11,7 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 
 import { AdvancesCard } from "@/components/funding/deal/advances-card";
-import { markAdvancePaidOff, saveAdvance } from "@/lib/actions/advances";
+import { markAdvanceOpen, markAdvancePaidOff, removeAdvance, saveAdvance } from "@/lib/actions/advances";
 import { ADVANCE_WORDS, advanceLine, type AdvanceRow, owedNow } from "@/lib/funding/advances";
 import { fake, textOf } from "../actions/fake-supabase";
 
@@ -35,10 +35,15 @@ test("§7.4: the card's words, each money figure with its meaning", () => {
 
 test("§7.4: a row: the lender, what is still owed and who said so when, the payment", () => {
   expect(advanceLine(row(), "Dana", null)).toBe("Summit Ridge Capital · $14,200 still owed (Dana said, Oct 30, 2026) · $389 a business day");
-  expect(advanceLine(row({ payment_cents: null, payment_every: null }), "", null)).toBe("Summit Ridge Capital · $14,200 still owed (The client said, Oct 30, 2026)");
-  // a statements row: no balance yet
+  // EN918 (M5): lowercase when no first name is on file
+  expect(advanceLine(row({ payment_cents: null, payment_every: null }), "", null)).toBe("Summit Ridge Capital · $14,200 still owed (the client said, Oct 30, 2026)");
+  // a statements row: no balance yet, so the line says what to do (EN918, M5)
   expect(advanceLine(row({ lender_name: "CEDAR FUNDING", balance_cents: null, payment_cents: 21_000, source: "statements", as_of: "2026-10-28" }), "Dana", null)).toBe(
-    "CEDAR FUNDING · Balance not given (from the statements, Oct 28, 2026) · $210 a business day",
+    "CEDAR FUNDING · add the balance with Edit (from the statements, Oct 28, 2026) · $210 a business day",
+  );
+  // EN918 (M5): our funding without the lender hub (no lender, no offer)
+  expect(advanceLine(row({ lender_name: "Our funding", source: "funded_here", balance_cents: null, payment_cents: null, payment_every: null }), "Dana", null)).toBe(
+    "Our funding · add the balance with Edit",
   );
   expect(advanceLine(row({ source: "lender", payment_every: "weekly", payment_cents: 125_050 }), "Dana", null)).toBe(
     "Summit Ridge Capital · $14,200 still owed (the lender's letter, Oct 30, 2026) · $1,250.50 a week",
@@ -46,7 +51,7 @@ test("§7.4: a row: the lender, what is still owed and who said so when, the pay
   expect(advanceLine(row({ lender_name: "Harbor Capital", source: "funded_here", balance_cents: 8_100_000, payment_cents: 60_000, as_of: "2026-11-23" }), "Dana", null)).toBe(
     "Harbor Capital · $81,000 still owed (our funding, Nov 23, 2026) · $600 a business day",
   );
-  expect(advanceLine(row({ payment_every: null }), "Dana", null)).toBe("Summit Ridge Capital · $14,200 still owed (Dana said, Oct 30, 2026) · $389 a payment");
+  expect(advanceLine(row({ payment_every: null }), "Dana", null)).toBe("Summit Ridge Capital · $14,200 still owed (Dana said, Oct 30, 2026) · $389 (how often not given)");
   // §7.3 step 4: paid off by our funding, or by hand
   expect(advanceLine(row({ status: "paid_off", as_of: "2026-11-23", paid_off_offer_id: 9 }), "Dana", "Harbor Capital")).toBe("Summit Ridge Capital · Paid off by Harbor Capital's funding, Nov 23, 2026");
   expect(advanceLine(row({ status: "paid_off", as_of: "2026-11-16" }), "Dana", null)).toBe("Summit Ridge Capital · Paid off, Nov 16, 2026");
@@ -65,6 +70,11 @@ test("§7.4: Owed now: the open balances and about a month in payments; a blank 
     "Owed now: $15,200 · about $13,369 a month in payments",
   );
   expect(owedNow([row({ status: "paid_off" })])).toBe("Owed now: $0");
+  // EN918 (M5): a payment given without how often says just that
+  expect(owedNow([row({ payment_every: null })])).toBe("Owed now: $14,200 (how often not given)");
+  expect(owedNow([row({ payment_every: null }), row({ id: 2, payment_every: null }), row({ id: 3, payment_cents: null })])).toBe(
+    "Owed now: $42,600 (1 payment not given, how often not given for 2 payments)",
+  );
 });
 
 // ---------------------------------------------------------------- the actions
@@ -127,6 +137,31 @@ describe("saveAdvance and markAdvancePaidOff", () => {
     expect(await markAdvancePaidOff({ id: 5 })).toEqual({ ok: false, error: "This advance is already paid off." });
   });
 
+  // EN918 (I1): Still open takes back a Mark paid off done by hand; never one Mark funded made
+  test("Still open: a row paid off by hand opens again", async () => {
+    fake.ok("funding_advances.select", { client_id: 7 });
+    fake.ok("clients.select", { pack_key: "funding" });
+    fake.ok("funding_advances.update", [{ id: 5 }]);
+    expect(await markAdvanceOpen({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+    const update = fake.one("funding_advances.update");
+    expect(update.payload).toEqual({ status: "open" });
+    expect(update.filters).toEqual(expect.arrayContaining([["eq", "id", 5], ["eq", "status", "paid_off"], ["is", "paid_off_offer_id", null]]));
+    fake.ok("funding_advances.update", []);
+    expect(await markAdvanceOpen({ id: 5 })).toEqual({ ok: false, error: "Only an advance marked paid off by hand opens again." });
+  });
+
+  // EN918 (I2): Remove, for a row a person added by mistake; the database's policy says which rows (never the client's, our funding's
+  // or one an offer pays off)
+  test("Remove deletes a row a person added; any other is refused in words", async () => {
+    fake.ok("funding_advances.select", { client_id: 7 });
+    fake.ok("clients.select", { pack_key: "funding" });
+    fake.ok("funding_advances.delete", [{ id: 5 }]);
+    expect(await removeAdvance({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+    expect(fake.one("funding_advances.delete").filters).toEqual(expect.arrayContaining([["eq", "id", 5]]));
+    fake.ok("funding_advances.delete", []);
+    expect(await removeAdvance({ id: 5 })).toEqual({ ok: false, error: "Only an advance a person added, that no offer pays off, can be removed." });
+  });
+
   test("another pack's deal is refused before anything is written", async () => {
     fake.ok("opportunities.select", { client_id: 7, clients: { timezone: "America/New_York" } });
     fake.ok("clients.select", { pack_key: "ai-agency" });
@@ -138,7 +173,7 @@ describe("saveAdvance and markAdvancePaidOff", () => {
 // ---------------------------------------------------------------- the card
 
 const card = (rows: AdvanceRow[], suggestions: Parameters<typeof AdvancesCard>[0]["suggestions"] = []) =>
-  renderToStaticMarkup(createElement(AdvancesCard, { opportunityId: 21, first: "Dana", today: "2026-11-16", rows, paidBy: { 9: "Harbor Capital" }, suggestions }));
+  renderToStaticMarkup(createElement(AdvancesCard, { opportunityId: 21, first: "Dana", today: "2026-11-16", rows, paidBy: { 9: "Harbor Capital" }, suggestions, removable: [3] }));
 
 test("§7.4: empty, the card says what to add; Add an advance is there", () => {
   const html = card([]);
@@ -161,4 +196,15 @@ test("§7.4: each row with Edit and, while open, Mark paid off; the total under 
   expect(html.match(/aria-label="Mark paid off: Summit Ridge Capital"/g)).toHaveLength(1); // only the open row
   expect(html.match(/>Edit</g)).toHaveLength(2);
   expect(html).toContain('aria-label="Add to the list: CEDAR FUNDING"');
+});
+
+// EN918 (I1, I2): Still open on a row paid off by hand (never on one Mark funded paid off); Remove on a row a person added
+test("Still open and Remove show only where they apply", () => {
+  const html = card([
+    row(),
+    row({ id: 2, lender_name: "Funded Off", status: "paid_off", paid_off_offer_id: 9 }),
+    row({ id: 3, lender_name: "Hand Off", status: "paid_off", source: "lender" }),
+  ]);
+  expect(html.match(/aria-label="Still open: [^"]*"/g)).toEqual(['aria-label="Still open: Hand Off"']);
+  expect(html.match(/aria-label="Remove: [^"]*"/g)).toEqual(['aria-label="Remove: Hand Off"']);
 });

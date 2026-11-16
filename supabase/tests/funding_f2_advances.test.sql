@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(47);
+select plan(58);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -21,7 +21,8 @@ end $$;
 -- Closing; N (funding, no plan: no lender hub) one. Harbor Capital (K's lender) has an active agreement whose commission rules are one per
 -- funding position (1, 2 and 3), so the rule Mark funded picks names the position. K's "paid" deal: Summit (the client's, open), Cedar
 -- (the statements', open, no balance yet), Old (the client's, paid off); Harbor's accepted offer pays off Summit. K's "none" deal has no
--- rows and 2 positions on file; K's "other" deal holds one row and an unpublished offer; Z's "far" deal is another client's.
+-- rows and 2 positions on file; K's "other" deal holds one row and an unpublished offer; K's "hand" deal's offer pays off an advance
+-- staff already marked paid off by hand (EN918, M8); Z's "far" deal is another client's.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role)
@@ -37,7 +38,8 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, custom)
   select c.id, p.id, s.id, k.id, v.n, v.custom::jsonb
   from (values ('K', 'paid', '{"product": "Term loan", "positions": 5}'), ('K', 'none', '{"product": "Term loan", "positions": 2}'),
-               ('K', 'other', '{"product": "Term loan"}'), ('Z', 'far', '{"product": "Term loan"}'), ('N', 'nohub', '{"product": "Term loan"}')) v (cn, n, custom)
+               ('K', 'other', '{"product": "Term loan"}'), ('K', 'hand', '{"product": "Term loan"}'), ('Z', 'far', '{"product": "Term loan"}'),
+               ('N', 'nohub', '{"product": "Term loan"}')) v (cn, n, custom)
   join clients c on c.name = v.cn
   join pipelines p on p.client_id = c.id
   join pipeline_stages s on s.pipeline_id = p.id and s.key = 'closing'
@@ -48,7 +50,7 @@ insert into lender_commission_rules (client_id, agreement_id, position, rate_bp,
   select a.client_id, a.id, v.pos, v.pos * 100, 'funded_amount' from lender_agreements a cross join (values (1), (2), (3)) v (pos);
 insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
   select o.client_id, o.id, l.id, 'Term loan', 'accepted', now() - interval '3 days', '{}'
-  from opportunities o join lenders l on l.client_id = o.client_id where o.name in ('paid', 'none', 'other');
+  from opportunities o join lenders l on l.client_id = o.client_id where o.name in ('paid', 'none', 'other', 'hand');
 insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
   select o.client_id, o.id, 'funding_confirmation', 'funding-confirmation-1.pdf', 'application/pdf', 1, 'stored', 'staff', '2026-11-09', o.client_id || '/' || gen_random_uuid()
   from opportunities o;
@@ -60,6 +62,13 @@ insert into funding_advances (client_id, opportunity_id, lender_name, balance_ce
   where o.name = 'paid';
 insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of)
   select o.client_id, o.id, 'Far Lender', 100, 'client', date '2026-10-30' from opportunities o where o.name in ('far', 'other');
+-- EN918 (M8): the hand deal's advance was marked paid off by hand on Nov 1, before its offer funds
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of, status)
+  select o.client_id, o.id, 'Hand Lender', 300000, 'client', date '2026-11-01', 'paid_off' from opportunities o where o.name = 'hand';
+insert into offers (client_id, submission_id, opportunity_id, amount_cents, total_repayment_cents, no_disclosure_reason, published_at, client_choice, chosen_at, payoff_advance_id)
+  select s.client_id, s.id, s.opportunity_id, 1000000, 1300000, 'no_state_rule', now() - interval '2 days', 'accepted', now() - interval '1 day',
+         (select a.id from funding_advances a where a.lender_name = 'Hand Lender')
+  from submissions s join opportunities o on o.id = s.opportunity_id where o.name = 'hand';
 -- Harbor's offer on the paid deal, published, chosen by the client on the link, paying off Summit
 insert into offers (client_id, submission_id, opportunity_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_every, payoff_cents,
                     no_disclosure_reason, published_at, client_choice, chosen_at, payoff_advance_id)
@@ -71,7 +80,7 @@ insert into offers (client_id, submission_id, opportunity_id, amount_cents)
 
 create temp table fx as
 select (select id from clients where name = 'K') as k, (select id from clients where name = 'Z') as z,
-       (select id from lenders) as harbor, (select id from offers where published_at is not null) as offer,
+       (select id from lenders) as harbor, (select f.id from offers f join opportunities o on o.id = f.opportunity_id where o.name = 'paid') as offer,
        (select id from offers where published_at is null) as draft,
        (select id from funding_advances where lender_name = 'Summit Ridge Capital') as summit,
        (select id from funding_advances where lender_name = 'CEDAR FUNDING') as cedar,
@@ -116,6 +125,8 @@ select throws_ok($$insert into funding_advances (client_id, opportunity_id, lend
   '23502', null, 'every row has its as-of day');
 select throws_ok($$insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of, paid_off_offer_id) select client_id, id, 'A', 1, 'client', current_date, (select offer from fx) from deal where name = 'other'$$,
   '23514', null, 'only a paid-off row names the offer that paid it off');
+select throws_ok($$insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of, status, paid_off_offer_id) select client_id, id, 'A', 1, 'client', current_date, 'paid_off', (select offer from fx) from deal where name = 'other'$$,
+  '23503', null, 'EN918 (M7): the offer that paid a row off is one of the row''s own deal');
 select throws_ok($$insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Lender 123-45-6789', 1, 'client', current_date from deal where name = 'other'$$,
   'CR020', null, 'G7: no identity number in the lender''s name');
 select throws_ok($$update funding_advances set terms_text = 'card 4111 1111 1111 1111' where id = (select summit from fx)$$, 'CR020', null, 'nor in the terms');
@@ -134,7 +145,7 @@ select throws_ok($$update offers set payoff_advance_id = (select cedar from fx) 
 -- ---------------------------------------------------------------- members (row-level security, the grants, the guard)
 
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
-select is((select count(*)::int from funding_advances), 5, 'S reads the rows of the client S is assigned to');
+select is((select count(*)::int from funding_advances), 6, 'S reads the rows of the client S is assigned to');
 select is((select count(*)::int from funding_advances where client_id = (select z from fx)), 0, 'and none of another client''s');
 select lives_ok($$insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Staff Lender', 250000, 'lender', current_date from deal where name = 'other'$$,
   'S adds a row to a deal of the client');
@@ -143,15 +154,26 @@ select throws_ok($$insert into funding_advances (client_id, opportunity_id, lend
   '42501', null, 'S adds nothing to another client');
 select lives_ok($$update funding_advances set balance_cents = 1300000, as_of = date '2026-11-10' where id = (select summit from fx)$$, 'S edits a row');
 select lives_ok($$update funding_advances set status = 'paid_off' where lender_name = 'Staff Lender'$$, 'and marks one paid off');
-select throws_ok($$delete from funding_advances where id = (select cedar from fx)$$, '42501', null, 'no member deletes a row');
+select lives_ok($$update funding_advances set created_by = null where lender_name = 'Staff Lender'$$, 'S writes created_by on a row');
+select is((select created_by from funding_advances where lender_name = 'Staff Lender'), '44444444-4444-4444-4444-444444444444'::uuid,
+  'EN918 (M8): the guard keeps who added it');
+-- EN918 (I2): Remove, a person's own mistake: a row a person added that no offer names; never the client's, our funding's or one an offer pays off
+select lives_ok($$insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Named Lender', 1, 'lender', current_date from deal where name = 'other'$$,
+  'S adds another row');
+reset role;
+update offers set payoff_advance_id = (select id from funding_advances where lender_name = 'Named Lender') where id = (select draft from fx);
+select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
+select is((with d as (delete from funding_advances where lender_name = 'Staff Lender' returning 1) select count(*)::int from d), 1, 'S removes a row a person added');
+select is((with d as (delete from funding_advances where lender_name = 'Named Lender' returning 1) select count(*)::int from d), 0, 'never one an offer pays off');
+select is((with d as (delete from funding_advances where id = (select summit from fx) returning 1) select count(*)::int from d), 0, 'nor the client''s own');
 select throws_ok($$insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Ours', 1, 'funded_here', current_date from deal where name = 'other'$$,
   '42501', null, 'our own funding''s row is Mark funded''s');
 select throws_ok($$update funding_advances set source = 'funded_here' where id = (select cedar from fx)$$, '42501', null, 'no row turns into it');
 select throws_ok($$update funding_advances set opportunity_id = (select id from deal where name = 'none') where id = (select cedar from fx)$$, '42501', null, 'and no row moves to another deal');
 reset role;
-select ok(not has_table_privilege('anon', 'public.funding_advances', 'select') and not has_table_privilege('authenticated', 'public.funding_advances', 'delete')
+select ok(not has_table_privilege('anon', 'public.funding_advances', 'select') and has_table_privilege('authenticated', 'public.funding_advances', 'delete')
           and has_table_privilege('service_role', 'public.funding_advances', 'select'),
-  'the anonymous role reads nothing; no member deletes; the portal''s reads (the service role) select');
+  'the anonymous role reads nothing; a member deletes (the policy says which rows); the portal''s reads (the service role) select');
 update funding_advances set balance_cents = 1420000, as_of = date '2026-10-30' where id = (select summit from fx);
 
 -- ---------------------------------------------------------------- Mark funded (§7.2)
@@ -175,6 +197,20 @@ select lives_ok($$select public.deal_mark_funded((select id from deal where name
   'Mark funded again with the same figures');
 reset role;
 select is((select count(*)::int from funding_advances where source = 'funded_here' and opportunity_id = (select id from deal where name = 'paid')), 1, 'adds no second row');
+select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
+select is((with d as (delete from funding_advances where source = 'funded_here' returning 1) select count(*)::int from d), 0,
+  'EN918 (I2): our funding''s row is never removed, though a person (Mark funded''s) added it');
+reset role;
+
+-- EN918 (M8): the advance the funded offer pays off was already marked paid off by hand: it stays as staff left it
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select lives_ok($$select public.deal_mark_funded((select id from deal where name = 'hand'), (select harbor from fx), (select funded_on from fx), 1000000, 900000)$$,
+  'Mark funded when the advance it pays off was marked paid off by hand');
+reset role;
+select is((select jsonb_build_object('status', r.status, 'by', r.paid_off_offer_id, 'as_of', r.as_of) from pg_temp.row('Hand Lender') r),
+  '{"status": "paid_off", "by": null, "as_of": "2026-11-01"}'::jsonb, 'it stays paid off by hand, on its own day');
+select is(pg_temp.position('hand'), 1, 'and counts as no open advance: the position is 1');
+select is((select count(*)::int from funding_advances r where r.source = 'funded_here' and r.opportunity_id = (select id from deal where name = 'hand')), 1, 'our funding''s row is added');
 
 -- a deal with no rows: today's position (the positions on file plus 1); our row without an offer has no balance
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');

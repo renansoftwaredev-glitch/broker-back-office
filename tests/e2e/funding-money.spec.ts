@@ -486,15 +486,16 @@ test.describe.serial("money on the deal", () => {
     await expect(rows.nth(1)).toContainText("Cedar Funding · $5,250 still owed");
     await axe(page);
 
-    // the offer pays off Summit: its balance fills the payoff; paying off Summit and Cedar: the total typed, and Cedar marked paid off
+    // the offer pays off Summit: its balance fills the payoff; paying off Summit and Cedar: the total typed, and Cedar marked paid off once
+    // it funds (EN918, I1)
     await openPhase(page, "Offers");
     // its own disclosure, not expand's: the form inside holds More from the lender's
     const summary = page.getByRole("list", { name: "Offers" }).locator("summary", { hasText: new RegExp(`^${OFFER_WORDS.editOffer}$`) });
     await summary.click();
     const edit = summary.locator("..");
     const which = edit.getByLabel(OFFER_WORDS.payoffWhich);
-    await expect(which.locator("option")).toHaveText([OFFER_WORDS.payoffWhichNone, "Summit Ridge Capital · $14,200 still owed", "Cedar Funding · $5,250 still owed"]);
-    await which.selectOption({ label: "Summit Ridge Capital · $14,200 still owed" });
+    await expect(which.locator("option")).toHaveText([OFFER_WORDS.payoffWhichNone, "$14,200 · Summit Ridge Capital", "$5,250 · Cedar Funding"]); // EN918 (M4)
+    await which.selectOption({ label: "$14,200 · Summit Ridge Capital" });
     const payoff = edit.getByLabel(OFFER_WORDS.payoff, { exact: true });
     await expect(payoff).toHaveValue("14200.00");
     await payoff.fill("19450");
@@ -514,11 +515,6 @@ test.describe.serial("money on the deal", () => {
         ),
       )
       .toEqual([{ payoff_cents: 1_945_000, lender: "Summit Ridge Capital" }]);
-    await openPhase(page, "Review");
-    await rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.paidOff}: Cedar Funding` }).click();
-    await expect(rows.nth(1)).toHaveText(`Cedar Funding · Paid off, ${day(today)}Edit`);
-    await expect(card).toContainText("Owed now: $14,200 · about $8,169 a month in payments");
-
     // the client chooses it on their link (seeded as the link leaves it), then Mark funded
     localQuery(
       `update public.offers set no_disclosure_reason = 'no_state_rule', published_at = now(), client_choice = 'accepted', chosen_at = now() where opportunity_id = ${deals.advances} returning id`,
@@ -530,24 +526,42 @@ test.describe.serial("money on the deal", () => {
     await page.reload();
     await hydrated(page);
     await openPhase(page, "Review");
+    // Remove only on the row staff added (I2); the client's row and our funding's have none
     await expect(rows).toHaveText([
       `Summit Ridge Capital · Paid off by ${EXAMPLE}'s funding, ${day(today)}Edit`,
-      `Cedar Funding · Paid off, ${day(today)}Edit`,
+      `Cedar Funding · $5,250 still owed (the lender's letter, ${day(today)}) · $210 a business dayEditMark paid offRemove`,
       `${EXAMPLE} · $81,000 still owed (our funding, ${day(today)}) · $600 a business dayEditMark paid off`,
     ]);
+    // the offer funded: Cedar, which it also paid off, is marked paid off by hand (Minor 9)
+    await rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.paidOff}: Cedar Funding` }).click();
+    await expect(rows.nth(1)).toHaveText(`Cedar Funding · Paid off, ${day(today)}EditStill openRemove`);
     await expect(card).toContainText("Owed now: $81,000 · about $12,600 a month in payments");
     await card.screenshot({ path: `${SHOTS_D}/advances-1440.png`, animations: "disabled" });
-    // 390 px: no sideways scroll; axe with Add an advance and an Edit open
+    // 390 px with Still open and Remove on the card: no sideways scroll; axe with Add an advance and an Edit open
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await hydrated(page);
     await openPhase(page, "Review");
+    await expect(rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.stillOpen}: Cedar Funding` })).toBeVisible();
+    await expect(rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.remove}: Cedar Funding` })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
     await expand(page, ADVANCE_WORDS.add);
     await rows.nth(2).getByRole("button", { name: `${ADVANCE_WORDS.edit}: ${EXAMPLE}` }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await card.screenshot({ path: `${SHOTS_D}/advances-390.png`, animations: "disabled" });
     await axe(page);
+    // Save takes focus back to the row's Edit (M7)
+    await rows.nth(2).getByRole("button", { name: ADVANCE_WORDS.save }).click();
+    await expect(rows.nth(2).getByRole("button", { name: `${ADVANCE_WORDS.edit}: ${EXAMPLE}` })).toBeFocused();
     await page.setViewportSize({ width: 1440, height: 900 });
+    // Still open takes the mark back (I1); Remove, after its question, takes the row away (I2)
+    await rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.stillOpen}: Cedar Funding` }).click();
+    await expect(rows.nth(1)).toContainText("Cedar Funding · $5,250 still owed");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.remove}: Cedar Funding` }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(card).not.toContainText("Cedar Funding");
   });
 
   // Task 36 (FR60, concern 3): the deal page's won stage and Mark funded follow the client's pack, not the pipeline's key

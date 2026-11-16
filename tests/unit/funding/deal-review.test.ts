@@ -383,4 +383,8 @@ test("F2-D: the statements' payees not on the list yet, each in words with what 
   ]);
   expect(advanceSuggestions(open, [])[1]!.line).toBe("From the statements: Summit Ridge Cap., about $1,250 a week since Aug 3, 2026");
   expect(advanceSuggestions([], ["CEDAR FUNDING"])).toEqual([]);
+  // EN918 (I2): a statement cuts a name short; one key starting with the other is the same lender, either way round
+  expect(advanceSuggestions(open, ["Summit Ridge Capital", "Cedar Funding LLC"])).toEqual([]);
+  expect(advanceSuggestions(open, ["Summit"]).map((s) => s.payee)).toEqual(["CEDAR FUNDING"]);
+  expect(advanceSuggestions(open, ["Summit Ridge Partners"]).map((s) => s.payee)).toEqual(["CEDAR FUNDING", "Summit Ridge Cap."]);
 });
