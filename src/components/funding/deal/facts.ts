@@ -4,7 +4,7 @@
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import type { HeadlineFacts, ReaderFacts } from "@/lib/funding/headline";
 import type { MissingState } from "@/lib/funding/missing";
-import { costPerDollar, OFF_LINK_STATUSES } from "@/lib/funding/offers";
+import { costPerDollar, OFF_LINK_STATUSES, type OfferFigures } from "@/lib/funding/offers";
 import { type FileRecords, type Needs, type Phase, phaseNeeds } from "@/lib/funding/phases";
 import { localDate } from "@/lib/time";
 
@@ -18,7 +18,7 @@ export type RouteSubmission = {
   status: string;
   submitted_at: string | null;
   stips: { status: string; phase?: string }[];
-  offers: { net_disbursed_cents: number | null; published_at: string | null; client_choice: string | null; amount_cents?: number | null; total_repayment_cents?: number | null }[];
+  offers: (Pick<OfferFigures, "amount_cents" | "net_disbursed_cents" | "total_repayment_cents" | "payoff_cents"> & { published_at: string | null; client_choice: string | null })[];
 };
 
 export type RouteInput = {
@@ -122,7 +122,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
         offLink: OFF_LINK_STATUSES.includes(s.status),
         choice: o.client_choice,
         waitingItems: CLOSED_STATUSES.includes(s.status) ? 0 : s.stips.filter((t) => t.status !== "cleared").length,
-        costPerDollar: costPerDollar({ amount_cents: o.amount_cents ?? null, total_repayment_cents: o.total_repayment_cents ?? null, net_disbursed_cents: o.net_disbursed_cents })?.value ?? null,
+        costPerDollar: costPerDollar(o)?.value ?? null,
       })),
       chosen: accepted?.lender ?? null,
       // §14.2: the conditions to fund, the open funding-phase stips of the accepted submission (the client's pick)

@@ -261,7 +261,7 @@ export function FundingDealView(p: {
       .flatMap((s) =>
         s.offers
           .filter((o) => o.published_at !== null && o.client_choice !== "declined")
-          .map((o) => ({ lender: s.lender, netCents: o.net_disbursed_cents, costPerDollar: costPerDollar({ amount_cents: o.amount_cents ?? null, total_repayment_cents: o.total_repayment_cents ?? null, net_disbursed_cents: o.net_disbursed_cents })?.value ?? null })),
+          .map((o) => ({ lender: s.lender, netCents: o.net_disbursed_cents, costPerDollar: costPerDollar(o)?.value ?? null })),
       ),
   );
   // §14.2: the conditions to fund, the open funding-phase stips of the client's pick

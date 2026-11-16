@@ -11,19 +11,28 @@ import { feeCents } from "./money";
 export type OfferFigures = Pick<
   Tables<"offers">,
   | "amount_cents" | "net_disbursed_cents" | "total_repayment_cents" | "term_months" | "payment_cents" | "payment_frequency" | "fees_text"
-  | "prepayment_text" | "personal_guarantee" | "collateral_text" | "holdback_text" | "rate_text" | "expires_on"
+  | "prepayment_text" | "personal_guarantee" | "collateral_text" | "holdback_text" | "rate_text" | "expires_on" | "payoff_cents"
 >;
 
-// Total repayment minus net disbursed, when the lender states both (spec §5.6).
-export const computedTotalCost = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents">): { value: number; label: "computed" } | null =>
-  o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : { value: o.total_repayment_cents - o.net_disbursed_cents, label: "computed" };
+// Total repayment minus net disbursed minus the payoff of a current advance (F-2 spec §4; a payoff not stated counts as 0), when the lender
+// states the repayment and the net (spec §5.6); null without them, and null when the figures give less than nothing (figuresDoNotAddUp).
+const totalCost = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">) =>
+  o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : o.total_repayment_cents - o.net_disbursed_cents - (o.payoff_cents ?? 0);
+export const computedTotalCost = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">): { value: number; label: "computed" } | null => {
+  const cost = totalCost(o);
+  return cost === null || cost < 0 ? null : { value: cost, label: "computed" };
+};
+export const figuresDoNotAddUp = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">) => (totalCost(o) ?? 0) < 0;
 
 // ---------------------------------------------------------------- Task F1-2b: the lender's figures as numbers (funding spec §17.6 R5, R6)
 
-// Cost per $1: the total cost over the offer's amount, to the cent, labelled computed; null without the total cost or a positive amount.
-export const costPerDollar = (o: Pick<OfferFigures, "amount_cents" | "total_repayment_cents" | "net_disbursed_cents">): { value: number; label: "computed" } | null => {
+// Cost per $1: the total cost over the offer's amount, to the cent half up (F-2 G3's halfUp), labelled computed; null without the total cost
+// or a positive amount.
+export const costPerDollar = (o: Pick<OfferFigures, "amount_cents" | "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">): { value: number; label: "computed" } | null => {
   const cost = computedTotalCost(o);
-  return cost === null || o.amount_cents === null || o.amount_cents <= 0 ? null : { value: Math.round((cost.value * 100) / o.amount_cents) / 100, label: "computed" };
+  return cost === null || o.amount_cents === null || o.amount_cents <= 0
+    ? null
+    : { value: Math.floor((200 * cost.value + o.amount_cents) / (2 * o.amount_cents)) / 100, label: "computed" };
 };
 
 // Our commission on this offer, an estimate from the lender agreement's rule (lender_commission_rules, which only the money grant reads): its
@@ -76,7 +85,7 @@ const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
 ];
 
 // One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), then "Total cost (computed)",
-// null for an offer that does not state both figures it needs.
+// null for an offer that does not state both figures it needs, and the do-not-add-up line for figures that give less than nothing (F2-1).
 export function comparisonRows(offers: OfferFigures[]): { label: string; values: (string | null)[]; computed: boolean }[] {
   return [
     ...FIGURES.map(([label, say]) => ({ label, values: offers.map(say), computed: false })),
@@ -84,7 +93,7 @@ export function comparisonRows(offers: OfferFigures[]): { label: string; values:
       label: LINK_COPY.figureTotalCost,
       values: offers.map((o) => {
         const cost = computedTotalCost(o);
-        return cost === null ? null : formatMoney(cost.value);
+        return cost !== null ? formatMoney(cost.value) : figuresDoNotAddUp(o) ? LINK_COPY.figuresDoNotAddUp : null;
       }),
       computed: true,
     },
@@ -240,8 +249,7 @@ export const OFFER_WORDS = {
   publishButton: "Publish",
   publishedDone: "Published. The client sees it on their link, and the email to them is on its way.",
   compare: "Compare the offers",
-  computedHint:
-    "Total cost (computed) is the total repayment or purchased amount minus the amount paid out to you (net disbursed), worked out here. Every other figure is the lender's, as stated.",
+  computedHint: LINK_COPY.computedNote, // F2-1 (F-2 spec §4): one hint on the deal and on the link
   basis: "Basis amount for the state rule",
   basisHint: "The amount the lender's disclosure rules use, never the client's request.",
   unsent: "It is on the client's link, but the email to them could not be queued. Send it again from this deal.",

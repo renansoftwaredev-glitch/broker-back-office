@@ -95,8 +95,9 @@ export const LINK_COPY = {
   disclosureTab: "Open the disclosure in a new tab",
   disclosureFrame: "The lender's disclosure",
   disclosureFailed: "The disclosure could not be opened. Please try again.",
+  // F2-1 (F-2 spec §4, G2): the payoff of a current advance comes off the total cost too
   computedNote:
-    "Total cost (computed) is the total repayment or purchased amount minus the amount paid out to you, worked out here. Every other figure is the lender's, as stated.",
+    "Total cost (computed): what the business pays back on top of the cash it gets and any advance this offer pays off. Worked out here; every other figure is the lender's.",
   offerExpired: "This offer has expired.",
   chosen: "You chose this offer.",
   declinedOffer: "You said this offer is not for you.",
@@ -113,6 +114,7 @@ export const LINK_COPY = {
   feeNoneLender: "No fee from us on this offer: we charge no fee on this lender's offers.",
   notStated: "not stated",
   notComputed: "cannot be worked out: a figure it needs is not stated",
+  figuresDoNotAddUp: "The lender's figures do not add up. Check the payback, the net and the payoff.", // F2-1: a total cost under zero
   monthUnit: "month",
   monthsUnit: "months",
   figureAmount: "Amount offered",
