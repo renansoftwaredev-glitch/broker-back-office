@@ -534,7 +534,7 @@ Status words: **Verified** (RES saw the official page or a live response on 2026
 Use, for each Assistance Listing of a pursued grant:
 1. **List.** The newest 500 awards of the last five fiscal years [A], one page of 100 per job, each job queuing the next.
 2. **Detail.** The detail call for every one of those rows, 25 per job at one request a second, so recipient classes and the opportunity number are known for the whole retrieved set and not for a chosen few (C2). A listing therefore costs at most 5 list calls and 500 detail calls.
-3. When more than 500 awards exist, the set is marked `capped`, and every number computed over it says "in the 500 most recent award records retrieved" (§9.5).
+3. When more than 500 awards exist, the set is marked `capped`, and every number computed over it says "in the 500 most recent award records retrieved" when the set is that one listing's 500; any other capped set says "in the N award records retrieved" and adds "For an Assistance Listing with more than 500 awards, only the 500 most recent were retrieved." (§9.5, ruling T14-f).
 
 ### 5.2 NIH RePORTER v2 (3A)
 
@@ -904,7 +904,7 @@ It does not hold application text, reviewer scores or comments, the number of ap
 `awards/patterns.ts` holds a fixed list of pattern kinds [A]: `recipient_class_share`, `amount_range` (10th percentile, median, 90th percentile of `amount_obligated_cents`), `state_share`, `awards_per_fiscal_year`, `repeat_recipients`. For each:
 - The numbers come from one SQL query over the **whole retrieved set** of awards linked to the grant (never a selection), and are stored in `value`: the query (listing, fiscal years, filters), `m` (rows in the set), `n` (rows that match), the computed numbers, and `capped`. `award_ids` holds the ids of the set.
 - The sentence is written by a code template, for example: "In the 212 award records retrieved (Assistance Listing 47.084, fiscal years 2022 to 2026), 58 had a recipient recorded as a small business. 31 records had no recipient type."
-- A set that was capped, or is only what one source returned, is always described as "the N award records retrieved" or "the 500 most recent award records retrieved". No sentence speaks for all awards ever made.
+- A set that was capped, or is only what one source returned, is always described as "the N award records retrieved" or "the 500 most recent award records retrieved" (one capped listing, exactly 500 records); any other capped set is "the N award records retrieved" followed by "For an Assistance Listing with more than 500 awards, only the 500 most recent were retrieved." No sentence speaks for all awards ever made.
 - Fewer than 3 rows: no pattern, and the page says "Too few award records to describe a pattern (N found)".
 - The model may write analysis that builds on a pattern. That analysis may hold no digit and no number word (§6.4).
 - In a brief the same rule holds: pattern claims are code-written with `computed` set, over the retrieved set.
