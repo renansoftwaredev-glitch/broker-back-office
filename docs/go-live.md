@@ -40,6 +40,8 @@ Work through the sections in order. Each step says how to check it. To release t
 
    **The funding branch's migrations reach staging only with Renan's go-ahead.** The staging project's `db push` of those migrations runs only after Renan says so, in a terminal linked to the staging project; no one runs it as a side step of other work.
 
+   **A local database that ran the 2000-character version of `20261116230000_custom_value_bound.sql`** (C576, edited in place to 5000 before it shipped) needs `npx supabase db reset` to pick up the 5000 bound. Staging and production never ran it and are unaffected.
+
    **After `db push` on a database that already has staff members**, open **Team** (`/agency/team`) as an owner. The same migration gave each existing staff member every client of their agency except the agency's own client (pack `ai-agency`, which holds your fees), so staff no longer reach that client. Check which clients each staff member now has, and change them with **Assign clients** where needed; give a staff member the agency's own client only if they should see it.
 
    **Plans (section 8).** `db push` applies the plans migrations, but the plan steps in section 8 use the app: do them once the app is deployed (section 6) and an owner is signed in (section 5), not right after `db push`.

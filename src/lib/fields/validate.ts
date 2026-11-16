@@ -113,11 +113,11 @@ export function validateCustom(defs: FieldDefinition[], input: Record<string, un
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value: Object.fromEntries(entries) };
 }
 
-// C576 fix round 1 (EN900): an edit form sends every field back. A value sent as it is stored is the stored value, kept and not checked
-// again, so a value stored before a rule (an import, C576's bounds) never blocks saving the rest. Line breaks are left out of the
-// comparison: a single-line input drops them from an imported value.
+// C576 fix round 1 (EN900, EN902): an edit form sends every field back. A text sent as it is stored, or as a single-line input makes of it
+// (its line breaks dropped), is the stored value, kept and not checked again, so a value stored before a rule (an import, C576's bounds)
+// never blocks saving the rest. Strings only: a number sent for money is dollars, never the stored cents.
 const unchanged = (sent: unknown, was: unknown) =>
-  sent === was || (typeof sent === "string" && typeof was === "string" && sent.replace(/[\r\n]/g, "") === was.replace(/[\r\n]/g, ""));
+  typeof sent === "string" && typeof was === "string" && (sent === was || (!/[\r\n]/.test(sent) && sent === was.replace(/[\r\n]/g, "")));
 
 // An update's partial `custom` laid over the stored values (controller ruling 22): unsent keys stay, a key sent
 // as null (or blank) is removed, and required fields must be present in the result.
