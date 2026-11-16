@@ -7,7 +7,10 @@ import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
 import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, putOnPlan, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp } from "./users";
+import {
+  createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, putOnPlan, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp,
+  SUBMISSION_TEXTS,
+} from "./users";
 
 // The funding deal page as a route, look C (F1-6a, spec §17.0, §17.1, §17.7), on today's data. This spec's own owner (every power, money
 // too) and a staff member assigned to the client without the money grant, each with a TOTP factor of their own and signed in once in a
@@ -1066,5 +1069,67 @@ test.describe.serial("the funding deal page as a route", () => {
       await axe(page);
       await shot11(page, "en904-no-hub-copy-1440");
     }
+  });
+
+  // Task F2-C2 (funding F-2 spec §6.3, §6.4): the Apply phase lists each owner with 20% or more and where their signature stands, one button
+  // each; an owner with no email says so with Edit contact; one under 20% is listed only. Missing names the owners who have not signed.
+  // Ask Luis opens the Send dialog with owner_sign_ready to him, and Send asks him on his own link and queues the email.
+  test("F2-C2: Apply lists each 20%+ owner with one Ask each; Ask Luis sends owner_sign_ready to him; Missing names him", async () => {
+    test.setTimeout(150_000);
+    const deal = await seedDeal(clientId, { name: "Brightline owners", stageKey: "new_application", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    const [dana] = localQuery<{ id: number; company_id: number }>(
+      `update public.contacts c set custom = '{"ownership_percent": 60}', email = 'dana.owners@example.com' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id, c.company_id`,
+    );
+    const others = localQuery<{ id: number; first_name: string }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) values
+         (${clientId}, 'Luis', 'Ortiz', 'luis.ortiz.owners@example.com', ${dana!.company_id}, '{"ownership_percent": 40}'),
+         (${clientId}, 'Bo', 'Reyes', null, ${dana!.company_id}, '{"ownership_percent": 25}'),
+         (${clientId}, 'Ana', 'Cole', 'ana.cole.owners@example.com', ${dana!.company_id}, '{"ownership_percent": 10}') returning id, first_name`,
+    );
+    const luis = others.find((k) => k.first_name === "Luis")!.id;
+    const have = localQuery<{ kind: string }>(`select distinct kind from public.authorization_texts where client_id = ${clientId} and kind in ('data_sharing', 'credit_pull')`).map((t) => t.kind);
+    const texts = Object.fromEntries(Object.entries({ data_sharing: SUBMISSION_TEXTS.data_sharing, credit_pull: SUBMISSION_TEXTS.credit_pull }).filter(([kind]) => !have.includes(kind)));
+    if (Object.keys(texts).length > 0) await publishAuthorizationTexts(clientId, texts);
+
+    const page = await open("owner", deal);
+    const apply = await openPhase(page, "Apply");
+    const owners = apply.getByRole("region", { name: "Owners who sign" });
+    await expect(owners.getByRole("listitem")).toHaveText([
+      "Dana Whitfield · 60% · not signed yet",
+      /^Luis Ortiz · 40% · not asked yet/,
+      /^Bo Reyes · 25% · Add Bo's email to ask them\.Edit contact$/,
+    ]);
+    await expect(owners.getByRole("link", { name: "Edit contact" })).toHaveAttribute("href", `/clients/${clientId}/contacts/${others.find((k) => k.first_name === "Bo")!.id}`);
+    await expect(owners).toContainText("Owners with less than 20% are listed only.");
+    const card = page.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Signature from each owner with 20% or more" });
+    await expect(card).toContainText("Luis Ortiz and Bo Reyes have not signed the application");
+    await expect(card.getByRole("button", { name: "Ask Luis to add their details and sign" })).toBeVisible();
+    expect(claimProblems(await owners.innerText())).toEqual([]);
+    await noSideways(page);
+    await axe(page);
+    await shot11(page, "f2-c2-apply-owners-1440");
+
+    // Ask Luis: the email exactly as it goes, to him; Send asks him on his own link and queues it (the send gate sends it)
+    await owners.getByRole("button", { name: "Ask Luis to add their details and sign" }).click();
+    const dialog = page.getByRole("dialog", { name: "Ask Luis to sign the application" });
+    await expect(dialog).toContainText("Luis Ortiz · luis.ortiz.owners@example.com");
+    await expect(dialog).toContainText("Please add your details and sign");
+    await expect(dialog).toContainText(`Hi Luis, you are listed as an owner on a business funding application with ${CLIENT}. Please add your details and sign here: [your link]`);
+    await axe(page);
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(owners.getByRole("status").filter({ hasText: "Sent to Luis. The email goes within the minute." })).toBeVisible({ timeout: 30_000 });
+    expect(
+      localQuery<{ template: string; to_luis: boolean; his_link: boolean }>(
+        `select m.template, m.contact_id = ${luis} as to_luis, l.contact_id = ${luis} as his_link from public.client_messages m join public.document_links l on l.id = m.link_id where m.opportunity_id = ${deal}`,
+      ),
+    ).toEqual([{ template: "owner_sign_ready", to_luis: true, his_link: true }]);
+    expect(localQuery(`select 1 from public.document_requests r join public.document_links l on l.id = r.link_id where l.contact_id = ${luis} and r.authorization_kind = 'fee_terms'`)).toEqual([]);
+    await expect(owners.getByRole("listitem").nth(1)).toContainText(`Luis Ortiz · 40% · asked ${dayWords(localDate(new Date(), "America/Chicago"))}`);
+
+    await open("owner", deal, 390);
+    await openPhase(page, "Apply");
+    await noSideways(page);
+    await axe(page);
+    await shot11(page, "f2-c2-apply-owners-390");
   });
 });

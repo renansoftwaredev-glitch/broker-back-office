@@ -523,3 +523,44 @@ test("F2-B: on a link holding only the agreement, the press signs it alone; INIT
   expect((await contracts(f.deal)).length).toBe(contractsBefore);
   expect(await agreementGrant(f.contact)).toHaveLength(1);
 });
+
+// Task F2-C2 (funding F-2 spec §6.3, §6.4, §6.7): owner 2 on their own link: Ask makes it (owner_link_ask, any member), they give their home
+// address (written to their own contact only) and sign their own copy as its one signer, with the two permissions and never the fee; the
+// request keeps the answers' digest (C575), and the applicant's own application still waits for the applicant.
+test("F2-C2: the sign route signs as owner 2 on their own link, and never writes fee_terms there", async () => {
+  const f = await file("Lia");
+  const company = ok(await admin.from("contacts").select("company_id").eq("id", f.contact).single(), "read the company").company_id;
+  const luis = ok(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: "Luis", last_name: "Ortiz", email: `luis.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 40 } }).select("id").single(),
+    "add owner 2",
+  ).id;
+  const linkId = ok(await owner.client.rpc("owner_link_ask", { p_opportunity_id: f.deal, p_contact_id: luis }), "ask owner 2") as number;
+  const { token } = newLinkToken();
+  if ((await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" })).error) throw new Error("issue owner 2's token");
+
+  const home = { home_street: "2 Oak Lane", home_city: "Queens", home_state: "NY", home_zip: "11375", home_phone: "" };
+  expect((await answersRoute(json(`/d/${token}/answers`, { step: 4, answers: home }), ctx(token))).status).toBe(200);
+  expect(ok(await admin.from("contacts").select("custom").eq("id", luis).single(), "read owner 2").custom).toMatchObject({ home_street: "2 Oak Lane", home_zip: "11375" });
+  expect(ok(await admin.from("contacts").select("custom").eq("id", f.contact).single(), "read the applicant").custom).toEqual({ ownership_percent: 60 });
+
+  const db = scopedDb(admin, clientId);
+  const business = `Trifecta Funding ${stamp}`;
+  const copy = await composeApplication(db, f.deal, business, luis);
+  expect(copy.text).toContain("Signature of Luis Ortiz");
+  const boxes = ok(await admin.from("document_requests").select("id, authorization_kind").eq("link_id", linkId).eq("kind", "authorization").order("position"), "read owner 2's boxes");
+  expect(boxes.map((b) => b.authorization_kind)).toEqual(["data_sharing", "credit_pull"]);
+  const shown = shownHash(copy.text, (await portalDisclosure(db, business)).lines);
+  const response = await portalSign(json(`/d/${token}/sign`, { requestIds: boxes.map((b) => b.id), eRecords: true, name: "Luis Ortiz", shown }), ctx(token));
+  expect(await response.json()).toEqual({ done: "signed" });
+
+  const requests = ok(await admin.from("signing_requests").select("id, contact_id, status, answers_sha256, signing_signers(contact_id, status)").eq("opportunity_id", f.deal), "read the requests");
+  expect(requests).toEqual([{ id: expect.any(Number), contact_id: luis, status: "signed", answers_sha256: `\\x${copy.answersSha256}`, signing_signers: [{ contact_id: luis, status: "signed" }] }]);
+  expect(await granted(luis)).toEqual(["credit_pull", "data_sharing"]); // never fee_terms on an owner link
+  expect(await granted(f.contact)).toEqual([]);
+  expect(await application(linkId)).toBe("done");
+  expect(await application(f.linkId)).toBe("needed"); // the applicant's own signature still waits
+  expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "none", request_id: null } }); // the applicant's, not owner 2's
+  // owner 2's signed copy is on the deal and every package lists it (F2-2b)
+  const signedRows = ok(await admin.from("signing_requests").select("status, signed_document_id, signing_signers(name)").eq("opportunity_id", f.deal), "read the copies");
+  expect(signedCopies(signedRows).map((c) => c.name)).toEqual(["Luis Ortiz"]);
+});

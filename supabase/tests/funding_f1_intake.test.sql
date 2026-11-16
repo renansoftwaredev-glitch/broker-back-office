@@ -123,7 +123,7 @@ select is((select string_agg(p.oid::regprocedure::text || ':' || r, ', ') from p
   null, 'the private helpers are no API role''s');
 select is(private.funding_item_keys(),
   -- the item keys
-  array['bank_statements', 'owner_id', 'details', 'fee_agreement', 'articles', 'ein_letter', 'operating_agreement', 'tax_return', 'pnl_ytd', 'balance_sheet', 'debt_schedule',
+  array['bank_statements', 'owner_id', 'details', 'fee_agreement', 'owner_sign', 'articles', 'ein_letter', 'operating_agreement', 'tax_return', 'pnl_ytd', 'balance_sheet', 'debt_schedule',
         'merchant_statements', 'ar_aging', 'equipment_quote', 'sba_1919', 'sba_413', 'voided_check', 'landlord_letter', 'payoff_letter', 'other'],
   'the item keys equal the fixture (tests/fixtures/funding/item-keys.json)');
 select is((select string_agg(r || ':' || has_table_privilege(r, 'private.document_link_tokens', 'select,insert,update,delete'), ',' order by r)

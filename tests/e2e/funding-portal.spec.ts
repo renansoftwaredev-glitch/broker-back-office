@@ -4,7 +4,10 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS } from "./helpers";
-import { createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, seedFeeConsent, signedUp } from "./users";
+import {
+  createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, publishAuthorizationTexts, seedDocumentLink, seedFeeConsent, seedOwnerLink,
+  signedUp, SUBMISSION_TEXTS,
+} from "./users";
 
 // The client's funding file at /d/<token> (Task F1-5a, funding spec §13.2, §13.6, §17.7): a link with nothing asked, the footer with the
 // broker footer line, Email and text preferences (link_preferences_set as built) and Close my file. Each in a fresh context with no login,
@@ -523,6 +526,86 @@ test.describe.serial("the client's funding file", () => {
     await axe(page);
     await shot11(page, "f2-b-agreement-signed-390");
     await page.context().close();
+  });
+
+  // Task F2-C2 (funding F-2 spec §6.3, §6.4, §6.7): owner 2 end to end. Ask Luis (owner_link_ask, as the member presses it) makes his own
+  // link; he opens it with no login and sees one short page: who asks (the bar), what for (the lead), his address, his numbers (no EIN: the
+  // business's), then his own copy with the two permissions, which he signs. Nothing lands on the applicant; no fee is ever asked of him.
+  test("F2-C2: owner 2 adds his details and signs his own copy on his own link; axe at 390 and 1440", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const link = await seedDocumentLink(clientId);
+    const [company] = localQuery<{ id: number }>(`insert into public.companies (client_id, name) values (${clientId}, 'Linkmore Plumbing LLC') returning id`);
+    localQuery(`update public.contacts set company_id = ${company!.id}, custom = '{"ownership_percent": 60}' where id = ${link.contactId} returning id`);
+    localQuery(`update public.opportunities set company_id = ${company!.id}, custom = '{"amount_requested": 6000000}' where id = ${link.dealId} returning id`);
+    const [luis] = localQuery<{ id: number }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) values (${clientId}, 'Luis', 'Ortiz', 'luis.ortiz.portal@example.com', ${company!.id}, '{"ownership_percent": 40}') returning id`,
+    );
+    if (localQuery(`select 1 from public.authorization_texts where client_id = ${clientId} and kind = 'credit_pull'`).length === 0) {
+      await publishAuthorizationTexts(clientId, { credit_pull: SUBMISSION_TEXTS.credit_pull });
+    }
+    const owner2 = await seedOwnerLink(owner, clientId, link.dealId, luis!.id);
+
+    for (const width of [1440, 390]) {
+      const page = await open(browser, owner2.token, width);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.ownerTitle);
+      await expect(page.getByText(LINK_COPY.ownerLead)).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepDetails })).toBeVisible();
+      if (width === 1440) {
+        const stops = page.getByRole("list", { name: LINK_COPY.applySteps }).getByRole("listitem");
+        await expect(stops).toHaveCount(3);
+        for (const [i, name] of [LINK_COPY.ownerStepDetails, LINK_COPY.ownerStepNumbers, LINK_COPY.ownerStepSign].entries()) await expect(stops.nth(i)).toContainText(name);
+      } else await expect(page.getByText("Step 1 of 3")).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      if (width === 390) await phoneButtons(page);
+      await axe(page);
+      await shot11(page, `f2-c2-owner-details-${width}`);
+      if (width === 1440) await page.context().close();
+      else {
+        // his home address, saved to his own contact
+        await page.getByLabel("Street address").fill("2 Oak Lane");
+        await page.getByLabel("City", { exact: true }).fill("Queens");
+        await page.getByLabel("State", { exact: true }).selectOption("NY");
+        await page.getByLabel("ZIP code").fill("11375");
+        await page.getByRole("button", { name: LINK_COPY.continue }).click();
+        // his identity numbers through the sealed route: never the business's EIN
+        await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepNumbers })).toBeFocused();
+        const details = page.getByRole("region", { name: LINK_COPY.detailsTitle });
+        await expect(details.getByLabel(LINK_COPY.ein)).toHaveCount(0);
+        await details.getByLabel(LINK_COPY.ssn, { exact: true }).fill("123-45-6789");
+        await details.getByLabel(LINK_COPY.dob).fill("1985-04-12");
+        await details.getByRole("button", { name: LINK_COPY.detailsSave }).click();
+        await expect(details.getByText("Saved, ending 6789.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+        expect(await page.content()).not.toContain("123-45-6789");
+        await axe(page);
+        await shot11(page, "f2-c2-owner-numbers-390");
+        await page.getByRole("button", { name: LINK_COPY.continue }).click();
+        // his own copy: his signature, his own last 4, the two permissions; never a fee
+        await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible();
+        await expect(page.getByText("Step 3 of 3")).toBeVisible();
+        const sign = page.locator('form[aria-labelledby="apply-step-title"]');
+        await page.getByText(LINK_COPY.reviewAnswers).click();
+        for (const line of ["Signature of Luis Ortiz", "Luis Ortiz: 40%", "SSN: on file, ending 6789", "Home address: 2 Oak Lane, Queens, NY 11375"]) await expect(sign).toContainText(line);
+        await expect(sign).not.toContainText("EIN: on file, ending");
+        await expect(sign.getByRole("checkbox", { name: LINK_COPY.agreementTitle })).toHaveCount(0);
+        for (const box of await sign.locator('input[name="requestIds"]').all()) await box.check();
+        await sign.getByLabel(LINK_COPY.eRecords).check();
+        await sign.getByLabel(LINK_COPY.signature).fill("Luis Ortiz");
+        await axe(page);
+        await shot11(page, "f2-c2-owner-sign-390");
+        await sign.getByRole("button", { name: LINK_COPY.signSend }).click();
+        await expect
+          .poll(() => localQuery<{ status: string }>(`select status from public.signing_requests where opportunity_id = ${link.dealId} and contact_id = ${luis!.id} and purpose = 'funding_application'`), { timeout: 60_000 })
+          .toEqual([{ status: "signed" }]);
+        await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toHaveCount(0); // signed: no steps left to save
+        await axe(page);
+        await page.context().close();
+      }
+    }
+    expect(localQuery<{ custom: unknown }>(`select custom from public.contacts where id = ${luis!.id}`)[0]!.custom).toMatchObject({ home_street: "2 Oak Lane", home_zip: "11375" });
+    expect(localQuery<{ kind: string }>(`select kind from public.vault_values where contact_id = ${luis!.id} order by kind`)).toEqual([{ kind: "dob" }, { kind: "ssn" }]);
+    expect(localQuery<{ kind: string }>(`select kind from public.authorizations where contact_id = ${luis!.id} and status = 'granted' order by kind`)).toEqual([{ kind: "credit_pull" }, { kind: "data_sharing" }]);
+    expect(localQuery(`select 1 from public.authorizations where contact_id = ${link.contactId}`)).toEqual([]); // nothing on the applicant
+    expect(localQuery<{ status: string }>(`select status from public.document_requests where link_id = ${owner2.linkId} and kind = 'application'`)).toEqual([{ status: "done" }]);
   });
 
   // Task F1-8 (C470, F1-10 bar (c)): the closing line says which months of statements were read and the day the team confirmed the figures,

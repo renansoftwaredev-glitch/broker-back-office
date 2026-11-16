@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
-  type AppRequest, applicationSignedAt, askAllLabel, signedLine, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, stipsBatch, stipsEmail, waitingApprovals,
+  type AppRequest, applicationSignedAt, askAllLabel, signedLine, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, type OwnerRow, ownerLine, ownerRows,
+  stipsBatch, stipsEmail, waitingApprovals,
 } from "@/components/funding/deal/band";
 import { approvedState } from "@/lib/connectors/client-messages";
 import { claimProblems } from "@/lib/funding/claims";
@@ -584,5 +585,71 @@ describe("the Apply phase's signed line (F2-B)", () => {
     expect(signedLine("Dana", "2026-10-30T15:00:00Z", null, "America/Chicago")).toBe("Dana signed the application on Oct 30, 2026.");
     expect(signedLine("Dana", "2026-10-30T15:00:00Z", "2026-10-30T15:01:00Z", "America/Chicago")).toBe("Dana signed the application and the fee agreement on Oct 30, 2026.");
     expect(signedLine("Dana", "2026-10-30T15:00:00Z", "2026-11-02T15:00:00Z", "America/Chicago")).toBe("Dana signed the application on Oct 30, 2026 and the fee agreement on Nov 2, 2026.");
+  });
+});
+
+// Task F2-C2 (funding F-2 spec §6.3, §6.4): each owner with 20% or more on the Apply phase, and the unsigned ones on the Missing band
+describe("F2-C2: the owners who sign", () => {
+  const person = (id: number, first: string, share: unknown, email: string | null = `${first.toLowerCase()}@example.test`) => ({
+    id, first_name: first, last_name: first === "Dana" ? "Whitfield" : "Ortiz", email, phone: null, custom: { ownership_percent: share },
+  });
+  const copy = (id: number, contact: number, over: Partial<AppRequest> = {}): AppRequest => ({
+    id, status: "signed", signed_at: "2026-10-30T15:00:00Z", sent_by: null, contact_id: contact, signing_signers: [{ contact_id: contact, status: "signed" }], ...over,
+  });
+  const link = (contact: number, created: string, over: { state?: string; status?: string } = {}) => ({
+    contact_id: contact, created_at: created, state: over.state ?? "active", document_requests: [{ kind: "application", status: over.status ?? "needed" }],
+  });
+
+  test("ownerRows: the applicant first, then each other contact with a whole share of 20% to 100%, with when each signed or was asked", () => {
+    const rows = ownerRows(
+      [person(8, "Luis", 40), person(7, "Dana", 60), person(9, "Ana", 15), person(10, "Kim", "30"), person(11, "Bo", 25, null)],
+      [copy(1, 7), copy(2, 8, { status: "sent", signed_at: null, signing_signers: [{ contact_id: 8, status: "sent" }] })],
+      [link(8, "2026-10-31T15:00:00Z"), link(8, "2026-10-20T15:00:00Z", { state: "expired" }), link(11, "2026-10-31T15:00:00Z", { status: "done" })],
+      7,
+    );
+    expect(rows).toEqual([
+      { id: 7, name: "Dana Whitfield", first: "Dana", share: 60, email: "dana@example.test", applicant: true, signedAt: "2026-10-30T15:00:00Z", askedAt: null },
+      { id: 8, name: "Luis Ortiz", first: "Luis", share: 40, email: "luis@example.test", applicant: false, signedAt: null, askedAt: "2026-10-31T15:00:00Z" },
+      { id: 11, name: "Bo Ortiz", first: "Bo", share: 25, email: null, applicant: false, signedAt: null, askedAt: null },
+    ]);
+  });
+
+  const row = (over: Partial<OwnerRow>): OwnerRow => ({ id: 8, name: "Luis Ortiz", first: "Luis", share: 40, email: "luis@example.test", applicant: false, signedAt: null, askedAt: null, ...over });
+  test("ownerLine: signed, asked, not asked yet, or the email to add first", () => {
+    const tz = "America/Chicago";
+    expect(ownerLine(row({ id: 7, name: "Dana Whitfield", share: 60, applicant: true, signedAt: "2026-10-30T15:00:00Z" }), tz)).toBe("Dana Whitfield · 60% · signed Oct 30, 2026");
+    expect(ownerLine(row({}), tz)).toBe("Luis Ortiz · 40% · not asked yet");
+    expect(ownerLine(row({ askedAt: "2026-10-30T15:00:00Z" }), tz)).toBe("Luis Ortiz · 40% · asked Oct 30, 2026");
+    expect(ownerLine(row({ email: null }), tz)).toBe("Luis Ortiz · 40% · Add Luis's email to ask them.");
+    expect(ownerLine(row({ applicant: true, name: "Dana Whitfield", share: 60 }), tz)).toBe("Dana Whitfield · 60% · not signed yet");
+  });
+
+  test("the Missing band names each owner who has not signed, one row each, under the item's own title", () => {
+    const owners = [row({}), row({ id: 9, name: "Ana Ruiz", first: "Ana", share: 25, askedAt: "2026-11-05T15:00:00Z" })];
+    const made = band([item({ key: "owner_sign", title: "Signature from each owner with 20% or more" })], { owners })!;
+    expect(made.cards[0]).toMatchObject({
+      id: "owner_sign",
+      title: "Signature from each owner with 20% or more",
+      line: "Luis Ortiz and Ana Ruiz have not signed the application",
+      ask: null,
+      owners: [
+        { id: 8, first: "Luis", name: "Luis Ortiz", line: "Luis Ortiz has not signed the application · not asked yet", canAsk: true },
+        { id: 9, first: "Ana", name: "Ana Ruiz", line: "Ana Ruiz has not signed the application · asked Nov 5, 2026", canAsk: true },
+      ],
+    });
+    expect(band([item({ key: "owner_sign", title: "Signature from each owner with 20% or more" })], { owners: [row({})] })!.cards[0]!.line).toBe("Luis Ortiz has not signed the application");
+    // no email: said, and nothing to press; nobody may ask on a closed file (canAskAgreement's rule)
+    const noEmail = band([item({ key: "owner_sign" })], { owners: [row({ email: null })] })!.cards[0]!.owners![0]!;
+    expect(noEmail).toMatchObject({ line: "Luis Ortiz has not signed the application · Add Luis's email to ask them.", canAsk: false });
+    expect(band([item({ key: "owner_sign" })], { owners: [row({})], canAsk: false, canAskAgreement: false })!.cards[0]!.owners![0]!.canAsk).toBe(false);
+    expect(band([item({ key: "owner_sign" })], { owners: [row({})], canAsk: false, canAskAgreement: true })!.cards[0]!.owners![0]!.canAsk).toBe(true);
+    // signed owners and the applicant are never on it
+    expect(band([item({ key: "owner_sign" })], { owners: [row({ applicant: true }), row({ id: 9, signedAt: "2026-11-05T15:00:00Z" }), row({ id: 10 })] })!.cards[0]!.owners!.map((o) => o.id)).toEqual([10]);
+  });
+
+  test("left live reads one contact's requests: an owner's newer signed copy leaves the applicant's emailed request alone", () => {
+    const emailed = copy(1, 7, { status: "sent", signed_at: null, sent_by: "user-1", signing_signers: [{ contact_id: 7, status: "sent" }] });
+    expect(leftLive([emailed, copy(2, 8)])).toEqual([]);
+    expect(leftLive([emailed, copy(3, 7)]).map((r) => r.id)).toEqual([1]);
   });
 });

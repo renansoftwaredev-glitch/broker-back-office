@@ -15,3 +15,18 @@ test("the spec's words: the groups, their lead, step 4's name, the optional ques
     expect(words).toMatch(/\(optional\)$/);
   }
 });
+
+// C577 (Task F2-C2): F2-C1 moved these words here, so LINK_COPY no longer holds them
+test("C577: the six words F2-C1 moved to APPLY_COPY are gone from LINK_COPY", async () => {
+  const { LINK_COPY } = await import("@/lib/funding/link-copy");
+  for (const key of ["applyStepStatements", "applyHintBusiness", "applyHintStatements", "businessLead", "statementsLead", "chooseAdvances"]) {
+    expect(Object.hasOwn(LINK_COPY, key), key).toBe(false);
+  }
+});
+
+// Task F2-C2 (funding F-2 spec §6.4, §6.5): an owner's page in the spec's words: the lead, then three stops
+test("F2-C2: the owner's page says who it is for and its three stops", async () => {
+  const { LINK_COPY } = await import("@/lib/funding/link-copy");
+  expect(LINK_COPY.ownerLead).toBe("You are listed as an owner on this application. Add your details, then read it and sign.");
+  expect([LINK_COPY.ownerStepDetails, LINK_COPY.ownerStepNumbers, LINK_COPY.ownerStepSign]).toEqual(["Your details", "Your identity numbers (secure)", "Review and sign"]);
+});

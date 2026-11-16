@@ -936,6 +936,18 @@ export async function seedFundedDeal(member: Member, clientId: number, lenderId:
   return deal.id;
 }
 
+// Task F2-C2: Ask Luis as the member presses it (owner_link_ask in their own session, aal2), then a token of the owner's link the server
+// would send, added with the service role; returns the token (shown once) and the link's id.
+export async function seedOwnerLink(member: Member, clientId: number, dealId: number, contactId: number): Promise<{ token: string; linkId: number }> {
+  const { user } = await memberSession(member);
+  const { data: linkId, error } = await user.rpc("owner_link_ask", { p_opportunity_id: dealId, p_contact_id: contactId });
+  if (error) throw error;
+  const { token, hash } = newLinkToken();
+  const added = await adminClient().rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: hash, p_reason: "staff" });
+  if (added.error) throw added.error;
+  return { token, linkId };
+}
+
 // The lender's funding confirmation on the deal, stored (service role: a row only, as the vault upload would leave it), which Mark funded
 // needs (CR025).
 export async function storeFundingConfirmation(clientId: number, dealId: number): Promise<void> {

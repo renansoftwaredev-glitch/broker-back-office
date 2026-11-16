@@ -88,12 +88,12 @@ select throws_ok($$insert into signing_requests (client_id, title, source, origi
                    select f, 'X', 'text', pg_temp.upload(), sha256('x'::bytea), 1, 'contract' from fx$$,
   '23514', null, 'purpose is null or funding_application');
 select is((select string_agg(f || ':' || r || ':' || has_function_privilege(r, f, 'execute'), ',' order by f, r)
-           from unnest(array['public.link_application_sign(bigint, bytea, bigint, bytea, integer)',
+           from unnest(array['public.link_application_sign(bigint, bytea, bigint, bytea, integer, bytea)',
                              'public.link_application_document_begin(bigint, bytea, integer, bytea, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute') <> (r = 'service_role')),
   null, 'the portal''s two signing definers are the service role''s only');
-select is((select string_agg(r || ':' || has_function_privilege(r, 'public.funding_application_send(bigint, bigint, bigint, bytea, integer, timestamptz)', 'execute'), ',' order by r)
+select is((select string_agg(r || ':' || has_function_privilege(r, 'public.funding_application_send(bigint, bigint, bigint, bytea, integer, timestamptz, bytea)', 'execute'), ',' order by r)
            from unnest(array['anon', 'authenticated']) r),
   'anon:false,authenticated:true', 'the staff send is members'' (never anon)');
 select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p

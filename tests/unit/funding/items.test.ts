@@ -35,8 +35,8 @@ test("every title and helper passes the claims check, and every class is a vault
     expect([...claimProblems(item.title), ...claimProblems(item.helper)], item.key).toEqual([]);
     if (item.class !== null) expect(VAULT_CLASSES as readonly string[]).toContain(item.class);
   }
-  // the identity numbers are vault values; the fee agreement (F2-B) is signed on the link, never uploaded
-  expect(ITEMS.filter((i) => i.class === null).map((i) => i.key)).toEqual(["details", "fee_agreement"]);
+  // the identity numbers are vault values; the fee agreement (F2-B) and each owner's signature (F2-C2) are signed on a link, never uploaded
+  expect(ITEMS.filter((i) => i.class === null).map((i) => i.key)).toEqual(["details", "fee_agreement", "owner_sign"]);
 });
 
 test("itemsFor keeps a product's own items and drops the rest", () => {
@@ -48,4 +48,8 @@ test("itemsFor keeps a product's own items and drops the rest", () => {
   expect(keys("Term loan")).toContain("bank_statements");
   expect(isItemKey("voided_check")).toBe(true);
   expect(isItemKey("application")).toBe(false); // the signature step is a request kind, not an item
+});
+
+test("F2-C2: each owner's signature is its own item, in the Missing band's words", () => {
+  expect(ITEMS.find((i) => i.key === "owner_sign")).toMatchObject({ title: "Signature from each owner with 20% or more", class: null, phase: "application" });
 });

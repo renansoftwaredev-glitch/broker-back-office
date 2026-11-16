@@ -778,6 +778,8 @@ test.describe.serial("matching, packaging and submit", () => {
     const dialog = await press(section, three);
     await expect(dialog).toContainText(SEND_WORDS.product("Merchant cash advance"));
     await expect(dialog.getByRole("group", { name: "Pinecrest Funding (Demo)" }).getByRole("radio", { name: "Email" })).toBeChecked(); // its own channel
+    // F2-C2 (§9.3): the dialog names the 20%+ owner who has not signed, as the package does; no gate
+    await expect(dialog).toContainText("Luis Ortiz (40%) has not signed. Some lenders ask for every owner's signature.");
     // Example Capital bans double funding (since the email package above) and this press sends the file to others too: one tick
     await expect(dialog).toContainText(`${MATCH_WORDS.stacking}: ${SEND_WORDS.others(EXAMPLE)}`);
     await dialog.getByRole("checkbox", { name: MATCH_WORDS.acknowledge }).check();

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
 import {
+  answersJson,
   APPLICATION_TITLE,
   applicationAnswers,
   applicationPdf,
@@ -24,10 +25,10 @@ const ANSWERS: ApplicationAnswers = {
   },
   owners: [
     {
-      name: "Dana Reyes", email: "dana@example.test", phone: "+12125550142", percent: 60, applicant: true, ssn: "1234", itin: null,
+      contactId: 11, name: "Dana Reyes", email: "dana@example.test", phone: "+12125550142", percent: 60, applicant: true, ssn: "1234", itin: null,
       home: { street: "8 Elm Place", city: "Brooklyn", state: "NY", zip: "11201" }, homePhone: "+17185550123",
     },
-    { name: "Sam Reyes", email: "sam@example.test", phone: null, percent: 40, applicant: false, ssn: null, itin: null, home: NO_HOME, homePhone: null },
+    { contactId: 12, name: "Sam Reyes", email: "sam@example.test", phone: null, percent: 40, applicant: false, ssn: null, itin: null, home: NO_HOME, homePhone: null },
   ],
   need: { amountCents: 6_000_000, product: "Term loan", useOfFunds: "A second oven", neededBy: "2026-12-01" },
   stated: {
@@ -253,4 +254,59 @@ test("EN897 M4: a payment reads a business day, a week, every 2 weeks, a month; 
   const noAddress = lines({ ...ANSWERS, business: { ...ANSWERS.business, address: { street: null, city: null, state: null, zip: null } } });
   expect(noAddress).toContain("State the business is in: NY");
   expect(noAddress).toContain("Business address: Not given");
+});
+
+// Task F2-C2 (funding F-2 spec §6.3, §15): each owner with 20% or more signs their own copy of the same application, "Signature of {name}",
+// role Owner; each copy shows only its own signer's last 4, the other owners' numbers (and, on an owner's copy, the business's EIN) "on file"
+const WITH_SAM = { ...ANSWERS, owners: [ANSWERS.owners[0]!, { ...ANSWERS.owners[1]!, ssn: "5678", home: { street: "2 Oak Lane", city: "Queens", state: "NY", zip: "11375" } }] };
+test("F2-C2: the applicant's copy shows the applicant's last 4 only; another owner's number reads on file", () => {
+  const text = applicationText(WITH_SAM, BUSINESS).join("\n");
+  expect(text).toContain("SSN: on file, ending 1234");
+  expect(text).toContain("EIN: on file, ending 4321");
+  expect(text).not.toContain("5678");
+  expect(text).toMatch(/Sam Reyes: 40%[\s\S]*SSN: on file\n/);
+  expect(text).toContain("Signature of Dana Reyes");
+});
+
+test("F2-C2: an owner's copy is signed by that owner and shows only that owner's last 4", async () => {
+  const text = applicationText(WITH_SAM, BUSINESS, 12).join("\n");
+  expect(text).toContain("Signature of Sam Reyes");
+  expect(text).not.toContain("Signature of Dana Reyes");
+  expect(text).toContain("SSN: on file, ending 5678");
+  expect(text).not.toContain("1234");
+  expect(text).not.toContain("4321"); // the business's EIN is the applicant's to see
+  expect(text).toContain("EIN: on file\n");
+  expect(text).toContain("Home address: 2 Oak Lane, Queens, NY 11375");
+  const pdf = await drawnText((await applicationPdf(WITH_SAM, BUSINESS, 12)).bytes);
+  expect(pdf).toContain("Signature of Sam Reyes");
+  expect(pdf).not.toContain("ending 1234");
+  // an owner with no number on file signs a copy that says so; a contact who is not on the application signs nothing of their own
+  expect(applicationText(ANSWERS, BUSINESS, 12).join("\n")).toContain("SSN: not on file");
+  expect(applicationText(ANSWERS, BUSINESS, 99)).toEqual(applicationText(ANSWERS, BUSINESS));
+});
+
+// C575 (EN897's carry): "changed since signed" reads the answers, not the PDF's bytes: the digest is of the stable JSON of the answers, null
+// and empty values dropped, so a wording change never flags it and a new field counts only once it holds a value
+test("C575: the answers' stable JSON drops null and empty values and does not depend on key order", () => {
+  const json = answersJson(ANSWERS);
+  expect(json).not.toMatch(/null|""|\[\]|\{\}/);
+  const reordered = { place: ANSWERS.place, stated: ANSWERS.stated, need: ANSWERS.need, owners: ANSWERS.owners, business: ANSWERS.business };
+  expect(answersJson(reordered as ApplicationAnswers)).toBe(json);
+  // a field added with no value is the same answers; once it holds one, it is not
+  const added = { ...ANSWERS, business: { ...ANSWERS.business, fax: null, tags: [], extra: {} } } as unknown as ApplicationAnswers;
+  expect(answersJson(added)).toBe(json);
+  expect(answersJson({ ...ANSWERS, business: { ...ANSWERS.business, fax: "+12125550111" } } as unknown as ApplicationAnswers)).not.toBe(json);
+  // false and 0 are answers
+  expect(answersJson({ ...ANSWERS, stated: { ...ANSWERS.stated, seasonal: null } })).not.toBe(json);
+  expect(answersJson({ ...ANSWERS, stated: { ...ANSWERS.stated, existingAdvances: 0 } })).not.toBe(json);
+});
+
+test("C575: a request with answers_sha256 compares the answers, one without it the PDF bytes", () => {
+  const signed = { id: 1, status: "signed", original_sha256: "\\xaa", answers_sha256: "\\xdd", signed_at: "2026-11-01T00:00:00Z", sent_by: null };
+  // the wording changed (other bytes), the answers did not: still signed
+  expect(applicationState([signed], "cc", "dd")).toEqual({ state: "signed", requestId: 1 });
+  expect(applicationState([signed], "aa", "ee")).toEqual({ state: "changed", requestId: 1 });
+  // signed before C575: the bytes, as before
+  expect(applicationState([{ ...signed, answers_sha256: null }], "aa", "ee")).toEqual({ state: "signed", requestId: 1 });
+  expect(applicationState([{ ...signed, answers_sha256: null }], "cc", "dd")).toEqual({ state: "changed", requestId: 1 });
 });

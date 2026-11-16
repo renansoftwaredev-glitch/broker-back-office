@@ -35,6 +35,7 @@ const reads = vi.hoisted(() => ({
   offerFees: [] as unknown[],
   offers: [] as unknown[],
   offerTerms: [] as unknown[],
+  owner: null as { open: boolean } | null,
 }));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
@@ -77,19 +78,23 @@ vi.mock("@/lib/vault/link", () => ({
     statements: reads.statements,
     offerFees: reads.offerFees,
     offerTerms: reads.offerTerms,
+    owner: reads.owner,
   }),
 }));
 // Task F1-10, C460: step 5 shows the application's own words, which the sign route composes the same way (lane 1's composeApplication)
 const DOCUMENT = vi.hoisted(() => ["Business funding application", "Legal name: Brightline Plumbing LLC", "Sam Partner: 30%", "SSN: on file, ending 4321"]);
+const OWNER_DOCUMENT = vi.hoisted(() => ["Business funding application", "Sam Partner: 30%", "SSN: on file, ending 8765", "Signature of Sam Partner"]);
 // Task F1-8 (C472): shownHash stood in for by its inputs, so the test sees exactly which lines the page hashed
 vi.mock("@/lib/funding/application-server", () => ({
-  composeApplication: async (_db: unknown, opportunityId: number) => ({ text: opportunityId === 5 ? DOCUMENT : [] }),
+  // F2-C2: an owner's link composes that owner's own copy (the signer, its contact)
+  composeApplication: async (_db: unknown, opportunityId: number, _business: string, signer?: number) => ({ text: opportunityId === 5 ? (signer === 3 ? OWNER_DOCUMENT : DOCUMENT) : [] }),
   shownHash: (document: string[], disclosure: string[]) => `hash of ${JSON.stringify([document, disclosure])}`,
 }));
 
 import DocumentLinkPage from "@/app/(public)/d/[token]/page";
 import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+import { OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
 import { WhatYouSigned } from "@/components/funding/portal-file";
@@ -122,6 +127,7 @@ beforeEach(() => {
   reads.offerFees = [];
   reads.offers = [];
   reads.offerTerms = [];
+  reads.owner = null;
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -336,4 +342,27 @@ test("F2-2a: each offer's How often, monthly figure and call reach the cards by 
       [9, "About $1,685.67 a month · payment × payments in an average month, an estimate", null],
     ]);
   }
+});
+
+// Task F2-C2 (funding F-2 spec §6.3, §6.4, §6.6): an owner's link, while its application is unsigned on an open file, is that owner's three
+// stops: their details, their identity numbers, and their own copy to sign with the two permissions (never a fee, never the file view)
+test("F2-C2: an owner's link gets the owner's steps with the owner's own copy, never the applicant's steps or the file view", async () => {
+  reads.pack = "funding";
+  reads.owner = { open: true };
+  reads.application = true;
+  reads.details = true;
+  reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull"), BOX(6, "fee_terms")];
+  const tree = await render();
+  expect(find(tree, ApplicationSteps)).toBeUndefined();
+  expect(find(tree, LinkPage)).toBeUndefined();
+  const steps = find(tree, OwnerSteps)?.props;
+  expect(steps).toMatchObject({ business: "Example Plumbing", details: { asked: true, done: false }, document: OWNER_DOCUMENT, certification: CERTIFICATION });
+  expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
+  expect(steps?.shown).toBe(`hash of ${JSON.stringify([OWNER_DOCUMENT, steps?.disclosure])}`);
+  // signed, or the file closed: the link's own page (what they signed), never steps that can no longer save
+  reads.signed = true;
+  expect(find(await render(), OwnerSteps)).toBeUndefined();
+  reads.signed = false;
+  reads.owner = { open: false };
+  expect(find(await render(), OwnerSteps)).toBeUndefined();
 });
