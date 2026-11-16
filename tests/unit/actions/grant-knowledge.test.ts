@@ -30,8 +30,8 @@ beforeEach(() => {
 });
 
 // the item as the member's own session reads it: the client's agency's (3), reviewed and public domain
-const ITEM = { id: 5, owner_agency_id: 3, source_url: "https://www.ecfr.gov/current/title-2", licence_status: "public_domain_us_gov", reviewed_at: "2026-11-15T10:00:00Z",
-  revoked_at: null, licence_expires_on: null };
+const ITEM = { id: 5, owner_agency_id: 3, source_url: "https://www.ecfr.gov/current/title-2", doc_type: "regulation", licence_status: "public_domain_us_gov",
+  reviewed_at: "2026-11-15T10:00:00Z", revoked_at: null, licence_expires_on: null };
 
 test("addKnowledgeItem: the client's agency, the address as the tables store it, and its re-check interval", async () => {
   fake.ok("rpc.grant_knowledge_item_add", 5);
@@ -116,6 +116,12 @@ test("reviewKnowledgeItem: a check that leaves the item link only queues no fetc
   expect(queue).not.toHaveBeenCalled();
 });
 
+test("reviewKnowledgeItem: a sample application's check queues no fetch, whatever its licence (Task 13b; ruling T9-e)", async () => {
+  fake.ok("grant_knowledge_items.select", { ...ITEM, doc_type: "sample_application" });
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
+  expect(queue).not.toHaveBeenCalled();
+});
+
 test("reviewKnowledgeItem: an item of another agency is not this client's to check (M-7), and nothing is written", async () => {
   fake.ok("grant_knowledge_items.select", { ...ITEM, owner_agency_id: 9 });
   expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "This knowledge item was not found. Open Knowledge again." });
@@ -142,7 +148,8 @@ test("recheckKnowledgeItem: only a reviewed document whose licence is in force a
   fake.ok("agency_members.select", { role: "owner" });
   const refused = "Only a document whose licence check is recorded and in force, and that is not link only, is fetched again.";
   for (const item of [{ ...ITEM, licence_status: "link_only" }, { ...ITEM, licence_status: "excluded", reviewed_at: null }, { ...ITEM, reviewed_at: null },
-    { ...ITEM, revoked_at: "2026-11-15T10:00:00Z" }, { ...ITEM, licence_status: "licensed", licence_expires_on: "2020-01-01" }, { ...ITEM, source_url: null }]) {
+    { ...ITEM, revoked_at: "2026-11-15T10:00:00Z" }, { ...ITEM, licence_status: "licensed", licence_expires_on: "2020-01-01" }, { ...ITEM, source_url: null },
+    { ...ITEM, doc_type: "sample_application" }]) { // Task 13b: a sample application, whatever its licence (T9-e)
     fake.ok("grant_knowledge_items.select", item);
     expect(await recheckKnowledgeItem({ client_id: 7, id: 5 }), JSON.stringify(item)).toEqual({ ok: false, error: refused });
   }

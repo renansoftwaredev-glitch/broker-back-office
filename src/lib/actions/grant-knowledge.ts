@@ -39,7 +39,7 @@ async function clientAgency(supabase: Supabase, clientId: number): Promise<numbe
 async function clientItem(supabase: Supabase, agencyId: number, id: number) {
   const { data, error } = await supabase
     .from("grant_knowledge_items")
-    .select("id, owner_agency_id, source_url, licence_status, reviewed_at, revoked_at, licence_expires_on")
+    .select("id, owner_agency_id, source_url, doc_type, licence_status, reviewed_at, revoked_at, licence_expires_on")
     .eq("id", id)
     .maybeSingle();
   if (error) throw dbFailure(error, "read the knowledge item");
@@ -160,7 +160,7 @@ export async function reviewKnowledgeItem(input: z.input<typeof reviewSchema>): 
     if (error?.code === "P0002") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(NOT_ALLOWED);
     if (error) throw dbFailure(error, "record the licence check"); // GR032, GR045, GR004, GR030 in their own words
-    if (item.source_url && !neverFetched(licence.licence_status)) {
+    if (item.source_url && !neverFetched(licence.licence_status, item.doc_type)) {
       try {
         await queueFetch(clientId, id);
       } catch (cause) {
@@ -246,7 +246,7 @@ export async function recheckKnowledgeItem(input: z.input<typeof idSchema>): Pro
     await requireClientAdmin(supabase, userId, data.client_id);
     const item = await clientItem(supabase, agencyId, data.id);
     const today = new Date().toISOString().slice(0, 10);
-    if (!mayFetchAgain({ hasUrl: item.source_url !== null, reviewed: item.reviewed_at !== null, licenceStatus: item.licence_status, revoked: item.revoked_at !== null,
+    if (!mayFetchAgain({ hasUrl: item.source_url !== null, reviewed: item.reviewed_at !== null, licenceStatus: item.licence_status, docType: item.doc_type, revoked: item.revoked_at !== null,
                          expired: item.licence_expires_on !== null && item.licence_expires_on < today })) throw fail(NOT_FETCHED_AGAIN);
     try {
       await queueFetch(data.client_id, item.id);

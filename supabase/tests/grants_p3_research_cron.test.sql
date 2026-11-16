@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(41);
+select plan(47);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -331,6 +331,54 @@ select private.grant_job_failed(j) from j;
 select is((select text from notifications where client_id = pg_temp.id('C2') and engine_key like 'grant_job_failed:sync_awards_additions:%'),
   'Extra details for award records from NIH or NSF could not be read (error shape). The award records themselves are stored and linked; these details are tried again at the next refresh.',
   'a failed NIH or NSF addition says so in its own words (M-5)');
+
+-- ================================================================ Task 13b (migration 20261115001320; rulings T13-a, T13-e)
+-- rc-open's applications are all withdrawn now; rc-withdrawn gets an open one below.
+
+-- 8: a grant's document checked while its grant had no open application is fetched once one opens (concern 3)
+set local role service_role;
+select public.grant_knowledge_item_checked(pg_temp.id('withdrawn'), 'ok');
+reset role;
+select is((select next_check_at from grant_knowledge_items where id = pg_temp.id('withdrawn')), null::timestamptz,
+  'a NOFO checked while its grant has no open application gets no next check (its 7 days run only while the grant is pursued)');
+-- 5: a playbook of that grant (agency A's; the table keeps every playbook without an address)
+with i as (
+  insert into grant_knowledge_items (owner_agency_id, scope, opportunity_id, doc_type, title, licence_status, licence_basis, evidence_label, reviewed_by,
+                                     reviewed_at, data_origin, retrieved_from)
+  select a.id, 'program', pg_temp.id('rc-withdrawn'), 'playbook', 'rc playbook', 'agency_owned', 'Our own words', 'verified',
+         '11111111-1111-1111-1111-111111111111'::uuid, now(), 'live', 'agency'
+  from agencies a where a.name = 'agency-a'
+  returning id)
+insert into ids select 'playbook', id from i;
+-- 6: reviewed shared items with no next check: one checked before the source was approved, one of a type with no rule
+select pg_temp.item('g-unapproved', 'global', 'regulation');
+select pg_temp.item('g-norule', 'global', 'other');
+update grant_knowledge_items set reviewed_by = gen_random_uuid(), reviewed_at = now() where id in (pg_temp.id('g-unapproved'), pg_temp.id('g-norule'));
+set local role service_role;
+select public.grant_knowledge_item_checked(pg_temp.id('g-unapproved'), 'source_not_approved');
+select public.grant_knowledge_item_checked(pg_temp.id('g-norule'), 'ok');
+reset role;
+insert into grant_applications (client_id, workspace_id, opportunity_id, stage, created_at)
+  values (pg_temp.id('C1'), pg_temp.id('W3'), pg_temp.id('rc-withdrawn'), 'discovered', now());
+delete from grant_jobs;
+select private.grant_research_daily();
+select ok(exists (select 1 from grant_jobs where dedupe_key = 'fetch_doc:' || pg_temp.id('withdrawn') and client_id = pg_temp.id('C1')),
+  'once an application opens, a grant document checked before is fetched under its client (8)');
+select ok(exists (select 1 from grant_jobs where dedupe_key = 'fetch_doc:' || pg_temp.id('g-unapproved') and client_id is null),
+  'a reviewed shared item checked before the source was approved is fetched once it is, with no client (6)');
+select ok(not exists (select 1 from grant_jobs where dedupe_key = 'fetch_doc:' || pg_temp.id('g-norule')),
+  'a shared item with no next check for any other reason is not (6)');
+select ok(not exists (select 1 from grant_jobs where dedupe_key = 'fetch_doc:' || pg_temp.id('playbook')),
+  'a playbook is never fetched, though its grant has an open application (5; spec §7.3)');
+
+-- 7: a shared document's failed fetch (no client) tells the platform agency's owners and admins only, never another agency's
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-a');
+with j as (insert into grant_jobs (kind, payload, client_id, status, last_error_code, attempts, finished_at)
+           values ('fetch_official_document', jsonb_build_object('item_id', pg_temp.id('g-due')), null, 'failed', 'http_500', 6, now()) returning *)
+select private.grant_job_failed(j) from j;
+select is((select array_agg(n.user_id::text order by n.user_id) from notifications n where n.engine_key like 'grant_job_failed:fetch_official_document:%'),
+  array['11111111-1111-1111-1111-111111111111'],
+  'a shared document''s failed fetch tells the platform agency''s owner (agency A), not agency B''s admin (7)');
 
 select * from finish();
 rollback;

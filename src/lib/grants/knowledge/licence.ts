@@ -42,6 +42,12 @@ export function licenceAllows(item: LicenceFields, use: LicenceUse, today: strin
 // A plain host name, as the migration's address check requires (fix round 1: no trailing dot, no user info, no backslash).
 const PLAIN_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 
+/** A federal body's host: under FEDERAL_DOMAINS, .mil or .fed.us. The licence and the fetcher (hostAllowed) both read it (Task 13b). */
+export function federalHost(host: string): boolean {
+  const h = host.toLowerCase();
+  return PLAIN_HOST.test(h) && (h.endsWith(".mil") || h.endsWith(".fed.us") || FEDERAL_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`)));
+}
+
 // Throws a RangeError for a host that is not a plain host name: the migration refuses its address the same way.
 export function autoLicence(host: string): {
   licence_status: "public_domain_us_gov" | "link_only";
@@ -50,8 +56,7 @@ export function autoLicence(host: string): {
 } {
   const h = host.toLowerCase();
   if (!PLAIN_HOST.test(h)) throw new RangeError("autoLicence: not a plain host name");
-  const federal = h.endsWith(".mil") || h.endsWith(".fed.us") || FEDERAL_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
-  return federal
+  return federalHost(h)
     ? { licence_status: "public_domain_us_gov", licence_basis: `17 U.S.C. 105; federal notice from ${h}`, max_quote_words: null }
     : { licence_status: "link_only", licence_basis: `Not a federal work (${h}): link only`, max_quote_words: STATE_LOCAL_QUOTE_WORDS };
 }
@@ -77,8 +82,9 @@ export function freshnessDays(docType: string, pursued: boolean, scope?: string)
 // Task 8 fix round 1 (ruling T8-a: spec §7.2, §7.3 win over the plan): a link-only or excluded document is never fetched. We keep its title,
 // link and our note only, so the fetch job ends on it without a request, a licence check that leaves it link only queues none, and Check again
 // is neither offered nor taken for it. Task 9 fix round 1 (ruling T9-e, spec §7.3): nor is a sample application, whatever its licence says
-// (grant_knowledge_item_review keeps one link only; the job is given the document type as well).
-export const neverFetched = (licenceStatus: string, docType?: string): boolean =>
+// (grant_knowledge_item_review keeps one link only; the job is given the document type as well). Task 13b: every caller passes the item's
+// document type (null only where there is no item, as for the search's licence filter).
+export const neverFetched = (licenceStatus: string, docType: string | null): boolean =>
   licenceStatus === "link_only" || licenceStatus === "excluded" || docType === "sample_application";
 
 export const REVIEW_STATUSES = ["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "link_only", "excluded"] as const;
@@ -102,5 +108,5 @@ export function reviewChoices(item: { host: string | null; docType: string; shar
 }
 
 /** "Check again" (review M-6): a document with an address whose licence check is recorded and in force, and that may be fetched at all. */
-export const mayFetchAgain = (d: { hasUrl: boolean; reviewed: boolean; licenceStatus: string; revoked: boolean; expired: boolean }): boolean =>
-  d.hasUrl && d.reviewed && !neverFetched(d.licenceStatus) && !d.revoked && !d.expired;
+export const mayFetchAgain = (d: { hasUrl: boolean; reviewed: boolean; licenceStatus: string; docType: string; revoked: boolean; expired: boolean }): boolean =>
+  d.hasUrl && d.reviewed && !neverFetched(d.licenceStatus, d.docType) && !d.revoked && !d.expired;

@@ -11,8 +11,8 @@ import { LICENCE_WORDS, SAMPLE_WORDS, SCOPE_USE_WORDS, THIRD_PARTY_WORDS } from 
 // "Record the licence check" (spec §7.2, §15.6): an owner or admin (a shared item: the platform owner) records what the document's licence
 // allows, with what each status needs, and that they read it on the official page (or its mirror). A federal body's page starts on Public
 // domain with its 17 U.S.C. 105 basis written out; any other on Link only; a sample application offers only Link only and Exclude, and says
-// why (Task 9 ruling T9-e: reviewChoices). Excluding it takes the reason instead. Once recorded, the document is fetched and searchable;
-// the refreshed page shows its licence and the focus goes to its row.
+// why (Task 9 ruling T9-e: reviewChoices). Excluding it takes the reason instead. Once recorded, a document its licence lets us fetch is
+// fetched and searchable (a link-only one never is: ruling T8-a); the refreshed page shows its licence and the focus goes to its row.
 const BASIS_LABEL: Partial<Record<ReviewStatus, string>> = {
   public_domain_us_gov: "Basis",
   open_licence: "Licence name and version",

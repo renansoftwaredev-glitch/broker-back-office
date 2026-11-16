@@ -6,6 +6,7 @@ import type https from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, fetchOfficial, HOST_GAP_MS, hostAllowed, isPublicAddress, officialUrl } from "@/lib/grants/knowledge/fetch";
+import { autoLicence, FEDERAL_DOMAINS } from "@/lib/grants/knowledge/licence";
 
 type Address = { address: string; family: number };
 // `hang`: no answer until the request's signal aborts it; `error`: the request fails with that error (a TLS refusal, say)
@@ -73,6 +74,14 @@ describe("hostAllowed (ruling T7-a)", () => {
     expect(hostAllowed("evil.www.law.cornell.edu", list)).toBe(false);
     expect(hostAllowed("www.law.cornell.edu.evil.com", list)).toBe(false);
     expect(hostAllowed("example.com", [])).toBe(false);
+  });
+
+  it("takes every host the licence treats as federal, .fed.us too (Task 13b: one federal-host rule)", () => {
+    for (const host of ["www.fs.fed.us", "WWW.FS.FED.US", "www.army.mil", ...FEDERAL_DOMAINS, ...FEDERAL_DOMAINS.map((d) => `www.${d}`)]) {
+      expect(autoLicence(host).licence_status, host).toBe("public_domain_us_gov");
+      expect(hostAllowed(host, []), host).toBe(true);
+    }
+    for (const host of ["fed.us", "evilfed.us", "fed.us.evil.com", "www.fs.fed.us.evil.com"]) expect(hostAllowed(host, []), host).toBe(false);
   });
 });
 

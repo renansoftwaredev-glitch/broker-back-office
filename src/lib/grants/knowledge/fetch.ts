@@ -1,6 +1,7 @@
 import "server-only";
-// Phase 3 Task 7 (spec §5.5): an official document's bytes. https on port 443 only; the host ends in .gov or .mil on a label boundary, or
-// is exactly a host of an approved source's allowed_hosts (ruling T7-a). Being fetched is not being public domain: the licence comes from
+// Phase 3 Task 7 (spec §5.5): an official document's bytes. https on port 443 only; the host ends in .gov or .mil on a label boundary, is a
+// federal body's host (federalHost of licence.ts, .fed.us too: Task 13b), or is exactly a host of an approved source's allowed_hosts (ruling
+// T7-a). Being fetched is not being public domain: the licence comes from
 // autoLicence and grant_knowledge_item_auto. Each hop waits its host's turn, resolves the host once, refuses unless every address is
 // public, and connects only to the checked addresses (Host header and TLS server name the original host); at most 3 redirects, each
 // checked as the first request; a host a manual_only source lists is blocked_terms on any hop, under the .gov and .mil rule too; one 30 s
@@ -12,6 +13,7 @@ import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { CERTIFICATE, isBlockedAddress } from "@/lib/automation/net";
 import { testBase } from "@/lib/connectors/test-override";
+import { federalHost } from "./licence";
 
 export const FETCH_MAX_BYTES = 25 * 1024 * 1024; // [A] spec §5.5
 export const FETCH_TIMEOUT_MS = 30_000; // the whole fetch, from its first lookup to its last byte
@@ -37,8 +39,9 @@ type FetchOptions = {
 /** False for private, loopback, link-local, CGNAT, unique-local, unspecified and IPv4-mapped private addresses (the webhook guard's list). */
 export const isPublicAddress = (ip: string): boolean => !isBlockedAddress(ip);
 
+// Task 13b: every host the licence treats as federal (federalHost: .fed.us too) is allowed, so the two never disagree.
 export const hostAllowed = (host: string, allowedHosts: readonly string[]): boolean =>
-  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(gov|mil)$/.test(host.toLowerCase()) || allowedHosts.some((h) => h.toLowerCase() === host.toLowerCase());
+  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(gov|mil)$/.test(host.toLowerCase()) || federalHost(host) || allowedHosts.some((h) => h.toLowerCase() === host.toLowerCase());
 
 // private.grant_knowledge_url_ok (migration 20261115000520): an ASCII host name with no empty label or trailing dot, no user info, then
 // printable ASCII. The URL parser keeps a trailing dot and user info, so its href is checked too.

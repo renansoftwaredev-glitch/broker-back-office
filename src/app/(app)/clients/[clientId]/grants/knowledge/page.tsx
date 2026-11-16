@@ -145,8 +145,8 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
             </SelectField>
             <SelectField label="Licence" id="knowledge-licence" name="licence" defaultValue={values.licence}>
               <option value="">Any licence</option>
-              {/* link-only and excluded documents are never searched (ruling T8-a) */}
-              {Object.entries(LICENCE_WORDS).filter(([value]) => !neverFetched(value)).map(([value, words]) => <option key={value} value={value}>{words.label}</option>)}
+              {/* link-only and excluded documents are never searched (ruling T8-a); a licence alone, so no document type */}
+              {Object.entries(LICENCE_WORDS).filter(([value]) => !neverFetched(value, null)).map(([value, words]) => <option key={value} value={value}>{words.label}</option>)}
             </SelectField>
             <SelectField label="Funder" id="knowledge-funder" name="funder" defaultValue={values.funder} hint="Its documents and those of the bodies above it.">
               <option value="">Any funder</option>
@@ -227,7 +227,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                     </p>
                   )}
                   {/* a reviewed link-only or excluded document is never fetched, so it has no freshness (ruling T8-a); one waiting for its check may be */}
-                  {i.sourceUrl && (waiting || !neverFetched(i.licenceStatus)) && (
+                  {i.sourceUrl && (waiting || !neverFetched(i.licenceStatus, i.docType)) && (
                     <p className="text-sm text-muted-foreground">
                       {i.retrievedAt ? `Retrieved ${day(i.retrievedAt)}` : "Not fetched yet"}
                       {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{` · ${check}`}</span>}
@@ -245,7 +245,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                   {waiting && !mayChange(i) && admin && i.ownerAgencyId === null && (
                     <p className="text-sm text-muted-foreground">The platform owner records the licence check of a shared document.</p>
                   )}
-                  {admin && mayFetchAgain({ hasUrl: i.sourceUrl !== null, reviewed: i.reviewed, licenceStatus: i.licenceStatus, revoked: i.revoked, expired: i.expired }) && (
+                  {admin && mayFetchAgain({ hasUrl: i.sourceUrl !== null, reviewed: i.reviewed, licenceStatus: i.licenceStatus, docType: i.docType, revoked: i.revoked, expired: i.expired }) && (
                     <RecheckButton clientId={client.id} itemId={i.id} title={i.title} />
                   )}
                 </li>
@@ -254,7 +254,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
           </ul>
         )}
         {view.total > view.items.length && (
-          <p className="meta">Showing the first {KNOWLEDGE_LIST_MAX} documents. Search to find others.</p>
+          <p className="meta">Showing the first {KNOWLEDGE_LIST_MAX} documents: those waiting for a licence check first, then the most recently checked, excluded ones last.</p>
         )}
       </Section>
     </div>

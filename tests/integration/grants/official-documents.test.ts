@@ -8,7 +8,8 @@
 // manual_only lists is blocked_terms, a .gov one too. The official_documents source is approved for the run. Task 8 fix round 1 (ruling
 // T8-a, spec §7.2, §7.3): a link-only document (a state page, the Cornell mirror) is never requested and gets no version; a version whose
 // text was kept out by its licence is fetched in full once the licence lets us store it (I-2's twin, review I-1), so the search then quotes it.
-// Task 9 fix round 1 (ruling T9-e, spec §7.3): a sample application is never requested, whatever licence its row holds.
+// Task 9 fix round 1 (ruling T9-e, spec §7.3): a sample application is never requested, whatever licence its row holds. Task 13b: a .fed.us
+// attachment is fetched (the licence and the fetcher read one federal-host rule), so host_not_allowed is shown on an agency's licensed page.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
@@ -27,7 +28,7 @@ const NOFO = new Uint8Array(readFileSync("tests/fixtures/grants/docs/nofo-sectio
 const PAGE_URL = `https://www.grants.gov/search-results-detail/${STAMP}`;
 const NOFO_URL = `https://www.nsf.gov/${STAMP}/nofo.pdf`;
 const STATE_URL = `https://www.energy.ca.gov/${STAMP}/notice.pdf`;
-const ORG_URL = `https://www.fs.fed.us/${STAMP}/plan.pdf`; // a federal host (public domain) that is on no allowlist
+const ORG_URL = `https://www.fs.fed.us/${STAMP}/plan.pdf`; // a .fed.us host: federal, so public domain and fetched (Task 13b: one federal-host rule)
 const CORNELL_URL = `https://www.law.cornell.edu/${STAMP}/cfr.html`; // on official_documents' list (the unofficial mirror)
 const ECFR_URL = `https://www.ecfr.gov/${STAMP}/part-200.html`; // a .gov host official_documents also lists
 const WORD_URL = `https://www.nsf.gov/${STAMP}/form.doc`;
@@ -82,7 +83,7 @@ beforeAll(async () => {
   page(`/${STAMP}/part-200.html`, "<html><body><p>Part 200 Uniform Administrative Requirements.</p></body></html>");
   page(`/${STAMP}/huge.html`, `<html><body><p>${"x".repeat(1_500_001)}</p></body></html>`); // markup over OFFICIAL_LIMITS.maxChars
   page(`/${STAMP}/info.html`, "<html><head><script>renderApp()</script></head><body></body></html>");
-  page(`/${STAMP}/plan.pdf`, "never read");
+  docs.pages.set(`/${STAMP}/plan.pdf`, { body: NOFO });
   grantId = ok(await admin.rpc("grant_opportunity_upsert", {
     p: {
       source_key: "grants_gov", source_id: STAMP, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: "Rural Water Pilot",
@@ -168,11 +169,27 @@ it("an attachment on a host outside FEDERAL_DOMAINS is link only: never requeste
   expect(await job(`fetch_doc:${state.id}`)).toEqual({ status: "done", last_error_code: null });
 });
 
-it("an attachment on a host on no allowlist records host_not_allowed and its job ends done, with nothing requested (I1)", async () => {
+it("a .fed.us attachment is public domain and fetched: the licence and the fetcher read one federal-host rule (Task 13b)", async () => {
   const org = await item(ORG_URL);
-  expect(org).toMatchObject({ licence_status: "public_domain_us_gov", last_check_code: "host_not_allowed", current_version_id: null });
-  expect(await job(`fetch_doc:${org.id}`)).toEqual({ status: "done", last_error_code: null });
-  expect(requested(`/${STAMP}/plan.pdf`)).toEqual([]);
+  expect(org).toMatchObject({ licence_status: "public_domain_us_gov", last_check_code: "ok" });
+  expect(org.current_version_id).not.toBeNull();
+  expect(requested(`/${STAMP}/plan.pdf`)).toHaveLength(1);
+});
+
+it("a document on a host on no allowlist records host_not_allowed and its job ends done, with nothing requested (I1)", async () => {
+  if (!agencyId) agencyId = ok(await admin.from("agencies").insert({ name: `T7 ${STAMP}` }).select("id").single(), "add an agency").id;
+  const url = `https://www.example.org/${STAMP}/terms.html`;
+  page(`/${STAMP}/terms.html`, "<html><body><p>never read</p></body></html>");
+  // an agency's licensed document (not a government site, so neither .gov nor a federal host, and on no source's list)
+  superuserExec(`insert into public.grant_knowledge_items (owner_agency_id, scope, doc_type, title, source_url, licence_status, licence_basis, licence_reference,
+                   licence_scope, licence_expires_on, evidence_label, reviewed_by, reviewed_at, data_origin, retrieved_from)
+                 values (${agencyId}, 'global', 'policy_guide', 'Licensed terms ${STAMP}', '${url}', 'licensed', 'Agreement 8', 'Contract 8',
+                   '{store,quote,summarize,model_processing}', '2099-01-01', 'verified', gen_random_uuid(), now(), 'live', 'https://www.example.org')`);
+  const terms = await item(url);
+  await fetchAgain(terms.id);
+  expect(await item(url)).toMatchObject({ last_check_code: "host_not_allowed", current_version_id: null });
+  expect(await job(`fetch_doc:${terms.id}`)).toEqual({ status: "done", last_error_code: null });
+  expect(requested(`/${STAMP}/terms.html`)).toEqual([]);
 });
 
 it("HTML is decoded with its Content-Type charset", async () => {
@@ -289,7 +306,7 @@ it("a host a manual_only source lists is blocked_terms, a .gov one too: recorded
 });
 
 it("a version whose text the licence kept out is fetched in full once the licence allows store, and the search then quotes it (Task 8 I-1)", async () => {
-  agencyId = ok(await admin.from("agencies").insert({ name: `T7 ${STAMP}` }).select("id").single(), "add an agency").id;
+  if (!agencyId) agencyId = ok(await admin.from("agencies").insert({ name: `T7 ${STAMP}` }).select("id").single(), "add an agency").id;
   page(`/${STAMP}/licensed.html`, "<html><body><p>Rural water partners share the costs of the pilot.</p></body></html>");
   docs.pages.set(`/${STAMP}/licensed.html`, { ...docs.pages.get(`/${STAMP}/licensed.html`)!, etag: '"l1"' });
   // an agency's licensed document whose agreement lets us summarize it but not store its text

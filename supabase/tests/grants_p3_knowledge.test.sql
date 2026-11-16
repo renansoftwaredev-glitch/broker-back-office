@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(108);
+select plan(113);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -120,13 +120,9 @@ select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg
 reset role;
 update grant_sources set approved_at = now(), approved_by = '11111111-1111-1111-1111-111111111111' where key = 'official_documents';
 set local role service_role;
-select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.energy.ca.gov/a.pdf'), 's1'));
 select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nsf.gov/c.pdf'), 'n1'));
 reset role;
-select results_eq($$select count(*)::int, count(*) filter (where s.text is null)::int, bool_and(s.section_hash is not null), bool_and(not v.text_stored)
-                    from grant_knowledge_sections s join grant_knowledge_versions v on v.id = s.version_id
-                    where s.item_id = pg_temp.item('https://www.energy.ca.gov/a.pdf')$$,
-  $$values (2, 2, true, true)$$, 'a link_only item''s version stores its sections with no text and with their hashes');
+-- (Task 13b: a link-only item has no version to save, ruling T8-a; the version kept without text is the I7 case's licensed document below)
 select results_eq($$select count(*)::int, count(*) filter (where s.text is not null)::int, bool_and(v.text_stored)
                     from grant_knowledge_sections s join grant_knowledge_versions v on v.id = s.version_id
                     where s.item_id = pg_temp.item('https://www.nsf.gov/c.pdf')$$,
@@ -457,20 +453,38 @@ select results_eq($$select i.current_version_id = (select min(w.id) from grant_k
                     from grant_knowledge_items i where i.title = 'Revert playbook'$$,
   $$values (true, 2)$$, 'saving A, then B, then A leaves A current, with two versions');
 
--- I7: once the licence allows store, the unchanged document's text is stored when it is saved again
+-- I7: once the licence allows store, the unchanged document's text is stored when it is saved again. Task 13b: on agency A's licensed
+-- document that may be summarized but not stored (a link-only item is never fetched, so it has no version: ruling T8-a)
+create function pg_temp.summary_only(p_title text, p_url text) returns void language sql as $$
+  insert into public.grant_knowledge_items (owner_agency_id, scope, doc_type, title, source_url, licence_status, licence_basis, licence_reference, licence_scope,
+                                            licence_expires_on, evidence_label, reviewed_by, reviewed_at, data_origin, retrieved_from)
+  select a.id, 'global', 'policy_guide', p_title, p_url, 'licensed', 'Agreement 7', 'Contract 7', '{summarize}', '2099-01-01', 'verified',
+         '22222222-2222-2222-2222-222222222222'::uuid, now(), 'live', 'https://www.example.org'
+  from public.agencies a where a.name = 'agency-a' $$;
+create function pg_temp.store_too(p_url text) returns void language sql as $$
+  select public.grant_knowledge_item_review((select id from public.grant_knowledge_items where source_url = p_url), '{"licence_status": "licensed",
+    "licence_basis": "Agreement 7", "licence_reference": "Contract 7", "licence_scope": ["store", "quote", "summarize", "model_processing"],
+    "licence_expires_on": "2099-01-01"}'::jsonb) $$;
+grant execute on function pg_temp.store_too(text) to authenticated;
+select pg_temp.summary_only('Summary-only guide', 'https://www.example.org/summary.pdf');
+set local role service_role;
+select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/summary.pdf'), 's1'));
+reset role;
+select results_eq($$select count(*)::int, count(*) filter (where s.text is null)::int, bool_and(s.section_hash is not null), bool_and(not v.text_stored)
+                    from grant_knowledge_sections s join grant_knowledge_versions v on v.id = s.version_id
+                    where s.item_id = pg_temp.item('https://www.example.org/summary.pdf')$$,
+  $$values (2, 2, true, true)$$, 'a version of an item whose licence does not allow store keeps its sections with no text and with their hashes');
 set local role authenticated;
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select public.grant_knowledge_item_review(pg_temp.item('https://www.energy.ca.gov/a.pdf'), '{"licence_status": "open_licence", "licence_basis": "CC BY 4.0",
-  "licence_reference": "https://creativecommons.org/licenses/by/4.0/", "attribution_text": "California Energy Commission",
-  "licence_scope": ["store", "quote", "summarize", "model_processing"]}'::jsonb);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.store_too('https://www.example.org/summary.pdf');
 reset role;
 set local role service_role;
-select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.energy.ca.gov/a.pdf'), 's1'));
+select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/summary.pdf'), 's1'));
 reset role;
 select results_eq($$select count(*) filter (where s.text is not null)::int, bool_and(v.text_stored), count(distinct v.id)::int
                     from grant_knowledge_sections s join grant_knowledge_versions v on v.id = s.version_id
-                    where s.item_id = pg_temp.item('https://www.energy.ca.gov/a.pdf')$$,
-  $$values (2, true, 1)$$, 'the same text saved after an open-licence review stores its sections'' text, in the same version');
+                    where s.item_id = pg_temp.item('https://www.example.org/summary.pdf')$$,
+  $$values (2, true, 1)$$, 'the same text saved once its licence allows store stores its sections'' text, in the same version');
 
 -- ================================================================ fix round 2 (task-5-rereview.md; migration 20261115000520)
 
@@ -512,15 +526,15 @@ select throws_ok($$select public.grant_knowledge_item_auto(jsonb_build_object('o
   'source_url', 'https://www.nsf.gov/caf' || chr(233) || '.pdf', 'title', 'x', 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'))$$,
   '22023', null, 'item_auto refuses a raw non-ASCII address with 22023');
 select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://WWW.NSF.GOV/upper.pdf'), 'e1') - 'sections' || '{"text_status": "no_text"}'::jsonb);
-select public.grant_knowledge_item_auto(jsonb_build_object('opportunity_id', pg_temp.grant_id('p3k-1'), 'source_url', 'https://www.example.org/repeat.pdf',
-  'title', 'Repeat', 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'));
+reset role;
+-- (Task 13b: a licensed document that may not be stored stands in for the link-only one, which is never fetched)
+select pg_temp.summary_only('Repeat', 'https://www.example.org/repeat.pdf');
+set local role service_role;
 select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/repeat.pdf'), 'r1'));
 reset role;
 set local role authenticated;
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select public.grant_knowledge_item_review(pg_temp.item('https://www.example.org/repeat.pdf'), '{"licence_status": "open_licence", "licence_basis": "CC BY 4.0",
-  "licence_reference": "https://creativecommons.org/licenses/by/4.0/", "attribution_text": "Example",
-  "licence_scope": ["store", "quote", "summarize", "model_processing"]}'::jsonb);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.store_too('https://www.example.org/repeat.pdf');
 reset role;
 set local role service_role;
 select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/repeat.pdf'), 'r1') - 'sections');
@@ -541,6 +555,35 @@ reset role;
 select results_eq($$select (select count(*)::int from grant_knowledge_versions v where v.item_id = i.id), s.heading, s.section_kind
                     from grant_knowledge_items i join grant_knowledge_sections s on s.version_id = i.current_version_id where i.title = 'Heading playbook'$$,
   $$values (3, 'Changed heading'::text, 'budget'::text)$$, 'a heading change and then a kind change each make a new, current version');
+
+-- ================================================================ Task 13b (migration 20261115001320; rulings T8-a, T9-e, T13-a)
+
+-- the automatic writer keeps a sample application link only, on a federal host too, with no words to quote (spec §5.8 "No text is copied")
+set local role service_role;
+select public.grant_knowledge_item_auto(jsonb_build_object('opportunity_id', pg_temp.grant_id('p3k-1'), 'source_url', 'https://www.nih.gov/t13b-sample.pdf',
+  'title', 'A sample', 'doc_type', 'sample_application', 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'));
+reset role;
+select is((select licence_status || ' ' || max_quote_words || ' ' || licence_basis from grant_knowledge_items where source_url = 'https://www.nih.gov/t13b-sample.pdf'),
+  'link_only 0 A sample application is its applicant''s work (www.nih.gov): link only', 'a sample application registered on nih.gov enters link only');
+
+-- the version writer refuses what is never fetched: a link-only item, a sample application whatever licence its row holds (one written past
+-- the writers, as an older row could be), and an excluded item
+insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, licence_basis, excluded_reason, evidence_label, data_origin, retrieved_from)
+  values ('global', 'sample_application', 'An older sample row', 'https://www.nih.gov/t13b-old-sample.pdf', 'public_domain_us_gov',
+          '17 U.S.C. 105; federal notice from www.nih.gov', null, 'verified', 'live', 'https://www.nih.gov'),
+         ('global', 'policy_guide', 'An excluded guide', 'https://www.nsf.gov/t13b-excluded.pdf', 'excluded', null, 'Not a document we use', 'verified', 'live',
+          'https://www.nsf.gov');
+set local role service_role;
+select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://example.org/b.pdf'), 't13b'))$$,
+  'GR032', 'This item has no recorded licence, so its text cannot be stored or used.', 'the version writer refuses a link-only item (T8-a)');
+select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nih.gov/t13b-old-sample.pdf'), 't13b'))$$,
+  'GR032', null, 'and a sample application, though its row says public domain (T9-e)');
+select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nsf.gov/t13b-excluded.pdf'), 't13b'))$$,
+  'GR032', null, 'and an excluded item');
+reset role;
+select is((select count(*)::int from grant_knowledge_versions v join grant_knowledge_items i on i.id = v.item_id
+           where i.source_url in ('https://example.org/b.pdf', 'https://www.nih.gov/t13b-old-sample.pdf', 'https://www.nsf.gov/t13b-excluded.pdf')), 0,
+  'none of the three has a version');
 
 -- ---------------------------------------------------------------- the gate (kept for Task 18)
 

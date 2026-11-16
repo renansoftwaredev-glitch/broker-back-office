@@ -81,7 +81,8 @@ grant execute on function pg_temp.titles(text, jsonb) to authenticated;
 
 select pg_temp.add('Uniform guidance', 'https://www.hhs.gov/guide.pdf', 'public_domain_us_gov',
   jsonb_build_object('scope', 'funder', 'funder_id', (select id from grant_funders where funder_key = 'us:hhs')));
-select pg_temp.add('State program page', 'https://www.energy.ca.gov/p.html', 'link_only', '{}');
+-- Task 13b: the writer refuses a link-only item's version, so this page is read first and its check moved to link only after (it keeps its headings)
+select pg_temp.add('State program page', 'https://www.energy.ca.gov/p.html', 'public_domain_us_gov', '{}');
 select pg_temp.add('Old guide', 'https://www.nsf.gov/old.pdf', 'public_domain_us_gov', '{"doc_type": "nofo"}');
 select pg_temp.add('New guide', 'https://www.nsf.gov/new.pdf', 'public_domain_us_gov', '{"doc_type": "nofo"}');
 update grant_knowledge_items set superseded_by = pg_temp.item('New guide') where id = pg_temp.item('Old guide');
@@ -103,6 +104,7 @@ select pg_temp.ver(pg_temp.item('Versioned guide'), '[["Matching funds", "budget
 select pg_temp.ver(pg_temp.item('Versioned guide'), '[["Matching funds", "budget", "Matching funds new wording."]]');
 select pg_temp.ver(pg_temp.item('Open handbook'), '[["Match rules", "budget", "Cost sharing may come from partners."]]');
 reset role;
+update grant_knowledge_items set licence_status = 'link_only', licence_basis = null, max_quote_words = 0 where id = pg_temp.item('State program page');
 
 -- agency A's own playbook, through its writer
 set local role authenticated;
