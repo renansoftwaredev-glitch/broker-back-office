@@ -793,7 +793,9 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
   const deal = must(await db.from("opportunities").select("custom, contacts(id, first_name, last_name, email, phone, custom, company_id)").eq("id", dealId).single(), "read the application");
   const person = deal.contacts!;
   const company = person.company_id === null ? null : must(await db.from("companies").select("name, domain, custom").eq("id", person.company_id).single(), "read the business");
-  const rows = { deal: { custom: deal.custom }, applicant: person, company, others: [], values: [] } as unknown as Parameters<typeof applicationAnswers>[0]; // custom is jsonb
+  // F2-D: the loans or advances step 2 saved are the deal's rows, as the sign route reads them
+  const advances = must(await db.from("funding_advances").select("lender_name, balance_cents, payment_cents, payment_every, source").eq("opportunity_id", dealId).order("id"), "read the advances");
+  const rows = { deal: { custom: deal.custom }, applicant: person, company, others: [], values: [], advances } as unknown as Parameters<typeof applicationAnswers>[0]; // custom is jsonb
   const answers = applicationAnswers(rows);
   const { bytes, pages } = await applicationPdf(answers, plan.name);
   const dataKey = generateDataKey();
