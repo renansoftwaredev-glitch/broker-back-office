@@ -17,6 +17,7 @@ import { normalizePhone } from "@/lib/contacts/phone";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { claimProblems } from "@/lib/funding/claims";
 import { dealFacts } from "@/lib/funding/deal-facts";
+import { growthSteps } from "@/lib/funding/gaps";
 import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
 import { homeSchema, step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type Criteria, matchLenders } from "@/lib/funding/match";
@@ -54,10 +55,14 @@ import {
   DEMO_OWNER_NAME,
   DESK_HISTORY,
   type DemoStatements,
+  type DemoWalkThrough,
   generateDemo,
   placeholderPdf,
   sealPlaceholder,
   statementPeriod,
+  WALK_CLOSED_DAYS,
+  WALK_FUNDED_BUSINESS_DAYS,
+  walkThroughPlan,
   WEB_LEAD_SOURCE,
   withChanges,
 } from "../../../scripts/demo-data";
@@ -251,6 +256,7 @@ describe("the plan", () => {
     expect(f.lenders.map((l) => [l.name, l.status])).toEqual([
       ["Example Capital (Demo)", "active"],
       ["Sample Funding (Demo)", "active"],
+      ["Fictional Lending (Demo)", "active"], // C581: the walk-through's third lender you work with (funding F-2 spec §16)
       ["Placeholder Bank (Demo)", "paused"],
     ]);
     expect(f.lenders.filter((l) => l.bansDoubleFunding).map((l) => l.name)).toEqual(["Sample Funding (Demo)"]);
@@ -579,7 +585,7 @@ describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756
     }
   });
 
-  test("M1: the Offers and Lenders deals are term loans both active lenders fit, by the app's own match; the walk-through deals are the owner's", () => {
+  test("M1: the Offers and Lenders deals are term loans every active lender fits, by the app's own match; the walk-through deals are the owner's", () => {
     const { funding, d } = planAt(NOWS[0]!);
     const pack = packs.find((p) => p.key === "funding")!;
     const defs = pack.fields.filter((f) => f.object === "opportunity");
@@ -594,7 +600,7 @@ describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756
       const stored = validateCustom(defs, deal.custom);
       if (!stored.ok) throw new Error(JSON.stringify(stored));
       const fits = matchLenders(dealFacts(stored.value as Record<string, unknown>, [], []), lenders).filter((m) => m.result.kind === "fits").map((m) => m.name);
-      expect(fits.sort(), deal.name).toEqual(["Example Capital (Demo)", "Sample Funding (Demo)"]);
+      expect(fits.sort(), deal.name).toEqual(["Example Capital (Demo)", "Fictional Lending (Demo)", "Sample Funding (Demo)"]); // C581: three
     }
     expect([funding.deals[d.portal.deal]!.stage, funding.deals[d.lendersDeal]!.stage]).toEqual(["decisions_in", "matching"]);
     for (const index of [d.portal.deal, d.lendersDeal, d.review.deal, d.stopSharing, d.stuck, ...d.history.map((h) => h.deal)]) {
@@ -603,6 +609,160 @@ describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756
     expect(funding.deals[d.stuck]!.name).toMatch(/^Inventory for the busy season: /);
     expect(DEMO_OWNER_NAME.split(" ")).toHaveLength(2);
     expect(claimProblems(DEMO_OWNER_NAME)).toEqual([]);
+  });
+});
+
+// Task C581 (ruling EN926; funding F-2 spec §16 "Before the walk-through"): the files the 10/10 walk-through opens on the funding demo
+// client. The seed asks SQL for the funded file's day (70 business days back, holidays included: G4); here it is 70 weekdays back, and up
+// to 10 days further for the holidays a window may hold, since every date of that file follows from its day.
+describe("the 10/10 walk-through's set (C581, funding F-2 spec §16)", () => {
+  const pack = packs.find((p) => p.key === "funding")!;
+  const defs = (object: string) => pack.fields.filter((f) => f.object === object);
+  // as the seed asks SQL, weekdays only: from the next weekday after today, n + 1 weekdays back (n business days up to today, any weekday)
+  const weekdaysBack = (today: string, n: number) => {
+    const step = (from: string, by: 1 | -1) => {
+      let d = addDays(from, by);
+      while ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) d = addDays(d, by);
+      return d;
+    };
+    let d = step(today, 1);
+    for (let i = 0; i <= n; i++) d = step(d, -1);
+    return d;
+  };
+  const at = (now: Date, holidays = 0) => {
+    const funding = client(plan(now), "funding");
+    const today = localDate(now, funding.timezone);
+    const fundedOn = addDays(weekdaysBack(today, WALK_FUNDED_BUSINESS_DAYS), -holidays);
+    return { funding, today, fundedOn, w: walkThroughPlan(now, funding.timezone, fundedOn) };
+  };
+  // a criteria row as the table holds it (every column the plan leaves out is null), and the lenders as the deal page matches them
+  const row = (product: string, values: Record<string, unknown>) =>
+    new Proxy({ product, ...values } as Record<string, unknown>, { get: (t, k) => (typeof k === "string" && k in t ? t[k] : null) }) as unknown as Criteria;
+  const lenders = (funding: DemoClient) =>
+    funding.funding!.lenders.map((l, id) => ({ id, name: l.name, status: l.status, hasActiveAgreement: true, bans_double_funding: l.bansDoubleFunding, criteria: l.criteria.map((c) => row(c.product, c.values)) }));
+  const facts = (custom: Record<string, unknown>) => {
+    const stored = validateCustom(defs("opportunity"), custom);
+    if (!stored.ok) throw new Error(JSON.stringify(stored.errors));
+    return dealFacts(stored.value as Record<string, unknown>, [], []);
+  };
+  const files = (w: DemoWalkThrough) => [w.funded, w.closed, w.declined];
+  const workWith = (funding: DemoClient) => funding.funding!.lenders.filter((l) => l.status === "active" && l.agreement.signedFile);
+
+  test("step 5: three lenders you work with take term loans, each with a signed agreement and requirements; a new term loan file fits all three", () => {
+    const { funding } = at(NOWS[0]!);
+    expect(workWith(funding).map((l) => l.name)).toEqual(["Example Capital (Demo)", "Sample Funding (Demo)", "Fictional Lending (Demo)"]);
+    for (const l of workWith(funding)) {
+      const term = l.criteria.find((c) => c.product === "Term loan");
+      expect(Object.keys(term?.values ?? {}).filter((k) => k !== "pull_type").length, `${l.name}: its term loan requirements`).toBeGreaterThanOrEqual(2);
+      expect(term?.values.pull_type, l.name).toBe("soft"); // what the package check reads
+    }
+    // a file as step 2 fills it in (a term loan, 3 years in business, $40,000 a month, 650-699): sendable to all three in one press
+    const file = facts({ product: "Term loan", amount_requested: 50_000, entity_type: "LLC", state: "NY", industry: "Restaurant", months_in_business: 36, monthly_revenue_stated: 40_000, credit_range_stated: "650-699" });
+    const sendable = matchLenders(file, lenders(funding)).filter((m) => m.canSubmit && m.result.kind === "fits");
+    expect(sendable.map((m) => m.name).sort()).toEqual(["Example Capital (Demo)", "Fictional Lending (Demo)", "Sample Funding (Demo)"]);
+  });
+
+  test("made-up people and businesses: @example.com, 555-01xx numbers no other demo record uses, (Demo) businesses, fields the pack takes", () => {
+    for (const now of NOWS) {
+      const { funding, w } = at(now);
+      const d = funding.funding!.desk;
+      const emails = new Set([...funding.contacts.map((c) => c.email), ...d.applicants.map((a) => a.email), d.broker.email]);
+      const phones = new Set([...funding.contacts.map((c) => c.phone), ...d.applicants.map((a) => a.phone), d.broker.phone, funding.location.phone]);
+      for (const f of files(w)) {
+        expect(f.person.email, f.label).toMatch(/^[a-z]+\.demo@example\.com$/);
+        expect(f.person.phone, f.label).toMatch(/^\+1\d{3}55501\d\d$/);
+        expect(normalizePhone(f.person.phone), "a number the app's phone check accepts").toBe(f.person.phone);
+        expect([emails.has(f.person.email), phones.has(f.person.phone)], `${f.label}: a person of its own`).toEqual([false, false]);
+        expect(f.business).toMatch(/ \(Demo\)$/);
+        expect(validateCustom(defs("opportunity"), f.custom).ok, `${f.label}: the deal's fields`).toBe(true);
+        expect(f.custom.product, f.label).toBeTruthy();
+        expect(pack.pipelines.find((p) => p.key === "business_funding")!.stages.find((s) => s.key === f.stage)?.kind, `${f.label} waits at an open stage`).toBe("open");
+        expect(f.moves.at(-1)?.to, `${f.label}: its moves end at its stage`).toBe(f.stage);
+        for (const [i, m] of f.moves.entries()) if (i > 0) expect(m.from, f.label).toBe(f.moves[i - 1]!.to);
+        for (const words of [f.business, f.label, String(f.custom.use_of_funds)]) expect(claimProblems(words)).toEqual([]);
+      }
+      expect(new Set(files(w).map((f) => f.person.email)).size).toBe(3);
+      expect(new Set(files(w).map((f) => f.person.phone)).size).toBe(3);
+    }
+  });
+
+  test("step 9: the funded file funded 70 business days back on a daily-payment offer, about half paid down, under the fee agreement, every date in order", () => {
+    for (const now of NOWS) {
+      for (const holidays of [0, 10]) {
+        const { funding, today, fundedOn, w } = at(now, holidays);
+        const f = w.funded;
+        const label = `${now.toISOString()} +${holidays}`;
+        expect([f.close.to, f.close.on, f.agreement], label).toEqual(["funded", fundedOn, true]);
+        expect(daysBetween(fundedOn, today), "70 business days are at least 98 calendar days").toBeGreaterThanOrEqual(98);
+        // the offer: paid each business day, with the payment and the payback renewals read (F2-F: "about N% paid down")
+        const o = f.offer;
+        expect([o.payment_every, o.amount_cents, o.net_disbursed_cents]).toEqual(["daily", f.cents, f.netCents]);
+        expect(o.payment_cents! > 0 && o.total_repayment_cents! > o.amount_cents! && f.netCents <= f.cents).toBe(true);
+        const paid = WALK_FUNDED_BUSINESS_DAYS * o.payment_cents!;
+        expect(paid < o.total_repayment_cents! && 2 * paid >= o.total_repayment_cents!, "past half, not paid off").toBe(true);
+        for (const words of [o.rate_text!, o.fees_text!, o.term_text!, o.payment_frequency!]) expect(claimProblems(words, { lenderDocument: true })).toEqual([]);
+        // one send, to the lender it funded with, accepted; the file fits that lender's product
+        expect(f.sends.map((s) => [s.lender, s.product, s.status])).toEqual([[f.lender, f.custom.product, "accepted"]]);
+        const fit = matchLenders(facts(f.custom), lenders(funding)).find((m) => m.name === f.lender)!;
+        expect([fit.canSubmit, fit.result.kind]).toEqual([true, "fits"]);
+        // the person, the file, its permissions, the send, the offer, the client's choice, the lender's yes, the funding
+        const s = f.sends[0]!;
+        const order = [f.contactAt, f.emailConsent!, f.openedAt, f.agreedAt, s.sentAt, s.offerAt!, f.chosenAt, s.decidedAt!, f.close.at].map(ms);
+        expect(order, label).toEqual([...order].sort((a, b) => a - b));
+        expect(new Set(order).size, label).toBe(order.length);
+        for (const m of f.moves) expect(ms(m.at) > ms(f.openedAt) && localDate(new Date(m.at), funding.timezone) <= fundedOn, label).toBe(true);
+        expect(ms(f.close.at) <= now.getTime() && localDate(new Date(f.close.at), funding.timezone) === fundedOn, label).toBe(true);
+        expect(localDate(new Date(s.offerAt!), funding.timezone) <= o.expires_on!, "chosen before the offer expired").toBe(true);
+      }
+    }
+  });
+
+  test("step 10: the closed file closed 60 days ago after going to 2 lenders under the signed fee agreement, so its midway check is due today", () => {
+    for (const now of NOWS) {
+      const { funding, today, w } = at(now);
+      const f = w.closed;
+      expect([f.close.to, f.close.on, addDays(f.close.on, 60), f.agreement]).toEqual(["changed_mind", addDays(today, -WALK_CLOSED_DAYS), today, true]);
+      expect(f.sends.map((s) => s.status)).toEqual(["submitted", "submitted"]); // neither declined: both are watched
+      const names = workWith(funding).map((l) => l.name);
+      for (const s of f.sends) expect(names, s.lender).toContain(s.lender);
+      expect(new Set(f.sends.map((s) => s.lender)).size).toBe(2);
+      const order = [f.contactAt, f.openedAt, f.agreedAt, ...f.sends.map((s) => s.sentAt), f.close.at].map(ms);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      for (const m of f.moves) expect(ms(m.at) > ms(f.openedAt) && ms(m.at) < ms(f.close.at)).toBe(true);
+      expect(ms(f.close.at) <= now.getTime() && localDate(new Date(f.close.at), funding.timezone) === f.close.on).toBe(true);
+    }
+  });
+
+  test("steps 8 and 11: every lender you work with declined the declined file before it closed lost, and its growth card has steps to show", () => {
+    for (const now of NOWS) {
+      const { funding, today, w } = at(now);
+      const f = w.declined;
+      expect([f.close.to, f.agreement]).toEqual(["declined_by_all", false]);
+      expect(f.sends.map((s) => s.lender).sort()).toEqual(workWith(funding).map((l) => l.name).sort());
+      for (const s of f.sends) {
+        expect([s.status, s.product, s.declineCode !== null]).toEqual(["declined", f.custom.product, true]);
+        expect(ms(f.agreedAt) < ms(s.sentAt) && ms(s.sentAt) < ms(s.decidedAt!) && ms(s.decidedAt!) < ms(f.close.at)).toBe(true);
+      }
+      expect(ms(f.contactAt) < ms(f.openedAt) && ms(f.openedAt) < ms(f.agreedAt) && ms(f.close.at) <= now.getTime()).toBe(true);
+      expect(f.close.on > addDays(today, -30) && f.close.on <= today, "declined recently").toBe(true);
+      for (const m of f.moves) expect(ms(m.at) > ms(f.openedAt) && ms(m.at) < ms(f.close.at)).toBe(true);
+      // the card: at least two gaps against the lenders you work with, each in words the client may read
+      const growth = growthSteps(facts(f.custom), lenders(funding), today);
+      expect(growth.entered).toBe(true);
+      expect(growth.steps.length).toBeGreaterThanOrEqual(2);
+      for (const s of growth.steps) expect(claimProblems(s.line)).toEqual([]);
+    }
+  });
+
+  test("steps 9 and 11: the funded and declined files' contacts agreed to marketing email, after they came in", () => {
+    for (const now of NOWS) {
+      const { w } = at(now);
+      expect(files(w).map((f) => f.emailConsent !== null)).toEqual([true, false, true]);
+      for (const f of files(w)) {
+        if (f.emailConsent) expect(ms(f.emailConsent) > ms(f.contactAt) && ms(f.emailConsent) <= now.getTime()).toBe(true);
+        expect(ms(f.contactAt) < ms(f.openedAt)).toBe(true);
+      }
+    }
   });
 });
 
@@ -1394,5 +1554,15 @@ describe("the seed's use of the plan and the signed text (C479, C483 / M6)", () 
     expect(funded).toMatch(/set created_at = \$\{sqlText\(h\.fundedAt\)\}::timestamptz/);
     expect(funded.match(/closed_at =|created_at =/g)).toHaveLength(2);
     expect(seed).not.toMatch(/T\d\d:\d\d:\d\d(\.\d+)?Z['"`]?\)?::timestamptz/);
+  });
+
+  // C581: the walk-through set through the app's own functions where a member acts: the funded file's day counted in SQL (G4), Mark funded,
+  // the bill and the payment on its fee line; the closed and declined files closed by a move, so the 120-day watch's trigger decides
+  test("C581: the funded file's day is SQL's, it is marked funded and paid through the app's functions, and the others close by a move", () => {
+    const walk = between("async function seedWalkThrough(", "// ---------------------------------------------------------------- workflow folders");
+    expect(walk).toMatch(/private\.add_business_days\(private\.add_business_days\(private\.client_today\(\$\{clientId\}\), 1\), -\$\{WALK_FUNDED_BUSINESS_DAYS \+ 1\}\)/);
+    for (const call of ['"deal_mark_funded"', '"fee_update"', '"fee_payment_add"', '"move_opportunity"']) expect(walk).toContain(`owner.session.rpc(${call}`);
+    expect(walk).not.toMatch(/insert into public\.funding_watches|from\("funding_watches"\)\.insert/); // the trigger opens the watch
+    expect(between("async function seedFunding(", "// ---------------------------------------------------------------- the funding desk")).toMatch(/await seedWalkThrough\(/);
   });
 });
