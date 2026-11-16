@@ -280,17 +280,19 @@ test("text at the bound is kept as it is, with no warning", () => {
   expect(warnings).toEqual([]);
 });
 
+// EN902 C: a mended ZIP is said, so a person checks it (webhook and GoHighLevel data most of all)
 test.each([
-  ["2134", "02134"],
-  ["501", "00501"],
-  [" 2134 ", "02134"],
-  ["021341234", "02134-1234"],
-  ["30309", "30309"],
-  ["30309-1234", "30309-1234"],
-])("a ZIP written %j is stored as %j, with no warning", (raw, zip) => {
+  ["2134", "02134", ["custom.home_zip: leading zeros added"]],
+  ["501", "00501", ["custom.home_zip: leading zeros added"]],
+  [" 2134 ", "02134", ["custom.home_zip: leading zeros added"]],
+  ["021341234", "02134-1234", ["custom.home_zip: written as ZIP+4"]],
+  ["30309", "30309", []],
+  ["30309-1234", "30309-1234", []],
+  [" 30309 ", "30309", []],
+])("a ZIP written %j is stored as %j, with the warnings %j", (raw, zip, said) => {
   const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { home_zip: raw } }], [homeZip]);
   expect(rows[0]!.custom).toEqual({ home_zip: zip });
-  expect(warnings).toEqual([]);
+  expect(warnings).toEqual(said.map((message) => ({ row: 1, message })));
 });
 
 test.each(["12", "303091", "30309-12", "ABCDE", "30309 1234"])("a ZIP written %j is left out with a warning, and the row is kept", (raw) => {

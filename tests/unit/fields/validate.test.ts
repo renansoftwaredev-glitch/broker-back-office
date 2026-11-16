@@ -143,12 +143,19 @@ describe("server bounds and shapes", () => {
   // EN900 item 1: an edit form sends every field back; what comes back unchanged is the stored value, kept and not checked again
   test("the full form shape with unchanged over-bound and non-ZIP stored values and a changed phone saves", () => {
     const defs = [text, zip, def("cell", "phone", { label: "Cell" })];
-    const stored = { notes: `first line
-second ${"x".repeat(6000)}`, home_zip: "3030", cell: "+12125551234" };
+    const stored = { notes: `first line\r\nsecond ${"x".repeat(6000)}`, home_zip: "3030", cell: "+12125551234" };
     // a single-line input drops the line breaks of an imported value, so it comes back without them
     const sent = { notes: `first linesecond ${"x".repeat(6000)}`, home_zip: "3030", cell: "(212) 555-9999" };
     expect(mergeCustom(defs, stored, sent)).toEqual({ ok: true, value: { ...stored, cell: "+12125559999" } });
   });
+  // EN902 A: only what a single-line input makes of the stored value counts as unchanged; a change that adds line breaks is a change
+  test("a value that only adds line breaks is a change, and is saved", () =>
+    expect(mergeCustom([text], { notes: "ab" }, { notes: "a\nb" })).toEqual({ ok: true, value: { notes: "a\nb" } }));
+  test("a value that only removes some of the line breaks is a change too", () =>
+    expect(mergeCustom([text], { notes: "a\nb\nc" }, { notes: "a\nbc" })).toEqual({ ok: true, value: { notes: "a\nbc" } }));
+  // EN902 B: plain equality counts for strings only; a number sent for money is dollars, never the stored cents
+  test("a money number equal to the stored cents is converted, not kept", () =>
+    expect(mergeCustom([money("job_value")], { job_value: 750050 }, { job_value: 750050 })).toEqual({ ok: true, value: { job_value: 75005000 } }));
   test("a stored value that is changed is checked again", () => {
     const defs = [text, zip];
     const stored = { notes: "x".repeat(6000), home_zip: "3030" };
