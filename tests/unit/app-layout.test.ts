@@ -164,7 +164,9 @@ test("an owner's demo line and Trifecta's own account are asked together", async
   read.own = [5];
   read.prospects = [7];
   const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
-  expect(read.log.slice(0, 2)).toEqual(["prospects asked", "own asked"]);
+  // each is asked before the other answers, in either order
+  expect(read.log.indexOf("own asked")).toBeLessThan(read.log.indexOf("prospects answered"));
+  expect(read.log.indexOf("prospects asked")).toBeLessThan(read.log.indexOf("own answered"));
   expect(clients.map((c) => [c.id, c.trifecta, c.prospect === true])).toEqual([[5, true, false], [7, false, true]]);
 });
 

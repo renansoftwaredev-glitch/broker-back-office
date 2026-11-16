@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(77);
+select plan(79);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -66,6 +66,12 @@ $$;
 create function pg_temp.ran(p_job text, p_status text, p_ago interval) returns void language sql as $$
   insert into cron.job_run_details (jobid, runid, job_pid, database, username, command, status, return_message, start_time, end_time)
   select j.jobid, 900000000000 + (select count(*) from cron.job_run_details), 1, 'postgres', 'postgres', j.command, p_status, 'test', now() - p_ago, now() - p_ago
+  from cron.job j where j.jobname = p_job;
+$$;
+-- P-1 fix round 1 (EN871): a run pg_cron could not start (no connection, no worker, a restart) is written failed with no start or end time
+create function pg_temp.unstarted(p_job text) returns void language sql as $$
+  insert into cron.job_run_details (jobid, runid, job_pid, database, username, command, status, return_message, start_time, end_time)
+  select j.jobid, 900000000000 + (select count(*) from cron.job_run_details), null, 'postgres', 'postgres', j.command, 'failed', 'connection failed', null, null
   from cron.job j where j.jobname = p_job;
 $$;
 
@@ -217,8 +223,12 @@ select pg_temp.ran('stale-deal-sweep', 'running', interval '8 seconds');
 select private.health_check();
 select ok(exists (select 1 from health_problems where key = 'cron_failed:stale-deal-sweep' and resolved_at is null),
   'a run still going after a failure leaves the job failed');
+-- P-1 fix round 1 (EN871): the newest run decides (its runid), so an unstarted failed run before a success does not keep the job failed
+select pg_temp.unstarted('stale-deal-sweep');
 select pg_temp.ran('stale-deal-sweep', 'succeeded', interval '5 seconds');
 select private.health_check();
+select ok(not exists (select 1 from health_problems where key = 'cron_failed:stale-deal-sweep' and resolved_at is null),
+  'a failed run with no start time before a success leaves the job not failed');
 -- re-review N2: the cooldown runs from the key's last alert. Flapping: the alert went out 7 hours ago and the problem cleared a moment ago:
 -- it opens again, and alerts again
 update health_problems set alerted_at = now() - interval '7 hours', opened_at = now() - interval '7 hours'
@@ -229,6 +239,12 @@ select is((select sum(repeats) from notifications where user_id = (select m from
   'more than 6 hours after its last alert it alerts again, however recently it cleared');
 select is((select count(*) from health_problems where key = 'cron_failed:stale-deal-sweep' and alerted_at is not null), 2::bigint,
   'each problem row says whether it alerted');
+-- P-1 fix round 1 (EN871): and an unstarted failed run after a success leaves the job failed
+select pg_temp.ran('stale-deal-sweep', 'succeeded', interval '0 seconds');
+select pg_temp.unstarted('stale-deal-sweep');
+select private.health_check();
+select ok(exists (select 1 from health_problems where key = 'cron_failed:stale-deal-sweep' and resolved_at is null),
+  'a failed run with no start time after a success leaves the job failed');
 
 -- a real failure after a forged Stripe episode: the episode alerted 9 hours ago and lasted until a minute ago; the real one alerts
 insert into health_problems (key, words, todo, opened_at, alerted_at, resolved_at)
