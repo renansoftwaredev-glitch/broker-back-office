@@ -30,8 +30,26 @@ const DOLLAR_KEYS = new Set<FactKey>(["affiliate_receipts", "matching_funds", "d
 const DATE_KEYS = new Set<FactKey>(["founded_on", "project_start", "project_end"]);
 const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const numbersIn = (quote: string): number[] =>
-  [...quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "").matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+const unsep = (quote: string) => quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "");
+const numbersIn = (quote: string): number[] => [...unsep(quote).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+// a dollar key's numbers also as read with a multiplier word right after (thousand/K, million/M); other keys never use it
+const MULTIPLIER: Record<string, number> = { thousand: 1_000, k: 1_000, million: 1_000_000, m: 1_000_000 };
+const moneyIn = (quote: string): number[] =>
+  [...unsep(quote).matchAll(/(\d+(?:\.\d+)?)(?: ?(thousand|million|k|m)\b)?/gi)].flatMap((m) => {
+    const n = Number(m[1]);
+    return m[2] ? [n, n * MULTIPLIER[m[2].toLowerCase()]!] : [n];
+  });
+// the years a quote writes plus every year in a written range (2022-2024, en dash, 2022 to 2024, 2022 through 2024); both ends are
+// four-digit years 1900-2100, the end is not before the start, and the span is at most 10 years
+function yearsIn(quote: string): Set<number> {
+  const out = new Set(numbersIn(quote));
+  for (const m of quote.matchAll(/(?<!\d)(\d{4})(?:\s*[-\u2013]\s*|\s+(?:to|through)\s+)(\d{4})(?!\d)/gi)) {
+    const [from, to] = [Number(m[1]), Number(m[2])];
+    if (from < 1900 || to > 2100 || to < from || to - from > 10) continue;
+    for (let y = from; y <= to; y++) out.add(y);
+  }
+  return out;
+}
 function datesIn(quote: string): Set<string> {
   const text = quote.replace(/\s+/g, " ");
   const out = new Set<string>();
@@ -47,10 +65,12 @@ function datesIn(quote: string): Set<string> {
 export function literalIn(key: FactKey, value: unknown, quote: string): boolean {
   const numbers = numbersIn(quote);
   const has = (n: number) => numbers.includes(n);
-  const dollars = (cents: number) => numbers.some((n) => Math.round(n * 100) === cents);
+  const money = moneyIn(quote);
+  const dollars = (cents: number) => money.some((n) => Math.round(n * 100) === cents);
+  const years = yearsIn(quote);
   const v = value as { cents: number; fiscal_year: number; years: number[]; count: number };
-  if (key === "annual_revenue") return dollars(v.cents) && has(v.fiscal_year);
-  if (key === "average_annual_receipts") return dollars(v.cents) && v.years.every(has);
+  if (key === "annual_revenue") return dollars(v.cents) && years.has(v.fiscal_year);
+  if (key === "average_annual_receipts") return dollars(v.cents) && v.years.every((y) => years.has(y));
   if (key === "employees" || key === "affiliate_employees") return has(v.count);
   if (DOLLAR_KEYS.has(key)) return dollars(value as number);
   if (DATE_KEYS.has(key)) return datesIn(quote).has(value as string);

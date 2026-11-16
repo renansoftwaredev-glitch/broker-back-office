@@ -2,7 +2,7 @@
 // case are folded; the page is where the quote starts, never the model's word. A bad typed value becomes a free claim. A fact holding an ID
 // number is withheld (spec §4.2.1). Pure: no model.
 import { describe, expect, it } from "vitest";
-import { checkQuotes } from "@/lib/grants/extract/quote-check";
+import { checkQuotes, literalIn } from "@/lib/grants/extract/quote-check";
 
 type Proposed = Parameters<typeof checkQuotes>[0][number];
 const fact = (quote: string, over: Partial<Proposed> = {}): Proposed => ({ field_key: null, claim: "A claim.", value: null, quote, confidence: 0.9, ...over });
@@ -152,11 +152,11 @@ describe("L4: a typed number, date or code must be written in its quote", () => 
   });
 
   it("makes a free claim of an amount, year or count the quote does not write", () => {
-    expect(kept("Revenue for fiscal year 2025 was $1.25 million", "annual_revenue", '{"cents": 125000000, "fiscal_year": 2025}')).toEqual([null, null]);
+    expect(kept("Revenue for fiscal year 2025 was $1.25 billion", "annual_revenue", '{"cents": 125000000, "fiscal_year": 2025}')).toEqual([null, null]);
     expect(kept("Revenue last year was $1,250,000", "annual_revenue", '{"cents": 125000000, "fiscal_year": 2025}')).toEqual([null, null]);
     expect(kept("We employ a dozen people full time", "employees", '{"count": 12, "basis": "full time"}')).toEqual([null, null]);
     expect(kept("We ask for 50,000 dollars in total", "desired_amount", "500000")).toEqual([null, null]); // $5,000 is not written
-    expect(kept("Average receipts over 2023 to 2025 were $900,000", "average_annual_receipts", '{"cents": 90000000, "years": [2023, 2024, 2025]}')).toEqual([null, null]);
+    expect(kept("Average receipts over 2023 and 2025 were $900,000", "average_annual_receipts", '{"cents": 90000000, "years": [2023, 2024, 2025]}')).toEqual([null, null]);
   });
 
   it("keeps a date in ISO, US numeric or month-name form, and frees one the quote does not state", () => {
@@ -177,5 +177,40 @@ describe("L4: a typed number, date or code must be written in its quote", () => 
   it("leaves text, code-list and yes-or-no keys as they were", () => {
     expect(kept("Sunrise Bakery is based in Texas", "state", '"TX"')).toEqual(["state", "TX"]);
     expect(kept("Sunrise Bakery has no affiliates at all", "has_affiliates", "false")).toEqual(["has_affiliates", false]);
+  });
+});
+
+// Phase 3 Task 1: money multipliers (dollar keys only) and year ranges
+describe("L4 follow-up", () => {
+  const lit = literalIn;
+  it("reads a money multiplier for dollar keys", () => {
+    expect(lit("desired_amount", 120_000_000, "a request of $1.2 million")).toBe(true);
+    expect(lit("desired_amount", 45_000_000, "450K")).toBe(true);
+    expect(lit("desired_amount", 300_000, "3 thousand")).toBe(true);
+    expect(lit("desired_amount", 200_000_000, "$2M")).toBe(true);
+    expect(lit("desired_amount", 125_000_000, "$1.25 million")).toBe(true);
+    expect(lit("desired_amount", 120_000_000, "1.2 million people served, budget $900")).toBe(true);
+  });
+  it("applies multipliers to dollar values only", () => {
+    expect(lit("employees", { count: 450_000 }, "450K employees")).toBe(false);
+    expect(lit("employees", { count: 5 }, "5 members")).toBe(true);
+  });
+  it("reads a year range for fiscal_year", () => {
+    const v = (fiscal_year: number) => ({ cents: 120_000_000, fiscal_year });
+    expect(lit("annual_revenue", v(2023), "revenue of $1.2 million across 2022-2024")).toBe(true);
+    expect(lit("annual_revenue", v(2025), "revenue of $1.2 million across 2022-2024")).toBe(false);
+    expect(lit("annual_revenue", v(2023), "revenue of $1.2 million")).toBe(false);
+  });
+  it("reads a year range for years", () => {
+    const v = (years: number[]) => ({ cents: 50_000_000, years });
+    const all = [2022, 2023, 2024];
+    for (const q of ["averaged $500K from 2022 to 2024", "averaged $500K 2022–2024", "averaged $500K 2022 through 2024"]) expect(lit("average_annual_receipts", v(all), q)).toBe(true);
+    expect(lit("average_annual_receipts", v([2021, 2022]), "averaged $500K from 2022 to 2024")).toBe(false);
+  });
+  it("reads a range only between four-digit years 1900-2100, in order, within 10 years", () => {
+    const v = (years: number[]) => ({ cents: 50_000_000, years });
+    expect(lit("average_annual_receipts", v([2000, 2010]), "averaged $500K 1990-2024")).toBe(false);
+    expect(lit("average_annual_receipts", v([2023]), "averaged $500K 555-2024")).toBe(false);
+    expect(lit("average_annual_receipts", v([2023]), "averaged $500K 2024-2022")).toBe(false);
   });
 });
