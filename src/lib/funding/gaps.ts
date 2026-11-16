@@ -18,9 +18,13 @@ export const GROWTH_WORDS = {
   lead: "What the lenders you work with ask for, and where this business stands.",
   none: "No lender you work with has entered its requirements yet, so there is nothing to compare. Add them on each lender's page.",
   met: "This business meets every requirement the lenders you work with have entered.",
-  // fix round 1 (EN887, I1): not met, though no step shows: a figure the deal lacks, or a state or industry the lenders do not fund
-  missing: "Some figures lenders ask about are not on this deal yet. Add them in Edit deal.",
-  excluded: "The lenders you work with do not fund this business's state or industry.",
+  // fix round 2 (EN888): met over the lenders that do not exclude the business, when some do
+  metOthers: "This business meets every requirement the other lenders you work with have entered.",
+  // fix rounds 1 and 2 (EN887 I1, EN888): what the comparison could not settle: the figures the deal lacks, by name; the lenders that do not
+  // fund its state or industry, counted; a lender's minimum score inside the range the client gave (no link: only the exact score tells)
+  missing: (what: string[]) => `Not on this deal yet: ${what.join(", ")}. Add them in Edit deal.`,
+  excluded: (n: number, of: number) => `${n} of ${of} lenders you work with do not fund this business's state or industry.`,
+  scoreInRange: "A lender's minimum credit score falls inside the range the client gave, so only the exact score can tell.",
   noProduct: "This deal has no product yet, so it cannot be compared with what lenders ask for. Add it in Edit deal.",
   // I3: a funded deal's product cannot be set any more (CR033)
   noProductFunded: "This deal was marked funded without a product, so it cannot be compared with what lenders ask for. Set the product on this business's next deal.",
@@ -82,15 +86,35 @@ const WORDS: Record<RuleKey, Words> = {
 };
 const ORDER = Object.keys(RULES) as RuleKey[];
 
+// The deal figure each rule reads, as the missing note names it (EN888 2); the yearly revenue is read from the monthly figure.
+const FIGURES: Record<RuleKey, string> = {
+  months: "months in business",
+  monthly_revenue: "monthly revenue",
+  annual_revenue: "monthly revenue",
+  deposits: "monthly deposits",
+  daily_balance: "average daily balance",
+  nsfs: "bounced payments in the last 90 days",
+  negative_days: "days with the bank balance below zero in the last 90 days",
+  positions: "current advances",
+  entity_type: "business type",
+  state: "state",
+  industry: "industry",
+  bankruptcy: "whether a bankruptcy is open",
+  amount: "amount asked for",
+  score: "credit range",
+};
+
 export type Growth = {
   entered: boolean; // a lender you work with has requirements for the deal's product (else the card says GROWTH_WORDS.none)
   of: number; // how many do
   steps: GrowthStep[];
-  // fix round 1 (EN887, I1): met, every rule of every such lender holds (none fails or lacks its figure); missing, some rule lacks the deal's
-  // figure; excluded, some lender does not fund the business's state or industry (never a step)
+  // fix rounds 1 and 2 (EN887 I1, EN888): excluded, how many of them do not fund the business's state or industry (never a step); met, every
+  // rule of every other such lender holds (none fails or lacks its figure); missing, the deal figures some rule lacks, named, each once;
+  // scoreInRange, a lender's minimum score falls inside the client's stated range, so only the exact score can tell
   met: boolean;
-  missing: boolean;
-  excluded: boolean;
+  missing: string[];
+  excluded: number;
+  scoreInRange: boolean;
 };
 
 export function growthSteps(deal: DealFacts, lenders: LenderForMatch[], today: string): Growth {
@@ -103,14 +127,20 @@ export function growthSteps(deal: DealFacts, lenders: LenderForMatch[], today: s
     const words = failing.length > 0 ? WORDS[rule](failing, deal, today) : null;
     return words ? [{ line: words.line, lenders: failing.length, on: words.on ?? null }] : [];
   });
-  const all = verdicts.flatMap(({ rule, of }) => of.map(({ v }) => ({ rule, v })));
+  const all = verdicts.flatMap(({ rule, of }) => of.map(({ c, v }) => ({ rule, c, v })));
+  const excludes = new Set(all.flatMap(({ rule, c, v }) => ((rule === "state" || rule === "industry") && v !== null && "fail" in v ? [c] : [])));
+  const others = all.filter(({ c }) => !excludes.has(c));
+  const lacking = all.flatMap(({ rule, v }) => (v !== null && "missing" in v ? [{ rule, field: v.missing }] : []));
+  // the score rule's own "credit range" is a range missing or unknown; its other words are a minimum inside the stated range
+  const inRange = (l: { rule: RuleKey; field: string }) => l.rule === "score" && l.field !== "credit range";
   return {
     entered: rows.length > 0,
     of: rows.length,
     steps: steps.sort((a, b) => b.lenders - a.lenders).slice(0, 3), // a stable sort: a tie keeps the rules' order
-    met: rows.length > 0 && all.every(({ v }) => v === null || "met" in v),
-    missing: all.some(({ v }) => v !== null && "missing" in v),
-    excluded: all.some(({ rule, v }) => (rule === "state" || rule === "industry") && v !== null && "fail" in v),
+    met: others.length > 0 && others.every(({ v }) => v === null || "met" in v),
+    missing: [...new Set(lacking.filter((l) => !inRange(l)).map((l) => FIGURES[l.rule]))],
+    excluded: excludes.size,
+    scoreInRange: lacking.some(inRange),
   };
 }
 

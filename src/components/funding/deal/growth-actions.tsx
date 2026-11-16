@@ -20,7 +20,7 @@ import { wallClockToIso } from "@/lib/time";
 // send's own checks on the steps first (C568), so a refused line says why in the dialog, before anything is queued. Fix round 1 (EN887):
 // the email goes only to a contact with an address (I4: funding is never offered by text); it says when we check again, so a sent email adds
 // the same recheck task, once a day (I5); Recheck is spent once it added the day's task (M3).
-export function GrowthActions({ ids, business, today, initialDay, timeZone, steps, to, footer, owner, demoWords }: {
+export function GrowthActions({ ids, business, today, initialDay, timeZone, steps, to, footer, owner, recheckDays, demoWords }: {
   ids: { client: number; contact: number | null; opportunity: number };
   business: string;
   today: string;
@@ -30,6 +30,7 @@ export function GrowthActions({ ids, business, today, initialDay, timeZone, step
   to: { first: string; name: string; email: string | null } | null; // the deal's contact
   footer: string | null;
   owner: string; // whom the recheck task is for: the deal's owner, else the person pressing (M2)
+  recheckDays: string[]; // the days of the deal's open recheck tasks when the page loaded (EN888 3)
   demoWords: string | null; // a typed demo client: the reason in place of the email (DS-9)
 }) {
   const router = useRouter();
@@ -41,7 +42,7 @@ export function GrowthActions({ ids, business, today, initialDay, timeZone, step
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [stepsError, setStepsError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
-  const [rechecked, setRechecked] = useState<string | null>(null); // the day whose recheck task this visit added
+  const [rechecked, setRechecked] = useState(recheckDays); // the days that have their recheck task, this visit's included
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= today;
   const who = to?.first || "the client";
   const mail = to?.email ? { ...to, email: to.email } : null;
@@ -66,7 +67,7 @@ export function GrowthActions({ ids, business, today, initialDay, timeZone, step
   async function addTask(): Promise<string | null> {
     const done = await createTask({ client_id: ids.client, title, contact_id: ids.contact, opportunity_id: ids.opportunity, due_at: wallClockToIso(`${day}T09:00`, timeZone), assignee_user_id: owner });
     if (!done.ok) return done.error;
-    setRechecked(day);
+    setRechecked((days) => [...days, day]);
     return null;
   }
 
@@ -93,7 +94,7 @@ export function GrowthActions({ ids, business, today, initialDay, timeZone, step
       }
       dialog.current?.close();
       // I5: the email says we check again on this day, so the same task goes with it, unless Recheck already added it
-      if (rechecked === day) setStatus(`Sent the steps to ${who}. The task "${title}", due ${dayWords(day)}, is already added.`);
+      if (rechecked.includes(day)) setStatus(`Sent the steps to ${who}. The task "${title}", due ${dayWords(day)}, is already added.`);
       else {
         const failed = await addTask();
         setStatus(
@@ -125,7 +126,7 @@ export function GrowthActions({ ids, business, today, initialDay, timeZone, step
             {GROWTH_WORDS.email(who)}
           </Button>
         )}
-        <Button type="button" variant="outline" disabled={busy || rechecked === day} className="max-md:h-11" onClick={() => void recheck()}>
+        <Button type="button" variant="outline" disabled={busy || rechecked.includes(day)} className="max-md:h-11" onClick={() => void recheck()}>
           <CalendarClock aria-hidden="true" />
           {valid ? GROWTH_WORDS.recheck(day) : "Recheck on this day"}
         </Button>

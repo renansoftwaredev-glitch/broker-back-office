@@ -119,7 +119,7 @@ export function FundingDealView(p: {
   parts: { owner: ReactNode; signing: ReactNode; linkPanel: ReactNode; vaultPanel: ReactNode; readiness: ReactNode; money: ReactNode };
   more: { details: ReactNode; fields: ReactNode; invoices: ReactNode; tasks: ReactNode; appointments: ReactNode; history: ReactNode };
   now: Date;
-  growth: { blockedBy: string[] | null; owner: string; demo: boolean; creditDeal: number | null }; // the growth card's data (F2-G, M4)
+  growth: { blockedBy: string[] | null; owner: string; demo: boolean; creditDeal: number | null; recheckDays: string[] }; // the growth card's data (F2-G, M4)
 }) {
   const { clientId, contact, custom, timeZone } = p;
   const first = contact?.first_name?.trim() ?? "";

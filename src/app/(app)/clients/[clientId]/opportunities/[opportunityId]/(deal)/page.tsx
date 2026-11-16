@@ -37,6 +37,7 @@ import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { fundingFooter } from "@/lib/funding/footer";
 import { dealPeriods } from "@/lib/funding/statement-server";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
+import { GROWTH_WORDS } from "@/lib/funding/gaps";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
 import { markFundedState, MONEY_WORDS } from "@/lib/funding/money";
@@ -692,8 +693,17 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         now={now}
         // F2-G fix round 1 (EN887, M4): what the growth card reads, all loaded above (no read of its own): the checklist's business lane
         // blockers (vault grant), the recheck task's assignee (the deal's owner, else the person pressing, M2), the demo flag and the
-        // contact's business credit deal
-        growth={{ blockedBy: readinessCard?.result.business.blockedBy ?? null, owner: deal.owner_user_id ?? userId, demo, creditDeal }}
+        // contact's business credit deal; fix round 2 (EN888 3): the days of its open recheck tasks, from the tasks already loaded, so Recheck
+        // and the email add none twice across visits
+        growth={{
+          blockedBy: readinessCard?.result.business.blockedBy ?? null,
+          owner: deal.owner_user_id ?? userId,
+          demo,
+          creditDeal,
+          recheckDays: rows(taskRows, "load the tasks").flatMap((t) =>
+            t.done_at === null && t.due_at !== null && t.title === GROWTH_WORDS.task(business) ? [localDate(new Date(t.due_at), client.timezone)] : [],
+          ),
+        }}
       />
     );
   }

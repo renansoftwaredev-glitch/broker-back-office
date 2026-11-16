@@ -34,8 +34,9 @@ export function GrowthCard(p: {
   owner: string; // whom the recheck task is for: the deal's owner, else the person pressing
   demo: boolean;
   creditDeal: number | null; // the contact's newest business credit deal
+  recheckDays: string[]; // the days of the deal's open recheck tasks (EN888 3)
 }) {
-  const { steps, entered, met, missing, excluded, of } = p.result;
+  const { steps, entered, met, missing, excluded, scoreInRange, of } = p.result;
   const credit = businessCreditLine(p.blockedBy ?? []);
   // where the business credit steps are worked on: the business credit deal, else the contact's checklist
   const creditLink =
@@ -48,9 +49,13 @@ export function GrowthCard(p: {
     ? [p.funded ? GROWTH_WORDS.noProductFunded : withEditDeal(GROWTH_WORDS.noProduct)]
     : !entered
       ? [<>{`${GROWTH_WORDS.none} `}<AppLink href={`/clients/${p.ids.client}/funding/lenders`}>Open lenders</AppLink></>]
-      : met
-        ? [GROWTH_WORDS.met]
-        : [...(steps.length === 0 && excluded ? [GROWTH_WORDS.excluded] : []), ...(missing ? [withEditDeal(GROWTH_WORDS.missing)] : [])];
+      : [
+          // fix round 2 (EN888): the lenders that do not fund the state or industry counted, met over the others, the missing figures named
+          ...(excluded > 0 ? [GROWTH_WORDS.excluded(excluded, of)] : []),
+          ...(met ? [excluded > 0 ? GROWTH_WORDS.metOthers : GROWTH_WORDS.met] : []),
+          ...(missing.length > 0 ? [withEditDeal(GROWTH_WORDS.missing(missing))] : []),
+          ...(scoreInRange ? [GROWTH_WORDS.scoreInRange] : []),
+        ];
   return (
     <section id="growth" aria-labelledby="growth-heading" className="mt-8 scroll-mt-24 max-md:mt-6">
       <h2 id="growth-heading" className="font-heading text-[1.375rem] leading-[1.875rem] font-medium text-balance break-words">
@@ -98,6 +103,7 @@ export function GrowthCard(p: {
         to={p.to}
         footer={p.footer}
         owner={p.owner}
+        recheckDays={p.recheckDays}
         demoWords={p.demo ? DEMO_WORDS.noLive : null}
       />
     </section>
