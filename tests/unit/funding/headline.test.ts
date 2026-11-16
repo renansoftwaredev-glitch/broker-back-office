@@ -466,13 +466,30 @@ describe("F2-E: the lost headline, the watch and the growth card", () => {
     expect(said(lost({ byClient: false, watch: elsewhere, growth: null }))).toEqual({ sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made.", actions: [] });
     // a money-grant holder sees the fee line's next step (the page passes no fee to anyone else, G8)
     expect(said(lost({ byClient: false, watch: elsewhere, growth: null }, { fee: FEE })).actions).toEqual(["record_bill: Record the bill you sent"]);
-    // the fee's step leads; the growth card's follows as an action only
+    // EN921 (I1): the fee's next step follows the watch's line, then its actions; the growth card's follows as an action only
     expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" }, { fee: FEE }))).toEqual({
-      sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made.",
+      sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. Bill the $6,000 fee in FastAppPros next: due Nov 25, 2026.",
       actions: ["record_bill: Record the bill you sent", "growth: See what lenders ask for"],
     });
     expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" })).sentence).toBe(
       "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. See what would get Brightline Plumbing LLC funded next.",
+    );
+  });
+
+  test("EN921 (I1): a late watch fee and a part-paid one say their state and next step after the watch's line", () => {
+    const elsewhere = { ...WATCH, outcome: "funded_elsewhere" as const, outcome_lender: "Harbor", outcome_on: "2027-02-02", fee_id: 9 };
+    const billed = { ...FEE, status: "invoiced", invoiced_on: "2027-02-03", due_on: "2027-02-04" };
+    expect(said(lost({ byClient: false, watch: elsewhere, growth: null }, { fee: { ...billed, late: { days: 3, so_far_cents: 7500 } } }))).toEqual({
+      sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. The $6,000 fee is 3 business days late. Add the late fee or call Dana.",
+      actions: ["add_late_fee: Add the late fee", "call: Call Dana · (407) 555-0186"],
+    });
+    expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" }, { fee: { ...billed, paid_cents: 100_000 } }))).toEqual({
+      sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. Part paid: $5,000 of $6,000 still owed. Mark paid when the rest arrives.",
+      actions: ["mark_paid: Mark paid", "growth: See what lenders ask for"],
+    });
+    // a paid watch fee says so; with no step left the growth card's step is the sentence's last
+    expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" }, { fee: { ...FEE, status: "paid", paid_on: "2027-02-10", late: null } })).sentence).toBe(
+      "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. Fee paid Feb 10, 2027. See what would get Brightline Plumbing LLC funded next.",
     );
   });
 

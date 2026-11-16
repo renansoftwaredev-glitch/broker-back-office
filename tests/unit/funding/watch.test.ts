@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { askLine, checkDue, either, watchCard, watchCheck, watchRows, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
+import { askLine, checkDue, either, fundedMax, fundedWith, nothingHint, watchCard, watchCheck, watchRows, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
 
 // F2-E (funding F-2 spec §8.3, §8.4): the 120-day watch in words, for Funding HQ's "Closed files we are watching", its needs-you card and
 // the deal's dialog. A watch opened on Nov 30, 2026: the midway check Jan 29, 2027, the last day Mar 30, 2027.
@@ -70,12 +70,34 @@ describe("the needs-you card", () => {
   });
 });
 
+describe("EN921: the Funded phase, the dialog's hint and its last day", () => {
+  test("M2: a watch fee's Funded phase names the lender and the day", () => {
+    expect(fundedWith(w({ outcome: "funded_elsewhere", outcome_lender: "Harbor", outcome_on: "2027-02-02", fee_id: 9 }))).toBe("Funded with Harbor on Feb 2, 2027 (120-day watch)");
+    expect(fundedWith(W)).toBeNull();
+    expect(fundedWith(w({ outcome: "none", outcome_on: "2027-03-30" }))).toBeNull();
+  });
+
+  test("M3: once the midway check is saved, Nothing found only ends the watch from the last day on", () => {
+    expect(nothingHint(W)).toBe("Before Mar 30, 2027 this records the midway check and the watch stays open. From Mar 30, 2027 on, it ends the watch.");
+    expect(nothingHint(w({ mid_done_on: "2027-01-29" }))).toBe("The midway check is saved. From Mar 30, 2027 on, Nothing found ends the watch.");
+    expect(WATCH_WORDS.savedAlready).toBe("Already saved: nothing found at the midway check.");
+  });
+
+  test("M4: the funded day is at most today and the watch's last day", () => {
+    expect(fundedMax(W, "2027-02-01")).toBe("2027-02-01");
+    expect(fundedMax(W, "2027-04-02")).toBe("2027-03-30");
+  });
+});
+
 test("every word passes the claims check", () => {
   const all = [
     ...Object.values(WATCH_WORDS).map((v) => (typeof v === "function" ? (v as (a: string, b: string) => string)("Mar 30, 2027", "Harbor") : v)),
     ...watchRows(4, [W], "2026-12-10").flatMap((r) => [r.sent, r.check]),
     askLine(W, "2026-12-01"),
     askLine(w({ mid_done_on: "2027-01-29" }), "2027-02-01"),
+    nothingHint(W),
+    nothingHint(w({ mid_done_on: "2027-01-29" })),
+    fundedWith(w({ outcome: "funded_elsewhere", outcome_lender: "Harbor", outcome_on: "2027-02-02", fee_id: 9 }))!,
   ];
   expect(all.flatMap((t) => claimProblems(t)), all.join(" | ")).toEqual([]);
 });
