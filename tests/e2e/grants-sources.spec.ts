@@ -14,6 +14,10 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // platform's (private.platform_settings.own_agency_id null): its admin A1 sees each source's state, whether its key is set, the terms row and
 // the platform-team line, and no setup. Then the suite's agency is made the platform's own and its owner sees the setup too. The setting is
 // put back afterwards. A public job naming a record that does not exist is never listed (Minor 3); the one naming the live record is.
+// Phase 3 Task 3 (spec §5.4, §20 items 4, 5 and 7): the new sources. While the suite's agency is not the platform's, its owner sees each new
+// source's state and no "Terms allow this use"; once it is, the owner approves USAspending.gov's terms and the row shows the date. The
+// Federal Audit Clearinghouse shows "Unavailable: key not set" and the licensed database "Unavailable: no licence", each with its setup
+// step. USAspending.gov's approval columns are cleared first and put back as they were afterwards.
 const ownerEmail = "e2e-grant-sources-owner@example.com";
 const a1Email = "e2e-grant-sources-a1@example.com";
 const s1Email = "e2e-grant-sources-s1@example.com";
@@ -23,6 +27,9 @@ const FAKE_KEY = "e2e-simpler-key-xyz";
 const PAYLOAD_ID = 987654321; // a failed job's payload naming no record: the job is never listed, and the id never on the page
 const PLATFORM_TEAM = "Sources and their keys are set up by the platform team. If a source stays unavailable, contact support.";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
+const TERMS_URL = "https://www.usaspending.gov/about"; // a test value: the approval is put back afterwards
+const APPROVAL = "approved_by, approved_at, terms_reviewed_at, terms_url, license_note";
+let usaBefore: Record<string, unknown> = {};
 let owner: Credentials;
 let s1: Credentials;
 let a1: Credentials;
@@ -89,9 +96,13 @@ test.describe.serial("grant sources", () => {
       select 'fetch_detail', jsonb_build_object('opportunity_id', o.id), 'failed', 6, 'http_418', now() from grant_opportunities o where o.source_id = 'e2e-sources-live'
       union all select 'fetch_detail', '{"opportunity_id": ${PAYLOAD_ID}}', 'failed', 6, 'http_419', now() returning id`);
     base = `/clients/${clientId}/grants/sources`;
+    usaBefore = localQuery<Record<string, unknown>>(`select ${APPROVAL} from grant_sources where key = 'usaspending'`)[0] ?? {};
+    superuser("update grant_sources set approved_by = null, approved_at = null, terms_reviewed_at = null, terms_url = null, license_note = null where key = 'usaspending'");
   });
   test.afterAll(async () => {
     superuser(`update private.platform_settings set own_agency_id = ${platformBefore ?? "null"}`);
+    superuser(`update grant_sources s set (${APPROVAL}) = (select ${APPROVAL} from jsonb_populate_record(null::grant_sources, '${JSON.stringify(usaBefore).replaceAll("'", "''")}'::jsonb))
+               where s.key = 'usaspending'`);
     await removeAll();
     for (const email of [a1Email, s1Email, ownerEmail]) await deleteUserByEmail(email);
   });
@@ -120,6 +131,17 @@ test.describe.serial("grant sources", () => {
     await expect(failed.getByRole("listitem").filter({ hasText: "http_419" })).toHaveCount(0); // Minor 3: its record does not exist
     await axe(page);
     await shots(page, "sources-agency");
+  });
+
+  test("Task 3: an owner who is not the platform owner sees the new sources' state, never Terms allow this use", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, base);
+    await expect(page.getByRole("region", { name: "USAspending.gov" })).toContainText("approval not recorded");
+    await expect(page.getByRole("button", { name: "Terms allow this use" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Federal Audit Clearinghouse" })).toContainText("Unavailable: key not set");
+    await expect(page.getByRole("region", { name: "Licensed grant database" })).toContainText("Unavailable: no licence");
+    await expect(page.getByRole("link", { name: /setup step/i })).toHaveCount(0);
+    await axe(page);
   });
 
   test("the platform owner: each source's health, the setup steps, failed jobs and this month's AI cost, and never a key's value", async ({ page }) => {
@@ -191,6 +213,32 @@ test.describe.serial("grant sources", () => {
     expect(await page.content()).not.toContain(FAKE_KEY);
     for (const body of await Promise.all(bodies)) expect(body).not.toContain(FAKE_KEY);
     expect(await page.content()).not.toContain(String(PAYLOAD_ID));
+  });
+
+  test("Task 3: the platform owner approves a new source's terms; the Clearinghouse and the licensed database point to their setup", async ({ page }) => {
+    test.setTimeout(90_000); // screenshots at two widths
+    superuser(`update private.platform_settings set own_agency_id = (select agency_id from clients where id = ${clientId})`);
+    await loginWithMfa(page, owner);
+    await open(page, base);
+    const fac = page.getByRole("region", { name: "Federal Audit Clearinghouse" });
+    await expect(fac).toContainText("Unavailable: key not set");
+    await expect(fac.getByRole("link", { name: /^Setup step \d+: Federal Audit Clearinghouse key/ })).toHaveAttribute("href", "#setup-fac");
+    await expect(page.locator("#setup-fac")).toContainText("the variable will be FAC_API_KEY");
+    const licensed = page.getByRole("region", { name: "Licensed grant database" });
+    await expect(licensed).toContainText("Unavailable: no licence");
+    await expect(licensed.getByRole("link", { name: /^Setup step \d+: / })).toHaveAttribute("href", "#setup-licensed");
+
+    // Phase 2's sources stay usable with no approval (GR029's exception), so only the new ones get the button (spec §20 item 7)
+    await expect(page.getByRole("region", { name: "Grants.gov" }).getByRole("button", { name: /Terms allow this use/ })).toHaveCount(0);
+    const usa = page.getByRole("region", { name: "USAspending.gov" });
+    await expect(usa).toContainText("approval not recorded");
+    await usa.getByRole("textbox", { name: "Terms page" }).fill(TERMS_URL);
+    await axe(page);
+    await usa.getByRole("button", { name: "Terms allow this use" }).click();
+    await expect(usa.getByRole("definition").filter({ hasText: TERMS_URL })).toContainText(/approved [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+    await expect(usa.getByRole("button", { name: "Terms allow this use" })).toHaveCount(0);
+    await axe(page);
+    await shots(page, "sources-approve");
   });
 
   test("staff have no Sources link, and its address is the house 404", async ({ page }) => {

@@ -226,6 +226,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   // grants Task 20: grant_application_start and grant_application_withdraw (with the reason)
   "grant_application.start": "Started a grant application",
   "grant_application.withdraw": "Withdrew a grant application",
+  // grants Phase 3 Task 3: grant_source_register and grant_source_approve, the platform owner's (on the platform's own agency)
+  "grant_source.register": "Added a grant source",
+  "grant_source.approve": "Recorded that a grant source's terms allow its use",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

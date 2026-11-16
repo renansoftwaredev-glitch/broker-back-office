@@ -84,7 +84,10 @@ grant execute on all functions in schema pg_temp to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the sources, as seeded
 
-select is((select array_agg(key order by key) from grant_sources), array['grants_gov', 'sam_listings', 'staff'], 'three sources are seeded');
+-- Phase 3 Task 3 (20261115000300_grants_sources.sql) seeds seven more beside the three
+select is((select array_agg(key order by key) from grant_sources),
+  array['ca_grants_portal', 'fac', 'grants_gov', 'licensed_database', 'nih_reporter', 'nsf_awards', 'official_documents', 'sam_listings', 'staff', 'usaspending'],
+  'three sources are seeded, and Phase 3''s seven');
 select is((select jsonb_build_object('needs_key', needs_key, 'backend', backend, 'coverage', coverage, 'retrieval', retrieval, 'terms_url', terms_url)
            from grant_sources where key = 'grants_gov'),
   '{"needs_key": false, "backend": "legacy", "coverage": "federal", "retrieval": "official_api", "terms_url": "https://www.grants.gov/api"}'::jsonb,
@@ -241,10 +244,10 @@ select is((select count(*) from grant_requirements where opportunity_id = pg_tem
 select is((select count(*) from grant_opportunity_changes), 4::bigint, 'and its change history');
 select is((select count(*) from grant_sources), 0::bigint, 'staff do not read the sources');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select is((select count(*) from grant_sources), 3::bigint, 'admins read the sources');
+select is((select count(*) from grant_sources), 10::bigint, 'admins read the sources');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is((select count(*) from grant_opportunities), 8::bigint, 'another agency''s owner reads the same public records');
-select is((select count(*) from grant_sources), 3::bigint, 'and the sources');
+select is((select count(*) from grant_sources), 10::bigint, 'and the sources');
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
 select is((select count(*) from grant_opportunities) + (select count(*) from grant_requirements) + (select count(*) from grant_opportunity_changes),
   0::bigint, 'a person in no agency reads nothing');

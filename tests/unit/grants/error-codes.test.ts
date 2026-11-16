@@ -24,6 +24,13 @@ test("Task 13's codes say exactly what global-constraints.md says", () => {
   expect(CODE_MESSAGES.GR013).toBe("This grant changed after the review was saved. Save the review again before approving it.");
 });
 
+test("Phase 3 Task 3: the source registry raises GR029 and GR030, each with its words", () => {
+  expect(raised).toContain("GR029");
+  expect(raised).toContain("GR030");
+  expect(CODE_MESSAGES.GR029).toBe("This source has not been approved for use yet. The platform owner approves it on the Sources page.");
+  expect(CODE_MESSAGES.GR030).toBe("Only the platform owner can do this.");
+});
+
 test("Phase 3's codes say exactly what the Phase 3 global constraints say", () => {
   const words: Record<string, string> = {
     GR029: "This source has not been approved for use yet. The platform owner approves it on the Sources page.",

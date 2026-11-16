@@ -70,6 +70,7 @@ const CODES = [
   "grant_requirement_review.save", "grant_requirement_review.approve",
   "grant_application.start", "grant_application.withdraw", // grants Task 20
   "grant_requirement_review.reopen", // grants Task 22 fix round 1 (C-1): grant_requirement_decide's rejection reopens the grant's review
+  "grant_source.register", "grant_source.approve", // grants Phase 3 Task 3: the platform owner's source registry
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

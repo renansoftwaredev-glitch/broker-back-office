@@ -2349,14 +2349,14 @@ isOneToOne: true
                   ]
                 },"grant_sources": {
                   Row: {
-                    "approved_at": string | null,"approved_by": string | null,"backend": string | null,"coverage": string | null,"created_at": string,"default_close_citation_url": string | null,"default_close_time": string | null,"default_close_tz": string | null,"jurisdiction": string | null,"key": string,"last_attempt_at": string | null,"last_error_code": string | null,"last_success_at": string | null,"license_note": string | null,"name": string,"needs_key": boolean,"records": number,"retrieval": string,"status": string,"status_reason": string | null,"terms_url": string | null,"updated_at": string
+                    "allowed_hosts": (string)[] | null,"approved_at": string | null,"approved_by": string | null,"automation": string | null,"backend": string | null,"check_interval_hours": number | null,"coverage": string | null,"created_at": string,"created_by": string | null,"default_close_citation_url": string | null,"default_close_time": string | null,"default_close_tz": string | null,"home_url": string | null,"jurisdiction": string | null,"key": string,"last_attempt_at": string | null,"last_error_code": string | null,"last_success_at": string | null,"license_note": string | null,"name": string,"needs_key": boolean,"records": number,"retrieval": string,"status": string,"status_reason": string | null,"terms_reviewed_at": string | null,"terms_url": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"backend"?: string | null,"coverage"?: string | null,"created_at"?: string,"default_close_citation_url"?: string | null,"default_close_time"?: string | null,"default_close_tz"?: string | null,"jurisdiction"?: string | null,"key": string,"last_attempt_at"?: string | null,"last_error_code"?: string | null,"last_success_at"?: string | null,"license_note"?: string | null,"name": string,"needs_key"?: boolean,"records"?: number,"retrieval": string,"status"?: string,"status_reason"?: string | null,"terms_url"?: string | null,"updated_at"?: string
+                    "allowed_hosts"?: (string)[] | null,"approved_at"?: string | null,"approved_by"?: string | null,"automation"?: string | null,"backend"?: string | null,"check_interval_hours"?: number | null,"coverage"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_close_citation_url"?: string | null,"default_close_time"?: string | null,"default_close_tz"?: string | null,"home_url"?: string | null,"jurisdiction"?: string | null,"key": string,"last_attempt_at"?: string | null,"last_error_code"?: string | null,"last_success_at"?: string | null,"license_note"?: string | null,"name": string,"needs_key"?: boolean,"records"?: number,"retrieval": string,"status"?: string,"status_reason"?: string | null,"terms_reviewed_at"?: string | null,"terms_url"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"backend"?: string | null,"coverage"?: string | null,"created_at"?: string,"default_close_citation_url"?: string | null,"default_close_time"?: string | null,"default_close_tz"?: string | null,"jurisdiction"?: string | null,"key"?: string,"last_attempt_at"?: string | null,"last_error_code"?: string | null,"last_success_at"?: string | null,"license_note"?: string | null,"name"?: string,"needs_key"?: boolean,"records"?: number,"retrieval"?: string,"status"?: string,"status_reason"?: string | null,"terms_url"?: string | null,"updated_at"?: string
+                    "allowed_hosts"?: (string)[] | null,"approved_at"?: string | null,"approved_by"?: string | null,"automation"?: string | null,"backend"?: string | null,"check_interval_hours"?: number | null,"coverage"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_close_citation_url"?: string | null,"default_close_time"?: string | null,"default_close_tz"?: string | null,"home_url"?: string | null,"jurisdiction"?: string | null,"key"?: string,"last_attempt_at"?: string | null,"last_error_code"?: string | null,"last_success_at"?: string | null,"license_note"?: string | null,"name"?: string,"needs_key"?: boolean,"records"?: number,"retrieval"?: string,"status"?: string,"status_reason"?: string | null,"terms_reviewed_at"?: string | null,"terms_url"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     
@@ -6301,10 +6301,19 @@ isOneToOne: false
 "grant_settings_save":
 { Args: { "p_agency_id": number,"p_unscanned_policy": string }; Returns: undefined
                            },
+"grant_source_approve":
+{ Args: { "p_key": string,"p_license_note": string,"p_terms_url": string }; Returns: undefined
+                           },
+"grant_source_register":
+{ Args: { "p": Json }; Returns: string
+                           },
 "grant_source_rows":
 { Args: Record<PropertyKey, never>; Returns: {
               "data_origin": string,"n": number,"source_key": string
             }[]
+                           },
+"grant_source_usable":
+{ Args: { "p_key": string }; Returns: boolean
                            },
 "grant_workspace_archive":
 { Args: { "p_workspace_id": number }; Returns: undefined

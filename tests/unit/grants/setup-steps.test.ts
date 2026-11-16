@@ -45,7 +45,35 @@ describe("the setup steps", () => {
   });
 
   test("no step holds a key value: only the variables' names", () => {
-    expect(setupMarkdown()).not.toMatch(/(SAM_API_KEY|SIMPLER_GRANTS_API_KEY)\s*=/);
+    expect(setupMarkdown()).not.toMatch(/\b[A-Z][A-Z0-9_]{2,}`?\s*=/); // no VARIABLE=value, for any variable
+    expect(setupMarkdown()).not.toMatch(/[A-Za-z0-9_-]{32,}/); // nothing shaped like a key
+  });
+
+  // Phase 3 Task 3: each of spec §20's nine items is a step (items 2 and 3 are Phase 2's SAM.gov and Simpler.Grants.gov steps), with the
+  // names and addresses the spec gives it, so the page and docs/grants/setup.md show it
+  test("spec §20's nine items each have their step, in setup-steps.ts and setup.md", () => {
+    const spec = read("docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md");
+    const section = spec.slice(spec.indexOf("## 20. Setup the owner does"), spec.indexOf("## 21."));
+    expect(section.split("\n").filter((l) => /^\d+\. \*\*/.test(l))).toHaveLength(9);
+    const items: readonly [number, string, readonly string[]][] = [
+      [1, "monitor", ["`GRANT_MONITOR_AGENT_NAME`", "`GRANT_MONITOR_CONTACT_URL`", "Until both are set, pages are checked by hand."]],
+      [2, "sam", ["`https://sam.gov`", "`SAM_API_KEY`"]],
+      [3, "simpler", ["`SIMPLER_GRANTS_API_KEY`"]],
+      [4, "fac", ["request a key at `https://api.fac.gov`", "the variable will be `FAC_API_KEY`"]],
+      [5, "licensed", ["`CANDID_API_KEY`", "`OPENGRANTS_API_KEY`", "Unavailable: no licence", "Nothing is bought without your yes."]],
+      [6, "services", ["May cover our services"]],
+      [7, "terms", ["Terms allow this use", "Only the platform owner sees this button."]],
+      [8, "reskin", ["`platform_owner_set`", "No grant data needs changing."]],
+      [9, "ai_rules", ["NIH", "NSF", "strategy, outlines and review only"]],
+    ];
+    const doc = read("docs/grants/setup.md");
+    for (const [n, id, words] of items) {
+      const step = SETUP_STEPS.find((s) => s.id === id);
+      expect(step, `spec §20 item ${n}`).toBeDefined();
+      const text = [step!.title, step!.lead, ...step!.items, step!.note ?? ""].join(" ");
+      for (const w of words) expect(text, `spec §20 item ${n}`).toContain(w);
+      expect(doc).toContain(`**${step!.title}**`);
+    }
   });
 
   test("ruling T24-c: no AI vendor or model is named; step 4 says the existing AI provider key", () => {
@@ -73,6 +101,11 @@ describe("nextStep: where a source's state points", () => {
     expect(nextStep("sam_listings", { keyPresent: true, errorCode: "too_many_pages" })).toEqual({
       step: sam, number: 2, words: "The daily sync reads at most SAM_MAX_PAGES pages. Raising it needs a SAM.gov role.",
     });
+  });
+
+  test("Phase 3 Task 3: the Federal Audit Clearinghouse and the licensed database point to their own steps", () => {
+    expect(nextStep("fac", { keyPresent: false, errorCode: null })?.step.id).toBe("fac");
+    expect(nextStep("licensed_database", { keyPresent: false, errorCode: null })?.step.id).toBe("licensed");
   });
 
   test("an available source, or a failure no setup step fixes: none", () => {

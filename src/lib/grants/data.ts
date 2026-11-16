@@ -537,7 +537,7 @@ export type SourceView = {
   keyPresent: boolean; // Grants.gov: the optional Simpler.Grants.gov key; SAM.gov: its key; staff entry: none
   rows: { live: number; simulated: number; fixture: number };
   closeDefault: { time: string; tz: string; citation: string } | null;
-  terms: { url: string | null; approvedAt: string | null }; // read only (review 1, Minor 4): nothing records an approval yet
+  terms: { url: string | null; approvedAt: string | null; note: string | null }; // Phase 3 Task 3: the platform owner records them (approveSource)
 };
 
 // A key counts as set when its variable holds more than spaces (as the connectors trim it). Only this yes or no leaves the server: never
@@ -553,11 +553,12 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
   const keys: Readonly<Record<string, boolean>> = {
     grants_gov: keySet(process.env.SIMPLER_GRANTS_API_KEY),
     sam_listings: keySet(process.env.SAM_API_KEY),
+    // shortcut: FAC_API_KEY is not read (always "Not set") while no connector uses it (spec §20 item 4); read it here with its connector
   };
   const [sources, counts, failedJobs, costs, workspaces, policy, operator] = await Promise.all([
     supabase
       .from("grant_sources")
-      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at")
+      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note")
       .order("key")
       .then((r) => rows(r, "load the grant sources")),
     supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
@@ -579,7 +580,7 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
       rows: { live: count(s.key, "live"), simulated: count(s.key, "simulated"), fixture: count(s.key, "fixture") },
       closeDefault: s.default_close_time && s.default_close_tz && s.default_close_citation_url
         ? { time: s.default_close_time, tz: s.default_close_tz, citation: s.default_close_citation_url } : null,
-      terms: { url: s.terms_url, approvedAt: s.approved_at },
+      terms: { url: s.terms_url, approvedAt: s.approved_at, note: s.license_note },
     })),
     failedJobs: failedJobs as FailedJobRow[], // finished_at and last_error_code: null for a job that never ran (the generated types say string)
     costs: costs.map((c) => ({ ...c, company: company.get(c.workspaceId) ?? "" })),

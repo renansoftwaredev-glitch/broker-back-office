@@ -2,6 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
 import { Section } from "@/components/contact-sections";
+import { SourceApproveForm } from "@/components/grants/source-approve-form";
 import { SourceLink } from "@/components/grants/source-line";
 import { UnscannedPolicyForm } from "@/components/grants/unscanned-policy-form";
 import { NotInPlan } from "@/components/not-in-plan";
@@ -12,7 +13,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { formatCount, formatDateTime, plural } from "@/lib/format";
 import { costWords } from "@/lib/grants/costs";
 import { loadSourcesView, type SourceView } from "@/lib/grants/data";
-import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS } from "@/lib/grants/setup-steps";
+import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
 import { errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -29,6 +30,8 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   expire_facts: "Marking expired facts",
   recheck: "Eligibility re-check",
 };
+// Usable with no approval (private.grant_source_usable): Phase 2's sources keep their Phase 2 behaviour, so only the new ones get the form
+const PHASE_2_SOURCES: readonly string[] = ["grants_gov", "sam_listings", "staff"];
 const upper = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 const zoneName = (tz: string) => DEADLINE_ZONES.find(([id]) => id === tz)?.[1] ?? tz;
 
@@ -45,19 +48,20 @@ function SetupText({ text }: { text: string }) {
   );
 }
 
-function Row({ term, children }: { term: string; children: ReactNode }) {
+// `id`: a row the focus is sent to (the Terms row, after an approval)
+function Row({ term, id, children }: { term: string; id?: string; children: ReactNode }) {
   return (
     <div className="grid gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0 md:grid-cols-[12rem_1fr] md:gap-4">
       <dt className="text-sm font-medium">{term}</dt>
-      <dd className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{children}</dd>
+      <dd id={id} tabIndex={id ? -1 : undefined} className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }
 
-function SourceCard({ s, timeZone, operator }: { s: SourceView; timeZone: string; operator: boolean }) {
+function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; clientId: number; timeZone: string; operator: boolean }) {
   const staff = s.retrieval === "staff_entry";
   const state = sourceStateView(s, { needsKey: s.needsKey, keyPresent: s.keyPresent });
-  const step = operator ? nextStep(s.key as SourceKey | "staff", { keyPresent: s.keyPresent, errorCode: s.errorCode }) : null; // T24-d
+  const step = operator ? nextStep(s.key as SourceKey | SetupOnlyKey | "staff", { keyPresent: s.keyPresent, errorCode: s.errorCode }) : null; // T24-d
   const when = (iso: string | null) => (iso ? formatDateTime(iso, timeZone) : "Never");
   const test = s.rows.fixture + s.rows.simulated;
   return (
@@ -108,13 +112,15 @@ function SourceCard({ s, timeZone, operator }: { s: SourceView; timeZone: string
           )}
         </Row>
         {!staff && (
-          // review 1, Minor 4: read only; recording an approval is the platform owner's, and nothing writes one yet (carried)
-          <Row term="Terms">
+          // Phase 3 Task 3: recorded by the platform owner with the form below; everyone else reads it
+          <Row term="Terms" id={`source-${s.key}-terms`}>
             {s.terms.url ? <SourceLink href={s.terms.url}>{s.terms.url}</SourceLink> : "No terms page recorded"}
             {s.terms.approvedAt ? `, approved ${formatDateTime(s.terms.approvedAt, timeZone)}` : ", approval not recorded"}
+            {s.terms.note && <span className="block">What the terms allow: {s.terms.note}</span>}
           </Row>
         )}
       </dl>
+      {operator && !s.terms.approvedAt && !PHASE_2_SOURCES.includes(s.key) && <SourceApproveForm clientId={clientId} sourceKey={s.key} name={s.name} termsUrl={s.terms.url} />}
     </Section>
   );
 }
@@ -126,7 +132,8 @@ function SourceCard({ s, timeZone, operator }: { s: SourceView; timeZone: string
 // too (grant_failed_jobs, codes only); this month's AI cost per customer; the malware scanner (none) and the agency's rule for unscanned
 // files; and the setup steps, which a failing or unavailable source and the source notices point to. Ruling T24-d (fix round 1): the setup
 // steps, their links, the deployment words and the advice to remove test data are the platform operator's only (an owner of the platform's
-// own agency, public.is_platform_owner()); every other owner or admin sees the platform-team line instead.
+// own agency, public.is_platform_owner()); every other owner or admin sees the platform-team line instead. Phase 3 Task 3 (spec §20 item 7):
+// the platform owner alone also gets "Terms allow this use" on each source whose terms are not yet approved.
 export default async function SourcesPage({ params }: PageProps<"/clients/[clientId]/grants/sources">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -142,13 +149,13 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Sources"
-        intro={`Where the grants come from and whether each source works: its last sync, its key (set or not, never its value), its records and errors${operator ? ", and the setup each one needs" : ""}.`}
+        intro={`Where the grants come from and whether each source works: its last sync, its key (set or not, never its value), its records and errors${operator ? ", the setup each one needs and whether its terms allow our use" : ""}.`}
         meta={attention > 0 ? `${plural(attention, "source")} need${attention === 1 ? "s" : ""} attention` : undefined}
       />
       {!operator && <p className="rounded-lg bg-info-soft px-4 py-3 text-sm text-info">{PLATFORM_TEAM_LINE}</p>}
 
       {sources.map((s) => (
-        <SourceCard key={s.key} s={s} timeZone={client.timezone} operator={operator} />
+        <SourceCard key={s.key} s={s} clientId={client.id} timeZone={client.timezone} operator={operator} />
       ))}
 
       <Section id="failed-jobs" title="Failed jobs">
