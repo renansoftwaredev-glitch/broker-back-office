@@ -331,6 +331,24 @@ test("an approved renewal or growth email goes by email only, as marketing, with
   }
 });
 
+// Task F2-G fix round 1 (EN887, I4): funding is never offered by text, so an offer email to a contact with no address sends nothing and is
+// skipped with its reason; it never becomes the staff task to reach them another way
+test("an offer email to a contact with no email address is skipped (NO_EMAIL), never a task", async () => {
+  for (const [template, values] of [["renewal_ready", {}], ["growth_steps", { steps: "Reaches 12 months in business on Mar 1, 2027", when: "Mar 1, 2027" }]] as const) {
+    for (const email of [null, "  "]) {
+      const done: Record<string, unknown>[] = [];
+      const db = {
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: "Ana", last_name: null, email, phone: "+12125550100" }, error: null }) }) }),
+        rpc: async (_name: string, args: Record<string, unknown>) => (done.push(args), { data: true, error: null }),
+      };
+      const outcome = await sendClientMessage({ db: db as never, providers: {}, client }, row({ template, content_class: "offer", values, approved_by: "user-1", approved_at: LOCK }));
+      expect(outcome, `${template} ${email}`).toBe("skipped");
+      expect(done, `${template} ${email}`).toEqual([expect.objectContaining({ p_status: "skipped", p_reason: "NO_EMAIL", p_message_id: null })]);
+    }
+  }
+  expect(sent.calls).toEqual([]);
+});
+
 test("every other client message stays transactional", async () => {
   const { db } = fakeDb();
   sent.answers.push({ ok: true, status: "sent", messageId: 52 });

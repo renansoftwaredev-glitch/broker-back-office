@@ -6,6 +6,7 @@ import { contentCheck } from "@/lib/automation/content";
 import { claimProblems } from "@/lib/funding/claims";
 import { businessCreditLine, GROWTH_WORDS, growthSteps, recheckOn } from "@/lib/funding/gaps";
 import { type Criteria, type DealFacts, type LenderForMatch, RULES } from "@/lib/funding/match";
+import { monthsInBusiness } from "@/lib/funding/intake";
 import { readiness } from "@/lib/funding/readiness";
 import { messageProblems, renderTemplate } from "@/lib/funding/templates";
 
@@ -31,23 +32,23 @@ const lines = (d: DealFacts, ls: LenderForMatch[]) => growthSteps(d, ls, TODAY).
 // one lender failing one rule: [rule, its criteria, the file, the line]
 const WORDS: [string, Partial<Criteria>, Partial<DealFacts>, string][] = [
   ["months", { min_months: 12 }, {}, "Reaches 12 months in business on Mar 15, 2027"],
-  ["monthly_revenue", { min_monthly_revenue_cents: 2_500_000 }, {}, "Shows $25,000 in monthly revenue · now $18,200"],
-  ["annual_revenue", { min_annual_revenue_cents: 30_000_000 }, {}, "Shows $300,000 in yearly revenue · now $218,400"],
-  ["deposits", { min_avg_deposits_cents: 2_500_000 }, {}, "Shows $25,000 in monthly deposits · now $18,200"],
-  ["daily_balance", { min_avg_daily_balance_cents: 500_000 }, {}, "Keeps an average daily balance of $5,000 · now $2,000"],
+  ["monthly_revenue", { min_monthly_revenue_cents: 2_500_000 }, {}, "Monthly revenue of $25,000 or more · now $18,200"],
+  ["annual_revenue", { min_annual_revenue_cents: 30_000_000 }, {}, "Yearly revenue of $300,000 or more · now $218,400"],
+  ["deposits", { min_avg_deposits_cents: 2_500_000 }, {}, "Monthly deposits of $25,000 or more · now $18,200"],
+  ["daily_balance", { min_avg_daily_balance_cents: 500_000 }, {}, "An average daily balance of $5,000 or more · now $2,000"],
   ["nsfs", { max_nsfs_90d: 1 }, {}, "At most 1 bounced payment in 90 days · now 3"],
   ["nsfs, none allowed", { max_nsfs_90d: 0 }, {}, "No bounced payments in 90 days · now 3"],
-  ["negative_days", { max_negative_days_90d: 2 }, {}, "At most 2 days below zero in 90 days · now 5"],
-  ["negative_days, none allowed", { max_negative_days_90d: 0 }, {}, "No days below zero in 90 days · now 5"],
+  ["negative_days", { max_negative_days_90d: 2 }, {}, "At most 2 days with the bank balance below zero in 90 days · now 5"],
+  ["negative_days, none allowed", { max_negative_days_90d: 0 }, {}, "No days with the bank balance below zero in 90 days · now 5"],
   ["positions", { max_positions: 1 }, {}, "Pays down to 1 advance or none · now 2"],
   ["positions, two allowed", { max_positions: 2 }, { positions: 4 }, "Pays down to 2 advances or fewer · now 4"],
   ["positions, none allowed", { max_positions: 0 }, {}, "Pays off every current advance · now 2"],
   ["entity_type", { entity_types: ["LLC", "Corporation"] }, {}, "Business type: LLC or Corporation · now Sole proprietorship"],
   ["bankruptcy", { bankruptcy_rule: "no_open" }, {}, "Has no open bankruptcy · now one is open"],
-  ["amount, too much", { min_amount_cents: 500_000, max_amount_cents: 4_000_000 }, {}, "Asks for $5,000 to $40,000 · now $50,000"],
-  ["amount, too little", { min_amount_cents: 7_500_000 }, {}, "Asks for $75,000 or more · now $50,000"],
-  ["amount, maximum only", { max_amount_cents: 2_500_000 }, {}, "Asks for up to $25,000 · now $50,000"],
-  ["score", { min_score: 650 }, {}, "A credit score of 650 · stated 600-649"],
+  ["amount, too much", { min_amount_cents: 500_000, max_amount_cents: 4_000_000 }, {}, "An amount from $5,000 to $40,000 · asked for $50,000"],
+  ["amount, too little", { min_amount_cents: 7_500_000 }, {}, "An amount of $75,000 or more · asked for $50,000"],
+  ["amount, maximum only", { max_amount_cents: 2_500_000 }, {}, "An amount up to $25,000 · asked for $50,000"],
+  ["score", { min_score: 650 }, {}, "A credit score of 650 or higher · you told us 600-649"],
 ];
 
 test.each(WORDS)("%s: the rule's line in plain words", (_rule, c, d, line) => {
@@ -68,7 +69,7 @@ test("only the lenders you work with count: active, with an active agreement, wi
     lender(9, { min_score: 700, product: "Term loan" }),
   ];
   const result = growthSteps(deal(), [lender(1, { min_months: 12 }), ...others], TODAY);
-  expect(result).toMatchObject({ entered: true, of: 1, steps: [{ line: "Reaches 12 months in business on Mar 15, 2027", lenders: 1 }] });
+  expect(result).toMatchObject({ entered: true, of: 1, met: false, steps: [{ line: "Reaches 12 months in business on Mar 15, 2027", lenders: 1 }] });
 });
 
 test("every failing rule of every lender, grouped by rule, ranked by how many lenders it holds back, top 3; a tie keeps the rules' order", () => {
@@ -82,8 +83,8 @@ test("every failing rule of every lender, grouped by rule, ranked by how many le
   expect(result.of).toBe(4);
   // score holds back 3; positions and deposits 2 each (deposits comes first among the rules); months 1, cut at 3
   expect(result.steps).toEqual([
-    { line: "A credit score of 650 · stated 600-649", lenders: 3, on: null },
-    { line: "Shows $25,000 in monthly deposits · now $18,200", lenders: 2, on: null },
+    { line: "A credit score of 650 or higher · you told us 600-649", lenders: 3, on: null },
+    { line: "Monthly deposits of $25,000 or more · now $18,200", lenders: 2, on: null },
     { line: "Pays down to 1 advance or none · now 2", lenders: 2, on: null },
   ]);
 });
@@ -93,10 +94,10 @@ test("each line names the nearest target among the lenders it holds back", () =>
   expect(lines(deal(), ls)).toEqual([
     "Reaches 12 months in business on Mar 15, 2027",
     "At most 2 bounced payments in 90 days · now 3",
-    "Asks for up to $40,000 · now $50,000",
+    "An amount up to $40,000 · asked for $50,000",
   ]);
   // an ask too big for one lender and too small for another: the bound closest to the ask
-  expect(lines(deal({ amount_cents: 5_000_000 }), [lender(1, { max_amount_cents: 4_500_000 }), lender(2, { min_amount_cents: 7_000_000 })])).toEqual(["Asks for up to $45,000 · now $50,000"]);
+  expect(lines(deal({ amount_cents: 5_000_000 }), [lender(1, { max_amount_cents: 4_500_000 }), lender(2, { min_amount_cents: 7_000_000 })])).toEqual(["An amount up to $45,000 · asked for $50,000"]);
   // the entity types of every lender it holds back, each once
   expect(lines(deal(), [lender(1, { entity_types: ["LLC"] }), lender(2, { entity_types: ["LLC", "S corporation"] })])).toEqual(["Business type: LLC or S corporation · now Sole proprietorship"]);
 });
@@ -109,18 +110,38 @@ test("the months date: the client's today plus the months still to go, on the sa
   expect(on({ months_in_business: 0 }, 1)?.line).toBe("Reaches 1 month in business on Dec 15, 2026");
 });
 
-test("a rule the file has no value for is no gap; a lender with nothing failing adds none", () => {
-  expect(lines(deal({ credit_range: null, months_in_business: null }), [lender(1, { min_score: 650, min_months: 12 })])).toEqual([]);
-  expect(growthSteps(deal(), [lender(1, { min_months: 6 })], TODAY)).toEqual({ entered: true, of: 1, steps: [] });
+test("I2: an old file's months come from the day the business started (the deal view's call site), so the date does not drift", () => {
+  // stated 8 months when the file was entered in 2025; started in Sep 2025, it has 14 months on Nov 15, 2026
+  const months = monthsInBusiness("2025-09", new Date(TODAY));
+  expect(months).toBe(14);
+  expect(lines(deal({ months_in_business: months }), [lender(1, { min_months: 24 })])).toEqual(["Reaches 24 months in business on Sep 15, 2027"]);
+  expect(lines(deal({ months_in_business: 8 }), [lender(1, { min_months: 24 })])).toEqual(["Reaches 24 months in business on Mar 15, 2028"]); // the drift
+});
+
+test("I1: met only when every lender's every rule holds; a figure not on the deal, or a state or industry excluded, is not met", () => {
+  expect(growthSteps(deal({ open_bankruptcy: false }), [lender(1, { min_months: 6 })], TODAY)).toEqual({ entered: true, of: 1, steps: [], met: true, missing: false, excluded: false });
+  // a rule the file has no value for is no gap, but the file does not meet it either
+  const missing = growthSteps(deal({ credit_range: null, months_in_business: null }), [lender(1, { min_score: 650, min_months: 12 })], TODAY);
+  expect(missing).toEqual({ entered: true, of: 1, steps: [], met: false, missing: true, excluded: false });
+  // every lender excludes the business's state or industry: no step, not met
+  const excluded = growthSteps(deal(), [lender(1, { excluded_states: ["FL"] }), lender(2, { excluded_industries: ["plumbing"] })], TODAY);
+  expect(excluded).toEqual({ entered: true, of: 2, steps: [], met: false, missing: false, excluded: true });
+  // a step also leaves it unmet
+  expect(growthSteps(deal(), [lender(1, { min_months: 12 })], TODAY)).toMatchObject({ met: false, missing: false, excluded: false });
+  expect(GROWTH_WORDS.missing).toBe("Some figures lenders ask about are not on this deal yet. Add them in Edit deal.");
+  expect(GROWTH_WORDS.excluded).toBe("The lenders you work with do not fund this business's state or industry.");
 });
 
 test("the empty line: no lender you work with has entered requirements for the deal's product", () => {
-  expect(growthSteps(deal(), [], TODAY)).toEqual({ entered: false, of: 0, steps: [] });
+  expect(growthSteps(deal(), [], TODAY)).toEqual({ entered: false, of: 0, steps: [], met: false, missing: false, excluded: false });
   expect(growthSteps(deal(), [lender(1, { min_score: 700, product: "Term loan" })], TODAY).entered).toBe(false);
   expect(growthSteps(deal({ product: null }), [lender(1, { min_score: 700 })], TODAY).entered).toBe(false);
   expect(GROWTH_WORDS.none).toBe("No lender you work with has entered its requirements yet, so there is nothing to compare. Add them on each lender's page.");
-  // a file with no product cannot be compared: it says so, never that no lender entered requirements
+  // a file with no product cannot be compared: it says so, never that no lender entered requirements; I3: a funded one cannot get one
   expect(GROWTH_WORDS.noProduct).toBe("This deal has no product yet, so it cannot be compared with what lenders ask for. Add it in Edit deal.");
+  expect(GROWTH_WORDS.noProductFunded).toBe(
+    "This deal was marked funded without a product, so it cannot be compared with what lenders ask for. Set the product on this business's next deal.",
+  );
 });
 
 test("the recheck day: the earliest target date, else 90 days from today", () => {
@@ -156,7 +177,8 @@ const EVERY_LINE = [
   businessCreditLine(BLOCKED_ALL)!,
 ];
 const CARD_WORDS = [GROWTH_WORDS.title("Brightline Plumbing", false), GROWTH_WORDS.title("Brightline Plumbing", true), GROWTH_WORDS.lead, GROWTH_WORDS.none,
-  GROWTH_WORDS.met, GROWTH_WORDS.noProduct, GROWTH_WORDS.openCredit, GROWTH_WORDS.email("Dana"), GROWTH_WORDS.recheck("2027-03-01"), GROWTH_WORDS.task("Brightline Plumbing")];
+  GROWTH_WORDS.met, GROWTH_WORDS.missing, GROWTH_WORDS.excluded, GROWTH_WORDS.noProduct, GROWTH_WORDS.noProductFunded, GROWTH_WORDS.openCredit,
+  GROWTH_WORDS.openChecklist, GROWTH_WORDS.noEmail("Dana"), GROWTH_WORDS.email("Dana"), GROWTH_WORDS.recheck("2027-03-01"), GROWTH_WORDS.task("Brightline Plumbing")];
 
 test("plain words only: no industry jargon in any line or in the card", () => {
   expect(EVERY_LINE).toHaveLength(WORDS.length + 1);
@@ -173,14 +195,15 @@ test("C568: every line passes the send's checks on a marketing email, and so doe
   const { body } = renderTemplate("growth_steps", { ...values, first_name: "Dana", business: "Trifecta" });
   expect(contentCheck(body, { channel: "email", purpose: "marketing", firstSms: false, businessName: "Trifecta" })).toMatchObject({ ok: true });
   // the spec's own example line would have made the email a task (REG_Z_TERM): the reason the lines are worded as they are
-  expect(contentCheck("Shows $25,000 a month in deposits · now $18,200", { channel: "email", purpose: "marketing", firstSms: false, businessName: "Trifecta" })).toEqual({ ok: false, code: "REG_Z_TERM" });
+  expect(contentCheck("Monthly deposits of $25,000 a month · now $18,200", { channel: "email", purpose: "marketing", firstSms: false, businessName: "Trifecta" })).toEqual({ ok: false, code: "REG_Z_TERM" });
 });
 
 test("the card's words", () => {
   expect(GROWTH_WORDS.title("Brightline Plumbing", false)).toBe("What would get Brightline Plumbing funded");
-  expect(GROWTH_WORDS.title("Brightline Plumbing", true)).toBe("What would get Brightline Plumbing more");
+  expect(GROWTH_WORDS.title("Brightline Plumbing", true)).toBe("What would get Brightline Plumbing more funding");
   expect(GROWTH_WORDS.lead).toBe("What the lenders you work with ask for, and where this business stands.");
   expect(GROWTH_WORDS.email("Dana")).toBe("Email these steps to Dana");
   expect(GROWTH_WORDS.recheck("2027-03-01")).toBe("Recheck on Mar 1, 2027");
   expect(GROWTH_WORDS.task("Brightline Plumbing")).toBe("Recheck Brightline Plumbing for funding");
+  expect(GROWTH_WORDS.noEmail("Dana")).toBe("Add Dana's email address to email these steps.");
 });

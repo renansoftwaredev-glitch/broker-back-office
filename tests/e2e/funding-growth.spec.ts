@@ -17,13 +17,14 @@ const DEMO = "E2E Funding Growth Demo";
 const OWNER = "e2e-growth-owner@example.com";
 const DANA = { company: "Brightline Plumbing LLC (Demo)", contactFirst: "Dana", contactLast: "Whitfield" };
 const ASK = { product: "Merchant cash advance", amount_requested: 6_000_000, months_in_business: 18, avg_monthly_deposits: 1_200_000, state: "FL", industry: "Plumbing" };
-const STEP_LINES = ["Reaches 24 months in business on ", "Shows $15,000 in monthly deposits · now $12,000", "Business credit: 2 steps (2 suppliers that report your on-time payments, and a business credit score on file)"];
+const STEP_LINES = ["Reaches 24 months in business on ", "Monthly deposits of $15,000 or more · now $12,000", "Business credit: 2 steps (2 suppliers that report your on-time payments, and a business credit score on file)"];
 
 let owner: Credentials;
 let page: Page;
 let clientId = 0;
 let demoClient = 0;
-const deals = { lost: 0, empty: 0, met: 0, funded: 0, demo: 0 };
+const deals = { lost: 0, again: 0, empty: 0, met: 0, funded: 0, demo: 0 };
+let creditDeal = 0; // the lost deal's contact's business credit deal
 let today = "";
 let sixMonths = ""; // the day the file reaches 24 months: today plus 6 months (or that month's last day)
 
@@ -61,6 +62,14 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     deals.lost = await seedDeal(clientId, { name: "Brightline equipment", stageKey: "not_qualified", pipelineKey: "business_funding", ownerEmail: OWNER, custom: ASK, ...DANA });
     withEmail(deals.lost);
     lose(deals.lost);
+    creditDeal = localQuery<{ id: number }>(
+      `insert into public.opportunities (client_id, pipeline_id, stage_id, name, contact_id) select o.client_id, p.id, (select s.id from public.pipeline_stages s where s.pipeline_id = p.id and s.kind = 'open' order by s.id limit 1), 'Brightline credit', o.contact_id from public.opportunities o join public.pipelines p on p.client_id = o.client_id and p.key = 'business_credit' where o.id = ${deals.lost} returning id`,
+    )[0]!.id;
+    // the same file for another Dana, who agreed to emails about other funding and has no business credit deal
+    deals.again = await seedDeal(clientId, { name: "Brightline again", stageKey: "not_qualified", pipelineKey: "business_funding", ownerEmail: OWNER, custom: ASK, ...DANA });
+    const again = withEmail(deals.again);
+    lose(deals.again);
+    localQuery(`insert into public.consents (client_id, contact_id, channel, purpose, status) values (${clientId}, ${again}, 'email', 'marketing', 'granted') returning id`);
     // no lender you work with has requirements for a term loan (Sample Funding's are paused)
     deals.empty = await seedDeal(clientId, { name: "Brightline term loan", stageKey: "declined_by_all", pipelineKey: "business_funding", ownerEmail: OWNER, custom: { ...ASK, product: "Term loan" }, ...DANA });
     lose(deals.empty);
@@ -96,9 +105,8 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     await expect(steps.nth(0)).toContainText("1 of 2 lenders you work with asks for this");
     await expect(steps.nth(1)).toContainText(STEP_LINES[1]!);
     await expect(steps.nth(2)).toContainText(STEP_LINES[2]!);
-    // no business credit deal yet: the business credit board, to start one
-    const pipeline = localQuery<{ id: number }>(`select id from public.pipelines where client_id = ${clientId} and key = 'business_credit'`)[0]!.id;
-    await expect(steps.nth(2).getByRole("link", { name: "Open business credit" })).toHaveAttribute("href", `/clients/${clientId}/pipelines?pipeline=${pipeline}`);
+    // the contact's business credit deal, where the tradelines and business scores are kept
+    await expect(steps.nth(2).getByRole("link", { name: "Open business credit" })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${creditDeal}`);
     await expect(card.getByLabel("Check again on")).toHaveValue(sixMonths); // the earliest target day
     await expect(card.getByRole("button", { name: "Email these steps to Dana" })).toBeVisible();
     await expect(card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` })).toBeVisible();
@@ -139,7 +147,10 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     await box.fill(written);
     await dialog.getByRole("button", { name: "Send", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await expect(card.getByRole("status")).toHaveText("Sent the steps to Dana. The email goes within the minute.");
+    // I5: the email says when we check again, so the same recheck task is added with it
+    await expect(card.getByRole("status")).toHaveText(`Sent the steps to Dana and added the task "Recheck Brightline Plumbing LLC (Demo) for funding", due ${dayWords(sixMonths)}.`);
+    await expect(card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` })).toBeDisabled();
+    expect(localQuery(`select to_char(due_at at time zone 'America/Chicago', 'YYYY-MM-DD HH24:MI') as local from public.tasks where opportunity_id = ${deals.lost}`)).toEqual([{ local: `${sixMonths} 09:00` }]);
     const [queued] = localQuery<{ template: string; steps: string; when: string; status: string }>(
       `select template, "values"->>'steps' as steps, "values"->>'when' as "when", status from public.client_messages where opportunity_id = ${deals.lost}`,
     );
@@ -152,10 +163,29 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     await card.getByLabel("Check again on").fill(day);
     await card.getByRole("button", { name: `Recheck on ${dayWords(day)}` }).click();
     await expect(card.getByRole("status")).toHaveText(`Added the task "Recheck Brightline Plumbing LLC (Demo) for funding", due ${dayWords(day)}. It is under More, in Tasks.`);
-    const [task] = localQuery<{ title: string; local: string; owner: boolean }>(
-      `select t.title, to_char(t.due_at at time zone 'America/Chicago', 'YYYY-MM-DD HH24:MI') as local, t.assignee_user_id = o.owner_user_id as owner from public.tasks t join public.opportunities o on o.id = t.opportunity_id where t.opportunity_id = ${deals.lost}`,
+    await expect(card.getByRole("button", { name: `Recheck on ${dayWords(day)}` })).toBeDisabled(); // M3: once per day
+    const tasks = localQuery<{ title: string; local: string; owner: boolean }>(
+      `select t.title, to_char(t.due_at at time zone 'America/Chicago', 'YYYY-MM-DD HH24:MI') as local, t.assignee_user_id = o.owner_user_id as owner from public.tasks t join public.opportunities o on o.id = t.opportunity_id where t.opportunity_id = ${deals.lost} order by t.due_at`,
     );
-    expect(task).toEqual({ title: "Recheck Brightline Plumbing LLC (Demo) for funding", local: `${day} 09:00`, owner: true });
+    expect(tasks).toEqual([
+      { title: "Recheck Brightline Plumbing LLC (Demo) for funding", local: `${day} 09:00`, owner: true },
+      { title: "Recheck Brightline Plumbing LLC (Demo) for funding", local: `${sixMonths} 09:00`, owner: true },
+    ]);
+  });
+
+  test("I5: Recheck pressed first, the email adds no second task for that day; with no business credit deal the link opens the checklist", async () => {
+    const card = await open(deals.again);
+    const contact = localQuery<{ id: number }>(`select contact_id as id from public.opportunities where id = ${deals.again}`)[0]!.id;
+    await expect(card.getByRole("link", { name: "Open the readiness checklist" })).toHaveAttribute("href", `/clients/${clientId}/contacts/${contact}#readiness`);
+    await card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` }).click();
+    await expect(card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` })).toBeDisabled();
+    await card.getByRole("button", { name: "Email these steps to Dana" }).click();
+    const dialog = page.getByRole("dialog", { name: "Email these steps to Dana" });
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(card.getByRole("status")).toHaveText(`Sent the steps to Dana. The task "Recheck Brightline Plumbing LLC (Demo) for funding", due ${dayWords(sixMonths)}, is already added.`);
+    expect(localQuery(`select id from public.tasks where opportunity_id = ${deals.again}`)).toHaveLength(1);
+    expect(localQuery(`select id from public.client_messages where opportunity_id = ${deals.again} and template = 'growth_steps'`)).toHaveLength(1);
   });
 
   test("no requirements entered for the deal's product: the card says so and where to add them", async () => {
@@ -169,14 +199,18 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     const card = await open(deals.met);
     await expect(card).toContainText("This business meets every requirement the lenders you work with have entered.");
     await expect(card.getByRole("list", { name: "What the lenders ask for" }).getByRole("listitem")).toHaveCount(1); // the business credit line
+    // I4: no email address, no email (funding is never offered by text): the card says what to add
+    await expect(card.getByRole("button", { name: /^Email these steps/ })).toHaveCount(0);
+    await expect(card).toContainText("Add Dana's email address to email these steps.");
     await expect(card.getByRole("button", { name: `Recheck on ${dayWords(localQuery<{ d: string }>(`select (date '${today}' + 90)::text as d`)[0]!.d)}` })).toBeVisible();
   });
 
-  test("a funded deal's card asks what would get it more; with no product it says so, and where to add it", async () => {
+  test("a funded deal's card asks what would get it more funding; with no product it says the product goes on the next deal", async () => {
     const card = await open(deals.funded);
-    await expect(card.getByRole("heading", { level: 2 })).toHaveText("What would get Funded deal (Demo) more");
-    await expect(card).toContainText("This deal has no product yet, so it cannot be compared with what lenders ask for. Add it in Edit deal.");
-    await expect(card.getByRole("link", { name: "Edit deal" })).toHaveAttribute("href", "#panel-edit");
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("What would get Funded deal (Demo) more funding");
+    // I3: a funded deal's product cannot be set any more (CR033), so no link to Edit deal
+    await expect(card).toContainText("This deal was marked funded without a product, so it cannot be compared with what lenders ask for. Set the product on this business's next deal.");
+    await expect(card.getByRole("link")).toHaveCount(0);
     await expect(card.getByRole("button", { name: /^Email these steps/ })).toHaveCount(0); // no contact, nothing to send
     await axe(page);
     await shot("funded-1440");

@@ -144,13 +144,15 @@ test("C568: the typed steps get the send's own checks at approval, so a refused 
     ["Make 12 payments on time", "Take out the payment terms, such as an amount a month or a number of payments: an email about other funding cannot carry them."],
     ["We will make you more revenue", "Take out the promise of results: an email about other funding cannot carry it."],
     ["Pay with card 4242 4242 4242 4242", "Take out the card or Social Security number: no email may carry one."],
-    // the stored values hold at most 2,000 bytes: the steps at most 1,500 (UTF-8), whatever their length in characters
-    ["€".repeat(501), "These steps are too long for one email. Shorten them or take one out."],
+    // the stored values hold at most 2,000 bytes: the steps at most 1,500 as stored (JSON, UTF-8: quotes, and each line break as \n),
+    // whatever their length in characters
+    ["€".repeat(500), "These steps are too long for one email. Shorten them or take one out."],
+    [`a${"\n".repeat(750)}a`, "These steps are too long for one email. Shorten them or take one out."],
   ];
   for (const [steps, words] of refused) expect(await growth(steps), steps).toMatchObject({ ok: false, fieldErrors: { "values.steps": words } });
   expect(fake.calls).toEqual([]);
-  // the generated lines, and 1,500 bytes exactly, go through
-  for (const steps of ["Shows $25,000 in monthly deposits · now $18,200\nPays down to 1 advance or none · now 2", "€".repeat(500)]) {
+  // the generated lines, and 1,500 bytes exactly as stored, go through
+  for (const steps of ["Monthly deposits of $25,000 or more · now $18,200\nPays down to 1 advance or none · now 2", `${"€".repeat(499)}a`]) {
     fake.reset();
     fake.ok("rpc.client_message_approve", 52);
     expect(await growth(steps), steps).toEqual({ ok: true, data: { id: 52 } });
