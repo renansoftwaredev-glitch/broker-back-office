@@ -254,7 +254,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
           </ul>
         )}
         {view.total > view.items.length && (
-          <p className="meta">Showing the first {KNOWLEDGE_LIST_MAX} documents: those waiting for a licence check first, then the most recently checked, excluded ones last.</p>
+          <p className="meta">Showing the first {KNOWLEDGE_LIST_MAX} documents: those waiting for a licence check first, then those whose licence was checked most recently, excluded ones last.</p>
         )}
       </Section>
     </div>

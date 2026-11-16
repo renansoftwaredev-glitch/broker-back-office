@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(47);
+select plan(50);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -379,6 +379,32 @@ select private.grant_job_failed(j) from j;
 select is((select array_agg(n.user_id::text order by n.user_id) from notifications n where n.engine_key like 'grant_job_failed:fetch_official_document:%'),
   array['11111111-1111-1111-1111-111111111111'],
   'a shared document''s failed fetch tells the platform agency''s owner (agency A), not agency B''s admin (7)');
+
+-- Task 13b fix round 1 (ruling T13-f, review I-1): an agency's own funder or global item is fetched with no client too (the shared branch);
+-- its failure tells that agency's owners and admins, not the platform agency's
+select pg_temp.item('b-funder', 'funder', 'policy_guide', 'public_domain_us_gov', 'rc-open', 'agency-b');
+delete from notifications where engine_key like 'grant_job_failed:fetch_official_document:%';
+with j as (insert into grant_jobs (kind, payload, client_id, status, last_error_code, attempts, finished_at)
+           values ('fetch_official_document', jsonb_build_object('item_id', pg_temp.id('b-funder')), null, 'failed', 'http_500', 6, now()) returning *)
+select private.grant_job_failed(j) from j;
+select is((select array_agg(n.user_id::text order by n.user_id) from notifications n where n.engine_key like 'grant_job_failed:fetch_official_document:%'),
+  array['44444444-4444-4444-4444-444444444444'],
+  'agency B''s own funder document''s failed fetch tells agency B''s admin, not the platform agency''s owner (I-1)');
+-- with no platform agency set, a shared document's failed fetch tells nobody (nobody could review it)
+delete from notifications where engine_key like 'grant_job_failed:fetch_official_document:%';
+update private.platform_settings set own_agency_id = null;
+with j as (insert into grant_jobs (kind, payload, client_id, status, last_error_code, attempts, finished_at)
+           values ('fetch_official_document', jsonb_build_object('item_id', pg_temp.id('g-due')), null, 'failed', 'http_500', 6, now()) returning *)
+select private.grant_job_failed(j) from j;
+select is((select count(*)::int from notifications n where n.engine_key like 'grant_job_failed:fetch_official_document:%'), 0,
+  'with no platform agency, a shared document''s failed fetch tells nobody');
+-- any other public job still tells the owners and admins of every agency with an active grant workspace, as before
+with j as (insert into grant_jobs (kind, payload, client_id, status, last_error_code, attempts, finished_at)
+           values ('expire_facts', '{}', null, 'failed', 'DB_57014', 6, now()) returning *)
+select private.grant_job_failed(j) from j;
+select is((select array_agg(n.user_id::text order by n.user_id) from notifications n where n.engine_key like 'grant_job_failed:expire_facts:%'),
+  array['11111111-1111-1111-1111-111111111111', '44444444-4444-4444-4444-444444444444'],
+  'another public job (expired facts) still tells agency A''s owner and agency B''s admin');
 
 select * from finish();
 rollback;
