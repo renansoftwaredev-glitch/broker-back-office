@@ -2,7 +2,8 @@
 
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState, useTransition } from "react";
+import { BusinessBar } from "@/components/booking/business-bar";
 import { Button } from "@/components/ui/button";
 import { APPLY_COPY } from "@/lib/funding/apply-copy";
 import { homeSchema } from "@/lib/funding/intake";
@@ -24,6 +25,7 @@ const TOTAL = OWNER_STOPS.length;
 export type OwnerStepsProps = {
   business: string; // the client's name, in the bar: who asks
   logoUrl: string | null;
+  intro: string; // EN908 (M5): who listed them, on which business's application
   startAt: Step;
   home: HomeDefaults; // their home address and phone as on record
   details: PortalView["details"];
@@ -117,7 +119,7 @@ export function OwnerSteps(p: OwnerStepsProps) {
   );
 
   return (
-    <ApplyFrame business={p.business} logoUrl={p.logoUrl} current={step} stops={OWNER_STOPS} title={LINK_COPY.ownerTitle} intro={LINK_COPY.ownerLead}>
+    <ApplyFrame business={p.business} logoUrl={p.logoUrl} current={step} stops={OWNER_STOPS} title={LINK_COPY.ownerTitle} intro={p.intro}>
       {step === 1 ? (
         <form ref={formRef} key="home" method="post" onSubmit={onHome} noValidate aria-labelledby="apply-step-title" className={CARD}>
           <StepCard current={1} total={TOTAL} title={LINK_COPY.ownerStepDetails} lead={LINK_COPY.ownerDetailsLead} titleRef={titleRef}>
@@ -160,5 +162,44 @@ export function OwnerSteps(p: OwnerStepsProps) {
         onClosed={() => {}}
       />
     </ApplyFrame>
+  );
+}
+
+/**
+ * EN908 (I2): an owner's end state, one plain line: signed (with what they signed under it), the file closed, or no longer a 20%+ owner.
+ * Never a box to tick, so nothing can be agreed on a file they can no longer sign. The footer is the portal's (no Close my file).
+ */
+export function OwnerDone({ business, logoUrl, phone, line, footer, children }: {
+  business: string;
+  logoUrl: string | null;
+  phone: string | null;
+  line: string;
+  footer: OwnerStepsProps["footer"];
+  children?: ReactNode;
+}) {
+  const [onRecord, setOnRecord] = useState<OnRecordChoices>(footer.preferences);
+  return (
+    <>
+      <BusinessBar business={business} phone={phone} logoUrl={logoUrl} />
+      <main className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-8 py-12 [overflow-wrap:anywhere] max-md:gap-6 max-md:px-4 max-md:py-6">
+        <div className="flex flex-col gap-3">
+          <h1 className="font-heading text-[2.75rem] leading-[3.25rem] font-medium tracking-[-0.025em] text-balance max-md:text-[2rem] max-md:leading-10">
+            {LINK_COPY.ownerTitle}
+          </h1>
+          <p className="max-w-[38rem] text-lg leading-7 max-md:text-base max-md:leading-6">{line}</p>
+        </div>
+        {children}
+        <PortalFooter
+          line={footer.line}
+          privacyUrl={footer.privacyUrl}
+          preferences={onRecord}
+          held={[]}
+          onSaved={(sent) => setOnRecord((was) => recordAfterSave(sent, was))}
+          canClose={false}
+          closed={false}
+          onClosed={() => {}}
+        />
+      </main>
+    </>
   );
 }

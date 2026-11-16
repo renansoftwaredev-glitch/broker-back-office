@@ -246,6 +246,11 @@ export const LINK_COPY = {
   // Task F2-C2 (funding F-2 spec §6.4, §6.5): an owner's own link: the lead, then three stops
   ownerTitle: "Your part of the funding application",
   ownerLead: "You are listed as an owner on this application. Add your details, then read it and sign.",
+  ownerLeadNamed: "{applicant} listed you as an owner on {business}'s application. Add your details, then read it and sign.", // EN908 M5
+  // EN908 (I2): an owner's end states
+  ownerSigned: "You signed your copy on {date}. Nothing more is needed from you.",
+  ownerClosed: "This file is closed. Nothing more is needed from you.",
+  ownerNotSigning: "You are no longer listed as an owner who signs this application. Nothing more is needed from you.",
   ownerStepDetails: "Your details",
   ownerHintDetails: "Your home address",
   ownerStepNumbers: "Your identity numbers (secure)",

@@ -281,8 +281,11 @@ export type PortalView = {
   offerTerms: OfferTerms[];
   // F2-C2 (funding F-2 spec §6.6): an owner's own link (another contact of the deal's company with 20% or more), with whether the file is
   // still open; null on any other link. Optional only so a view built before it still types; portalView always sets it.
-  owner?: { open: boolean } | null;
+  // EN908 (I2, M5): on every link of the deal for another contact than its own: whether they still sign (a 20%+ owner), and who listed
+  // them on which business's application (names only)
+  owner?: PortalOwner | null;
 };
+export type PortalOwner = { open: boolean; signs: boolean; applicant: string | null; business: string | null };
 export type OfferTerms = { offerId: number; every: string | null; chosenOnCall: boolean; chosenAt: string | null };
 export type AnswerAdvance = { lender: string; balance_cents: number; payment_cents: number | null; payment_every: string | null };
 // The agreed fee: an amount in cents (bp and basis null), or a rate in basis points of what basis names (cents null); agreedAt a timestamp
@@ -331,7 +334,7 @@ type RawPortal = {
   fee_terms?: { cents: number | null; bp: number | null; basis: FeeTerms["basis"]; agreed_at: string } | null;
   // F2-2a (20261116053546_funding_f2_2a_offer_choice.sql): each offer's How often and a choice recorded on a call
   offer_terms?: { offer_id: number; payment_every: string | null; chosen_on_call: boolean; chosen_at: string | null }[];
-  owner?: { open: boolean } | null; // F2-C2 (20261117060000_funding_f2_c2_owners.sql)
+  owner?: { open?: boolean; signs?: boolean; applicant?: string | null; business?: string | null } | null; // F2-C2; EN908 (20261117070000)
 };
 
 type PortalDeal = {
@@ -460,7 +463,9 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     offerFees: offerFees(raw),
     // only the named fields reach the page
     offerTerms: (raw?.offer_terms ?? []).map((t) => ({ offerId: t.offer_id, every: t.payment_every, chosenOnCall: t.chosen_on_call === true, chosenAt: t.chosen_at })),
-    owner: raw?.owner ? { open: raw.owner.open === true } : null,
+    owner: raw?.owner
+      ? { open: raw.owner.open === true, signs: raw.owner.signs === true, applicant: raw.owner.applicant ?? null, business: raw.owner.business ?? null }
+      : null,
   };
 }
 

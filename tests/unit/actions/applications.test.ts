@@ -32,7 +32,7 @@ beforeEach(() => {
   storage.uploaded.length = 0;
   storage.removed.length = 0;
   // one row serves the member's read of the deal and the answers' read of it
-  fake.ok("opportunities.select", { id: 21, status: "open", contact_id: 5, custom: {}, clients: { id: 7, name: "Trifecta Funding", pack_key: "funding", timezone: "America/New_York" } });
+  fake.ok("opportunities.select", { id: 21, status: "open", contact_id: 5, company_id: null, custom: {}, clients: { id: 7, name: "Trifecta Funding", pack_key: "funding", timezone: "America/New_York" } });
   fake.ok("contacts.select", { id: 5, first_name: "Dee", last_name: "Test", email: "dee@example.test", phone: null, custom: {}, company_id: null });
   fake.ok("vault_values.select", []);
   fake.ok("messaging_settings.select", { email_provider: "gmail" });

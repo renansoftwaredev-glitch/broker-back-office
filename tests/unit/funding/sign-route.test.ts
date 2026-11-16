@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.stubEnv("APP_URL", APP);
   fake.ok("rpc.document_link_resolve", [LIVE]);
   fake.ok("document_requests.select", BOXES);
-  fake.ok("opportunities.select", { contact_id: 11, custom: { amount_requested: 6_000_000 } });
+  fake.ok("opportunities.select", { contact_id: 11, company_id: null, custom: { amount_requested: 6_000_000 } });
   fake.ok("contacts.select", { id: 11, first_name: "Dee", last_name: "Test", email: "dee@example.test", phone: null, custom: {}, company_id: null });
   fake.ok("vault_values.select", []);
 });
@@ -170,7 +170,7 @@ test("a link with no deal, or a deal no longer there, can no longer be signed he
   for (const gone of ["opportunities.select", "contacts.select"]) {
     fake.calls = [];
     fake.ok("rpc.document_link_resolve", [LIVE]);
-    fake.ok("opportunities.select", { contact_id: 11, custom: {} });
+    fake.ok("opportunities.select", { contact_id: 11, company_id: null, custom: {} });
     fake.ok("contacts.select", { id: 11, first_name: "Dee", last_name: "Test", email: "dee@example.test", phone: null, custom: {}, company_id: null });
     fake.ok(gone, null);
     response = await post(GOOD);
@@ -212,7 +212,7 @@ test("C441: the text step 5 showed is kept for the request before any permission
 // Fix round 1 (EN725, review C1): a two-line "What is the money for?" answer with a tab signs: the kept lines are the document's words
 // split on the line break, the tab a space, so the definer's control-character guard never refuses them
 test("C1: a multi-line answer with a tab is kept as the document's lines and signs on", async () => {
-  fake.ok("opportunities.select", { contact_id: 11, custom: { amount_requested: 6_000_000, use_of_funds: "Buy a second oven.\nHire one\tbaker." } });
+  fake.ok("opportunities.select", { contact_id: 11, company_id: null, custom: { amount_requested: 6_000_000, use_of_funds: "Buy a second oven.\nHire one\tbaker." } });
   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
   fake.ok("rpc.link_application_text", null);
   fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });

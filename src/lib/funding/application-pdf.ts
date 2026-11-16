@@ -21,6 +21,7 @@ export type Address = { street: string | null; city: string | null; state: strin
 export type ApplicationAdvance = { lender: string; balanceCents: number | null; paymentCents: number | null; every: string | null };
 export type ApplicationOwner = {
   contactId?: number; // F2-C2: the contact, so an owner's own copy is theirs (applicationText's signer)
+  first?: string | null; // EN908 (I3): "as Dana told us" on an owner's copy
   name: string;
   email: string | null;
   phone: string | null;
@@ -93,6 +94,7 @@ export function applicationAnswers({ deal, applicant, company, others, values }:
   const last4 = (contactId: number, kind: string) => values.find((v) => v.contact_id === contactId && v.kind === kind)?.last4 ?? null;
   const owner = (k: ApplicationContact, isApplicant: boolean): ApplicationOwner => ({
     contactId: k.id,
+    first: text(k.first_name),
     name: fullName(k),
     email: text(k.email),
     phone: text(k.phone),
@@ -175,8 +177,12 @@ const landlordLine = (p: ApplicationAnswers["place"]) => {
 
 type Section = { heading: string; lines: string[] };
 
-function sections(a: ApplicationAnswers, signer: ApplicationOwner | undefined): Section[] {
+function sections(a: ApplicationAnswers, signer: ApplicationOwner): Section[] {
   const b = a.business;
+  // EN908 (I3, the controller's ruling): on an owner's copy the applicant's answers are the applicant's, never the owner's own; the
+  // applicant's personal credit range is left off; anyone else's home address and phone read "on file", as their last 4
+  const own = signer.applicant;
+  const told = own ? "as you told us" : `as ${teller(a)} told us`;
   return [
     {
       heading: "The business",
@@ -200,13 +206,14 @@ function sections(a: ApplicationAnswers, signer: ApplicationOwner | undefined): 
       lines: a.owners.flatMap((o) => [
         `${o.name || NOT_GIVEN}${o.applicant ? " (applicant)" : ""}: ${o.percent === null ? "share not given" : `${o.percent}%`}`,
         ...([o.email, o.phone ? formatPhone(o.phone) : null].some(Boolean) ? [[o.email, o.phone ? formatPhone(o.phone) : null].filter(Boolean).join(", ")] : []),
-        ...(o.applicant || given(o.home) ? [`Home address: ${addressText(o.home)}`] : []), // another owner's only once given (F2-C2 asks them)
-        ...(o.homePhone ? [`Home phone: ${formatPhone(o.homePhone)}`] : []),
+        ...(o === signer
+          ? [`Home address: ${addressText(o.home)}`, ...(o.homePhone ? [`Home phone: ${formatPhone(o.homePhone)}`] : [])]
+          : [...(given(o.home) ? ["Home address: on file"] : []), ...(o.homePhone ? ["Home phone: on file"] : [])]),
         ...(o.applicant || o === signer || o.ssn || o.itin ? [o.itin && !o.ssn ? onFile("ITIN", o.itin, o === signer) : onFile("SSN", o.ssn, o === signer)] : []),
       ]),
     },
     {
-      heading: "What you need",
+      heading: own ? "What you need" : "What the business needs",
       lines: [
         `Amount: ${money(a.need.amountCents)}`,
         `Kind of funding: ${a.need.product ?? "Not sure"}`,
@@ -215,15 +222,15 @@ function sections(a: ApplicationAnswers, signer: ApplicationOwner | undefined): 
       ],
     },
     {
-      heading: "What you told us",
+      heading: own ? "What you told us" : `What ${teller(a)} told us`,
       lines: [
-        `Sales in the last 12 months, as you told us: ${money(a.stated.annualSalesCents)}`,
-        `Monthly sales, as you told us: ${money(a.stated.monthlySalesCents)}`,
-        `Card sales in a typical month, as you told us: ${money(a.stated.cardSalesCents)}`,
+        `Sales in the last 12 months, ${told}: ${money(a.stated.annualSalesCents)}`,
+        `Monthly sales, ${told}: ${money(a.stated.monthlySalesCents)}`,
+        `Card sales in a typical month, ${told}: ${money(a.stated.cardSalesCents)}`,
         `Seasonal sales: ${yesNo(a.stated.seasonal)}`,
-        `Advances you have now, as you told us: ${advances(a.stated.existingAdvances)}`,
+        `Advances ${own ? "you have" : "the business has"} now, ${told}: ${advances(a.stated.existingAdvances)}`,
         ...a.stated.advances.map(advanceLine),
-        `Credit score range, as you told us: ${a.stated.creditRange ?? NOT_GIVEN}`,
+        ...(own ? [`Credit score range, as you told us: ${a.stated.creditRange ?? NOT_GIVEN}`] : []),
       ],
     },
     {
@@ -238,16 +245,26 @@ function sections(a: ApplicationAnswers, signer: ApplicationOwner | undefined): 
   ];
 }
 
-// F2-C2: who signs this copy: the owner with this contact id, else the applicant
-const signerOf = (a: ApplicationAnswers, contactId?: number) => a.owners.find((o) => contactId !== undefined && o.contactId === contactId) ?? a.owners.find((o) => o.applicant);
-const signature = (signer: ApplicationOwner | undefined) => `Signature of ${signer?.name || "the applicant"}`;
+// F2-C2: who signs this copy: the applicant, or the owner with this contact id. EN908 (I1): a contact who is not an owner on the
+// application has no copy at all (NOT_FOUND), never the applicant's in its place
+const applicantOf = (a: ApplicationAnswers) => a.owners.find((o) => o.applicant)!;
+function signerOf(a: ApplicationAnswers, contactId?: number): ApplicationOwner {
+  const signer = contactId === undefined ? applicantOf(a) : a.owners.find((o) => o.contactId === contactId);
+  if (!signer) throw Object.assign(new Error("Not an owner on this application"), { code: "NOT_FOUND" });
+  return signer;
+}
+const signature = (signer: ApplicationOwner) => `Signature of ${signer.name || "the applicant"}`;
+// EN908 (I3): whose answers an owner's copy holds: the applicant's full name, and first name in "as Dana told us"
+const teller = (a: ApplicationAnswers) => applicantOf(a).first || applicantOf(a).name || "the applicant";
+const lead = (a: ApplicationAnswers, signer: ApplicationOwner, business: string) =>
+  `${business} prepared this application from ${signer.applicant ? "your" : `${applicantOf(a).name || "the applicant"}'s`} answers.`;
 
 /** The application's words, line by line, as the PDF prints them; F2-C2: `signer`, an owner's contact id, for that owner's own copy. */
 export function applicationText(a: ApplicationAnswers, business: string, signer?: number): string[] {
   const who = signerOf(a, signer);
   return [
     APPLICATION_TITLE,
-    `${business} prepared this application from your answers.`,
+    lead(a, who, business),
     ...sections(a, who).flatMap((s) => [s.heading, ...s.lines]),
     "Certification",
     CERTIFICATION,
@@ -264,7 +281,7 @@ export async function applicationPdf(a: ApplicationAnswers, business: string, si
   const written: WrittenDocument = {
     blocks: [
       { type: "heading", lines: [[{ text: APPLICATION_TITLE }]] },
-      para(`${business} prepared this application from your answers.`),
+      para(lead(a, who, business)),
       ...sections(a, who).flatMap((s) => [{ type: "subheading" as const, lines: [[{ text: s.heading }]] }, { type: "paragraph" as const, lines: s.lines.map((l) => [{ text: l }]) }]),
       { type: "subheading", lines: [[{ text: "Certification" }]] },
       para(CERTIFICATION),
@@ -273,7 +290,7 @@ export async function applicationPdf(a: ApplicationAnswers, business: string, si
       para(SIGNED_NOTE),
     ],
   };
-  const { bytes, pages } = await composePdf(written, { title: APPLICATION_TITLE, business, roles: [who?.applicant === false ? "Owner" : "Applicant"] });
+  const { bytes, pages } = await composePdf(written, { title: APPLICATION_TITLE, business, roles: [who.applicant ? "Applicant" : "Owner"] });
   return { bytes, pages };
 }
 
@@ -302,9 +319,17 @@ export function applicationState(rows: ApplicationRequestRow[], currentSha256: s
 
 /**
  * C575: the answers as stable JSON, the digest's input: keys in order at every level, and null, "" and empty lists and objects dropped, so a
- * field added with no value is the same answers and counts as changed only once it holds one. false and 0 are answers.
+ * field added with no value is the same answers and counts as changed only once it holds one. false and 0 are answers. EN908 (M1): the
+ * answers one copy reads (`signer`, as applicationText's): never another owner's own fields (their home address, phone and numbers), and on
+ * an owner's copy never the applicant's credit range, so one owner's own step never flags another's copy as changed.
  */
-export function answersJson(a: ApplicationAnswers): string {
+export function answersJson(a: ApplicationAnswers, signer?: number): string {
+  const who = signerOf(a, signer);
+  const read = {
+    ...a,
+    owners: a.owners.map((o) => (o === who ? o : { ...o, ssn: null, itin: null, home: null, homePhone: null })),
+    stated: who.applicant ? a.stated : { ...a.stated, creditRange: null },
+  };
   const kept = (v: unknown): unknown => {
     if (Array.isArray(v)) {
       const items = v.map(kept).filter((x) => x !== undefined);
@@ -321,5 +346,5 @@ export function answersJson(a: ApplicationAnswers): string {
     }
     return v === null || v === undefined || v === "" ? undefined : v;
   };
-  return JSON.stringify(kept(a) ?? {});
+  return JSON.stringify(kept(read) ?? {});
 }

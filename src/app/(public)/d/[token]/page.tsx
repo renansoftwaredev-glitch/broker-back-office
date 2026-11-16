@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { cache } from "react";
+import { cache, type ReactNode } from "react";
 import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
-import { OwnerSteps } from "@/components/funding/apply/owner-steps";
+import { OwnerDone, OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups, startStep } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
 import type { OnRecordChoices } from "@/components/funding/portal-footer";
@@ -89,8 +89,23 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     return agreementBox ? { requestId: agreementBox.requestId, disclosure: lines, today: portalDate(now.toISOString(), link.timeZone, true), shown: shownHash([...CLAUSES], lines) } : null;
   };
   // F2-C2 (funding F-2 spec §6.3, §6.4): an owner's own link, while their copy is unsigned on an open file: their three stops, with their own
-  // copy as the sign route composes it for them (only their own last 4) and their two permissions, never a fee
-  if (funding && portal.owner?.open && stillApplying(portal.application) && link.opportunityId !== null) {
+  // copy as the sign route composes it for them (only their own last 4) and their two permissions, never a fee. EN908 (I2): every link of
+  // another contact on the deal ends here, so none reaches the link page's boxes: signed, the day and what they signed; closed, or no
+  // longer a 20%+ owner, one plain line
+  const owner = funding ? portal.owner : null;
+  if (owner) {
+    const footer = { line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices };
+    const done = (line: string, children?: ReactNode) => (
+      <OwnerDone business={link.business} logoUrl={portal.logoUrl} phone={portal.specialist.phone} line={line} footer={footer}>
+        {children}
+      </OwnerDone>
+    );
+    const signedAt = portal.applications.map((a) => a.signedAt).sort((x, y) => Date.parse(y) - Date.parse(x))[0];
+    if (portal.application.signed && signedAt) {
+      return done(LINK_COPY.ownerSigned.replace("{date}", portalDate(signedAt, link.timeZone, true)), <WhatYouSigned cards={signedCards(portal, view.authorizations, link.timeZone)} />);
+    }
+    if (!owner.open) return done(LINK_COPY.ownerClosed);
+    if (!owner.signs || !stillApplying(portal.application) || link.opportunityId === null) return done(LINK_COPY.ownerNotSigning);
     const now = new Date();
     const a = portal.application.answers;
     const copy = await composeApplication(db, link.opportunityId, link.business, link.contactId).catch((caught: unknown) =>
@@ -104,6 +119,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       <OwnerSteps
         business={link.business}
         logoUrl={portal.logoUrl}
+        intro={owner.applicant && owner.business ? LINK_COPY.ownerLeadNamed.replace("{applicant}", owner.applicant).replace("{business}", owner.business) : LINK_COPY.ownerLead}
         startAt={startAt}
         home={home}
         details={portal.details}
@@ -114,7 +130,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         certification={CERTIFICATION}
         today={portalDate(now.toISOString(), link.timeZone, true)}
         shown={shownHash(document, disclosure)}
-        footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices }}
+        footer={footer}
       />
     );
   }

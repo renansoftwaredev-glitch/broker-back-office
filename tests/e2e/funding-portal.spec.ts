@@ -620,13 +620,13 @@ test.describe.serial("the client's funding file", () => {
       }
     }
 
-    // EN908 (I2): no longer a 20%+ owner, then a closed file: one plain line and nothing to tick, at 390 px
-    localQuery(`update public.contacts set custom = '{"ownership_percent": 10}' where id = ${bo!.id} returning id`);
-    localQuery(`update public.opportunities set status = 'lost' where id = ${link.dealId} returning id`);
-    for (const [token, line, name] of [
-      [owner4.token, "You are no longer listed as an owner who signs this application. Nothing more is needed from you.", "share"],
-      [owner3.token, "This file is closed. Nothing more is needed from you.", "closed"],
+    // EN908 (I2): no longer a 20%+ owner, then a closed file (which reads closed whatever the share): one plain line and nothing to tick, at
+    // 390 px
+    for (const [token, line, name, change] of [
+      [owner4.token, "You are no longer listed as an owner who signs this application. Nothing more is needed from you.", "share", `update public.contacts set custom = '{"ownership_percent": 10}' where id = ${bo!.id} returning id`],
+      [owner3.token, "This file is closed. Nothing more is needed from you.", "closed", `update public.opportunities set status = 'lost' where id = ${link.dealId} returning id`],
     ] as const) {
+      localQuery(change);
       const page = await open(browser, token, 390);
       await expect(page.getByText(line)).toBeVisible();
       await expect(page.getByRole("checkbox")).toHaveCount(0);

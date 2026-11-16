@@ -13,8 +13,10 @@ type ContactRow = ApplicationContact & { company_id: number | null };
 
 /**
  * The deal's application as a PDF, with the hex SHA-256 of its bytes, its page count and its words line by line (C441: the text kept at
- * sign). F2-C2: `signer`, an owner's contact id, composes that owner's own copy (their signature, only their own last 4). C575:
- * `answersSha256`, the hex SHA-256 of the answers' stable JSON (answersJson), the same for every copy, kept at signing.
+ * sign). F2-C2: `signer`, an owner's contact id, composes that owner's own copy (their signature, only their own last 4); EN908 (I1) one
+ * who is not an owner on the application has none (NOT_FOUND). C575: `answersSha256`, the hex SHA-256 of the stable JSON of the answers
+ * this copy reads (answersJson; EN908 M1), kept at signing. EN908 (I1): the business and its owners are the deal's company
+ * (opportunities.company_id), as private.deal_owner, the deal page and client_message_approve read them.
  */
 export async function composeApplication(
   db: ScopedDb,
@@ -22,18 +24,18 @@ export async function composeApplication(
   business: string,
   signer?: number,
 ): Promise<{ bytes: Uint8Array; sha256: string; answersSha256: string; pages: number; text: string[] }> {
-  const deal = await db.select("opportunities", "contact_id, custom").eq("id", opportunityId).maybeSingle();
+  const deal = await db.select("opportunities", "contact_id, company_id, custom").eq("id", opportunityId).maybeSingle();
   if (deal.error || !deal.data) throw failure("read the application's deal", deal.error?.code ?? "NOT_FOUND");
-  const { contact_id: contactId, custom } = deal.data as { contact_id: number | null; custom: Record<string, unknown> | null };
+  const { contact_id: contactId, company_id: companyId, custom } = deal.data as { contact_id: number | null; company_id: number | null; custom: Record<string, unknown> | null };
   const applicant = await db.select("contacts", CONTACT).eq("id", contactId as number).maybeSingle();
   if (applicant.error || !applicant.data) throw failure("read the applicant", applicant.error?.code ?? "NOT_FOUND");
   const person = applicant.data as ContactRow;
   let company: { name: string; domain: string | null; custom: Record<string, unknown> | null } | null = null; // F2-C1: the website is the domain
   let others: ContactRow[] = [];
-  if (person.company_id !== null) {
+  if (companyId !== null) {
     const [firm, people] = await Promise.all([
-      db.select("companies", "name, domain, custom").eq("id", person.company_id).maybeSingle(),
-      db.select("contacts", CONTACT).eq("company_id", person.company_id).neq("id", person.id).order("id"),
+      db.select("companies", "name, domain, custom").eq("id", companyId).maybeSingle(),
+      db.select("contacts", CONTACT).eq("company_id", companyId).neq("id", person.id).order("id"),
     ]);
     if (firm.error || people.error) throw failure("read the application's business", (firm.error ?? people.error)?.code);
     company = firm.data as typeof company;
@@ -50,7 +52,7 @@ export async function composeApplication(
   return {
     bytes,
     sha256: createHash("sha256").update(bytes).digest("hex"),
-    answersSha256: createHash("sha256").update(answersJson(answers)).digest("hex"),
+    answersSha256: createHash("sha256").update(answersJson(answers, signer)).digest("hex"),
     pages,
     text: applicationText(answers, business, signer),
   };

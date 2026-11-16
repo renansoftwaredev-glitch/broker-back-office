@@ -88,6 +88,7 @@ export type FundingExtra = {
   // deal's contact and its company's other contacts, for each owner's line and Ask
   unsigned: string | null;
   people: { id: number; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: unknown }[];
+  ownerAsks: { contact_id: number | null; approved_at: string | null }[]; // EN908 (M2): the owner_sign_ready approvals on the deal
 };
 
 // The funding deal page in look C (F1-6a, spec §17.1): the page loads the rows and builds the parts both layouts share; this reads the
@@ -109,7 +110,7 @@ export function FundingDealView(p: {
   next: { id: number; name: string; key: string; kind: string } | null;
   custom: Record<string, unknown>;
   fields: Field[];
-  links: { id: number; contact_id: number; created_at: string; state: string; document_requests: LinkRequest[] }[];
+  links: { id: number; contact_id: number; created_at: string; issued_at: string | null; state: string; document_requests: LinkRequest[] }[];
   grants: (GrantRow & { captured_at: string })[] | null; // null: no vault (never on a funding deal)
   hub: boolean;
   lenders: LenderForMatch[]; // the client's lenders with their criteria rows (the page's loadDealLenders)
@@ -162,7 +163,7 @@ export function FundingDealView(p: {
   // F2-C2: an owner's own link (another contact's, asking their signature) is theirs: its requests are never the file's items
   const fileLinks = p.links.filter((l) => l.contact_id === p.deal.contactId || !l.document_requests.some((q) => q.kind === "application"));
   const asked = bandRequests(fileLinks);
-  const owners = ownerRows(x?.people ?? [], x?.applications ?? [], p.links, p.deal.contactId);
+  const owners = ownerRows(x?.people ?? [], x?.applications ?? [], p.links, p.deal.contactId, x?.ownerAsks ?? []);
   const unsignedOthers = owners.filter((o) => !o.applicant && o.signedAt === null);
   const wanted = missingItems({
     product: typeof custom.product === "string" ? custom.product : null,
@@ -390,9 +391,9 @@ export function FundingDealView(p: {
                     <span className="min-w-0 text-sm break-words">{ownerLine(o, timeZone)}</span>
                     {!o.applicant && o.signedAt === null && askOwners &&
                       (o.email ? (
-                        <OwnerAsk opportunityId={p.dealId} owner={o} business={p.clientName} footer={x?.footer ?? null} copyLink={p.growth.demo || !p.hub} again={o.askedAt !== null} />
+                        <OwnerAsk opportunityId={p.dealId} owner={o} business={p.clientName} footer={x?.footer ?? null} copyLink={p.growth.demo || !p.hub} quiet />
                       ) : (
-                        <AppLink href={`/clients/${clientId}/contacts/${o.id}`} className="text-sm">
+                        <AppLink href={`/clients/${clientId}/contacts/${o.id}`} className="inline-flex items-center text-sm max-md:min-h-11">
                           Edit contact
                         </AppLink>
                       ))}

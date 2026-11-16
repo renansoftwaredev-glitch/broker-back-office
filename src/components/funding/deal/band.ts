@@ -100,7 +100,8 @@ export function missingBand(i: {
       const left = (i.owners ?? []).filter((o) => !o.applicant && o.signedAt === null);
       const can = i.canAskAgreement ?? i.canAsk;
       const line = `${list(left.map((o) => o.name))} ${left.length === 1 ? "has" : "have"} not signed the application`;
-      const owners = left.map((o) => ({ id: o.id, first: o.first, name: o.name, email: o.email, asked: o.askedAt !== null, line: `${o.name} has not signed the application · ${askState(o, day)}`, canAsk: can && o.email !== null }));
+      // EN908 (M4): each row says who and where it stands; the card's line says what is missing, once
+      const owners = left.map((o) => ({ id: o.id, first: o.first, name: o.name, email: o.email, asked: o.askedAt !== null, line: `${o.name} · ${askState(o, day)}`, canAsk: can && o.email !== null }));
       return { card: { id: item.key, title: item.title, line, ask: null, note: null, owners }, behind: null };
     }
     const stips = i.stips.filter((s) => (item.stipId !== null ? s.id === item.stipId : s.itemKey === item.key));
@@ -322,18 +323,33 @@ export const leftLive = <T extends AppRequest>(rows: T[]): T[] =>
 
 // ---------------------------------------------------------------- F2-C2: every owner with 20% or more (§6.3, §6.4)
 
-// `askedAt`: when their own link that still asks their signature was made (an open one); null for the applicant, whose link is the file's
+// `askedAt`: when they were asked (EN908 M2: their own open link that still asks their signature, once the server issued it, or a person's
+// approval of owner_sign_ready to them, whichever is newest); null for the applicant, whose link is the file's
 export type OwnerRow = { id: number; name: string; first: string; share: number; email: string | null; applicant: boolean; signedAt: string | null; askedAt: string | null };
 type Person = { id: number; first_name: string | null; last_name: string | null; email: string | null; phone?: string | null; custom: unknown };
-type OwnerLink = { contact_id: number; created_at: string; state: string; document_requests: { kind: string; status: string }[] };
+type OwnerLink = { contact_id: number; created_at: string; issued_at: string | null; state: string; document_requests: { kind: string; status: string }[] };
 
 /** The deal's owners who sign (ownerShare's 20% to 100%): the applicant first, then the others by id, each with when they signed or were asked. */
-export function ownerRows(people: Person[], applications: AppRequest[], links: OwnerLink[], applicantId: number | null): OwnerRow[] {
+export function ownerRows(
+  people: Person[],
+  applications: AppRequest[],
+  links: OwnerLink[],
+  applicantId: number | null,
+  approved: readonly { contact_id: number | null; approved_at: string | null }[] = [], // owner_sign_ready approvals on the deal
+): OwnerRow[] {
   const first = (dates: string[], newest = false) => dates.sort((a, b) => (newest ? Date.parse(b) - Date.parse(a) : Date.parse(a) - Date.parse(b)))[0] ?? null;
   const signedAt = (id: number) =>
     first(applications.filter((r) => r.status === "signed" && r.signed_at !== null && r.signing_signers.some((g) => g.contact_id === id && g.status === "signed")).map((r) => r.signed_at!));
   const askedAt = (id: number) =>
-    first(links.filter((l) => l.contact_id === id && l.state === "active" && l.document_requests.some((q) => q.kind === "application" && q.status !== "done")).map((l) => l.created_at), true);
+    first(
+      [
+        ...links
+          .filter((l) => l.contact_id === id && l.state === "active" && l.issued_at !== null && l.document_requests.some((q) => q.kind === "application" && q.status !== "done"))
+          .map((l) => l.issued_at!),
+        ...approved.filter((m) => m.contact_id === id && m.approved_at !== null).map((m) => m.approved_at!),
+      ],
+      true,
+    );
   return people
     .filter((p) => ownerShare(p.custom) !== null)
     .sort((a, b) => Number(b.id === applicantId) - Number(a.id === applicantId) || a.id - b.id)

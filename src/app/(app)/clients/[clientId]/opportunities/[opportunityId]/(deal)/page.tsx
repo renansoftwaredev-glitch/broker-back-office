@@ -75,7 +75,7 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
   const [links, texts, targets, all] = await Promise.all([
     supabase
       .from("document_links")
-      .select("id, contact_id, created_at, expires_at, revoked_at, source, document_requests(id, kind, position, title, status, reason, item_key, stip_id, created_at, received_at)")
+      .select("id, contact_id, created_at, issued_at, expires_at, revoked_at, source, document_requests(id, kind, position, title, status, reason, item_key, stip_id, created_at, received_at)")
       .match({ ...mine, opportunity_id: dealId })
       .order("created_at", { ascending: false })
       .order("position", { referencedTable: "document_requests" }),
@@ -139,7 +139,7 @@ async function fundingData(
 ) {
   const clientId = client.id;
   const mine = { client_id: clientId };
-  const [stated, stips, waiting, broker, location, signing, consents, held, reader, rules, people] = await Promise.all([
+  const [stated, stips, waiting, broker, location, signing, consents, held, reader, rules, people, asks] = await Promise.all([
     supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp").match({ ...mine, opportunity_id: dealId }),
     supabase.from("submission_stips").select("id, submission_id, item_key, phase, title, due_on, status, submissions!inner(opportunity_id)").match({ ...mine, "submissions.opportunity_id": dealId }).order("id"),
     supabase.from("client_messages").select("id, template, approved_at, due_at, item_keys").match({ ...mine, opportunity_id: dealId, status: "queued", approval: "person" }).order("id"),
@@ -165,6 +165,8 @@ async function fundingData(
           .match(mine)
           .or(companyId === null ? `id.eq.${contactId}` : `id.eq.${contactId},company_id.eq.${companyId}`)
           .order("id"),
+    // EN908 (M2): when each owner was asked, by a person's approval of owner_sign_ready to them
+    supabase.from("client_messages").select("contact_id, approved_at").match({ ...mine, opportunity_id: dealId, template: "owner_sign_ready", approval: "person" }),
   ]);
   return {
     stated: rows(stated, "load the offers' figures"),
@@ -178,6 +180,7 @@ async function fundingData(
     signedCopies: signedCopies(signing),
     unsigned: people ? unsignedOwners(rows(people, "load the owners"), signing) : null,
     people: people ? rows(people, "load the owners") : [], // F2-C2: each owner's line and Ask in the Apply phase and Missing
+    ownerAsks: rows(asks, "load the owners' asks"),
     consents,
     dnd: consents?.dnd ?? false,
     held: rows(held, "load what the deal's vault holds"),

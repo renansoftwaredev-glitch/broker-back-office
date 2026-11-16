@@ -213,10 +213,10 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
                   <li key={o.id} className="flex flex-col gap-2">
                     <p className="text-sm break-words">{o.line}</p>
                     {o.canAsk ? (
-                      <OwnerAsk opportunityId={ids.opportunity} owner={o} business={business} footer={footer} copyLink={copyLink} again={o.asked} />
+                      <OwnerAsk opportunityId={ids.opportunity} owner={o} business={business} footer={footer} copyLink={copyLink} quiet={o.asked} />
                     ) : (
                       o.email === null && (
-                        <AppLink href={`/clients/${ids.client}/contacts/${o.id}`} className="self-start text-sm">
+                        <AppLink href={`/clients/${ids.client}/contacts/${o.id}`} className="inline-flex items-center self-start text-sm max-md:min-h-11">
                           Edit contact
                         </AppLink>
                       )

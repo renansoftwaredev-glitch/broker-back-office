@@ -21,13 +21,13 @@ export type AskedOwner = { id: number; first: string; name: string; email: strin
  * gate sends. Where no client email can go (`copyLink`: a demo client, §16, or one without the lender hub), it asks and shows the owner's
  * link once with Copy link and the message to send from your own email or phone.
  */
-export function OwnerAsk({ opportunityId, owner, business, footer, copyLink, again = false }: {
+export function OwnerAsk({ opportunityId, owner, business, footer, copyLink, quiet = false }: {
   opportunityId: number;
   owner: AskedOwner;
   business: string; // the client's name, as the email says it
   footer: string | null; // the funding footer the email ends with; null: no business address yet
   copyLink: boolean;
-  again?: boolean; // already asked: the button reads the same, its look quieter
+  quiet?: boolean; // the outline style: on the Apply phase's list (EN908 M6), or once asked
 }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -76,7 +76,7 @@ export function OwnerAsk({ opportunityId, owner, business, footer, copyLink, aga
     <div className="flex flex-col gap-2">
       <Button
         type="button"
-        variant={again ? "outline" : "default"}
+        variant={quiet ? "outline" : "default"}
         aria-label={`Ask ${who} to add their details and sign`}
         disabled={busy}
         className="self-start max-md:h-11 max-md:w-full"

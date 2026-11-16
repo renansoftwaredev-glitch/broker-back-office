@@ -39,7 +39,7 @@ import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
 import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { formatPhone } from "@/lib/contacts/phone";
-import { applicationAnswers, applicationPdf, applicationText } from "@/lib/funding/application-pdf";
+import { answersJson, applicationAnswers, applicationPdf, applicationText } from "@/lib/funding/application-pdf";
 import { FUNDING_KINDS, homeSchema, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type FigureKey, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
@@ -803,7 +803,13 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
   );
   await upload(db, begun!.storage_path, await seal(dataKey, bytes, documentContext(begun!.id, "contract")));
   const signed = must(
-    await db.rpc("link_application_sign", { ...on, p_document_id: begun!.id, p_sha256: `\\x${createHash("sha256").update(bytes).digest("hex")}`, p_page_count: pages }),
+    await db.rpc("link_application_sign", {
+      ...on,
+      p_document_id: begun!.id,
+      p_sha256: `\\x${createHash("sha256").update(bytes).digest("hex")}`,
+      p_page_count: pages,
+      p_answers_sha256: `\\x${createHash("sha256").update(answersJson(answers)).digest("hex")}`, // C575, as the sign route keeps it (EN908 M9)
+    }),
     "sign the application",
   ) as { request_id: number; signer_id: number };
   // the text step 5 showed, kept with the request, as the sign route builds it (Task F1-11 part B, C479: signedApplicationText from the pure
