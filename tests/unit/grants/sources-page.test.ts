@@ -3,7 +3,7 @@
 // (formatMoney of microcents, a cost under a cent never shown as $0.00).
 import { describe, expect, it } from "vitest";
 import { costByWorkspace, costWords, monthStart } from "@/lib/grants/costs";
-import { errorWords, groupFailures, sourceStateView } from "@/lib/grants/sources";
+import { attentionCount, errorWords, groupFailures, type SourceRow, sourceStateView } from "@/lib/grants/sources";
 
 const synced = { status: "available", reason: null, errorCode: null, lastAttemptAt: "2026-11-14T07:30:00Z", retrieval: "official_api" } as const;
 
@@ -33,6 +33,24 @@ describe("sourceStateView", () => {
   it("staff entry is never synced", () => {
     expect(sourceStateView({ ...synced, retrieval: "staff_entry", lastAttemptAt: null }, { needsKey: false, keyPresent: false }))
       .toEqual({ tone: "neutral", words: "Entered by staff: no sync" });
+  });
+});
+
+// Phase 3 Task 3 fix round 1 (ruling T3-a): the header's "need attention" count leaves out the licensed database, a licence the owner may
+// never buy (spec §22 Q6); the Federal Audit Clearinghouse with no key still counts, as SAM.gov with no key does
+describe("attentionCount", () => {
+  const row = (key: string, o: Partial<SourceRow> & { needsKey?: boolean; keyPresent?: boolean } = {}) =>
+    ({ ...synced, needsKey: false, keyPresent: false, ...o, key });
+  it("warning and failing sources count; the licensed database never does", () => {
+    expect(attentionCount([
+      row("grants_gov"),
+      row("sam_listings", { needsKey: true }),
+      row("fac", { status: "unavailable", reason: "Key not set", lastAttemptAt: null, needsKey: true }),
+      row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" }),
+      row("nih_reporter", { status: "failing", errorCode: "http_500" }),
+      row("usaspending", { lastAttemptAt: null }),
+    ])).toBe(3);
+    expect(attentionCount([row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" })])).toBe(0);
   });
 });
 

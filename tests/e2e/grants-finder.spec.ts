@@ -123,6 +123,10 @@ test.describe.serial("grant finder", () => {
     await expect(page).toHaveURL(new RegExp(`${base}$`));
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Grant Finder");
+    // Phase 3 Task 3 fix round 1 (I1): a source the Finder does not list (the Federal Audit Clearinghouse, the licensed database: unavailable
+    // by design, no records) never puts a line on it
+    await expect(page.getByText(/Another source is (unavailable|failing)/)).toHaveCount(0);
+    await expect(page.getByText(/No licence/)).toHaveCount(0);
     await axe(page);
 
     await search(page, "rural bakery");

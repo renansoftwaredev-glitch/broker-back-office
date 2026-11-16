@@ -44,7 +44,9 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
   const unreadAsked = detailFiltered(query) && !query.unread;
   const [{ rows: found, total }, failing, wider] = await Promise.all([
     searchOpportunities(supabase, query, { agencyId: client.agency_id }),
-    supabase.from("grant_sources").select("key, status, status_reason").neq("status", "available").order("key").then((r) => rows(r, "load the grant sources")),
+    // only the sources the Finder lists (Phase 3 Task 3 fix round 1, I1): a source with no records here never puts a line on it
+    supabase.from("grant_sources").select("key, status, status_reason").in("key", Object.keys(SOURCE_NAMES)).neq("status", "available").order("key")
+      .then((r) => rows(r, "load the grant sources")),
     unreadAsked ? searchOpportunities(supabase, { ...query, unread: true, page: 1 }, { agencyId: client.agency_id }) : null,
   ]);
   const leftOut = wider ? wider.total - total : 0;

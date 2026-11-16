@@ -112,6 +112,13 @@ export function sourceStateView(s: SourceRow, key: { needsKey: boolean; keyPrese
   return { tone: "success", words: "Available" };
 }
 
+/**
+ * How many sources the Sources page header says need attention: those shown warning or failing. Never the licensed database, a licence the
+ * owner may never buy (ruling T3-a, spec §22 Q6); the Federal Audit Clearinghouse with no key counts, as SAM.gov with no key does.
+ */
+export const attentionCount = (sources: readonly (SourceRow & { key: string; needsKey: boolean; keyPresent: boolean })[]): number =>
+  sources.filter((s) => s.key !== "licensed_database" && ["warning", "danger"].includes(sourceStateView(s, s).tone)).length;
+
 export type FailedJobRow = { kind: string; attempts: number; last_error_code: string | null; finished_at: string | null; client_job: boolean };
 export type FailureGroup = { kind: string; code: string | null; clientJob: boolean; count: number; lastAt: string | null; attempts: number };
 

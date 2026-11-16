@@ -14,7 +14,7 @@ import { formatCount, formatDateTime, plural } from "@/lib/format";
 import { costWords } from "@/lib/grants/costs";
 import { loadSourcesView, type SourceView } from "@/lib/grants/data";
 import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
-import { errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
+import { attentionCount, errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -141,7 +141,7 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const { sources, failedJobs, costs, policy, operator } = await loadSourcesView(await createServerSupabase(), client.id, client.agency_id);
-  const attention = sources.filter((s) => ["warning", "danger"].includes(sourceStateView(s, s).tone)).length;
+  const attention = attentionCount(sources);
   const total = costs.reduce((sum, c) => sum + c.microcents, 0);
   const failures = groupFailures(failedJobs);
 

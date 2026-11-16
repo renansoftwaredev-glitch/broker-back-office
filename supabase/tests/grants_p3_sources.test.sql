@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(28);
+select plan(30);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -38,8 +38,8 @@ select is((select array_agg(key || ' ' || coverage || ' ' || retrieval || ' ' ||
   array['ca_grants_portal state open_data CA', 'nih_reporter federal official_api -', 'nsf_awards federal official_api -',
         'official_documents federal bulk_file -', 'usaspending federal official_api -'],
   'the five Phase 3 sources, each with its coverage, retrieval and state');
-select is((select allowed_hosts from grant_sources where key = 'official_documents'), array['www.ecfr.gov', 'www.govinfo.gov', 'law.cornell.edu'],
-  'official documents: the eCFR, govinfo.gov and the Cornell mirror (ruling P3-13)');
+select is((select allowed_hosts from grant_sources where key = 'official_documents'), array['www.ecfr.gov', 'www.govinfo.gov', 'www.law.cornell.edu'],
+  'official documents: the eCFR, govinfo.gov and the Cornell mirror on its real host (rulings P3-13, T3-b)');
 select is((select status || ': ' || status_reason || ' ' || needs_key from grant_sources where key = 'fac'), 'unavailable: Key not set true',
   'the Federal Audit Clearinghouse is unavailable: key not set');
 select is((select retrieval || ' ' || status || ': ' || status_reason from grant_sources where key = 'licensed_database'), 'licensed_feed unavailable: No licence',
@@ -60,6 +60,9 @@ select is((select approved_at from grant_sources where key = 'grants_gov'), null
 select is(array[private.grant_source_usable('grants_gov'), private.grant_source_usable('sam_listings'), private.grant_source_usable('staff')],
   array[true, true, true], 'the three Phase 2 sources stay usable with no approval');
 select throws_ok($$select private.grant_source_require('nih_reporter')$$, 'GR029', null, 'an unapproved source is refused with GR029');
+-- fix round 1 (M1): a missing key fails closed
+select is(private.grant_source_usable(null), false, 'no key is not usable');
+select throws_ok($$select private.grant_source_require(null)$$, 'GR029', null, 'no key is refused with GR029');
 
 -- ---------------------------------------------------------------- only the platform owner approves or registers (GR030)
 
@@ -110,10 +113,11 @@ select is(array[has_function_privilege('service_role', 'public.grant_source_usab
                 has_function_privilege('anon', 'public.grant_source_approve(text, text, text)', 'execute'),
                 has_function_privilege('authenticated', 'private.grant_source_usable(text)', 'execute')],
   array[true, false, true, false, false], 'the jobs'' wrapper is the service role''s; the writers are members''; the helper nobody''s');
-select is(array[has_column_privilege('service_role', 'public.grant_sources', 'status', 'update'),
-                has_column_privilege('service_role', 'public.grant_sources', 'approved_at', 'update'),
-                has_column_privilege('service_role', 'public.grant_sources', 'allowed_hosts', 'update')],
-  array[true, false, false], 'the service role records a sync''s state, never an approval or the hosts');
+-- fix round 1 (M4): exactly the six columns of a sync's state (a table-level grant would list every column here)
+select is((select array_agg(p.column_name::text order by p.column_name) from information_schema.column_privileges p
+           where p.table_schema = 'public' and p.table_name = 'grant_sources' and p.grantee = 'service_role' and p.privilege_type = 'UPDATE'),
+  array['last_attempt_at', 'last_error_code', 'last_success_at', 'records', 'status', 'status_reason'],
+  'the service role updates a sync''s state only, never an approval, the hosts or anything else');
 
 select * from finish();
 rollback;
