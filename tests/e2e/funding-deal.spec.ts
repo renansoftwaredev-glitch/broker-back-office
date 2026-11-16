@@ -123,7 +123,7 @@ test.describe.serial("the funding deal page as a route", () => {
     );
 
     // Offers: Example Capital's offer on Dana's link (F1-6b: its factor and an APR estimate as numbers, beside its words); Third Lender's
-    // recorded, waiting on two items asked of Dana
+    // recorded, waiting on two items asked of Dana (F2-1: it pays off a current advance, $8,400 of its $60,000)
     deals.offers = await seedDeal(clientId, {
       name: "Brightline expansion", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: { ...ASK, avg_monthly_deposits: 8_420_000, avg_daily_balance: 1_285_000, nsfs_90d: 2 }, ...DANA,
     });
@@ -135,9 +135,9 @@ test.describe.serial("the funding deal page as a route", () => {
     const harbor = submission(active, "offer");
     const bayview = submission(third, "stips_requested");
     localQuery(
-      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, holdback_text, expires_on, published_at, factor_rate, apr_bp, apr_basis) values
-        (${clientId}, ${deals.offers}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', 'None, fixed payment', current_date + 6, now() - interval '1 day', 1.32, 4599, 'estimate'),
-        (${clientId}, ${deals.offers}, ${bayview}, 6500000, 5497500, 8970000, null, '10% of deposits', null, '1.38 factor', '10% of deposits', current_date + 8, null, null, null, null) returning id`,
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, holdback_text, expires_on, published_at, factor_rate, apr_bp, apr_basis, lender_fees_cents, payoff_cents) values
+        (${clientId}, ${deals.offers}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', 'None, fixed payment', current_date + 6, now() - interval '1 day', 1.32, 4599, 'estimate', null, null),
+        (${clientId}, ${deals.offers}, ${bayview}, 6000000, 5040000, 8100000, null, '10% of deposits', null, '1.35 factor', '10% of deposits', current_date + 8, null, null, null, null, 120000, 840000) returning id`,
     );
     localQuery(
       `insert into public.submission_stips (client_id, submission_id, title, status) values (${clientId}, ${bayview}, 'Voided business check', 'asked_of_client'), (${clientId}, ${bayview}, 'Letter from the landlord', 'requested') returning id`,
@@ -302,6 +302,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(harbor).toContainText("Not stated by the lender: fees,"); // one line for what the lender leaves out (EN654 (i))
     const bayview = offers.getByRole("article", { name: "Offer from Third Lender (Demo)" });
     await expect(bayview).toContainText("Not shown to the client yet");
+    await expect(bayview).toContainText("Total cost (computed)$22,200 · $0.37 per $1"); // F2-1: $81,000 − $50,400 − the $8,400 payoff
     await expect(bayview.locator("summary", { hasText: "Publish to the client" })).toHaveCount(1); // today's publish, on its card
     await expect(offers.locator("summary", { hasText: "Record an offer: Third Lender (Demo)" })).toHaveCount(1);
     expect(claimProblems(await page.getByRole("main").innerText())).toEqual([]);

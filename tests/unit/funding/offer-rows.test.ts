@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor, offerCardRows } from "@/components/funding/deal/offer-rows";
 import { claimProblems } from "@/lib/funding/claims";
+import { LINK_COPY } from "@/lib/funding/link-copy";
+import { costPerDollar, offerView } from "@/lib/funding/offers";
 
 // F1-6b (spec §17.1 phase 5, §17.6 R5, R6, §18.2): an offer card's rows as the lender states them, a number over the lender's own words
 // ("as stated"), the computed total cost with its cost per $1, one line for what the lender leaves out, the fee and commission rows for
@@ -78,8 +80,17 @@ describe("the rows", () => {
       "Holdback: 12.5% (as stated: 12.5% of card sales)",
       "Paying early: No discount for paying early",
       "Personal guarantee: Yes",
-      "Total cost (computed): $20,400 · $0.34 per $1",
+      "Total cost (computed): $12,000 · $0.20 per $1", // F2-1: $79,200 − $58,800 − the $8,400 payoff
     ]));
+
+  // F2-1 (spec §4): $60,000, $1,200 fees, $8,400 payoff, $81,000 payback, $50,400 net
+  test("F2-1: an offer that pays off a current advance: the payoff is no cost; figures that do not add up show no figure", () => {
+    const payoff = figures({ lender_fees_cents: 120_000, payoff_cents: 840_000, total_repayment_cents: 8_100_000, net_disbursed_cents: 5_040_000 });
+    expect(said(payoff).rows.at(-1)).toBe("Total cost (computed): $22,200 · $0.37 per $1");
+    expect(said({ ...payoff, payoff_cents: 3_100_000 }).rows.at(-1)).toBe(
+      "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
+    );
+  });
 
   test("an APR the lender states; a total cost it does not allow", () => {
     expect(said(figures({ apr_bp: 3500, apr_basis: "stated" })).rows).toContain("APR: 35%");
@@ -117,6 +128,19 @@ test("under the cards: the most cash and the lowest total cost", () => {
   expect(comparisonLine(offers)).toBe("Most cash: Harbor, $58,800 · Lowest total cost: Pinecrest, $0.18 per $1");
   expect(comparisonLine([{ lender: "Harbor", netCents: null, costPerDollar: 0.3 }])).toBe("Lowest total cost: Harbor, $0.30 per $1");
   expect(comparisonLine([])).toBeNull();
+});
+
+test("F2-1: the line under the cards names the offer that pays off an advance as the lowest total cost when it is", () => {
+  const harbor = figures({ payoff_cents: 840_000, total_repayment_cents: 8_100_000, net_disbursed_cents: 5_040_000 }); // $0.37 per $1
+  const pinecrest = figures({ total_repayment_cents: 8_280_000 }); // $24,000: $0.40 per $1
+  const line = comparisonLine([harbor, pinecrest].map((f, i) => ({ lender: ["Harbor", "Pinecrest"][i]!, netCents: f.net_disbursed_cents, costPerDollar: costPerDollar(f)?.value ?? null })));
+  expect(line).toBe("Most cash: Pinecrest, $58,800 · Lowest total cost: Harbor, $0.37 per $1");
+});
+
+test("F2-1: offerView carries the fixed total cost to the client's link", () => {
+  const view = offerView({ ...figures({ payoff_cents: 840_000, total_repayment_cents: 8_100_000, net_disbursed_cents: 5_040_000 }), id: 1, lender: null, disclosure_document_id: null, client_choice: null, expired: false });
+  expect(view.figures.at(-1)).toEqual({ label: LINK_COPY.figureTotalCost, value: "$22,200.00" });
+  expect(view.stated.payoffCents).toBe(840_000);
 });
 
 test("every label and word passes the claims check", () => {
