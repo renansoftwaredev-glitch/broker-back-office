@@ -55,7 +55,7 @@ export const RENEWAL_WORDS = {
   start: "Start the renewal",
   open: "Open the renewal",
   confirmFirst: (lender: string) => `Confirm the balance with ${lender} first.`,
-  under: (lender: string) => `${lender}'s confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.`,
+  under: (lender: string) => `${cap(lender)}'s confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.`, // EN929: "the lender" too
   addPayback: "Add the payback to our funding's row under Current advances to see how far it is paid down.", // fix round 1 (I1)
 } as const;
 
@@ -67,7 +67,7 @@ export function paidDownLine(p: PaidDown | null, lender: string): string {
   if (p === null) return "There is no record of our funding's payments on this file.";
   if (p.basis === "estimate" && p.paid_pct !== null) return `About ${p.paid_pct}% paid down · an estimate from the offer's payments, not the lender's figure.`;
   if (p.basis === "confirmed" && p.balance_cents !== null) {
-    const said = `${lender} confirmed a ${money(p.balance_cents)} balance on ${dayWords(p.as_of)}.`;
+    const said = `${cap(lender)} confirmed a ${money(p.balance_cents)} balance on ${dayWords(p.as_of)}.`; // EN929: "the lender" without a funded submission
     return p.paid_pct === null ? said : `${p.paid_pct}% paid down · ${said}`;
   }
   if (p.basis === "paid_off") return `Paid off, ${dayWords(p.as_of)}.`;
@@ -140,20 +140,20 @@ export function renewalStep(s: {
 
 /**
  * The funded headline's renewal sentence and its action (null: nothing to say): the block for the step (#renewal); a call when the email
- * cannot go and the contact has a phone (fix round 1, M6: the action matches "Call Dana"); the renewal deal itself once started (M7).
+ * cannot go and the contact has a phone (fix round 1, M6: the action matches "Call Dana"), else words that match Start the renewal (fix round 2,
+ * EN929); the renewal deal itself once started (M7).
  */
 export function renewalHeadline(step: RenewalStep, who: string, phone: string | null): { next: string; action: HeadlineAction | null } | null {
   if (step.next === null) return null;
   if (!step.act) return { next: step.next, action: null };
+  if (step.primary === "start" && !phone) return { next: `Start the renewal once ${who} says yes.`, action: { key: "renewal", label: RENEWAL_WORDS.start } };
   const action: HeadlineAction =
     step.primary === "open"
       ? { key: "renewal_deal", label: RENEWAL_WORDS.open }
       : step.primary === "email"
         ? { key: "renewal", label: RENEWAL_WORDS.email(who) }
         : step.primary === "start"
-          ? phone
-            ? { key: "call", label: `Call ${who} · ${phone}` }
-            : { key: "renewal", label: RENEWAL_WORDS.start }
+          ? { key: "call", label: `Call ${who} · ${phone}` }
           : { key: "renewal", label: RENEWAL_WORDS.confirm };
   return { next: step.next, action };
 }

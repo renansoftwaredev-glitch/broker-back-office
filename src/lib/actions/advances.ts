@@ -87,7 +87,7 @@ async function advanceOf(supabase: Supabase, id: number) {
 export async function markAdvanceOpen(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ id: recordId() }), input);
-    const { data: row, error: readError } = await supabase.from("funding_advances").select("client_id, source, opportunity_id").eq("id", data.id).maybeSingle();
+    const { data: row, error: readError } = await supabase.from("funding_advances").select("client_id, source, opportunity_id, payback_cents").eq("id", data.id).maybeSingle();
     if (readError) throw dbFailure(readError, "check the advance");
     if (!row) throw fail("Advance not found.");
     await requireFundingClient(supabase, row.client_id, PACK_ONLY);
@@ -100,7 +100,8 @@ export async function markAdvanceOpen(input: { id: number }): Promise<ActionResu
     }
     const { data: rows, error } = await supabase
       .from("funding_advances")
-      .update({ status: "open", ...(fundedOn && { as_of: fundedOn }) })
+      // fix round 2 (EN929, 1): our row exactly as Mark funded left it: the payback as its balance (none without an offer), as of the funded day
+      .update({ status: "open", ...(row.source === "funded_here" && { balance_cents: row.payback_cents, ...(fundedOn && { as_of: fundedOn }) }) })
       .eq("id", data.id)
       .eq("status", "paid_off")
       .is("paid_off_offer_id", null)
