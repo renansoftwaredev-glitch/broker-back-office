@@ -75,14 +75,15 @@ export function monthlyLine(paymentCents: number | null, every: string | null): 
 const CHOICE_CLOSED: readonly string[] = ["declined", "withdrawn", "accepted", "funded"];
 // What a published offer's card offers staff for the client's choice: Record it (no choice yet, not past its expiry day in the client's
 // zone, its submission still open with the lender), Undo a staff-recorded one (until the lender's acceptance), or neither. The database
-// checks the same (offer_choice_record, offer_choice_undo).
+// checks the same (offer_choice_record, offer_choice_undo). Fix round 1 (EN883, M2): what they said marks a staff-recorded choice, even once
+// the member who recorded it is deleted.
 export function choiceAction(
-  o: { published: boolean; expires_on: string | null; client_choice: string | null; chosen_by: string | null },
+  o: { published: boolean; expires_on: string | null; client_choice: string | null; chosen_note: string | null },
   status: string,
   today: string,
 ): "record" | "undo" | null {
   if (!o.published) return null;
-  if (o.chosen_by !== null) return status === "accepted" || status === "funded" ? null : "undo";
+  if (o.chosen_note !== null) return status === "accepted" || status === "funded" ? null : "undo";
   return o.client_choice === null && !CHOICE_CLOSED.includes(status) && (o.expires_on === null || o.expires_on >= today) ? "record" : null;
 }
 
@@ -281,8 +282,8 @@ export const NO_DISCLOSURE_WORDS: Record<(typeof NO_DISCLOSURE_REASONS)[number],
   no_state_rule: "No state rule covers this product in the deal's state",
 };
 
-// FR47, as submission_set_status says it.
-export const CHOICE_FIRST = "Record the client's choice first: they choose the offer on their link.";
+// FR47: submission_set_status's refusal, in words that name both ways a choice is made (fix round 1, EN883, M3: the actions map it)
+export const CHOICE_FIRST = "Record the client's choice first: they choose the offer on their link, or press Record the client's choice after a call.";
 
 export const OFFER_WORDS = {
   answer: "Record the lender's answer",
@@ -349,9 +350,12 @@ export const OFFER_WORDS = {
   choiceNoteHint: "Like: said yes on the 2 pm call. Only your team sees this.",
   saveChoice: "Save the choice",
   choiceSaved: "Saved. The choice is on the offer and on the client's link.",
-  choseOnCall: "Chose this on a call · recorded by {by}, {on}",
-  saidNoOnCall: "Said no on a call · recorded by {by}, {on}",
-  undoChoice: "Undo",
+  // fix round 1 (EN883, I2): the chip one short line; who recorded it and when on a line by the button
+  choseOnCall: "Chose this on a call",
+  saidNoOnCall: "Said no on a call",
+  recordedBy: "Recorded from a call by {by}, {on}",
+  formerMember: "a former team member", // M2: the member who recorded it was deleted, or left the team
+  undoChoice: "Undo this choice",
   choiceUndone: "Undone. The client can choose on their link again.",
   notOnLink: "This offer is not on {first}'s link or has expired, so a choice cannot be recorded.",
   unsent: "It is on the client's link, but the email to them could not be queued. Send it again from this deal.",

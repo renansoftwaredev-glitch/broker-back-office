@@ -121,15 +121,14 @@ function OfferCard({ first, label, product, offer, offLink, open, submissionId, 
   const f = offer.figures;
   const waiting = !offer.published;
   const call = offer.call ?? null;
-  const onCall = (words: string) => (call ? words.replace("{by}", call.by).replace("{on}", call.on) : null);
   const [words, tone]: [string, ChipTone] = waiting
     ? [W.draft, "warning"]
     : offLink
       ? ["Off the link: declined or withdrawn", "neutral"]
       : offer.choice === "accepted"
-        ? [onCall(W.choseOnCall) ?? W.chose, "success"]
+        ? [call ? W.choseOnCall : W.chose, "success"]
         : offer.choice === "declined"
-          ? [onCall(W.saidNoOnCall) ?? W.turnedDown, "neutral"]
+          ? [call ? W.saidNoOnCall : W.turnedDown, "neutral"]
           : [`On ${who}'s link`, "success"];
   // the figures the lender states, then one line for the ones it does not (EN654 (i)); Total cost (computed) stays a row either way
   const { rows: stated, notStated } = offerCardRows({ ...NO_STATED, ...offer.stated, ...f });
@@ -172,6 +171,8 @@ function OfferCard({ first, label, product, offer, offLink, open, submissionId, 
             {offer.published && (
               <p className="meta">{offer.disclosure ? `${W.disclosure}: ${offer.disclosure}` : offer.reason ? `${W.noDisclosure}: ${offer.reason}` : W.noDisclosure}</p>
             )}
+            {/* fix round 1 (EN883, I2): who recorded a choice from a call and when, by Undo this choice; an address wraps anywhere */}
+            {offer.published && call && <p className="meta [overflow-wrap:anywhere]">{W.recordedBy.replace("{by}", call.by).replace("{on}", call.on)}</p>}
             {offer.published && offer.choiceAction && <ClientChoice offerId={offer.id} label={label} first={first} action={offer.choiceAction} />}
             {waiting && open && (
               <>

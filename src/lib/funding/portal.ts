@@ -237,7 +237,7 @@ const percent = (bp: number) => `${bp / 100}%`;
  * may be nothing to pay off, and no APR is ever worked out), and money in the page's one style ("$58,800"). The view holds no commission and
  * no money-grant figure, so none can show.
  */
-export function offerRows(offer: Pick<OfferView, "figures" | "stated">): OfferRow[] {
+export function offerRows(offer: Pick<OfferView, "figures" | "stated" | "monthly">): OfferRow[] {
   const s = offer.stated;
   const numbers: Record<string, string | null> = {
     [LINK_COPY.figureFees]: s.lenderFeesCents === null ? null : money(s.lenderFeesCents),
@@ -255,7 +255,8 @@ export function offerRows(offer: Pick<OfferView, "figures" | "stated">): OfferRo
     if (f.label === LINK_COPY.figureTerm) return [row(f.label, numberOverText(words, s.termText))]; // the months over the term as stated
     if (Object.hasOwn(numbers, f.label)) return [row(f.label, numberOverText(numbers[f.label]!, words))];
     // money the link worded with cents: "$60,000.00" reads "$60,000" (never the lender's own words, which stay as typed)
-    const shown = { label: f.label, value: MONEY_ROWS.includes(f.label) ? f.value.replace(/\.00$/, "") : f.value, asStated: null };
+    // F2-2a fix round 1 (EN883, M5): about a month under How often, by the payment rows
+    const shown = { label: f.label, value: MONEY_ROWS.includes(f.label) ? f.value.replace(/\.00$/, "") : f.value, asStated: f.label === LINK_COPY.figurePaymentFrequency ? offer.monthly : null };
     return [shown]; // the payoff is the link's own row, after the amount (F2-1 fix round 2)
   }).flatMap((r) =>
     // the APR right under the rate, only as the lender states it

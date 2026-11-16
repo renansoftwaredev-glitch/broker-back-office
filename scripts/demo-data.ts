@@ -1089,7 +1089,7 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
           lender: "Example Capital (Demo)",
           product: "Term loan",
           offer: {
-            amount_cents: 3_000_000, net_disbursed_cents: 2_940_000, total_repayment_cents: 3_690_000, payment_cents: 307_500, payment_frequency: "Monthly",
+            amount_cents: 3_000_000, net_disbursed_cents: 2_940_000, total_repayment_cents: 3_690_000, payment_cents: 307_500, payment_frequency: "Monthly", payment_every: "monthly",
             term_months: 12, term_text: "12 months", rate_text: "24.9% APR (demo figure)", apr_bp: 2490, apr_basis: "stated",
             lender_fees_cents: 60_000, fees_text: "Origination fee, 2% of the amount (demo figure)", personal_guarantee: true,
             expires_on: addDays(today, 10), basis_amount_cents: 3_000_000,
@@ -1099,7 +1099,7 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
           lender: "Sample Funding (Demo)",
           product: "Merchant cash advance",
           offer: {
-            amount_cents: 3_000_000, net_disbursed_cents: 2_925_000, total_repayment_cents: 3_990_000, payment_cents: 28_500, payment_frequency: "Each business day",
+            amount_cents: 3_000_000, net_disbursed_cents: 2_925_000, total_repayment_cents: 3_990_000, payment_cents: 28_500, payment_frequency: "Each business day", payment_every: "daily",
             term_months: 7, term_text: "About 7 months", rate_text: "1.33 factor (demo figure)", factor_rate: 1.33, apr_bp: 5120, apr_basis: "estimate",
             holdback_bp: 1000, holdback_text: "10% of daily card sales (demo figure)", lender_fees_cents: 75_000, fees_text: "Underwriting fee (demo figure)",
             personal_guarantee: false, expires_on: addDays(today, 12), basis_amount_cents: 3_000_000, // no advance to pay off: no payoff figure

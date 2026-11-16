@@ -102,15 +102,16 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
 }
 
 // The form's fields: the offers columns as the lender states them (null is blank, "not stated"). F2-2a (F-2 spec §9.2): What the lender
-// offers, open, in the order a client reads an offer; the rest folded under More from the lender, the lender's own words last.
+// offers, open, in the order a client reads an offer; the rest folded under More from the lender, the lender's own words last. Fix round 1
+// (EN883, I1): each figure's hint says what it means in plain words, for the co-owner who fills this form.
 const MONEY = [
-  ["amount", "Amount", "amount_cents", "In dollars"],
-  ["lender_fees", "Lender fees", "lender_fees_cents", "In dollars"],
-  ["payoff", W.payoff, "payoff_cents", "In dollars"], // C566 (1): the staff screens' one name for it
+  ["amount", "Amount", "amount_cents", "What the lender offers, before its fees."],
+  ["lender_fees", "Lender fees", "lender_fees_cents", "What the lender keeps out of the amount."],
+  ["payoff", W.payoff, "payoff_cents", "What this offer pays to close an advance the business already has."], // C566 (1): the staff screens' one name
   // F2-1, EN868: the cash after the fees and the payoff, which the total cost takes off the payback; Mark funded's words (fix round 1)
   ["net_disbursed", MONEY_WORDS.net, "net_disbursed_cents", MONEY_WORDS.netHint],
-  ["total_repayment", "Total repayment or purchased amount", "total_repayment_cents", "In dollars"],
-  ["payment", "Payment amount", "payment_cents", "In dollars"],
+  ["total_repayment", "Total payback", "total_repayment_cents", "Everything the business pays back. A cash advance may call it the purchased amount."],
+  ["payment", "Payment amount", "payment_cents", "One payment, as the lender states it."],
 ] as const;
 const percentText = (bp: number | null | undefined) => (bp == null ? "" : String(bp / 100));
 // In the lender's words: the term as stated (F1-2b), then the lender's text for its rate, holdback, fees, paying early and collateral
@@ -118,13 +119,14 @@ const WORDS = [
   ["rate_text", "Rate or factor, as stated", 2000],
   ["holdback_text", "Holdback, as stated", 2000],
   ["fees_text", "Fees, as stated", 2000],
-  ["prepayment_text", "Prepayment terms, as stated", 2000],
-  ["collateral_text", "Collateral or UCC, as stated", 2000],
+  ["prepayment_text", "Paying early, as stated", 2000],
+  ["collateral_text", "Collateral or lien (UCC), as stated", 2000],
 ] as const;
 // the folded fields: a refusal on one opens the fold, so the field in error shows and takes focus
 const FOLDED = ["factor_rate", "apr", "apr_basis", "holdback_percent", "personal_guarantee", "term_text", ...WORDS.map(([name]) => name)];
-const GROUP = "flex min-w-0 flex-col gap-3";
-const LEGEND = "mb-1 text-sm font-semibold";
+// fix round 1 (EN883, M8): a group's heading reads as a heading, not as a field's label, with room above it
+const GROUP = "mt-2 flex min-w-0 flex-col gap-3";
+const LEGEND = "mb-2 text-base font-semibold";
 
 export function OfferForm({ submissionId, offer }: { submissionId: number; offer: OfferRow | null }) {
   const router = useRouter();
@@ -226,15 +228,19 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       <Collapsible flat title={W.moreFromLender} open={FOLDED.some((name) => fieldErrors[name]) || undefined}>
         <div className="flex flex-col gap-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <TextField label="Factor rate" inputMode="decimal" {...field("factor_rate")} defaultValue={n?.factor_rate == null ? "" : String(n.factor_rate)} hint="From 1 to 10, like 1.35" />
-            <TextField label="APR" inputMode="decimal" {...field("apr")} defaultValue={percentText(n?.apr_bp)} hint="As a percent, like 45.99" />
+            <TextField label="Factor rate" inputMode="decimal" {...field("factor_rate")} defaultValue={n?.factor_rate == null ? "" : String(n.factor_rate)} hint="What each $1 costs: 1.35 means $1.35 back for each $1. Like 1.35." />
+            <TextField label="APR" inputMode="decimal" {...field("apr")} defaultValue={percentText(n?.apr_bp)} hint="The yearly rate, only as the lender states it. Like 45.99." />
             <SelectField label={W.aprCalls} {...field("apr_basis")} defaultValue={n?.apr_basis ?? ""}>
               <option value="">Not stated</option>
               <option value="stated">APR</option>
               <option value="estimate">An APR estimate</option>
             </SelectField>
-            <TextField label="Holdback" inputMode="decimal" {...field("holdback_percent")} defaultValue={percentText(n?.holdback_bp)} hint="As a percent, like 12.5" />
-            <SelectField label="Personal guarantee" {...field("personal_guarantee")} defaultValue={f?.personal_guarantee === true ? "yes" : f?.personal_guarantee === false ? "no" : ""}>
+            <TextField label="Holdback" inputMode="decimal" {...field("holdback_percent")} defaultValue={percentText(n?.holdback_bp)} hint="The share of daily card sales the lender takes. Like 12.5." />
+            <SelectField
+              label="Personal guarantee"
+              {...field("personal_guarantee")}
+              hint="Whether the owner is personally on the hook if the business does not pay."
+              defaultValue={f?.personal_guarantee === true ? "yes" : f?.personal_guarantee === false ? "no" : ""}>
               <option value="">Not stated</option>
               <option value="yes">Yes</option>
               <option value="no">No</option>

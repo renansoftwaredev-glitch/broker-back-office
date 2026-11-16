@@ -84,6 +84,9 @@ const statusSchema = z
     if (v.status === "declined" && v.decline_code === null) ctx.addIssue({ code: "custom", path: ["decline_code"], message: "Choose why the lender declined" });
   });
 
+// submission_set_status's own words for FR47, said as CHOICE_FIRST (fix round 1, EN883, M3)
+const CHOICE_FIRST_SAID = "Record the client's choice first: they choose the offer on their link.";
+
 // Records the lender's answer on a sent submission. A decline carries its reason code; accepted needs the client's choice on their link
 // first (FR47); the moves the database refuses are said in status words.
 export async function setSubmissionStatus(input: {
@@ -100,7 +103,7 @@ export async function setSubmissionStatus(input: {
       p_status: data.status,
       p_decline_code: (data.status === "declined" ? data.decline_code : null) as string, // the generated type cannot say null
     });
-    if (error?.code === "22023") throw fail(error.message === CHOICE_FIRST ? CHOICE_FIRST : `This submission cannot go from ${statusWords(sub.status)} to ${statusWords(data.status)}.`);
+    if (error?.code === "22023") throw fail(error.message === CHOICE_FIRST_SAID ? CHOICE_FIRST : `This submission cannot go from ${statusWords(sub.status)} to ${statusWords(data.status)}.`);
     if (error) throw dbFailure(error, "save the answer");
     return { ok: true, data: { id: data.submission_id } };
   });

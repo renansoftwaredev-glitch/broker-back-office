@@ -148,13 +148,17 @@ export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; 
   );
 }
 
-function Lines({ lines }: { lines: ScopeLine[] }) {
+// `notes`: a line under a row's value, by the row's label (F2-2a fix round 1, EN883 M5: about a month under How often)
+function Lines({ lines, notes = {} }: { lines: ScopeLine[]; notes?: Record<string, string | null> }) {
   return (
     <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
       {lines.map((line) => (
         <div key={line.label} className="contents">
           <dt className="text-muted-foreground">{line.label}</dt>
-          <dd className="font-medium">{line.value}</dd>
+          <dd className="font-medium">
+            {line.value}
+            {notes[line.label] && <span className="meta block font-normal">{notes[line.label]}</span>}
+          </dd>
         </div>
       ))}
     </dl>
@@ -355,9 +359,8 @@ function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { off
       )}
       {!offer.expired && (
         <>
-          {cheque ? <OfferLines rows={offerRows(offer)} /> : <Lines lines={offer.figures} />}
-          {/* F2-2a: about a month, from the payment and How often, an estimate that says so */}
-          {offer.monthly && <p className="text-sm">{offer.monthly}</p>}
+          {/* F2-2a: about a month, from the payment and How often, an estimate that says so, under How often (fix round 1, M5) */}
+          {cheque ? <OfferLines rows={offerRows(offer)} /> : <Lines lines={offer.figures} notes={{ [LINK_COPY.figurePaymentFrequency]: offer.monthly }} />}
           <p className="meta">{LINK_COPY.computedNote}</p>
           {fee && <p className="border-t pt-3 text-sm">{fee}</p>}
         </>
