@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(264);
+select plan(267);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -415,7 +415,7 @@ select lives_ok($$select submission_package(deal, l1, 'Term loan', null, 'api', 
   'a withdrawn submission is closed');
 reset role;
 update lenders set bans_double_funding = null where id = (select l1 from fx);
-update submissions set status = 'packaged' where channel in ('portal', 'email');
+update submissions set status = 'packaged' where id in (select s1 from s union all select s2 from s);
 create temp table s3 as select (select id from submissions where channel = 'api') as id;
 grant select on s3 to authenticated;
 
@@ -523,8 +523,23 @@ select is((select status || ':' || (submitted_at is null) from submissions where
 -- C572: L1's earlier packages on deal are all closed now (s1 funded, s2 declined, s3 withdrawn), so it may have another
 select is((select array_agg(status order by id) from submissions where opportunity_id = (select deal from fx) and lender_id = (select l1 from fx)),
   array['funded', 'declined', 'withdrawn'], 'the lender''s packages on the deal are funded, declined and withdrawn');
+select lives_ok($$select submission_set_status(submission_package(deal, l1, 'Term loan', null, 'portal', false), 'withdrawn', null) from fx$$,
+  'once the lender''s earlier packages are closed, another is allowed (withdrawn again at once)');
+-- C572, cards (fix round 1, EN892): one package per issuer and card, as one authorization per issuer and card, so a card lender's open
+-- package for one issuer leaves room for another issuer, never a second for the same one
+reset role;
+select pg_temp.grant_auth('app_card_a', 'application', (select jsonb_build_object('opportunity_id', deal, 'lender_names', '["Example Capital (Demo)"]'::jsonb,
+  'product', 'Business credit card', 'issuer', 'Issuer A') from fx));
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer A', 'portal', false) from fx$$, 'a card package for Issuer A');
 select lives_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer B', 'portal', false) from fx$$,
-  'a card package for Issuer B: once the lender''s earlier packages are closed, another is allowed (C572)');
+  'a card package for Issuer B while the same lender''s Issuer A package is open');
+select throws_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer B', 'portal', false) from fx$$, 'CR042',
+  'This lender already has a package open on this deal. Find it in its row.', '... and a second for Issuer B while its first is open is refused');
+-- the card rows below are Issuer B's alone
+reset role;
+delete from submissions where issuer = 'Issuer A';
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select throws_ok($$select submission_set_status(id, 'offer', null) from submissions where product = 'Business credit card'$$,
   '22023', null, 'a package not yet sent has no decision');
 select throws_ok($$select submission_set_status(id, 'declined', 'credit') from submissions where product = 'Business credit card'$$,

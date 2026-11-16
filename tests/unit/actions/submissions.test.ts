@@ -105,9 +105,22 @@ describe("packageSubmissions", () => {
     expect(fake.all("rpc.package_check").map((c) => (c.payload as { p_lender_id: number }).p_lender_id)).toEqual([5, 7]);
   });
 
+  test("fix round 1 of Q-1 (EN892): a card lender's open package for one issuer leaves room for another issuer, never a second for the same one", async () => {
+    const card = { ...press, product: "Business credit card" };
+    fake.ok("submissions.select", [{ lender_id: 5, issuer: "Issuer A", status: "packaged" }]);
+    fake.ok("rpc.package_check", passes);
+    fake.ok("rpc.submission_package", 64);
+    expect(await packageSubmissions({ ...card, lenders: [{ lender_id: 5, channel: "portal", issuer: "Issuer B" }] })).toEqual({ ok: true, data: { results: [made(5, 64)] } });
+    expect(await packageSubmissions({ ...card, lenders: [{ lender_id: 5, channel: "portal", issuer: "Issuer A" }] })).toEqual({
+      ok: true,
+      data: { results: [{ lender_id: 5, id: null, problems: [SEND_WORDS.alreadyOpen], why: "open" }] },
+    });
+    expect(fake.all("rpc.package_check").map((c) => (c.payload as { p_issuer: string }).p_issuer)).toEqual(["Issuer B"]);
+  });
+
   test("C572: a second press at the same moment that the database refuses (CR042) is the lender's open-package line, in F2-2b's words", async () => {
     fake.ok("rpc.package_check", passes);
-    fake.failOnce("rpc.submission_package", failure("CR042", "This lender already has a package open on this deal. Find it in its row."));
+    fake.failOnce("rpc.submission_package", failure("CR042", "duplicate"));
     expect(await packageSubmissions(one)).toEqual({
       ok: true,
       data: { results: [{ lender_id: 5, id: null, problems: ["This lender already has a package open on this deal. Find it in its row."], why: "open" }] },
