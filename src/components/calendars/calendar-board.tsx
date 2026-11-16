@@ -1,6 +1,7 @@
 "use client";
 
 import { Bookmark, ChevronLeft, ChevronRight, Globe, Plus, Settings, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FilterForm } from "@/components/filter-form";
@@ -31,10 +32,21 @@ import { filterChoices, LIST_WORDS, parseStatusValue, statusChoices, type Status
 import type { CalendarBoardData } from "@/lib/data/calendar-board";
 import { addDays, daysBetween } from "@/lib/time";
 import { cn } from "cn";
-import { AppointmentPanel } from "./appointment-panel";
-import { BookDialog, type BookContext, type MoveTarget } from "./book-dialog";
+import type { BookContext, MoveTarget } from "./book-dialog";
 import { Agenda, MonthGrid, statusChip, TimeGrid } from "./calendar-grid";
 import { Modal, openModal } from "./shared";
+
+// Task P-1 (EN867): the panel and the Book dialog open only on a click, so their code (about 1,000 lines) loads then, not with the page. Each
+// has its own `loading`, so its Suspense boundary is its own and never the page's. The panel's first open says "Loading…" in its own frame
+// (appointment-panel.tsx's aside); the dialog opens once loaded (the top layer, so nothing moves, and focus stays on what opened it).
+const AppointmentPanel = dynamic(() => import("./appointment-panel").then((m) => m.AppointmentPanel), {
+  loading: () => (
+    <aside className="flex min-w-0 flex-col gap-4 bg-card p-5 max-md:px-4 xl:border-l max-xl:border-t">
+      <p role="status" className="meta">Loading…</p>
+    </aside>
+  ),
+});
+const BookDialog = dynamic(() => import("./book-dialog").then((m) => m.BookDialog), { loading: () => null });
 
 // The Calendar page (Task R5a-3): the header (Calendar settings for owners and admins, Book appointment), the toolbar (Today, back, the
 // range, forward, its count, Day / Week / Month / List), the filters (calendars and people as chips; on a phone two choices; the List view's
