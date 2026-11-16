@@ -104,27 +104,46 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
   };
 }
 
+// The deal's application signing requests (C433, C428), each signer by position (EN890 M5): the funding view's Apply phase, and the signed
+// copies the packages list and the readiness card counts (F2-2b).
+const applicationRequests = async (supabase: Supabase, clientId: number, dealId: number) =>
+  rows(
+    await supabase
+      .from("signing_requests")
+      .select("id, status, signed_at, sent_by, sent_at, contact_id, created_at, signed_document_id, signing_signers(contact_id, status, name)")
+      .match({ client_id: clientId, opportunity_id: dealId, purpose: "funding_application" })
+      .order("id")
+      .order("position", { referencedTable: "signing_signers" }),
+    "load the application",
+  );
+
 // F1-6b: what the funding deal page reads beyond F1-6a's rows (spec §14.3, §15.2, §16.4, §17.1): the offers' new figures, the stips with
 // their items and phases, the approved messages still waiting (Cancel reminders), the footer the Send dialog shows, the application's
 // signing requests (C433, C428), the contact's consents and Do not disturb from F1-1's loader (C414; F1-2g gave it dnd, so the page reads
 // no contact_dnd of its own: Task F1-10, EN729), the items the deal's vault holds (C463: deal_items_held, item keys only, whatever the
 // member's own vault grant), and with the vault grant the reader's rows (row-level security gives anyone else none, G1); with the money
 // grant the commission rules. Each through the member's own session. F2-2b (F-2 spec §9.3): the signed application copies every package
-// lists, and the deal's contact and its company's other contacts, for the 20%+ owners who have not signed.
-async function fundingData(supabase: Supabase, client: { id: number; name: string }, dealId: number, contactId: number | null, companyId: number | null, vault: boolean, money: boolean) {
+// lists, and the deal's contact and its company's other contacts, for the 20%+ owners who have not signed. The application's signing
+// requests are the page's own read (applicationRequests), which the readiness card reads too (fix round 1, EN890 I2).
+async function fundingData(
+  supabase: Supabase,
+  client: { id: number; name: string },
+  dealId: number,
+  contactId: number | null,
+  companyId: number | null,
+  applications: ReturnType<typeof applicationRequests>,
+  vault: boolean,
+  money: boolean,
+) {
   const clientId = client.id;
   const mine = { client_id: clientId };
-  const [stated, stips, waiting, broker, location, applications, consents, held, reader, rules, people] = await Promise.all([
+  const [stated, stips, waiting, broker, location, signing, consents, held, reader, rules, people] = await Promise.all([
     supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp").match({ ...mine, opportunity_id: dealId }),
     supabase.from("submission_stips").select("id, submission_id, item_key, phase, title, due_on, status, submissions!inner(opportunity_id)").match({ ...mine, "submissions.opportunity_id": dealId }).order("id"),
     supabase.from("client_messages").select("id, template, approved_at, due_at, item_keys").match({ ...mine, opportunity_id: dealId, status: "queued", approval: "person" }).order("id"),
     supabase.from("broker_profiles").select("legal_name, dba, address, phone").match(mine).maybeSingle(),
     supabase.from("locations").select("phone").match(mine).order("id").limit(1).maybeSingle(),
-    supabase
-      .from("signing_requests")
-      .select("id, status, signed_at, sent_by, sent_at, contact_id, created_at, signed_document_id, signing_signers(contact_id, status, name)")
-      .match({ ...mine, opportunity_id: dealId, purpose: "funding_application" })
-      .order("id"),
+    applications,
     contactId === null ? null : loadFundingConsents(supabase, clientId, contactId),
     supabase.rpc("deal_items_held", { p_opportunity_id: dealId }),
     vault
@@ -145,7 +164,6 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
           .or(companyId === null ? `id.eq.${contactId}` : `id.eq.${contactId},company_id.eq.${companyId}`)
           .order("id"),
   ]);
-  const signing = rows(applications, "load the application");
   return {
     stated: rows(stated, "load the offers' figures"),
     stips: rows(stips, "load the conditions"),
@@ -252,6 +270,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // Task P-1 (EN867): the timeline, the invoices' plans and the reads started at the top join this round, as none of it needs them.
   const powersP = vault ? getClientPowers(clientId) : null;
   const lendersP = vault ? lenderHubP.then((hub) => (hub ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null)) : null;
+  // the application's signing requests: the funding view's and the readiness card's (fix round 1, EN890 I2); awaited by both, so a failure
+  // surfaces there
+  const applicationsP = lenderDeal ? applicationRequests(supabase, clientId, id) : null;
+  applicationsP?.catch(() => {});
   const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding] = await Promise.all([
     // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
     timelineMessages(supabase, historyRows),
@@ -306,7 +328,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       : null,
     readinessContact === null
       ? null
-      : Promise.resolve(lendersP).then((dl) => loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(dl?.submissions ?? [], dl?.lenders ?? [], documents))),
+      : Promise.all([lendersP, applicationsP]).then(([dl, apps]) =>
+          loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(dl?.submissions ?? [], dl?.lenders ?? [], documents, signedCopies(apps ?? []))),
+        ),
     proposals && proposal && proposal.proposal_versions.length > 0 ? loadOffer(supabase, client.agency_id) : null,
     // the contact's newest business credit deal, where the tradelines and the business bureau score the readiness card reads are kept
     // (Task 98-3 review m1: its blockers link there from another deal)
@@ -319,7 +343,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           .limit(1)
       : null,
     // the funding deal page's new data (F1-6b), the contact line's consent from F1-1's loader among it (C414)
-    lenderDeal && powersP ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, deal.company_id, p.vault, p.money)) : null,
+    lenderDeal && powersP && applicationsP
+      ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, deal.company_id, applicationsP, p.vault, p.money))
+      : null,
   ]);
   const creditDeal = creditRows ? (rows(creditRows, "load the business credit deal")[0]?.id ?? null) : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));

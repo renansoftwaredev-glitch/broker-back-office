@@ -3,7 +3,8 @@
 import { z } from "zod";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
-import { CARD_PRODUCTS, PACKAGE_CHANNELS, type PackageChannel } from "@/lib/funding/submissions";
+import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
+import { CARD_PRODUCTS, PACKAGE_CHANNELS, type PackageChannel, SEND_WORDS } from "@/lib/funding/submissions";
 import { requireModule } from "@/lib/plans/entitlements";
 import { ActionError, attempt, begin, dbFailure, fail, recordId, type Supabase } from "./common";
 import type { ActionResult } from "./result";
@@ -32,33 +33,14 @@ async function fundingOnly(supabase: Supabase, of: { opportunity_id: number } | 
   return data.client_id;
 }
 
-const target = z
-  .object({
-    opportunity_id: recordId(),
-    lender_id: recordId(),
-    product: z.enum(FUNDING_PRODUCTS, { error: "Choose the product from the list" }),
-    issuer: z.string().trim().max(120, "Use 120 characters or fewer").nullish().transform((v) => v || null),
-    // the deal's card_product flag (package_check treats such a deal as a card too); it only words the error, the database decides
-    card: z.boolean().optional(),
-  })
-  // one application authorization per card issuer (package_check matches it), so a card package names its issuer
-  .refine((v) => !(CARD_PRODUCTS.includes(v.product) || v.card) || v.issuer !== null, { path: ["issuer"], message: CARD_ISSUER });
-
-const packageSchema = target.and(
-  z.object({
-    channel: z.enum(PACKAGE_CHANNELS, { error: "Choose the lender portal or email" }),
-    stacking_ack: z.boolean({ error: "Say whether you acknowledge the stacking" }),
-  }),
-);
-
 const target22023 = (error: { code?: string }, what: string) =>
   error.code === "22023" ? fail("Choose one of this client's lenders and a funding product.") : dbFailure(error, what);
 
 type Target = { opportunity_id: number; lender_id: number; product: string; issuer: string | null };
-type CheckInput = Target & { card?: boolean };
 type Problem = { code: string; message: string };
 
-// The check and the package themselves, for one lender: the one-lender actions and the press share them.
+// The check and the package themselves, for one lender (fix round 1, EN890 M6: the press is their one caller; the one-lender actions went
+// with the one-lender form).
 async function runCheck(supabase: Supabase, t: Target): Promise<{ ok: boolean; problems: Problem[] }> {
   const { data: check, error } = await supabase.rpc("package_check", {
     p_opportunity_id: t.opportunity_id,
@@ -82,26 +64,6 @@ async function runPackage(supabase: Supabase, t: Target & { channel: PackageChan
   });
   if (error) throw target22023(error, "make the package");
   return id;
-}
-
-// What is missing before this deal goes to this lender, in words (the database adds one open task per problem).
-export async function checkPackage(input: CheckInput): Promise<ActionResult<{ ok: boolean; problems: Problem[] }>> {
-  return attempt(async () => {
-    const { data, supabase } = await begin(target, input);
-    const clientId = await fundingOnly(supabase, data);
-    if (clientId !== null) await requireModule(clientId, "lender_hub");
-    return { ok: true, data: await runCheck(supabase, data) };
-  });
-}
-
-// Packages the submission: CR022 (the check did not pass, or a stacking situation was not acknowledged) shows its own message.
-export async function packageSubmission(input: CheckInput & { channel: PackageChannel; stacking_ack: boolean }): Promise<ActionResult<{ id: number }>> {
-  return attempt(async () => {
-    const { data, supabase } = await begin(packageSchema, input);
-    const clientId = await fundingOnly(supabase, data);
-    if (clientId !== null) await requireModule(clientId, "lender_hub");
-    return { ok: true, data: { id: await runPackage(supabase, data) } };
-  });
 }
 
 const pressSchema = z
@@ -129,7 +91,9 @@ const pressSchema = z
     });
   });
 
-export type PressResult = { lender_id: number; id: number | null; problems: string[] }; // id: the submission packaged
+// id: the submission packaged. why, when it was not: "check" (package_check's problems, each also a task on the deal), "open" (a package is
+// already open for that lender on this deal) or "refused" (the database refused it: its message)
+export type PressResult = { lender_id: number; id: number | null; problems: string[]; why: "check" | "open" | "refused" | null };
 
 // F2-2b (F-2 spec §9.3): several lenders in one press. Today's check and package run for each lender in the order given, one after
 // another (each locks the deal); each stands alone, so a lender that fails says why in words (the check's problems, each also a task, or the
@@ -145,19 +109,29 @@ export async function packageSubmissions(input: {
     const { data, supabase } = await begin(pressSchema, input);
     const clientId = await fundingOnly(supabase, data);
     if (clientId !== null) await requireModule(clientId, "lender_hub");
+    // fix round 1 (EN890, I1): a lender with a submission open on this deal gets no second package
+    // shortcut: read once before the press, so two presses at the same moment can both pass it; the full guard belongs in submission_package
+    // under its deal lock, in a later SQL task
+    const { data: existing, error } = await supabase.from("submissions").select("lender_id, status").eq("opportunity_id", data.opportunity_id);
+    if (error) throw dbFailure(error, "read the deal's submissions");
+    const open = new Set((existing ?? []).filter((s) => !CLOSED_STATUSES.includes(s.status)).map((s) => s.lender_id));
     const results: PressResult[] = [];
     for (const l of data.lenders) {
+      if (open.has(l.lender_id)) {
+        results.push({ lender_id: l.lender_id, id: null, problems: [SEND_WORDS.alreadyOpen], why: "open" });
+        continue;
+      }
       const t = { opportunity_id: data.opportunity_id, lender_id: l.lender_id, product: data.product, issuer: l.issuer };
       try {
         const check = await runCheck(supabase, t);
         results.push(
           check.ok
-            ? { lender_id: l.lender_id, id: await runPackage(supabase, { ...t, channel: l.channel, stacking_ack: data.stacking_ack }), problems: [] }
-            : { lender_id: l.lender_id, id: null, problems: check.problems.map((p) => p.message) },
+            ? { lender_id: l.lender_id, id: await runPackage(supabase, { ...t, channel: l.channel, stacking_ack: data.stacking_ack }), problems: [], why: null }
+            : { lender_id: l.lender_id, id: null, problems: check.problems.map((p) => p.message), why: "check" },
         );
       } catch (error) {
         if (!(error instanceof ActionError)) throw error;
-        results.push({ lender_id: l.lender_id, id: null, problems: [error.result.error] });
+        results.push({ lender_id: l.lender_id, id: null, problems: [error.result.error], why: "refused" });
       }
     }
     return { ok: true, data: { results } };

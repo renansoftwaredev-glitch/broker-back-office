@@ -58,6 +58,7 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
   const [refreshing, startRefresh] = useTransition();
   const dialog = useRef<HTMLDialogElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (press) openModal(dialog);
   }, [press]);
@@ -76,14 +77,28 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
     dialog.current?.close();
     openPackage(submissionId);
   };
-  // a closed dialog gives focus back to the bar's button; once that has gone (nothing ticked now), to the bar itself
+  // a closed dialog gives focus back to the bar's button; once that has gone (nothing ticked now), to the bar itself, after the page has
+  // read the new packages in; fix round 1 (EN890, M4): when every lender left was packaged, the bar goes too, so to the heading of the
+  // phase the panel sits in
+  const refocus = useRef(false);
+  const focusBack = () => {
+    if (document.activeElement !== document.body) return; // the person has moved on
+    (bar.current ?? root.current?.closest("section")?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]"))?.focus();
+  };
   const closed = () => {
     setPress(null);
-    if (document.activeElement === document.body) bar.current?.focus();
+    if (document.activeElement !== document.body) return;
+    if (refreshing) refocus.current = true;
+    else focusBack();
   };
+  useEffect(() => {
+    if (refreshing || !refocus.current) return;
+    refocus.current = false;
+    focusBack();
+  }, [refreshing]);
   let rank = 0;
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={root} className="flex flex-col gap-3">
       <p className="meta">{MATCH_WORDS.lead}</p>
       {next && (
         <div className="flex flex-col gap-1 text-sm">

@@ -70,13 +70,16 @@ export const SEND_WORDS = {
   press: (n: number) => `Package for ${plural(n, "lender")}`,
   product: (product: string) => `Product: ${product}`,
   lead: "Each lender gets a package of its own. Choose how each one goes; nothing is sent from here.",
-  others: (name: string) => `${name} bans double funding and this press sends the file to other lenders too`,
+  others: (name: string) => `${name} bans double funding and this file is going to other lenders too`,
   ackNeeded: "Tick I acknowledge to package with the stacking above.",
   package: "Package",
   made: (made: number, of: number) => `Packaged for ${made} of ${of}`,
   notPackaged: "not packaged",
   next: "Send each package from your mailbox or the lender's portal, then press Mark submitted on its row.",
-  fix: "Each missing item is also a task on this deal. Clear it, then tick that lender and package it again.",
+  // fix round 1 (EN890, M2): the task sentence only after the check's own problems (package_check adds a task for each)
+  tasks: "Each missing item is also a task on this deal.",
+  again: "Clear it, then package that lender again.",
+  alreadyOpen: "This lender already has a package open on this deal. Find it in its row.",
   close: "Done",
 } as const;
 
@@ -164,9 +167,10 @@ export function matchRows(
 // A lender a package can go to from this deal: one you work with, that the deal may fit, with no open submission here and no decline.
 export const sendable = (row: MatchRow) => row.canSubmit && row.result.kind !== "excluded" && row.openStatus === null && !row.declined;
 
-// F2-2b: one press's lenders in the order they are packaged, and its stacking sentences (one tick covers them). submission_package sees
-// stacking for a lender that bans double funding once another submission is open, so those go last: the acknowledgement is then recorded
-// on their package, where the stacking is. Such a lender in a press of several needs the tick even with no stacking on the deal yet.
+// F2-2b: one press's lenders in the order they are packaged, and its stacking sentences (one tick covers them). A lender that bans double
+// funding needs the tick in a press of several, even with no stacking on the deal yet, and those lenders go last. Whether a package records
+// the acknowledgement is the database's rule (submission_package records it only when it sees stacking for that lender: positions on the
+// deal, or another open submission), so when every ticked lender bans double funding, the first one's package records none.
 export function pressRows(rows: MatchRow[]) {
   const ordered = [...rows].sort((a, b) => Number(a.bansDoubleFunding) - Number(b.bansDoubleFunding));
   const stacking = ordered.flatMap((r) => r.stacking ?? (r.bansDoubleFunding && rows.length > 1 ? SEND_WORDS.others(r.name) : []));
@@ -186,18 +190,20 @@ export const requiredDocuments = (lenders: LenderRules[], lenderId: number, prod
 // The lender the readiness card judges debt-to-income, minimum income and documents against (Task 15 carry): the lender of the deal's
 // newest open submission (`submissions` newest first), with its stated rules for that submission's product. Its documents are not judged
 // (ready null) when it lists none; otherwise they are ready when every listed class has a stored file on the deal, and the missing ones are
-// named by label. null when no submission is open.
+// named by label. null when no submission is open. Fix round 1 (EN890, I2): a contract counts only as a signed application copy
+// (`signed`), as in the package.
 export function chosenLender(
   submissions: { lender_id: number; product: string; status: string }[],
   lenders: LenderRules[],
   stored: { id: number; class: string; file_name: string; status: string }[],
+  signed: readonly SignedCopy[],
 ) {
   const open = submissions.find((s) => !CLOSED_STATUSES.includes(s.status));
   const lender = open && lenders.find((l) => l.id === open.lender_id);
   if (!open || !lender) return null;
   const rule = lender.criteria.find((c) => c.product === open.product);
   const required = requiredDocuments(lenders, open.lender_id, open.product);
-  const { missing } = packageDocuments(stored, required);
+  const { missing } = packageDocuments(stored, required, signed);
   return {
     lender: { id: lender.id, name: lender.name, max_dti_bp: rule?.max_dti_bp ?? null, min_annual_income_cents: rule?.min_annual_income_cents ?? null },
     documents: { ready: required.length === 0 ? null : missing.length === 0, missing },
@@ -236,8 +242,13 @@ export function packageAnswers(p: {
 export type SignedCopy = { documentId: number; name: string | null };
 
 // The deal's signed application requests (the page reads only purpose funding_application, never the Fee Agreement), each its copy.
+// fix round 1 (EN890, M5): a copy names every signer it has, "and" between them.
 export const signedCopies = (requests: { status: string; signed_document_id: number | null; signing_signers: { name: string | null }[] }[]): SignedCopy[] =>
-  requests.flatMap((r) => (r.status === "signed" && r.signed_document_id !== null ? [{ documentId: r.signed_document_id, name: r.signing_signers[0]?.name ?? null }] : []));
+  requests.flatMap((r) => {
+    if (r.status !== "signed" || r.signed_document_id === null) return [];
+    const names = r.signing_signers.flatMap((s) => (s.name ? [s.name] : []));
+    return [{ documentId: r.signed_document_id, name: names.length > 0 ? AND.format(names) : null }];
+  });
 
 // The deal's stored files a lender reads, by label, and the lender's required classes (lender_criteria.required_documents for the product)
 // with no stored file, by label. F2-2b (I11): every package lists each signed application copy, by who signed it; a contract reaches a

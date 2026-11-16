@@ -6,7 +6,7 @@ import { Modal } from "@/components/calendars/shared";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
-import { packageSubmissions } from "@/lib/actions/submissions";
+import { packageSubmissions, type PressResult } from "@/lib/actions/submissions";
 import {
   channelWords, MATCH_WORDS, type MatchRow, PACKAGE_CHANNEL_LABELS, PACKAGE_CHANNELS, PACKAGE_WORDS, type PackageChannel, pressRows, SEND_WORDS,
 } from "@/lib/funding/submissions";
@@ -14,7 +14,8 @@ import {
 const box = "size-4 shrink-0 accent-primary";
 const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
 
-export type PressLine = { lenderId: number; name: string; channel: PackageChannel; id: number | null; problems: string[] }; // id: the package
+// id: the package; why: what refused it (PressResult)
+export type PressLine = { lenderId: number; name: string; channel: PackageChannel; id: number | null; problems: string[]; why: PressResult["why"] };
 
 // F2-2b (F-2 spec §9.3): the several-lenders dialog. The deal's product; each ticked lender with its channel (its own first) and, for a
 // card, its issuer; one stacking tick when any lender needs it (pressRows); Package. The server checks and packages each lender on its
@@ -60,7 +61,7 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
     setLines(
       ordered.map((r, i) => {
         const result = done.results.find((x) => x.lender_id === r.lenderId);
-        return { lenderId: r.lenderId, name: r.name, channel: lenders[i]!.channel, id: result?.id ?? null, problems: result?.problems ?? [] };
+        return { lenderId: r.lenderId, name: r.name, channel: lenders[i]!.channel, id: result?.id ?? null, problems: result?.problems ?? [], why: result?.why ?? null };
       }),
     );
     onPackaged(done.results.flatMap((x) => (x.id === null ? [] : [x.lender_id])));
@@ -128,12 +129,15 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
 }
 
 // The press's result, the one list the person works from: which lenders were packaged and how each goes (Open the package), which were
-// not and why, in words, and the next step. Its heading takes focus when it shows.
+// not and why, in words, and the next step. Its heading takes focus when it shows. Fix round 1 (EN890, M2): "also a task" only after the
+// check's own problems; a package already open says where it is on its own line, so it adds no step.
 export function PressResults({ lines, refreshing, onOpen, onClose }: { lines: PressLine[]; refreshing: boolean; onOpen: (submissionId: number) => void; onClose: () => void }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   const made = lines.filter((l) => l.id !== null).length;
+  const again = lines.some((l) => l.why === "check" || l.why === "refused");
+  const tasks = lines.some((l) => l.why === "check");
   return (
     <section aria-labelledby={`${id}-made`} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
       <h3 ref={heading} id={`${id}-made`} tabIndex={-1} className="font-heading text-lg leading-6 font-semibold">
@@ -177,7 +181,7 @@ export function PressResults({ lines, refreshing, onOpen, onClose }: { lines: Pr
         ))}
       </ul>
       {made > 0 && <p className="text-sm">{SEND_WORDS.next}</p>}
-      {made < lines.length && <p className="meta">{SEND_WORDS.fix}</p>}
+      {again && <p className="meta">{tasks ? `${SEND_WORDS.tasks} ${SEND_WORDS.again}` : SEND_WORDS.again}</p>}
       <div>
         <Button type="button" variant="outline" onClick={onClose} className="max-md:h-11 max-md:w-full">
           {SEND_WORDS.close}
