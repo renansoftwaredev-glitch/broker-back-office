@@ -297,7 +297,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(offers).toContainText("$58,800most cash to Dana, from Example Capital (Demo)");
     const harbor = offers.getByRole("article", { name: "Offer from Example Capital (Demo)" });
     await expect(harbor).toContainText("On Dana's link");
-    await expect(harbor).toContainText("Net to client$58,800");
+    await expect(harbor).toContainText(`${MONEY_WORDS.net}$58,800`); // F2-1 fix round 2: one name for the net
     await expect(harbor).toContainText("Total cost (computed)$20,400");
     await expect(harbor).toContainText("Not stated by the lender: fees,"); // one line for what the lender leaves out (EN654 (i))
     const bayview = offers.getByRole("article", { name: "Offer from Third Lender (Demo)" });
@@ -305,6 +305,11 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(bayview).toContainText("Total cost (computed)$22,200 · $0.37 per $1"); // F2-1: $81,000 − $50,400 − the $8,400 payoff
     await expect(bayview.locator("summary", { hasText: "Publish to the client" })).toHaveCount(1); // today's publish, on its card
     await expect(offers.locator("summary", { hasText: "Record an offer: Third Lender (Demo)" })).toHaveCount(1);
+    // F2-1 (EN868, fix round 2): the offer form's net field, renamed, with its hint
+    const recordSummary = offers.locator("summary", { hasText: "Record an offer: Third Lender (Demo)" });
+    await recordSummary.click();
+    await expect(recordSummary.locator("xpath=..").getByLabel(MONEY_WORDS.net, { exact: true })).toHaveAccessibleDescription(MONEY_WORDS.netHint);
+    await recordSummary.click();
     expect(claimProblems(await page.getByRole("main").innerText())).toEqual([]);
     await noSideways(page);
     await axe(page);

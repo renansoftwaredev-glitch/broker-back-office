@@ -259,6 +259,7 @@ describe("F1-6b: the new records", () => {
       ],
     }).facts;
     expect(facts.offers.map((o) => o.costPerDollar)).toEqual([0.34, null, 0.37, null]);
+    expect(facts.offers.map((o) => o.netCents)).toEqual([5_880_000, 5_880_000, 5_040_000, null]); // fix round 2 (EN876): Most cash skips Seaside
   });
 
   test("the reader's facts reach the headline as they are", () => {

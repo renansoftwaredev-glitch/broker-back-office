@@ -20,13 +20,15 @@ import { readFileSync } from "node:fs";
 import { globSync } from "node:fs";
 import { POST as offersRoute } from "@/app/(public)/d/[token]/offers/route";
 import { SubmissionsPanel, type SubmissionRow } from "@/components/funding/submissions-panel";
+import { OfferForm, type OfferRow } from "@/components/funding/offer-form";
+import { MONEY_WORDS } from "@/lib/funding/money";
 import { openDataKey, signedDownload } from "@/lib/vault/server";
 import { LinkPage } from "@/components/funding/link-page";
 import { askClientForStip, askClientForStips, deleteStip, publishOffer, saveOffer, saveStip, setSubmissionStatus } from "@/lib/actions/offers";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import {
-  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, costPerDollar, DECLINE_CODE_WORDS, figuresDoNotAddUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
+  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, costPerDollar, DECLINE_CODE_WORDS, figuresDoNotAddUp, netIfAddsUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
   STIP_STATUS_WORDS, stipDeletable,
 } from "@/lib/funding/offers";
 import { LINK_COPY } from "@/lib/funding/templates";
@@ -69,24 +71,30 @@ test("no total cost unless both figures it needs are stated", () => {
 
 // F2-1 (funding F-2 spec §4): an offer that pays off a current advance: $60,000, $1,200 fees, $8,400 payoff, $81,000 payback, $50,400 net
 const PAYOFF: OfferFigures = { ...NONE, amount_cents: 6_000_000, lender_fees_cents: 120_000, net_disbursed_cents: 5_040_000, total_repayment_cents: 8_100_000, payoff_cents: 840_000 };
+// fix round 2 (EN876): the rows as staff read them and as the client's link reads them (offerView)
+const staffRows = (offers: OfferFigures[]) => comparisonRows(offers, OFFER_WORDS.figuresDoNotAddUp, MONEY_WORDS.net);
+const linkRows = (offers: OfferFigures[]) => comparisonRows(offers, LINK_COPY.figuresChecking, LINK_COPY.figureNetDisbursed);
+const STAFF_LINE = "The lender's figures do not add up. Check the amount, fees, payoff, payback and cash received.";
 
 test("F2-1: total cost takes off the payoff of a current advance; cost per $1 is worked out on it", () => {
   expect(computedTotalCost(PAYOFF)).toEqual({ value: 2_220_000, label: "computed" }); // not the $30,600 shown before
   expect(costPerDollar(PAYOFF)).toEqual({ value: 0.37, label: "computed" });
-  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, payoff_cents: null })).toEqual({ value: 3_060_000, label: "computed" }); // no payoff: today's result
+  expect(computedTotalCost({ ...PAYOFF, payoff_cents: null })).toEqual({ value: 3_060_000, label: "computed" }); // no payoff: today's result
   expect(computedTotalCost({ ...MCA, payoff_cents: null })).toEqual({ value: 1_150_000, label: "computed" });
 });
 
 test("F2-1: a negative total cost gives null, and so does a missing payback or net, payoff or not", () => {
-  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_100_000 })).toBeNull(); // $81,000 − $50,400 − $31,000 < 0
-  expect(costPerDollar({ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_100_000 })).toBeNull();
-  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_060_000 })).toEqual({ value: 0, label: "computed" });
+  expect(computedTotalCost({ ...PAYOFF, total_repayment_cents: 5_800_000 })).toBeNull(); // $58,000 − $50,400 − $8,400 < 0
+  expect(costPerDollar({ ...PAYOFF, total_repayment_cents: 5_800_000 })).toBeNull();
+  expect(figuresDoNotAddUp({ ...PAYOFF, total_repayment_cents: 5_800_000 })).toBe(true);
+  expect(computedTotalCost({ ...PAYOFF, total_repayment_cents: 5_880_000 })).toEqual({ value: 0, label: "computed" });
   expect(computedTotalCost({ ...PAYOFF, total_repayment_cents: null })).toBeNull();
   expect(computedTotalCost({ ...PAYOFF, net_disbursed_cents: null })).toBeNull();
 });
 
-// F2-1, EN868: the net is the cash to the business after the lender's fees and any payoff; checked when the amount, the fees and the net
-// are stated (a payoff not stated counts as 0), else the payoff fix would show a net typed before the payoff as a cheaper offer
+// F2-1, EN868: the net is the cash received after the lender's fees and any payoff. §4's check, with the amount, the fees, the payoff and
+// the net all stated: the net is the amount less the fees and the payoff; else the payoff fix would show a net typed before the payoff as a
+// cheaper offer
 test("F2-1, EN868: the consistent case: the net is the amount less the fees and the payoff, so $22,200 and $0.37", () => {
   expect(PAYOFF.amount_cents! - PAYOFF.lender_fees_cents! - PAYOFF.payoff_cents!).toBe(PAYOFF.net_disbursed_cents);
   expect(computedTotalCost(PAYOFF)).toEqual({ value: 2_220_000, label: "computed" });
@@ -98,11 +106,40 @@ test("F2-1, EN868: a net typed before the payoff ($58,800 with an $8,400 payoff)
   expect(computedTotalCost(early)).toBeNull(); // not the $13,800 that would show the client a cheaper offer
   expect(costPerDollar(early)).toBeNull();
   expect(figuresDoNotAddUp(early)).toBe(true);
-  expect(comparisonRows([early]).at(-1)!.values).toEqual([LINK_COPY.figuresDoNotAddUp]);
-  // a payoff not stated counts as 0: the net must then be the amount less the fees
-  expect(computedTotalCost({ ...early, payoff_cents: null, total_repayment_cents: 7_920_000 })).toEqual({ value: 2_040_000, label: "computed" });
-  expect(computedTotalCost({ ...PAYOFF, payoff_cents: null })).toBeNull(); // $50,400 is not $60,000 less $1,200
-  expect(computedTotalCost({ ...PAYOFF, payoff_cents: 0 })).toBeNull();
+  expect(staffRows([early]).at(-1)!.values).toEqual([STAFF_LINE]);
+  expect(computedTotalCost({ ...PAYOFF, payoff_cents: 0 })).toBeNull(); // a payoff stated as 0: $50,400 is not $60,000 less $1,200
+});
+
+test("F2-1 fix round 2: §4's check is skipped when any of the four is not stated", () => {
+  expect(computedTotalCost({ ...PAYOFF, payoff_cents: null })).toEqual({ value: 3_060_000, label: "computed" }); // no payoff
+  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, net_disbursed_cents: 5_000_000 })).toEqual({ value: 2_260_000, label: "computed" }); // no fees
+  expect(computedTotalCost({ ...PAYOFF, amount_cents: null, net_disbursed_cents: 5_880_000 })).toEqual({ value: 1_380_000, label: "computed" }); // no amount
+  expect(figuresDoNotAddUp({ ...PAYOFF, payoff_cents: null })).toBe(false);
+});
+
+// EN876's ruling: with the amount, the net and the payoff stated, the net and the payoff together are never more than the amount, whatever
+// the fees (they are never below 0), so a net typed before the payoff is caught with the fees blank too
+test("F2-1 fix round 2: a net and payoff together over the amount do not add up, fees stated or not", () => {
+  const noFees = { ...PAYOFF, lender_fees_cents: null, net_disbursed_cents: 5_880_000 }; // $58,800 + $8,400 > $60,000
+  expect(figuresDoNotAddUp(noFees)).toBe(true);
+  expect(computedTotalCost(noFees)).toBeNull(); // not $13,800
+  expect(costPerDollar(noFees)).toBeNull();
+  expect(computedTotalCost({ ...noFees, net_disbursed_cents: 5_160_000 })).toEqual({ value: 2_100_000, label: "computed" }); // exactly $60,000
+});
+
+test("F2-1 fix round 2: a payoff larger than the amount, a net equal to the amount with no fees, a zero amount with a payoff", () => {
+  const larger = { ...NONE, amount_cents: 6_000_000, payoff_cents: 7_000_000, net_disbursed_cents: 0, total_repayment_cents: 8_100_000 };
+  expect(figuresDoNotAddUp(larger)).toBe(true);
+  expect(computedTotalCost(larger)).toBeNull();
+  expect(computedTotalCost({ ...larger, lender_fees_cents: 0 })).toBeNull();
+  const whole = { ...NONE, amount_cents: 6_000_000, lender_fees_cents: 0, payoff_cents: 0, net_disbursed_cents: 6_000_000, total_repayment_cents: 7_800_000 };
+  expect(computedTotalCost(whole)).toEqual({ value: 1_800_000, label: "computed" });
+  expect(costPerDollar(whole)).toEqual({ value: 0.3, label: "computed" });
+  expect(computedTotalCost({ ...whole, payoff_cents: null })).toEqual({ value: 1_800_000, label: "computed" });
+  const zero = { ...NONE, amount_cents: 0, payoff_cents: 840_000, net_disbursed_cents: 0, total_repayment_cents: 1_000_000 };
+  expect(figuresDoNotAddUp(zero)).toBe(true);
+  expect(computedTotalCost(zero)).toBeNull();
+  expect(costPerDollar(zero)).toBeNull();
 });
 
 // F2-1 fix round 1 (EN873, concern 4): the net check applies only when there is a total to show
@@ -110,24 +147,45 @@ test("F2-1 fix round 1: with no payback there is no total to check, so the row s
   const noPayback = { ...PAYOFF, net_disbursed_cents: 5_880_000, total_repayment_cents: null }; // its net check would fail
   expect(figuresDoNotAddUp(noPayback)).toBe(false);
   expect(computedTotalCost(noPayback)).toBeNull();
-  expect(comparisonRows([noPayback]).at(-1)!.values).toEqual([null]); // the screens say LINK_COPY.notComputed
+  expect(staffRows([noPayback]).at(-1)!.values).toEqual([null]); // the screens say LINK_COPY.notComputed
 });
 
-test("F2-1, EN868: a missing fees value skips the check (and so does a missing amount)", () => {
-  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, net_disbursed_cents: 5_880_000 })).toEqual({ value: 1_380_000, label: "computed" });
-  expect(computedTotalCost({ ...PAYOFF, amount_cents: null, net_disbursed_cents: 5_880_000 })).toEqual({ value: 1_380_000, label: "computed" });
-  expect(figuresDoNotAddUp({ ...PAYOFF, lender_fees_cents: null, net_disbursed_cents: 5_880_000 })).toBe(false);
+// fix round 2 (EN876, minor 4): "Most cash" skips an offer whose figures do not add up
+test("F2-1 fix round 2: the net that Most cash reads is null for figures that do not add up", () => {
+  expect(netIfAddsUp(PAYOFF)).toBe(5_040_000);
+  expect(netIfAddsUp({ ...PAYOFF, net_disbursed_cents: 5_880_000 })).toBeNull();
+  expect(netIfAddsUp({ ...PAYOFF, total_repayment_cents: null, net_disbursed_cents: 5_880_000 })).toBe(5_880_000); // no total: nothing to check
 });
 
-test("F2-1, EN868: the offer form asks for the cash to the business, after the lender's fees and any payoff", () => {
+test("F2-1 fix round 2: the offer form and the staff offer list call the net Cash received (net), with its hint", () => {
   const sub: SubmissionRow = {
     id: 61, lender: "Example Capital (Demo)", product: "Merchant cash advance", channel: "portal", status: "offer", packaged: "Oct 10, 2026", sent: "Oct 10, 2026",
-    pack: null, decline: null, clocks: [], stips: [], offers: [],
+    pack: null, decline: null, clocks: [], stips: [],
+    offers: [{ id: 9, figures: PAYOFF, basis_amount_cents: null, published: true, choice: null, disclosure: null, reason: null }],
   };
-  const html = renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme", answers: [], canOpen: true, rows: [sub], disclosures: [], names: { business: "B", firstName: "R" } }));
-  expect(textOf(html)).toContain("Cash to the business (net)");
-  expect(textOf(html)).toContain("What lands in the business's bank account, after the lender's fees and any payoff.");
-  expect(textOf(html)).not.toContain("Net disbursed");
+  const text = textOf(renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme", answers: [], canOpen: true, rows: [sub], disclosures: [], names: { business: "B", firstName: "R" } })));
+  expect(MONEY_WORDS.net).toBe("Cash received (net)");
+  expect(MONEY_WORDS.netHint).toBe("What lands in the bank account, after the lender's fees and any payoff.");
+  expect(text).toContain(`${MONEY_WORDS.net} $50,400.00`); // the staff offer list, as staff name it
+  expect(text).toContain(MONEY_WORDS.netHint); // the form's field
+  for (const words of ["Net disbursed", LINK_COPY.figureNetDisbursed, "business's"]) expect(text).not.toContain(words);
+});
+
+// fix round 2 (EN876, important 4): the form works out the figures as typed and warns under the net field; it never refuses them
+test("F2-1 fix round 2: the offer form warns under the net when the figures do not add up, and only then", () => {
+  const row = (figures: OfferFigures): OfferRow => ({
+    id: 3, figures, stated: { lender_fees_cents: figures.lender_fees_cents, payoff_cents: figures.payoff_cents, factor_rate: null, holdback_bp: null, term_text: null, apr_bp: null, apr_basis: null },
+    basis_amount_cents: null, published: false, choice: null, disclosure: null, reason: null,
+  });
+  const html = (figures: OfferFigures) => renderToStaticMarkup(createElement(OfferForm, { submissionId: 61, offer: row(figures) }));
+  const warned = html({ ...PAYOFF, net_disbursed_cents: 5_880_000 });
+  const text = textOf(warned);
+  expect(text.indexOf(STAFF_LINE)).toBeGreaterThan(text.indexOf(MONEY_WORDS.netHint)); // under the net field
+  expect(text.indexOf(STAFF_LINE)).toBeLessThan(text.indexOf("Total repayment or purchased amount"));
+  expect(textOf(warned.match(/<p role="status"[^>]*>[^<]*<\/p>/g)!.join(" "))).toContain(STAFF_LINE); // said politely, as it changes
+  expect(warned).not.toContain('aria-invalid="true"'); // a warning, not a refusal
+  expect(textOf(html(PAYOFF))).not.toContain(STAFF_LINE);
+  expect(textOf(renderToStaticMarkup(createElement(OfferForm, { submissionId: 61, offer: null })))).not.toContain(STAFF_LINE);
 });
 
 test("F2-1: cost per $1 is rounded to the cent, half up (G3)", () => {
@@ -137,14 +195,25 @@ test("F2-1: cost per $1 is rounded to the cent, half up (G3)", () => {
 });
 
 test("F2-1: figures that give a negative total cost show no figure, and say so", () => {
-  const rows = comparisonRows([{ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_100_000 }, PAYOFF, NONE]);
-  expect(rows.at(-1)!.values).toEqual([LINK_COPY.figuresDoNotAddUp, "$22,200.00", null]);
-  expect(LINK_COPY.figuresDoNotAddUp).toBe("The lender's figures do not add up. Check the payback, the net and the payoff.");
-  expect(claimProblems(LINK_COPY.figuresDoNotAddUp)).toEqual([]);
+  const rows = staffRows([{ ...PAYOFF, total_repayment_cents: 5_800_000 }, PAYOFF, NONE]);
+  expect(rows.at(-1)!.values).toEqual([STAFF_LINE, "$22,200.00", null]);
+  // fix round 2 (EN876, important 1): §4's text, staff words (not link copy)
+  expect(OFFER_WORDS.figuresDoNotAddUp).toBe(STAFF_LINE);
+  expect(Object.hasOwn(LINK_COPY, "figuresDoNotAddUp")).toBe(false);
+  expect(claimProblems(OFFER_WORDS.figuresDoNotAddUp)).toEqual([]);
+});
+
+// fix round 2 (EN876, minor 5): every view that shows the total also lists the payoff, after the amount, when an offer states one
+test("F2-1 fix round 2: the rows list the payoff when an offer states one", () => {
+  const rows = linkRows([PAYOFF, MCA]);
+  expect(rows.map((r) => r.label).slice(0, 3)).toEqual([LINK_COPY.figureAmount, LINK_COPY.figurePayoff, LINK_COPY.figureNetDisbursed]);
+  expect(rows.find((r) => r.label === LINK_COPY.figurePayoff)!.values).toEqual(["$8,400.00", LINK_COPY.notStated]);
+  expect(linkRows([MCA]).some((r) => r.label === LINK_COPY.figurePayoff)).toBe(false);
+  expect(staffRows([PAYOFF]).map((r) => r.label).slice(0, 3)).toEqual([LINK_COPY.figureAmount, LINK_COPY.figurePayoff, MONEY_WORDS.net]);
 });
 
 test("the comparison keeps the lender's text unchanged and says not stated for a missing figure", () => {
-  const rows = comparisonRows([MCA, NONE]);
+  const rows = linkRows([MCA, NONE]);
   const at = (label: string) => rows.find((r) => r.label === label)!;
   expect(at(LINK_COPY.figureHoldback).values).toEqual(["10% of daily card sales", LINK_COPY.notStated]);
   expect(at(LINK_COPY.figureRate).values).toEqual(["1.20 factor", LINK_COPY.notStated]);
@@ -154,14 +223,14 @@ test("the comparison keeps the lender's text unchanged and says not stated for a
   expect(at(LINK_COPY.figureTerm).values).toEqual([LINK_COPY.notStated, LINK_COPY.notStated]); // an MCA states no term: never filled in
   expect(at(LINK_COPY.figureGuarantee).values).toEqual([LINK_COPY.yes, LINK_COPY.notStated]);
   expect(at(LINK_COPY.figureExpires).values).toEqual(["Oct 30, 2026", LINK_COPY.notStated]);
-  expect(comparisonRows([{ ...NONE, term_months: 1 }, { ...NONE, term_months: 18, personal_guarantee: false }]).find((r) => r.label === LINK_COPY.figureTerm)!.values).toEqual([
+  expect(linkRows([{ ...NONE, term_months: 1 }, { ...NONE, term_months: 18, personal_guarantee: false }]).find((r) => r.label === LINK_COPY.figureTerm)!.values).toEqual([
     `1 ${LINK_COPY.monthUnit}`,
     `18 ${LINK_COPY.monthsUnit}`,
   ]);
 });
 
 test("Total cost (computed) is the only computed row, last, and nothing computes an APR or a rate the lender did not state", () => {
-  const rows = comparisonRows([MCA, NONE]);
+  const rows = linkRows([MCA, NONE]);
   expect(rows.filter((r) => r.computed)).toEqual([{ label: LINK_COPY.figureTotalCost, values: ["$11,500.00", null], computed: true }]);
   expect(rows.at(-1)!.computed).toBe(true);
   expect(LINK_COPY.figureTotalCost).toBe("Total cost (computed)");
@@ -172,18 +241,20 @@ test("Total cost (computed) is the only computed row, last, and nothing computes
 
 test("every figure label comes from LINK_COPY, and each passes the claims check", () => {
   const labels = new Set<string>(Object.values(LINK_COPY));
-  for (const row of comparisonRows([MCA])) {
+  for (const row of linkRows([MCA])) {
     expect(labels.has(row.label), row.label).toBe(true);
     expect(claimProblems(row.label)).toEqual([]);
   }
 });
 
 // F2-1 (spec §4, G2): the hint says the payoff comes off too (it replaces fix round 1's M9 wording)
-test("F2-1: the total cost's hint, on the deal and on the link, says what the business pays on top and names the payoff", () => {
+test("F2-1: the total cost's hint, on the deal and on the link, says what is paid on top and names the payoff", () => {
   for (const note of [LINK_COPY.computedNote, OFFER_WORDS.computedHint]) {
+    // fix round 2 (EN876, minor 2): neutral words, as personal funding uses the same screens
     expect(note).toBe(
-      "Total cost (computed): what the business pays back on top of the cash it gets and any advance this offer pays off. Worked out here; every other figure is the lender's.",
+      "Total cost (computed): what is paid back on top of the cash received and any advance this offer pays off. Worked out here; every other figure is the lender's.",
     );
+    expect(note).not.toMatch(/business/i);
     expect(claimProblems(note)).toEqual([]);
   }
 });
@@ -211,7 +282,7 @@ test("fix round 1, M6: the fixes migration gives submissions already at an offer
 test("offerView: the lender, whether a disclosure comes first, the figures in order and the client's choice", () => {
   const view = offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null, expired: false });
   expect(view).toMatchObject({ id: 9, lender: "Example Capital (Demo)", hasDisclosure: true, choice: null });
-  expect(view.figures.map((f) => f.label)).toEqual(comparisonRows([MCA]).map((r) => r.label));
+  expect(view.figures.map((f) => f.label)).toEqual(linkRows([MCA]).map((r) => r.label));
   expect(view.figures.at(-1)).toEqual({ label: LINK_COPY.figureTotalCost, value: "$11,500.00" });
   expect(offerView({ ...NONE, id: 2, lender: "L", disclosure_document_id: null, client_choice: "declined", expired: false })).toMatchObject({
     hasDisclosure: false,

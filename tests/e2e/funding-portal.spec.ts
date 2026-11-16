@@ -288,7 +288,7 @@ test.describe.serial("the client's funding file", () => {
           await expect(main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "A photo ID for each owner" }) })).toContainText(LINK_COPY.receivedIt);
         }
         if (phase === "offers") {
-          for (const words of [LINK_COPY.reachesBank, "$58,800"]) await expect(main.getByRole("article", { name: HARBOR })).toContainText(words);
+          for (const words of [LINK_COPY.reachesBank, "$50,400"]) await expect(main.getByRole("article", { name: HARBOR })).toContainText(words);
           await expect(main.getByRole("article", { name: HARBOR })).toContainText(LINK_COPY.lenderAcceptance);
         }
         if (phase !== "documents") {
@@ -331,7 +331,7 @@ test.describe.serial("the client's funding file", () => {
   });
 
   // Task F1-10, C445, C462 (§13.2, §13.5, §17.6 R5): the offer cards show F1-2b's figures as the lender states them, each number over the
-  // lender's own words ("as stated"), money as "$58,800"; an offer that states only words keeps its words; no commission or money-grant
+  // lender's own words ("as stated"), money as "$50,400"; an offer that states only words keeps its words; no commission or money-grant
   // figure reaches the page or its payload
   test("the offer cards: each figure as the lender states it, a number over its own words; never a commission", async ({ browser }) => {
     const link = await fileAt(browser, "offers");
@@ -339,8 +339,9 @@ test.describe.serial("the client's funding file", () => {
       const page = await open(browser, link.token, width);
       const harbor = page.locator("main").getByRole("article", { name: HARBOR });
       const row = (label: string) => figure(harbor, label);
-      await expect(harbor).toContainText(`${LINK_COPY.reachesBank}$58,800`);
-      await expect(harbor).not.toContainText("$58,800.00");
+      await expect(harbor).toContainText(`${LINK_COPY.reachesBank}$50,400`);
+      await expect(harbor).not.toContainText("$50,400.00");
+      await expect(row(LINK_COPY.figureTotalCost)).toHaveText("$22,200"); // F2-1 (§4's example): $81,000 − $50,400 − the $8,400 payoff
       await expect(row(LINK_COPY.figureFees)).toHaveText("$1,200as stated: Origination fee, 2% of the amount");
       await expect(row(LINK_COPY.figureRate)).toHaveText("1.32as stated: 1.32 factor");
       await expect(row(LINK_COPY.figureHoldback)).toHaveText("12%as stated: 12% of daily card sales");
@@ -363,6 +364,17 @@ test.describe.serial("the client's funding file", () => {
       await shot10(page, `offers-${width}`);
       await page.context().close();
     }
+    // F2-1 fix round 2 (EN876): figures that do not add up (a net typed before the payoff) show the client no figure, only that we are
+    // checking them; this file's own deal (fileAt seeds one per call), so no other test sees the offer
+    localQuery(
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, lender_fees_cents, payoff_cents, net_disbursed_cents, total_repayment_cents, published_at)
+       select client_id, opportunity_id, id, 6000000, 120000, 840000, 5880000, 8100000, now() from public.submissions where opportunity_id = ${link.dealId} and lender_id = ${fileSetup()[BAYVIEW]} returning id`,
+    );
+    const checked = await open(browser, link.token, 1440);
+    const bayview = checked.locator("main").getByRole("article", { name: BAYVIEW });
+    await expect(figure(bayview, LINK_COPY.figureTotalCost)).toHaveText(LINK_COPY.figuresChecking);
+    await expect(bayview).not.toContainText("do not add up");
+    await checked.context().close();
   });
 
   // Task F1-11 part B, C477 (release condition; §13.2, §13.5, EN762): each offer card says our fee, from portalView's offerFees. With no fee
@@ -629,7 +641,7 @@ async function fileAt(browser: Browser, phase: Phase) {
     // Task F1-10 (C445): Harbor states F1-2b's figures as numbers too, beside its words; Pinecrest states words only
     `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at,
                                 lender_fees_cents, fees_text, payoff_cents, factor_rate, apr_bp, apr_basis, holdback_bp, holdback_text, term_text) values
-      (${clientId}, ${deal}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', current_date + 6, now() - interval '1 day',
+      (${clientId}, ${deal}, ${harbor}, 6000000, 5040000, 8100000, 56571, 'each business day', 7, '1.32 factor', current_date + 6, now() - interval '1 day',
        120000, 'Origination fee, 2% of the amount', 840000, 1.32, 4599, 'estimate', 1200, '12% of daily card sales', 'About 7 months'),
       (${clientId}, ${deal}, ${pinecrest}, 5000000, 4900000, 5798950, 111518, 'each week', 12, '34.1% APR as stated', current_date + 10, now() - interval '1 day',
        null, null, null, null, null, null, null, null, null) returning id`,

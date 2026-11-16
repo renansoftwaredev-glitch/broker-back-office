@@ -56,7 +56,7 @@ describe("markFunded", () => {
       expect(await markFunded({ ...mark, net_disbursed: typed }), typed).toMatchObject({ ok: false, fieldErrors: { net_disbursed: expect.any(String) } });
     }
     expect(await markFunded({ ...mark, funded: "100", net_disbursed: "100.01" })).toMatchObject({
-      ok: false, fieldErrors: { net_disbursed: "The net disbursed cannot be more than the funded amount" },
+      ok: false, fieldErrors: { net_disbursed: "Cash received (net) cannot be more than the funded amount" }, // F2-1 fix round 2: one name
     });
     expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
   });
@@ -495,10 +495,11 @@ describe("the client fee (FX-0: C397, C398)", () => {
     expect(textOf(html).replace(MONEY_WORDS.netHint, "")).not.toMatch(/fee|%/i); // the net's hint names the lender's fees, not ours
   });
 
-  // F2-1 fix round 1 (EN873, concern 5): one name for the net everywhere, as the offer form says it (EN868)
+  // F2-1 fix round 1 (EN873, concern 5): one name for the net everywhere, as the offer form says it (EN868); fix round 2 (EN876): neutral
+  // words, as personal funding uses the same forms
   test("Mark funded names the net as the offer form does, with the same hint", () => {
-    expect(MONEY_WORDS.net).toBe("Cash to the business (net)");
-    expect(MONEY_WORDS.netHint).toBe("What lands in the business's bank account, after the lender's fees and any payoff.");
+    expect(MONEY_WORDS.net).toBe("Cash received (net)");
+    expect(MONEY_WORDS.netHint).toBe("What lands in the bank account, after the lender's fees and any payoff.");
     expect(claimProblems(`${MONEY_WORDS.net} ${MONEY_WORDS.netHint}`)).toEqual([]);
   });
 
