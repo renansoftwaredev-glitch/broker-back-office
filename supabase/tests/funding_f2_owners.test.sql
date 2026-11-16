@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(66);
+select plan(69);
 
 -- Self-contained: every agency goes inside this transaction, and comes back at the rollback.
 do $$ begin
@@ -130,7 +130,15 @@ select throws_ok($$select public.owner_link_ask(pg_temp.deal('nocontact'), pg_te
   'EN908 M3: a deal with no contact asks nobody');
 select lives_ok($$select public.owner_link_ask(pg_temp.deal('nocompany'), pg_temp.k('Luis'))$$,
   'EN912: a deal with no company yet reads its contact''s: Luis is an owner of it');
+-- EN913: the Send dialog's approval reads the same company, so owner_sign_ready to Luis is queued on that deal too
+select lives_ok($$select public.client_message_approve(pg_temp.deal('nocompany'), 'owner_sign_ready', jsonb_build_object('contact_id', pg_temp.k('Luis')), '{}', false)$$,
+  'EN913: on a deal with no company, owner_sign_ready to a 20%+ owner of its contact''s company is approved');
+select throws_ok($$select public.client_message_approve(pg_temp.deal('nocompany'), 'owner_sign_ready', jsonb_build_object('contact_id', pg_temp.k('Ana')), '{}', false)$$,
+  '22023', 'Only owners with 20% or more are asked.', '... and never to one under 20%');
 reset role; -- schema private is no member's
+select is((select string_agg(m.template || ':' || (m.contact_id = (select luis from fx)) || ':' || (l.contact_id = (select luis from fx)), ',')
+           from client_messages m join document_links l on l.id = m.link_id where m.opportunity_id = pg_temp.deal('nocompany')),
+  'owner_sign_ready:true:true', '... queued to Luis, on his own link');
 select ok(private.deal_owner((select k from fx), (select o from opportunities o where o.name = 'nocompany'), pg_temp.k('Luis'))
           and not private.deal_owner((select k from fx), (select o from opportunities o where o.name = 'nocompany'), pg_temp.k('Ana')),
   '... by the same 20% rule');

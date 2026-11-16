@@ -361,6 +361,9 @@ test("F2-C2: an owner's link gets the owner's steps with the owner's own copy, n
   expect(steps?.shown).toBe(`hash of ${JSON.stringify([OWNER_DOCUMENT, steps?.disclosure])}`);
   // EN908 (M5): the page leads with who listed them, on which business's application
   expect(steps?.intro).toBe("Dana Whitfield listed you as an owner on Brightline Plumbing LLC's application. Add your details, then read it and sign.");
+  // EN913: a deal with no company of its own names its contact's (the application's legal name), as the application does
+  reads.owner = { ...OWNER, business: null };
+  expect(find(await render(), OwnerSteps)?.props.intro).toBe("Dana Whitfield listed you as an owner on Brightline Plumbing LLC's application. Add your details, then read it and sign.");
   reads.owner = { ...OWNER, applicant: null };
   expect(find(await render(), OwnerSteps)?.props.intro).toBe("You are listed as an owner on this application. Add your details, then read it and sign.");
 });
