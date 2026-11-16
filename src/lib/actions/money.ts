@@ -88,14 +88,15 @@ export async function markFunded(input: {
 
 // ---------------------------------------------------------------- F2-A: the funding fee line, one path (spec §5.2 (e), (f))
 
-// A day typed on a fee form is the client's today or earlier (a day of tolerance, as markFunded allows): the fee line's client's zone. No
-// row: a line the caller cannot see goes on to the function, which refuses it as any other (no oracle).
+// A day typed on a fee form is the client's today or earlier, on the fee line's client's calendar: no day of tolerance (EN895), as the
+// payment functions refuse a day not come yet too. No row: a line the caller cannot see goes on to the function, which refuses it as any
+// other (no oracle).
 async function feeDays(supabase: Supabase, feeId: number, days: Record<string, string | null>) {
   const { data: fee, error } = await supabase.from("deal_fees").select("client_id, clients(timezone)").eq("id", feeId).maybeSingle();
   if (error) throw dbFailure(error, "check the fee line");
   const timeZone = fee?.clients?.timezone;
   if (!timeZone) return;
-  const latest = addDays(localDate(new Date(), timeZone), 1);
+  const latest = localDate(new Date(), timeZone);
   const late = Object.entries(days).filter(([, day]) => day !== null && day > latest);
   if (late.length > 0) throw invalid(Object.fromEntries(late.map(([key]) => [key, "Use today or an earlier date"])));
 }

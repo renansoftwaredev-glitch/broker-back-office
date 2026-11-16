@@ -231,7 +231,7 @@ select is((select row(f.status, f.paid_cents, f.paid_on, f.late_stops_on)::text 
 select pg_temp.m();
 select is((select s.fees_collected_cents from funding_money_stats((select k from fx), '2026-12-10', '2026-12-10') s), 602500::bigint,
   '"Fees collected" counts the late fee paid');
-select throws_ok($$select fee_payment_add(pg_temp.fee('seq'), 100, '2026-12-11')$$, '22023', 'This fee is paid or void, so no payment can be added.',
+select throws_ok($$select fee_payment_add(pg_temp.fee('seq'), 100, '2026-12-08')$$, '22023', 'This fee is paid or void, so no payment can be added.',
   'no payment on a paid line');
 reset role;
 
