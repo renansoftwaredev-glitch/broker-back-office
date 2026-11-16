@@ -6378,6 +6378,9 @@ isOneToOne: false
 "grant_award_listing_done":
 { Args: { "p": Json }; Returns: undefined
                            },
+"grant_award_pattern_numbers":
+{ Args: { "p_opportunity_id": number }; Returns: Json
+                           },
 "grant_award_search":
 { Args: { "p_filters"?: Json,"p_limit"?: number,"p_query": string }; Returns: {
               "amount_obligated_cents": number,"assistance_listings": (string)[],"award_date": string,"award_id": number,"award_number": string,"data_origin": string,"fiscal_year": number,"funder_id": number,"official_url": string,"recipient_classes": (string)[],"recipient_name": string,"recipient_state": string,"retrieved_at": string,"title": string

@@ -1,0 +1,133 @@
+// Phase 3 Task 14 (spec §9.5; Review Focus 2; rulings T14-a to T14-e): award patterns. Every number comes from one SQL query over the whole
+// set of awards linked to the grant (public.grant_award_pattern_numbers, security invoker); every sentence is written here from a code
+// template. No model writes a pattern or a number, and no sentence speaks for all awards ever made.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import type { Database } from "@/lib/database.types";
+
+export const PATTERN_KINDS = ["recipient_class_share", "amount_range", "state_share", "awards_per_fiscal_year", "repeat_recipients"] as const;
+export const PATTERN_MIN_AWARDS = 3;
+const CAPPED_RECORDS = 500; // sync-awards' AWARD_LIST_MAX (that file is server-only, so the value is repeated here)
+const STATES_MAX = 5; // one pattern per state, for the five with the most records
+
+export type PatternValue = {
+  pattern_kind: (typeof PATTERN_KINDS)[number];
+  query: { listings: string[]; fiscal_years: number[]; filters: Record<string, string> };
+  m: number;
+  n: number;
+  numbers: Record<string, number>;
+  capped: boolean;
+};
+export type ComputedPattern = { value: PatternValue; award_ids: number[]; text: string };
+
+// A count is a number of rows: never below 0, never above m (amount_range's numbers are cents and may be negative).
+const Kind = z.object({ n: z.number().int().min(0), numbers: z.record(z.string(), z.number().int()) });
+const Answer = z
+  .object({
+    award_ids: z.array(z.number().int()),
+    m: z.number().int().min(0),
+    capped: z.boolean(),
+    listings: z.array(z.string()),
+    fiscal_years: z.array(z.number().int()),
+    kinds: z.object({
+      recipient_class_share: Kind,
+      amount_range: Kind,
+      state_share: Kind,
+      awards_per_fiscal_year: Kind,
+      repeat_recipients: Kind,
+    }),
+  })
+  .superRefine((a, ctx) => {
+    for (const [kind, v] of Object.entries(a.kinds)) {
+      const counts = kind === "amount_range" ? [v.n] : [v.n, ...Object.values(v.numbers)];
+      if (counts.some((c) => c < 0 || c > a.m)) ctx.addIssue({ code: "custom", message: `A count of ${kind} is outside 0 to m.` });
+    }
+  });
+
+const CLASS_WORDS: Record<string, string> = {
+  small_business: "a small business",
+  for_profit: "a for-profit organization",
+  nonprofit: "a nonprofit organization",
+  higher_education: "an institution of higher education",
+  government: "a government body",
+  tribal: "a tribal organization",
+  individual: "an individual",
+};
+
+/** Whole dollars with thousands separators; a negative amount (a de-obligation) shows with a minus sign. Half a dollar rounds away from zero. */
+export function formatDollars(cents: number): string {
+  const dollars = Math.round(Math.abs(cents) / 100);
+  const text = `$${String(dollars).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
+  return cents < 0 && dollars > 0 ? `-${text}` : text;
+}
+
+const records = (n: number) => `${n} ${n === 1 ? "record" : "records"}`;
+const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** "In the 212 award records retrieved (Assistance Listing 47.084, fiscal years 2022 to 2026)" (T14-e); a capped set is "the 500 most recent". */
+function opening(v: PatternValue): string {
+  const { listings, fiscal_years: years } = v.query;
+  const parts: string[] = [];
+  if (listings.length > 0) parts.push(`Assistance Listing${listings.length > 1 ? "s" : ""} ${list(listings)}`);
+  if (years.length > 0) {
+    const [lo, hi] = [Math.min(...years), Math.max(...years)];
+    parts.push(lo === hi ? `fiscal year ${lo}` : `fiscal years ${lo} to ${hi}`);
+  }
+  const set = v.capped ? `the ${CAPPED_RECORDS} most recent award records retrieved` : `the ${v.m} award records retrieved`;
+  return `In ${set}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
+}
+
+/** The word "no X" follows a share when some records lack the field. */
+const missing = (n: number | undefined, what: string) => (n ? ` ${records(n)} had no ${what}.` : "");
+
+// One template per kind. Wording rule (T14-d): no "all awards", no percent sign or word, nothing about winners, success, chance or likelihood.
+// Percentile method (T14-c): the SQL uses percentile_cont (linear interpolation), rounded to whole cents; here cents become whole dollars.
+export const PATTERN_TEMPLATES: Record<PatternValue["pattern_kind"], (v: PatternValue) => string> = {
+  recipient_class_share: (v) =>
+    `${opening(v)}, ${v.n} had a recipient recorded as ${CLASS_WORDS[v.query.filters.recipient_class ?? ""] ?? v.query.filters.recipient_class}.${missing(v.numbers.no_class, "recipient type")}`,
+  amount_range: (v) =>
+    `${opening(v)}, ${v.n} had an amount obligated. The 10th percentile was ${formatDollars(v.numbers.p10_cents ?? 0)}, the median was ${formatDollars(v.numbers.median_cents ?? 0)} and the 90th percentile was ${formatDollars(v.numbers.p90_cents ?? 0)}.`,
+  state_share: (v) => `${opening(v)}, ${v.n} had a recipient in ${v.query.filters.state}.${missing(v.numbers.no_state, "recipient state")}`,
+  awards_per_fiscal_year: (v) => {
+    const years = Object.keys(v.numbers).filter((k) => k !== "no_year").sort();
+    return `${opening(v)}, the records fell in these fiscal years: ${years.map((y) => `${y} (${records(v.numbers[y] ?? 0)})`).join(", ")}.${missing(v.numbers.no_year, "fiscal year")}`;
+  },
+  repeat_recipients: (v) =>
+    `${opening(v)}, ${v.n} of the ${v.numbers.recipients} ${v.numbers.recipients === 1 ? "recipient" : "recipients"} had more than one record.${missing(v.numbers.no_recipient, "recipient identified")}`,
+};
+
+export function patternSentence(value: PatternValue): string {
+  return PATTERN_TEMPLATES[value.pattern_kind](value);
+}
+
+/** The patterns of one grant, from the numbers SQL computed over every award linked to it. Empty when fewer than PATTERN_MIN_AWARDS are linked. */
+export async function computePatterns(db: SupabaseClient<Database>, opportunityId: number): Promise<ComputedPattern[]> {
+  const { data, error } = await db.rpc("grant_award_pattern_numbers", { p_opportunity_id: opportunityId });
+  if (error) throw new Error(`Could not compute the award patterns: ${error.message}`);
+  const a = Answer.parse(data);
+  if (a.m < PATTERN_MIN_AWARDS) return [];
+
+  const { kinds } = a;
+  const make = (kind: PatternValue["pattern_kind"], n: number, numbers: Record<string, number>, filters: Record<string, string> = {}): ComputedPattern => {
+    const value: PatternValue = { pattern_kind: kind, query: { listings: a.listings, fiscal_years: a.fiscal_years, filters }, m: a.m, n, numbers, capped: a.capped };
+    return { value, award_ids: a.award_ids, text: patternSentence(value) };
+  };
+  // largest first, ties by name
+  const top = (numbers: Record<string, number>, skip: string) =>
+    Object.entries(numbers).filter(([k, n]) => k !== skip && n > 0).sort(([ka, na], [kb, nb]) => nb - na || ka.localeCompare(kb));
+
+  const out: ComputedPattern[] = [];
+  // T14-a: not assessed when the records with a known class are fewer than half of m
+  const classes = kinds.recipient_class_share;
+  if (classes.n * 2 >= a.m) {
+    for (const [c, n] of top(classes.numbers, "no_class"))
+      out.push(make("recipient_class_share", n, { no_class: classes.numbers.no_class ?? 0, with_class: classes.n }, { recipient_class: c }));
+  }
+  if (kinds.amount_range.n >= PATTERN_MIN_AWARDS) out.push(make("amount_range", kinds.amount_range.n, kinds.amount_range.numbers));
+  const states = kinds.state_share;
+  for (const [s, n] of top(states.numbers, "no_state").slice(0, STATES_MAX))
+    out.push(make("state_share", n, { no_state: states.numbers.no_state ?? 0, with_state: states.n }, { state: s }));
+  if (kinds.awards_per_fiscal_year.n > 0) out.push(make("awards_per_fiscal_year", kinds.awards_per_fiscal_year.n, kinds.awards_per_fiscal_year.numbers));
+  if ((kinds.repeat_recipients.numbers.recipients ?? 0) > 0) out.push(make("repeat_recipients", kinds.repeat_recipients.n, kinds.repeat_recipients.numbers));
+  return out;
+}
