@@ -46,3 +46,19 @@ test("a contact with nothing on record has an empty card, and no text is read", 
   expect(await loadFundingConsents(fake.client() as never, 7, 4)).toEqual({ consents: [], authorizations: [], dnd: false });
   expect(fake.all("authorization_texts.select")).toEqual([]);
 });
+
+// EN901 (I1): the consent card's "revoked on" reads FR25 as inForce does: another fee's revocation leaves the fee agreement given
+test("EN901 I1: another fee's revocation is not the fee agreement's", async () => {
+  const fake = new FakeSupabase();
+  const terms = { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 };
+  fake.ok("consents.select", []);
+  fake.ok("authorizations.select", [
+    { id: 20, contact_id: 4, opportunity_id: null, kind: "fee_terms", status: "granted", revokes_id: null, captured_at: at(1), scope: { fee_bp: 300, fee_basis: "funded_amount" }, text_id: 80 },
+    { id: 21, contact_id: 4, opportunity_id: 8, kind: "fee_terms", status: "granted", revokes_id: null, captured_at: at(2), scope: terms, text_id: 81 },
+    { id: 22, contact_id: 4, opportunity_id: null, kind: "fee_terms", status: "revoked", revokes_id: 20, captured_at: at(3), scope: { fee_bp: 300, fee_basis: "funded_amount" }, text_id: null },
+  ]);
+  fake.ok("authorization_texts.select", [{ id: 80, version: 1 }, { id: 81, version: 2 }]);
+  fake.ok("contact_dnd.select", []);
+  const card = await loadFundingConsents(fake.client() as never, 7, 4);
+  expect(card.authorizations.map((a) => [a.id, a.revokedOn, a.inForce])).toEqual([[21, null, true], [20, at(3), false]]);
+});

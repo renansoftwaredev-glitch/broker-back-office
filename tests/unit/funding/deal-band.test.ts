@@ -92,6 +92,9 @@ describe("the fee agreement's card (F2-B)", () => {
     expect(asked.cards[0]).toMatchObject({ line: "Not signed yet · asked on Dana's link Nov 5, 2026", ask: { kind: "fee_agreement" } });
     expect(asked.askAll).toBeNull();
     expect(band([agreement()], { canAsk: false })!.cards[0]!.ask).toBeNull();
+    // EN901 (M7): any member may ask it, with or without the lender hub: its own switch, the deal open with a contact
+    expect(band([agreement()], { canAsk: false, canAskAgreement: true })!.cards[0]!.ask).toEqual({ kind: "fee_agreement" });
+    expect(band([agreement(), item({})], { canAsk: false, canAskAgreement: true })!.cards[1]!.ask).toBeNull();
     for (const c of [...fresh.cards, ...asked.cards]) expect(claimProblems(c.line)).toEqual([]);
   });
 });

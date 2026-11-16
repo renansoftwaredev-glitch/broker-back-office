@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(111);
+select plan(112);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -356,6 +356,16 @@ select is((select array_agg(f.status) from deal_fees f where f.opportunity_id = 
 
 -- ---------------------------------------------------------------- Mark funded sets the due date
 
+-- EN901 (I1): Nia's older 3% fee (7 years ago), revoked 5 years ago, after her fee agreement (6 years ago): the revocation is another fee's,
+-- so the agreement stays the fee consent in force and Mark funded makes its 10% line below
+with other as (insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
+               select t.client_id, k.id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 300, "fee_basis": "funded_amount"}', now() - interval '7 years'
+               from authorization_texts t join contacts k on k.client_id = t.client_id and k.first_name = 'Nia' returning id, client_id, contact_id)
+insert into authorizations (client_id, contact_id, kind, status, revokes_id, scope, captured_at)
+select client_id, contact_id, 'fee_terms', 'revoked', id, '{"fee_bp": 300, "fee_basis": "funded_amount"}', now() - interval '5 years' from other;
+select is((select a.scope ->> 'fee_bp' from authorizations a
+           where a.id = private.authorization_in_force((select n from fx), (select id from contacts where first_name = 'Nia'), 'fee_terms', '{}')),
+  '1000', 'I1: another fee''s later revocation leaves Nia''s fee agreement the fee consent in force');
 select pg_temp.m();
 select lives_ok($$select deal_mark_funded(pg_temp.deal('mark'), null, '2026-11-09', 6000000, 5800000)$$, 'Nia''s deal is marked funded on Mon Nov 9, 2026');
 select lives_ok($$select deal_mark_funded(pg_temp.deal('old_mark'), null, '2026-11-09', 6000000, 5800000)$$, 'Ola''s too');

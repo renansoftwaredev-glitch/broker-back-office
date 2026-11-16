@@ -445,7 +445,8 @@ const askAgreement = async (linkId: number) =>
       .single(),
     "ask the fee agreement",
   );
-const TYPED = ["D.R.", "D.R.", "D.R.", "D.R.", "D.R.", "D.R.", "D.R."]; // the client's own, not the "DR" signing derives from "Dee Reyes"
+// the client's own, a different one at each point (EN901 M13), never the "DR" signing derives from "Dee Reyes"
+const TYPED = ["D.R.", "DR1", "D.Re", "dr", "D-R", "DeeR", "D. R."];
 const agreementRequests = async (deal: number) => (await requestsOf(deal)).filter((r) => r.purpose === "fee_agreement");
 const originalText = async (documentId: number) => drawnText(await readSealed(scopedDb(admin, clientId), admin, documentId, null));
 const agreementGrant = async (contact: number) =>
@@ -470,7 +471,7 @@ test("F2-B: one Sign and send signs the application and the fee agreement, the c
   const [agreement] = await agreementRequests(f.deal);
   expect(agreement).toMatchObject({ status: "signed", remind_every_days: 0 });
   const text = await originalText(agreement!.original_document_id);
-  for (let n = 1; n <= 7; n += 1) expect(text).toContain(`${n}. Initials: D.R.`);
+  for (let n = 1; n <= 7; n += 1) expect(text).toContain(`${n}. Initials: ${TYPED[n - 1]}`); // each point its own, in order
   expect(text).toContain("Full name: Dee Reyes");
   expect(text).toContain("FastAppPros LLC");
   // the grant: the agreement's terms on its text, and the request done
@@ -511,4 +512,14 @@ test("F2-B: on a link holding only the agreement, the press signs it alone; INIT
   expect(await application(f.linkId)).toBe("needed"); // the application on the other link is untouched
   const again = await press({});
   expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
+
+  // EN901 (M1): signed, but the grant was never written (its write failed after the signature): the next press writes the grant only,
+  // with no second signed copy
+  superuserQuery(`update public.document_requests set status = 'needed', authorization_id = null where id = ${asked.id} returning id`);
+  superuserQuery(`delete from public.authorizations where contact_id = ${f.contact} and kind = 'fee_terms' returning id`);
+  const contractsBefore = (await contracts(f.deal)).length;
+  expect(await (await press({})).json()).toEqual({ done: "signed" });
+  expect((await requestsOf(f.deal)).map((r) => [r.purpose, r.status])).toEqual([["fee_agreement", "signed"]]);
+  expect((await contracts(f.deal)).length).toBe(contractsBefore);
+  expect(await agreementGrant(f.contact)).toHaveLength(1);
 });

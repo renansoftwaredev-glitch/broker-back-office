@@ -216,6 +216,10 @@ test("F2-B: when the contact signed the fee agreement: the newest agreement gran
   expect(agreementSignedAt([grant(2, "2026-10-31T15:00:00Z", { fee_bp: 300, fee_basis: "funded_amount" })])).toBeNull();
   expect(agreementSignedAt([signed, { ...signed, id: 3, status: "revoked", revokes_id: 1, captured_at: "2026-11-01T15:00:00Z" }])).toBeNull();
   expect(agreementSignedAt([])).toBeNull();
+  // EN901 (I1): an older 3% fee revoked after the agreement was signed does not withdraw it
+  const older = grant(5, "2026-10-01T15:00:00Z", { fee_bp: 300, fee_basis: "funded_amount" });
+  const olderRevoked = grant(6, "2026-11-02T15:00:00Z", { fee_bp: 300, fee_basis: "funded_amount" }, { status: "revoked", revokes_id: 5 });
+  expect(agreementSignedAt([older, signed, olderRevoked])).toBe("2026-10-30T15:00:00Z");
 });
 
 // Fix round 2 (EN731, re-review N5): never a fee where Mark funded bills none: SBA, card products, a lender whose agreement bars an extra

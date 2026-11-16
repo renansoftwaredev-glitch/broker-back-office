@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(55);
+select plan(67);
 
 -- Self-contained (as funding_f2_fees.test.sql): every agency goes inside this transaction, and comes back at the rollback.
 do $$ begin
@@ -161,7 +161,7 @@ select lives_ok($$select public.document_link_create((select k from fx), (select
   'without the money grant a member adds exactly the agreement request');
 select throws_ok($$select public.document_link_create((select k from fx), (select eli from fx), null, now() + interval '14 days',
   jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'fee_terms', 'scope', (select terms from ag))), now() + interval '3 days')$$,
-  '22023', 'The fee agreement is asked only on a link of the deal''s own contact.', 'the agreement on a link with no deal is refused');
+  '22023', 'The fee agreement is asked only of a business funding file''s own contact.', 'the agreement on a link with no deal is refused');
 reset role;
 -- a link of the deal for another contact (only a definer makes one: document_link_create refuses it)
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
@@ -170,7 +170,7 @@ select pg_temp.s();
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
   select (select k from fx), l.id, 'authorization', 1, 'x', 'fee_terms', (select text_k from ag), (select terms from ag)
   from document_links l where l.token_hash = sha256('eli-link')$$,
-  '22023', 'The fee agreement is asked only on a link of the deal''s own contact.', 'the request guard refuses the agreement on another contact''s link');
+  '22023', 'The fee agreement is asked only of a business funding file''s own contact.', 'the request guard refuses the agreement on another contact''s link');
 reset role;
 
 -- ---------------------------------------------------------------- fee_agreement_ask (any member, the deal's own contact)
@@ -257,11 +257,13 @@ select ok(has_function_privilege('authenticated', 'public.fee_agreement_ask(bigi
   'fee_agreement_ask is any member''s, never anon''s');
 select ok(not has_function_privilege('authenticated', 'private.fee_agreement_text_id(bigint)', 'execute'), 'fee_agreement_text_id is no API role''s');
 
--- the portal's agreement-only path: the link 'asked' holds only the agreement, still needed (made before Dana's grant), so
--- link_fee_agreement_sign, hash first, answers that no request is reused yet; each link gets a token the portal holds
+-- the portal's agreement-only path: Pia's link (P) asks only the agreement, and she has signed none, so link_fee_agreement_sign, hash first,
+-- answers that no request is reused yet; each link gets a token the portal holds
+select private.link_token_insert((select p from fx), (select l.id from document_links l join document_requests r on r.link_id = l.id
+                                                      where l.client_id = (select p from fx) and r.authorization_kind = 'fee_terms' limit 1), sha256('pia-token'), 'staff');
 select private.link_token_insert((select k from fx), (select link from asked), sha256('asked-token'), 'staff');
 select private.link_token_insert((select k from fx), (select link from made where n = 'pers'), sha256('pers-token'), 'staff');
-select is(public.link_fee_agreement_sign((select k from fx), sha256('asked-token'), null, sha256('doc'), 1),
+select is(public.link_fee_agreement_sign((select p from fx), sha256('pia-token'), null, sha256('doc'), 1),
   '{"request_id": null}'::jsonb, 'hash first: no request reused, so the document is asked for');
 select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('pers-token'), null, sha256('doc'), 1)$$,
   '22023', 'no fee agreement to sign', 'a link with no agreement to sign is refused');
@@ -272,6 +274,67 @@ select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha
 -- ---------------------------------------------------------------- the Missing item's key
 
 select ok('fee_agreement' = any (private.funding_item_keys()), 'fee_agreement is an item of the catalogue');
+
+-- ---------------------------------------------------------------- fix round 1 (EN901)
+
+-- M3: an agreement-flagged scope that is not exactly the agreement's terms is refused for every role, the service role and a definer too
+select throws_ok($$insert into document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
+  values ((select k from fx), (select link from made where n = 'biz'), 'authorization', 30, 'x', 'fee_terms', (select text_k from ag),
+          (select terms from ag) || '{"fee_bp": 300}')$$,
+  '22023', 'a scope value is not valid', 'M3: a changed agreement term is refused even outside a member''s session');
+-- M12: the agreement's key is an authorization request's only
+select throws_ok($$insert into document_requests (client_id, link_id, kind, position, title, class, item_key)
+  values ((select k from fx), (select link from made where n = 'biz'), 'document', 31, 'Fee agreement', 'business_document', 'fee_agreement')$$,
+  '23514', 'not an item of the catalogue', 'M12: a document never takes the fee agreement''s key');
+-- M4: a member asks the agreement only on a business funding file
+select pg_temp.m();
+select throws_ok($$select public.document_link_create((select k from fx), (select dana from fx), pg_temp.deal('pers'), now() + interval '14 days',
+  jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'fee_terms', 'scope', (select terms from ag))), now() + interval '3 days')$$,
+  '22023', 'The fee agreement is asked only of a business funding file''s own contact.', 'M4: never on a personal funding file''s link');
+reset role;
+
+-- M8: another fee's texts read only with the money grant (the agreement's text by everyone), and only a money holder revokes another fee
+select pg_temp.s();
+select is((select array_agg(t.title order by t.title) from authorization_texts t where t.client_id = (select k from fx) and t.kind = 'fee_terms'),
+  array['Fee agreement 2026'], 'M8: S reads the agreement''s text and not another fee''s');
+reset role;
+select pg_temp.g();
+select is((select array_agg(t.title order by t.title) from authorization_texts t where t.client_id = (select k from fx) and t.kind = 'fee_terms'),
+  array['Fee agreement 2026', 'Fee terms'], '... G reads both');
+reset role;
+-- I1: Eli's 3% fee (3 days ago) and his fee agreement (2 days ago); the 3% revoked now
+create temp table eli as
+with other as (insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
+               select t.client_id, (select eli from fx), 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 300, "fee_basis": "funded_amount"}', now() - interval '3 days'
+               from authorization_texts t where t.client_id = (select k from fx) and t.title = 'Fee terms' returning id),
+     signed as (insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
+                select t.client_id, (select eli from fx), 'fee_terms', t.id, t.body_sha256, 'granted', private.fee_agreement_terms(), now() - interval '2 days'
+                from authorization_texts t where t.id = (select text_k from ag) returning id)
+select (select id from other) as other, (select id from signed) as signed;
+grant select on eli to authenticated;
+select pg_temp.s();
+select throws_ok($$select public.authorization_revoke((select other from eli), 'client asked')$$, 'CR007', null, 'M8: S cannot revoke another fee''s grant');
+reset role;
+select pg_temp.g();
+select lives_ok($$select public.authorization_revoke((select other from eli), 'client asked')$$, '... G can');
+select throws_ok($$select public.authorization_revoke((select other from eli), 'again')$$, '22023', 'only a grant still in force can be revoked',
+  '... once');
+reset role;
+select is(private.authorization_in_force((select k from fx), (select eli from fx), 'fee_terms', '{"agreement_version": 1}'), (select signed from eli),
+  'I1: revoking another fee after the agreement leaves the agreement in force');
+select is(private.authorization_in_force((select k from fx), (select eli from fx), 'fee_terms', '{}'), (select signed from eli),
+  '... and it is the fee consent in force (Mark funded''s)');
+select pg_temp.g();
+select lives_ok($$select public.authorization_revoke((select signed from eli), 'client asked')$$, '... so it can still be revoked');
+reset role;
+
+-- M2: with the agreement in force, a link that still asks it is answered as already signed (Dana signed on another link above)
+insert into document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
+  select (select k from fx), l.id, 'authorization', 40, 'x', 'fee_terms', (select text_k from ag), (select terms from ag)
+  from document_links l where l.token_hash = sha256('newest') and not exists (select 1 from document_requests r where r.link_id = l.id and r.authorization_kind = 'fee_terms' and r.status = 'needed');
+select private.link_token_insert((select k from fx), (select id from document_links where token_hash = sha256('newest')), sha256('newest-token'), 'staff');
+select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('newest-token'), null, sha256('doc'), 1)$$,
+  '22023', 'already signed', 'M2: the agreement in force: already signed');
 
 select * from finish();
 rollback;

@@ -397,6 +397,23 @@ test("inForce reads FR25 as the database does", () => {
   expect(inForce({ ...grant, status: "revoked" }, [])).toBe(false);
 });
 
+// EN901 (I1): a fee consent's revocation withdraws only fee consents of its own sort: revoking an older 3% fee after the fee agreement was
+// signed leaves the agreement in force, as private.authorization_in_force reads it now
+test("EN901 I1: revoking another fee leaves the fee agreement in force, and the reverse", () => {
+  const terms = { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 };
+  const fee = (id: number, at: string, scope: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    ({ id, contact_id: 7, kind: "fee_terms", status: "granted", revokes_id: null as number | null, captured_at: at, scope, ...over });
+  const other = fee(1, "2026-10-01T09:00:00+00:00", { fee_bp: 300, fee_basis: "funded_amount" });
+  const agreement = fee(2, "2026-10-02T09:00:00+00:00", terms);
+  const otherRevoked = fee(3, "2026-10-03T09:00:00+00:00", other.scope, { status: "revoked", revokes_id: 1 });
+  expect(inForce(agreement, [other, agreement, otherRevoked])).toBe(true);
+  expect(inForce(other, [other, agreement, otherRevoked])).toBe(false);
+  const agreementRevoked = fee(4, "2026-10-04T09:00:00+00:00", terms, { status: "revoked", revokes_id: 2 });
+  const laterOther = fee(5, "2026-10-01T10:00:00+00:00", { fee_cents: 150000 });
+  expect(inForce(laterOther, [laterOther, agreementRevoked])).toBe(true); // the agreement's revocation leaves another fee alone
+  expect(inForce(agreement, [agreement, agreementRevoked])).toBe(false);
+});
+
 // ---------------------------------------------------------------- the words the client reads, and the checklist prefill
 
 test("the kinds of lender and of data are plain words that pass the claims check", () => {
@@ -614,4 +631,19 @@ test("F2-B: copyApplicantLink copies the deal's newest open link that asks the a
   expect(await copyApplicantLink({ opportunity_id: 21 })).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//) } });
   expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 33, p_reason: "staff" });
   expect(fake.all("document_links.select").at(-1)!.filters).toEqual(expect.arrayContaining([["is", "revoked_at", null], ["match", expect.objectContaining({ contact_id: 5, "document_requests.kind": "application" })]]));
+});
+
+// EN901 (M11): Copy link is a demo client's only, checked before anything is asked; (M12) the agreement's key is never a document's
+test("EN901 M11: a link to copy on a client that is not a demo asks nothing", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
+  fake.ok("rpc.client_is_demo", false);
+  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: "Copy link is for demo clients. Send the email instead." });
+  expect(fake.all("rpc.fee_agreement_ask")).toEqual([]);
+});
+
+test("EN901 M12: a document never asks for the fee agreement (it is signed, on its own request)", async () => {
+  const result = await link({ documents: [{ title: "Fee agreement", class: "business_document", item_key: "fee_agreement" }] });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { "documents.0.item_key": expect.any(String) } });
+  expect(fake.calls).toEqual([]);
 });

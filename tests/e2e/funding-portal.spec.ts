@@ -488,6 +488,7 @@ test.describe.serial("the client's funding file", () => {
       const stop = page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true });
       await expect(stop.getByRole("heading", { level: 3, name: LINK_COPY.agreementTitle })).toBeVisible();
       await expect(stop.getByRole("textbox", { name: /^Your initials/ })).toHaveCount(7);
+    await expect(stop.getByRole("textbox", { name: LINK_COPY.agreementFullName, exact: true })).toBeVisible(); // EN901 (M9)
       await expect(page.getByRole("checkbox", { name: LINK_COPY.agreementTitle })).toHaveCount(0); // never a tick
       expect(await fits(page)).toBe(true);
       if (width === 390) await phoneButtons(page);
@@ -513,6 +514,7 @@ test.describe.serial("the client's funding file", () => {
     await page.keyboard.type("Robin Linkmore");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("region", { name: LINK_COPY.signedTitle }).getByText(LINK_COPY.agreementTitle, { exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signedTitle })).toBeFocused(); // EN901 (M10): focus goes to it
     await expect(page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true })).toHaveCount(0);
     expect(
       localQuery(`select a.scope ->> 'agreement_version' as v from public.authorizations a where a.contact_id = ${link.contactId} and a.kind = 'fee_terms' and a.status = 'granted'`),

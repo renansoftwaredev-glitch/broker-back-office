@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import {
-  commissionVariance, FEE_WORDS, feeCents, type FeeFigures, feeFigures, feeMeaning, feeView, lateFeeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason, owedCents, payoutState,
+  commissionVariance, FEE_WORDS, feeCents, type FeeFigures, feeFigures, feeMeaning, feeView, lateFeeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason, noFeeWarning, owedCents, payoutState,
 } from "@/lib/funding/money";
 import { PAYOUT_LATE_BUSINESS_DAYS } from "@/lib/funding/thresholds";
 import lateFixture from "../../fixtures/funding/late-fee.json";
@@ -214,4 +214,12 @@ test("F2-A: every fee word passes the claims check", () => {
   expect(FEE_WORDS.lateAddedOwed(602_500)).toBe("Late fee added. $6,025 is owed now. Save the payment to record it.");
   expect(FEE_WORDS.whyHint).toBe("Everyone on your team can read this. Leave amounts out.");
   for (const words of [FEE_WORDS.lateAddedOwed(602_500), FEE_WORDS.whyHint]) expect(claimProblems(words), words).toEqual([]);
+});
+
+// EN901 (M6): Mark funded's warning with no fee consent in force: the fee agreement on business funding, else plain words
+test("EN901 M6: the no-fee warning names the fee agreement on business funding only", () => {
+  expect(noFeeWarning(true, "Dana")).toBe("No fee agreement is signed, so no fee line will be made. Ask Dana to sign it first.");
+  expect(noFeeWarning(true, "")).toBe("No fee agreement is signed, so no fee line will be made. Ask the client to sign it first.");
+  expect(noFeeWarning(false, "Dana")).toBe("No fee consent is in force, so no fee line will be made.");
+  for (const words of [noFeeWarning(true, "Dana"), noFeeWarning(false, "Dana")]) expect(claimProblems(words)).toEqual([]);
 });
