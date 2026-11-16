@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { consentLine, factsText, headline, type HeadlineFacts, mostCash, phaseLines } from "@/lib/funding/headline";
+import type { FeeFigures } from "@/lib/funding/money";
 import { PHASES } from "@/lib/funding/phases";
 
 // F1-6a (spec §17.1 item 2): the headline card's sentence, facts line and actions from today's records, and each phase's line on the route
@@ -31,12 +32,18 @@ const base: HeadlineFacts = {
   chosen: null,
   mark: "hidden",
   fundedOn: null,
-  feeToInvoice: null,
+  fee: null,
   textsSince: null,
   statements: null,
   conditions: 0,
 };
 const f = (over: Partial<HeadlineFacts>): HeadlineFacts => ({ ...base, ...over });
+// a $6,000 fee (10% of $60,000 funded) under the fee agreement's terms, due Nov 25, 2026, not billed yet
+const FEE: FeeFigures = {
+  id: 3, status: "to_invoice", rate_bp: 1000, basis: "funded_amount", base_cents: 6_000_000, fixed_cents: null, amount_cents: 600_000, late_fee_cents: 0, paid_cents: null,
+  due_on: "2026-11-25", invoiced_on: null, paid_on: null, invoice_ref: null, late_stops_on: null, late: { days: 0, so_far_cents: 0 },
+  terms: { due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 },
+};
 // `asked` items, the first `accepted` of them accepted, and `received` files in to look at
 const docs = (asked: number, accepted: number, received: number): HeadlineFacts["documents"] => ({
   received,
@@ -147,13 +154,35 @@ describe("the sentence and its actions, one row at a time", () => {
     expect(said(f({ phase: "funded", mark: "waiting" }))).toEqual({ sentence: "Closing. Mark funded opens once Dana picks an offer.", actions: [] });
   });
 
-  test("Funded: invoice the fee next for a money-grant holder while the fee is to invoice", () => {
-    expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: true }))).toEqual({
-      sentence: "Funded Nov 20, 2026. Invoice the fee next.",
-      actions: ["invoice_fee: Invoice this fee"],
+  // F2-A (spec §5.3): the fee's state and its next step after Mark funded, for a money-grant holder only (G8: the page passes no fee to anyone else)
+  test("Funded: the fee's state and next step, for money-grant holders only", () => {
+    const funded = (over: Partial<FeeFigures>, facts: Partial<HeadlineFacts> = {}) =>
+      said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-23", fee: { ...FEE, ...over }, ...facts }));
+    const billed = { status: "invoiced", invoiced_on: "2026-11-23" };
+    const late = { days: 3, so_far_cents: 7500 };
+    expect(funded({})).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in FastAppPros next: due Nov 25, 2026.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded({ late })).toEqual({ sentence: "The $6,000 fee is 3 business days late. Bill it in FastAppPros next.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded(billed)).toEqual({ sentence: "Fee billed Nov 23, 2026: $6,000 due Nov 25, 2026.", actions: ["mark_paid: Mark paid"] });
+    expect(funded({ ...billed, late })).toEqual({
+      sentence: "The $6,000 fee is 3 business days late. Add the late fee or call Dana.", actions: ["add_late_fee: Add the late fee", "call: Call Dana · (407) 555-0186"],
     });
-    expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: null }))).toEqual({ sentence: "Funded Nov 20, 2026.", actions: [] });
-    expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: false })).actions).toEqual([]);
+    expect(funded({ ...billed, late, late_fee_cents: 7500 })).toEqual({ sentence: "The $6,000 fee is 3 business days late. Call Dana to collect it.", actions: ["call: Call Dana · (407) 555-0186"] });
+    expect(funded({ ...billed, late }, { phone: null })).toEqual({ sentence: "The $6,000 fee is 3 business days late. Add the late fee next.", actions: ["add_late_fee: Add the late fee"] });
+    expect(funded({ ...billed, late, late_fee_cents: 7500 }, { phone: null })).toEqual({ sentence: "The $6,000 fee is 3 business days late. Mark paid when it arrives.", actions: ["mark_paid: Mark paid"] });
+    expect(funded({ ...billed, late, late_fee_cents: 7500, paid_cents: 300_000, paid_on: "2026-12-01" })).toEqual({
+      sentence: "Part paid: $3,075 of $6,075 still owed. Mark paid when the rest arrives.", actions: ["mark_paid: Mark paid"],
+    });
+    // the fee itself paid on Nov 27, its late fee still owed: the late count stopped, so the file is no longer called late
+    expect(funded({ ...billed, late: { days: 1, so_far_cents: 2500 }, late_fee_cents: 2500, paid_cents: 600_000, paid_on: "2026-11-27", late_stops_on: "2026-11-27" })).toEqual({
+      sentence: "Part paid: $25 of $6,025 still owed. Mark paid when the rest arrives.", actions: ["mark_paid: Mark paid"],
+    });
+    expect(funded({ ...billed, status: "paid", paid_cents: 600_000, paid_on: "2026-12-01", late: null })).toEqual({ sentence: "Funded Nov 23, 2026. Fee paid Dec 1, 2026.", actions: [] });
+    // an older consent names no due date
+    expect(funded({ due_on: null })).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in FastAppPros next.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded({ ...billed, due_on: null })).toEqual({ sentence: "Fee billed Nov 23, 2026: $6,000 owed.", actions: ["mark_paid: Mark paid"] });
+    // a void line, or no money grant: none of the fee words
+    expect(funded({ status: "void", late: null })).toEqual({ sentence: "Funded Nov 23, 2026.", actions: [] });
+    expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-23", fee: null }))).toEqual({ sentence: "Funded Nov 23, 2026.", actions: [] });
   });
 
   test("Lost", () => expect(said(f({ phase: null, status: "lost", stageName: "Changed Mind" }))).toEqual({ sentence: "Closed: Changed Mind.", actions: [] }));
@@ -383,7 +412,10 @@ test("every sentence, fact, action and line passes the claims check", () => {
     f({ phase: "offers", offers: [offer("Harbor", { netCents: 100 }), offer("Bayview", { published: false, waitingItems: 2 })] }),
     f({ phase: "funded", chosen: "Harbor", mark: "form" }),
     f({ phase: "funded", mark: "waiting" }),
-    f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: true }),
+    f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", fee: FEE }),
+    f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", fee: { ...FEE, status: "invoiced", invoiced_on: "2026-11-23", late: { days: 3, so_far_cents: 7500 } } }),
+    f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", fee: { ...FEE, status: "invoiced", invoiced_on: "2026-11-23", paid_cents: 100 } }),
+    f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", fee: { ...FEE, status: "paid", paid_on: "2026-12-01", late: null } }),
     f({ phase: null, status: "lost", stageName: "Not Qualified" }),
     f({ phase: "lenders", sent: { names: ["Harbor"], firstOn: "2026-11-03" }, declined: ["Harbor"] }),
     f({ phase: "offers", open: ["Harbor"], offers: [offer("Harbor", { choice: "declined" })] }),

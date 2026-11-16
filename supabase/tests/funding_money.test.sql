@@ -663,8 +663,8 @@ select is(
 select is(
   (select array_agg(array[action, after::text] order by id) from audit_log where action = 'money.deal_fees.update'), -- Task 36: fee lines made are audited too
   array[array['money.deal_fees.update', '{"invoice_ref": "changed"}'], array['money.deal_fees.update', '{"status": "invoiced", "invoice_ref": "changed"}'],
-        array['money.deal_fees.update', '{"status": "paid", "paid_cents": 500000}'], array['money.deal_fees.update', '{"status": "void"}']],
-  'every fee status change and the paid amount are audited');
+        array['money.deal_fees.update', '{"status": "paid", "paid_cents": 500000, "late_stops_on": "2026-10-20"}'], array['money.deal_fees.update', '{"status": "void"}']],
+  'every fee status change and the paid amount are audited (F2-A: and the day the late count stops)');
 select is((select count(*) from audit_log where action like 'money.%' and (concat(before, after) like '%Within%' or concat(before, after) like '%INV-1001%')),
   0::bigint, 'free text (a payout timing, an invoice reference) is audited as "changed", never its words (m8)');
 -- m7: the fee's base and the commission's rate and amount are audited (written here as the superuser)

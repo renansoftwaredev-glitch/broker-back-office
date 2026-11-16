@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
-import { MONEY_WORDS } from "../../src/lib/funding/money";
+import { FEE_WORDS, MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
@@ -341,14 +341,15 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(past).toEqual([]);
   });
 
-  test("Funded, with the money grant: the fee to invoice is the next step, and the money rows show", async () => {
+  test("Funded, with the money grant: billing the fee is the next step, and the money rows show", async () => {
     const page = await open("owner", deals.funded);
     const funded = `Funded ${dayWords(today)}.`;
-    await expect(page.getByRole("heading", { level: 2, name: `${funded} Invoice the fee next.` })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Invoice this fee" })).toHaveAttribute("href", "#phase-funded");
+    // F2-A (spec §5.3): the fee's next step; this line rests on no consent with a due date, so none is named
+    await expect(page.getByRole("heading", { level: 2, name: `${funded} Bill the $1,500 fee in FastAppPros next.` })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Record the bill you sent" }).first()).toHaveAttribute("href", "#phase-funded");
     expect(await states(page)).toEqual(["passed", "passed", "passed", "passed", "passed", "done"]); // a direct deal: only Funded on record
     const money = phase(page, "Funded").getByRole("region", { name: MONEY_WORDS.section });
-    await expect(money).toContainText("StatusTo invoice");
+    await expect(money).toContainText("Not billed yet");
     await expect(page.getByRole("region", { name: /^Missing · / })).toHaveCount(0); // a funded file asks nothing more (fix round 1, M6)
     await noSideways(page);
     await axe(page);
@@ -362,10 +363,10 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Funded, without the money grant: no fee step, no money rows, nothing of them in the page", async () => {
     const page = await open("staff", deals.funded);
     await expect(page.getByRole("heading", { level: 2, name: `Funded ${dayWords(today)}.` })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Invoice this fee" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Record the bill you sent" })).toHaveCount(0);
     await expect(page.getByRole("region", { name: MONEY_WORDS.section })).toHaveCount(0);
     const payload = await page.content();
-    for (const value of ["To invoice", "expected_cents", "base_cents", MONEY_WORDS.invoiceTool]) expect(payload).not.toContain(value);
+    for (const value of ["Not billed yet", "expected_cents", "base_cents", "late_fee_cents", FEE_WORDS.recordBill]) expect(payload).not.toContain(value);
     await axe(page);
     await shot(page, "funded-staff-1440"); // F1-6b: each phase with and without the money grant
   });

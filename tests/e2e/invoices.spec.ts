@@ -267,44 +267,25 @@ test.describe.serial("invoices", () => {
     }
   });
 
-  test("a funding fee line is invoiced in one click; staff without the money permission see none of it", async ({ page }) => {
+  // F2-A (funding F-2 spec §5.2 (f), D3): a funding fee is billed in FastAppPros and only recorded on the deal, so its line has one path and
+  // no "Invoice this fee"; no invoice is made here
+  test("a funding fee line is recorded as billed, never invoiced here; staff without the money permission see none of it", async ({ page }) => {
     const { dealId } = await seedFeeDeal(fundingId, 2_500_000);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${fundingId}/opportunities/${dealId}`);
     const money = page.getByRole("region", { name: "Money", exact: true });
-    await money.getByRole("button", { name: "Invoice this fee" }).click();
-    await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
-    await expect(money).toContainText("Invoiced");
-    // EN664: on the deal page Invoices sit under More, folded; the link after the message opens it and brings Invoices into view
-    await money.getByRole("link", { name: "Go to Invoices" }).last().click();
-    await expect(page.getByRole("heading", { name: "Invoices", exact: true })).toBeInViewport();
-    await expect(invoicesOf(page)).toContainText("Client fee");
-    await expectInvoiceRow(invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).first(), "Draft", "$2,500.00");
+    await expect(money).toContainText("Not billed yet");
     await expect(money.getByRole("button", { name: "Invoice this fee" })).toHaveCount(0);
+    await expect(money).not.toContainText("Change the fee line");
+    await money.getByText("Record the bill you sent", { exact: true }).click();
+    await money.getByLabel("FastAppPros reference (optional)").fill("FA-2500");
+    await money.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(money.getByRole("status")).toHaveText("Bill recorded. Mark paid when the client pays.");
+    await expect(money).toContainText("FastAppPros reference: FA-2500");
+    expect(localQuery<{ status: string; invoice_ref: string; invoices: number }>(
+      `select f.status, f.invoice_ref, (select count(*)::int from public.invoices i where i.deal_fee_id = f.id) as invoices from public.deal_fees f where f.opportunity_id = ${dealId}`,
+    )).toEqual([{ status: "invoiced", invoice_ref: "FA-2500", invoices: 0 }]);
     await axe(page);
-    // its invoice voided, the fee can be invoiced again (EN191, review I1)
-    const fee = invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).first();
-    const feeNumber = (await fee.textContent())!.match(/INV-\d{4}/)![0];
-    page.once("dialog", (dialog) => void dialog.accept());
-    await menuAction(page, `Actions for ${feeNumber}`, `Void ${feeNumber}`);
-    await expect(invoicesOf(page).getByText(`${feeNumber} is void.`)).toBeFocused();
-    await money.getByRole("button", { name: "Invoice this fee" }).click();
-    await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
-    await expect(invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).filter({ has: page.locator('[data-slot="chip"]', { hasText: "Draft" }) })).toHaveCount(1);
-    // FX-0 fix round 2 (EN646, I1): with a late-fee policy on, the fee invoice's editor says nothing of a late fee (none is ever charged on it)
-    localQuery(
-      `insert into public.payment_settings (client_id, late_fee) values (${fundingId}, '{"kind": "flat", "cents": 2500, "grace_days": 0}')
-       on conflict (client_id) do update set late_fee = excluded.late_fee returning client_id`,
-    );
-    const draft = invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).filter({ has: page.locator('[data-slot="chip"]', { hasText: "Draft" }) });
-    const draftNumber = (await draft.textContent())!.match(/INV-\d{4}/)![0];
-    await menuAction(page, `Actions for ${draftNumber}`, `Change ${draftNumber}`);
-    const editor = page.getByRole("dialog");
-    await expect(editor.getByText("Terms and notes", { exact: true })).toBeVisible(); // the client's settings are loaded
-    await expect(editor).toContainText("A fee invoice is not taxed.");
-    await expect(editor).not.toContainText("If it is paid late");
-    await page.keyboard.press("Escape");
-    localQuery(`update public.payment_settings set late_fee = null where client_id = ${fundingId} returning client_id`);
 
     await page.context().clearCookies();
     await loginWithMfa(page, staff);

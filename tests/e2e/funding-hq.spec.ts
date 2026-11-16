@@ -47,6 +47,8 @@ const STAFF_KINDS = KINDS.filter((kind) => kind !== "fee_terms");
 const MONEY_MARKERS = [
   "Commissions, promised and paid", "Fees to invoice", "Commission promised", "$50,000", "$5,000", "funded_cents", "promised_cents", "paid_cents", "late_commissions",
   "to_invoice", "owes a",
+  // F2-A: Fees owed and its card
+  "Fees owed", "to bill or collect", "fees-owed", "late_so_far_cents",
   // fix round 1 M4 (EN719): the lender upkeep line's 30-day funded dollars and the agreement's volume minimum
   "$1,000,000", "volume minimum of",
 ];
@@ -389,10 +391,21 @@ test.describe.serial("Funding HQ", () => {
     await expect(headline(page)).toContainText("No files are open.");
     await expect(stop(page, "Funded")).toContainText("None open; 1 funded this month");
     await expect(stop(page, "Funded")).toHaveAttribute("href", `/clients/${clientId}/pipelines?pipeline=${businessFunding()}&phase=funded`);
-    // commissions by the month the file funded, and the fee still to invoice (10% of the net disbursed)
+    // commissions by the month the file funded
     const ledger = page.getByRole("table", { name: /^Commissions by the month the files funded/ });
     await expect(ledger.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${monthName()}`) }) })).toContainText("$50,000");
-    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("Fees to invoice from January: $5,000");
+    // F2-A: Fees owed replaces "Fees to invoice from ...": the fee not billed yet (10% of the net disbursed), its next step on the deal, and
+    // the needs-you card that counts it
+    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).not.toContainText("Fees to invoice");
+    const owed = page.getByRole("region", { name: "Fees owed" });
+    await expect(owed).toContainText("Fees from funded files not paid yet, oldest due first.");
+    await expect(owed.getByRole("listitem")).toHaveCount(1);
+    await expect(owed.getByRole("listitem")).toContainText("Dana Baker$5,000 fee");
+    await expect(owed.getByRole("listitem")).toContainText("Not billed yet");
+    await expect(owed.getByRole("link", { name: "Record the bill you sent: Dana Baker" })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${dealId}#phase-funded`);
+    await expect(page.locator("#needs")).toContainText("1 fee to bill or collect");
+    await expect(page.locator("#needs")).toContainText("Dana Baker's $5,000 fee is not billed yet.");
+    await expect(page.locator("#needs").getByRole("link", { name: /See the fees/ })).toHaveAttribute("href", "#fees-owed");
     // the scorecard: components only, the money columns for a money holder
     const example = scoreRow(page, EXAMPLE);
     await expect(example).toContainText("100%");
@@ -618,6 +631,8 @@ test.describe.serial("Funding HQ", () => {
         for (const action of [page.getByRole("link", { name: "New deal" }), page.getByRole("button", { name: /^Start the application/ })]) {
           expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44); // fix round 1 I2: the program seeded above, so both are there
         }
+        // F2-A: Fees owed at 390 px, for the money holder only
+        await expect(page.getByRole("region", { name: "Fees owed" })).toHaveCount(who === "owner" ? 1 : 0);
         await shot(page, `hq-${who === "owner" ? "money" : "staff"}${suffix}-390`);
         if (!suffix) await axe(page);
       }

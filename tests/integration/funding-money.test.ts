@@ -120,3 +120,27 @@ test("concurrent Mark funded calls create one fee line", async () => {
   expect(figures.funded30dCents).toBe(5_000_000);
   expect(figureItems(figures).slice(1, 3)).toEqual([["Funded, last 30 days", "$50,000"], ["Funded, last 90 days", "$50,000"]]);
 });
+
+// F2-A (funding F-2 spec §5.2 (f), §5.6): Mark paid adds "Amount paid now" in SQL under the line's row lock, so two payments added at the
+// same moment (two people, two tabs) both count; neither overwrites the other.
+test("two payments added at once both count", async () => {
+  const pipeline = ok(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "business_funding" }).single(), "find the pipeline");
+  const stage = ok(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: "closing" }).single(), "find Closing");
+  const deal = ok(
+    await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: "Two payments" }).select("id").single(),
+    "make a deal",
+  );
+  const fee = ok(
+    await admin
+      .from("deal_fees")
+      .insert({ client_id: clientId, opportunity_id: deal.id, base_cents: 6_000_000, rate_bp: 1000, basis: "funded_amount", status: "invoiced", invoiced_on: "2026-11-02" })
+      .select("id")
+      .single(),
+    "make a billed $6,000 fee line",
+  );
+  const pay = (cents: number) => owner.rpc("fee_payment_add", { p_fee_id: fee.id, p_cents: cents, p_on: "2026-11-03", p_without_late: false });
+  const results = await Promise.all([pay(100_000), pay(250_000)]);
+  expect(results.map((r) => r.error)).toEqual([null, null]);
+  const line = ok(await admin.from("deal_fees").select("paid_cents, status").eq("id", fee.id).single(), "read the fee line");
+  expect(line).toEqual({ paid_cents: 350_000, status: "invoiced" });
+});

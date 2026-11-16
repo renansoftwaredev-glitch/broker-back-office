@@ -4,7 +4,7 @@
 import { describe, expect, test } from "vitest";
 import { scoreColumns } from "@/components/funding/hq/scorecard";
 import {
-  asOfWords, feesLine, figuresCard, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, olderLine, periodWords, phaseLine,
+  asOfWords, type FeeOwed, feesOwedCard, feesOwedRows, figuresCard, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, olderLine, periodWords, phaseLine,
   renewalWhen, scoreRows, upkeepLines, withFigures,
 } from "@/components/funding/hq/words";
 import { claimProblems } from "@/lib/funding/claims";
@@ -227,9 +227,46 @@ describe("commissions, promised and paid (money grant)", () => {
     ]);
   });
 
-  test("the fees still to invoice, from the period's first month", () => {
-    expect(feesLine(MONEY, "2026-01-01")).toBe("Fees to invoice from January: $4,275");
-    expect(feesLine({ ...MONEY, to_invoice: { files: 0, cents: 0 } }, "2026-08-01")).toBe("Fees to invoice from August: none");
+});
+
+// F2-A (funding F-2 spec §5.2 (g), §5.4): Fees owed replaces "Fees to invoice from ...", money-grant holders only (the page reads
+// funding_fees_owed for them alone); the needs-you card counts the fees late or not billed yet
+describe("Fees owed", () => {
+  const owed = (over: Partial<FeeOwed>): FeeOwed => ({
+    fee_id: 1, opportunity_id: 31, business: "Brightline", status: "invoiced", amount_cents: 600_000, late_fee_cents: 0, paid_cents: null, owed_cents: 600_000,
+    due_on: "2026-11-25", invoiced_on: "2026-11-23", late_days: 0, late_so_far_cents: 0, ...over,
+  });
+  const late = owed({ fee_id: 3, late_days: 3, late_so_far_cents: 7500 });
+  const unbilled = owed({ fee_id: 2, opportunity_id: 32, business: "Lakeshore", status: "to_invoice", amount_cents: 420_000, owed_cents: 420_000, invoiced_on: null });
+
+  test("a row: the business, the fee, due or late or not billed, the late fee so far, and its next action on the deal", () => {
+    expect(feesOwedRows(7, [owed({}), late, unbilled, owed({ fee_id: 4, due_on: null })])).toEqual([
+      { key: 1, business: "Brightline", fee: "$6,000 fee", when: "Due Nov 25, 2026", late: null, action: { label: "Mark paid", href: "/clients/7/opportunities/31#phase-funded" } },
+      { key: 3, business: "Brightline", fee: "$6,000 fee", when: "Late 3 business days", late: "Late fee so far $75 · not added yet", action: { label: "Mark paid", href: "/clients/7/opportunities/31#phase-funded" } },
+      { key: 2, business: "Lakeshore", fee: "$4,200 fee", when: "Not billed yet", late: null, action: { label: "Record the bill you sent", href: "/clients/7/opportunities/32#phase-funded" } },
+      { key: 4, business: "Brightline", fee: "$6,000 fee", when: "No due date", late: null, action: { label: "Mark paid", href: "/clients/7/opportunities/31#phase-funded" } },
+    ]);
+    expect(feesOwedRows(7, [owed({ late_days: 1, late_so_far_cents: 2500, late_fee_cents: 2500, paid_cents: 600_000, owed_cents: 2500 })])[0]).toMatchObject({
+      fee: "$6,000 fee · $25 owed", when: "Late 1 business day", late: "Late fee so far $25",
+    });
+    expect(feesOwedRows(7, [])).toEqual([]);
+  });
+
+  test("the card counts the fees late or not billed yet, and names the most pressing", () => {
+    expect(feesOwedCard([owed({}), unbilled, late])).toEqual({
+      key: "fees-owed", kind: "overdue_work", tone: "warning", who: "Fees owed", title: "2 fees to bill or collect", sentence: "Brightline's $6,000 fee is 3 business days late.",
+      action: { label: "See the fees", href: "#fees-owed" },
+    });
+    expect(feesOwedCard([unbilled])).toMatchObject({ tone: "info", title: "1 fee to bill or collect", sentence: "Lakeshore's $4,200 fee is not billed yet." });
+    expect(feesOwedCard([owed({})])).toBeNull(); // billed and not late: nothing to do yet
+    expect(feesOwedCard([])).toBeNull();
+  });
+
+  test("its words", () => {
+    expect([HQ_WORDS.feesOwed, HQ_WORDS.feesOwedLead, HQ_WORDS.feesOwedEmpty]).toEqual(["Fees owed", "Fees from funded files not paid yet, oldest due first.", "No fee is waiting for payment."]);
+    for (const words of [...feesOwedRows(7, [late, unbilled]).flatMap((r) => [r.fee, r.when, r.late ?? "", r.action.label]), feesOwedCard([late])!.sentence, feesOwedCard([late])!.title]) {
+      expect(claimProblems(words), words).toEqual([]);
+    }
   });
 });
 
@@ -284,7 +321,6 @@ test("every fixed word and every built line passes the claims check (no AI, tool
     headlineSentence(ROUTE),
     headlineSentence(STAFF),
     text(headlineFacts(7, ROUTE)),
-    feesLine({ months: [], to_invoice: { files: 1, cents: 100 } }, "2026-01-01"),
     olderLine(3)!,
     renewalWhen("2026-11-03", TODAY),
     phaseLine(phase({ phase: "funded", files: 1, stages: [{ key: "closing", name: "Closing", files: 1 }] }), 2),

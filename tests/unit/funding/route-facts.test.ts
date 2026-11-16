@@ -25,7 +25,7 @@ const base: RouteInput = {
   lenders: [],
   submissions: [],
   mark: "hidden",
-  feeToInvoice: null,
+  fee: null,
   smsConsent: null,
   smsDnd: false,
 };

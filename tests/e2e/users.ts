@@ -1007,7 +1007,13 @@ export async function publishAuthorizationTexts(clientId: number, texts: Record<
 // amount (fee_cents) or a percent of what it is of (fee_bp, fee_basis). Publishes the Fee terms text first when the client has none.
 // Superuser (no API role writes an authorization). Captured over 5 years ago, so it holds no client or agency delete (FR26) and a spec
 // needs no authorization cleanup for it; a consent stays in force until revoked, whatever its age.
-export async function seedFeeConsent(clientId: number, dealId: number, scope: { fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }): Promise<number> {
+// F2-A: the fee agreement's terms may come with it (due days, the late fee a business day and its cap), as F2-B's link will record them.
+type LateScope = Partial<{ due_business_days: number; late_cents_per_business_day: number; late_max_business_days: number; agreement_version: number }>;
+export async function seedFeeConsent(
+  clientId: number,
+  dealId: number,
+  scope: ({ fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }) & LateScope,
+): Promise<number> {
   const texts = must(await adminClient().from("authorization_texts").select("id").eq("client_id", clientId).eq("kind", "fee_terms"), "read the fee terms text");
   if (texts.length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
   const [made] = superuserRows(

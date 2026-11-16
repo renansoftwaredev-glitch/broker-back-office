@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { dayWords } from "../../src/lib/funding/lenders";
-import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
+import { FEE_WORDS, MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
 import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { localDate } from "../../src/lib/time";
 import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openMore, openMoveForm, openPhase, PDF } from "./helpers";
@@ -24,7 +24,7 @@ const emails = { owner: "e2e-money-owner@example.com", staff: "e2e-money-staff@e
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
 let clientId = 0;
-const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, none: 0, other: 0 };
+const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, none: 0, other: 0, late: 0 };
 let otherId = 0;
 let today = "";
 
@@ -71,6 +71,12 @@ test.describe.serial("money on the deal", () => {
     await storeFundingConfirmation(clientId, deals.none);
     await seedFeeConsent(clientId, deals.bakery, { fee_bp: 1000, fee_basis: "net_disbursed" });
     await seedFeeConsent(clientId, deals.fee, { fee_cents: 250_000 });
+    // F2-A: a file under the fee agreement's terms (10% of the funded amount, due in 2 business days, $25 a business day late up to 100)
+    deals.late = await seedClosingDeal(clientId, { name: "Bakery late fee", product: "Merchant cash advance", ownerEmail: emails.owner, company: "Acme Bakery Five LLC", lenderId: active });
+    await storeFundingConfirmation(clientId, deals.late);
+    await seedFeeConsent(clientId, deals.late, {
+      fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1,
+    });
     otherId = await createPackClient(people.owner, OTHER, "hvac");
     [{ id: deals.other }] = localQuery<{ id: number }>(
       `with p as (insert into public.pipelines (client_id, key, name) values (${otherId}, 'business_funding', 'Business funding') returning id, client_id),
@@ -153,7 +159,11 @@ test.describe.serial("money on the deal", () => {
     await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
 
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
-    for (const words of ["Agreed fee10% of the net disbursed", "Base (net disbursed)$50,000", "Fee$5,000", "StatusTo invoice", `Lender${EXAMPLE}`, "Expected$1,500", "PayoutNot due yet", MONEY_WORDS.invoiceTool]) {
+    // F2-A: Our fee on an older consent (no due days): the amount, its meaning, not billed yet with no late fee, and its one path
+    for (const words of [
+      FEE_WORDS.heading, "$5,000", "10% of the $50,000 net disbursed, as the client agreed.", FEE_WORDS.notBilled, FEE_WORDS.noDue, FEE_WORDS.recordBill, `Lender${EXAMPLE}`,
+      "Expected$1,500", "PayoutNot due yet",
+    ]) {
       await expect(money).toContainText(words);
     }
     expect(claimProblems(await money.innerText())).toEqual([]);
@@ -181,7 +191,7 @@ test.describe.serial("money on the deal", () => {
     await expect(page.getByRole("region", { name: MONEY_WORDS.section })).toHaveCount(0);
     // the page (its HTML and the server component payload in it) carries no fee or commission value at all
     const payload = await page.content();
-    for (const value of ["amount_cents", "expected_cents", "base_cents", "invoice_ref", "fee_reason", "To invoice", "$1,500", "$5,000", MONEY_WORDS.invoiceTool]) {
+    for (const value of ["amount_cents", "expected_cents", "base_cents", "invoice_ref", "fee_reason", "late_fee_cents", "$1,500", "$5,000", FEE_WORDS.notBilled, FEE_WORDS.recordBill]) {
       expect(payload).not.toContain(value);
     }
     await axe(page);
@@ -266,16 +276,18 @@ test.describe.serial("money on the deal", () => {
       { kind: "returned", cents: 10_000 },
     ]);
 
-    // FX-0: the fee line keeps the agreed fee; its form changes the invoice and payment fields only
-    const feeForm = await expand(page, MONEY_WORDS.editFee);
-    await expect(feeForm.getByLabel(/rate/i)).toHaveCount(0);
-    await feeForm.getByLabel(MONEY_WORDS.invoiceRef).fill("INV-1042");
-    await feeForm.getByRole("button", { name: MONEY_WORDS.saveFee }).click();
-    await expect(status).toHaveText(MONEY_WORDS.feeSaved);
-    await expect(money).toContainText("Agreed fee10% of the net disbursed");
-    await expect(money).toContainText("Fee$5,000");
-    expect(localQuery<{ rate_bp: number; amount_cents: number; invoice_ref: string }>(`select rate_bp, amount_cents, invoice_ref from public.deal_fees where opportunity_id = ${deals.bakery}`)).toEqual([
-      { rate_bp: 1000, amount_cents: 500_000, invoice_ref: "INV-1042" },
+    // F2-A: one path for the fee; the bill is recorded with its FastAppPros reference, the agreed fee unchanged (FX-0)
+    await expect(money).not.toContainText("Change the fee line");
+    const bill = await expand(page, FEE_WORDS.recordBill);
+    await expect(bill.getByLabel(/rate/i)).toHaveCount(0);
+    await expect(bill.getByLabel(FEE_WORDS.billedOn)).toHaveValue(today);
+    await bill.getByLabel(FEE_WORDS.reference).fill("INV-1042");
+    await bill.getByRole("button", { name: FEE_WORDS.save, exact: true }).click();
+    await expect(status).toHaveText(FEE_WORDS.billSaved);
+    await expect(money).toContainText(`Billed ${dayWords(today)}`);
+    await expect(money).toContainText("Owed $5,000");
+    expect(localQuery<{ rate_bp: number; amount_cents: number; invoice_ref: string; status: string }>(`select rate_bp, amount_cents, invoice_ref, status from public.deal_fees where opportunity_id = ${deals.bakery}`)).toEqual([
+      { rate_bp: 1000, amount_cents: 500_000, invoice_ref: "INV-1042", status: "invoiced" },
     ]);
     await axe(page);
   });
@@ -315,6 +327,105 @@ test.describe.serial("money on the deal", () => {
     money = page.getByRole("region", { name: MONEY_WORDS.section });
     await expect(money).toContainText(NO_FEE_TEXT.no_fee_agreed);
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.deal_fees where opportunity_id = ${deals.none}`)).toEqual([{ n: 0 }]);
+  });
+
+  // F2-A (funding F-2 spec §5.3, §5.6): getting paid. Mark funded 10 business days back makes a $6,000 fee due 2 business days later, so
+  // it is late; the bill is recorded; Mark paid warns of the late fee not added; Add the late fee first; a part payment; then the rest, and
+  // the fee leaves Fees owed. Business days are counted in SQL (G4), so the test reads them from there too.
+  test("getting paid: the bill, the late-fee warning, the late fee, a part payment and the rest; then Fees owed is empty", async () => {
+    test.setTimeout(120_000);
+    const page = await dealPage("owner", deals.late);
+    const [{ funded, due, late }] = localQuery<{ funded: string; due: string; late: number }>(
+      `with d as (select private.add_business_days((now() at time zone 'America/Chicago')::date, -10) as funded)
+       select d.funded::text as funded, private.add_business_days(d.funded, 2)::text as due,
+              private.business_days_between(private.add_business_days(d.funded, 2), (now() at time zone 'America/Chicago')::date) as late from d`,
+    ) as [{ funded: string; due: string; late: number }];
+    const dollars = (cents: number) => `$${(cents / 100).toLocaleString("en-US")}`;
+    const lateCents = 2500 * Math.min(late, 100);
+    const days = (n: number) => `${n} business ${n === 1 ? "day" : "days"}`;
+    const form = await openMarkFunded(page);
+    await form.getByLabel(MONEY_WORDS.fundedOn).fill(funded);
+    await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("60,000");
+    await form.getByLabel(MONEY_WORDS.net, { exact: true }).fill("58,000");
+    await form.getByRole("button", { name: MONEY_WORDS.mark }).click();
+    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toBeFocused();
+    expect(localQuery<{ amount_cents: number; due_on: string }>(`select amount_cents, due_on::text from public.deal_fees where opportunity_id = ${deals.late}`)).toEqual([
+      { amount_cents: 600_000, due_on: due },
+    ]);
+
+    // not billed, and late: the headline says to bill it; the Money section says how late and the late fee so far
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("heading", { level: 2, name: `The $6,000 fee is ${days(late)} late. Bill it in FastAppPros next.` })).toBeVisible();
+    const money = page.getByRole("region", { name: MONEY_WORDS.section });
+    await expect(money).toContainText("10% of the $60,000 funded, as the fee agreement says. Due 2 business days after the money arrived.");
+    await expect(money).toContainText(`Not billed · late ${days(late)}`);
+    await expect(money).toContainText(`Late fee so far: ${dollars(lateCents)}`);
+
+    // Record the bill you sent
+    const bill = await expand(page, FEE_WORDS.recordBill);
+    await bill.getByLabel(FEE_WORDS.reference).fill("FA-3001");
+    await bill.getByRole("button", { name: FEE_WORDS.save, exact: true }).click();
+    const status = money.getByRole("status");
+    await expect(status).toHaveText(FEE_WORDS.billSaved);
+    await expect(money).toContainText(`Late · ${days(late)}`);
+    await expect(money).toContainText(`Late fee so far: ${dollars(lateCents)} · $25 for each business day late, up to 100 days ($2,500). Not added yet.`);
+    await expect(money).toContainText("Owed $6,000");
+
+    // Mark paid, today: the warning, then Add the late fee first, and the amount shows what is owed again
+    let paid = await expand(page, FEE_WORDS.markPaid);
+    await expect(paid.getByLabel(FEE_WORDS.amountNow)).toHaveValue("6000.00");
+    await paid.getByLabel(FEE_WORDS.paidOn).fill(today);
+    await paid.getByRole("button", { name: FEE_WORDS.savePayment }).click();
+    const warning = paid.getByRole("alert");
+    await expect(warning).toContainText(FEE_WORDS.lateWarning(lateCents));
+    await expect(warning.getByText(FEE_WORDS.lateWarning(lateCents))).toBeFocused();
+    expect(localQuery<{ paid: number | null }>(`select paid_cents as paid from public.deal_fees where opportunity_id = ${deals.late}`)).toEqual([{ paid: null }]);
+    await warning.getByRole("button", { name: FEE_WORDS.addFirst }).click();
+    const owedCents = 600_000 + lateCents;
+    await expect(paid.getByLabel(FEE_WORDS.amountNow)).toHaveValue((owedCents / 100).toFixed(2));
+    await expect(paid.getByRole("alert")).toHaveCount(0);
+
+    // a part payment of $3,000
+    await paid.getByLabel(FEE_WORDS.amountNow).fill("3,000");
+    await paid.getByRole("button", { name: FEE_WORDS.savePayment }).click();
+    const rest = owedCents - 300_000;
+    await expect(status).toHaveText(FEE_WORDS.paidSaved(rest));
+    await expect(status).toBeFocused();
+    await expect(money).toContainText(FEE_WORDS.partPaid);
+    await expect(money).toContainText(`Owed ${dollars(rest)} of ${dollars(owedCents)}`);
+    await axe(page);
+
+    // Fees owed still lists it, late; then the rest is paid and it leaves
+    const hq = `/clients/${clientId}/funding`;
+    await page.goto(hq);
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "Fees owed" }).getByRole("listitem").filter({ hasText: "Acme Bakery Five LLC" })).toContainText(`Late ${days(late)}`);
+    await page.goto(`/clients/${clientId}/opportunities/${deals.late}`);
+    await hydrated(page);
+    paid = await expand(page, FEE_WORDS.markPaid);
+    await expect(paid.getByLabel(FEE_WORDS.amountNow)).toHaveValue((rest / 100).toFixed(2));
+    await paid.getByLabel(FEE_WORDS.paidOn).fill(today);
+    await paid.getByRole("button", { name: FEE_WORDS.savePayment }).click();
+    const section = page.getByRole("region", { name: MONEY_WORDS.section });
+    await expect(section.getByRole("status")).toHaveText(FEE_WORDS.paidSaved(0));
+    await expect(section).toContainText(`Paid ${dayWords(today)}`);
+    expect(localQuery<{ status: string; paid_cents: number; late_stops_on: string }>(
+      `select status, paid_cents, late_stops_on::text from public.deal_fees where opportunity_id = ${deals.late}`,
+    )).toEqual([{ status: "paid", paid_cents: owedCents, late_stops_on: today }]);
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("heading", { level: 2, name: `Funded ${dayWords(funded)}. Fee paid ${dayWords(today)}.` })).toBeVisible();
+    // at 390 px the page fits with no sideways scroll, and axe passes
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await hydrated(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(hq);
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "Fees owed" })).not.toContainText("Acme Bakery Five LLC");
   });
 
   // Task 36 (FR60, concern 3): the deal page's won stage and Mark funded follow the client's pack, not the pipeline's key
