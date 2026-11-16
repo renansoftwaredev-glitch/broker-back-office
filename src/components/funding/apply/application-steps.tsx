@@ -100,7 +100,7 @@ function moneyErrors(b: ReturnType<typeof business>): Record<string, string> {
 const facts = (b: ReturnType<typeof business>): IntakeFacts => ({
   started: b.started || undefined,
   monthly_sales_cents: Number.isFinite(b.monthly_sales_cents) ? b.monthly_sales_cents : undefined,
-  existing_advances: b.has_advances === "yes" ? Math.min(b.advances.length, 2) : b.has_advances === "no" ? 0 : undefined,
+  existing_advances: b.has_advances === "yes" ? Math.min(Math.max(b.advances.length, 1), 2) : b.has_advances === "no" ? 0 : undefined, // a Yes is at least one
   credit_range: b.credit_range || undefined,
   state: b.state || undefined,
   industry: b.industry || undefined,
@@ -435,7 +435,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
         </form>
       ) : step === 4 ? (
         <section aria-labelledby="apply-step-title" className={CARD}>
-          <StepCard current={4} title={APPLY_COPY.stepStatements} lead={LINK_COPY.statementsLead} titleRef={titleRef}>
+          <StepCard current={4} title={APPLY_COPY.stepStatements} lead={APPLY_COPY.statementsLead} titleRef={titleRef}>
             {p.documents.length > 0 && (
               <ul className="flex flex-col gap-3">
                 {p.documents.map((item) => (

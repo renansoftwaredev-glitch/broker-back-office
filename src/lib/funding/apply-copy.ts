@@ -7,6 +7,7 @@ export const APPLY_COPY = {
   hintBusiness: "About 5 minutes",
   stepStatements: "Statements and your details",
   hintStatements: "Last 3 months and your address",
+  statementsLead: "Your last 3 months of bank statements, every page, your home address and your identity numbers. They go only to your file.",
   // step 2: its line (each group says "Lenders ask these first." itself) and its groups
   businessLead: "A note appears under an answer when it changes which lenders can help.",
   groupBusiness: "The business",
@@ -51,6 +52,7 @@ export const APPLY_COPY = {
   advanceBalanceHint: "What is still owed today",
   morePayment: "Add the payment (optional)",
   advancePayment: "Payment (optional)",
+  advancePaymentHint: "What you pay each time",
   advanceEvery: "How often (optional)",
   addAdvance: "Add another loan or advance",
   removeAdvance: "Remove loan or advance {n}",

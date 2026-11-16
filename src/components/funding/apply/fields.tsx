@@ -229,11 +229,11 @@ export function Fold({ summary, open, children }: { summary: string; open: boole
   );
 }
 
-/** A group of questions: its legend as a small heading and, when given, the line under it. */
-function Group({ id, legend, lead, children }: { id: string; legend: string; lead?: string; children: ReactNode }) {
+/** A group of questions: its legend as a small heading (only for screen readers where a heading above says it) and the line under it. */
+function Group({ id, legend, lead, quiet = false, children }: { id: string; legend: string; lead?: string; quiet?: boolean; children: ReactNode }) {
   return (
     <fieldset className="flex min-w-0 flex-col gap-5 border-t pt-5 first:border-t-0 first:pt-0" aria-describedby={lead ? `${id}-lead` : undefined}>
-      <legend className="float-left mb-1 w-full font-heading text-lg leading-7 font-semibold">{legend}</legend>
+      <legend className={quiet ? "sr-only" : "float-left mb-1 w-full font-heading text-lg leading-7 font-semibold"}>{legend}</legend>
       {lead && (
         <p id={`${id}-lead`} className="-mt-4 text-sm text-muted-foreground">
           {lead}
@@ -358,7 +358,7 @@ function AdvanceRows({ prefix, initial, errors }: { prefix: string; initial: Adv
             </div>
             <Fold summary={APPLY_COPY.morePayment} open={Boolean(was.payment || was.every || errors[`advances.${i}.payment_cents`] || errors[`advances.${i}.payment_every`])}>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <TextField {...f("payment", "payment_cents")} label={APPLY_COPY.advancePayment} value={was.payment} inputMode="decimal" />
+                <TextField {...f("payment", "payment_cents")} label={APPLY_COPY.advancePayment} value={was.payment} inputMode="decimal" hint={APPLY_COPY.advancePaymentHint} />
                 <SelectField {...f("every", "payment_every")} label={APPLY_COPY.advanceEvery} value={was.every} options={EVERY} />
               </div>
             </Fold>
@@ -415,7 +415,7 @@ export function BusinessFields({
   const renting = place === "Rent" || place === "Mortgage";
   return (
     <div className="flex flex-col gap-5">
-      <Group id={id("group-business")} legend={APPLY_COPY.groupBusiness}>
+      <Group id={id("group-business")} legend={APPLY_COPY.groupBusiness} quiet={staff}>
         <TextField id={id("legal_name")} name="legal_name" label={LINK_COPY.legalName} value={values.legal_name} error={errors.legal_name} autoComplete="organization" />
         {!staff && <TextField id={id("dba")} name="dba" label={LINK_COPY.dba} value={values.dba} error={errors.dba} />}
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">

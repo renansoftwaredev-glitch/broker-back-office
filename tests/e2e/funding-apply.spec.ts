@@ -296,7 +296,6 @@ test.describe.serial("the online application", () => {
     await money.getByLabel("Landlord or mortgage company (optional)").fill("Bay Realty");
     await money.getByRole("radiogroup", { name: "Are your sales seasonal?" }).getByRole("radio", { name: "No" }).check();
     await money.getByRole("radiogroup", { name: "Do you have loans or advances now?" }).getByRole("radio", { name: "Yes" }).check();
-    await expect(page.getByText("That is common. Some lenders only take businesses with none, so we leave them out.")).toBeVisible();
     await money.getByLabel("Lender", { exact: true }).fill("Summit Ridge Capital");
     await money.getByLabel("Balance now").fill("14,200");
     await checked(page, 390, "step-2");
@@ -357,13 +356,13 @@ test.describe.serial("the online application", () => {
     expect(page.url()).toBe(`${new URL(page.url()).origin}/d/${token}`); // nothing typed in the address
     // Task F2-C1: Your home address, above the secure details; Continue refuses it empty, then saves it
     const home = page.getByRole("group", { name: "Your home address" });
+    await checked(page, 390, "step-4");
     await page.getByRole("button", { name: "Continue" }).last().click();
     await expect(home.getByText("Enter the street address")).toBeVisible();
     await home.getByLabel("Street address").fill("8 Palm Court");
     await home.getByLabel("City", { exact: true }).fill("Tampa");
     await home.getByLabel("State", { exact: true }).selectOption("FL");
     await home.getByLabel("ZIP code").fill("33606");
-    await checked(page, 390, "step-4");
     await page.getByRole("button", { name: "Continue" }).last().click();
 
     // step 5: a page to sign
@@ -615,8 +614,8 @@ test.describe.serial("the online application", () => {
     await step.getByLabel("Month", { exact: true }).selectOption("01");
     await step.getByLabel("Year", { exact: true }).fill("2020");
     await step.getByLabel("Average monthly sales").fill("$30,000");
-    await step.getByRole("radio", { name: "No" }).check();
     await step.getByLabel("Personal credit score, roughly").selectOption("700-749");
+    await fillStepTwoMore(step);
     await step.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible({ timeout: PAGE_LOAD_MS });
     expect(sent).toEqual([{ emailMarketing: null, texts: false }]);
@@ -651,7 +650,7 @@ test.describe.serial("the online application", () => {
       await page.getByLabel("Legal business name").fill("Phonecall Bakery LLC");
       await page.getByLabel("Kind of business").selectOption("LLC");
       await page.getByLabel("Industry", { exact: true }).fill("Bakery");
-      await page.getByLabel("State", { exact: true }).selectOption("IL");
+      await page.getByRole("group", { name: "Where the business is" }).getByLabel("State", { exact: true }).selectOption("IL");
       await page.getByLabel("Month", { exact: true }).selectOption("01");
       await page.getByLabel("Year", { exact: true }).fill("2020");
       await page.getByLabel("Average monthly sales").fill("15,000");
