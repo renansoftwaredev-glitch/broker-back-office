@@ -72,7 +72,7 @@ describe("the needs-you card", () => {
 
 test("every word passes the claims check", () => {
   const all = [
-    ...Object.values(WATCH_WORDS).map((v) => (typeof v === "function" ? v("Mar 30, 2027") : v)),
+    ...Object.values(WATCH_WORDS).map((v) => (typeof v === "function" ? (v as (a: string, b: string) => string)("Mar 30, 2027", "Harbor") : v)),
     ...watchRows(4, [W], "2026-12-10").flatMap((r) => [r.sent, r.check]),
     askLine(W, "2026-12-01"),
     askLine(w({ mid_done_on: "2027-01-29" }), "2027-02-01"),

@@ -466,6 +466,14 @@ describe("F2-E: the lost headline, the watch and the growth card", () => {
     expect(said(lost({ byClient: false, watch: elsewhere, growth: null }))).toEqual({ sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made.", actions: [] });
     // a money-grant holder sees the fee line's next step (the page passes no fee to anyone else, G8)
     expect(said(lost({ byClient: false, watch: elsewhere, growth: null }, { fee: FEE })).actions).toEqual(["record_bill: Record the bill you sent"]);
+    // the fee's step leads; the growth card's follows as an action only
+    expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" }, { fee: FEE }))).toEqual({
+      sentence: "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made.",
+      actions: ["record_bill: Record the bill you sent", "growth: See what lenders ask for"],
+    });
+    expect(said(lost({ byClient: false, watch: elsewhere, growth: "see" })).sentence).toBe(
+      "Closed: Changed Mind. Funded with Harbor on Feb 2, 2027: fee line made. See what would get Brightline Plumbing LLC funded next.",
+    );
   });
 
   test("C570: with no open watch, the growth card's next step is the headline's", () => {

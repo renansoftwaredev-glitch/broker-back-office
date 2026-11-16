@@ -19,6 +19,7 @@ import { FundingDeal, type PhaseView } from "@/components/funding/deal/funding-d
 import { GrowthCard } from "@/components/funding/deal/growth-card";
 import { Panel, Status } from "@/components/funding/deal/node";
 import { type CardSubmission, OfferCards } from "@/components/funding/deal/offer-cards";
+import { WatchPanel } from "@/components/funding/watch-form";
 import { Figure, More } from "@/components/funding/deal/phase";
 import { type LenderAnswer, LenderMatchPanel, type LenderSubmissions } from "@/components/funding/lender-match-panel";
 import { AuthorizationsGiven, type GrantRow } from "@/components/funding/link-panel";
@@ -35,9 +36,9 @@ import { dayIn, dayWords } from "@/lib/format";
 import type { AdvanceRow } from "@/lib/funding/advances";
 import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
 import { CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
-import { growthSteps } from "@/lib/funding/gaps";
+import { businessCreditLine, growthSteps } from "@/lib/funding/gaps";
 import { monthsInBusiness } from "@/lib/funding/intake";
-import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
+import { cap, consentLine, type HeadlineFacts, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import type { LenderForMatch } from "@/lib/funding/match";
 import { type FeeFigures, MONEY_WORDS } from "@/lib/funding/money";
 import { missingItems, submissionEnded } from "@/lib/funding/missing";
@@ -46,6 +47,7 @@ import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWo
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import type { MatchRow, PackageAnswer } from "@/lib/funding/submissions";
+import { WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
 import { isRecord } from "@/lib/record";
 import { localDate } from "@/lib/time";
 
@@ -134,6 +136,8 @@ export function FundingDealView(p: {
   more: { details: ReactNode; fields: ReactNode; invoices: ReactNode; tasks: ReactNode; appointments: ReactNode; history: ReactNode };
   now: Date;
   growth: { blockedBy: string[] | null; owner: string; demo: boolean; creditDeal: number | null; recheckDays: string[] }; // the growth card's data (F2-G, M4)
+  watch: WatchRow | null; // F2-E: a lost deal's 120-day watch (the open one, else the newest); null: none
+  closedByClient: boolean; // F2-E (§8.4): the client closed the file (Close my file) since it last closed
 }) {
   const { clientId, contact, custom, timeZone } = p;
   const first = contact?.first_name?.trim() ?? "";
@@ -265,8 +269,27 @@ export function FundingDealView(p: {
     smsConsent: p.sms.consent,
     smsDnd: p.sms.dnd,
   });
+  // F2-G (spec §11): the growth card, on a lost or funded business funding file with the lender hub, from the rows the page loaded. Fix
+  // round 1 (EN887, I2): the months in business from the day the business started when the deal has it, so an old file's date does not drift
+  const today = localDate(p.now, timeZone);
+  const { open: openIds, declined: declinedIds } = submissionLenderIds(p.submissions);
+  const started = typeof custom.business_started_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(custom.business_started_on) ? custom.business_started_on : null;
+  const growthFacts = { ...dealFacts(custom, openIds, declinedIds), ...(started && { months_in_business: monthsInBusiness(started.slice(0, 7), new Date(today)) }) };
+  const growthResult =
+    p.pipeline.key === "business_funding" && (p.deal.status === "lost" || p.deal.status === "won") && p.match ? growthSteps(growthFacts, p.lenders, today) : null;
+  // F2-E (§8.4) and C570: a lost file's headline names its watch and the growth card's next step ("email" when the card offers the email)
+  const emailable = !!contact?.email?.trim() && p.deal.contactId !== null && !p.growth.demo;
+  const lost: HeadlineFacts["lost"] =
+    p.deal.status === "lost"
+      ? {
+          byClient: p.closedByClient,
+          watch: p.watch,
+          growth:
+            growthResult === null ? null : (growthResult.steps.length > 0 || businessCreditLine(p.growth.blockedBy ?? []) !== null) && emailable ? "email" : "see",
+        }
+      : undefined;
   const current = dealPhase(records, fromStage);
-  const hf = { ...f, phase: current, status: clientPhase(records, fromStage).status };
+  const hf = { ...f, phase: current, status: clientPhase(records, fromStage).status, lost };
   const stops = routeStops(current, needs, proved);
   const lines = phaseLines(hf);
   const top = headline(hf);
@@ -649,18 +672,12 @@ export function FundingDealView(p: {
     },
   };
 
-  // F2-G (spec §11): the growth card, on a lost or funded business funding file with the lender hub, from the rows the page loaded. Fix
-  // round 1 (EN887, I2): the months in business from the day the business started when the deal has it, so an old file's date does not drift
-  const today = localDate(p.now, timeZone);
-  const { open: openIds, declined: declinedIds } = submissionLenderIds(p.submissions);
-  const started = typeof custom.business_started_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(custom.business_started_on) ? custom.business_started_on : null;
-  const growthFacts = { ...dealFacts(custom, openIds, declinedIds), ...(started && { months_in_business: monthsInBusiness(started.slice(0, 7), new Date(today)) }) };
-  const growth = p.pipeline.key === "business_funding" && (p.deal.status === "lost" || p.deal.status === "won") && p.match && (
+  const growth = growthResult && (
     <GrowthCard
       ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
       business={p.business}
       funded={p.deal.status === "won"}
-      result={growthSteps(growthFacts, p.lenders, today)}
+      result={growthResult}
       noProduct={growthFacts.product === null}
       today={today}
       timeZone={timeZone}
@@ -717,6 +734,8 @@ export function FundingDealView(p: {
               ? [{ key: "application", label: "Send the application to sign", title: signedAt ? "Sign again" : "Send the application to sign", icon: <FileSignature aria-hidden="true" />, content: <SendApplication opportunityId={p.dealId} state={applicationWords} again={signedAt !== null} /> }]
               : []),
             ...(waiting.length > 0 ? [{ key: "reminders", label: "Cancel reminders", title: "Cancel reminders", content: <CancelReminders waiting={waiting} /> }] : []),
+            // F2-E (§8.4): the lost headline's Record what you found opens it (#panel-watch)
+            ...(p.watch ? [{ key: "watch", label: WATCH_WORDS.record, title: WATCH_WORDS.dialog, content: <WatchPanel watch={p.watch} today={today} money={!!x?.money} /> }] : []),
           ]}
           menuLabel={`More actions for ${title}`}
           menu={[
@@ -725,6 +744,7 @@ export function FundingDealView(p: {
             { label: "Edit deal", panel: "edit" },
             ...(canSend ? [{ label: signedAt ? "Sign again" : "Send the application to sign", panel: "application" }] : []),
             ...(waiting.length > 0 ? [{ label: "Cancel reminders", panel: "reminders" }] : []),
+            ...(p.watch?.outcome === null ? [{ label: WATCH_WORDS.record, panel: "watch" }] : []),
           ]}
         />
       }

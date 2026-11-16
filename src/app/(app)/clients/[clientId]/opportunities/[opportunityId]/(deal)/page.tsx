@@ -46,6 +46,8 @@ import { choiceAction, clocks, declineWords, NO_DISCLOSURE_WORDS, OFFER_WORDS, s
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments, signedCopies, unsignedOwners } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
+import { watchRowsOf } from "@/lib/funding/watch";
+import { isRecord } from "@/lib/record";
 import { loadDealLenders } from "@/lib/data/lenders";
 import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { DEMO_WORDS } from "@/lib/demo/words";
@@ -288,7 +290,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // surfaces there
   const applicationsP = lenderDeal ? applicationRequests(supabase, clientId, id) : null;
   applicationsP?.catch(() => {});
-  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding, watchRead] = await Promise.all([
     // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
@@ -360,7 +362,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     lenderDeal && powersP && applicationsP
       ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, deal.company_id ?? one(deal.contacts)?.company_id ?? null, applicationsP, p.vault, p.money))
       : null,
+    // F2-E (§8.4): a lost funding deal's 120-day watches not cancelled (no money in them; every member reads them)
+    lenderDeal && deal.status === "lost" ? supabase.rpc("funding_watches_list", { p_client_id: clientId }).eq("opportunity_id", id) : null,
   ]);
+  const dealWatches = watchRead ? watchRowsOf(rows(watchRead, "load the watch")) : [];
+  // the open watch, else the newest (the read's order is by end day)
+  const watch = dealWatches.find((w) => w.outcome === null) ?? dealWatches.at(-1) ?? null;
   const creditDeal = creditRows ? (rows(creditRows, "load the business credit deal")[0]?.id ?? null) : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const teamOptions = signTeam.map((m) => ({ userId: m.userId, email: m.email }));
@@ -769,6 +776,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         // blockers (vault grant), the recheck task's assignee (the deal's owner, else the person pressing, M2), the demo flag and the
         // contact's business credit deal; fix round 2 (EN888 3): the days of its open recheck tasks, from the tasks already loaded, so Recheck
         // and the email add none twice across visits
+        watch={watch}
+        // F2-E (§8.4): Close my file's note, written with the move that closed the deal (the same transaction's time)
+        closedByClient={
+          deal.closed_at !== null &&
+          historyRows.some((a) => a.type === "note" && isRecord(a.body) && a.body.text === "Closed by the client" && Date.parse(a.created_at) >= Date.parse(deal.closed_at!))
+        }
         growth={{
           blockedBy: readinessCard?.result.business.blockedBy ?? null,
           owner: deal.owner_user_id ?? userId,

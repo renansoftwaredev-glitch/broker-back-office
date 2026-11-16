@@ -1939,6 +1939,62 @@ isOneToOne: false
       referencedColumns: ["client_id","opportunity_id","id"]
     }
                   ]
+                },"funding_watches": {
+                  Row: {
+                    "cancelled_on": string | null,"client_id": number,"created_at": string,"end_task_id": number | null,"ends_on": string,"fee_id": number | null,"grant_id": number | null,"id": number,"mid_done_on": string | null,"mid_task_id": number | null,"opportunity_id": number,"outcome": string | null,"outcome_lender_id": number | null,"outcome_on": string | null,"starts_on": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cancelled_on"?: string | null,"client_id": number,"created_at"?: string,"end_task_id"?: number | null,"ends_on": string,"fee_id"?: number | null,"grant_id"?: number | null,"id"?: never,"mid_done_on"?: string | null,"mid_task_id"?: number | null,"opportunity_id": number,"outcome"?: string | null,"outcome_lender_id"?: number | null,"outcome_on"?: string | null,"starts_on": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "cancelled_on"?: string | null,"client_id"?: number,"created_at"?: string,"end_task_id"?: number | null,"ends_on"?: string,"fee_id"?: number | null,"grant_id"?: number | null,"id"?: never,"mid_done_on"?: string | null,"mid_task_id"?: number | null,"opportunity_id"?: number,"outcome"?: string | null,"outcome_lender_id"?: number | null,"outcome_on"?: string | null,"starts_on"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "funding_watches_client_id_end_task_id_fkey"
+      columns: ["client_id","end_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_fee_id_fkey"
+      columns: ["client_id","fee_id"]
+isOneToOne: false
+      referencedRelation: "deal_fees"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_grant_id_fkey"
+      columns: ["client_id","grant_id"]
+isOneToOne: false
+      referencedRelation: "authorizations"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_mid_task_id_fkey"
+      columns: ["client_id","mid_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_outcome_lender_id_fkey"
+      columns: ["client_id","outcome_lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"ghl_connections": {
                   Row: {
                     "auth_type": string,"client_id": number,"created_at": string,"ghl_location_id": string,"id": number,"last_checked_at": string | null,"requests_day": string | null,"requests_today": number,"status": string,"updated_at": string,"vault_secret_id": string | null
@@ -5684,6 +5740,11 @@ isOneToOne: false
 "funding_scorecard":
 { Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: Json
                            },
+"funding_watches_list":
+{ Args: { "p_client_id": number }; Returns: {
+              "business": string,"ends_on": string,"fee_id": number,"lenders": Json,"mid_done_on": string,"mid_on": string,"opportunity_id": number,"outcome": string,"outcome_lender": string,"outcome_on": string,"starts_on": string,"watch_id": number
+            }[]
+                           },
 "ghl_a2p_confirm":
 { Args: { "p_approved": boolean,"p_client_id": number }; Returns: undefined
                            },
@@ -6937,6 +6998,12 @@ isOneToOne: false
                            },
 "vault_value_set":
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
+                           },
+"watch_fee_record":
+{ Args: { "p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_watch_id": number }; Returns: number
+                           },
+"watch_nothing_found":
+{ Args: { "p_watch_id": number }; Returns: string
                            },
 "webhook_delivery":
 { Args: { "p_client_id": number,"p_consents": Json,"p_endpoint_id": number,"p_external_id": string,"p_row": Json,"p_test"?: boolean }; Returns: {

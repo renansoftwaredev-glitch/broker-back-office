@@ -6,6 +6,7 @@ import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { type FeeFigures, owedCents } from "./money";
 import type { ClientStatus, Phase } from "./phases";
+import { type WatchRow, WATCH_WORDS, watchLine } from "./watch";
 
 export type HeadlineOffer = {
   lender: string;
@@ -51,12 +52,15 @@ export type HeadlineFacts = {
   textsSince: string | null; // the day the contact's text consent in force was given; null: no texts
   statements: ReaderFacts | null; // null: the person cannot read them, or no statement is on the deal
   conditions: number; // the conditions to fund still open on the client's pick (§14.2)
+  // F2-E (§8.4), C570: a lost file's extras: closed by the client (Close my file), its 120-day watch (the open one, else the newest), and the
+  // growth card's next step ("email": steps to email the contact; "see": the card only; null: no card). Absent: none of them.
+  lost?: { byClient: boolean; watch: WatchRow | null; growth: "email" | "see" | null };
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
 export type ActionKey =
   | "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "record_bill" | "add_late_fee" | "mark_paid" | "call" | "email" | "programs" | "missing"
-  | "application";
+  | "application" | "watch" | "growth";
 export type HeadlineAction = { key: ActionKey; label: string };
 // `href`: the part is a link there (Funding HQ's open files, UI-1)
 export type Part = { text: string; strong?: true; href?: string };
@@ -105,7 +109,7 @@ export function headline(f: HeadlineFacts): { sentence: string[]; facts: Part[][
 function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const who = f.first || "the client";
   const Who = cap(who);
-  if (f.phase === null) return [[`Closed: ${f.stageName}.`], []];
+  if (f.phase === null) return lostRow(f);
   if (f.status === "funded") return feeRow(f);
 
   const mark: HeadlineAction[] = [{ key: "mark_funded", label: "Mark funded" }];
@@ -175,6 +179,26 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   }
 
   return [["Application started.", `${Who} signs next.`], [{ key: "application", label: "Send the application" }]];
+}
+
+// F2-E (§8.4) and C570: the stage it closed at; the watch's line and, while it is open, Record what you found first; the fee line's next step
+// once the watch made one (money-grant holders only: nobody else's page carries a fee, G8); the growth card's next step, said in the sentence
+// while no watch is open and no fee waits on a step, and its action last.
+function lostRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
+  const l = f.lost;
+  const w = l?.watch ?? null;
+  const open = w !== null && w.outcome === null;
+  const growth = l?.growth ?? null;
+  const growthLine = growth === "email" ? `Email ${f.first || "the client"} the growth steps next.` : `See what would get ${f.business} funded next.`;
+  const fee = f.fee ? feeRow(f)[1] : [];
+  return [
+    [`Closed: ${f.stageName}${l?.byClient ? " (closed by the client)" : ""}.`, ...(w ? [watchLine(w)] : []), ...(growth && !open && fee.length === 0 ? [growthLine] : [])],
+    [
+      ...(open ? [{ key: "watch" as const, label: WATCH_WORDS.record }] : []),
+      ...fee,
+      ...(growth ? [{ key: "growth" as const, label: growth === "email" ? "See the growth steps" : "See what lenders ask for" }] : []),
+    ],
+  ];
 }
 
 const funded = (on: string | null) => (on ? `Funded ${dayWords(on)}.` : "Funded.");

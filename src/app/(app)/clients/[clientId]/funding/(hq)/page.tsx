@@ -8,6 +8,7 @@ import { HqHeadline } from "@/components/funding/hq/headline";
 import { NextLender } from "@/components/funding/hq/next-lender";
 import { Renewals } from "@/components/funding/hq/renewals";
 import { Scorecard } from "@/components/funding/hq/scorecard";
+import { Watches } from "@/components/funding/hq/watches";
 import {
   asOfWords, feesOwedCard, figuresCard, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, periodWords, scoreRows, upkeepLines,
   withFigures,
@@ -23,6 +24,7 @@ import {
 import type { Phase } from "@/lib/funding/phases";
 import { dayWords, readGates } from "@/lib/funding/lenders";
 import { rankPrograms } from "@/lib/funding/programs";
+import { watchCard, watchRowsOf } from "@/lib/funding/watch";
 import type { AttentionItem } from "@/lib/hq/attention";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -153,7 +155,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     const read = supabase.from("opportunities").select("id, pipelines!inner(key)", { count: "exact", head: true }).match({ ...mine, status: "open", "pipelines.key": key });
     return owner ? read.eq("owner_user_id", owner) : read;
   };
-  const [route, card, money, owedRows, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts] = await Promise.all([
+  const [route, card, money, owedRows, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts, watchRead] = await Promise.all([
     hqRoute(supabase, id, owner),
     hqScorecard(supabase, id, period.from, period.to),
     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
@@ -169,9 +171,13 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     // F1-10 (§17.2 item 3): only a vault holder reads statement rows (G1); All processors keeps one owner's deals, as the route does
     powers.vault ? figuresWaiting(supabase, id).then((w) => ownersOnly(supabase, id, owner, w.deals)) : [],
     Promise.all(FUNDING_BOARDS.map((b) => openIn(b.key))),
+    // F2-E (§8.3): the open 120-day watches, for every member (no money in them)
+    supabase.rpc("funding_watches_list", { p_client_id: id }).is("outcome", null),
   ]);
   const owed = owedRows ? rows(owedRows, "load the fees owed") : null;
   const feesCard = owed ? feesOwedCard(owed) : null;
+  const watches = watchRowsOf(rows(watchRead, "load the watches"));
+  const watchesCard = watchCard(watches, today);
   const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
   const upkeep = fundingNeeds(id, {
     stuck: [],
@@ -201,10 +207,11 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
       {/* UI-1 (EN858): the open files' count opens their board, or one per funding pipeline (fix round 1, EN860 M1) */}
       <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route, boards)} route={route} boardHref={boardHref} />
       {await needsList(
-        [...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...(feesCard ? [feesCard] : []), ...upkeep],
+        [...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...(feesCard ? [feesCard] : []), ...(watchesCard ? [watchesCard] : []), ...upkeep],
         "Nothing needs you today: no file is stuck and no lender needs upkeep.",
       )}
       {owed && <FeesOwed clientId={id} fees={owed} />}
+      <Watches clientId={id} watches={watches} today={today} money={powers.money} />
       <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
         {money && <Commissions rows={ledgerRows(money, today)} />}
         <Renewals clientId={id} route={route} />

@@ -34,6 +34,8 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
               mark_paid: "#phase-funded",
               missing: "#missing",
               application: "#panel-application",
+              watch: "#panel-watch", // F2-E: the header's "What did you find?" panel
+              growth: "#growth", // C570: the growth card
             } as const)[key];
   const links = actions.flatMap((a) => {
     const to = href(a.key);
