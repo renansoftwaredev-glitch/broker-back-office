@@ -105,6 +105,15 @@ describe("packageSubmissions", () => {
     expect(fake.all("rpc.package_check").map((c) => (c.payload as { p_lender_id: number }).p_lender_id)).toEqual([5, 7]);
   });
 
+  test("C572: a second press at the same moment that the database refuses (CR042) is the lender's open-package line, in F2-2b's words", async () => {
+    fake.ok("rpc.package_check", passes);
+    fake.failOnce("rpc.submission_package", failure("CR042", "This lender already has a package open on this deal. Find it in its row."));
+    expect(await packageSubmissions(one)).toEqual({
+      ok: true,
+      data: { results: [{ lender_id: 5, id: null, problems: ["This lender already has a package open on this deal. Find it in its row."], why: "open" }] },
+    });
+  });
+
   test("a lender or deal the database cannot match, or a member without access, is that lender's line in words, never the database's text", async () => {
     fake.failOnce("rpc.package_check", failure("22023", "lender not found"));
     expect(await packageSubmissions(one)).toEqual({ ok: true, data: { results: [{ lender_id: 5, id: null, problems: ["Choose one of this client's lenders and a funding product."], why: "refused" }] } });
