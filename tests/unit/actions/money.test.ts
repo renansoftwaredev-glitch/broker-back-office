@@ -152,6 +152,9 @@ describe("the fee line and the commission", () => {
     expect(await markFeePaid({ fee_id: 3, amount: "0", paid_on: "2026-11-05", without_late: false })).toMatchObject({ ok: false, fieldErrors: { amount: expect.any(String) } });
     expect(await markFeePaid({ fee_id: 3, amount: "10", paid_on: "", without_late: false })).toMatchObject({ ok: false, fieldErrors: { paid_on: expect.any(String) } });
     expect(await markFeePaid({ fee_id: 3, amount: "10", paid_on: addDays(today, 2), without_late: false })).toMatchObject({ ok: false, fieldErrors: { paid_on: "Use today or an earlier date" } });
+    // EN895: no day of allowance: tomorrow has not come yet either, on any fee form
+    expect(await markFeePaid({ fee_id: 3, amount: "10", paid_on: addDays(today, 1), without_late: false })).toMatchObject({ ok: false, fieldErrors: { paid_on: "Use today or an earlier date" } });
+    expect(await recordFeeBill({ fee_id: 3, invoiced_on: addDays(today, 1), invoice_ref: "" })).toMatchObject({ ok: false, fieldErrors: { invoiced_on: "Use today or an earlier date" } });
     expect(fake.all("rpc.fee_payment_add")).toEqual([]);
   });
 

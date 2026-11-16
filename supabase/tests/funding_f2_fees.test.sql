@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(109);
+select plan(111);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -213,9 +213,19 @@ select is(fee_payment_add(pg_temp.fee('seq'), 600000, '2026-11-27'), '{"saved": 
 reset role;
 select is((select row(f.status, f.paid_cents, f.late_stops_on)::text from deal_fees f where f.id = pg_temp.fee('seq')), '(invoiced,600000,2026-11-27)',
   'the line stays Billed, the late count stopped on Nov 27');
+-- EN895: a paid day after the client's today is refused, through both payment functions
+select pg_temp.m();
+select throws_ok($$select fee_payment_add(pg_temp.fee('seq'), 2500, '2026-12-09')$$, '22023', 'That day has not come yet.',
+  'on Dec 8, a payment dated Dec 9 is refused');
+select throws_ok($$select fee_payment_correct(pg_temp.fee('seq'), 600000, '2026-12-09', 'The day was later')$$, '22023', 'That day has not come yet.',
+  '... and so is a correction dated Dec 9');
+reset role;
+-- the $25 arrives on Dec 10, and staff record it that day
+create or replace function private.client_today(p_client_id bigint) returns date language sql stable set search_path = '' as $$ select date '2026-12-10' $$;
 select pg_temp.m();
 select is(fee_payment_add(pg_temp.fee('seq'), 2500, '2026-12-10'), '{"saved": true, "status": "paid", "owed_cents": 0}'::jsonb, 'the $25 paid Dec 10');
 reset role;
+create or replace function private.client_today(p_client_id bigint) returns date language sql stable set search_path = '' as $$ select date '2026-12-08' $$;
 select is((select row(f.status, f.paid_cents, f.paid_on, f.late_stops_on)::text from deal_fees f where f.id = pg_temp.fee('seq')),
   '(paid,602500,2026-12-10,2026-11-27)', 'Paid: $6,025 by Dec 10, the late count still stopped on Nov 27');
 select pg_temp.m();
@@ -230,7 +240,7 @@ reset role;
 select pg_temp.m();
 select is(fee_late_add(pg_temp.fee('cap'), '2026-12-05'), 15000::bigint, 'a $150 late fee added on Dec 5');
 -- fix round 1 (EN894, I1): $6,150 was owed before the cap; paid on Nov 27, only $6,025 is
-select throws_ok($$select fee_payment_add(pg_temp.fee('cap'), 615000, '2026-11-27')$$, '22023', 'That is more than is owed. Enter at most what is owed now.',
+select throws_ok($$select fee_payment_add(pg_temp.fee('cap'), 615000, '2026-11-27')$$, '22023', 'That is more than is owed: as of the day paid, $6,025 is owed.',
   'a payment above what is owed once the late fee is capped is refused');
 select is(fee_payment_add(pg_temp.fee('cap'), 600000, '2026-11-27'), '{"saved": true, "status": "invoiced", "owed_cents": 2500}'::jsonb,
   'then the fee recorded as paid on Nov 27, with no warning');
@@ -249,7 +259,8 @@ select ok(pg_get_functiondef('public.fee_payment_add(bigint, bigint, date, boole
   'fee_payment_add locks the line before it adds');
 select pg_temp.m();
 select throws_ok($$select fee_payment_add(pg_temp.fee('unbilled'), 100000, '2026-11-20')$$, '22023', 'Record the bill you sent first.', 'no payment before the bill is recorded');
-select throws_ok($$select fee_payment_add(pg_temp.fee('race'), 350001, '2026-11-22')$$, '22023', null, 'no more than is owed');
+select throws_ok($$select fee_payment_add(pg_temp.fee('race'), 350001, '2026-11-22')$$, '22023', 'That is more than is owed: as of the day paid, $3,500 is owed.',
+  'no more than is owed, with the figure');
 select throws_ok($$select fee_payment_add(pg_temp.fee('race'), 0, '2026-11-22')$$, '22023', null, 'an amount above zero');
 select is(fee_payment_add(pg_temp.fee('race'), 350000, '2026-11-22', true), '{"saved": true, "status": "paid", "owed_cents": 0}'::jsonb,
   'Save without it: saved with no late fee check');
