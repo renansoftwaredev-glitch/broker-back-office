@@ -92,6 +92,53 @@ describe("phone, email, url, text", () => {
   });
 });
 
+// C576 (EN899): the server holds every text value to a bound, and a ZIP to its shape, whatever the browser form sent
+describe("server bounds and shapes", () => {
+  const text = def("notes", "text", { label: "Guest notes" });
+  test("text takes 2000 characters, counted after trimming", () => {
+    expect(validateCustom([text], { notes: "x".repeat(2000) })).toEqual({ ok: true, value: { notes: "x".repeat(2000) } });
+    expect(validateCustom([text], { notes: `  ${"x".repeat(2000)}  ` }).ok).toBe(true);
+  });
+  test("text past 2000 characters is refused, naming the field", () =>
+    expect(validateCustom([text], { notes: "x".repeat(2001) })).toEqual({
+      ok: false,
+      errors: { notes: "Guest notes can be at most 2000 characters" },
+    }));
+  test("characters are counted as people see them: 2000 emoji pass", () =>
+    expect(validateCustom([text], { notes: "😀".repeat(2000) }).ok).toBe(true));
+  test("a field read without its label is named plainly", () =>
+    expect(validateCustom([def("t", "text")], { t: "x".repeat(2001) })).toEqual({ ok: false, errors: { t: "This field can be at most 2000 characters" } }));
+
+  test("email takes 254 characters, not 255", () => {
+    const email = def("e", "email", { label: "Billing email" });
+    expect(validateCustom([email], { e: `${"a".repeat(248)}@b.com` }).ok).toBe(true);
+    expect(validateCustom([email], { e: `${"a".repeat(249)}@b.com` })).toEqual({ ok: false, errors: { e: "Billing email can be at most 254 characters" } });
+  });
+  test("url takes 2000 characters, not 2001", () => {
+    const url = def("u", "url", { label: "Website" });
+    const base = "https://acme.com/";
+    expect(validateCustom([url], { u: base + "a".repeat(2000 - base.length) }).ok).toBe(true);
+    expect(validateCustom([url], { u: base + "a".repeat(2001 - base.length) })).toEqual({ ok: false, errors: { u: "Website can be at most 2000 characters" } });
+  });
+
+  const zip = def("home_zip", "text", { label: "Home ZIP code" });
+  test.each([["30309", "30309"], ["30309-1234", "30309-1234"], [" 02134 ", "02134"]])("ZIP %j is taken as %j", (raw, out) =>
+    expect(validateCustom([zip], { home_zip: raw })).toEqual({ ok: true, value: { home_zip: out } }));
+  test.each(["3030", "303091", "30309-123", "30309-12345", "30309 1234", "303O9", "ABCDE", "１２３４５", "30309-"])("ZIP %j is refused", (raw) =>
+    expect(validateCustom([zip], { home_zip: raw })).toEqual({ ok: false, errors: { home_zip: "Home ZIP code must be 5 digits, or ZIP+4 like 30309-1234" } }));
+  test.each(["zip", "business_zip", "zip_code", "zipcode", "mailing_zip_code"])("a text field keyed %j is a ZIP", (key) =>
+    expect(validateCustom([def(key, "text")], { [key]: "nope" })).toEqual({ ok: false, errors: { [key]: "This field must be 5 digits, or ZIP+4 like 30309-1234" } }));
+  test.each(["zip_codes_served", "zipper", "unzip_note"])("a text field keyed %j is plain text", (key) =>
+    expect(validateCustom([def(key, "text")], { [key]: "30309, 30310 and 30311" }).ok).toBe(true));
+
+  test("an edit is not blocked by a long value already stored; a long value sent is refused", () => {
+    const defs = [text, dd("kind", ["a", "b"])];
+    const stored = { notes: "x".repeat(3000) };
+    expect(mergeCustom(defs, stored, { kind: "a" })).toEqual({ ok: true, value: { notes: "x".repeat(3000), kind: "a" } });
+    expect(mergeCustom(defs, stored, { notes: "y".repeat(2001) })).toEqual({ ok: false, errors: { notes: "Guest notes can be at most 2000 characters" } });
+  });
+});
+
 describe("required, optional and unknown keys", () => {
   const defs = [def("name", "text", { required: true }), def("note", "text")];
   test("missing required field", () =>
