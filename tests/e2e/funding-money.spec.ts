@@ -313,8 +313,8 @@ test.describe.serial("money on the deal", () => {
     await form.getByRole("button", { name: MONEY_WORDS.mark }).click();
     await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toBeFocused();
     let money = page.getByRole("region", { name: MONEY_WORDS.section });
-    await expect(money).toContainText("Agreed fee$2,500, an amount");
-    await expect(money).toContainText("Fee$2,500");
+    await expect(money).toContainText(`${FEE_WORDS.heading}$2,500`);
+    await expect(money).toContainText("A fixed amount, as the client agreed.");
     expect(localQuery<{ rate_bp: number | null; fixed_cents: number; amount_cents: number }>(`select rate_bp, fixed_cents, amount_cents from public.deal_fees where opportunity_id = ${deals.fee}`)).toEqual([
       { rate_bp: null, fixed_cents: 250_000, amount_cents: 250_000 },
     ]);

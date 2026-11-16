@@ -402,7 +402,7 @@ test.describe.serial("Funding HQ", () => {
     await expect(owed.getByRole("listitem")).toHaveCount(1);
     await expect(owed.getByRole("listitem")).toContainText("Dana Baker$5,000 fee");
     await expect(owed.getByRole("listitem")).toContainText("Not billed yet");
-    await expect(owed.getByRole("link", { name: "Record the bill you sent: Dana Baker" })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${dealId}#phase-funded`);
+    await expect(owed.getByRole("link", { name: "Record the bill you sent for Dana Baker" })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${dealId}#phase-funded`);
     await expect(page.locator("#needs")).toContainText("1 fee to bill or collect");
     await expect(page.locator("#needs")).toContainText("Dana Baker's $5,000 fee is not billed yet.");
     await expect(page.locator("#needs").getByRole("link", { name: /See the fees/ })).toHaveAttribute("href", "#fees-owed");

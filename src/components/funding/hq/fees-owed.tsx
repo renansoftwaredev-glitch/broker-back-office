@@ -37,7 +37,7 @@ export function FeesOwed({ clientId, fees }: { clientId: number; fees: FeeOwed[]
                 </div>
                 <Link href={r.action.href} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "w-fit max-sm:w-full")}>
                   {r.action.label}
-                  <span className="sr-only">: {r.business}</span>
+                  <span className="sr-only"> for {r.business}</span>
                 </Link>
               </li>
             );
