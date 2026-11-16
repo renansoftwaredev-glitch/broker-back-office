@@ -31,7 +31,7 @@ import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import { MONEY_WORDS } from "@/lib/funding/money";
 import { missingItems, submissionEnded } from "@/lib/funding/missing";
-import { clocks, costPerDollar, declineWords, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
+import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
 import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
@@ -261,7 +261,7 @@ export function FundingDealView(p: {
       .flatMap((s) =>
         s.offers
           .filter((o) => o.published_at !== null && o.client_choice !== "declined")
-          .map((o) => ({ lender: s.lender, netCents: o.net_disbursed_cents, costPerDollar: costPerDollar(o)?.value ?? null })),
+          .map((o) => ({ lender: s.lender, netCents: netIfAddsUp(o), costPerDollar: costPerDollar(o)?.value ?? null })),
       ),
   );
   // §14.2: the conditions to fund, the open funding-phase stips of the client's pick

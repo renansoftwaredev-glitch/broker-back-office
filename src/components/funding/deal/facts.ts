@@ -4,7 +4,7 @@
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import type { HeadlineFacts, ReaderFacts } from "@/lib/funding/headline";
 import type { MissingState } from "@/lib/funding/missing";
-import { costPerDollar, OFF_LINK_STATUSES, type OfferFigures } from "@/lib/funding/offers";
+import { costPerDollar, netIfAddsUp, OFF_LINK_STATUSES, type OfferFigures } from "@/lib/funding/offers";
 import { type FileRecords, type Needs, type Phase, phaseNeeds } from "@/lib/funding/phases";
 import { localDate } from "@/lib/time";
 
@@ -117,7 +117,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       sent: { names: unique(sent.map((s) => s.lender)), firstOn: firstSent ? day(firstSent) : null },
       offers: offers.map(({ s, o }) => ({
         lender: s.lender,
-        netCents: o.net_disbursed_cents,
+        netCents: netIfAddsUp(o), // Most cash skips figures that do not add up (F2-1 fix round 2)
         published: o.published_at !== null,
         offLink: OFF_LINK_STATUSES.includes(s.status),
         choice: o.client_choice,

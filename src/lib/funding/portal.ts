@@ -227,7 +227,7 @@ export function hoursLine(hours: readonly HoursRange[], timeZone: string): strin
 // ---------------------------------------------------------------- Task F1-10
 
 export type OfferRow = { label: string; value: string; asStated: string | null };
-const MONEY_ROWS: readonly string[] = [LINK_COPY.figureAmount, LINK_COPY.figureTotalRepayment, LINK_COPY.figurePayment, LINK_COPY.figureTotalCost];
+const MONEY_ROWS: readonly string[] = [LINK_COPY.figureAmount, LINK_COPY.figurePayoff, LINK_COPY.figureTotalRepayment, LINK_COPY.figurePayment, LINK_COPY.figureTotalCost];
 const percent = (bp: number) => `${bp / 100}%`;
 
 /**
@@ -256,7 +256,7 @@ export function offerRows(offer: Pick<OfferView, "figures" | "stated">): OfferRo
     if (Object.hasOwn(numbers, f.label)) return [row(f.label, numberOverText(numbers[f.label]!, words))];
     // money the link worded with cents: "$60,000.00" reads "$60,000" (never the lender's own words, which stay as typed)
     const shown = { label: f.label, value: MONEY_ROWS.includes(f.label) ? f.value.replace(/\.00$/, "") : f.value, asStated: null };
-    return f.label === LINK_COPY.figureAmount && s.payoffCents !== null ? [shown, { label: LINK_COPY.figurePayoff, value: money(s.payoffCents), asStated: null }] : [shown];
+    return [shown]; // the payoff is the link's own row, after the amount (F2-1 fix round 2)
   }).flatMap((r) =>
     // the APR right under the rate, only as the lender states it
     r.label === LINK_COPY.figureRate && s.aprBp !== null

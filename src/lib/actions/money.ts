@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { FEE_STATUSES, type MarkFundedSummary } from "@/lib/funding/money";
+import { FEE_STATUSES, type MarkFundedSummary, MONEY_WORDS } from "@/lib/funding/money";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { typedCents } from "@/lib/proposals/figure";
 import { moduleOn, requireModule } from "@/lib/plans/entitlements";
@@ -60,7 +60,7 @@ const markSchema = z
     funded: dollars,
     net_disbursed: dollars,
   })
-  .refine((v) => !(v.funded > 0 && v.net_disbursed > v.funded), { path: ["net_disbursed"], message: "The net disbursed cannot be more than the funded amount" });
+  .refine((v) => !(v.funded > 0 && v.net_disbursed > v.funded), { path: ["net_disbursed"], message: `${MONEY_WORDS.net} cannot be more than the funded amount` });
 
 // Marks the deal funded with the lender and the funding figures: the database moves it to Funded and makes the fee line and the
 // commission once (a second call with the same figures says "exists"). The fee line is the fee the client's consent names, never a typed

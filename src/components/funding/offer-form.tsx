@@ -9,10 +9,10 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
-import { dollarsText } from "@/lib/money";
+import { dollarsText, toCents } from "@/lib/money";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { MONEY_WORDS } from "@/lib/funding/money";
-import { comparisonRows, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures, type StatedFigures } from "@/lib/funding/offers";
+import { comparisonRows, figuresDoNotAddUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures, type StatedFigures } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 
 // F1-6b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words in `figures`
@@ -69,7 +69,7 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
                 <span>{state(offer, offLink)}</span>
               </div>
               <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-1">
-                {comparisonRows([offer.figures]).map((row) => (
+                {comparisonRows([offer.figures], W.figuresDoNotAddUp, MONEY_WORDS.net).map((row) => (
                   <div key={row.label} className="contents">
                     <dt className="text-muted-foreground">{row.label}</dt>
                     <dd className="min-w-0 break-words">{row.values[0] ?? LINK_COPY.notComputed}</dd>
@@ -132,6 +132,14 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
   const f = offer?.figures;
   const n = offer?.stated;
   const field = (name: string) => ({ id: `${p}${name}`, error: fieldErrors[name] ?? null });
+  // F2-1 fix round 2 (EN876): the figures as typed, worked out as the cards work them out, for the warning under the net; a lender may
+  // state its figures oddly, so the form never refuses them
+  const [warn, setWarn] = useState(() => f !== undefined && figuresDoNotAddUp(f));
+  const typed = (form: HTMLFormElement) => {
+    const data = new FormData(form);
+    const cents = (name: string) => toCents(String(data.get(`${p}${name}`) ?? "").trim().replace(/^\$/, "").replaceAll(",", ""));
+    return { amount_cents: cents("amount"), lender_fees_cents: cents("lender_fees"), payoff_cents: cents("payoff"), net_disbursed_cents: cents("net_disbursed"), total_repayment_cents: cents("total_repayment") };
+  };
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -164,19 +172,33 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       holdback_percent: text("holdback_percent"),
     };
     if (!(await submit(() => saveOffer(input)))) return;
-    if (!offer) form.reset();
+    if (!offer) {
+      form.reset();
+      setWarn(false);
+    }
     setStatus(W.saved);
     close();
     router.refresh();
   }
 
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+    <form ref={formRef} method="post" onSubmit={onSubmit} onChange={(event) => setWarn(figuresDoNotAddUp(typed(event.currentTarget)))} noValidate className="flex flex-col gap-3">
       <p className="meta">{W.figuresHint}</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        {MONEY.map(([name, label, column, hint]) => (
-          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint={hint} />
-        ))}
+        {MONEY.map(([name, label, column, hint]) => {
+          const input = <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint={hint} />;
+          return name !== "net_disbursed" ? (
+            input
+          ) : (
+            <div key={name} className="flex flex-col gap-1">
+              {input}
+              {/* the warning under the net, said politely as the figures change (EN876) */}
+              <p role="status" className="text-sm text-warning empty:hidden">
+                {warn ? W.figuresDoNotAddUp : ""}
+              </p>
+            </div>
+          );
+        })}
         <TextField label="Term in months" inputMode="numeric" {...field("term_months")} defaultValue={f?.term_months?.toString() ?? ""} />
         <TextField label="Offer expires on" type="date" {...field("expires_on")} defaultValue={f?.expires_on ?? ""} />
         <SelectField label="Personal guarantee" {...field("personal_guarantee")} defaultValue={f?.personal_guarantee === true ? "yes" : f?.personal_guarantee === false ? "no" : ""}>

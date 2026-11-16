@@ -10,6 +10,7 @@ import type { MessageNames } from "@/components/funding/stips-list";
 import { type ChipTone, chipClass } from "@/components/ui/chip";
 import { dayWords } from "@/lib/format";
 import { LINK_COPY } from "@/lib/funding/link-copy";
+import { MONEY_WORDS } from "@/lib/funding/money";
 import { OFFER_WORDS as W } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 import { money } from "@/lib/funding/headline";
@@ -138,7 +139,7 @@ function OfferCard({ label, product, offer, offLink, open, submissionId, who, di
         </div>
         <dl className="flex flex-col">
           <div className="border-b px-4.5 pt-3 pb-4">
-            <dt className="text-[0.8125rem] font-semibold text-success">Net to client</dt>
+            <dt className="text-[0.8125rem] font-semibold text-success">{MONEY_WORDS.net}</dt>
             <dd className={cn("font-heading text-[2.75rem] leading-[3.125rem] font-semibold tracking-[-0.025em] tabular-nums max-md:text-[2.25rem] max-md:leading-[2.75rem]", waiting ? "text-muted-foreground" : "text-success")}>
               {f.net_disbursed_cents === null ? LINK_COPY.notStated : money(f.net_disbursed_cents)}
             </dd>

@@ -19,10 +19,14 @@ type CostFigures = Pick<OfferFigures, "amount_cents" | "lender_fees_cents" | "ne
 // states the repayment and the net (spec §5.6); null without them, and null when the figures do not add up (figuresDoNotAddUp).
 const totalCost = (o: CostFigures) =>
   o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : o.total_repayment_cents - o.net_disbursed_cents - (o.payoff_cents ?? 0);
-// EN868: the net is the cash to the business after the lender's fees and any payoff (a payoff not stated counts as 0); checked only when the
-// amount, the fees and the net are stated, so a net typed before the payoff never shows as a cheaper offer
+// EN868: the net is the cash received after the lender's fees and any payoff, so a net typed before the payoff never shows as a cheaper
+// offer. With the amount, the net and the payoff stated, the net and the payoff together are never more than the amount, whatever the fees
+// (EN876's ruling; fees are never below 0); with the fees stated too, the net is the amount less the fees and the payoff (§4).
 const netAddsUp = (o: CostFigures) =>
-  o.amount_cents == null || o.lender_fees_cents == null || o.net_disbursed_cents == null || o.net_disbursed_cents === o.amount_cents - o.lender_fees_cents - (o.payoff_cents ?? 0);
+  o.amount_cents == null ||
+  o.net_disbursed_cents == null ||
+  o.payoff_cents == null ||
+  (o.net_disbursed_cents + o.payoff_cents <= o.amount_cents && (o.lender_fees_cents == null || o.net_disbursed_cents === o.amount_cents - o.lender_fees_cents - o.payoff_cents));
 // A total cost under zero, or a net that is not the amount less the fees and the payoff: no figure, and the card says so. Only when there is
 // a total to show (fix round 1, EN873): without the payback or the net the row says it cannot be worked out.
 export const figuresDoNotAddUp = (o: CostFigures) => {
@@ -33,6 +37,8 @@ export const computedTotalCost = (o: CostFigures): { value: number; label: "comp
   const cost = totalCost(o);
   return cost === null || figuresDoNotAddUp(o) ? null : { value: cost, label: "computed" };
 };
+// The net "Most cash" compares (fix round 2, EN876): none for figures that do not add up.
+export const netIfAddsUp = (o: CostFigures) => (figuresDoNotAddUp(o) ? null : o.net_disbursed_cents);
 
 // ---------------------------------------------------------------- Task F1-2b: the lender's figures as numbers (funding spec §17.6 R5, R6)
 
@@ -80,6 +86,7 @@ const text = (value: string | null) => (value === null || value.trim() === "" ? 
 // The lender's figures in the order a client reads an offer: what it is, what it costs, its terms.
 const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
   [LINK_COPY.figureAmount, (o) => money(o.amount_cents)],
+  [LINK_COPY.figurePayoff, (o) => money(o.payoff_cents ?? null)], // only when an offer states one (comparisonRows)
   [LINK_COPY.figureNetDisbursed, (o) => money(o.net_disbursed_cents)],
   [LINK_COPY.figureTotalRepayment, (o) => money(o.total_repayment_cents)],
   [LINK_COPY.figureTerm, (o) => (o.term_months === null ? LINK_COPY.notStated : `${o.term_months} ${o.term_months === 1 ? LINK_COPY.monthUnit : LINK_COPY.monthsUnit}`)],
@@ -94,12 +101,18 @@ const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
   [LINK_COPY.figureExpires, (o) => (o.expires_on === null ? LINK_COPY.notStated : dayWords(o.expires_on))],
 ];
 
-// One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), then "Total cost (computed)",
-// null for an offer that does not state both figures it needs, and for figures that do not add up the staff's line, or on the client's link
-// (offerView) the client's (F2-1 fix round 1, EN873).
-export function comparisonRows(offers: OfferFigures[], notAddingUp: string = LINK_COPY.figuresDoNotAddUp): { label: string; values: (string | null)[]; computed: boolean }[] {
+// One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), the payoff only when an offer states
+// one (fix round 2, EN876), then "Total cost (computed)", null for an offer that does not state both figures it needs. For figures that do
+// not add up, and for the net's label, the caller's words: the staff's (OFFER_WORDS, MONEY_WORDS) or, on the client's link, the client's
+// (offerView; F2-1 fix rounds 1 and 2).
+export function comparisonRows(offers: OfferFigures[], notAddingUp: string, netLabel: string): { label: string; values: (string | null)[]; computed: boolean }[] {
+  const payoff = offers.some((o) => o.payoff_cents != null);
   return [
-    ...FIGURES.map(([label, say]) => ({ label, values: offers.map(say), computed: false })),
+    ...FIGURES.filter(([label]) => payoff || label !== LINK_COPY.figurePayoff).map(([label, say]) => ({
+      label: label === LINK_COPY.figureNetDisbursed ? netLabel : label,
+      values: offers.map(say),
+      computed: false,
+    })),
     {
       label: LINK_COPY.figureTotalCost,
       values: offers.map((o) => {
@@ -144,7 +157,7 @@ export function offerView(
     id: o.id,
     lender: o.lender,
     hasDisclosure: o.disclosure_document_id !== null,
-    figures: comparisonRows([o], LINK_COPY.figuresChecking).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
+    figures: comparisonRows([o], LINK_COPY.figuresChecking, LINK_COPY.figureNetDisbursed).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
     stated: {
       lenderFeesCents: o.lender_fees_cents ?? null,
       payoffCents: o.payoff_cents ?? null,
@@ -261,6 +274,9 @@ export const OFFER_WORDS = {
   publishedDone: "Published. The client sees it on their link, and the email to them is on its way.",
   compare: "Compare the offers",
   computedHint: LINK_COPY.computedNote, // F2-1 (F-2 spec §4): one hint on the deal and on the link
+  // F2-1 (F-2 spec §4), fix round 2 (EN876): the staff's line for figures that do not add up, on the cards, the offer list and under the
+  // offer form's net (a warning there, never a refusal); the client's link says LINK_COPY.figuresChecking instead
+  figuresDoNotAddUp: "The lender's figures do not add up. Check the amount, fees, payoff, payback and cash received.",
   basis: "Basis amount for the state rule",
   basisHint: "The amount the lender's disclosure rules use, never the client's request.",
   unsent: "It is on the client's link, but the email to them could not be queued. Send it again from this deal.",

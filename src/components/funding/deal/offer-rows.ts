@@ -5,7 +5,7 @@ import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
 import { feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason } from "@/lib/funding/money";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { commissionEstimate, computedTotalCost, costPerDollar, figuresDoNotAddUp, numberOverText, type OfferFigures } from "@/lib/funding/offers";
+import { commissionEstimate, computedTotalCost, costPerDollar, figuresDoNotAddUp, numberOverText, OFFER_WORDS, type OfferFigures } from "@/lib/funding/offers";
 import { money } from "@/lib/funding/headline";
 import type { Tables } from "@/lib/database.types";
 
@@ -46,7 +46,7 @@ export function offerCardRows(f: CardFigures): { rows: CardRow[]; notStated: str
       {
         label: LINK_COPY.figureTotalCost,
         value:
-          cost !== null ? [money(cost.value), ...(each ? [perDollar(each.value)] : [])].join(" · ") : figuresDoNotAddUp(f) ? LINK_COPY.figuresDoNotAddUp : LINK_COPY.notComputed,
+          cost !== null ? [money(cost.value), ...(each ? [perDollar(each.value)] : [])].join(" · ") : figuresDoNotAddUp(f) ? OFFER_WORDS.figuresDoNotAddUp : LINK_COPY.notComputed,
         asStated: null,
       },
     ],

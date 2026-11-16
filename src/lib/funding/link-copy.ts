@@ -95,9 +95,10 @@ export const LINK_COPY = {
   disclosureTab: "Open the disclosure in a new tab",
   disclosureFrame: "The lender's disclosure",
   disclosureFailed: "The disclosure could not be opened. Please try again.",
-  // F2-1 (F-2 spec §4, G2): the payoff of a current advance comes off the total cost too
+  // F2-1 (F-2 spec §4, G2): the payoff of a current advance comes off the total cost too; fix round 2 (EN876): neutral words, as personal
+  // funding shows the same offers
   computedNote:
-    "Total cost (computed): what the business pays back on top of the cash it gets and any advance this offer pays off. Worked out here; every other figure is the lender's.",
+    "Total cost (computed): what is paid back on top of the cash received and any advance this offer pays off. Worked out here; every other figure is the lender's.",
   offerExpired: "This offer has expired.",
   chosen: "You chose this offer.",
   declinedOffer: "You said this offer is not for you.",
@@ -114,8 +115,7 @@ export const LINK_COPY = {
   feeNoneLender: "No fee from us on this offer: we charge no fee on this lender's offers.",
   notStated: "not stated",
   notComputed: "cannot be worked out: a figure it needs is not stated",
-  figuresDoNotAddUp: "The lender's figures do not add up. Check the payback, the net and the payoff.", // F2-1: staff screens
-  figuresChecking: "We are checking these figures with the lender.", // F2-1 fix round 1 (EN873): the same case on the client's link
+  figuresChecking: "We are checking these figures with the lender.", // F2-1 fix round 1 (EN873): figures that do not add up, on the link
   monthUnit: "month",
   monthsUnit: "months",
   figureAmount: "Amount offered",
