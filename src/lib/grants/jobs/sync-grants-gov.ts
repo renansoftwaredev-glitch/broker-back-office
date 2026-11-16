@@ -51,6 +51,37 @@ export async function savePage(admin: Admin, records: Record<string, unknown>[],
   return records.length === 0 || saved > 0;
 }
 
+/**
+ * Task 4 (spec §4.1): seeds a funder for each agency code a page holds that the source has no funder for yet. A code `A-B` takes the funder of
+ * code `A` as its parent (a sub-agency, else a top-level federal agency), with the sync's origin. A code that cannot be a funder key is left.
+ */
+export async function seedFunders(admin: Admin, records: Record<string, unknown>[], origin: Origin, sourceKey = "grants_gov"): Promise<void> {
+  const names = new Map<string, string>();
+  for (const r of records) {
+    const code = typeof r.funder_code === "string" ? r.funder_code.trim() : "";
+    if (code && !names.has(code)) names.set(code, typeof r.funder_name === "string" && r.funder_name.trim() ? r.funder_name.trim().slice(0, 300) : code);
+  }
+  if (names.size === 0) return;
+  const prefixOf = (code: string) => (code.includes("-") ? code.split("-")[0] : null);
+  const lookup = [...new Set([...names.keys(), ...[...names.keys()].map(prefixOf).filter((c): c is string => c !== null)])];
+  const { data, error } = await admin.from("grant_funder_codes").select("code, funder_id").eq("source_key", sourceKey).in("code", lookup);
+  if (error) throw dbError("read the funder codes", error);
+  const known = new Map(data.map((c) => [c.code, c.funder_id]));
+  for (const [code, name] of names) {
+    if (known.has(code)) continue;
+    const slug = code.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (slug.length < 2 || slug.length > 60) continue;
+    const parent = prefixOf(code) === null ? undefined : known.get(prefixOf(code) as string);
+    const { data: id, error: upsertError } = await admin.rpc("grant_funder_upsert", {
+      p: { funder_key: `us:${slug}`, name, kind: parent === undefined ? "federal_agency" : "federal_subagency", ...(parent === undefined ? {} : { parent_funder_id: parent }), ...origin },
+    });
+    if (upsertError) throw dbError("save a funder", upsertError);
+    const { error: setError } = await admin.rpc("grant_funder_code_set", { p_source_key: sourceKey, p_code: code, p_funder_id: id });
+    if (setError) throw dbError("save a funder code", setError);
+    known.set(code, id);
+  }
+}
+
 export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) => {
   const page = job.payload.page ?? 1;
   if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) throw new JobError("bad_payload", false);
@@ -68,6 +99,7 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
   const origin = originFor(backend.name === "simpler" ? "SIMPLER_GRANTS_BASE_URL" : "GRANTS_GOV_BASE_URL");
   if (result.skipped > 0) console.error("grants sync: records skipped", { source: "grants_gov", page, skipped: result.skipped });
   if (!(await savePage(admin, result.records, origin))) throw await sourceFailed(admin, "grants_gov", new JobError("shape", true));
+  await seedFunders(admin, result.records, origin);
 
   if (result.hasMore) {
     await enqueueGrantJob(admin, { kind: "sync_grants_gov", payload: { page: page + 1, since }, dedupeKey: `sync_grants_gov:${since.slice(0, 10)}:${page + 1}` });

@@ -33,6 +33,11 @@ const jobsSince = async (kind: string, since: string) =>
 // the agency's notices under a key, from both of its grant clients
 const told = async (key: string) =>
   ok(await admin.from("notifications").select("client_id, user_id, text, link, repeats, read_at").in("client_id", [clientId, secondClientId]).like("engine_key", `${key}:%`).order("id"), "read the notifications");
+// one statement per call (superuserExec): the codes first, as they point at the funders
+const dropFunders = () => {
+  superuserExec("delete from public.grant_funder_codes where source_key = 'grants_gov' and code not in ('NSF', 'HHS', 'HHS-NIH11')");
+  superuserExec("delete from public.grant_funders where funder_key not in ('us:nsf', 'us:hhs', 'us:hhs-nih')");
+};
 const CLEANUP = "delete from public.grant_opportunities where source_key in ('grants_gov', 'sam_listings') and (data_origin = 'simulated' or source_id = '990001')";
 
 // A SAM.gov stand-in: `answer` gives each page's status and body (pageNumber is the request's); `calls` counts the requests.
@@ -89,6 +94,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   superuserExec(CLEANUP);
+  dropFunders();
   for (const { key, ...state } of sources) await admin.from("grant_sources").update(state).eq("key", key);
   await fx?.cleanup();
   await gov?.close();
@@ -193,6 +199,25 @@ it("a page that fails keeps the pages before it, and the not-seen step waits for
   expect((await jobsSince("sync_grants_gov", since)).map((j) => `${(j.payload as { page: number }).page} ${j.status} ${j.last_error_code}`)).toEqual(["1 done null", "2 queued http_500"]);
   expect(await jobsSince("fetch_detail", since)).toEqual([]); // nothing on page 2 reads as dropped
   expect(await source("grants_gov")).toMatchObject({ status: "failing", last_error_code: "http_500" });
+});
+
+it("a sync seeds funders from the agency codes a page holds: a known code resolves, an unknown one is created once under its prefix's funder", async () => {
+  dropFunders();
+  ["HHS-NIH11", "HHS-XYZ9", "ZZQ9"].forEach((c, i) => (gov.hits[i]!.agencyCode = c));
+  const funders = async () => ok(await admin.from("grant_funders").select("id, funder_key, kind, parent_funder_id, data_origin, retrieved_from").order("id"), "read the funders");
+  const before = await funders();
+  await syncDay();
+  const after = await funders();
+  const byKey = (key: string) => after.find((f) => f.funder_key === key);
+  expect(after.filter((f) => f.funder_key === "us:hhs-nih")).toHaveLength(1); // HHS-NIH11 resolved to the seeded funder
+  expect(byKey("us:hhs-xyz9")).toMatchObject({ kind: "federal_subagency", parent_funder_id: byKey("us:hhs")!.id, data_origin: "simulated", retrieved_from: gov.url });
+  expect(byKey("us:zzq9")).toMatchObject({ kind: "federal_agency", parent_funder_id: null });
+  expect(before.map((f) => f.funder_key)).not.toContain("us:hhs-xyz9");
+  const code = async (c: string) => ok(await admin.from("grant_funder_codes").select("funder_id").eq("source_key", "grants_gov").eq("code", c).single(), "read a code").funder_id;
+  expect(await code("HHS-NIH11")).toBe(byKey("us:hhs-nih")!.id);
+  expect(await code("HHS-XYZ9")).toBe(byKey("us:hhs-xyz9")!.id);
+  await syncDay(); // a second run creates none
+  expect(await funders()).toEqual(after);
 });
 
 it("a page whose every record the database refuses fails as a shape change, and the run stops there", async () => {

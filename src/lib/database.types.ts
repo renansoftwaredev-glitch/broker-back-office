@@ -2151,6 +2151,52 @@ isOneToOne: true
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_funder_codes": {
+                  Row: {
+                    "code": string,"created_at": string,"funder_id": number,"id": number,"source_key": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "code": string,"created_at"?: string,"funder_id": number,"id"?: never,"source_key": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "code"?: string,"created_at"?: string,"funder_id"?: number,"id"?: never,"source_key"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_funder_codes_funder_id_fkey"
+      columns: ["funder_id"]
+isOneToOne: false
+      referencedRelation: "grant_funders"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_funder_codes_source_key_fkey"
+      columns: ["source_key"]
+isOneToOne: false
+      referencedRelation: "grant_sources"
+      referencedColumns: ["key"]
+    }
+                  ]
+                },"grant_funders": {
+                  Row: {
+                    "created_at": string,"created_by": string | null,"data_origin": string,"funder_key": string,"id": number,"jurisdiction": string | null,"kind": string,"name": string,"parent_funder_id": number | null,"retrieved_from": string,"updated_at": string,"website_url": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"created_by"?: string | null,"data_origin": string,"funder_key": string,"id"?: never,"jurisdiction"?: string | null,"kind": string,"name": string,"parent_funder_id"?: number | null,"retrieved_from": string,"updated_at"?: string,"website_url"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"funder_key"?: string,"id"?: never,"jurisdiction"?: string | null,"kind"?: string,"name"?: string,"parent_funder_id"?: number | null,"retrieved_from"?: string,"updated_at"?: string,"website_url"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_funders_parent_funder_id_fkey"
+      columns: ["parent_funder_id"]
+isOneToOne: false
+      referencedRelation: "grant_funders"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_jobs": {
                   Row: {
                     "attempts": number,"client_id": number | null,"created_at": string,"dedupe_key": string | null,"finished_at": string | null,"id": number,"kind": string,"last_error_code": string | null,"locked_until": string | null,"max_attempts": number,"payload": NonNullable<Json>,"run_after": string,"started_at": string | null,"status": string,"updated_at": string
@@ -6203,6 +6249,21 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: {
               "attempts": number,"client_job": boolean,"created_at": string,"finished_at": string,"id": number,"kind": string,"last_error_code": string
             }[]
+                           },
+"grant_funder_chain":
+{ Args: { "p_funder_id": number }; Returns: (number)[]
+                           },
+"grant_funder_code_set":
+{ Args: { "p_code": string,"p_funder_id": number,"p_source_key": string }; Returns: undefined
+                           },
+"grant_funder_descendants":
+{ Args: { "p_funder_id": number }; Returns: (number)[]
+                           },
+"grant_funder_of":
+{ Args: { "p_opportunity_id": number }; Returns: number
+                           },
+"grant_funder_upsert":
+{ Args: { "p": Json }; Returns: number
                            },
 "grant_job_enqueue":
 { Args: { "p_client_id": number,"p_dedupe_key": string,"p_kind": string,"p_payload": Json,"p_run_after": string }; Returns: number

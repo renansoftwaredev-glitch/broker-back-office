@@ -477,6 +477,7 @@ select is(
                                                      'grant_retention_policies', -- grants Task 4: an agency's library, no client_id
                                                      'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
                                                      'grant_requirement_reviews', -- grants Task 13: shared or an agency's, no client_id
+                                                     'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: public funders, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
                                                      'grant_jobs')), -- grants Task 5: the service role's queue (members read codes through grant_job_status)
   'the same check finds the member''s own client in every client table');
@@ -719,6 +720,7 @@ select is(
                                  'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only
                                  'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
                                  'grant_requirement_reviews', -- grants Task 13: written by the service role and the grant_opportunity_* and grant_requirement_* functions only
+                                 'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

@@ -548,12 +548,14 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // grant_check_save), or a changed record's fan-out to its open applications (one job each, for its own client)
   "src/lib/grants/jobs/recheck.ts: handed to runCheck",
   "src/lib/grants/jobs/recheck.ts: rpc grant_recheck_fanout",
+  "src/lib/grants/jobs/sync-grants-gov.ts: from grant_funder_codes", // Task 4 (P3): seedFunders reads the codes it already has
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_opportunities", // the last page: public Grants.gov records this run did not see
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a changed record's re-check (saveRecord)
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // the next page
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a missing record's detail fetch
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to savePage", // a page's records (saveRecord each)
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to saveRecord",
+  "src/lib/grants/jobs/sync-grants-gov.ts: handed to seedFunders", // Task 4 (P3): a page's agency codes
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to setSourceState",
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceCloseDefault",
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceFailed", // a failed search
@@ -561,6 +563,9 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to sourceRecords",
   // fix wave B (F-B1): the last page's records to read in full, within the day's budget (the definer queues them; service role only)
   "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_detail_fetches_queue",
+  // Task 4 (P3): the funders a page's agency codes name (seedFunders: the codes read, the funder and its code written by the service-role definers)
+  "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_funder_code_set",
+  "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_funder_upsert",
   "src/lib/grants/jobs/sync-grants-gov.ts: rpc grant_opportunity_upsert", // the worker's only record writer (saveRecord)
   "src/lib/grants/jobs/sync-sam.ts: handed to savePage",
   "src/lib/grants/jobs/sync-sam.ts: handed to setSourceState", // no key: unavailable
