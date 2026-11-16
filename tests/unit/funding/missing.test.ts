@@ -4,7 +4,8 @@ import { expect, test } from "vitest";
 import { ITEMS } from "@/lib/funding/items";
 import { type DealItems, missingItems, submissionEnded } from "@/lib/funding/missing";
 
-const BASE = ITEMS.filter((i) => i.phase === "application").map((i) => i.key);
+// F2-B: the fee agreement is a business funding file's only (DealItems.business), so a deal that does not say so never wants it
+const BASE = ITEMS.filter((i) => i.phase === "application" && i.key !== "fee_agreement").map((i) => i.key);
 const deal = (over: Partial<DealItems> = {}): DealItems => ({ product: "Term loan", submissions: [], stips: [], requests: [], ...over });
 const sub = (id: number, lender: string, requiredItems: string[] = [], status = "submitted") => ({ id, lender, status, requiredItems });
 const stip = (id: number, submissionId: number, itemKey: string | null, over: Partial<DealItems["stips"][number]> = {}) => ({
@@ -181,4 +182,18 @@ test("M2: a lender's answered photo ID condition does not mark the item accepted
 test("the base items follow the product: a product's own items are never base items, and an unknown product still asks the base", () => {
   expect(missingItems(deal({ product: "SBA" })).items.map((i) => i.key)).toEqual(BASE);
   expect(missingItems(deal({ product: null })).items.map((i) => i.key)).toEqual(BASE);
+});
+
+// F2-B (funding F-2 spec §5.2 (b)): the fee agreement is wanted on a business funding file only; its request on a link makes it asked, and a
+// grant in force (held, from the deal page's reading of the contact's grants) makes it signed
+test("F2-B: the fee agreement is wanted on business funding only, asked by its request, and signed once held", () => {
+  expect(missingItems(deal({ business: false })).items.some((i) => i.key === "fee_agreement")).toBe(false);
+  const business = missingItems(deal({ business: true }));
+  expect(at(business.items, "fee_agreement")).toMatchObject({ title: "Fee agreement", phase: "application", askedBy: [null], state: "not_asked" });
+  expect(business.items.map((i) => i.key)).toEqual(ITEMS.filter((i) => i.phase === "application").map((i) => i.key));
+  expect(at(missingItems(deal({ business: true, requests: [{ itemKey: "fee_agreement", stipId: null, status: "needed" }] })).items, "fee_agreement").state).toBe("asked");
+  expect(at(missingItems(deal({ business: true, requests: [{ itemKey: "fee_agreement", stipId: null, status: "done" }] })).items, "fee_agreement").state).toBe("accepted");
+  expect(missingItems(deal({ business: true, held: ["fee_agreement"] })).missing.some((i) => i.key === "fee_agreement")).toBe(false);
+  // a lender's list never asks it: it is Trifecta's own document
+  expect(at(missingItems(deal({ business: true, submissions: [sub(1, "Bayview", ["fee_agreement"])] })).items, "fee_agreement").askedBy).toEqual([null]);
 });

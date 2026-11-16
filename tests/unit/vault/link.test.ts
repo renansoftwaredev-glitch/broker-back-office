@@ -152,6 +152,24 @@ test("the fee consent's fee is said in words: an amount, or a percent of the amo
   expect(`${LINK_COPY.scopeFee} ${LINK_COPY.feeAfterFunding}`).not.toMatch(/loan/i);
 });
 
+// F2-B (funding F-2 spec §5.2 (b), G2): the fee agreement's terms in words, the due day and the late fee with its cap; only the exact terms
+test("F2-B: the fee agreement's scope is said in full: the fee, when it is due, the late fee and its cap", () => {
+  const said = describeScope({ fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 }, "fee_terms");
+  expect(said).toEqual({
+    details: [
+      { label: LINK_COPY.scopeFee, value: "10% of the amount funded, billed only after that deal is funded" },
+      { label: LINK_COPY.scopeDue, value: "2 business days after the money reaches you" },
+      { label: LINK_COPY.scopeLate, value: "$25.00 for each business day late, up to 100 business days ($2,500.00)" },
+    ],
+    figures: [],
+  });
+  for (const line of said!.details) expect(claimProblems(`${line.label} ${line.value}`)).toEqual([]);
+  for (const scope of [{ fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2 }, { fee_bp: 1000, fee_basis: "funded_amount", agreement_version: 1 },
+                       { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 2 }]) {
+    expect(describeScope(scope, "fee_terms"), JSON.stringify(scope)).toBeNull();
+  }
+});
+
 test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {
   const closed: unknown[] = [
     { lender_ids: [4] }, // no names to say them by: the page reads no lender (ruling 54)
@@ -722,6 +740,14 @@ test("the route refuses, as Not found and without recording anything, a box the 
   expect((await tick({ requestIds: [24, 26], accepted: true })).status).toBe(404);
   fake.ok("rpc.document_link_resolve", []);
   expect((await tick({ requestIds: [24], accepted: true })).status).toBe(404);
+  expect(fake.all("rpc.link_authorize")).toEqual([]);
+});
+
+// F2-B (§5.2 (c)): the fee agreement is initialled and signed (the sign route), never agreed with a tick
+test("F2-B: a tick for the fee agreement is Not found, and nothing is recorded", async () => {
+  fake.ok("rpc.document_link_resolve", [LIVE]);
+  fake.ok("document_requests.select", [BOXES[0], { id: 27, authorization_kind: "fee_terms", scope: { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 } }]);
+  expect((await tick({ requestIds: [24, 27], accepted: true })).status).toBe(404);
   expect(fake.all("rpc.link_authorize")).toEqual([]);
 });
 

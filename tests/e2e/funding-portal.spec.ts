@@ -472,6 +472,57 @@ test.describe.serial("the client's funding file", () => {
     }
   });
 
+  // F2-B (funding F-2 spec §5.2 (c), §5.4, §5.6): a link that asks the fee agreement and no application to sign (Ask Dana's) shows the Sign
+  // stop holding just it: its 7 points, each initialled by keyboard only, the e-records box, the typed name, Sign the fee agreement; then
+  // What you signed has it, and the fee grant is the agreement's
+  test("F2-B: the agreement-only Sign stop: initials by keyboard only, then What you signed has the fee agreement", async ({ browser }) => {
+    const link = await fileAt(browser, "documents");
+    localQuery(
+      `insert into public.document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
+       select k.client_id, k.id, 'authorization', 9, 'x', 'fee_terms', (select min(t.id) from public.authorization_texts t where t.client_id = k.client_id),
+              '{"fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1}'::jsonb
+       from public.document_links k where k.opportunity_id = ${link.dealId} returning id`,
+    );
+    for (const width of [390, 1440]) {
+      const page = await open(browser, link.token, width);
+      const stop = page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true });
+      await expect(stop.getByRole("heading", { level: 3, name: LINK_COPY.agreementTitle })).toBeVisible();
+      await expect(stop.getByRole("textbox", { name: /^Your initials/ })).toHaveCount(7);
+      await expect(page.getByRole("checkbox", { name: LINK_COPY.agreementTitle })).toHaveCount(0); // never a tick
+      expect(await fits(page)).toBe(true);
+      if (width === 390) await phoneButtons(page);
+      await axe(page);
+      await shot11(page, `f2-b-agreement-stop-${width}`);
+      await page.context().close();
+    }
+    const page = await open(browser, link.token, 390);
+    const stop = page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true });
+    // nothing typed: the first point is the one marked and focused
+    await stop.getByRole("button", { name: LINK_COPY.agreementSign }).click();
+    await expect(stop.locator("#sign-status")).toHaveText(LINK_COPY.signInitials);
+    await expect(page.locator("#sign-initials-1")).toBeFocused();
+    await expect(page.locator("#sign-initials-1")).toHaveAttribute("aria-invalid", "true");
+    // the keyboard only: type, Tab to the next point, seven times; then Tab on to the e-records box, Space, and the name
+    for (let n = 1; n <= 7; n += 1) {
+      await page.keyboard.type("RL");
+      await page.keyboard.press("Tab");
+    }
+    await expect(page.locator("#agreement-erecords")).toBeFocused();
+    await page.keyboard.press("Space");
+    await page.locator("#agreement-name").focus();
+    await page.keyboard.type("Robin Linkmore");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: LINK_COPY.signedTitle }).getByText(LINK_COPY.agreementTitle, { exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true })).toHaveCount(0);
+    expect(
+      localQuery(`select a.scope ->> 'agreement_version' as v from public.authorizations a where a.contact_id = ${link.contactId} and a.kind = 'fee_terms' and a.status = 'granted'`),
+    ).toEqual([{ v: "1" }]);
+    expect(localQuery(`select status from public.signing_requests where opportunity_id = ${link.dealId} and purpose = 'fee_agreement'`)).toEqual([{ status: "signed" }]);
+    await axe(page);
+    await shot11(page, "f2-b-agreement-signed-390");
+    await page.context().close();
+  });
+
   // Task F1-8 (C470, F1-10 bar (c)): the closing line says which months of statements were read and the day the team confirmed the figures,
   // in the client's zone, from portal.statements (months and a date, never a number): a gap is named month by month, never as a range;
   // no "confirmed" part while a number waits

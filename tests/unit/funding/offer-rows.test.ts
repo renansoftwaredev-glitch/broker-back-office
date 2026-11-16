@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor, offerCardRows } from "@/components/funding/deal/offer-rows";
+import { agreedFeeScope, agreementSignedAt, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor, offerCardRows } from "@/components/funding/deal/offer-rows";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { MONEY_WORDS } from "@/lib/funding/money";
@@ -205,6 +205,17 @@ test("the agreed fee: the contact's newest fee terms in force, on any deal", () 
   expect(agreedFeeScope([older, newerOtherDeal, revoked])).toBeNull();
   expect(agreedFeeScope([older, newerOtherDeal, revoked, grant(4, "2026-10-07T15:00:00Z", { fee_bp: 250, fee_basis: "net_disbursed" })])).toEqual({ fee_bp: 250, fee_basis: "net_disbursed" });
   expect(agreedFeeScope([{ ...older, kind: "data_sharing" }])).toBeNull();
+});
+
+// F2-B (§5.2 (b)): the fee agreement is signed while a grant whose scope is the agreement's is in force for the contact, on any deal
+test("F2-B: when the contact signed the fee agreement: the newest agreement grant in force, on any deal; another fee is not it", () => {
+  const terms = { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 };
+  const grant = (id: number, at: string, scope: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id, contact_id: 7, opportunity_id: 1, kind: "fee_terms", status: "granted", revokes_id: null, captured_at: at, scope, ...over });
+  const signed = grant(1, "2026-10-30T15:00:00Z", terms);
+  expect(agreementSignedAt([signed])).toBe("2026-10-30T15:00:00Z");
+  expect(agreementSignedAt([grant(2, "2026-10-31T15:00:00Z", { fee_bp: 300, fee_basis: "funded_amount" })])).toBeNull();
+  expect(agreementSignedAt([signed, { ...signed, id: 3, status: "revoked", revokes_id: 1, captured_at: "2026-11-01T15:00:00Z" }])).toBeNull();
+  expect(agreementSignedAt([])).toBeNull();
 });
 
 // Fix round 2 (EN731, re-review N5): never a fee where Mark funded bills none: SBA, card products, a lender whose agreement bars an extra

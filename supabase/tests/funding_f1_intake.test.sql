@@ -123,7 +123,7 @@ select is((select string_agg(p.oid::regprocedure::text || ':' || r, ', ') from p
   null, 'the private helpers are no API role''s');
 select is(private.funding_item_keys(),
   -- the item keys
-  array['bank_statements', 'owner_id', 'details', 'articles', 'ein_letter', 'operating_agreement', 'tax_return', 'pnl_ytd', 'balance_sheet', 'debt_schedule',
+  array['bank_statements', 'owner_id', 'details', 'fee_agreement', 'articles', 'ein_letter', 'operating_agreement', 'tax_return', 'pnl_ytd', 'balance_sheet', 'debt_schedule',
         'merchant_statements', 'ar_aging', 'equipment_quote', 'sba_1919', 'sba_413', 'voided_check', 'landlord_letter', 'payoff_letter', 'other'],
   'the item keys equal the fixture (tests/fixtures/funding/item-keys.json)');
 select is((select string_agg(r || ':' || has_table_privilege(r, 'private.document_link_tokens', 'select,insert,update,delete'), ',' order by r)
@@ -218,8 +218,8 @@ select is((select concat_ws(':', l.source, l.contact_id = nina.contact, l.create
 select is((select count(*)::int from private.document_link_tokens t, nina where t.link_id = nina.link), 0,
   'EN662: the browser that submitted holds no token: the link has none until its email is sent');
 select is((select string_agg(concat_ws(':', r.kind, r.item_key, r.class, r.authorization_kind, r.scope ->> 'pull_type'), ',' order by r.position) from document_requests r, nina where r.link_id = nina.link),
-  'details:details,document:bank_statements:bank_statement,document:owner_id:identity,authorization:data_sharing,authorization:credit_pull:soft,application',
-  'the portal''s first requests (§14.4): the secure details, statements, an ID, the two permissions and the application');
+  'details:details,document:bank_statements:bank_statement,document:owner_id:identity,authorization:data_sharing,authorization:credit_pull:soft,authorization:fee_agreement:fee_terms,application',
+  'the portal''s first requests (§14.4): the secure details, statements, an ID, the two permissions, the fee agreement (F2-B) and the application');
 select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.source), ',' order by c.channel, c.purpose) from consents c, nina where c.contact_id = nina.contact),
   'email:transactional:granted:online application,voice:transactional:granted:online application',
   'EN665 (a): at submit only the transactional rows; no marketing and no texts on a browser''s word');

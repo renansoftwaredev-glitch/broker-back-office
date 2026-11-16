@@ -4,6 +4,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
+import { FEE_AGREEMENT_SHA256 } from "../../src/lib/funding/fee-agreement";
 import { LINK_COPY } from "../../src/lib/funding/link-copy";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
@@ -365,6 +366,15 @@ test.describe.serial("the online application", () => {
     await later.context().close();
 
     // sign and send: the e-records box first, then the typed name; the page becomes the file
+    // F2-B (§5.2 (c)): the fee agreement is signed with it: the client's own initials next to each of its 7 points, by keyboard only
+    await expect(sign.getByRole("heading", { level: 3, name: LINK_COPY.agreementTitle })).toBeVisible();
+    await page.locator("#sign-initials-1").focus();
+    for (let n = 1; n <= 7; n += 1) {
+      await page.keyboard.type("D.A.");
+      if (n < 7) await page.keyboard.press("Tab");
+    }
+    await expect(page.locator("#sign-initials-7")).toBeFocused();
+    await expect(page.locator("#sign-initials-7")).toHaveValue("D.A.");
     for (const name of [SHARING.title, SOFT_PULL.title]) await page.getByRole("checkbox", { name: new RegExp(name) }).check();
     await page.getByLabel("Signature: type your full name").fill("Dana Applyfield");
     await page.getByRole("button", { name: "Sign and send" }).click();
@@ -387,12 +397,14 @@ test.describe.serial("the online application", () => {
     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
     // Task F1-11 (C478): staff add a permission box (the fee terms) after the page loaded. Sign and send is refused with BOXES before anything
     // is written, and the page loads its lines again as it does on CHANGED, so the new box shows, unticked, before the page can sign
-    const feeText = () => localQuery<{ title: string }>(`select title from public.authorization_texts where client_id = ${clientId} and kind = 'fee_terms' order by version desc limit 1`);
+    // F2-B: another fee's text, never the fee agreement's (which the applicant's link already asks)
+    const other = `kind = 'fee_terms' and body_sha256 <> decode('${FEE_AGREEMENT_SHA256}', 'hex')`;
+    const feeText = () => localQuery<{ title: string }>(`select title from public.authorization_texts where client_id = ${clientId} and ${other} order by version desc limit 1`);
     if (feeText().length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
     localQuery(
       `with l as (select l.id, l.client_id from public.document_links l join public.contacts c on c.id = l.contact_id
                   where c.client_id = ${clientId} and c.email = '${APPLICANT}' and l.revoked_at is null order by l.id desc limit 1),
-            t as (select t.id from public.authorization_texts t where t.client_id = ${clientId} and t.kind = 'fee_terms' order by t.version desc limit 1)
+            t as (select t.id from public.authorization_texts t where t.client_id = ${clientId} and t.${other} order by t.version desc limit 1)
        insert into public.document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
        select l.client_id, l.id, 'authorization', (select max(r.position) + 1 from public.document_requests r where r.link_id = l.id), 'fee_terms', t.id,
               '{"fee_bp": 300, "fee_basis": "funded_amount"}'::jsonb
@@ -418,7 +430,8 @@ test.describe.serial("the online application", () => {
     // ticked, focus goes to Sign and send. Nothing is written, and the name stays
     localQuery(
       `delete from public.document_requests r using public.document_links l, public.contacts c
-       where l.id = r.link_id and c.id = l.contact_id and c.client_id = ${clientId} and c.email = '${APPLICANT}' and r.kind = 'authorization' and r.authorization_kind = 'fee_terms' returning r.id`,
+       where l.id = r.link_id and c.id = l.contact_id and c.client_id = ${clientId} and c.email = '${APPLICANT}' and r.kind = 'authorization' and r.authorization_kind = 'fee_terms'
+         and not r.scope ? 'agreement_version' returning r.id`,
     );
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(fee).toHaveCount(0, { timeout: PAGE_LOAD_MS });
@@ -453,9 +466,14 @@ test.describe.serial("the online application", () => {
     await shot10(page, "signed-application-390");
     // C425, C448 (EN724): the lines the page showed are the ones signing recorded the consent to (their SHA-256), the email to ask included
     expect(shown.join(" ")).toContain(`email office@${DOMAIN}`);
-    expect(localQuery(`select detail ->> 'disclosure_sha256' as sha from public.signing_events where client_id = ${clientId} and kind = 'consented'`)).toEqual([
-      { sha: createHash("sha256").update(shown.join("\n"), "utf8").digest("hex") },
-    ]);
+    // F2-B: the application's and the fee agreement's, one consent each to the same lines
+    const consented = { sha: createHash("sha256").update(shown.join("\n"), "utf8").digest("hex") };
+    expect(localQuery(`select detail ->> 'disclosure_sha256' as sha from public.signing_events where client_id = ${clientId} and kind = 'consented'`)).toEqual([consented, consented]);
+    // F2-B: the fee agreement signed with it: its grant, and What you signed's card
+    expect(
+      localQuery(`select a.scope ->> 'fee_bp' as bp from public.authorizations a join public.contacts c on c.id = a.contact_id where c.client_id = ${clientId} and c.email = '${APPLICANT}' and a.kind = 'fee_terms'`),
+    ).toEqual([{ bp: "1000" }]);
+    await expect(page.getByRole("region", { name: "What you signed" }).getByText(LINK_COPY.agreementTitle, { exact: true })).toBeVisible();
     expect(
       localQuery(
         `select r.status from public.document_requests r join public.document_links l on l.id = r.link_id join public.contacts c on c.id = l.contact_id

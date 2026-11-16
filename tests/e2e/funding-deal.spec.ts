@@ -425,7 +425,8 @@ test.describe.serial("the funding deal page as a route", () => {
     test.setTimeout(120_000); // several saves and reloads
     // a staff-entered file with nothing asked: its five catalogue items are asked in one press (fix round 1, EN729, I3)
     const page = await open("owner", deals.fresh);
-    const fresh = page.getByRole("region", { name: "Missing · 6 items, all for the application" });
+    // F2-B: the fee agreement is one of them, its own card with its own Ask (never in the documents press)
+    const fresh = page.getByRole("region", { name: "Missing · 7 items, all for the application" });
     await expect(fresh.getByRole("button", { name: /^Ask Dana: / })).toHaveCount(0); // no Ask per catalogue item
     await fresh.getByRole("button", { name: "Ask Dana for these 5 items" }).click();
     const dialog = page.getByRole("dialog", { name: "Ask Dana for these 5 items" });
@@ -457,6 +458,28 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(chain).toEqual({ n: 4, links: 1, keys: 5, approval: "person" });
     await expect(fresh.getByRole("button", { name: /^Remind: / })).toHaveCount(5); // each asked on the link now
 
+    // F2-B (§5.2 (b), §5.4): the fee agreement's card, "Not signed yet", and its one button: the Send dialog with fee_agreement_ready (no
+    // reminders), and Send asks it on Dana's newest open link (the one just made) and approves the email
+    const agreement = fresh.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Fee agreement" });
+    await expect(agreement).toContainText("Not signed yet");
+    await agreement.getByRole("button", { name: "Ask Dana to sign the fee agreement" }).click();
+    const ask = page.getByRole("dialog", { name: "Ask Dana to sign the fee agreement" });
+    await expect(ask).toContainText("Please sign our fee agreement");
+    await expect(ask).toContainText("please read and sign");
+    await expect(ask.getByRole("checkbox")).toHaveCount(0); // no reminders
+    expect(claimProblems(await ask.innerText())).toEqual([]);
+    await axe(page);
+    await ask.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(ask).toBeHidden();
+    await expect(fresh.getByRole("status")).toContainText("Sent for the fee agreement. The email goes within the minute.");
+    expect(
+      localQuery<{ n: number }>(
+        `select count(*)::int as n from public.document_requests q join public.document_links l on l.id = q.link_id where l.opportunity_id = ${deals.fresh} and q.authorization_kind = 'fee_terms' and q.scope ? 'agreement_version' and q.link_id = ${links[0]!.id}`,
+      )[0]!.n,
+    ).toBe(1);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deals.fresh} and template = 'fee_agreement_ready' and status = 'queued'`)[0]!.n).toBe(1);
+    await expect(agreement).toContainText(/Not signed yet · asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+
     // Cancel reminders, from the header's ⋮
     await page.getByRole("button", { name: /^More actions for / }).click();
     await page.getByRole("menuitem", { name: "Cancel reminders" }).click();
@@ -469,9 +492,9 @@ test.describe.serial("the funding deal page as a route", () => {
 
     // the Documents deal: one received (no button), the identity numbers (never on a staff link), one asked (Remind), two to ask together
     await open("owner", deals.documents);
-    const band = page.getByRole("region", { name: "Missing · 5 items, all for the application" });
+    const band = page.getByRole("region", { name: "Missing · 6 items, all for the application" });
     const cards = band.getByRole("list", { name: "Missing items" }).getByRole("listitem");
-    await expect(cards).toHaveCount(5);
+    await expect(cards).toHaveCount(6); // F2-B: the fee agreement too
     await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
     await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
     await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · given on the online application");

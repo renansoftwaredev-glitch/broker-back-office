@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
-  type AppRequest, applicationSignedAt, askAllLabel, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, stipsBatch, stipsEmail, waitingApprovals,
+  type AppRequest, applicationSignedAt, askAllLabel, signedLine, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, stipsBatch, stipsEmail, waitingApprovals,
 } from "@/components/funding/deal/band";
 import { approvedState } from "@/lib/connectors/client-messages";
 import { claimProblems } from "@/lib/funding/claims";
@@ -77,6 +77,22 @@ describe("what Ask and Remind send (§15.2)", () => {
   test("nobody to ask (no contact, or no lender hub): no button", () => {
     expect(band([item({}), item({ state: "asked" })], { canAsk: false })!.cards.map((c) => c.ask)).toEqual([null, null]);
     expect(band([item({}), item({ key: "articles", title: "Articles" })], { canAsk: false })!.askAll).toBeNull();
+  });
+});
+
+// F2-B (funding F-2 spec §5.2 (b), §5.4): the fee agreement is one card with one button, Ask Dana, whether or not it was asked before (the
+// press asks it on the newest open link, or makes one, then the Send dialog sends fee_agreement_ready); never in the documents press
+describe("the fee agreement's card (F2-B)", () => {
+  const agreement = (over: Partial<WantedItem> = {}) => item({ key: "fee_agreement", title: "Fee agreement", ...over });
+  test("not signed yet, with Ask Dana; asked, it says when; it never joins the documents press", () => {
+    const fresh = band([agreement(), item({})])!;
+    expect(fresh.cards[0]).toEqual({ id: "fee_agreement", title: "Fee agreement", line: "Not signed yet", ask: { kind: "fee_agreement" }, note: null });
+    expect(fresh.askAll!.documents.map((d) => d.key)).toEqual(["bank_statements"]);
+    const asked = band([agreement({ state: "asked" })], { requests: [req({ itemKey: "fee_agreement", createdAt: "2026-11-05T15:00:00Z" })] })!;
+    expect(asked.cards[0]).toMatchObject({ line: "Not signed yet · asked on Dana's link Nov 5, 2026", ask: { kind: "fee_agreement" } });
+    expect(asked.askAll).toBeNull();
+    expect(band([agreement()], { canAsk: false })!.cards[0]!.ask).toBeNull();
+    for (const c of [...fresh.cards, ...asked.cards]) expect(claimProblems(c.line)).toEqual([]);
   });
 });
 
@@ -556,5 +572,14 @@ describe("the lenders' press: across lenders, 20 at a time, and the email's own 
     const requests = [req({ itemKey: "other", stipId: 7, status: "needed" })];
     const stips = [{ id: 7, itemKey: null, status: "asked_of_client", title: "Letter from the landlord", ended: true }];
     expect(stipsEmail([{ ids: [9], key: "other", title: "Letter explaining the March dip" }], requests, stips)).toEqual(["Letter explaining the March dip"]);
+  });
+});
+
+// F2-B (§5.3): the Apply phase's line once signed names the fee agreement too: one day when both were signed on it
+describe("the Apply phase's signed line (F2-B)", () => {
+  test("the application alone; the application and the fee agreement on one day; on two days", () => {
+    expect(signedLine("Dana", "2026-10-30T15:00:00Z", null, "America/Chicago")).toBe("Dana signed the application on Oct 30, 2026.");
+    expect(signedLine("Dana", "2026-10-30T15:00:00Z", "2026-10-30T15:01:00Z", "America/Chicago")).toBe("Dana signed the application and the fee agreement on Oct 30, 2026.");
+    expect(signedLine("Dana", "2026-10-30T15:00:00Z", "2026-11-02T15:00:00Z", "America/Chicago")).toBe("Dana signed the application on Oct 30, 2026 and the fee agreement on Nov 2, 2026.");
   });
 });

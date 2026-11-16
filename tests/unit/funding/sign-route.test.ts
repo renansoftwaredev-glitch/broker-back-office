@@ -11,6 +11,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client
 import { POST } from "@/app/(public)/d/[token]/sign/route";
 import { APPLICATION_TITLE, CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
+import { CLAUSES, FEE_AGREEMENT_BODY, FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
 import { portalDisclosure } from "@/lib/signing/steps";
@@ -58,8 +59,9 @@ async function shownNow(): Promise<string> {
   return shown;
 }
 const signable = async () => ({ ...GOOD, shown: await shownNow() });
-const WRITES = /\.(insert|update|upsert|delete)$|^rpc\.(link_application_document_begin|signing_issue_token|link_authorize|signing_consent|signing_complete)$/;
-const writes = () => fake.calls.filter((c) => WRITES.test(c.key) || (c.key === "rpc.link_application_sign" && (c.payload as { p_document_id: unknown }).p_document_id !== null));
+const WRITES = /\.(insert|update|upsert|delete)$|^rpc\.(link_application_document_begin|link_fee_agreement_begin|signing_issue_token|link_authorize|signing_consent|signing_complete)$/;
+const writes = () =>
+  fake.calls.filter((c) => WRITES.test(c.key) || (/^rpc\.link_(application|fee_agreement)_sign$/.test(c.key) && (c.payload as { p_document_id: unknown }).p_document_id !== null));
 
 test("a body over the cap, or with no length, is Not found before the token is looked up", async () => {
   const big = await post({ ...GOOD, name: "x".repeat(5000) });
@@ -298,4 +300,45 @@ test("C472: shownHash is one hash of both lists, line by line: a line moved betw
   expect(h).toMatch(/^[0-9a-f]{64}$/);
   expect(shownHash(["a", "b"], ["c"])).toBe(h);
   expect(new Set([h, shownHash(["a"], ["b", "c"]), shownHash(["a", "b", "c"], []), shownHash(["a" + String.fromCharCode(10) + "b"], ["c"]), shownHash(["ab"], ["c"])]).size).toBe(5);
+});
+
+// ---------------------------------------------------------------- F2-B (funding F-2 spec §5.2 (c)): the fee agreement signed with it
+
+// The fee agreement is the link's fee_terms request with the agreement's text and exact terms: no tick, but the client's own initials next
+// to each of the 7 points (INITIALS before any write), signed in the same press as the application; on a link that asks no application to
+// sign, the press signs the agreement alone, and what the page showed is the agreement's points and the disclosure.
+const AGREEMENT = { id: 25, kind: "authorization", status: "needed", authorization_kind: "fee_terms", scope: { ...FEE_AGREEMENT_TERMS }, authorization_texts: { title: "Fee agreement", body: FEE_AGREEMENT_BODY } };
+const SEVEN = ["D.T.", "D.T.", "D.T.", "D.T.", "D.T.", "D.T.", "D.T."];
+
+test("F2-B: a fee agreement to sign needs the client's initials next to each of the 7 points; INITIALS writes nothing", async () => {
+  fake.ok("document_requests.select", [...BOXES, AGREEMENT]);
+  const shown = await shownNow();
+  for (const initials of [undefined, SEVEN.slice(0, 6), [...SEVEN.slice(0, 6), " "], [...SEVEN.slice(0, 6), "12"], [...SEVEN, "D.T."]]) {
+    fake.calls = [];
+    const response = await post({ ...GOOD, requestIds: [21, 22, 25], shown, ...(initials && { initials }) });
+    const answer = (await response.json()) as { error: string; message: string };
+    expect([response.status, answer], JSON.stringify(initials)).toEqual([400, { error: "INITIALS", message: "Type your initials next to each of the 7 points." }]);
+    expect(writes()).toEqual([]);
+  }
+  // the agreement is a box of the press: left out of the ids, it is BOXES as any other box
+  fake.calls = [];
+  expect(((await (await post({ ...GOOD, shown, initials: SEVEN })).json()) as { error: string }).error).toBe("BOXES");
+  expect(writes()).toEqual([]);
+});
+
+test("F2-B: with no application left to sign, the press is the agreement's alone: its own shown hash, else CHANGED before any write", async () => {
+  fake.ok("document_requests.select", [{ ...BOXES[2]!, status: "done" }, AGREEMENT]);
+  const stale = await post({ requestIds: [25], eRecords: true, name: "Dee Test", initials: SEVEN, shown: await shownNow() }); // the application's hash
+  expect([stale.status, ((await stale.json()) as { error: string }).error]).toEqual([409, "CHANGED"]);
+  expect(fake.all("rpc.link_application_sign")).toEqual([]);
+  expect(writes()).toEqual([]);
+  const db = scopedDb(fake.client() as unknown as Parameters<typeof scopedDb>[0], 7);
+  const shown = shownHash([...CLAUSES], (await portalDisclosure(db, "Trifecta Funding")).lines);
+  fake.calls = [];
+  fake.failOnce("rpc.link_fee_agreement_sign", { code: "22023", message: "already signed" }); // stop right after the checks
+  const answer = await post({ requestIds: [25], eRecords: true, name: "Dee Test", initials: SEVEN, shown });
+  expect([answer.status, ((await answer.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
+  expect(fake.all("rpc.link_application_sign")).toEqual([]); // never the application's
+  expect(fake.one("rpc.link_fee_agreement_sign").payload).toMatchObject({ p_document_id: null }); // hash first
+  expect(writes()).toEqual([]);
 });

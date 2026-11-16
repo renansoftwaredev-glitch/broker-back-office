@@ -35,7 +35,8 @@ test("every title and helper passes the claims check, and every class is a vault
     expect([...claimProblems(item.title), ...claimProblems(item.helper)], item.key).toEqual([]);
     if (item.class !== null) expect(VAULT_CLASSES as readonly string[]).toContain(item.class);
   }
-  expect(ITEMS.filter((i) => i.class === null).map((i) => i.key)).toEqual(["details"]); // the identity numbers are vault values
+  // the identity numbers are vault values; the fee agreement (F2-B) is signed on the link, never uploaded
+  expect(ITEMS.filter((i) => i.class === null).map((i) => i.key)).toEqual(["details", "fee_agreement"]);
 });
 
 test("itemsFor keeps a product's own items and drops the rest", () => {

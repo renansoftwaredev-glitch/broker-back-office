@@ -15,7 +15,7 @@ vi.mock("@/lib/supabase/admin", async () => {
 });
 
 import { type LinkRow, LinkPanel } from "@/components/funding/link-panel";
-import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
+import { askFeeAgreement, copyApplicantLink, createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
 import {
   AUTH_KINDS,
   AUTH_SCOPE_KEYS,
@@ -27,6 +27,7 @@ import {
   LENDER_CLASS_WORDS,
 } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
+import { FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { checklistRequests, classForTitle } from "@/lib/vault/files";
@@ -211,6 +212,38 @@ test("FX-0 (C397): the fee consent goes as typed, an amount or a percent of what
   expect(await link({ authorizations: [fee({ fee_cents: 150000 })] })).toEqual({
     ok: false,
     error: "Only owners, admins and staff with money access set the client's fee. Leave Fee terms out, or ask one of them.",
+  });
+});
+
+// F2-B (funding F-2 spec §5.2 (b)): the fee agreement is its exact terms, needing no published fee text (the database makes the agreement's
+// own on first use); "Another fee" takes none of the 4 agreement keys, and with no other fee text the database's words are said
+test("F2-B: the fee agreement goes as its exact terms with no fee text published; another fee refuses the agreement's keys", async () => {
+  const agreement = { kind: "fee_terms" as const, scope: { ...FEE_AGREEMENT_TERMS } };
+  fake.user = { id: M };
+  fake.ok("rpc.document_link_create", 41);
+  fake.ok("authorization_texts.select", []); // no fee text at all
+  expect(await link({ authorizations: [agreement] })).toMatchObject({ ok: true });
+  expect(fake.one("rpc.document_link_create").payload).toMatchObject({ p_items: expect.arrayContaining([{ kind: "authorization", authorization_kind: "fee_terms", scope: FEE_AGREEMENT_TERMS }]) });
+  for (const scope of [
+    { fee_bp: 300, fee_basis: "funded_amount", due_business_days: 2 },
+    { fee_bp: 300, fee_basis: "funded_amount", late_cents_per_business_day: 2500, late_max_business_days: 100 },
+    { ...FEE_AGREEMENT_TERMS, fee_bp: 300 },
+    { ...FEE_AGREEMENT_TERMS, agreement_version: 2 },
+    { ...FEE_AGREEMENT_TERMS, due_business_days: 31 },
+    { ...FEE_AGREEMENT_TERMS, late_max_business_days: 0 },
+  ]) {
+    fake.reset();
+    const result = await link({ authorizations: [{ kind: "fee_terms", scope }] });
+    expect(result, JSON.stringify(scope)).toMatchObject({ ok: false, fieldErrors: expect.any(Object) });
+    expect(fake.calls).toEqual([]);
+  }
+  fake.reset();
+  fake.user = { id: M };
+  fake.ok("authorization_texts.select", [{ kind: "fee_terms" }]);
+  fake.fail("rpc.document_link_create", { code: "FN011", message: "No other fee text is published. Publish one in Settings › Authorizations first." });
+  expect(await link({ authorizations: [{ kind: "fee_terms", scope: { fee_bp: 300, fee_basis: "funded_amount" } }] })).toEqual({
+    ok: false,
+    error: "No other fee text is published. Publish one in Settings › Authorizations first.",
   });
 });
 
@@ -546,4 +579,39 @@ test("an item key outside the catalogue, or the identity numbers (never an uploa
     expect(await link({ documents: [{ ...documents[0]!, item_key }] }), item_key).toMatchObject({ ok: false, fieldErrors: { "documents.0.item_key": "Choose an item from the list, or none" } });
     expect(fake.calls, item_key).toEqual([]);
   }
+});
+
+// F2-B (§5.2 (b), §16): Ask Dana asks the fee agreement through fee_agreement_ask (its refusals are its own plain words); on a demo client
+// only, the link's path comes back once, a token row of its own (link_token_add), so a link sent before keeps working
+test("F2-B: askFeeAgreement asks through fee_agreement_ask; a link to copy only on a demo client", async () => {
+  fake.user = { id: M };
+  fake.ok("rpc.fee_agreement_ask", 41);
+  expect(await askFeeAgreement({ opportunity_id: 21 })).toEqual({ ok: true, data: { link: null } });
+  expect(fake.one("rpc.fee_agreement_ask").payload).toEqual({ p_opportunity_id: 21 });
+  expect(fake.all("rpc.link_token_add")).toEqual([]);
+  fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
+  fake.ok("rpc.client_is_demo", false);
+  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: "Copy link is for demo clients. Send the email instead." });
+  expect(fake.all("rpc.link_token_add")).toEqual([]);
+  fake.ok("rpc.client_is_demo", true);
+  fake.ok("rpc.link_token_add", null);
+  const made = await askFeeAgreement({ opportunity_id: 21, copy: true });
+  expect(made).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\/[A-Za-z0-9_-]{43}$/) } });
+  const token = (made as { data: { link: string } }).data.link.slice(3);
+  expect(fake.one("rpc.link_token_add").payload).toEqual({ p_client_id: 7, p_link_id: 41, p_token_hash: tokenHash(token), p_reason: "staff" });
+  fake.fail("rpc.fee_agreement_ask", { code: "22023", message: "Dana already signed the fee agreement." });
+  expect(await askFeeAgreement({ opportunity_id: 21 })).toEqual({ ok: false, error: "Dana already signed the fee agreement." });
+});
+
+test("F2-B: copyApplicantLink copies the deal's newest open link that asks the application, on a demo client", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
+  fake.ok("document_links.select", []);
+  expect(await copyApplicantLink({ opportunity_id: 21 })).toEqual({ ok: false, error: "No open link of this file asks for the application." });
+  fake.ok("document_links.select", [{ id: 33, document_requests: [{ kind: "application" }] }]);
+  fake.ok("rpc.client_is_demo", true);
+  fake.ok("rpc.link_token_add", null);
+  expect(await copyApplicantLink({ opportunity_id: 21 })).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//) } });
+  expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 33, p_reason: "staff" });
+  expect(fake.all("document_links.select").at(-1)!.filters).toEqual(expect.arrayContaining([["is", "revoked_at", null], ["match", expect.objectContaining({ contact_id: 5, "document_requests.kind": "application" })]]));
 });

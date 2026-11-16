@@ -49,11 +49,14 @@ import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applications";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
+import { CLAUSES, FEE_AGREEMENT_SHA256, FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
+import { packageDocuments, signedCopies } from "@/lib/funding/submissions";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { disclosureSha256, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
 import { resolveSigningLink } from "@/lib/signing/link";
 import { portalDisclosure } from "@/lib/signing/steps";
+import { readSealed } from "@/lib/signing/store";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalView, resolveDocumentLink } from "@/lib/vault/link";
 
@@ -428,4 +431,84 @@ test("C472: a sign whose shown application or disclosure changed since the page 
   const ok200 = await sign(f, { shown: await page() });
   expect([ok200.status, await ok200.json()]).toEqual([200, { done: "signed" }]);
   ok(await admin.from("broker_profiles").update({ phone: "+14075550100" }).eq("client_id", clientId).select("id"), "the phone back for the other tests");
+});
+
+// ---------------------------------------------------------------- F2-B (funding F-2 spec §5.2 (c), §5.6): the fee agreement
+
+// The agreement request on the link (its scope the agreement's terms: the database gives it the agreement's own text, made on first use)
+const askAgreement = async (linkId: number) =>
+  ok(
+    await admin
+      .from("document_requests")
+      .insert({ client_id: clientId, link_id: linkId, kind: "authorization", position: 4, title: "x", authorization_kind: "fee_terms", text_id: boxTexts.data_sharing, scope: { ...FEE_AGREEMENT_TERMS } })
+      .select("id, title, item_key")
+      .single(),
+    "ask the fee agreement",
+  );
+const TYPED = ["D.R.", "D.R.", "D.R.", "D.R.", "D.R.", "D.R.", "D.R."]; // the client's own, not the "DR" signing derives from "Dee Reyes"
+const agreementRequests = async (deal: number) => (await requestsOf(deal)).filter((r) => r.purpose === "fee_agreement");
+const originalText = async (documentId: number) => drawnText(await readSealed(scopedDb(admin, clientId), admin, documentId, null));
+const agreementGrant = async (contact: number) =>
+  ok(await admin.from("authorizations").select("scope, text_sha256").eq("contact_id", contact).eq("kind", "fee_terms").eq("status", "granted"), "read the fee grant");
+
+test("F2-B: one Sign and send signs the application and the fee agreement, the client's typed initials printed, and writes the fee grant", async () => {
+  const f = await file("Dee");
+  const asked = await askAgreement(f.linkId);
+  expect(asked).toMatchObject({ title: "Fee agreement", item_key: "fee_agreement" });
+  // INITIALS before anything is written
+  const short = await sign(f, { requestIds: [...f.boxes, asked.id], initials: TYPED.slice(0, 6) });
+  expect([short.status, ((await short.json()) as { error: string }).error]).toEqual([400, "INITIALS"]);
+  expect([await requestsOf(f.deal), await contracts(f.deal)]).toEqual([[], []]);
+  const started = performance.now();
+  const response = await sign(f, { requestIds: [...f.boxes, asked.id], initials: TYPED });
+  const took = performance.now() - started;
+  console.info(`F2-B sign press (application and fee agreement): ${Math.round(took)} ms`);
+  expect(await response.json()).toEqual({ done: "signed" });
+  expect(took).toBeLessThan(30_000); // §5.2 (c) [A]: under maxDuration's 60 s with room
+  const requests = await requestsOf(f.deal);
+  expect(requests.map((r) => `${r.purpose} ${r.status}`).sort()).toEqual(["fee_agreement signed", "funding_application signed"]);
+  const [agreement] = await agreementRequests(f.deal);
+  expect(agreement).toMatchObject({ status: "signed", remind_every_days: 0 });
+  const text = await originalText(agreement!.original_document_id);
+  for (let n = 1; n <= 7; n += 1) expect(text).toContain(`${n}. Initials: D.R.`);
+  expect(text).toContain("Full name: Dee Reyes");
+  expect(text).toContain("FastAppPros LLC");
+  // the grant: the agreement's terms on its text, and the request done
+  expect(await agreementGrant(f.contact)).toEqual([{ scope: expect.objectContaining(FEE_AGREEMENT_TERMS), text_sha256: `\\x${FEE_AGREEMENT_SHA256}` }]);
+  expect(ok(await admin.from("document_requests").select("status").eq("id", asked.id).single(), "read the request").status).toBe("done");
+  // never in a lender package: the deal's contracts list only the application's signed copy (F2-2b)
+  const stored = ok(await admin.from("vault_documents").select("id, class, file_name, status").eq("opportunity_id", f.deal), "read the files");
+  const signed = ok(await admin.from("signing_requests").select("status, signed_document_id, signing_signers(name)").eq("opportunity_id", f.deal).eq("purpose", "funding_application"), "read the application");
+  const listed = packageDocuments(stored, ["contract"], signedCopies(signed)).documents.map((d) => d.id);
+  expect(listed).toEqual([signed[0]!.signed_document_id]);
+  expect(listed).not.toContain(agreement!.signed_document_id);
+  expect(listed).not.toContain(agreement!.original_document_id);
+});
+
+test("F2-B: on a link holding only the agreement, the press signs it alone; INITIALS and CHANGED write nothing", async () => {
+  const f = await file("Ann");
+  const linkId = ok(
+    await admin.from("document_links").insert({ client_id: clientId, contact_id: f.contact, opportunity_id: f.deal, token_hash: newLinkToken().hash, expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString() }).select("id").single(),
+    "make the agreement's link",
+  ).id;
+  const asked = await askAgreement(linkId);
+  const { token } = newLinkToken();
+  const issued = await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" });
+  if (issued.error) throw new Error(`fixture: could not issue the agreement link's token: ${issued.error.code}`);
+  const business = `Trifecta Funding ${stamp}`;
+  const shown = shownHash([...CLAUSES], (await portalDisclosure(scopedDb(admin, clientId), business)).lines);
+  const press = (body: Record<string, unknown>) => portalSign(json(`/d/${token}/sign`, { requestIds: [asked.id], eRecords: true, name: "Ann Reyes", initials: TYPED, shown, ...body }), ctx(token));
+  for (const [body, status, error] of [[{ initials: [...TYPED.slice(0, 6), ""] }, 400, "INITIALS"], [{ shown: await shownNow(f.deal) }, 409, "CHANGED"]] as const) {
+    const refused = await press(body);
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([status, error]);
+  }
+  expect([await requestsOf(f.deal), await contracts(f.deal), await agreementGrant(f.contact)]).toEqual([[], [], []]);
+  const started = performance.now();
+  expect(await (await press({})).json()).toEqual({ done: "signed" });
+  console.info(`F2-B sign press (the fee agreement alone): ${Math.round(performance.now() - started)} ms`);
+  expect((await requestsOf(f.deal)).map((r) => [r.purpose, r.status])).toEqual([["fee_agreement", "signed"]]);
+  expect(await agreementGrant(f.contact)).toHaveLength(1);
+  expect(await application(f.linkId)).toBe("needed"); // the application on the other link is untouched
+  const again = await press({});
+  expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
 });
