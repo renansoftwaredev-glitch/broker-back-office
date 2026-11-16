@@ -196,7 +196,9 @@ describe("mapDetail", () => {
 });
 
 describe("usaspending().list", () => {
-  it("sends the listing, the four grant types, one period per fiscal year, the field list, limit, page and the award-date sort, and nothing else", async () => {
+  // date_type "date_signed" (ruling T11-e, spec §5.1): the window is compared with the base transaction date, which is the sort's Base Obligation
+  // Date, so an award signed before the window is not returned for a later action (LIVE CHECK 1l)
+  it("sends the listing, the four grant types, one signed-date period per fiscal year, the field list, limit, page and the award-date sort, and nothing else", async () => {
     const { fetchImpl, calls } = stub(listPage());
     await usaspending({ fetchImpl }).list("47.084", 2, YEARS);
     expect(calls).toHaveLength(1);
@@ -207,11 +209,11 @@ describe("usaspending().list", () => {
         award_type_codes: ["02", "03", "04", "05"],
         program_numbers: ["47.084"],
         time_period: [
-          { start_date: "2021-10-01", end_date: "2022-09-30" },
-          { start_date: "2022-10-01", end_date: "2023-09-30" },
-          { start_date: "2023-10-01", end_date: "2024-09-30" },
-          { start_date: "2024-10-01", end_date: "2025-09-30" },
-          { start_date: "2025-10-01", end_date: "2026-09-30" },
+          { start_date: "2021-10-01", end_date: "2022-09-30", date_type: "date_signed" },
+          { start_date: "2022-10-01", end_date: "2023-09-30", date_type: "date_signed" },
+          { start_date: "2023-10-01", end_date: "2024-09-30", date_type: "date_signed" },
+          { start_date: "2024-10-01", end_date: "2025-09-30", date_type: "date_signed" },
+          { start_date: "2025-10-01", end_date: "2026-09-30", date_type: "date_signed" },
         ],
       },
       fields: ["Award ID", "Recipient Name", "Recipient UEI", "Recipient Location", "Primary Place of Performance", "Start Date", "End Date",
@@ -243,6 +245,8 @@ describe("usaspending().list", () => {
     const { fetchImpl, calls } = stub(listPage());
     const api = usaspending({ fetchImpl });
     await expect(api.list("47084", 1, YEARS)).rejects.toThrow(RangeError);
+    // bare NN.NNN only, as USAspending writes them and grant_award_listings stores them: a caller turns "84.305A" into "84.305" first
+    for (const listing of ["84.305A", "84.3051", "84.30", " 47.084", "47.084 "]) await expect(api.list(listing, 1, YEARS), listing).rejects.toThrow(RangeError);
     await expect(api.list("47.084", 0, YEARS)).rejects.toThrow(RangeError);
     await expect(api.list("47.084", 1, [])).rejects.toThrow(RangeError);
     await expect(api.list("47.084", 1, [2007])).rejects.toThrow(RangeError); // searches start at 2007-10-01 (FY2008), as the API's message says

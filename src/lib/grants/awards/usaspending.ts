@@ -29,7 +29,8 @@ const FIELDS = ["Award ID", "Recipient Name", "Recipient UEI", "Recipient Locati
 const SORT = { sort: "Base Obligation Date", order: "desc" } as const; // the award date, newest first
 const FIRST_FISCAL_YEAR = 2008; // searches start at 2007-10-01 (the API's own message on every search page)
 const SOURCE_ID = /^ASST_[A-Z]+_[A-Za-z0-9_.-]+$/; // assistance awards only: a contract's id starts CONT_
-const LISTING = /^\d{2}\.[0-9A-Za-z]{2,6}$/; // as the SAM.gov connector reads one; USAspending writes NN.NNN
+// Bare NN.NNN, as USAspending writes every listing (157 rows, 53 details) and grant_award_listings stores one; a caller turns "84.305A" into "84.305"
+const LISTING = /^\d{2}\.\d{3}$/;
 const NO_NUMBER = "NOT APPLICABLE"; // funding_opportunity.number when there is none (4 of 50 live); the SQL normalizer would turn it into "APPLICABLE"
 
 /**
@@ -156,7 +157,9 @@ export function mapDetail(data: unknown, sourceId: string): AwardDetail | null {
   };
 }
 
-const period = (year: number) => ({ start_date: `${year - 1}-10-01`, end_date: `${year}-09-30` });
+// date_signed compares both ends with the base transaction date, the sort's Base Obligation Date (ruling T11-e, spec §5.1): without it an award
+// signed before the window comes back for a later action (an HHS award of 2017 did, LIVE CHECK 1a; not with it, LIVE CHECK 1l)
+const period = (year: number) => ({ start_date: `${year - 1}-10-01`, end_date: `${year}-09-30`, date_type: "date_signed" });
 
 export function usaspending(opts: { fetchImpl?: typeof fetch } = {}) {
   // The parsed JSON body of a 200 answer. providerFetch turns any other status into a ProviderError (code and status only).
