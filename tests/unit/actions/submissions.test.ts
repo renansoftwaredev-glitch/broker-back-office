@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -12,16 +12,17 @@ vi.mock("@/lib/actions/vault", () => ({ openVaultItem: vi.fn() }));
 
 import { LenderMatchPanel } from "@/components/funding/lender-match-panel";
 import { PackageDialog } from "@/components/funding/package-dialog";
+import { PackageLendersDialog, PressResults } from "@/components/funding/package-lenders-dialog";
 import { SubmissionsPanel, type SubmissionRow } from "@/components/funding/submissions-panel";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { checkPackage, markSubmissionSent, packageSubmission, withdrawSubmission } from "@/lib/actions/submissions";
+import { checkPackage, markSubmissionSent, packageSubmission, packageSubmissions, withdrawSubmission } from "@/lib/actions/submissions";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { type Criteria, type LenderForMatch, matchLenders } from "@/lib/funding/match";
 import { DIRECTORY } from "@/lib/funding/programs";
 import {
-  CARD_PRODUCTS, chosenLender, coverNote, JOINED_WORDS, MATCH_WORDS, matchRows, nextLenders, PACKAGE_WORDS, type PackageAnswer, packageAnswers, packageDocuments,
-  SUBMISSION_STATUS_WORDS, submissionReason,
+  CARD_PRODUCTS, chosenLender, coverNote, JOINED_WORDS, MATCH_WORDS, type MatchRow, matchRows, nextLenders, PACKAGE_WORDS, type PackageAnswer, packageAnswers, packageDocuments,
+  pressRows, SEND_WORDS, signedCopies, SUBMISSION_STATUS_WORDS, submissionReason, unsignedOwners,
 } from "@/lib/funding/submissions";
 import { dealFacts } from "@/lib/funding/deal-facts";
 import { fake, failure, textOf } from "./fake-supabase";
@@ -108,6 +109,90 @@ describe("packageSubmission", () => {
   });
 });
 
+// F2-2b (F-2 spec §9.3): several lenders in one press. The server runs the check and the package per lender, one after another; each
+// stands alone, so a lender that fails says why in words and the others still package.
+describe("packageSubmissions", () => {
+  const press = {
+    opportunity_id: 21,
+    product: "Merchant cash advance",
+    stacking_ack: false,
+    lenders: [
+      { lender_id: 5, channel: "portal" as const, issuer: null },
+      { lender_id: 6, channel: "email" as const, issuer: null },
+      { lender_id: 7, channel: "portal" as const, issuer: null },
+    ],
+  };
+  const passes = { ok: true, problems: [], authorization_ids: [] };
+
+  test("three lenders in one press: the one that fails its check says why in words, and the other two still package", async () => {
+    const problem = { code: "data_sharing", message: "Get the client's authorization to share their file with Pinecrest Funding (Demo)" };
+    fake.okOnce("rpc.package_check", passes);
+    fake.okOnce("rpc.package_check", { ok: false, problems: [problem], authorization_ids: [] });
+    fake.okOnce("rpc.package_check", passes);
+    fake.okOnce("rpc.submission_package", 61);
+    fake.okOnce("rpc.submission_package", 62);
+    expect(await packageSubmissions({ ...press, stacking_ack: true })).toEqual({
+      ok: true,
+      data: {
+        results: [
+          { lender_id: 5, id: 61, problems: [] },
+          { lender_id: 6, id: null, problems: [problem.message] },
+          { lender_id: 7, id: 62, problems: [] },
+        ],
+      },
+    });
+    expect(fake.all("rpc.package_check").map((c) => c.payload)).toEqual(
+      [5, 6, 7].map((id) => ({ p_opportunity_id: 21, p_lender_id: id, p_product: "Merchant cash advance", p_issuer: null })),
+    );
+    expect(fake.all("rpc.submission_package").map((c) => c.payload)).toEqual([
+      { p_opportunity_id: 21, p_lender_id: 5, p_product: "Merchant cash advance", p_issuer: null, p_channel: "portal", p_stacking_ack: true },
+      { p_opportunity_id: 21, p_lender_id: 7, p_product: "Merchant cash advance", p_issuer: null, p_channel: "portal", p_stacking_ack: true },
+    ]);
+  });
+
+  test("a refusal at packaging is that lender's own line in words; the next lender still packages", async () => {
+    fake.ok("rpc.package_check", passes);
+    fake.failOnce("rpc.submission_package", failure("CR022", "The package check did not pass. Open the deal to see what is missing."));
+    fake.failOnce("rpc.submission_package", failure("22023", "lender not found"));
+    fake.okOnce("rpc.submission_package", 63);
+    expect(await packageSubmissions(press)).toEqual({
+      ok: true,
+      data: {
+        results: [
+          { lender_id: 5, id: null, problems: [CODE_MESSAGES.CR022] },
+          { lender_id: 6, id: null, problems: ["Choose one of this client's lenders and a funding product."] },
+          { lender_id: 7, id: 63, problems: [] },
+        ],
+      },
+    });
+  });
+
+  test("the press is checked before any call: one lender at least, each once, up to 20, each card package with its issuer", async () => {
+    expect(await packageSubmissions({ ...press, lenders: [] })).toMatchObject({ ok: false, fieldErrors: { lenders: "Tick at least one lender" } });
+    expect(await packageSubmissions({ ...press, lenders: [press.lenders[0]!, press.lenders[0]!] })).toMatchObject({ ok: false, fieldErrors: { lenders: "Tick each lender once" } });
+    const many = Array.from({ length: 21 }, (_, i) => ({ lender_id: i + 1, channel: "portal" as const, issuer: null }));
+    expect(await packageSubmissions({ ...press, lenders: many })).toMatchObject({ ok: false, fieldErrors: { lenders: "Package up to 20 lenders at a time" } });
+    const issuers = [{ lender_id: 5, channel: "portal" as const, issuer: "Issuer A" }, { lender_id: 6, channel: "portal" as const, issuer: "  " }];
+    expect(await packageSubmissions({ ...press, product: "Business credit card", lenders: issuers })).toMatchObject({
+      ok: false,
+      fieldErrors: { "lenders.1.issuer": "Enter the card issuer: one package per issuer" },
+    });
+    expect(await packageSubmissions({ ...press, product: "Term loan", card: true, lenders: issuers })).toMatchObject({ ok: false, fieldErrors: { "lenders.1.issuer": expect.any(String) } });
+    expect(await packageSubmissions({ ...press, lenders: [{ lender_id: 5, channel: "api" as "portal", issuer: null }] })).toMatchObject({
+      ok: false,
+      fieldErrors: { "lenders.0.channel": "Choose the lender portal or email" },
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("a deal of a client on another pack is refused once, before any lender is checked", async () => {
+    fake.ok("opportunities.select", { client_id: 7 });
+    fake.ok("clients.select", { pack_key: "credit-repair" });
+    expect(await packageSubmissions(press)).toEqual({ ok: false, error: "Lender submissions are for deals of clients on the funding pack." });
+    expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
+  });
+});
+
 describe("markSubmissionSent", () => {
   test("records the documents and the answers actually used", async () => {
     fake.ok("rpc.submission_mark_sent", null);
@@ -161,7 +246,12 @@ const LENDERS = [
   lender(6, "Paused Lender (Demo)", { status: "paused" }, { min_months: 6 }),
 ];
 const facts = dealFacts({ product: "Merchant cash advance", months_in_business: 12, positions: 1 }, [], []);
-const extras = new Map(LENDERS.map((l) => [l.id, { channel: l.id === 1 ? "email" : null, hasActiveAgreement: l.hasActiveAgreement, joinHref: l.status === "prospect" ? `/clients/7/funding/programs#program-p${l.id}` : null }]));
+const extras = new Map(
+  LENDERS.map((l) => [
+    l.id,
+    { channel: l.id === 1 ? "email" : null, hasActiveAgreement: l.hasActiveAgreement, joinHref: l.status === "prospect" ? `/clients/7/funding/programs#program-p${l.id}` : null, bansDoubleFunding: l.bans_double_funding },
+  ]),
+);
 const panel = (submissions: { lender_id: number; status: string }[] = [], product: string | null = "Merchant cash advance") => {
   const matches = matchLenders({ ...facts, product }, LENDERS);
   const rows = matchRows(matches, extras, submissions);
@@ -191,23 +281,28 @@ describe("LenderMatchPanel", () => {
     expect(text).toContain(`${MATCH_WORDS.onlyUnchecked} needs $60,000 a year in income (not checked here)`);
   });
 
-  test("Package is offered only to a lender files can go to, never to a prospect or to a lender with an open submission", () => {
+  // F2-2b (F-2 spec §9.3): each lender you work with that fits, or is unknown, gets a Send to box; one press packages them all
+  test("Send to is offered only to a lender files can go to, never to a prospect, an excluded lender, one with an open submission or one that declined", () => {
     const html = panel();
-    expect(html).toContain(`Package for Example Capital (Demo)`);
-    expect(html).not.toContain(`Package for Fourth Lender (Demo)`);
-    expect(html).not.toContain(`Package for Third Lender (Demo)`); // fix round 1, M3: files can go to it, but its stated rules exclude this deal
+    const box = (name: string) => `aria-label="${SEND_WORDS.sendTo} ${name}"`;
+    expect(html).toContain(box("Example Capital (Demo)"));
+    expect(html).toContain(box("Stacking Lender (Demo)"));
+    expect(html).toContain(box("Income Lender (Demo)")); // unknown: only rules this page cannot check
+    expect(html).not.toContain(box("Fourth Lender (Demo)"));
+    expect(html).not.toContain(box("Third Lender (Demo)")); // fix round 1, M3: files can go to it, but its stated rules exclude this deal
+    expect(html).not.toMatch(/<summary[^>]*>(?:(?!<\/summary>).)*Package for/); // no one-lender form: one press packages one lender or several
     const open = panel([{ lender_id: 1, status: "submitted" }]);
-    expect(open).not.toContain(`Package for Example Capital (Demo)`);
+    expect(open).not.toContain(box("Example Capital (Demo)"));
     expect(textOf(open)).toContain(`needs these documents: Bank statement (not checked here) ${SUBMISSION_STATUS_WORDS.submitted} 2 Stacking Lender`); // its status chip
+    expect(panel([{ lender_id: 1, status: "declined" }])).not.toContain(box("Example Capital (Demo)"));
   });
 
-  test("the stacking line shows with an I acknowledge box; a lender's own channel is the default; no product, no package", () => {
-    const html = panel();
-    expect(textOf(html)).toContain("Stacking Lender (Demo) bans double funding and this file shows 1 position");
-    expect(html).toContain(MATCH_WORDS.acknowledge);
-    expect(html).toMatch(/checked="" value="email"/); // Example Capital's own channel is email
-    expect(textOf(panel([], null))).toContain(MATCH_WORDS.noProduct);
-    expect(panel([], null)).not.toContain(MATCH_WORDS.make);
+  test("the bar says what opens it while nothing is ticked; no product, no box and no bar, only what to do first", () => {
+    expect(textOf(panel())).toContain(SEND_WORDS.pick);
+    const none = panel([], null);
+    expect(textOf(none)).toContain(MATCH_WORDS.noProduct);
+    expect(none).not.toContain(SEND_WORDS.sendTo);
+    expect(none).not.toContain('type="checkbox"');
   });
 
   // F1-6a fix round 1 (EN654 (f)): a joined lender's submissions fold into its row, under one disclosure; its chip counts the open
@@ -237,7 +332,7 @@ describe("LenderMatchPanel", () => {
     const text = textOf(html);
     expect(text).toContain(`${MATCH_WORDS.next} Stacking Lender (Demo)`);
     expect(text).toContain(MATCH_WORDS.declined);
-    expect(html).not.toContain("Package for Example Capital (Demo)");
+    expect(html).not.toContain(`${SEND_WORDS.sendTo} Example Capital (Demo)`);
   });
 
   test("every panel sentence passes the claims check, for every directory lender's name and every product", () => {
@@ -253,6 +348,160 @@ describe("LenderMatchPanel", () => {
     expect(Object.values(JOINED_WORDS).flatMap((w) => claimProblems(typeof w === "string" ? w : w(3)))).toEqual([]);
     expect(Object.values(PACKAGE_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     expect(Object.values(SUBMISSION_STATUS_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
+    const w = SEND_WORDS;
+    const send = [w.sendTo, w.pick, w.goesTo(names.slice(0, 3)), w.press(3), w.lead, w.ackNeeded, w.package, w.made(2, 3), w.notPackaged, w.next, w.fix, w.close];
+    expect(send.length).toBe(Object.keys(w).length - 2); // every word, product and others below
+    expect([...send, ...FUNDING_PRODUCTS.map(w.product), ...names.map(w.others)].flatMap((s) => claimProblems(s))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- F2-2b: the press, its dialog and its result
+
+describe("the several-lenders dialog", () => {
+  const rowsOf = (ids: number[], positions = 1) =>
+    ids.map((id) => matchRows(matchLenders({ ...facts, positions }, LENDERS), extras, []).find((r) => r.lenderId === id)!);
+  const dialog = (rows: MatchRow[], o: { product?: string; card?: boolean } = {}) =>
+    renderToStaticMarkup(
+      createElement(PackageLendersDialog, {
+        dialog: createRef<HTMLDialogElement>(), opportunityId: 21, product: o.product ?? "Merchant cash advance", card: o.card ?? false, rows, refreshing: false,
+        onPackaged: () => {}, onOpen: () => {}, onClose: () => {},
+      }),
+    );
+
+  test("names the deal's product and each lender with its channel, its own first, then Package", () => {
+    const html = dialog(rowsOf([1, 4]));
+    const text = textOf(html);
+    expect(text).toContain(SEND_WORDS.press(2));
+    expect(text).toContain(SEND_WORDS.product("Merchant cash advance"));
+    expect(html).toMatch(/<legend[^>]*>Example Capital \(Demo\)<\/legend>/);
+    expect(html).toMatch(/<legend[^>]*>Income Lender \(Demo\)<\/legend>/);
+    expect(html.match(/checked=""/g)?.length).toBe(2); // one channel per lender
+    expect(html).toMatch(/checked="" value="email"/); // Example Capital's own channel is email
+    expect(html).toMatch(/checked="" value="portal"/); // Income Lender states none: the portal
+    expect(html).toContain(`>${SEND_WORDS.package}<`);
+    expect(html).not.toContain(MATCH_WORDS.acknowledge); // no stacking in this press
+    expect(html).not.toContain(MATCH_WORDS.issuer);
+  });
+
+  test("one stacking tick when any lender needs it: its own sentence, or the press's when it bans double funding and others get the file too", () => {
+    const own = dialog(rowsOf([1, 5]));
+    expect(textOf(own)).toContain(`${MATCH_WORDS.stacking}: Stacking Lender (Demo) bans double funding and this file shows 1 position`);
+    expect(own.match(new RegExp(MATCH_WORDS.acknowledge, "g"))?.length).toBe(1);
+    const press = dialog(rowsOf([1, 5], 0));
+    expect(textOf(press)).toContain(`${MATCH_WORDS.stacking}: ${SEND_WORDS.others("Stacking Lender (Demo)")}`);
+    expect(dialog(rowsOf([5], 0))).not.toContain(MATCH_WORDS.acknowledge); // alone, with no position: no stacking
+  });
+
+  test("the lenders that ban double funding are packaged last, so the acknowledgement is recorded where the stacking is", () => {
+    expect(pressRows(rowsOf([5, 1, 4], 0)).rows.map((r) => r.lenderId)).toEqual([1, 4, 5]);
+    expect(pressRows(rowsOf([5, 1], 0)).stacking).toEqual([SEND_WORDS.others("Stacking Lender (Demo)")]);
+    expect(pressRows(rowsOf([1], 1)).stacking).toEqual([]);
+  });
+
+  test("a card product asks each lender's package for its card issuer", () => {
+    const html = dialog(rowsOf([1, 4]), { product: "Business credit card", card: true });
+    expect(html.match(new RegExp(`>${MATCH_WORDS.issuer}<`, "g"))?.length).toBe(2);
+  });
+
+  test("the result: how many were packaged, each one's channel and Open the package, each refusal in words, and the next step", () => {
+    const result = (lines: Parameters<typeof PressResults>[0]["lines"]) =>
+      renderToStaticMarkup(createElement(PressResults, { lines, refreshing: false, onOpen: () => {}, onClose: () => {} }));
+    const html = result([
+      { lenderId: 1, name: "Harbor Capital (Demo)", channel: "portal", id: 61, problems: [] },
+      { lenderId: 2, name: "Pinecrest Funding (Demo)", channel: "email", id: null, problems: ["Get the client's authorization to share their file with Pinecrest Funding (Demo)", "Get the client's acceptance of the fee terms"] },
+      { lenderId: 3, name: "Example Capital (Demo)", channel: "email", id: 62, problems: [] },
+    ]);
+    const text = textOf(html);
+    expect(text).toContain(SEND_WORDS.made(2, 3));
+    expect(text).toContain(`Harbor Capital (Demo) · Lender portal ${PACKAGE_WORDS.open}`);
+    expect(text).toContain(`Example Capital (Demo) · Email ${PACKAGE_WORDS.open}`);
+    expect(text).toContain(`Pinecrest Funding (Demo) · ${SEND_WORDS.notPackaged}: Get the client's authorization to share their file with Pinecrest Funding (Demo) Get the client's acceptance of the fee terms`);
+    expect(html).toMatch(/<li>Get the client&#x27;s acceptance of the fee terms<\/li>/); // each missing item on a line of its own
+    expect(html).toContain(`aria-label="${PACKAGE_WORDS.open}: Harbor Capital (Demo)"`);
+    expect(text).toContain(SEND_WORDS.next);
+    expect(text).toContain(SEND_WORDS.fix);
+    const none = textOf(result([{ lenderId: 2, name: "Pinecrest Funding (Demo)", channel: "portal", id: null, problems: ["Get the client's acceptance of the fee terms"] }]));
+    expect(none).toContain(SEND_WORDS.made(0, 1));
+    expect(none).not.toContain(SEND_WORDS.next);
+    expect(none).toContain(SEND_WORDS.fix);
+    expect(textOf(result([{ lenderId: 1, name: "Harbor Capital (Demo)", channel: "portal", id: 61, problems: [] }]))).not.toContain(SEND_WORDS.fix);
+  });
+});
+
+// ---------------------------------------------------------------- F2-2b (I11): the signed copies in every package
+
+describe("the signed application copies", () => {
+  const contracts = [
+    { id: 20, class: "contract", file_name: "contract-1.pdf", status: "stored" }, // the application as sent, not signed
+    { id: 21, class: "contract", file_name: "contract-2.pdf", status: "stored" }, // Dana's signed copy
+    { id: 22, class: "contract", file_name: "contract-3.pdf", status: "stored" }, // Luis's signed copy
+    { id: 23, class: "contract", file_name: "contract-4.pdf", status: "stored" }, // the signed Fee Agreement
+  ];
+  const signed = [{ documentId: 21, name: "Dana Whitfield" }, { documentId: 22, name: "Luis Ortiz" }];
+  const copy = (id: number, name: string, file: string) => ({ id, label: `${PACKAGE_WORDS.signedBy} ${name}`, file_name: file });
+
+  test("every package lists each signed application copy by who signed it, and never the Fee Agreement or another contract", () => {
+    expect(packageDocuments([...stored, ...contracts], ["bank_statement"], signed).documents).toEqual([
+      { id: 8, label: "Bank statement", file_name: "bank-statement-1.pdf" },
+      { id: 9, label: "ID document", file_name: "identity-1.pdf" },
+      copy(21, "Dana Whitfield", "contract-2.pdf"),
+      copy(22, "Luis Ortiz", "contract-3.pdf"),
+    ]);
+    // a lender that asks for contracts still gets only the signed application copies
+    expect(packageDocuments(contracts, ["contract"], signed)).toEqual({ documents: [copy(21, "Dana Whitfield", "contract-2.pdf"), copy(22, "Luis Ortiz", "contract-3.pdf")], missing: [] });
+    expect(packageDocuments(contracts, ["contract"])).toEqual({ documents: [], missing: ["Contract"] });
+    expect(packageDocuments(contracts, [], [{ documentId: 21, name: null }]).documents).toEqual([{ id: 21, label: PACKAGE_WORDS.signedApplication, file_name: "contract-2.pdf" }]);
+  });
+
+  test("the signed copies are the deal's signed application requests (the page reads only purpose funding_application), each by its signer", () => {
+    const requests = [
+      { status: "signed", signed_document_id: 21, signing_signers: [{ contact_id: 1, status: "signed", name: "Dana Whitfield" }] },
+      { status: "sent", signed_document_id: null, signing_signers: [{ contact_id: 2, status: "sent", name: "Luis Ortiz" }] },
+      { status: "signed", signed_document_id: 22, signing_signers: [{ contact_id: 2, status: "signed", name: null }] },
+    ]; // as the page reads them
+    expect(signedCopies(requests)).toEqual([{ documentId: 21, name: "Dana Whitfield" }, { documentId: 22, name: null }]);
+  });
+
+  test("the cover note lists the signed copies like any other document", () => {
+    const { documents } = packageDocuments(contracts, [], signed);
+    const note = coverNote({ lender: "Example Capital (Demo)", business: "Acme Bakery LLC", product: "Merchant cash advance", answers: [], documents });
+    expect(note).toContain(`- ${PACKAGE_WORDS.signedBy} Dana Whitfield (contract-2.pdf)`);
+    expect(note).not.toContain("contract-4.pdf");
+  });
+
+  const owners = [
+    { id: 1, first_name: "Dana", last_name: "Whitfield", email: null, phone: null, custom: { ownership_percent: 60 } },
+    { id: 2, first_name: "Luis", last_name: "Ortiz", email: null, phone: null, custom: { ownership_percent: 40 } },
+    { id: 3, first_name: "Kim", last_name: "Lee", email: null, phone: null, custom: { ownership_percent: 15 } }, // under 20%: listed only
+    { id: 4, first_name: "Sam", last_name: "Ruiz", email: null, phone: null, custom: {} }, // not an owner
+  ];
+  const by = (contactId: number, status = "signed") => ({ status, signing_signers: [{ contact_id: contactId, status }] });
+
+  test("names each owner with 20% or more who has not signed, with the reason in words; null when every one has", () => {
+    expect(unsignedOwners(owners, [by(1)])).toBe("Luis Ortiz (40%) has not signed. Some lenders ask for every owner's signature.");
+    expect(unsignedOwners(owners, [by(1), by(2, "sent")])).toBe("Luis Ortiz (40%) has not signed. Some lenders ask for every owner's signature."); // asked, not signed yet
+    expect(unsignedOwners(owners, [])).toBe("Dana Whitfield (60%) and Luis Ortiz (40%) have not signed. Some lenders ask for every owner's signature.");
+    expect(unsignedOwners(owners, [by(1), by(2)])).toBeNull();
+    expect(unsignedOwners([{ id: 5, first_name: null, last_name: null, email: "ana@example.com", phone: null, custom: { ownership_percent: 20 } }], [])).toBe(
+      "ana@example.com (20%) has not signed. Some lenders ask for every owner's signature.",
+    );
+    expect(claimProblems(unsignedOwners(owners, [])!)).toEqual([]);
+  });
+
+  test("a package names them by the documents, and Mark submitted stays: no gate", () => {
+    const line = unsignedOwners(owners, [by(1)])!;
+    const html = renderToStaticMarkup(
+      createElement(PackageDialog, {
+        submission: { id: 61, lender: "Example Capital (Demo)", product: "Merchant cash advance", channel: "portal" }, business: "Acme Bakery LLC", answers,
+        ...packageDocuments(contracts, [], signed), unsigned: line, canOpen: true,
+      }),
+    );
+    const text = textOf(html);
+    expect(text).toContain(`${PACKAGE_WORDS.signedBy} Dana Whitfield: contract-2.pdf`);
+    expect(text).toContain(line);
+    expect(html).toContain(`aria-label="Download contract-3.pdf"`);
+    expect(html).not.toContain("contract-4.pdf");
+    expect(html).toContain(PACKAGE_WORDS.markSubmitted);
   });
 });
 
@@ -439,7 +688,13 @@ describe("SubmissionsPanel", () => {
 
   test("an empty log says so; a packaged submission opens its package", () => {
     expect(textOf(render([]))).toContain(PACKAGE_WORDS.empty);
-    const html = render([row({ pack: { documents: [], missing: [] } })]);
+    const html = render([row({ pack: { documents: [], missing: [], unsigned: null } })]);
     expect(html).toContain(PACKAGE_WORDS.open);
+  });
+
+  test("F2-2b: the package names the owners who have not signed, and can be opened by its submission (the press's Open the package)", () => {
+    const html = render([row({ pack: { documents: [], missing: [], unsigned: "Luis Ortiz (40%) has not signed. Some lenders ask for every owner's signature." } })]);
+    expect(textOf(html)).toContain("Luis Ortiz (40%) has not signed.");
+    expect(html).toMatch(/<details id="package-61"/);
   });
 });

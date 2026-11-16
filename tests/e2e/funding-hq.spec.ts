@@ -4,7 +4,7 @@ import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
-import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
+import { MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { addDays, localDate } from "../../src/lib/time";
 import {
@@ -290,10 +290,14 @@ test.describe.serial("Funding HQ", () => {
       .getByRole("listitem")
       .filter({ has: page.getByText(EXAMPLE, { exact: true }) });
     await expect(fit).toContainText(`${MATCH_WORDS.fits}, rank 1: 12 months in business (needs 6)`);
-    await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
-    await expect(fit.getByRole("radio", { name: "Lender portal" })).toBeChecked();
-    await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    await expect(fit.getByRole("status").filter({ hasText: MATCH_WORDS.packaged })).toBeVisible(); // the row's own line (its submissions have theirs)
+    // F2-2b: ticked, then one press of the bar; the dialog says what was packaged
+    await fit.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${EXAMPLE}` }).check();
+    await lenders(page).getByRole("button", { name: SEND_WORDS.press(1) }).click();
+    const press = page.getByRole("dialog", { name: SEND_WORDS.press(1) });
+    await expect(press.getByRole("radio", { name: "Lender portal" })).toBeChecked();
+    await press.getByRole("button", { name: SEND_WORDS.package, exact: true }).click();
+    await expect(press.getByRole("heading", { name: SEND_WORDS.made(1, 1) })).toBeFocused();
+    await press.getByRole("button", { name: SEND_WORDS.close }).click();
     page = await dealPage();
     await openRows(page);
     const packaged = sentItem(page, SUBMISSION_STATUS_WORDS.packaged!);

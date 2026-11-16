@@ -1,14 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { CHOICE_FIRST, DECLINE_CODE_WORDS, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
-import { JOINED_WORDS, MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
+import { JOINED_WORDS, MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, openMore, openPhase, PDF, phase } from "./helpers";
 import {
-  createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal, seedFundingLenders, seedSubmissionLenders, signedUp,
+  createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal, seedFeeConsent, seedFundingLenders, seedSubmissionLenders, signedUp,
   SUBMISSION_TEXTS,
 } from "./users";
 
@@ -24,6 +25,7 @@ const CLIENT = "E2E Submissions";
 const EXAMPLE = "Example Capital (Demo)";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5a"; // Task F1-5a's offers on the link: the ledger's design record, never staged
 const CHOICE_SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f2-2a"; // F2-2a's form, dialog and link: the design record, never staged
+const PRESS_SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f2-2b"; // F2-2b's press: the design record, never staged
 const shot = (page: Page, name: string) => page.screenshot({ path: `${CHOICE_SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 let owner: Credentials;
 let clientId = 0;
@@ -55,6 +57,15 @@ async function openRows(section: ReturnType<Page["getByRole"]>) {
   const closed = section.locator("details:not([open])", { has: staff!.locator("summary", { hasText: /^(Answer, conditions, withdraw|Send the package)$/ }) });
   for (let n = await closed.count(); n > 0; n = await closed.count()) await closed.first().locator(":scope > summary").click();
 }
+// F2-2b: tick each lender's Send to, then press the bar's Package for {n} lenders; the dialog it opens
+async function press(section: ReturnType<Page["getByRole"]>, names: string[]) {
+  for (const name of names) await section.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${name}` }).check();
+  await section.getByRole("button", { name: SEND_WORDS.press(names.length) }).click();
+  const dialog = staff!.getByRole("dialog", { name: SEND_WORDS.press(names.length) });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+const packageButton = (dialog: ReturnType<Page["getByRole"]>) => dialog.getByRole("button", { name: SEND_WORDS.package, exact: true });
 const submissionLists = (section: ReturnType<Page["getByRole"]>) => section.getByRole("list", { name: /^(Submissions: |Other submissions$)/ });
 const logItem = async (section: ReturnType<Page["getByRole"]>, status: string) => {
   await openRows(section);
@@ -99,8 +110,10 @@ test.describe.serial("matching, packaging and submit", () => {
     const fit = lenderItem(section, EXAMPLE);
     await expect(fit).toContainText(`${MATCH_WORDS.fits}, rank 1: 12 months in business (needs 6)`);
     await expect(fit).toContainText(JOINED_WORDS.notSent);
-    await expect(fit.locator("summary", { hasText: `Package for ${EXAMPLE}` })).toHaveCount(1);
+    await expect(fit.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${EXAMPLE}` })).toBeVisible(); // F2-2b: ticked, then one press
+    await expect(section.getByText(SEND_WORDS.pick)).toBeVisible(); // the bar says what opens it
     await expect(lenderItem(section, "Third Lender (Demo)")).toContainText(`${JOINED_WORDS.out}: needs 24 months in business; this file has 12`);
+    await expect(lenderItem(section, "Third Lender (Demo)").getByRole("checkbox")).toHaveCount(0);
 
     await expand(staff!, JOINED_WORDS.others(1)); // the lenders not joined yet, folded under the list
     const unknown = otherItem(section, "Fourth Lender (Demo)");
@@ -119,11 +132,14 @@ test.describe.serial("matching, packaging and submit", () => {
   test("packaging names the missing authorization until the client accepts it on the link", async ({ browser }) => {
     let section = await dealPage();
     let fit = lenderItem(section, EXAMPLE);
-    await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
-    await expect(fit.getByRole("radio", { name: "Lender portal" })).toBeChecked(); // its own channel
-    await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    const missing = fit.getByRole("alert");
-    await expect(missing).toBeFocused();
+    let dialog = await press(section, [EXAMPLE]);
+    await expect(dialog).toContainText(SEND_WORDS.product("Merchant cash advance")); // the deal's product
+    await expect(dialog.getByRole("group", { name: EXAMPLE }).getByRole("radio", { name: "Lender portal" })).toBeChecked(); // its own channel
+    await packageButton(dialog).click();
+    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(0, 1) })).toBeFocused();
+    const missing = dialog.getByRole("listitem").filter({ hasText: `${EXAMPLE} ·` });
+    await expect(missing).toContainText(`${EXAMPLE} · ${SEND_WORDS.notPackaged}:`);
+    await expect(dialog).toContainText(SEND_WORDS.fix);
     for (const words of [
       `Get the client's authorization to share their file with ${EXAMPLE}`,
       `Get the client's soft credit pull authorization for ${EXAMPLE}`,
@@ -132,6 +148,9 @@ test.describe.serial("matching, packaging and submit", () => {
     ]) {
       await expect(missing).toContainText(words);
     }
+    await axe(staff!);
+    await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
+    await expect(dialog).toBeHidden();
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.submissions s join public.clients c on c.id = s.client_id where c.name = '${CLIENT}'`)).toEqual([{ n: 0 }]);
 
     // staff ask for the four through the link, naming the lenders (carry 5), and a bank statement (in the Documents phase, F1-6a)
@@ -180,11 +199,18 @@ test.describe.serial("matching, packaging and submit", () => {
     // now the check passes and the package is made
     section = await dealPage();
     fit = lenderItem(section, EXAMPLE);
-    await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
-    await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    await expect(fit.getByRole("status").filter({ hasText: MATCH_WORDS.packaged })).toBeVisible(); // the row's own line (its submissions have theirs)
+    dialog = await press(section, [EXAMPLE]);
+    await packageButton(dialog).click();
+    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(1, 1) })).toBeFocused();
+    await expect(dialog.getByRole("listitem").filter({ hasText: `${EXAMPLE} ·` })).toContainText(`${EXAMPLE} · Lender portal`);
+    await expect(dialog).toContainText(SEND_WORDS.next);
+    // Open the package: the dialog closes, and the package opens in the lender's row with its summary focused
+    await dialog.getByRole("button", { name: `${PACKAGE_WORDS.open}: ${EXAMPLE}` }).click();
+    await expect(dialog).toBeHidden();
+    await expect(fit.getByRole("region", { name: `Package for ${EXAMPLE}` })).toBeVisible();
+    await expect(fit.locator("details[open] > summary", { hasText: PACKAGE_WORDS.open })).toBeFocused();
     await expect(fit).toContainText("Packaged, not sent yet"); // its status chip
-    await expect(fit.locator("summary", { hasText: `Package for ${EXAMPLE}` })).toHaveCount(0); // one open submission per lender; its own folds into the row
+    await expect(fit.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${EXAMPLE}` })).toHaveCount(0); // one open submission per lender; its own folds into the row
     await expect(await logItem(section, "Packaged, not sent yet")).toContainText("Lender portal");
     const [row] = localQuery<{ status: string; channel: string; grants: number }>(
       `select s.status, s.channel, cardinality(s.authorization_ids) as grants from public.submissions s join public.clients c on c.id = s.client_id where c.name = '${CLIENT}'`,
@@ -251,17 +277,18 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(withdrawn.getByRole("status").filter({ hasText: PACKAGE_WORDS.withdrawn })).toBeFocused();
     await expect(withdrawn.locator("summary")).toHaveCount(0);
 
-    const fit = lenderItem(section, EXAMPLE);
-    await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
-    await fit.getByRole("radio", { name: "Email" }).check();
-    await expect(fit).toContainText(`${MATCH_WORDS.stacking}: ${EXAMPLE} bans double funding and this file shows 1 position`);
-    await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    const ack = fit.getByRole("checkbox", { name: MATCH_WORDS.acknowledge });
-    await expect(fit.getByText(MATCH_WORDS.ackNeeded)).toBeVisible(); // required whenever the stacking line shows
+    const dialog = await press(section, [EXAMPLE]);
+    await dialog.getByRole("radio", { name: "Email" }).check();
+    await expect(dialog).toContainText(`${MATCH_WORDS.stacking}: ${EXAMPLE} bans double funding and this file shows 1 position`);
+    await packageButton(dialog).click();
+    const ack = dialog.getByRole("checkbox", { name: MATCH_WORDS.acknowledge });
+    await expect(dialog.getByText(SEND_WORDS.ackNeeded)).toBeVisible(); // required whenever the stacking line shows
     await expect(ack).toBeFocused();
     await ack.check();
-    await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    await expect(fit.getByRole("status").filter({ hasText: MATCH_WORDS.packaged })).toBeVisible(); // the row's own line (its submissions have theirs)
+    await packageButton(dialog).click();
+    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(1, 1) })).toBeFocused();
+    await expect(dialog.getByRole("listitem").filter({ hasText: `${EXAMPLE} ·` })).toContainText(`${EXAMPLE} · Email`);
+    await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
     expect(
       localQuery<{ acknowledged: boolean }>(`select stacking_ack_by is not null as acknowledged from public.submissions where opportunity_id = ${dealId} and status = 'packaged'`),
     ).toEqual([{ acknowledged: true }]);
@@ -692,5 +719,121 @@ test.describe.serial("matching, packaging and submit", () => {
     await openMore(staff!);
     await expect(funding).toHaveText("2026-11-02");
     await axe(staff!);
+  });
+
+  // F2-2b (F-2 spec §9.3, §9.4): three lenders in one press; each stands alone, so the one that fails its check says why and the others
+  // package, each listing the signed application copy and naming the 20%+ owner who has not signed. Last: its two lenders join the list.
+  test("F2-2b: three lenders in one press; the one that fails says why, and the others package with the signed copy", async () => {
+    test.setTimeout(150_000);
+    const demo = `'{"source": "Demo data, not a real lender", "verified_on": "2026-10-01"}'::jsonb`;
+    const made = localQuery<{ id: number; name: string }>(
+      `insert into public.lenders (client_id, name, class, status, channel) values (${clientId}, 'Harbor Capital (Demo)', 'mca', 'active', 'portal'), (${clientId}, 'Pinecrest Funding (Demo)', 'mca', 'active', 'email') returning id, name`,
+    );
+    const harbor = made.find((l) => l.name === "Harbor Capital (Demo)")!.id;
+    const ids = made.map((l) => l.id).join(", ");
+    localQuery(
+      `insert into public.lender_criteria (client_id, lender_id, product, min_months, pull_type, sources) select client_id, id, 'Merchant cash advance', 6, 'soft', jsonb_build_object('min_months', ${demo}, 'pull_type', ${demo}) from public.lenders where id in (${ids}) returning id`,
+    );
+    localQuery(`insert into public.lender_agreements (client_id, lender_id, signed_on) select client_id, id, '2026-10-01' from public.lenders where id in (${ids}) returning id`);
+    const deal = await seedDeal(clientId, {
+      name: "Bakery second shop", stageKey: "matching", pipelineKey: "business_funding", company: "Whitfield Bakery LLC", contactFirst: "Dana", contactLast: "Whitfield", ownerEmail,
+      custom: { product: "Merchant cash advance", amount_requested: 6_000_000, months_in_business: 12, avg_monthly_deposits: 2_000_000, state: "TX", industry: "Restaurants" },
+    });
+    // Dana owns 60% and Luis Ortiz 40%; Dana signed the application, Luis has not
+    const [dana] = localQuery<{ id: number; company_id: number }>(
+      `update public.contacts c set custom = '{"ownership_percent": 60}' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id, c.company_id`,
+    );
+    localQuery(`insert into public.contacts (client_id, first_name, last_name, company_id, custom) values (${clientId}, 'Luis', 'Ortiz', ${dana!.company_id}, '{"ownership_percent": 40}') returning id`);
+    const file = (name: string) =>
+      localQuery<{ id: number }>(
+        `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path) select o.client_id, o.contact_id, o.id, 'contract', '${name}', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/${randomUUID()}' from public.opportunities o where o.id = ${deal} returning id`,
+      )[0]!.id;
+    const original = file("application-1.pdf");
+    const signed = file("application-2.pdf");
+    const [request] = localQuery<{ id: number }>(
+      `insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count, purpose, status, sent_at, signed_at, signed_document_id, signed_sha256) values (${clientId}, ${dana!.id}, ${deal}, 'Application for business funding', 'upload', ${original}, sha256(convert_to('${original}', 'UTF8')), 2, 'funding_application', 'signed', now() - interval '3 days', now() - interval '1 day', ${signed}, sha256(convert_to('${signed}', 'UTF8'))) returning id`,
+    );
+    localQuery(
+      `insert into public.signing_signers (client_id, request_id, contact_id, name, email, token_hash, expires_at, status, signed_at, signed_name, method) values (${clientId}, ${request!.id}, ${dana!.id}, 'Dana Whitfield', 'dana.whitfield@example.com', sha256(convert_to('${randomUUID()}', 'UTF8')), now() + interval '20 days', 'signed', now() - interval '1 day', 'Dana Whitfield', 'typed') returning id`,
+    );
+    // Dana's consents name Example Capital and Harbor, not Pinecrest (as the superuser, captured long ago: FR26 holds no delete)
+    const named = `${lenders.active}, ${harbor}`;
+    localQuery(
+      `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
+       select o.client_id, o.contact_id, o.id, k.kind, t.id, t.body_sha256, 'granted', k.scope, now() - interval '6 years'
+       from public.opportunities o
+       cross join (values ('data_sharing', '{"lender_ids": [${named}]}'::jsonb), ('credit_pull', '{"pull_type": "soft", "lender_ids": [${named}]}'::jsonb),
+                          ('application', '{"opportunity_id": ${deal}, "product": "Merchant cash advance", "lender_ids": [${named}]}'::jsonb)) k (kind, scope)
+       join lateral (select t.id, t.body_sha256 from public.authorization_texts t where t.client_id = o.client_id and t.kind = k.kind order by t.version desc limit 1) t on true
+       where o.id = ${deal} returning id`,
+    );
+    await seedFeeConsent(clientId, deal, { fee_bp: 1000, fee_basis: "funded_amount" });
+
+    const section = await dealPage(deal);
+    const three = [EXAMPLE, "Harbor Capital (Demo)", "Pinecrest Funding (Demo)"];
+    for (const name of three) await section.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${name}` }).check();
+    await expect(section).toContainText(SEND_WORDS.goesTo(three)); // the bar names who gets the file
+    mkdirSync(PRESS_SHOTS, { recursive: true });
+    await section.screenshot({ path: `${PRESS_SHOTS}/lenders-ticked-1280.png`, animations: "disabled" });
+    const dialog = await press(section, three);
+    await expect(dialog).toContainText(SEND_WORDS.product("Merchant cash advance"));
+    await expect(dialog.getByRole("group", { name: "Pinecrest Funding (Demo)" }).getByRole("radio", { name: "Email" })).toBeChecked(); // its own channel
+    // Example Capital bans double funding (since the email package above) and this press sends the file to others too: one tick
+    await expect(dialog).toContainText(`${MATCH_WORDS.stacking}: ${SEND_WORDS.others(EXAMPLE)}`);
+    await dialog.getByRole("checkbox", { name: MATCH_WORDS.acknowledge }).check();
+    await axe(staff!);
+    await dialog.screenshot({ path: `${PRESS_SHOTS}/press-dialog-1280.png`, animations: "disabled" });
+    await packageButton(dialog).click();
+
+    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(2, 3) })).toBeFocused();
+    const line = (name: string) => dialog.getByRole("listitem").filter({ hasText: `${name} ·` }); // the lender's line, not a missing item that names it
+    await expect(line("Harbor Capital (Demo)")).toContainText("Harbor Capital (Demo) · Lender portal");
+    await expect(line(EXAMPLE)).toContainText(`${EXAMPLE} · Lender portal`);
+    const refused = line("Pinecrest Funding (Demo)");
+    await expect(refused).toContainText(`Pinecrest Funding (Demo) · ${SEND_WORDS.notPackaged}:`);
+    await expect(refused.getByRole("listitem").first()).toHaveText("Get the client's authorization to share their file with Pinecrest Funding (Demo)"); // each missing item on a line
+    await expect(dialog).toContainText(SEND_WORDS.next);
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(staff!);
+    await dialog.screenshot({ path: `${PRESS_SHOTS}/press-result-1280.png`, animations: "disabled" });
+    // banning lenders last: Example Capital is packaged after Harbor, so its acknowledgement is recorded where the stacking is
+    expect(
+      localQuery<{ name: string; status: string; channel: string; ack: boolean }>(
+        `select l.name, s.status, s.channel, s.stacking_ack_by is not null as ack from public.submissions s join public.lenders l on l.id = s.lender_id where s.opportunity_id = ${deal} order by s.id`,
+      ),
+    ).toEqual([
+      { name: "Harbor Capital (Demo)", status: "packaged", channel: "portal", ack: false },
+      { name: EXAMPLE, status: "packaged", channel: "portal", ack: true },
+    ]);
+
+    // Open the package: Harbor's lists Dana's signed copy, never the copy as sent, and names Luis
+    await dialog.getByRole("button", { name: `${PACKAGE_WORDS.open}: Harbor Capital (Demo)` }).click();
+    await expect(dialog).toBeHidden();
+    const harborRow = lenderItem(section, "Harbor Capital (Demo)");
+    const pack = harborRow.getByRole("region", { name: "Package for Harbor Capital (Demo)" });
+    await expect(pack).toBeVisible();
+    await expect(harborRow.locator("details[open] > summary", { hasText: PACKAGE_WORDS.open })).toBeFocused();
+    await expect(pack).toContainText(`${PACKAGE_WORDS.signedBy} Dana Whitfield: application-2.pdf`);
+    await expect(pack).not.toContainText("application-1.pdf");
+    await expect(pack).toContainText("Luis Ortiz (40%) has not signed. Some lenders ask for every owner's signature.");
+    await expect(pack.getByRole("button", { name: PACKAGE_WORDS.markSubmitted })).toBeEnabled(); // no gate
+
+    // at 390 px: Pinecrest is still ticked; the bar, the dialog and its result fit the width
+    await staff!.setViewportSize({ width: 390, height: 900 });
+    await expect(section.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} Pinecrest Funding (Demo)` })).toBeChecked();
+    expect(await staff!.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await section.screenshot({ path: `${PRESS_SHOTS}/lenders-ticked-390.png`, animations: "disabled" });
+    const again = await press(section, ["Pinecrest Funding (Demo)"]);
+    expect(await staff!.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(staff!);
+    await again.screenshot({ path: `${PRESS_SHOTS}/press-dialog-390.png`, animations: "disabled" });
+    await packageButton(again).click();
+    await expect(again.getByRole("heading", { name: SEND_WORDS.made(0, 1) })).toBeFocused();
+    expect(await staff!.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(staff!);
+    await again.screenshot({ path: `${PRESS_SHOTS}/press-result-390.png`, animations: "disabled" });
+    await again.getByRole("button", { name: SEND_WORDS.close }).click();
+    await expect(again).toBeHidden();
+    await staff!.setViewportSize({ width: 1280, height: 720 });
   });
 });
