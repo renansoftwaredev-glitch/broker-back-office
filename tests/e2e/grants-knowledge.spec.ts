@@ -12,7 +12,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // review (the owner is told), records the notice's licence check, after which its fetch is queued (dedupe fetch_doc:<id>); the version that
 // fetch saves (written here as the job would) makes the notice searchable with its words in bold. A1 sees the failed re-check, the failed
 // first fetch, and the mirror only under "unofficial mirror" on a link-only document that is never fetched and has no Check again (ruling
-// T8-a). axe passes in every state; screenshots go to the plan's own folder (git-ignored, never staged).
+// T8-a). Task 9: a seeded CFR item waits for its licence review, with its eCFR source and its labelled mirror. axe passes in every state;
+// screenshots go to the plan's own folder (git-ignored, never staged).
 const ownerEmail = "e2e-grant-knowledge-owner@example.com";
 const a1Email = "e2e-grant-knowledge-a1@example.com";
 const s1Email = "e2e-grant-knowledge-s1@example.com";
@@ -216,6 +217,11 @@ test.describe.serial("grant knowledge", () => {
     await expect(mirrored).not.toContainText(/Not fetched yet|Retrieved/);
     await expect(mirrored.getByRole("button", { name: /^Check again/ })).toHaveCount(0);
     await expect(page.getByRole("listitem", { name: FAILED }).getByRole("button", { name: `Check again: ${FAILED}` })).toBeVisible();
+    // Task 9: a seeded CFR item waits for its licence review, its eCFR page the source and the Cornell copy only under "unofficial mirror"
+    const seeded = page.getByRole("listitem", { name: "Uniform Guidance, Subpart E: Cost Principles" });
+    await expect(seeded.getByRole("button", { name: "Waiting for licence review" })).toBeVisible();
+    await expect(seeded.getByText(/^Source:/).getByRole("link")).toHaveAttribute("href", "https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-2?part=200&subpart=E");
+    await expect(seeded.getByText(/unofficial mirror/).getByRole("link")).toHaveAttribute("href", "https://www.law.cornell.edu/cfr/text/2/part-200/subpart-E");
     await axe(page);
   });
 });
