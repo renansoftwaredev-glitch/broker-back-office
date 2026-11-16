@@ -76,8 +76,8 @@ select throws_ok($$insert into client_messages (client_id, contact_id, template,
                    select f, fk, 'status_update', 'status', '{"stip":"SSN 123-45-6789"}', 't', now() from fx$$,
                  'CR020', null, 'nor a sensitive number');
 select throws_ok($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
-                   select f, fk, 'status_update', 'offer', 't', now() from fx$$,
-                 '23514', null, 'a message is status, document, stip or appointment only (no offer by text, FR80)');
+                   select f, fk, 'status_update', 'marketing', 't', now() from fx$$,
+                 '23514', null, 'a message is status, document, stip, appointment or offer only (F2-A0: offer, two emails the gate never texts, FR80)');
 
 -- ---------------------------------------------------------------- queue
 
