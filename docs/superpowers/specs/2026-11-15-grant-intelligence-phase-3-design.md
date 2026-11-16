@@ -546,7 +546,7 @@ Use, for each Assistance Listing of a pursued grant:
 | Fields used | `project_num`, `project_title`, `activity_code`, `award_amount`, `project_start_date`, `project_end_date`, `organization` (name, city, state, `primary_uei`), `agency_ic_fundings`, `funding_mechanism`, `terms` | Verified live |
 | `opportunity_number`, `cfda_code` | Present but null in samples; never relied on | Verified |
 | Criteria beyond `activity_codes`, `fiscal_years`, `advanced_text_search`, `org_names`, `spending_categories` | Not used | **LIVE CHECK** if needed |
-| SBIR and STTR activity codes R44, U43, U44, R41, R42, U41, U42 | Standard codes, R43 seen live | Reported; **LIVE CHECK** each with `limit: 1` |
+| SBIR and STTR activity codes R43, R44, R41, R42, U43, U44, UT1, UT2, SB1 | R43 seen live in research; LIVE CHECK 2 (2026-11-16) found R41, R42, R44, U43, U44, UT1, UT2 and SB1 labelled SBIR/STTR, and U41 and U42 are Research Centers, not SBIR/STTR | Verified except R43 (reported) |
 | One row per fiscal year per project; sub-projects as rows | Stored per fiscal year; totals group by core project number | Reported; **LIVE CHECK** which field holds the core number |
 
 Use: only when the grant's funder is NIH or one of its institutes, and only to add fields. For each stored award with no NIH fields yet, one search by project number adds `activity_code` and `keywords` (`terms`) to the row. An NIH record that matches no stored award is counted and dropped. Contract rows are ignored. `abstract_text` is not stored (§22 Q10). Which criteria field searches by project number is a **LIVE CHECK**.
