@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import type { Database } from "@/lib/database.types";
-import { knowledgeQuery, searchKnowledge } from "@/lib/grants/knowledge/search";
+import { knowledgeQuery, searchAwards, searchKnowledge } from "@/lib/grants/knowledge/search";
 
 // Phase 3 Task 8 (spec §7.4): searchKnowledge sends the typed filters as grant_knowledge_search's keys and reads its rows as section hits;
 // knowledgeQuery reads the Knowledge page's address. The database's rules are supabase/tests/grants_p3_knowledge_search.test.sql's.
@@ -46,6 +46,37 @@ describe("searchKnowledge", () => {
     expect(blank.calls).toEqual([]);
     const failing = db({ data: null, error: { code: "42501" } });
     await expect(searchKnowledge(failing.client, "cost")).rejects.toThrow("Could not search the knowledge store (database error 42501)");
+  });
+});
+
+// Phase 3 Task 10 (ruling T10-b): searchAwards sends the typed filters as grant_award_search's keys, with the same 200-character cap.
+describe("searchAwards", () => {
+  const AWARD = {
+    award_id: 4, award_number: "2400001", title: "Ocean sensor network", recipient_name: "Coastal Labs Inc", recipient_state: "CA",
+    recipient_classes: ["small_business"], amount_obligated_cents: 50000000, fiscal_year: 2025, award_date: "2025-03-01", assistance_listings: ["47.084"],
+    funder_id: 7, official_url: "https://www.usaspending.gov/award/ASST_NON_1", retrieved_at: "2026-11-16T10:00:00Z", data_origin: "live",
+  };
+
+  it("sends only the filters given, as the function's keys, and returns the rows", async () => {
+    const { client, calls } = db({ data: [AWARD], error: null });
+    expect(await searchAwards(client, "  ocean  ", { funderId: 7, assistanceListing: "47.084", fiscalYear: 2025, recipientState: "CA",
+      recipientClass: "small_business", limit: 5 })).toEqual([AWARD]);
+    await searchAwards(client, "ocean", { funderId: null, recipientClass: undefined });
+    expect(calls).toEqual([
+      { fn: "grant_award_search", args: { p_query: "ocean", p_limit: 5,
+        p_filters: { funder_id: 7, assistance_listing: "47.084", fiscal_year: 2025, recipient_state: "CA", recipient_class: "small_business" } } },
+      { fn: "grant_award_search", args: { p_query: "ocean", p_filters: {}, p_limit: 20 } },
+    ]);
+  });
+
+  it("cuts the query at 200 characters; a blank one asks nothing; a database error says its code only", async () => {
+    const { client, calls } = db({ data: [], error: null });
+    await searchAwards(client, "a".repeat(250));
+    expect((calls[0]!.args as { p_query: string }).p_query).toBe("a".repeat(200));
+    expect(await searchAwards(client, "   ")).toEqual([]);
+    expect(calls).toHaveLength(1);
+    const failing = db({ data: null, error: { code: "42501" } });
+    await expect(searchAwards(failing.client, "ocean")).rejects.toThrow("Could not search the award records (database error 42501)");
   });
 });
 

@@ -2011,6 +2011,72 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_award_links": {
+                  Row: {
+                    "award_id": number,"basis": NonNullable<Json>,"created_at": string,"id": number,"match_level": string,"opportunity_id": number,"owner_agency_id": number | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "award_id": number,"basis"?: NonNullable<Json>,"created_at"?: string,"id"?: never,"match_level": string,"opportunity_id": number,"owner_agency_id"?: number | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "award_id"?: number,"basis"?: NonNullable<Json>,"created_at"?: string,"id"?: never,"match_level"?: string,"opportunity_id"?: number,"owner_agency_id"?: number | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_award_links_award_id_fkey"
+      columns: ["award_id"]
+isOneToOne: false
+      referencedRelation: "grant_awards"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_award_links_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_award_links_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_award_listings": {
+                  Row: {
+                    "capped": boolean,"created_at": string,"data_origin": string,"detail_done_at": string | null,"id": number,"listed_at": string | null,"listing": string,"retrieved_from": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "capped"?: boolean,"created_at"?: string,"data_origin": string,"detail_done_at"?: string | null,"id"?: never,"listed_at"?: string | null,"listing": string,"retrieved_from": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "capped"?: boolean,"created_at"?: string,"data_origin"?: string,"detail_done_at"?: string | null,"id"?: never,"listed_at"?: string | null,"listing"?: string,"retrieved_from"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"grant_awards": {
+                  Row: {
+                    "activity_code": string | null,"amount_obligated_cents": number | null,"amount_total_cents": number | null,"assistance_listings": (string)[],"award_date": string | null,"award_number": string | null,"award_type": string | null,"awarding_agency": string | null,"awarding_sub_agency": string | null,"content_hash": string,"created_at": string,"data_origin": string,"detail_retrieved_at": string | null,"end_date": string | null,"enriched_from": (string)[],"fiscal_year": number | null,"funder_id": number | null,"id": number,"keywords": (string)[],"official_url": string,"opportunity_number": string | null,"place_state": string | null,"program_element": string | null,"raw": Json | null,"recipient_city": string | null,"recipient_classes": (string)[],"recipient_name": string | null,"recipient_state": string | null,"recipient_uei": string | null,"retrieved_at": string,"retrieved_from": string,"search": unknown,"source_id": string,"source_updated_at": string | null,"start_date": string | null,"title": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "activity_code"?: string | null,"amount_obligated_cents"?: number | null,"amount_total_cents"?: number | null,"assistance_listings"?: (string)[],"award_date"?: string | null,"award_number"?: string | null,"award_type"?: string | null,"awarding_agency"?: string | null,"awarding_sub_agency"?: string | null,"content_hash": string,"created_at"?: string,"data_origin": string,"detail_retrieved_at"?: string | null,"end_date"?: string | null,"enriched_from"?: (string)[],"fiscal_year"?: number | null,"funder_id"?: number | null,"id"?: never,"keywords"?: (string)[],"official_url": string,"opportunity_number"?: string | null,"place_state"?: string | null,"program_element"?: string | null,"raw"?: Json | null,"recipient_city"?: string | null,"recipient_classes"?: (string)[],"recipient_name"?: string | null,"recipient_state"?: string | null,"recipient_uei"?: string | null,"retrieved_at"?: string,"retrieved_from": string,"search"?: never,"source_id": string,"source_updated_at"?: string | null,"start_date"?: string | null,"title"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "activity_code"?: string | null,"amount_obligated_cents"?: number | null,"amount_total_cents"?: number | null,"assistance_listings"?: (string)[],"award_date"?: string | null,"award_number"?: string | null,"award_type"?: string | null,"awarding_agency"?: string | null,"awarding_sub_agency"?: string | null,"content_hash"?: string,"created_at"?: string,"data_origin"?: string,"detail_retrieved_at"?: string | null,"end_date"?: string | null,"enriched_from"?: (string)[],"fiscal_year"?: number | null,"funder_id"?: number | null,"id"?: never,"keywords"?: (string)[],"official_url"?: string,"opportunity_number"?: string | null,"place_state"?: string | null,"program_element"?: string | null,"raw"?: Json | null,"recipient_city"?: string | null,"recipient_classes"?: (string)[],"recipient_name"?: string | null,"recipient_state"?: string | null,"recipient_uei"?: string | null,"retrieved_at"?: string,"retrieved_from"?: string,"search"?: never,"source_id"?: string,"source_updated_at"?: string | null,"start_date"?: string | null,"title"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_awards_funder_id_fkey"
+      columns: ["funder_id"]
+isOneToOne: false
+      referencedRelation: "grant_funders"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_documents": {
                   Row: {
                     "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"retried_at": string | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
@@ -6297,6 +6363,25 @@ isOneToOne: false
                            },
 "grant_application_withdraw":
 { Args: { "p_application_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_award_enrich":
+{ Args: { "p": Json }; Returns: boolean
+                           },
+"grant_award_links_rebuild":
+{ Args: { "p_opportunity_id": number }; Returns: number
+                           },
+"grant_award_listing_done":
+{ Args: { "p": Json }; Returns: undefined
+                           },
+"grant_award_search":
+{ Args: { "p_filters"?: Json,"p_limit"?: number,"p_query": string }; Returns: {
+              "amount_obligated_cents": number,"assistance_listings": (string)[],"award_date": string,"award_id": number,"award_number": string,"data_origin": string,"fiscal_year": number,"funder_id": number,"official_url": string,"recipient_classes": (string)[],"recipient_name": string,"recipient_state": string,"retrieved_at": string,"title": string
+            }[]
+                           },
+"grant_award_upsert":
+{ Args: { "p": Json }; Returns: {
+              "created": boolean,"id": number
+            }[]
                            },
 "grant_check_save":
 { Args: { "p": Json,"p_application_id": number }; Returns: number

@@ -1,7 +1,7 @@
 import "server-only";
 // Phase 3 Task 8 (spec §7.4, §18): the knowledge search in one typed call, for the Knowledge page and Phase 4. Sections now, through
-// public.grant_knowledge_search (security invoker: the caller's own session decides what it reads); Tasks 10 and 22 add award and profile-item
-// hits behind the same call. A hit's headline is null unless its licence allows quoting; its matched words sit between HEADLINE_START and
+// public.grant_knowledge_search (security invoker: the caller's own session decides what it reads); Task 22 adds profile-item hits behind the
+// same call. Award records have their own call, searchAwards (Task 10, ruling T10-b). A hit's headline is null unless its licence allows quoting; its matched words sit between HEADLINE_START and
 // HEADLINE_STOP (words.ts, headlineParts).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/database.types";
@@ -66,6 +66,33 @@ export async function searchKnowledge(db: SupabaseClient<Database>, query: strin
     dataOrigin: r.data_origin,
     attribution: r.attribution_text,
   }));
+}
+
+// Phase 3 Task 10 (ruling T10-b): award records through public.grant_award_search (security invoker), with the same query cap. Rows as the
+// database gives them: public records of money awarded, with their USAspending page and retrieval date.
+export type AwardFilters = {
+  funderId?: number | null; // the funder and its children
+  assistanceListing?: string | null;
+  fiscalYear?: number | null;
+  recipientState?: string | null;
+  recipientClass?: string | null;
+  limit?: number; // 20 by default, at most 100
+};
+export type AwardHit = Database["public"]["Functions"]["grant_award_search"]["Returns"][number];
+
+export async function searchAwards(db: SupabaseClient<Database>, query: string, filters: AwardFilters = {}): Promise<AwardHit[]> {
+  const q = query.trim().slice(0, QUERY_MAX);
+  if (!q) return [];
+  const f = filters;
+  const p = Object.fromEntries(
+    Object.entries({
+      funder_id: f.funderId, assistance_listing: f.assistanceListing, fiscal_year: f.fiscalYear, recipient_state: f.recipientState,
+      recipient_class: f.recipientClass,
+    }).filter(([, v]) => v !== null && v !== undefined),
+  );
+  const { data, error } = await db.rpc("grant_award_search", { p_query: q, p_filters: p as Json, p_limit: f.limit ?? 20 });
+  if (error) throw new Error(`Could not search the award records (database error ${error.code ?? "unknown"})`);
+  return data ?? [];
 }
 
 // ---------------------------------------------------------------- the Knowledge page's address
