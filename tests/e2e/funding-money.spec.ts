@@ -499,6 +499,13 @@ test.describe.serial("money on the deal", () => {
     await expect(payoff).toHaveValue("14200.00");
     await payoff.fill("19450");
     await axe(page);
+    // the form with its choice at 390 px: no sideways scroll, axe
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    mkdirSync(SHOTS_D, { recursive: true });
+    await edit.screenshot({ path: `${SHOTS_D}/offer-form-390.png`, animations: "disabled" });
+    await axe(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await edit.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
     await expect
       .poll(() =>
@@ -529,7 +536,6 @@ test.describe.serial("money on the deal", () => {
       `${EXAMPLE} · $81,000 still owed (our funding, ${day(today)}) · $600 a business dayEditMark paid off`,
     ]);
     await expect(card).toContainText("Owed now: $81,000 · about $12,600 a month in payments");
-    mkdirSync(SHOTS_D, { recursive: true });
     await card.screenshot({ path: `${SHOTS_D}/advances-1440.png`, animations: "disabled" });
     // 390 px: no sideways scroll; axe with Add an advance and an Edit open
     await page.setViewportSize({ width: 390, height: 844 });
