@@ -372,7 +372,8 @@ test.describe.serial("money on the deal", () => {
     await expect(money).toContainText(`Late fee so far: ${dollars(lateCents)} · $25 for each business day late, up to 100 days ($2,500). Not added yet.`);
     await expect(money).toContainText("Owed $6,000");
 
-    // Mark paid, today: the warning, then Add the late fee first, and the amount shows what is owed again
+    // Mark paid, today: the warning, then Add the late fee first; the $6,000 typed stays, the form says what is owed now and returns to the
+    // amount (fix round 1, EN894, I2), and saving it is the default path: $6,000 paid, the late fee still owed
     let paid = await expand(page, FEE_WORDS.markPaid);
     await expect(paid.getByLabel(FEE_WORDS.amountNow)).toHaveValue("6000.00");
     await paid.getByLabel(FEE_WORDS.paidOn).fill(today);
@@ -383,24 +384,36 @@ test.describe.serial("money on the deal", () => {
     expect(localQuery<{ paid: number | null }>(`select paid_cents as paid from public.deal_fees where opportunity_id = ${deals.late}`)).toEqual([{ paid: null }]);
     await warning.getByRole("button", { name: FEE_WORDS.addFirst }).click();
     const owedCents = 600_000 + lateCents;
-    await expect(paid.getByLabel(FEE_WORDS.amountNow)).toHaveValue((owedCents / 100).toFixed(2));
+    await expect(paid.getByRole("status")).toHaveText(FEE_WORDS.lateAddedOwed(owedCents));
+    await expect(paid.getByLabel(FEE_WORDS.amountNow)).toHaveValue("6000.00");
+    await expect(paid.getByLabel(FEE_WORDS.amountNow)).toBeFocused();
     await expect(paid.getByRole("alert")).toHaveCount(0);
+    await expect(money).toContainText(`Late fee so far: ${dollars(lateCents)} · $25 for each business day late, up to 100 days ($2,500). Added.`);
 
-    // a part payment of $3,000
-    await paid.getByLabel(FEE_WORDS.amountNow).fill("3,000");
+    // axe at 390 px with the Mark paid and Void forms open (fix round 1, EN894)
+    await page.setViewportSize({ width: 390, height: 844 });
+    const voiding = await expand(page, FEE_WORDS.voidFee);
+    await expect(voiding.getByText("Everyone on your team can read this. Leave amounts out.")).toBeVisible();
+    await expect(paid.getByLabel(FEE_WORDS.amountNow)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+    await voiding.locator("summary").click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     await paid.getByRole("button", { name: FEE_WORDS.savePayment }).click();
-    const rest = owedCents - 300_000;
-    await expect(status).toHaveText(FEE_WORDS.paidSaved(rest));
+    await expect(status).toHaveText(FEE_WORDS.paidSaved(lateCents));
     await expect(status).toBeFocused();
     await expect(money).toContainText(FEE_WORDS.partPaid);
-    await expect(money).toContainText(`Owed ${dollars(rest)} of ${dollars(owedCents)}`);
+    await expect(money).toContainText(`Owed ${dollars(lateCents)} of ${dollars(owedCents)}`);
+    const rest = lateCents;
     await axe(page);
 
-    // Fees owed still lists it, late; then the rest is paid and it leaves
+    // Fees owed still lists it; then the rest is paid and it leaves
     const hq = `/clients/${clientId}/funding`;
     await page.goto(hq);
     await hydrated(page);
-    await expect(page.getByRole("region", { name: "Fees owed" }).getByRole("listitem").filter({ hasText: "Acme Bakery Five LLC" })).toContainText(`Late ${days(late)}`);
+    // the fee itself is paid, its late fee still owed: Part paid there too (fix round 1, EN894, minor 6)
+    await expect(page.getByRole("region", { name: "Fees owed" }).getByRole("listitem").filter({ hasText: "Acme Bakery Five LLC" })).toContainText("Part paid");
     await page.goto(`/clients/${clientId}/opportunities/${deals.late}`);
     await hydrated(page);
     paid = await expand(page, FEE_WORDS.markPaid);

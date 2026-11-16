@@ -114,9 +114,9 @@ create function pg_temp.pay(p_deal text, p_cents bigint default null) returns vo
   select public.fee_update(pg_temp.fee(p_deal), 1000, 'invoiced', null, current_date, null, null);
   select public.fee_update(pg_temp.fee(p_deal), 1000, 'paid', null, current_date, current_date, p_cents);
 $$;
+-- F2-A fix round 1 (EN894, I3): a fee is voided by Void this fee (fee_void), by an owner or admin with a reason
 create function pg_temp.void(p_deal text) returns void language sql as $$
-  select public.fee_update(pg_temp.fee(p_deal), 1000, 'void', null, current_date, (select paid_on from deal_fees where id = pg_temp.fee(p_deal)),
-                           (select paid_cents from deal_fees where id = pg_temp.fee(p_deal)));
+  select public.fee_void(pg_temp.fee(p_deal), 'Funded elsewhere');
 $$;
 grant execute on function pg_temp.pay(text, bigint), pg_temp.void(text) to authenticated;
 -- the signer signs a request (the e-sign's own service-role steps)

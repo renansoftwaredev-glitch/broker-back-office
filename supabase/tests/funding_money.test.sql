@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(168);
+select plan(169);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -573,9 +573,15 @@ select throws_ok($$update deal_fees set rate_bp = 900 where opportunity_id = (se
 select throws_ok($$update deal_fees set status = 'to_invoice' where opportunity_id = (select deal from fx)$$, '22023', null,
   'even the service role cannot move a fee status back');
 reset role;
+-- F2-A fix round 1 (EN894, I3): a fee is voided only by Void this fee, by an owner or admin with a reason
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
-select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$,
-  'a fee can be voided');
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$,
+  '22023', 'Void a fee with Void this fee, by an owner or admin.', 'fee_update never voids a fee');
+reset role;
+select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');
+select lives_ok($$select fee_void((select id from deal_fees where opportunity_id = (select deal from fx)), 'Funded elsewhere')$$, 'an admin voids the fee');
+reset role;
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
 select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$, '22023', null,
   'void is final');
 reset role;

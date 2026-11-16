@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(96);
+select plan(109);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -60,8 +60,8 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
   from (values ('K', 'Dana', 'seq'), ('K', 'Dana', 'late'), ('K', 'Dana', 'cap'), ('K', 'Dana', 'paid27'), ('K', 'Dana', 'part'), ('K', 'Dana', 'race'),
                ('K', 'Dana', 'correct'), ('K', 'Dana', 'paidl'), ('K', 'Dana', 'voidl'), ('K', 'Dana', 'fresh'), ('K', 'Dana', 'owed_old'),
                ('K', 'Dana', 'unbilled'), ('K', 'Dana', 'confirm_void'), ('K', 'Dana', 'confirm_live'), ('K', 'Dana', 'lock_void'),
-               ('K', 'Dana', 'lock_live'), ('K', 'Dana', 'voidme'),
-               ('N', 'Nia', 'mark'), ('N', 'Ola', 'old_mark'), ('N', 'Nia', 'nohub_void')) v (cn, who, n)
+               ('K', 'Dana', 'lock_live'), ('K', 'Dana', 'voidme'), ('K', 'Dana', 'future'), ('K', 'Dana', 'recorrect'),
+               ('N', 'Nia', 'mark'), ('N', 'Ola', 'old_mark'), ('N', 'Nia', 'nohub_void'), ('N', 'Nia', 'remark_void')) v (cn, who, n)
   join clients c on c.name = v.cn
   join pipelines p on p.client_id = c.id
   join pipeline_stages s on s.pipeline_id = p.id and s.key = 'closing'
@@ -70,9 +70,9 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
 insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp, basis, authorization_id, status, invoiced_on, due_on, paid_on, paid_cents, late_stops_on)
   select o.client_id, o.id, 6000000, 1000, 'funded_amount', a.id,
          case when o.name in ('unbilled', 'owed_old') then 'to_invoice' when o.name in ('paidl', 'confirm_live', 'lock_live') then 'paid'
-              when o.name in ('voidl', 'confirm_void', 'lock_void', 'nohub_void') then 'void' else 'invoiced' end,
+              when o.name in ('voidl', 'confirm_void', 'lock_void', 'nohub_void', 'remark_void') then 'void' else 'invoiced' end,
          case when o.name not in ('unbilled', 'owed_old') then date '2026-11-23' end,
-         case when o.name = 'part' then null when o.name in ('fresh', 'owed_old') then date '2026-10-01' else date '2026-11-25' end,
+         case when o.name = 'part' then null when o.name in ('fresh', 'owed_old', 'future') then date '2026-10-01' else date '2026-11-25' end,
          case when o.name in ('paidl', 'confirm_live', 'lock_live') then date '2026-11-24' end,
          case when o.name in ('paidl', 'confirm_live', 'lock_live') then 600000 end,
          case when o.name in ('paidl', 'confirm_live', 'lock_live') then date '2026-11-24' end
@@ -80,7 +80,7 @@ insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp, basis, au
   where o.name not in ('mark', 'old_mark');
 insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
   select o.client_id, o.id, 'funding_confirmation', 'funding-confirmation-1.pdf', 'application/pdf', 1, 'stored', 'staff', '2026-11-09', o.client_id || '/' || gen_random_uuid()
-  from opportunities o where o.name in ('mark', 'old_mark');
+  from opportunities o where o.name in ('mark', 'old_mark', 'remark_void');
 
 create temp table fx as
 select (select id from clients where name = 'K') as k, (select id from clients where name = 'N') as n,
@@ -164,6 +164,12 @@ select ok(fee_late_add(pg_temp.fee('fresh')) > 0, 'with no day given, a late fee
 reset role;
 select is((pg_temp.line('fresh')).late_fee_cents, (select (private.funding_fee_late(pg_temp.fee('fresh'), today)).total_cents from fx),
   '... the late fee so far as of the client''s today');
+-- fix round 1 (EN894, minor 3): a day that has not come yet charges only up to today
+select pg_temp.m();
+select ok(fee_late_add(pg_temp.fee('future'), '2027-06-01') > 0, 'a late fee asked as of a day not come yet');
+reset role;
+select is((pg_temp.line('future')).late_fee_cents, (select (private.funding_fee_late(pg_temp.fee('future'), today)).total_cents from fx),
+  '... is the late fee so far as of the client''s today, no day after it');
 select is((pg_temp.line('late')).late_fee_cents, 7500::bigint, 'the line now carries the $75 late fee');
 select is((select count(*) from activities where opportunity_id = pg_temp.deal('late') and type = 'system' and body ->> 'text' = 'A late fee was added to our fee.'),
   1::bigint, 'an activity says a late fee was added, with no amount in it (G8: every member reads the history)');
@@ -182,6 +188,9 @@ select is((pg_temp.line('part')).status, 'paid', 'at owed 0 the line turns Paid'
 select pg_temp.m();
 select throws_ok($$select fee_update(pg_temp.fee('part'), null, 'paid', 'FA-1', '2026-11-23', '2026-11-21', 500000)$$, '22023', null,
   'fee_update never lowers what was paid (Correct the payment does)');
+-- fix round 1 (EN894, I3): a fee is voided only by Void this fee, with its reason
+select throws_ok($$select fee_update(pg_temp.fee('unbilled'), null, 'void', null, null, null, null)$$, '22023', 'Void a fee with Void this fee, by an owner or admin.',
+  'fee_update never voids a fee');
 reset role;
 
 -- ---------------------------------------------------------------- the Nov 27 / Dec 8 / Dec 10 sequence
@@ -215,6 +224,9 @@ reset role;
 
 select pg_temp.m();
 select is(fee_late_add(pg_temp.fee('cap'), '2026-12-05'), 15000::bigint, 'a $150 late fee added on Dec 5');
+-- fix round 1 (EN894, I1): $6,150 was owed before the cap; paid on Nov 27, only $6,025 is
+select throws_ok($$select fee_payment_add(pg_temp.fee('cap'), 615000, '2026-11-27')$$, '22023', 'That is more than is owed. Enter at most what is owed now.',
+  'a payment above what is owed once the late fee is capped is refused');
 select is(fee_payment_add(pg_temp.fee('cap'), 600000, '2026-11-27'), '{"saved": true, "status": "invoiced", "owed_cents": 2500}'::jsonb,
   'then the fee recorded as paid on Nov 27, with no warning');
 reset role;
@@ -258,16 +270,30 @@ reset role;
 select is((select row(f.status, f.paid_cents, f.paid_on)::text from deal_fees f where f.id = pg_temp.fee('correct')), '(paid,600000,2026-11-19)',
   'still Paid: nothing is owed, so it does not step back');
 select pg_temp.m();
-select lives_ok($$select fee_payment_correct(pg_temp.fee('correct'), 400000, '2026-11-19', 'Only $4,000 arrived')$$, 'corrected to $4,000');
+select lives_ok($$select fee_payment_correct(pg_temp.fee('correct'), 400000, '2026-11-19', 'Only part of it arrived')$$, 'corrected to $4,000');
 reset role;
 select is((select row(f.status, f.paid_cents, f.late_stops_on)::text from deal_fees f where f.id = pg_temp.fee('correct')), '(invoiced,400000,)',
   'back to Billed with $2,000 owed, and the late count no longer stopped');
 select is((select count(*) from activities where opportunity_id = pg_temp.deal('correct') and type = 'system'
-           and body ->> 'text' = 'A fee payment was corrected: Only $4,000 arrived'), 1::bigint, 'the reason is written to the activity');
+           and body ->> 'text' = 'A fee payment was corrected: Only part of it arrived'), 1::bigint, 'the reason is written to the activity');
 select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');
 select lives_ok($$select fee_payment_correct(pg_temp.fee('correct'), 600000, '2026-11-19', 'The rest was found')$$, 'an admin corrects it too');
 reset role;
 select is((pg_temp.line('correct')).status, 'paid', '... and the line is Paid again');
+-- fix round 1 (EN894, minor 4): a corrected paid day moves late_stops_on earlier, and the late fee with it, never later
+select pg_temp.m();
+select is(fee_late_add(pg_temp.fee('recorrect'), '2026-12-05'), 15000::bigint, 'a $150 late fee added on Dec 5');
+select is(fee_payment_add(pg_temp.fee('recorrect'), 600000, '2026-12-01', true), '{"saved": true, "status": "invoiced", "owed_cents": 7500}'::jsonb,
+  'the fee recorded as paid on Dec 1: the late fee capped at $75');
+select lives_ok($$select fee_payment_correct(pg_temp.fee('recorrect'), 600000, '2026-11-27', 'It was paid earlier')$$, 'the paid day corrected to Nov 27');
+reset role;
+select is((select row(f.late_stops_on, f.late_fee_cents, f.status)::text from deal_fees f where f.id = pg_temp.fee('recorrect')), '(2026-11-27,2500,invoiced)',
+  'the late count now stops on Nov 27, and the late fee is $25');
+select pg_temp.m();
+select lives_ok($$select fee_payment_correct(pg_temp.fee('recorrect'), 600000, '2026-12-03', 'Typed the wrong day')$$, 'corrected to a later day');
+reset role;
+select is((select row(f.late_stops_on, f.late_fee_cents)::text from deal_fees f where f.id = pg_temp.fee('recorrect')), '(2026-11-27,2500)',
+  '... the late count never moves later');
 -- every other step back from paid is still refused
 select throws_ok($$update deal_fees set status = 'invoiced' where id = pg_temp.fee('paidl')$$, '22023', 'A fee cannot go from paid to invoiced.',
   'a direct paid to invoiced is refused, whoever writes');
@@ -305,6 +331,13 @@ select lives_ok($$update opportunities set custom = custom || '{"funded_amount":
   'lock_funded_figures: a void line does not lock the figures');
 select throws_ok($$update opportunities set custom = custom || '{"funded_amount": 100}' where id = pg_temp.deal('lock_live')$$, 'CR033', null, '... a live one does');
 
+-- fix round 1 (EN894, minor 1): marked again with a void line, no new line is made, and Mark funded says so
+select pg_temp.m();
+select is(deal_mark_funded(pg_temp.deal('remark_void'), null, '2026-11-09', 6000000, 6000000) ->> 'fee', 'fee_void',
+  'a deal whose fee line is void is marked funded with no new fee line, and says it is void');
+reset role;
+select is((select array_agg(f.status) from deal_fees f where f.opportunity_id = pg_temp.deal('remark_void')), array['void'], '... its one fee line stays void');
+
 -- ---------------------------------------------------------------- Mark funded sets the due date
 
 select pg_temp.m();
@@ -322,9 +355,12 @@ select throws_ok($$select * from funding_fees_owed((select k from fx))$$, 'CR007
 reset role;
 select pg_temp.m();
 select is((select array_agg(o.name order by o.name) from funding_fees_owed((select k from fx)) w join opportunities o on o.id = w.opportunity_id),
-  array['cap', 'fresh', 'late', 'owed_old', 'unbilled']::text[], 'every line not paid or void');
+  array['cap', 'fresh', 'future', 'late', 'owed_old', 'recorrect', 'unbilled']::text[], 'every line not paid or void');
 select is((select array_agg(w.due_on order by w.ordinality) from funding_fees_owed((select k from fx)) with ordinality w),
-  array['2026-10-01', '2026-10-01', '2026-11-25', '2026-11-25', '2026-11-25']::date[], '... oldest due first');
+  array['2026-10-01', '2026-10-01', '2026-10-01', '2026-11-25', '2026-11-25', '2026-11-25', '2026-11-25']::date[], '... oldest due first');
+-- fix round 1 (EN894, minor 2): HQ's "Fees outstanding" agrees with Fees owed: the fee plus the late fee added, less what was paid
+select is((select s.fees_outstanding_cents from funding_money_stats((select k from fx), '2026-01-01', '2026-12-31') s),
+  (select sum(w.owed_cents)::bigint from funding_fees_owed((select k from fx)) w), '"Fees outstanding" is the sum of what Fees owed lists');
 select is((select row(w.business, w.status, w.amount_cents, w.owed_cents, w.due_on)::text from funding_fees_owed((select k from fx)) w where w.opportunity_id = pg_temp.deal('owed_old')),
   '(Brightline,to_invoice,600000,600000,2026-10-01)', 'a row: the business, the status, the fee, what is owed and the due date');
 select is((select row(w.business, w.owed_cents, w.late_fee_cents)::text from funding_fees_owed((select k from fx)) w where w.opportunity_id = pg_temp.deal('late')),

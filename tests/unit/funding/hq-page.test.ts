@@ -246,8 +246,9 @@ describe("Fees owed", () => {
       { key: 2, business: "Lakeshore", fee: "$4,200 fee", when: "Not billed yet", late: null, action: { label: "Record the bill you sent", href: "/clients/7/opportunities/32#phase-funded" } },
       { key: 4, business: "Brightline", fee: "$6,000 fee", when: "No due date", late: null, action: { label: "Mark paid", href: "/clients/7/opportunities/31#phase-funded" } },
     ]);
+    // fix round 1 (EN894, minor 6): the fee itself paid, its late fee still owed: Part paid, as the headline and the Money section say
     expect(feesOwedRows(7, [owed({ late_days: 1, late_so_far_cents: 2500, late_fee_cents: 2500, paid_cents: 600_000, owed_cents: 2500 })])[0]).toMatchObject({
-      fee: "$6,000 fee · $25 owed", when: "Late 1 business day", late: "Late fee so far $25",
+      fee: "$6,000 fee · $25 owed", when: "Part paid", late: "Late fee so far $25",
     });
     expect(feesOwedRows(7, [])).toEqual([]);
   });
@@ -264,6 +265,9 @@ describe("Fees owed", () => {
 
   test("its words", () => {
     expect([HQ_WORDS.feesOwed, HQ_WORDS.feesOwedLead, HQ_WORDS.feesOwedEmpty]).toEqual(["Fees owed", "Fees from funded files not paid yet, oldest due first.", "No fee is waiting for payment."]);
+    // fix round 1 (EN894, minor 10): the late fee so far has its one-line meaning on the list
+    expect(HQ_WORDS.lateMeaning).toBe("Late fee so far: the business days late times the agreed late fee, up to its cap. It is owed once added on the deal.");
+    expect(claimProblems(HQ_WORDS.lateMeaning)).toEqual([]);
     for (const words of [...feesOwedRows(7, [late, unbilled]).flatMap((r) => [r.fee, r.when, r.late ?? "", r.action.label]), feesOwedCard([late])!.sentence, feesOwedCard([late])!.title]) {
       expect(claimProblems(words), words).toEqual([]);
     }

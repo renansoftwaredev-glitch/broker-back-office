@@ -251,6 +251,9 @@ describe("words", () => {
     expect(markFundedWords({ fee: "lender_bars_fee", commission: "exists" })).toBe(MONEY_WORDS.already);
     // PL16: without the lender hub no commission is kept, so nothing is said of one
     expect(markFundedWords({ fee: "created", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade}`);
+    // F2-A fix round 1 (EN894, minor 1): the next step after a fee line is made, and a deal whose fee line is void gets no new one
+    expect(MONEY_WORDS.feeMade).toBe("A fee line was made. Bill it in FastAppPros, then Record the bill you sent.");
+    expect(markFundedWords({ fee: "fee_void", commission: "off" })).toBe(`${MONEY_WORDS.marked} No new fee line: this deal's fee line is void.`);
     expect(markFundedWords({ fee: "card_product", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.card_product}`);
     expect(markFundedWords({ fee: "exists", commission: "off" })).toBe(MONEY_WORDS.already);
     expect(markFundedWords({ fee: "no_fee_agreed", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.no_fee_agreed}`);
@@ -306,7 +309,7 @@ describe("MoneySection", () => {
   test("F2-A: Correct the payment and Void this fee for owners and admins; everyone else is told whom to ask", () => {
     const paid = { ...billed, status: "paid", paid_cents: 600_000, paid_on: "2026-12-01", late: null };
     expect(section({ fee: paid, admin: true })).toContain(FEE_WORDS.correct);
-    expect(section({ fee: paid, admin: true })).toContain(FEE_WORDS.voidFee);
+    expect(section({ fee: paid, admin: true })).not.toContain(FEE_WORDS.voidFee); // fix round 1 (EN894, minor 8): a paid fee is corrected, not voided
     expect(section({ fee: paid })).toContain(FEE_WORDS.askAdmin);
     expect(section({ fee: paid })).not.toContain(FEE_WORDS.correct);
     expect(section({ fee: paid })).not.toContain(FEE_WORDS.voidFee);
@@ -318,6 +321,10 @@ describe("MoneySection", () => {
     expect(section({ fee: billed, admin: true })).toContain(FEE_WORDS.voidFee);
     const voided = section({ fee: { ...fee, status: "void", late: null }, admin: true });
     for (const words of [FEE_WORDS.voidFee, FEE_WORDS.correct, FEE_WORDS.recordBill, FEE_WORDS.markPaid]) expect(voided).not.toContain(words);
+    expect(voided).toContain("Void: this fee is not owed.");
+    // fix round 1 (EN894, minor 5): the reason fields say who reads them
+    const reasons = html({ fee: { ...billed, paid_cents: 100_000, paid_on: "2026-11-05" }, admin: true });
+    expect(reasons.match(/Everyone on your team can read this\. Leave amounts out\./g)).toHaveLength(2); // Correct the payment and Void this fee
   });
 
   test("F2-A: the forms' fields, each with its label, and Mark paid prefilled with what is owed", () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEES_COLLECTED_LABEL, type FundingFile, fundingNeeds, fundingTiles, type LenderStat, scorecardRows, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+import { FEES_COLLECTED_LABEL, FEES_COLLECTED_MEANING, type FundingFile, fundingNeeds, fundingTiles, type LenderStat, scorecardRows, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
 import { DOCS_COMPLETE_DAYS, OFFER_EXPIRING_DAYS, STUCK_STAGE_DAYS, UPKEEP_CONTACT_DAYS, UPKEEP_DUE_DAYS } from "@/lib/funding/thresholds";
 
 // Task 28 (spec §9.3; FB §7; carries 1-9): stuck files, the Funding HQ tiles, the lender scorecard and upkeep, from the facts the three SQL
@@ -162,6 +162,8 @@ test("funded volume this month and year to date, and the median days from applic
 
 test("the fees collected tile says it books payments by the last payment date (one paid_on per fee, m7)", () => {
   expect(FEES_COLLECTED_LABEL).toBe("Fees collected (by last payment date)");
+  // F2-A fix round 1 (EN894, minor 10): its meaning agrees with the label
+  expect(FEES_COLLECTED_MEANING).toBe("Our fees and late fees paid, each counted on the day of its last payment.");
 });
 
 test("approval rate is approved over submitted, and a lender with no submissions says so", () => {

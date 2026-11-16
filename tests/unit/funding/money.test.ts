@@ -141,7 +141,7 @@ test("F2-A: the Money section's words for each row of §5.4's table", () => {
   expect(view({})).toEqual({ chip: { text: "Not billed yet", tone: "neutral" }, lines: ["Due Nov 25, 2026"], actions: ["record_bill"], addLateCents: 0 });
   // Not billed and late: record the bill, then add the late fee
   expect(view({ late: { days: 3, so_far_cents: 7500 } })).toEqual({
-    chip: { text: "Not billed · late 3 business days", tone: "warning" }, lines: ["Late fee so far: $75"], actions: ["record_bill", "add_late"], addLateCents: 7500,
+    chip: { text: "Not billed · late 3 business days", tone: "warning" }, lines: [LATE_LINE], actions: ["record_bill", "add_late"], addLateCents: 7500,
   });
   const billed = { status: "invoiced", invoiced_on: "2026-11-23" };
   // Billed
@@ -167,7 +167,12 @@ test("F2-A: the Money section's words for each row of §5.4's table", () => {
     chip: { text: "Not billed yet", tone: "neutral" }, lines: ["No due date: this fee was agreed before the fee agreement, so no late fee applies."], actions: ["record_bill"], addLateCents: 0,
   });
   // Void
-  expect(view({ status: "void", late: null })).toEqual({ chip: { text: "Void", tone: "neutral" }, lines: [], actions: [], addLateCents: 0 });
+  // fix round 1 (EN894, minor 8): a void line says it is not owed
+  expect(view({ status: "void", late: null })).toEqual({ chip: { text: "Void", tone: "neutral" }, lines: ["Void: this fee is not owed."], actions: [], addLateCents: 0 });
+  // fix round 1 (EN894, minor 10): the late fee so far keeps its meaning in the part-paid state too
+  expect(view({ ...billed, paid_cents: 300_000, paid_on: "2026-12-01", late: { days: 3, so_far_cents: 7500 } })).toMatchObject({
+    lines: [`${LATE_LINE} Not added yet.`, "Owed $3,000 of $6,000"], actions: ["add_late", "mark_paid"], addLateCents: 7500,
+  });
 });
 
 test("F2-A: owed is the fee plus the late fee added less what was paid, never below zero", () => {
@@ -205,4 +210,8 @@ test("F2-A: every fee word passes the claims check", () => {
   for (const words of all) expect(claimProblems(words), words).toEqual([]);
   expect(FEE_WORDS.addLateQuestion(7500, "Brightline")).toBe("Add a $75 late fee to what Brightline owes? Bill it in FastAppPros too.");
   expect(FEE_WORDS.lateWarning(7500)).toBe("A $75 late fee is not added yet. Add it first, or it will not be charged.");
+  // fix round 1 (EN894, I2 and minor 5)
+  expect(FEE_WORDS.lateAddedOwed(602_500)).toBe("Late fee added. $6,025 is owed now. Save the payment to record it.");
+  expect(FEE_WORDS.whyHint).toBe("Everyone on your team can read this. Leave amounts out.");
+  for (const words of [FEE_WORDS.lateAddedOwed(602_500), FEE_WORDS.whyHint]) expect(claimProblems(words), words).toEqual([]);
 });
