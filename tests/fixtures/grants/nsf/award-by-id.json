@@ -1,0 +1,88 @@
+{
+ "recorded": "2026-11-16T19:28:11Z GET https://api.nsf.gov/services/v1/awards.json?id=2550729 (live, keyless, grant-intelligence Phase 3 Task 12, LIVE CHECK 3). As received except: abstractText replaced by \"<abstract removed>\"; awardeeAddress and perfAddress by \"<address removed>\"; awardeeZipCode and perfZipCode by \"<zip removed>\"; awardeePhone and poPhone by \"<phone removed>\"; piEmail and poEmail by \"<email removed>\"; pdPIName, piFirstName, piLastName, piMiddeInitial, poName and each pi entry (name and email) by \"<person name removed>\"; piId by \"<person id removed>\". printFields is ignored by the API (the same request with printFields at 19:28:14Z returned every field), so the connector does not send it.",
+ "url": "https://api.nsf.gov/services/v1/awards.json?id=2550729",
+ "status": 200,
+ "response": {
+  "response": {
+   "award": [
+    {
+     "abstractText": "<abstract removed>",
+     "activeAwd": "true",
+     "agency": "NSF",
+     "awardAgencyCode": "4900",
+     "awardee": "ENABLE LIFE SCIENCES LLC",
+     "awardeeAddress": "<address removed>",
+     "awardeeCity": "FARMINGTON",
+     "awardeeCountryCode": "US",
+     "awardeeDistrict": "05",
+     "awardeeDistrictCode": "CT05",
+     "awardeeName": "ENABLE LIFE SCIENCES LLC",
+     "awardeePhone": "<phone removed>",
+     "awardeeStateCode": "CT",
+     "awardeeZipCode": "<zip removed>",
+     "cfdaNumber": "47.084",
+     "date": "09/14/2026",
+     "dirAbbr": "TIP",
+     "divAbbr": "SSB",
+     "estimatedTotalAmt": "1244469",
+     "expDate": "09/30/2028",
+     "fundAgencyCode": "4900",
+     "fundProgramName": "SBIR Phase II",
+     "fundsObligated": [
+      "FY 2026 = $312,500.00",
+      "FY 2027 = $931,969.00"
+     ],
+     "fundsObligatedAmt": "1244469",
+     "histAwd": "false",
+     "id": "2550729",
+     "initAmendmentDate": "09/14/2026",
+     "latestAmendmentDate": "11/03/2026",
+     "managingPec": "537300",
+     "orgCodeDir": "15000000",
+     "orgCodeDiv": "15220000",
+     "orgLongName": "Directorate for Technology, Innovation, and Partnerships",
+     "orgLongName2": "Start-ups and Small Businesses Section",
+     "orgUrl": "https://www.nsf.gov/tip",
+     "parentUeiNumber": "",
+     "pdPIName": "<person name removed>",
+     "perfAddress": "<address removed>",
+     "perfCity": "FARMINGTON",
+     "perfCountryCode": "US",
+     "perfDistrict": "05",
+     "perfDistrictCode": "CT05",
+     "perfLocation": "ENABLE LIFE SCIENCES LLC",
+     "perfStateCode": "CT",
+     "perfZipCode": "<zip removed>",
+     "pi": [
+      "<person name removed>"
+     ],
+     "piEmail": "<email removed>",
+     "piFirstName": "<person name removed>",
+     "piId": "<person id removed>",
+     "piLastName": "<person name removed>",
+     "piMiddeInitial": "<person name removed>",
+     "poEmail": "<email removed>",
+     "poName": "<person name removed>",
+     "poPhone": "<phone removed>",
+     "primaryProgram": [
+      "01002526DB NSF RESEARCH & RELATED ACTIVIT",
+      "01002728DB NSF RESEARCH & RELATED ACTIVIT"
+     ],
+     "progEleCode": "537300",
+     "program": "BIOLOGICAL CHEMISTRY",
+     "progRefCode": "1982",
+     "publicAccessMandate": "1",
+     "startDate": "10/01/2026",
+     "title": "SBIR Phase II: Antibody Therapy that Targets Neoantigens in Acute Myeloid Leukemia by Leveraging Both Innate and Adaptive Immune Mechanisms",
+     "transType": "Cooperative Agreement",
+     "ueiNumber": "Y47EVF7H49G5"
+    }
+   ],
+   "metadata": {
+    "offset": 0,
+    "rpp": 25,
+    "totalCount": 1
+   }
+  }
+ }
+}

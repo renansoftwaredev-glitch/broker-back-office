@@ -1,0 +1,168 @@
+{
+ "recorded": "2026-11-16T19:24:37Z POST https://api.reporter.nih.gov/v2/projects/search (live, keyless, grant-intelligence Phase 3 Task 12, LIVE CHECK 17). The search by one project number with every field, as received except: principal_investigators and program_officers names (and PI profile_id, set to null) and contact_pi_name replaced by \"<person name removed>\"; abstract_text replaced by \"<abstract removed>\" and phr_text (the public health relevance narrative) by \"<description removed>\"; organization.org_zipcode replaced by \"<zip removed>\". No email or phone is in the record. The connector's own request (exclude_subprojects true, include_fields, sort by fiscal_year desc, sent 2026-11-16T19:31:13Z) returned this same row with only the 7 fields it asks for.",
+ "url": "https://api.reporter.nih.gov/v2/projects/search",
+ "request": {
+  "criteria": {
+   "project_nums": [
+    "R41AI188982"
+   ]
+  },
+  "offset": 0,
+  "limit": 50
+ },
+ "status": 200,
+ "response": {
+  "meta": {
+   "search_id": "vSp6L_kX-0eQgtYfSpIiow",
+   "total": 1,
+   "offset": 0,
+   "limit": 50,
+   "sort_field": null,
+   "sort_order": "ASC",
+   "sorted_by_relevance": true,
+   "properties": {
+    "URL": "https:/reporter.nih.gov/search/vSp6L_kX-0eQgtYfSpIiow/projects"
+   }
+  },
+  "results": [
+   {
+    "appl_id": 11186740,
+    "subproject_id": null,
+    "fiscal_year": 2025,
+    "project_num": "1R41AI188982-01A1",
+    "project_serial_num": "AI188982",
+    "organization": {
+     "org_name": "L2 DIAGNOSTICS, LLC",
+     "city": null,
+     "country": null,
+     "org_city": "NEW HAVEN",
+     "org_country": "UNITED STATES",
+     "org_state": "CT",
+     "org_state_name": null,
+     "dept_type": null,
+     "fips_country_code": null,
+     "org_duns": [
+      "142406110"
+     ],
+     "org_ueis": [
+      "GKA7VH5LFR25"
+     ],
+     "primary_duns": "142406110",
+     "primary_uei": "GKA7VH5LFR25",
+     "org_fips": "US",
+     "org_ipf_code": "3970901",
+     "org_zipcode": "<zip removed>",
+     "external_org_id": 3970901
+    },
+    "award_type": "1",
+    "activity_code": "R41",
+    "award_amount": 281786,
+    "is_active": false,
+    "project_num_split": {
+     "appl_type_code": "1",
+     "activity_code": "R41",
+     "ic_code": "AI",
+     "serial_num": "188982",
+     "support_year": "01",
+     "full_support_year": "01A1",
+     "suffix_code": "A1"
+    },
+    "principal_investigators": [
+     {
+      "profile_id": null,
+      "first_name": "<person name removed>",
+      "middle_name": "",
+      "last_name": "<person name removed>",
+      "is_contact_pi": true,
+      "full_name": "<person name removed>",
+      "title": ""
+     }
+    ],
+    "contact_pi_name": "<person name removed>",
+    "program_officers": [
+     {
+      "first_name": "<person name removed>",
+      "middle_name": "<person name removed>",
+      "last_name": "<person name removed>",
+      "full_name": "<person name removed>"
+     }
+    ],
+    "agency_ic_admin": {
+     "code": "AI",
+     "abbreviation": "NIAID",
+     "name": "National Institute of Allergy and Infectious Diseases",
+     "admin_org_id": "12500003",
+     "admin_funding_url": ""
+    },
+    "agency_ic_fundings": [
+     {
+      "fy": 2025,
+      "code": "AI",
+      "name": "National Institute of Allergy and Infectious Diseases",
+      "abbreviation": "NIAID",
+      "total_cost": 281786,
+      "direct_cost_ic": 228351,
+      "indirect_cost_ic": 35000
+     }
+    ],
+    "cong_dist": "CT-03",
+    "spending_categories": [
+     5680,
+     108,
+     246,
+     331,
+     338,
+     525,
+     556,
+     701,
+     729,
+     4989,
+     856,
+     877,
+     881
+    ],
+    "project_start_date": "2025-09-23T00:00:00",
+    "project_end_date": "2027-08-31T00:00:00",
+    "organization_type": {
+     "name": "Domestic For-Profits",
+     "code": "FP",
+     "is_other": false
+    },
+    "geo_lat_lon": {
+     "lon": -72.931023,
+     "lat": 41.30464
+    },
+    "opportunity_number": "PA-24-247",
+    "full_study_section": {
+     "srg_code": "ZRG1",
+     "srg_flex": null,
+     "sra_designator_code": "DCAI",
+     "sra_flex_code": "D",
+     "group_code": "10",
+     "name": "Special Emphasis Panel[ZRG1 DCAI-D (10)]"
+    },
+    "award_notice_date": "2025-09-23T00:00:00",
+    "is_new": false,
+    "mechanism_code_dc": "SB",
+    "core_project_num": "R41AI188982",
+    "terms": "<(TNF)-α><21+ years old><3-10C><AMCF-I><Adult><Adult Human><Antibodies><Antigens><Arboviral><Arboviruses><Area><Arthropod-Borne Viruses><B Cell Differentiation Factor I><B cell differentiation factor><B cell growth factor><B cell growth factor 2><B cell stimulating factor 2><B-Cell Differentiation Factor><B-Cell Differentiation Factor-1><B-Cell Differentiation Factor-2><B-Cell Growth Factor-1><B-Cell Growth Factor-I><B-Cell Growth Factor-II><B-Cell Proliferating Factor><B-Cell Stimulating Factor><B-Cell Stimulating Factor-1><B-Cell Stimulation Factor-1><B-Cell Stimulatory Factor-1><B-Cell Stimulatory Factor-2><BCDF><BCDF-1><BCGF><BCGF-1><BCGF-II><BCGF2><BCSF 1><BSF-1><BSF-2><BSF1><BSF2><Binetrakin><Bite><Black-legged Tick><Blood><Blood Reticuloendothelial System><Body Tissues><Body Weight decreased><Brain><Brain Inflammation><Brain Nervous System><CD8 Cell><CD8 T cells><CD8 lymphocyte><CD8+ T cell><CD8+ T-Lymphocyte><CD8-Positive Lymphocytes><CD8-Positive T-Lymphocytes><CSIF><CSIF-10><CXCL8><Cachectin><Cell Surface Antigens><Clinical><Co-Stimulator><Cognitive deficits><Containment><Costimulator><Cytokine Synthesis Inhibitory Factor><Deer Tick><Development><Dose><ELISA><Educational process of instructing><Encephalitis><Encephalon><Enzyme-Linked Immunosorbent Assay><Eo-CSF><Eosinophil Differentiation Factor><Epidermal Thymocyte Activating Factor><Family><Feasibility Studies><Flaviviridae><Flavivirus><Flavivirus Infections><Flow Cytofluorometries><Flow Cytofluorometry><Flow Cytometry><Flow Microfluorimetry><Flow Microfluorometry><Frequencies><GCP1><GM-CSF><Goals><Granulocyte-Macrophage Colony-Stimulating Factor><Group B Arbovirus><HPGF><Hepatocyte-Stimulating Factor><Histamine-Producing Cell-Stimulating Factor><Human><Hybridoma Growth Factor><I scapularis><I. scapularis><IFN><IFN-beta 2><IFNB2><IL-10><IL-2><IL-4><IL-5><IL-6><IL-8><IL10><IL10A><IL2 Protein><IL4 Protein><IL6 Protein><IL8><IL8 gene><IgA enhancing factor><Immune><Immune response><Immunes><Immunize><Immunological Surface Markers><Infection><Interferons><Interleukin 10 Precursor><Interleukin 2><Interleukin 2 Precursor><Interleukin 5 Precursor><Interleukin II><Interleukin-10><Interleukin-2><Interleukin-4><Interleukin-4 Precursor><Interleukin-5><Interleukin-6><Interleukine 2><Interleukine 2 Precursor><Interleukine II><Ix scalpularis><Ix. scapularis><Ixodes dammini><Ixodes scapularis><Ixodida><K60><Life><Lymphocyte Mitogenic Factor><Lymphocyte Stimulatory Factor 1><MCGF-2><MGI-2><Macrophage-Derived TNF><Mast Cell Growth Factor-2><Measures><Mediating><Medulla Spinalis><Membrane Protein Gene><Membrane Proteins><Membrane-Associated Proteins><Mice><Mice Mammals><Mitogenic Factor><Modeling><Modern Man><Modified Vaccinia Ankara><Modified Vaccinia Virus Ankara><Molgramostin><Monitor><Monocyte-Derived TNF><Murine><Mus><Myeloid Differentiation-Inducing Protein><NHP models><Neurologic><Neurologic Deficit><Neurological><Neutralization Tests><Non-structural Protein><Nonstructural Protein><Organ><Orthoflavivirus><Outcome><Palsy><Paralysed><Phase><Plasmacytoma Growth Factor><Play><Plegia><Population><Powassan><Powassan virus><Preparation><Prevention><Process><Proteins><Public Health><Publishing><Reporting><Risk><Role><Route><SCYB8><STTR><Safety><Small Business Technology Transfer Research><Spinal Cord><Spleen><Spleen Reticuloendothelial System><Surface Antigens><Surface Proteins><Survival Rate><T cell growth factor><T cell replacing factor><T-Cell Activation><T-Cell Growth Factor><T-Cell Growth Factor 2><T-Cell Replacing Factor><T-Cell Stimulating Factor><T-Cells><T-Lymphocyte><T8 Cells><T8 Lymphocytes><TC-GM-CSF><TNF><TNF A><TNF Alpha><TNF gene><TNF-α><TNFA><TNFα><TSG-1><Teaching><Testing><Thymocyte Stimulating Factor><Tick-Borne Diseases><Ticks><Tissues><Tumor Necrosis Factor><Tumor Necrosis Factor-alpha><Tumor-Cell Human GM Colony-Stimulating Factor><United States><Vaccination><Vaccine Design><Vaccines><Viral Diseases><Viral Vector><Viremia><Virus><Virus Diseases><Weight Loss><Weight Reduction><activate T cells><adaptive immune response><adulthood><antibody neutralization test><b-ENAP><blacklegged tick><body weight loss><cognitive defects><cytokine release syndrome><cytokine storm><developmental><dosage><enzyme linked immunoassay><experience><flow cytophotometry><host response><immune system response><immunization strategy><immunogen><immunogenicity><immunoresponse><in vivo><interferon beta 2><mortality><mouse model><murine model><neuropathologic><neuropathological><neuropathology><neurotropic><neutralizing antibody><nonhuman primate models><paralysis><paralytic><pathogen><phase 1 evaluation><phase 1 testing><phase 2 study><phase I evaluation><phase I testing><phase II study><preparations><prevent><preventing><protein E><response><social role><thymus derived lymphocyte><tick mediated transmission><tick transmission><tick transmitted><tick-borne illness><tickborne disease><tickborne illness><vaccination strategy><vaccine candidate><vaccine efficacy><vaccine platform><vector><vector-based vaccine><viraemia><viral infection><viral sepsis><virus infection><virus-induced disease><virusemia><wt-loss>",
+    "pref_terms": "Adult;Antibodies;Antigens;Arboviruses;Area;Bite;Black-legged Tick;Blood;Body Weight decreased;Brain;CD8-Positive T-Lymphocytes;Clinical;Cognitive deficits;Containment;Development;Dose;Educational process of instructing;Encephalitis;Enzyme-Linked Immunosorbent Assay;Family;Feasibility Studies;Flaviviridae;Flavivirus;Flavivirus Infections;Flow Cytometry;Frequencies;Goals;Granulocyte-Macrophage Colony-Stimulating Factor;Human;IL8 gene;Immune;Immune response;Immunize;Infection;Interferons;Interleukin-10;Interleukin-2;Interleukin-4;Interleukin-5;Interleukin-6;Life;Measures;Mediating;Membrane Proteins;Modeling;Modified Vaccinia Virus Ankara;Monitor;Mus;Neurologic;Neurologic Deficit;Neutralization Tests;Nonstructural Protein;Organ;Outcome;Paralysed;Phase;Play;Population;Powassan virus;Preparation;Prevention;Process;Proteins;Public Health;Publishing;Reporting;Risk;Role;Route;Safety;Small Business Technology Transfer Research;Spinal Cord;Spleen;Surface Antigens;Survival Rate;T-Cell Activation;T-Lymphocyte;TNF gene;Testing;Tick-Borne Diseases;Ticks;Tissues;United States;Vaccination;Vaccine Design;Vaccines;Viral Vector;Viremia;Virus;Virus Diseases;adaptive immune response;cytokine release syndrome;dosage;experience;immunogenicity;in vivo;mortality;mouse model;neuropathology;neurotropic;neutralizing antibody;nonhuman primate models;pathogen;phase 1 testing;phase 2 study;prevent;protein E;response;tick transmission;vaccination strategy;vaccine candidate;vaccine efficacy;vaccine platform;vector;vector-based vaccine",
+    "abstract_text": "<abstract removed>",
+    "project_title": "A viral vector-based vaccine to induce humoral and cellular immune protection against Powassan virus in a tick transmission model",
+    "phr_text": "<description removed>",
+    "spending_categories_desc": "Biodefense and Related Countermeasures; Biotechnology; Emerging Infectious Diseases; Immunization; Infectious Diseases; Neurosciences; Orphan Drug; Prevention; Rare Diseases; Tickborne Diseases; Translational Research; Vaccine Related; Vector-Borne Diseases",
+    "agency_code": "NIH",
+    "covid_response": null,
+    "arra_funded": "N",
+    "budget_start": "2025-09-23T00:00:00",
+    "budget_end": "2026-08-31T00:00:00",
+    "cfda_code": "93.855",
+    "funding_mechanism": "SBIR/STTR",
+    "direct_cost_amt": 228351,
+    "indirect_cost_amt": 35000,
+    "project_detail_url": "https://reporter.nih.gov/project-details/11186740",
+    "date_added": "2025-09-27T18:08:34"
+   }
+  ]
+ }
+}

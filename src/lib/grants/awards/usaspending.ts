@@ -2,20 +2,18 @@
 // grants, GET /api/v2/awards/{generated_unique_award_id}/ for one award's detail. Keyless. Field names, the type descriptions and the
 // business_categories values are the live API's, recorded 2026-11-16 (tests/fixtures/grants/usaspending, LIVE CHECK 1 in the Task 11 report).
 // Every response is parsed with zod: a search row that fails is skipped and counted, a detail that fails throws. 429, 5xx and network
-// failures are retried at most 3 times within the caller's deadline (retryWait), never sooner than a second after the failed request.
+// failures are retried at most 3 times within the caller's deadline, never sooner than a second after the failed request (callSource).
 // Requests carry no customer data and a generic client name. Pacing between calls (1 request a second) is the sync job's (Task 13).
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
-import { providerFetch } from "@/lib/connectors/http";
 import { testBase } from "@/lib/connectors/test-override";
 import { parseSourceDate } from "@/lib/grants/connectors/normalized";
-import { retryWait } from "@/lib/grants/connectors/grants-gov-legacy";
 import { capAwardRaw, normalizeOpportunityNumber, type NormalizedAward, type RecipientClass } from "./normalized";
+import { callSource } from "./source-call";
 
 const ORIGIN = "https://api.usaspending.gov";
 const PAGE_SIZE = 100; // the API's maximum ("Field 'limit' value '200' is above max '100'", research 2026-11-15)
 const TIMEOUT_MS = 15_000;
-const MIN_GAP_MS = 1_000; // a retry is a request too: at most 1 a second
 const HEADERS = { "Content-Type": "application/json", "User-Agent": "TrifectaCRM-grants/1.0" };
 const AWARD_TYPES = ["02", "03", "04", "05"] as const;
 // A search row's "Award Type" is the type's description; the detail's type_description pairs each with its code (all four seen live)
@@ -163,34 +161,12 @@ const period = (year: number) => ({ start_date: `${year - 1}-10-01`, end_date: `
 
 export function usaspending(opts: { fetchImpl?: typeof fetch } = {}) {
   // The parsed JSON body of a 200 answer. providerFetch turns any other status into a ProviderError (code and status only).
-  async function call(method: "GET" | "POST", path: string, body: object | undefined, deadline: number | undefined): Promise<unknown> {
-    const url = `${testBase("USASPENDING_BASE_URL") ?? ORIGIN}${path}`; // refused in production when set (Task 89)
-    for (let attempt = 0; ; attempt++) {
-      try {
-        // redirect "error": a request never follows a redirect to another origin or to http
-        const response = await providerFetch("usaspending", url, { method, headers: HEADERS, body: body && JSON.stringify(body), cache: "no-store", redirect: "error" }, {
-          timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl,
-          mapError: (status, received) => (status === 404 && NotFoundBody.safeParse(received).success ? NOT_FOUND : null),
-        });
-        // a body that stops part-way (a timeout or a reset connection) is a network failure like any other, never a shape change
-        const received = await response.text().catch((error: unknown) => {
-          const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-          throw new ProviderError(timedOut ? "USASPENDING_TIMEOUT" : "USASPENDING_NETWORK", null, true, null);
-        });
-        try {
-          return JSON.parse(received);
-        } catch {
-          throw new ProviderError("USASPENDING_SHAPE", response.status, true, null); // read in full but not JSON: a shape change
-        }
-      } catch (error) {
-        // null for a shape change (a 200) and for a 404 or any other 4xx but 429; at least a second, a Retry-After of 0 included (spec §5.1)
-        const wait = retryWait(error, attempt, deadline);
-        const gap = wait === null ? null : Math.max(wait, MIN_GAP_MS);
-        if (gap === null || (deadline !== undefined && Date.now() + gap >= deadline)) throw error;
-        await new Promise((resolve) => setTimeout(resolve, gap));
-      }
-    }
-  }
+  const call = (method: "GET" | "POST", path: string, body: object | undefined, deadline: number | undefined): Promise<unknown> =>
+    // the override is refused in production when set (Task 89)
+    callSource("usaspending", `${testBase("USASPENDING_BASE_URL") ?? ORIGIN}${path}`, { method, headers: HEADERS, body: body && JSON.stringify(body) }, {
+      timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl,
+      mapError: (status, received) => (status === 404 && NotFoundBody.safeParse(received).success ? NOT_FOUND : null),
+    });
 
   return {
     /** One page (from 1) of a listing's grants in the given fiscal years, newest award date first. `deadline` (epoch ms): no call or retry runs past it. */
