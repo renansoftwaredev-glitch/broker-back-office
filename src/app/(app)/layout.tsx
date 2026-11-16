@@ -25,14 +25,26 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const offer = canManageBilling(roles);
   const owner = roles.some((member) => member.role === "owner");
   const clients = shell?.clients ?? [];
-  // Task DS-4: an owner's demo prospects' clients, which the switcher leaves out (only owners read the rows); a failed read is logged with its
-  // code and marks none
-  const prospects = owner && clients.length > 0
-    ? await getDemoProspectClientIds().catch((error: unknown) => {
-        console.error("could not mark the demo line's clients", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-        return new Set<number>();
-      })
-    : new Set<number>();
+  // Task P-1 (EN867): the two asks below go out together, one round trip instead of two.
+  const [prospects, trifecta] = await Promise.all([
+    // Task DS-4: an owner's demo prospects' clients, which the switcher leaves out (only owners read the rows); a failed read is logged with
+    // its code and marks none
+    owner && clients.length > 0
+      ? getDemoProspectClientIds().catch((error: unknown) => {
+          console.error("could not mark the demo line's clients", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
+          return new Set<number>();
+        })
+      : new Set<number>(),
+    // Task R6a-7: Trifecta's own account (its menu has Prospecting), in one ask, made only when an ai-agency account is listed; a failed ask
+    // leaves Prospecting out
+    // Task R6a-7 fix round 1 (EN462, R11): a failed read is logged with its code, as getShell's is; Prospecting then stays out (fail closed)
+    clients.some((c) => c.pack_key === "ai-agency")
+      ? getTrifectaClientIds().catch((error: unknown) => {
+          console.error("could not mark Trifecta's own account", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
+          return new Set<number>();
+        })
+      : new Set<number>(),
+  ]);
   const listed = toSidebarClients(clients, shell?.packs ?? [], prospects);
   const entitlements = new Map((shell?.entitlements ?? []).map((row) => [row.client_id, toEntitlements(row)]));
   const approvals = new Map<number, number>();
@@ -40,15 +52,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
   // owner or admin of each client's own agency (the palette's owner-and-admin settings, Task 96 review M5)
   const agencyOf = new Map(clients.map((c) => [c.id, c.agency_id]));
-  // Task R6a-7: Trifecta's own account (its menu has Prospecting), in one ask, made only when an ai-agency account is listed; a failed ask
-  // leaves Prospecting out
-  // Task R6a-7 fix round 1 (EN462, R11): a failed read is logged with its code, as getShell's is; Prospecting then stays out (fail closed)
-  const trifecta = listed.some((c) => c.packKey === "ai-agency")
-    ? await getTrifectaClientIds().catch((error: unknown) => {
-        console.error("could not mark Trifecta's own account", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-        return new Set<number>();
-      })
-    : new Set<number>();
   const navGroups = readNavCookie(jar.get(NAV_COOKIE)?.value);
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
