@@ -447,9 +447,9 @@ test("EN883 I1: the offer form's plain meanings, each the field's hint", () => {
     ["net_disbursed", MONEY_WORDS.netHint],
     ["total_repayment", "Everything the business pays back. A cash advance may call it the purchased amount."],
     ["payment", "One payment, as the lender states it."],
-    ["factor_rate", "What each $1 costs: 1.35 means $1.35 back for each $1. Like 1.35."],
-    ["apr", "The yearly rate, only as the lender states it. Like 45.99."],
-    ["holdback_percent", "The share of daily card sales the lender takes. Like 12.5."],
+    ["factor_rate", "What is paid back for each $1: 1.35 means $1.35 back for each $1. Like 1.35."],
+    ["apr", "The yearly rate, only as the lender states it. Like 45.99 for 45.99%."],
+    ["holdback_percent", "The share of daily card sales the lender takes. Like 12.5 for 12.5%."],
     ["personal_guarantee", "Whether the owner is personally on the hook if the business does not pay."],
   ];
   for (const [name, hint] of hints) {

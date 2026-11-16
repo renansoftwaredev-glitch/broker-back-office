@@ -228,14 +228,14 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       <Collapsible flat title={W.moreFromLender} open={FOLDED.some((name) => fieldErrors[name]) || undefined}>
         <div className="flex flex-col gap-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <TextField label="Factor rate" inputMode="decimal" {...field("factor_rate")} defaultValue={n?.factor_rate == null ? "" : String(n.factor_rate)} hint="What each $1 costs: 1.35 means $1.35 back for each $1. Like 1.35." />
-            <TextField label="APR" inputMode="decimal" {...field("apr")} defaultValue={percentText(n?.apr_bp)} hint="The yearly rate, only as the lender states it. Like 45.99." />
+            <TextField label="Factor rate" inputMode="decimal" {...field("factor_rate")} defaultValue={n?.factor_rate == null ? "" : String(n.factor_rate)} hint="What is paid back for each $1: 1.35 means $1.35 back for each $1. Like 1.35." />
+            <TextField label="APR" inputMode="decimal" {...field("apr")} defaultValue={percentText(n?.apr_bp)} hint="The yearly rate, only as the lender states it. Like 45.99 for 45.99%." />
             <SelectField label={W.aprCalls} {...field("apr_basis")} defaultValue={n?.apr_basis ?? ""}>
               <option value="">Not stated</option>
               <option value="stated">APR</option>
               <option value="estimate">An APR estimate</option>
             </SelectField>
-            <TextField label="Holdback" inputMode="decimal" {...field("holdback_percent")} defaultValue={percentText(n?.holdback_bp)} hint="The share of daily card sales the lender takes. Like 12.5." />
+            <TextField label="Holdback" inputMode="decimal" {...field("holdback_percent")} defaultValue={percentText(n?.holdback_bp)} hint="The share of daily card sales the lender takes. Like 12.5 for 12.5%." />
             <SelectField
               label="Personal guarantee"
               {...field("personal_guarantee")}
