@@ -161,6 +161,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await form.getByLabel("Type").selectOption("bank_statement");
     for (const kind of ["data_sharing", "credit_pull", "application", "fee_terms"] as const) await form.getByRole("checkbox", { name: AUTH_KIND_LABELS[kind] }).check();
     // FX-0 (C397): the fee consent names this client's fee, here an amount
+    await form.getByRole("radio", { name: "Another fee" }).check(); // F2-B: Which fee starts on the fee agreement
     await form.getByRole("radio", { name: "An amount" }).check();
     await form.getByLabel("Fee (dollars)").fill("1,500");
     const pick = (legend: string, name: string) => form.getByRole("group", { name: legend }).getByRole("checkbox", { name, exact: true }).check();
