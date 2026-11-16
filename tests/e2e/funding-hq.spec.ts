@@ -237,6 +237,7 @@ test.describe.serial("Funding HQ", () => {
     await openPhase(page, "Documents");
     form = await expand(page, "Request documents");
     await form.getByRole("checkbox", { name: AUTH_KIND_LABELS.fee_terms }).check();
+    await form.getByRole("radio", { name: "Another fee" }).check(); // F2-B: Which fee starts on the fee agreement
     await form.getByLabel("Fee (%)").fill("10");
     await form.getByLabel("A percent of").selectOption("net_disbursed");
     await form.getByRole("button", { name: "Make the link" }).click();
