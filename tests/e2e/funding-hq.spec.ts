@@ -585,11 +585,13 @@ test.describe.serial("Funding HQ", () => {
     await page.getByLabel("Legal business name").fill(FIELD_CO);
     await page.getByLabel("Kind of business").selectOption("LLC");
     await page.getByLabel("Industry", { exact: true }).fill("Bakery");
-    await page.getByLabel("State", { exact: true }).selectOption("IL");
+    // F2-C1: the staff form has a State in the home address too; the business's is in its own group
+    await page.getByRole("group", { name: "Where the business is" }).getByLabel("State", { exact: true }).selectOption("IL");
     await page.getByLabel("Month", { exact: true }).selectOption("01");
     await page.getByLabel("Year", { exact: true }).fill("2020");
     await page.getByLabel("Average monthly sales").fill("15,000");
-    await page.getByRole("radio", { name: "No" }).check();
+    // F2-C1: "Are your sales seasonal?" has a No too; this one is the open advance's
+    await page.getByRole("radiogroup", { name: LINK_COPY.advances }).getByLabel(LINK_COPY.advancesNone, { exact: true }).check();
     await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
     await page.getByLabel("Amount", { exact: true }).fill("40,000");
     await page.getByLabel("What the money is for").fill("A new oven");
