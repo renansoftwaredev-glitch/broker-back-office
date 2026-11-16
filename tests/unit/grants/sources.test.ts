@@ -61,6 +61,10 @@ describe("jobErrorOf", () => {
     expect(jobErrorOf("grants_gov", new ProviderError("SIMPLER_GRANTS_GOV_HTTP_429", 429, true, 7_000))).toMatchObject({ code: "http_429", retryable: true, retryAfterMs: 7_000 });
     expect(jobErrorOf("grants_gov", new ProviderError("GRANTS_GOV_TIMEOUT", null, true, null))).toMatchObject({ code: "timeout", retryable: true });
     expect(jobErrorOf("grants_gov", new ProviderError("GRANTS_GOV_SHAPE", 200, true, null))).toMatchObject({ code: "shape", retryable: true });
+    // Phase 3 Task 13: the award sources' tags too (NSF's error notice is a 200 that does not parse)
+    expect(jobErrorOf("usaspending", new ProviderError("USASPENDING_HTTP_503", 503, true, null))).toMatchObject({ code: "http_503", retryable: true });
+    expect(jobErrorOf("nih_reporter", new ProviderError("NIH_REPORTER_NETWORK", null, true, null))).toMatchObject({ code: "network", retryable: true });
+    expect(jobErrorOf("nsf_awards", new ProviderError("NSF_AWARDS_SHAPE", 200, true, null))).toMatchObject({ code: "shape", retryable: true });
   });
 
   it("a refused request (4xx) does not retry; a SAM.gov 429 is its daily quota and does not retry", () => {

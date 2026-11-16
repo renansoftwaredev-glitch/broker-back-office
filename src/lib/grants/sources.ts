@@ -60,7 +60,8 @@ export async function sourceRecords(admin: Admin, key: SourceKey, origin: Origin
 }
 
 /**
- * A connector's failure as the job's error: the provider's code without its tag, in lower case (GRANTS_GOV_HTTP_500 is http_500); a
+ * A connector's failure as the job's error: the provider's code without its tag, in lower case (GRANTS_GOV_HTTP_500 is http_500, and the
+ * award sources' NSF_AWARDS_SHAPE is shape, Phase 3 Task 13); a
  * SAM.gov 429 is its daily quota (quota_exceeded), which no retry today can clear. A refused request (4xx but 429) and a code that never
  * succeeds on a retry (PERMANENT_CODES: a test override in production) fail the same way again, so they are not retried either; 5xx, 429,
  * timeouts, network and shape failures wait for the backoff (or the Retry-After). The sync's own JobError passes through. Anything else
@@ -70,7 +71,7 @@ export function jobErrorOf(key: SourceKey, error: unknown): JobError {
   if (error instanceof JobError) return error;
   if (!(error instanceof ProviderError)) return new JobError(failureCode(error), true);
   if (key === "sam_listings" && error.status === 429) return new JobError("quota_exceeded", false);
-  const code = error.code.replace(/^(SIMPLER_GRANTS_GOV|GRANTS_GOV|SAM)_/, "").toLowerCase();
+  const code = error.code.replace(/^(SIMPLER_GRANTS_GOV|GRANTS_GOV|SAM|USASPENDING|NIH_REPORTER|NSF_AWARDS)_/, "").toLowerCase();
   const refused = error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 429;
   return new JobError(code, !refused && !PERMANENT_CODES.has(error.code), error.retryAfterMs);
 }

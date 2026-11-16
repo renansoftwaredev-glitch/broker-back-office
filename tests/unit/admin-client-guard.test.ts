@@ -564,6 +564,33 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // grant_check_save), or a changed record's fan-out to its open applications (one job each, for its own client)
   "src/lib/grants/jobs/recheck.ts: handed to runCheck",
   "src/lib/grants/jobs/recheck.ts: rpc grant_recheck_fanout",
+  // Phase 3 Task 13: public award records only (no client's data). Awards, their funders and listings are written through the service role's
+  // definers (grant_award_upsert, grant_award_enrich, grant_award_listing_done, grant_funder_upsert, grant_funder_code_set); the reads are
+  // the listing's awards still to read in full, the funder codes and names a page's agencies need, and the job's own start (its claim, on the
+  // database's clock); the queue through enqueueGrantJob, the sources' state through sources.ts
+  "src/lib/grants/jobs/sync-awards.ts: from grant_awards", // the listing's awards not yet read in full, after the cursor
+  "src/lib/grants/jobs/sync-awards.ts: from grant_funder_codes", // the USAspending codes a page's agencies already have
+  "src/lib/grants/jobs/sync-awards.ts: from grant_funders", // a funder of the same name for an agency with no code yet
+  "src/lib/grants/jobs/sync-awards.ts: from grant_jobs", // the first list job's own started_at: the pass's start (carry 1)
+  "src/lib/grants/jobs/sync-awards.ts: handed to enqueueGrantJob", // the next step of the listing
+  "src/lib/grants/jobs/sync-awards.ts: handed to seedAwardFunders", // a page's agencies (carry 8)
+  "src/lib/grants/jobs/sync-awards.ts: handed to setSourceState", // an addition source read: available
+  "src/lib/grants/jobs/sync-awards.ts: handed to setSourceState", // the listing done: USAspending available
+  "src/lib/grants/jobs/sync-awards.ts: handed to sourceFailed", // an addition source's failure
+  "src/lib/grants/jobs/sync-awards.ts: handed to sourceFailed", // a failed list page
+  "src/lib/grants/jobs/sync-awards.ts: handed to sourceFailed", // a page whose every record was refused
+  "src/lib/grants/jobs/sync-awards.ts: handed to sourceFailed", // a failed detail
+  "src/lib/grants/jobs/sync-awards.ts: handed to usable", // an addition source's approval
+  "src/lib/grants/jobs/sync-awards.ts: handed to usable", // USAspending's approval, before any request
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_award_enrich",
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_award_enrich_due", // the enrich step's awards
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_award_enrich_due", // whether the detail step's end goes on to enrich
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_award_listing_done",
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_award_upsert", // a list page's record
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_award_upsert", // an award's detail
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_funder_code_set",
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_funder_upsert",
+  "src/lib/grants/jobs/sync-awards.ts: rpc grant_source_usable", // GR029's gate (usable)
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_funder_codes", // Task 4 (P3): seedFunders reads the codes it already has
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_opportunities", // the last page: public Grants.gov records this run did not see
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a changed record's re-check (saveRecord)

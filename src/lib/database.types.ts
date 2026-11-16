@@ -6367,6 +6367,11 @@ isOneToOne: false
 "grant_award_enrich":
 { Args: { "p": Json }; Returns: boolean
                            },
+"grant_award_enrich_due":
+{ Args: { "p_after": number,"p_limit": number,"p_listing": string }; Returns: {
+              "award_number": string,"id": number,"source": string
+            }[]
+                           },
 "grant_award_links_rebuild":
 { Args: { "p_opportunity_id": number }; Returns: number
                            },

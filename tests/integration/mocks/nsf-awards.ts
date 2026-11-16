@@ -3,7 +3,9 @@
 // (the recorded award to start, tests/fixtures/grants/nsf; a test adds or edits awards between runs). Any other id gets NSF's own answer for
 // an id it does not have (a 200 with an empty list, recorded live 2026-11-16T19:28:16Z). The downtime window is the client's (nsfDown), not
 // the mock's. `failing`: while above 0, each request is answered 500 (with Retry-After 0, so the client's own retries do not wait) and counts
-// it down; Infinity fails every one. `failIf`: each request it is true for is answered the same 500, whatever `failing` says.
+// it down; Infinity fails every one. `failIf`: each request it is true for is answered the same 500, whatever `failing` says. `notice`
+// (Task 13): while true, each request is answered as NSF reports its own errors, a 200 holding serviceNotification and no award (the form
+// seen live for an unknown parameter, 2026-11-16T19:29:10Z; here with the documented FATAL AwardAPI-004).
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,6 +20,7 @@ export type NsfAwardsMock = {
   awards: Map<string, Json>;
   failing: number;
   failIf: ((request: NsfRequest) => boolean) | null;
+  notice: boolean;
   close(): Promise<void>;
 };
 
@@ -30,6 +33,7 @@ export async function startNsfAwardsMock(): Promise<NsfAwardsMock> {
     awards: new Map([[award.id as string, award]]),
     failing: 0,
     failIf: null,
+    notice: false,
     close: () => new Promise((resolve) => {
       holder.server!.close(() => resolve());
       holder.server!.closeAllConnections();
@@ -48,6 +52,9 @@ export async function startNsfAwardsMock(): Promise<NsfAwardsMock> {
       return send(500, { message: "mock outage" }, { "retry-after": "0" });
     }
     if (request.method !== "GET" || url.pathname !== "/services/v1/awards.json") return send(404, { message: "Not found." });
+    if (mock.notice) {
+      return send(200, { response: { serviceNotification: [{ notificationType: "ERROR", notificationCode: "AwardAPI-004", notificationMessage: "FATAL error." }] } });
+    }
     const found = seen.id === null ? undefined : mock.awards.get(seen.id);
     send(200, { response: { award: found ? [structuredClone(found)] : [], metadata: { offset: 0, rpp: 25, totalCount: found ? 1 : 0 } } });
   });

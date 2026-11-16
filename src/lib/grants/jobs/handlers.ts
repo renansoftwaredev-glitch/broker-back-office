@@ -6,6 +6,7 @@ import { fetchDetail } from "./fetch-detail";
 import { fetchOfficialDocument } from "./fetch-official-document";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
+import { syncAwards } from "./sync-awards";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
 
@@ -24,4 +25,5 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   expire_facts: expireFacts, // Task 18
   recheck, // Task 20: one application's eligibility re-check, or the fan-out of a changed record's
   fetch_official_document: fetchOfficialDocument, // Phase 3 Task 7: a grant's documents registered, or one official document read
+  sync_awards: syncAwards, // Phase 3 Task 13: one step of a listing's award records (list, detail or the NIH and NSF additions)
 };
