@@ -1,7 +1,9 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { askedFields, askedName, customErrorKey, type StaffFields, type StaffValues, staffCustom, staffFacts, staffPlan, staffRecords } from "@/components/funding/apply/staff";
-import type { FieldDef } from "@/lib/fields/form";
+import { type FieldDef, toFieldDefs } from "@/lib/fields/form";
 import { matchLenders } from "@/lib/funding/match";
+import b2b from "../../../packs/base/b2b.json";
 import funding from "../../../packs/overlays/funding.json";
 
 // The staff form, FUND/apply (Task F1-4, funding spec §11.1, §11.2, §11.3): the same questions for a file taken by phone, checked by the
@@ -265,5 +267,46 @@ describe("F2-C1: the new questions on the staff form", () => {
     expect(customErrorKey("company", "business_zip")).toBe("business_zip");
     expect(customErrorKey("deal", "annual_revenue_stated")).toBe("annual_sales");
     expect(customErrorKey("contact", "home_phone")).toBe("home_phone");
+  });
+
+  // C580 (EN915): a funding client on v18 has none of the 21 until migration funding_c580_v19_fields adds them (pgTAP:
+  // funding_c580_v19_fields.test.sql runs its backfill on such a client)
+  describe("C580: an existing funding client, after the migration", () => {
+    type PackField = { object: string; key: string; label: string; type: string; options?: string[]; required: boolean };
+    const PACK = [...b2b.fields, ...funding.fields] as PackField[];
+    const file = readdirSync("supabase/migrations").find((f) => f.endsWith("_funding_c580_v19_fields.sql"));
+    const added = (): PackField[] => JSON.parse(/\$json\$([\s\S]*?)\$json\$/.exec(readFileSync(`supabase/migrations/${file}`, "utf8"))?.[1] ?? "[]");
+    const id = (f: PackField) => `${f.object}.${f.key}`;
+    // the client's definitions as the staff page reads them (object, key, label, type, options, required) and hands them to the form
+    const asPage = (rows: PackField[]): StaffFields => {
+      const of = (object: string) => toFieldDefs(rows.filter((f) => f.object === object).map((f) => ({ ...f, options: f.options ?? null })));
+      return { company: of("company"), contact: of("contact"), deal: of("opportunity") };
+    };
+
+    test("the migration adds v19's new fields exactly as the pack lists them: company 6, deal 10, contact 5", () => {
+      expect(file).toBeDefined();
+      const fields = added();
+      expect(fields.map((f) => f.object)).toEqual([...Array(6).fill("company"), ...Array(10).fill("opportunity"), ...Array(5).fill("contact")]);
+      const keys = new Set(fields.map(id));
+      expect(fields).toEqual(PACK.filter((f) => keys.has(id(f))));
+    });
+
+    test("the staff form saves the new answers on that client, which it refused as an unknown field before", () => {
+      const saved = staffRecords(FULL, TODAY);
+      if (!saved.ok) throw new Error("valid");
+      const fields = added();
+      const keys = new Set(fields.map(id));
+      const v18 = PACK.filter((f) => !keys.has(id(f)));
+      expect(staffCustom(asPage(v18), saved, { company: {}, contact: {}, deal: {} })).toMatchObject({
+        ok: false,
+        fieldErrors: { business_zip: "Unknown field", annual_sales: "Unknown field", home_phone: "Unknown field" },
+      });
+      expect(staffCustom(asPage([...v18, ...fields]), saved, { company: {}, contact: {}, deal: {} })).toMatchObject({
+        ok: true,
+        company: { business_zip: "33602", incorporation_state: "DE" },
+        deal: { annual_revenue_stated: "1080000.00", property_type: "Rent", seasonal_business: false },
+        contact: { home_phone: "+18135550123", home_state: "FL" },
+      });
+    });
   });
 });
