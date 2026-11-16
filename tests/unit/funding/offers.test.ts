@@ -456,7 +456,7 @@ test("F2-2a: the offer card's Record the client's choice, its dialog, the call c
   for (const none of [{ choiceAction: null }, {}]) expect(textOf(cards(none))).not.toContain(OFFER_WORDS.recordChoice);
   const chosen = cards({ choice: "accepted", call: { by: "maya@example.test", on: "Nov 6, 2026" }, choiceAction: "undo" });
   expect(textOf(chosen)).toContain("Chose this on a call · recorded by maya@example.test, Nov 6, 2026");
-  expect(chosen).toMatch(/<button[^>]*>Undo<span class="sr-only">: Harbor<\/span><\/button>/);
+  expect(chosen).toMatch(/<button[^>]*aria-label="Undo: Harbor"[^>]*>Undo<\/button>/);
   expect(textOf(cards({ choice: "declined", call: { by: "maya@example.test", on: "Nov 6, 2026" } }))).toContain("Said no on a call · recorded by maya@example.test, Nov 6, 2026");
   expect(textOf(cards({ choice: "accepted" }))).toContain(OFFER_WORDS.chose); // the client's own, on the link
   expect(textOf(cards({ choice: "accepted", call: { by: "maya@example.test", on: "Nov 6, 2026" }, choiceAction: null }))).not.toContain("Undo");

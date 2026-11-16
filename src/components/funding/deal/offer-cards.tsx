@@ -219,16 +219,15 @@ function ClientChoice({ offerId, label, first, action }: { offerId: number; labe
     <div className="flex flex-col gap-2">
       {action === "undo" ? (
         <div>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onUndo} className="max-md:h-11">
+          {/* the name starts with the words shown (WCAG 2.5.3) and says which offer, as each card's Edit the figures does */}
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onUndo} aria-label={`${W.undoChoice}: ${label}`} className="max-md:h-11">
             {W.undoChoice}
-            <span className="sr-only">{`: ${label}`}</span>
           </Button>
         </div>
       ) : (
         <div>
-          <Button type="button" variant="outline" size="sm" onClick={() => openModal(dialog)} className="max-md:h-11">
+          <Button type="button" variant="outline" size="sm" onClick={() => openModal(dialog)} aria-label={`${W.recordChoice}: ${label}`} className="max-md:h-11">
             {W.recordChoice}
-            <span className="sr-only">{`: ${label}`}</span>
           </Button>
         </div>
       )}

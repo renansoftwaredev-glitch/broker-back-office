@@ -23,6 +23,8 @@ const ownerEmail = "e2e-submissions-owner@example.com";
 const CLIENT = "E2E Submissions";
 const EXAMPLE = "Example Capital (Demo)";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5a"; // Task F1-5a's offers on the link: the ledger's design record, never staged
+const CHOICE_SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f2-2a"; // F2-2a's form, dialog and link: the design record, never staged
+const shot = (page: Page, name: string) => page.screenshot({ path: `${CHOICE_SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 let owner: Credentials;
 let clientId = 0;
 let dealId = 0;
@@ -610,6 +612,8 @@ test.describe.serial("matching, packaging and submit", () => {
     const dialog = staff!.getByRole("dialog", { name: "What did Robin decide?" });
     await expect(dialog).toBeVisible();
     await axe(staff!);
+    mkdirSync(CHOICE_SHOTS, { recursive: true });
+    await shot(staff!, "choice-dialog-1280");
     await dialog.getByRole("button", { name: OFFER_WORDS.saveChoice }).click();
     await expect(dialog.getByText("Choose what they decided")).toBeVisible();
     await dialog.getByRole("radio", { name: OFFER_WORDS.choseThis }).check();
@@ -618,6 +622,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(dialog).toBeHidden();
     await expect(fourth).toContainText(/Chose this on a call · recorded by e2e-submissions-owner@example\.com, \w{3} \d{1,2}, \d{4}/);
     await expect(fourth.getByRole("button", { name: `${OFFER_WORDS.recordChoice}: Fourth Lender (Demo)` })).toHaveCount(0);
+    await fourth.screenshot({ path: `${CHOICE_SHOTS}/card-chosen-on-call.png`, animations: "disabled" });
     expect(localQuery<{ choice: string; by: boolean; note: string }>(
       `select client_choice as choice, chosen_by is not null as by, chosen_note as note from public.offers where opportunity_id = ${dealId} and amount_cents = 7000000`,
     )).toEqual([{ choice: "accepted", by: true, note: "Said yes on the 2 pm call" }]);
@@ -637,6 +642,7 @@ test.describe.serial("matching, packaging and submit", () => {
       expect(claimProblems(await offer.innerText())).toEqual([]);
       expect(await client.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await axe(client);
+      await shot(client, `link-on-call-${width}`);
       await client.context().close();
     }
 
@@ -658,8 +664,10 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(add.getByLabel(OFFER_WORDS.howOften)).toBeVisible();
     expect(await staff!.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(staff!);
-    await add.locator(":scope > summary").click();
+    await add.screenshot({ path: `${CHOICE_SHOTS}/offer-form-390.png`, animations: "disabled" });
     await staff!.setViewportSize({ width: 1280, height: 720 });
+    await add.screenshot({ path: `${CHOICE_SHOTS}/offer-form-1280.png`, animations: "disabled" });
+    await add.locator(":scope > summary").click();
   });
 
   test("the Closing stage shows the expected funding date (fix round 1, M11)", async () => {
