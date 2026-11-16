@@ -335,6 +335,10 @@ export const OFFER_WORDS = {
   figuresDoNotAddUp: "The lender's figures do not add up. Check the amount, fees, payoff, payback and cash received.",
   // C566 (1): one name for the payoff on the staff screens, the form's (the client's link says LINK_COPY.figurePayoff)
   payoff: "Pays off a current advance",
+  // F2-D (F-2 spec §7.2, Minor 9): the advance on the deal's list it pays off; its balance fills the payoff above
+  payoffWhich: "Which advance it pays off",
+  payoffWhichNone: "Not one on the list",
+  payoffWhichHint: "Its balance fills in the payoff. Paying off two? Pick the larger, type the total payoff, then mark the other one paid off in Current advances.",
   // F2-2a (F-2 spec §9.2): the offer form's two groups and How often
   lenderOffers: "What the lender offers",
   moreFromLender: "More from the lender (optional)",

@@ -5,8 +5,9 @@
 import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): this file is the server view's only
 import { dayWords } from "@/lib/format";
 import { cap, money } from "@/lib/funding/headline";
+import type { AdvanceSuggestion } from "@/lib/funding/advances";
 import { figuresWaitingFrom } from "@/lib/funding/hq";
-import { type FigureKey, type Proposal, pageRanges, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
+import { type FigureKey, type OpenPosition, pageRanges, payeeKey, type Proposal, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
 import { localDate } from "@/lib/time";
 
 export type ReadRow = { id: number; vault_document_id: number; status: string; error_code: string | null; requested_at: string; read_at: string | null; discarded_at: string | null; page_count: number | null };
@@ -211,4 +212,22 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     ].join(" "),
     figure: revenue.value === "None proposed" ? null : { value: revenue.value, words: `true monthly revenue${span ? `, ${span}` : ""}` },
   };
+}
+
+/**
+ * Task F2-D (funding F-2 spec §7.2, §7.3 step 2): the open positions the statements show that the deal's list does not hold yet (by the
+ * payee's joining key, so "Summit Ridge Cap." is "SUMMIT RIDGE CAP"), each in words with what Add to the list saves: the payee, its
+ * typical payment and how often, as of its newest payment. A person adds each one; nothing is added without one.
+ */
+export function advanceSuggestions(open: OpenPosition[], listed: string[]): AdvanceSuggestion[] {
+  const known = new Set(listed.map(payeeKey));
+  return open
+    .filter((o) => (o.cadence === "daily" || o.cadence === "weekly") && !known.has(payeeKey(o.payee)))
+    .map((o) => ({
+      payee: o.payee,
+      line: `From the statements: ${o.payee}, about ${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} since ${dayWords(o.first_date)}`,
+      payment_cents: o.typical_cents,
+      every: o.cadence as "daily" | "weekly",
+      as_of: o.last_date,
+    }));
 }

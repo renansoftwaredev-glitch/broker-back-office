@@ -346,7 +346,7 @@ type PortalDeal = {
 // The portal's reads for one resolved link, through the client's scopedDb; the held boxes and the file view by the token's hash.
 export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "contactId" | "opportunityId" | "business">, token: string): Promise<PortalView> {
   const hash = tokenHash(token);
-  const [row, requests, values, reviews, location, held, facts, me] = await Promise.all([
+  const [row, requests, values, reviews, location, held, facts, me, owed] = await Promise.all([
     db.select("document_links", "source").eq("id", link.linkId).maybeSingle(),
     db.select("document_requests", "kind, status").eq("link_id", link.linkId).in("kind", ["application", "details"]),
     db.select("vault_values", "kind").eq("contact_id", link.contactId).is("disposed_at", null),
@@ -355,8 +355,12 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     db.rpc("link_held_boxes", { p_token_hash: hash }),
     db.rpc("link_portal_view", { p_token_hash: hash }),
     db.select("contacts", "custom").eq("id", link.contactId).maybeSingle(), // F2-C2: step 4's answers are the link's own contact's
+    // F2-D (§7.2): the loans or advances step 2 posted (the client's rows no person added), oldest first, to show on step 2 again
+    link.opportunityId === null
+      ? { data: [], error: null }
+      : db.select("funding_advances", "lender_name, balance_cents, payment_cents, payment_every").eq("opportunity_id", link.opportunityId).eq("source", "client").is("created_by", null).order("id"),
   ]);
-  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location], ["held boxes", held], ["file", facts], ["contact", me]] as const) {
+  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location], ["held boxes", held], ["file", facts], ["contact", me], ["advances", owed]] as const) {
     if (result.error) throw failure(`read a portal's ${what}`, result.error.code);
   }
   const raw = facts.data as unknown as RawPortal | null; // null: the link died after it was resolved
@@ -377,12 +381,13 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
   };
   // F2-C2: the link's own contact (the applicant, or the owner an owner's link is for), whose home address step 4 saves
   const person = (me.data as { custom: Record<string, unknown> | null } | null)?.custom ?? null;
-  // F2-C1: the rows step 2 keeps on the deal (advances_stated) as step 2 posts them; only the named fields
-  const advances: AnswerAdvance[] = (Array.isArray(custom.advances_stated) ? custom.advances_stated : []).filter(isRecord).flatMap((r) =>
-    typeof r.lender === "string" && typeof r.balance_cents === "number"
-      ? [{ lender: r.lender, balance_cents: r.balance_cents, payment_cents: typeof r.payment_cents === "number" ? r.payment_cents : null, payment_every: typeof r.payment_every === "string" ? r.payment_every : null }]
-      : [],
-  );
+  // F2-C1, F2-D: step 2's rows as it posted them (each holds its balance: the client's rows always do)
+  const advances: AnswerAdvance[] = ((owed.data ?? []) as { lender_name: string; balance_cents: number; payment_cents: number | null; payment_every: string | null }[]).map((r) => ({
+    lender: r.lender_name,
+    balance_cents: r.balance_cents,
+    payment_cents: r.payment_cents,
+    payment_every: r.payment_every,
+  }));
   const started = pick("business_started_on");
   const application = asked.find((r) => r.kind === "application");
   const details = asked.find((r) => r.kind === "details");

@@ -41,6 +41,7 @@ import { GROWTH_WORDS } from "@/lib/funding/gaps";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
 import { feeFigures, markFundedState, MONEY_WORDS, noFeeWarning } from "@/lib/funding/money";
+import type { AdvanceRow } from "@/lib/funding/advances";
 import { choiceAction, clocks, declineWords, NO_DISCLOSURE_WORDS, OFFER_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments, signedCopies, unsignedOwners } from "@/lib/funding/submissions";
@@ -139,8 +140,8 @@ async function fundingData(
 ) {
   const clientId = client.id;
   const mine = { client_id: clientId };
-  const [stated, stips, waiting, broker, location, signing, consents, held, reader, rules, people, asks] = await Promise.all([
-    supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp").match({ ...mine, opportunity_id: dealId }),
+  const [stated, stips, waiting, broker, location, signing, consents, held, reader, rules, people, asks, advances] = await Promise.all([
+    supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp, payoff_advance_id").match({ ...mine, opportunity_id: dealId }),
     supabase.from("submission_stips").select("id, submission_id, item_key, phase, title, due_on, status, submissions!inner(opportunity_id)").match({ ...mine, "submissions.opportunity_id": dealId }).order("id"),
     supabase.from("client_messages").select("id, template, approved_at, due_at, item_keys").match({ ...mine, opportunity_id: dealId, status: "queued", approval: "person" }).order("id"),
     supabase.from("broker_profiles").select("legal_name, dba, address, phone").match(mine).maybeSingle(),
@@ -167,6 +168,12 @@ async function fundingData(
           .order("id"),
     // EN908 (M2): when each owner was asked, by a person's approval of owner_sign_ready to them
     supabase.from("client_messages").select("contact_id, approved_at").match({ ...mine, opportunity_id: dealId, template: "owner_sign_ready", approval: "person" }),
+    // F2-D (F-2 spec §7): the deal's current advances and loans, oldest first
+    supabase
+      .from("funding_advances")
+      .select("id, lender_name, balance_cents, original_cents, payback_cents, payment_cents, payment_every, terms_text, source, as_of, status, paid_off_offer_id")
+      .match({ ...mine, opportunity_id: dealId })
+      .order("id"),
   ]);
   return {
     stated: rows(stated, "load the offers' figures"),
@@ -181,6 +188,7 @@ async function fundingData(
     unsigned: people ? unsignedOwners(rows(people, "load the owners"), signing) : null,
     people: people ? rows(people, "load the owners") : [], // F2-C2: each owner's line and Ask in the Apply phase and Missing
     ownerAsks: rows(asks, "load the owners' asks"),
+    advances: rows(advances, "load the current advances") as AdvanceRow[], // source and status: the table's checks hold them to AdvanceRow's
     consents,
     dnd: consents?.dnd ?? false,
     held: rows(held, "load what the deal's vault holds"),

@@ -1901,6 +1901,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"funding_advances": {
+                  Row: {
+                    "as_of": string,"balance_cents": number | null,"client_id": number,"created_at": string,"created_by": string | null,"id": number,"lender_id": number | null,"lender_name": string,"opportunity_id": number,"original_cents": number | null,"paid_off_offer_id": number | null,"payback_cents": number | null,"payment_cents": number | null,"payment_every": string | null,"source": string,"status": string,"terms_text": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "as_of": string,"balance_cents"?: number | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"lender_id"?: number | null,"lender_name": string,"opportunity_id": number,"original_cents"?: number | null,"paid_off_offer_id"?: number | null,"payback_cents"?: number | null,"payment_cents"?: number | null,"payment_every"?: string | null,"source": string,"status"?: string,"terms_text"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "as_of"?: string,"balance_cents"?: number | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"lender_id"?: number | null,"lender_name"?: string,"opportunity_id"?: number,"original_cents"?: number | null,"paid_off_offer_id"?: number | null,"payback_cents"?: number | null,"payment_cents"?: number | null,"payment_every"?: string | null,"source"?: string,"status"?: string,"terms_text"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "funding_advances_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "funding_advances_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_advances_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_advances_client_id_paid_off_offer_id_fkey"
+      columns: ["client_id","paid_off_offer_id"]
+isOneToOne: false
+      referencedRelation: "offers"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"ghl_connections": {
                   Row: {
                     "auth_type": string,"client_id": number,"created_at": string,"ghl_location_id": string,"id": number,"last_checked_at": string | null,"requests_day": string | null,"requests_today": number,"status": string,"updated_at": string,"vault_secret_id": string | null
@@ -2405,14 +2443,14 @@ isOneToOne: false
                   ]
                 },"offers": {
                   Row: {
-                    "amount_cents": number | null,"apr_basis": string | null,"apr_bp": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_by": string | null,"chosen_note": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"factor_rate": number | null,"fees_text": string | null,"holdback_bp": number | null,"holdback_text": string | null,"id": number,"lender_fees_cents": number | null,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_every": string | null,"payment_frequency": string | null,"payoff_cents": number | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"term_text": string | null,"total_repayment_cents": number | null,"updated_at": string
+                    "amount_cents": number | null,"apr_basis": string | null,"apr_bp": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_by": string | null,"chosen_note": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"factor_rate": number | null,"fees_text": string | null,"holdback_bp": number | null,"holdback_text": string | null,"id": number,"lender_fees_cents": number | null,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_every": string | null,"payment_frequency": string | null,"payoff_advance_id": number | null,"payoff_cents": number | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"term_text": string | null,"total_repayment_cents": number | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"chosen_note"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id": number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id": number,"payment_cents"?: number | null,"payment_every"?: string | null,"payment_frequency"?: string | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id": number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"chosen_note"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id": number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id": number,"payment_cents"?: number | null,"payment_every"?: string | null,"payment_frequency"?: string | null,"payoff_advance_id"?: number | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id": number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
                   }
                   Update: {
-                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"chosen_note"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id"?: number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id"?: number,"payment_cents"?: number | null,"payment_every"?: string | null,"payment_frequency"?: string | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id"?: number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"chosen_note"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id"?: number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id"?: number,"payment_cents"?: number | null,"payment_every"?: string | null,"payment_frequency"?: string | null,"payoff_advance_id"?: number | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id"?: number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2432,6 +2470,12 @@ isOneToOne: false
       columns: ["client_id","opportunity_id","submission_id"]
 isOneToOne: false
       referencedRelation: "submissions"
+      referencedColumns: ["client_id","opportunity_id","id"]
+    },{
+      foreignKeyName: "offers_payoff_advance_fkey"
+      columns: ["client_id","opportunity_id","payoff_advance_id"]
+isOneToOne: false
+      referencedRelation: "funding_advances"
       referencedColumns: ["client_id","opportunity_id","id"]
     }
                   ]

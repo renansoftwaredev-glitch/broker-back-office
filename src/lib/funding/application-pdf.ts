@@ -16,7 +16,8 @@ export const CERTIFICATION = "The facts above are true and complete to the best 
 const SIGNED_NOTE = "Signed electronically: the signed copy carries the signature and its record on its last pages.";
 const NOT_GIVEN = "Not given";
 
-// Task F2-C1 (funding F-2 spec §6.2): an address as the records hold it, and a loan or advance the applicant listed (deal advances_stated)
+// Task F2-C1 (funding F-2 spec §6.2): an address as the records hold it, and a loan or advance the applicant listed (F2-D: the deal's
+// funding_advances rows the client stated)
 export type Address = { street: string | null; city: string | null; state: string | null; zip: string | null };
 export type ApplicationAdvance = { lender: string; balanceCents: number | null; paymentCents: number | null; every: string | null };
 export type ApplicationOwner = {
@@ -71,6 +72,8 @@ export type ApplicationRows = {
   company: { name: string; domain?: string | null; custom: Custom } | null;
   others: ApplicationContact[]; // the company's other contacts, oldest first; only those with a share are owners
   values: { contact_id: number; kind: string; last4: string }[]; // vault_values on file (never a number, only its last 4)
+  // F2-D (§7.2): the deal's current advances, oldest first; only the client's own (source client) are answers on the application
+  advances: { lender_name: string; balance_cents: number | null; payment_cents: number | null; payment_every: string | null; source: string }[];
 };
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
@@ -82,14 +85,15 @@ const addressOf = (c: Custom, prefix: "business" | "home"): Address => {
   const r = isRecord(c) ? c : {};
   return { street: text(r[`${prefix}_street`]), city: text(r[`${prefix}_city`]), state: text(r[`${prefix}_state`]), zip: text(r[`${prefix}_zip`]) };
 };
-// the rows step 2 keeps on the deal until F2-D's table takes them; a row without a lender is not one
-const advancesOf = (v: unknown): ApplicationAdvance[] =>
-  (Array.isArray(v) ? v : []).filter(isRecord).flatMap((r) =>
-    text(r.lender) ? [{ lender: text(r.lender)!, balanceCents: whole(r.balance_cents), paymentCents: whole(r.payment_cents), every: text(r.payment_every) }] : [],
-  );
+// F2-D: the advances the client stated (step 2's rows, or staff's "the client told us"); the statements', a lender's and our funding's are
+// the file's, never the applicant's answers. A paid-off row stays: it was owed when stated, so Mark funded never changes a signed copy.
+const advancesOf = (rows: ApplicationRows["advances"]): ApplicationAdvance[] =>
+  rows
+    .filter((r) => r.source === "client")
+    .map((r) => ({ lender: r.lender_name, balanceCents: whole(r.balance_cents), paymentCents: whole(r.payment_cents), every: text(r.payment_every) }));
 
 /** The answers as the deal, its applicant, the company's other owners and the numbers on file hold them now. */
-export function applicationAnswers({ deal, applicant, company, others, values }: ApplicationRows): ApplicationAnswers {
+export function applicationAnswers({ deal, applicant, company, others, values, advances }: ApplicationRows): ApplicationAnswers {
   const c = isRecord(deal.custom) ? deal.custom : {};
   const last4 = (contactId: number, kind: string) => values.find((v) => v.contact_id === contactId && v.kind === kind)?.last4 ?? null;
   const owner = (k: ApplicationContact, isApplicant: boolean): ApplicationOwner => ({
@@ -129,7 +133,7 @@ export function applicationAnswers({ deal, applicant, company, others, values }:
       annualSalesCents: whole(c.annual_revenue_stated),
       cardSalesCents: whole(c.monthly_card_sales_stated),
       seasonal: yes(c.seasonal_business),
-      advances: advancesOf(c.advances_stated),
+      advances: advancesOf(advances),
     },
     place: {
       type: text(c.property_type),

@@ -1,0 +1,87 @@
+"use server";
+
+import { z } from "zod";
+import { requireFundingClient } from "@/lib/data/lenders";
+import { ADVANCE_SOURCES, ADVANCE_WORDS } from "@/lib/funding/advances";
+import { PAYMENT_EVERY } from "@/lib/funding/offers";
+import { localDate } from "@/lib/time";
+import { attempt, begin, blankText, dbFailure, fail, invalid, isDay, optionalDollars, recordId, requiredText, type Supabase, writtenId } from "./common";
+import type { ActionResult } from "./result";
+
+// Task F2-D (funding F-2 spec §7.2, §7.4): staff add, edit and mark paid off the deal's current advances and loans. Row-level security keeps
+// each to the member's clients, the composite keys keep a row on its own deal, and the database's guard keeps our own funding's row Mark
+// funded's; these check the input and the pack, and say each refusal in words.
+
+const PACK_ONLY = "Current advances are for deals of clients on the funding pack.";
+type Zone = { clients: { timezone: string } | null };
+
+async function dealOf(supabase: Supabase, id: number) {
+  const { data, error } = await supabase.from("opportunities").select("client_id, clients(timezone)").eq("id", id).maybeSingle();
+  if (error) throw dbFailure(error, "check the deal");
+  if (!data) throw fail("Deal not found.");
+  await requireFundingClient(supabase, data.client_id, PACK_ONLY);
+  return { clientId: data.client_id, today: localDate(new Date(), (data as Zone).clients?.timezone ?? "UTC") };
+}
+
+const advanceSchema = z
+  .object({
+    opportunity_id: recordId(),
+    id: recordId().optional(),
+    lender_name: requiredText("Enter the lender's name", 120),
+    balance: optionalDollars("14200"),
+    original: optionalDollars("20000"),
+    payback: optionalDollars("27000"),
+    payment: optionalDollars("389"),
+    payment_every: z.enum([...PAYMENT_EVERY, ""], { error: "Choose how often from the list" }).transform((v) => v || null),
+    terms_text: blankText(200),
+    // left out only by an edit of our own funding's row, which keeps its source
+    source: z.enum(ADVANCE_SOURCES, { error: "Choose where the figures came from" }).optional(),
+    as_of: z.string().trim().refine(isDay, "Enter the day these figures are from"),
+  })
+  .superRefine((v, ctx) => {
+    if (v.id === undefined && v.source === undefined) ctx.addIssue({ code: "custom", path: ["source"], message: "Choose where the figures came from" });
+    // the client's and a lender's figures start from what is owed; the statements show payments, not a balance
+    if (v.balance === null && (v.source === "client" || v.source === "lender")) ctx.addIssue({ code: "custom", path: ["balance"], message: ADVANCE_WORDS.balanceNeeded });
+  });
+
+export type AdvanceInput = { [K in keyof z.input<typeof advanceSchema>]: z.input<typeof advanceSchema>[K] };
+
+// Adds a row to the deal, or saves one of its rows (by id), its figures as typed (dollars as cents, blank as not given), as of a day not
+// after the client's today.
+export async function saveAdvance(input: AdvanceInput): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(advanceSchema, input);
+    const { clientId, today } = await dealOf(supabase, data.opportunity_id);
+    if (data.as_of > today) throw invalid({ as_of: "Use today or an earlier day" });
+    const figures = {
+      lender_name: data.lender_name,
+      balance_cents: data.balance,
+      original_cents: data.original,
+      payback_cents: data.payback,
+      payment_cents: data.payment,
+      payment_every: data.payment_every,
+      terms_text: data.terms_text,
+      ...(data.source && { source: data.source }),
+      as_of: data.as_of,
+    };
+    const { data: rows, error } =
+      data.id === undefined
+        ? await supabase.from("funding_advances").insert({ client_id: clientId, opportunity_id: data.opportunity_id, ...figures, source: data.source! }).select("id")
+        : await supabase.from("funding_advances").update(figures).eq("id", data.id).eq("opportunity_id", data.opportunity_id).select("id");
+    return writtenId(rows, error, "save the advance", "Advance not found.");
+  });
+}
+
+// Mark paid off (§7.2, Minor 9: the other advance an offer pays off): the open row turns paid off as of the client's today.
+export async function markAdvancePaidOff(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: recordId() }), input);
+    const { data: row, error: readError } = await supabase.from("funding_advances").select("client_id, opportunity_id, clients(timezone)").eq("id", data.id).maybeSingle();
+    if (readError) throw dbFailure(readError, "check the advance");
+    if (!row) throw fail("Advance not found.");
+    await requireFundingClient(supabase, row.client_id, PACK_ONLY);
+    const today = localDate(new Date(), (row as Zone).clients?.timezone ?? "UTC");
+    const { data: rows, error } = await supabase.from("funding_advances").update({ status: "paid_off", as_of: today }).eq("id", data.id).eq("status", "open").select("id");
+    return writtenId(rows, error, "mark the advance paid off", "This advance is already paid off.");
+  });
+}

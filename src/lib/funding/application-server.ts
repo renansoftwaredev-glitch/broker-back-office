@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { answersJson, type ApplicationContact, applicationAnswers, applicationPdf, applicationText } from "./application-pdf";
+import { answersJson, type ApplicationContact, applicationAnswers, applicationPdf, type ApplicationRows, applicationText } from "./application-pdf";
 
 // The application's answers as the deal holds them now, read through the client's scopedDb (Task F1-2d): the portal's sign route, the
 // staff send and the deal page's read all read them the same way, so the same answers make the same document whoever asks (the last 4 of
@@ -42,13 +42,24 @@ export async function composeApplication(
     company = firm.data as typeof company;
     others = (people.data ?? []) as ContactRow[];
   }
-  const values = await db
-    .select("vault_values", "contact_id, kind, last4")
-    .in("contact_id", [person.id, ...others.map((k) => k.id)])
-    .in("kind", ["ssn", "itin", "ein"])
-    .is("disposed_at", null);
+  const [values, advances] = await Promise.all([
+    db
+      .select("vault_values", "contact_id, kind, last4")
+      .in("contact_id", [person.id, ...others.map((k) => k.id)])
+      .in("kind", ["ssn", "itin", "ein"])
+      .is("disposed_at", null),
+    db.select("funding_advances", "lender_name, balance_cents, payment_cents, payment_every, source").eq("opportunity_id", opportunityId).order("id"), // F2-D
+  ]);
   if (values.error) throw failure("read the numbers on file", values.error.code);
-  const answers = applicationAnswers({ deal: { custom }, applicant: person, company, others, values: (values.data ?? []) as { contact_id: number; kind: string; last4: string }[] });
+  if (advances.error) throw failure("read the advances", advances.error.code);
+  const answers = applicationAnswers({
+    deal: { custom },
+    applicant: person,
+    company,
+    others,
+    values: (values.data ?? []) as { contact_id: number; kind: string; last4: string }[],
+    advances: (advances.data ?? []) as ApplicationRows["advances"],
+  });
   const { bytes, pages } = await applicationPdf(answers, business, signer);
   return {
     bytes,

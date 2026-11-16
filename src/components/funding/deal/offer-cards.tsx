@@ -7,7 +7,7 @@ import { cn } from "cn";
 import { Modal, openModal } from "@/components/calendars/shared";
 import { Collapsible } from "@/components/collapsible";
 import { LinkShownOnce } from "@/components/funding/link-panel";
-import { type Disclosure, OfferForm, type OfferRow, PublishForm } from "@/components/funding/offer-form";
+import { type Disclosure, OfferForm, type OfferRow, type PayableAdvance, PublishForm } from "@/components/funding/offer-form";
 import type { MessageNames } from "@/components/funding/stips-list";
 import { FormError, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -40,13 +40,14 @@ export type CardSubmission = {
 // most cash and the lowest total cost; Record an offer, per submission still taking answers. Three across at 1440 px, stacked on a phone.
 // Publishing shows the client's new link here once, with the message to send. F2-2a (F-2 spec §9.2): on a published offer the client can
 // still choose, Record the client's choice (after a call); a choice staff recorded says who and when, with Undo until the lender accepts.
-export function OfferCards({ submissions, disclosures, names, first, money: moneyRows, comparison }: {
+export function OfferCards({ submissions, disclosures, names, first, money: moneyRows, comparison, advances = [] }: {
   submissions: CardSubmission[];
   disclosures: Disclosure[];
   names: MessageNames;
   first: string;
   money: Record<number, CardRow[]> | null; // by offer id; null: the person has no money grant, so nothing of it reaches the page
   comparison: string | null; // "Most cash: Harbor, $58,800 · Lowest total cost: Pinecrest, $0.18 per $1"
+  advances?: PayableAdvance[]; // F2-D: the deal's advances an offer can pay off (the form's Which advance it pays off)
 }) {
   const [made, setMade] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -86,6 +87,7 @@ export function OfferCards({ submissions, disclosures, names, first, money: mone
               disclosures={disclosures}
               onPublished={published}
               money={moneyRows?.[offer.id] ?? null}
+              advances={advances}
             />
           ))}
         </ul>
@@ -96,7 +98,7 @@ export function OfferCards({ submissions, disclosures, names, first, money: mone
         <div className="flex flex-col gap-2">
           {recording.map((s) => (
             <Collapsible key={s.id} flat title={`${W.addOffer}: ${s.lender}`}>
-              <OfferForm submissionId={s.id} offer={null} />
+              <OfferForm submissionId={s.id} offer={null} advances={advances} />
             </Collapsible>
           ))}
         </div>
@@ -105,7 +107,7 @@ export function OfferCards({ submissions, disclosures, names, first, money: mone
   );
 }
 
-function OfferCard({ first, label, product, offer, offLink, open, submissionId, who, disclosures, onPublished, money: moneyRows }: {
+function OfferCard({ first, label, product, offer, offLink, open, submissionId, who, disclosures, onPublished, money: moneyRows, advances }: {
   first: string;
   label: string;
   product: string;
@@ -117,6 +119,7 @@ function OfferCard({ first, label, product, offer, offLink, open, submissionId, 
   disclosures: Disclosure[];
   onPublished: (done: { link: string | null; unsent: string | null }) => void;
   money: CardRow[] | null;
+  advances: PayableAdvance[];
 }) {
   const f = offer.figures;
   const waiting = !offer.published;
@@ -177,7 +180,7 @@ function OfferCard({ first, label, product, offer, offLink, open, submissionId, 
             {waiting && open && (
               <>
                 <Collapsible flat title={W.editOffer} label={`${W.editOffer}: ${label}`}>
-                  <OfferForm submissionId={submissionId} offer={offer} />
+                  <OfferForm submissionId={submissionId} offer={offer} advances={advances} />
                 </Collapsible>
                 <Collapsible flat title={W.publish} label={`${W.publish}: ${label}`}>
                   <PublishForm offerId={offer.id} disclosures={disclosures} onPublished={onPublished} />

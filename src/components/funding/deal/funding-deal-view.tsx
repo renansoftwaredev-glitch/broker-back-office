@@ -2,6 +2,7 @@ import { Banknote, CircleCheck, ClipboardCheck, FileSignature, Hourglass, Mail }
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { type Activity, Details } from "@/components/contact-sections";
+import { AdvancesCard } from "@/components/funding/deal/advances-card";
 import { ApplicantLinkCopy } from "@/components/funding/deal/applicant-link-copy";
 import {
   type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, ownerLine, ownerRows, signedLine, type WaitingRow, waitingApprovals,
@@ -11,7 +12,7 @@ import { routeFacts, type RouteSubmission } from "@/components/funding/deal/fact
 import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
 import { MissingBand } from "@/components/funding/deal/missing-band";
 import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor } from "@/components/funding/deal/offer-rows";
-import { type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+import { advanceSuggestions, type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
 import { ReviewPanel } from "@/components/funding/deal/review-panel";
 import { FileSoFar } from "@/components/funding/deal/file-so-far";
 import { FundingDeal, type PhaseView } from "@/components/funding/deal/funding-deal";
@@ -31,6 +32,7 @@ import { MoveNextButton } from "@/components/move-next-button";
 import { buttonVariants } from "@/components/ui/button";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
 import { dayIn, dayWords } from "@/lib/format";
+import type { AdvanceRow } from "@/lib/funding/advances";
 import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
 import { CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { growthSteps } from "@/lib/funding/gaps";
@@ -89,6 +91,7 @@ export type FundingExtra = {
   unsigned: string | null;
   people: { id: number; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: unknown }[];
   ownerAsks: { contact_id: number | null; approved_at: string | null }[]; // EN908 (M2): the owner_sign_ready approvals on the deal
+  advances: AdvanceRow[]; // F2-D (§7): the deal's current advances and loans, oldest first, for every member
 };
 
 // The funding deal page in look C (F1-6a, spec §17.1): the page loads the rows and builds the parts both layouts share; this reads the
@@ -207,6 +210,21 @@ export function FundingDealView(p: {
   const files = reader ? statementFiles(x!.documents, reader.reads, timeZone) : [];
   const flags = reader && proposal ? reviewFlags(proposal, reader.flags, reader.reads, new Map(x!.documents.map((d) => [d.id, d.name]))) : [];
   const proposed = (reader?.periods.length ?? 0) > 0;
+  // F2-D (§7.2, §7.4): the current advances card in Review, whether the statements were read or typed; the statements' payees not on it
+  // yet (vault-grant holders only, as the reader's rows); an offer pays off an open one, or the one it already names
+  const advanceRows = x?.advances ?? [];
+  const named = new Set((x?.stated ?? []).map((o) => o.payoff_advance_id));
+  const payable = advanceRows.filter((r) => r.status === "open" || named.has(r.id));
+  const advancesCard = x ? (
+    <AdvancesCard
+      opportunityId={p.dealId}
+      first={first}
+      today={localDate(p.now, timeZone)}
+      rows={advanceRows}
+      paidBy={Object.fromEntries(p.submissions.flatMap((s) => s.offers.map((o) => [o.id, s.lender])))}
+      suggestions={proposal ? advanceSuggestions(proposal.open_positions, advanceRows.map((r) => r.lender_name)) : []}
+    />
+  ) : null;
   const statements = reviewed
     ? {
         unread: files.filter((file) => file.state === "unread").length,
@@ -446,6 +464,7 @@ export function FundingDealView(p: {
                 flags={flags}
                 seenAt={seenAt(reader!.reads)}
               />
+              {advancesCard}
               <p className="meta">
                 A number can also be typed by hand in{" "}
                 <a href="#panel-edit" className="text-foreground underline underline-offset-4 hover:no-underline">
@@ -498,6 +517,7 @@ export function FundingDealView(p: {
               </p>
             </>
           )}
+          {advancesCard}
           {p.parts.readiness ? (
             <Panel id="readiness" title={READINESS_WORDS.title} bare>
               {p.parts.readiness}
@@ -557,7 +577,7 @@ export function FundingDealView(p: {
       ),
       figure: most ? <Figure value={money(most.netCents)} words={`most cash to ${who}, from ${most.lender}`} /> : undefined,
       content: p.match ? (
-        <OfferCards submissions={cards} disclosures={p.submissionProps.disclosures} names={p.submissionProps.names} first={first} money={moneyRows} comparison={comparison} />
+        <OfferCards submissions={cards} disclosures={p.submissionProps.disclosures} names={p.submissionProps.names} first={first} money={moneyRows} comparison={comparison} advances={payable} />
       ) : (
         <p className="meta">Offers are recorded from a lender&rsquo;s answer, with the lender hub.</p>
       ),

@@ -297,6 +297,8 @@ const offerSchema = z.object({
   // Task F1-2b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words above; optional, so a form without them leaves them
   lender_fees: optionalDollars().optional(),
   payoff: optionalDollars().optional(),
+  // F2-D (F-2 spec §7.2): the advance on the deal's list it pays off, by id (blank: none); the database keeps it to the offer's own deal
+  payoff_advance: z.string().trim().regex(/^(?:[1-9]\d{0,14})?$/, "Choose an advance from the list").transform((v) => (v === "" ? null : Number(v))).optional(),
   term_text: blankText(60).optional(),
   factor_rate: decimal(1, 10, 4, "Enter the factor as the lender states it, from 1 to 10, like 1.35").optional(),
   apr: decimal(0, 1000, 2, "Enter the APR as a percent from 0 to 1000, like 45.99").transform(bp).optional(),
@@ -333,6 +335,7 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
       // the new figures only when the form gives them: an older form leaves them as they are
       ...(data.lender_fees !== undefined && { lender_fees_cents: data.lender_fees }),
       ...(data.payoff !== undefined && { payoff_cents: data.payoff }),
+      ...(data.payoff_advance !== undefined && { payoff_advance_id: data.payoff_advance }),
       ...(data.term_text !== undefined && { term_text: data.term_text }),
       ...(data.factor_rate !== undefined && { factor_rate: data.factor_rate }),
       ...(data.apr !== undefined && { apr_bp: data.apr }),

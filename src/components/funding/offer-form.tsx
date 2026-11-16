@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { Fragment, type FormEvent, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { LinkShownOnce } from "@/components/funding/link-panel";
 import type { MessageNames } from "@/components/funding/stips-list";
@@ -10,13 +10,22 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
 import { dollarsText, toCents } from "@/lib/money";
+import { money } from "@/lib/funding/headline";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { MONEY_WORDS } from "@/lib/funding/money";
 import { comparisonRows, EVERY_WORDS, figuresDoNotAddUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures, PAYMENT_EVERY, type StatedFigures } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 
-// F1-6b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words in `figures`
-export type StatedNumbers = Pick<StatedFigures, "lender_fees_cents" | "factor_rate" | "holdback_bp" | "term_text"> & { payoff_cents: number | null; apr_bp: number | null; apr_basis: string | null };
+// F1-6b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words in `figures`. F2-D: the advance on the deal's list it pays
+// off (none before F2-D, or none picked)
+export type StatedNumbers = Pick<StatedFigures, "lender_fees_cents" | "factor_rate" | "holdback_bp" | "term_text"> & {
+  payoff_cents: number | null;
+  apr_bp: number | null;
+  apr_basis: string | null;
+  payoff_advance_id?: number | null;
+};
+/** F2-D (F-2 spec §7.2): an advance on the deal's list an offer can pay off, as the form's Which advance it pays off lists it. */
+export type PayableAdvance = { id: number; lender_name: string; balance_cents: number | null };
 export type OfferRow = {
   id: number;
   figures: OfferFigures;
@@ -128,7 +137,9 @@ const FOLDED = ["factor_rate", "apr", "apr_basis", "holdback_percent", "personal
 const GROUP = "mt-2 flex min-w-0 flex-col gap-3";
 const LEGEND = "mb-2 text-base font-semibold";
 
-export function OfferForm({ submissionId, offer }: { submissionId: number; offer: OfferRow | null }) {
+// F2-D (F-2 spec §7.2, Minor 9): with advances on the deal's list, Which advance it pays off picks one (blank: none, or one not listed) and its
+// balance fills the payoff, which stays editable; an offer paying off two picks the larger, types the total and marks the other paid off.
+export function OfferForm({ submissionId, offer, advances = [] }: { submissionId: number; offer: OfferRow | null; advances?: PayableAdvance[] }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const close = useCloseCollapsible();
@@ -169,6 +180,7 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       expires_on: text("expires_on"),
       lender_fees: text("lender_fees"),
       payoff: text("payoff"),
+      ...(data.has(`${p}payoff_advance`) && { payoff_advance: text("payoff_advance") }), // only when the form lists advances (F2-D)
       term_text: text("term_text"),
       factor_rate: text("factor_rate"),
       apr: text("apr"),
@@ -193,7 +205,30 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
         <legend className={LEGEND}>{W.lenderOffers}</legend>
         <div className="grid gap-3 sm:grid-cols-2">
           {MONEY.map(([name, label, column, hint]) =>
-            name !== "net_disbursed" ? (
+            name === "payoff" && advances.length > 0 ? (
+              <Fragment key={name}>
+                <SelectField
+                  label={W.payoffWhich}
+                  {...field("payoff_advance")}
+                  defaultValue={n?.payoff_advance_id == null ? "" : String(n.payoff_advance_id)}
+                  hint={W.payoffWhichHint}
+                  onChange={(event) => {
+                    // the picked advance's balance fills the payoff; the form's own change then works out the warning from it
+                    const balance = advances.find((a) => String(a.id) === event.currentTarget.value)?.balance_cents ?? null;
+                    const payoff = event.currentTarget.form?.elements.namedItem(`${p}payoff`);
+                    if (balance !== null && payoff instanceof HTMLInputElement) payoff.value = dollarsText(balance);
+                  }}
+                >
+                  <option value="">{W.payoffWhichNone}</option>
+                  {advances.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {`${a.lender_name} · ${a.balance_cents === null ? "balance not given" : `${money(a.balance_cents)} still owed`}`}
+                    </option>
+                  ))}
+                </SelectField>
+                <TextField label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint={hint} />
+              </Fragment>
+            ) : name !== "net_disbursed" ? (
               <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint={hint} />
             ) : (
               <div key={name} className="flex flex-col gap-1">
