@@ -26,7 +26,7 @@ import { askClientForStip, askClientForStips, deleteStip, publishOffer, saveOffe
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import {
-  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, costPerDollar, DECLINE_CODE_WORDS, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
+  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, costPerDollar, DECLINE_CODE_WORDS, figuresDoNotAddUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
   STIP_STATUS_WORDS, stipDeletable,
 } from "@/lib/funding/offers";
 import { LINK_COPY } from "@/lib/funding/templates";
@@ -42,6 +42,7 @@ import { fake, FakeSupabase, failure, textOf } from "../actions/fake-supabase";
 const NONE: OfferFigures = {
   amount_cents: null, net_disbursed_cents: null, total_repayment_cents: null, term_months: null, payment_cents: null, payment_frequency: null, fees_text: null,
   prepayment_text: null, personal_guarantee: null, collateral_text: null, holdback_text: null, rate_text: null, expires_on: null, payoff_cents: null,
+  lender_fees_cents: null,
 };
 // a merchant cash advance as a lender states it: no term, a factor and a holdback in its own words
 const MCA: OfferFigures = {
@@ -67,7 +68,7 @@ test("no total cost unless both figures it needs are stated", () => {
 });
 
 // F2-1 (funding F-2 spec §4): an offer that pays off a current advance: $60,000, $1,200 fees, $8,400 payoff, $81,000 payback, $50,400 net
-const PAYOFF: OfferFigures = { ...NONE, amount_cents: 6_000_000, net_disbursed_cents: 5_040_000, total_repayment_cents: 8_100_000, payoff_cents: 840_000 };
+const PAYOFF: OfferFigures = { ...NONE, amount_cents: 6_000_000, lender_fees_cents: 120_000, net_disbursed_cents: 5_040_000, total_repayment_cents: 8_100_000, payoff_cents: 840_000 };
 
 test("F2-1: total cost takes off the payoff of a current advance; cost per $1 is worked out on it", () => {
   expect(computedTotalCost(PAYOFF)).toEqual({ value: 2_220_000, label: "computed" }); // not the $30,600 shown before
@@ -82,6 +83,43 @@ test("F2-1: a negative total cost gives null, and so does a missing payback or n
   expect(computedTotalCost({ ...PAYOFF, payoff_cents: 3_060_000 })).toEqual({ value: 0, label: "computed" });
   expect(computedTotalCost({ ...PAYOFF, total_repayment_cents: null })).toBeNull();
   expect(computedTotalCost({ ...PAYOFF, net_disbursed_cents: null })).toBeNull();
+});
+
+// F2-1, EN868: the net is the cash to the business after the lender's fees and any payoff; checked when the amount, the fees and the net
+// are stated (a payoff not stated counts as 0), else the payoff fix would show a net typed before the payoff as a cheaper offer
+test("F2-1, EN868: the consistent case: the net is the amount less the fees and the payoff, so $22,200 and $0.37", () => {
+  expect(PAYOFF.amount_cents! - PAYOFF.lender_fees_cents! - PAYOFF.payoff_cents!).toBe(PAYOFF.net_disbursed_cents);
+  expect(computedTotalCost(PAYOFF)).toEqual({ value: 2_220_000, label: "computed" });
+  expect(costPerDollar(PAYOFF)).toEqual({ value: 0.37, label: "computed" });
+});
+
+test("F2-1, EN868: a net typed before the payoff ($58,800 with an $8,400 payoff) gives no total cost and no cost per $1", () => {
+  const early = { ...PAYOFF, net_disbursed_cents: 5_880_000 };
+  expect(computedTotalCost(early)).toBeNull(); // not the $13,800 that would show the client a cheaper offer
+  expect(costPerDollar(early)).toBeNull();
+  expect(figuresDoNotAddUp(early)).toBe(true);
+  expect(comparisonRows([early]).at(-1)!.values).toEqual([LINK_COPY.figuresDoNotAddUp]);
+  // a payoff not stated counts as 0: the net must then be the amount less the fees
+  expect(computedTotalCost({ ...early, payoff_cents: null, total_repayment_cents: 7_920_000 })).toEqual({ value: 2_040_000, label: "computed" });
+  expect(computedTotalCost({ ...PAYOFF, payoff_cents: null })).toBeNull(); // $50,400 is not $60,000 less $1,200
+  expect(computedTotalCost({ ...PAYOFF, payoff_cents: 0 })).toBeNull();
+});
+
+test("F2-1, EN868: a missing fees value skips the check (and so does a missing amount)", () => {
+  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, net_disbursed_cents: 5_880_000 })).toEqual({ value: 1_380_000, label: "computed" });
+  expect(computedTotalCost({ ...PAYOFF, amount_cents: null, net_disbursed_cents: 5_880_000 })).toEqual({ value: 1_380_000, label: "computed" });
+  expect(figuresDoNotAddUp({ ...PAYOFF, lender_fees_cents: null, net_disbursed_cents: 5_880_000 })).toBe(false);
+});
+
+test("F2-1, EN868: the offer form asks for the cash to the business, after the lender's fees and any payoff", () => {
+  const sub: SubmissionRow = {
+    id: 61, lender: "Example Capital (Demo)", product: "Merchant cash advance", channel: "portal", status: "offer", packaged: "Oct 10, 2026", sent: "Oct 10, 2026",
+    pack: null, decline: null, clocks: [], stips: [], offers: [],
+  };
+  const html = renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme", answers: [], canOpen: true, rows: [sub], disclosures: [], names: { business: "B", firstName: "R" } }));
+  expect(textOf(html)).toContain("Cash to the business (net)");
+  expect(textOf(html)).toContain("What lands in the business's bank account, after the lender's fees and any payoff.");
+  expect(textOf(html)).not.toContain("Net disbursed");
 });
 
 test("F2-1: cost per $1 is rounded to the cent, half up (G3)", () => {

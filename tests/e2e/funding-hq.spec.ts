@@ -310,7 +310,7 @@ test.describe.serial("Funding HQ", () => {
     const add = block(page, offers, `${OFFER_WORDS.addOffer}: ${EXAMPLE}`);
     await add.locator("summary").click();
     await add.getByLabel("Amount", { exact: true }).fill("50000");
-    await add.getByLabel("Net disbursed", { exact: true }).fill("50000");
+    await add.getByLabel("Cash to the business (net)", { exact: true }).fill("50000");
     await add.getByLabel("Total repayment or purchased amount", { exact: true }).fill("62500");
     await add.getByLabel("Holdback, as stated", { exact: true }).fill("12% of daily card sales");
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.25 factor");

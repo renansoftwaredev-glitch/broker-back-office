@@ -432,7 +432,7 @@ test.describe.serial("matching, packaging and submit", () => {
     const add = block(await offersPhase(), `${OFFER_WORDS.addOffer}: ${EXAMPLE}`); // F1-6a: the Offers phase records and publishes
     await add.locator("summary").click();
     await add.getByLabel("Amount", { exact: true }).fill("50000");
-    await add.getByLabel("Net disbursed", { exact: true }).fill("48500");
+    await add.getByLabel("Cash to the business (net)", { exact: true }).fill("48500");
     await add.getByLabel("Total repayment or purchased amount", { exact: true }).fill("60000");
     await add.getByLabel("Holdback, as stated", { exact: true }).fill("10% of daily card sales");
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.20 factor");

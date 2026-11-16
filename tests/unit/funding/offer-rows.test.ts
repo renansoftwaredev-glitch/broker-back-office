@@ -80,13 +80,19 @@ describe("the rows", () => {
       "Holdback: 12.5% (as stated: 12.5% of card sales)",
       "Paying early: No discount for paying early",
       "Personal guarantee: Yes",
-      "Total cost (computed): $12,000 · $0.20 per $1", // F2-1: $79,200 − $58,800 − the $8,400 payoff
+      // F2-1, EN868: $58,800 is the amount less the fees only, typed before the $8,400 payoff, so no figure
+      "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
     ]));
 
   // F2-1 (spec §4): $60,000, $1,200 fees, $8,400 payoff, $81,000 payback, $50,400 net
   test("F2-1: an offer that pays off a current advance: the payoff is no cost; figures that do not add up show no figure", () => {
     const payoff = figures({ lender_fees_cents: 120_000, payoff_cents: 840_000, total_repayment_cents: 8_100_000, net_disbursed_cents: 5_040_000 });
     expect(said(payoff).rows.at(-1)).toBe("Total cost (computed): $22,200 · $0.37 per $1");
+    // EN868: the net typed before the payoff ($58,800) shows the line, never the cheaper $13,800; with no fees stated there is no check
+    expect(said({ ...payoff, net_disbursed_cents: 5_880_000 }).rows.at(-1)).toBe(
+      "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
+    );
+    expect(said({ ...payoff, net_disbursed_cents: 5_880_000, lender_fees_cents: null }).rows.at(-1)).toBe("Total cost (computed): $13,800 · $0.23 per $1");
     expect(said({ ...payoff, payoff_cents: 3_100_000 }).rows.at(-1)).toBe(
       "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
     );
