@@ -43,6 +43,7 @@ export const HQ_WORDS = {
   feesOwedLead: "Fees from funded files not paid yet, oldest due first.",
   feesOwedEmpty: "No fee is waiting for payment.",
   feesOwedCaption: "Fees owed, oldest due first",
+  lateMeaning: "Late fee so far: the business days late times the agreed late fee, up to its cap. It is owed once added on the deal.",
 } as const;
 
 // ---------------------------------------------------------------- the address
@@ -262,7 +263,16 @@ export function feesOwedRows(clientId: number, fees: FeeOwed[]) {
     key: f.fee_id,
     business: f.business,
     fee: f.owed_cents === f.amount_cents ? `${usd(f.amount_cents)} fee` : `${usd(f.amount_cents)} fee · ${usd(f.owed_cents)} owed`,
-    when: f.late_days > 0 ? `Late ${businessDays(f.late_days)}` : f.status === "to_invoice" ? "Not billed yet" : f.due_on ? `Due ${dayWords(f.due_on)}` : "No due date",
+    // fix round 1 (EN894, minor 6): the fee itself paid and its late fee still owed is Part paid, as the headline and the Money section say
+    when: lateNow(f)
+      ? `Late ${businessDays(f.late_days)}`
+      : (f.paid_cents ?? 0) > 0
+        ? "Part paid"
+        : f.status === "to_invoice"
+          ? "Not billed yet"
+          : f.due_on
+            ? `Due ${dayWords(f.due_on)}`
+            : "No due date",
     late: f.late_so_far_cents > 0 ? `Late fee so far ${usd(f.late_so_far_cents)}${f.late_fee_cents < f.late_so_far_cents ? " · not added yet" : ""}` : null,
     action: { label: f.status === "to_invoice" ? "Record the bill you sent" : "Mark paid", href: feeHref(clientId, f.opportunity_id) },
   }));

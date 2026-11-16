@@ -82,6 +82,11 @@ insert into vault_documents (client_id, opportunity_id, class, file_name, mime, 
   select o.client_id, o.id, 'funding_confirmation', 'funding-confirmation-1.pdf', 'application/pdf', 1, 'stored', 'staff', '2026-11-09', o.client_id || '/' || gen_random_uuid()
   from opportunities o where o.name in ('mark', 'old_mark', 'remark_void');
 
+-- fix round 1 (EN894, minor 3): a late fee never counts a day that has not come yet, so the client's today is pinned to Mon Dec 8, 2026, the
+-- day §5.6's staff press Mark paid (as funding_f1_items_held_latest.test.sql pins it); rolled back with the file. Mark funded keeps
+-- its own today (the funded day is today or earlier on the real calendar).
+create or replace function private.client_today(p_client_id bigint) returns date language sql stable set search_path = '' as $$ select date '2026-12-08' $$;
+
 create temp table fx as
 select (select id from clients where name = 'K') as k, (select id from clients where name = 'N') as n,
        private.client_today((select id from clients where name = 'K')) as today;

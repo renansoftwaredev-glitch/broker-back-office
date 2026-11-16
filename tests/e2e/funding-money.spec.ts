@@ -384,7 +384,7 @@ test.describe.serial("money on the deal", () => {
     expect(localQuery<{ paid: number | null }>(`select paid_cents as paid from public.deal_fees where opportunity_id = ${deals.late}`)).toEqual([{ paid: null }]);
     await warning.getByRole("button", { name: FEE_WORDS.addFirst }).click();
     const owedCents = 600_000 + lateCents;
-    await expect(paid.getByRole("status")).toHaveText(FEE_WORDS.lateAddedOwed(owedCents));
+    await expect(paid.getByText(FEE_WORDS.lateAddedOwed(owedCents))).toBeVisible();
     await expect(paid.getByLabel(FEE_WORDS.amountNow)).toHaveValue("6000.00");
     await expect(paid.getByLabel(FEE_WORDS.amountNow)).toBeFocused();
     await expect(paid.getByRole("alert")).toHaveCount(0);

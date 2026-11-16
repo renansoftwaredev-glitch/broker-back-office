@@ -73,7 +73,7 @@ export type LenderStat = {
 // not each payment, so the tile says so (review m7).
 export const FEES_COLLECTED_LABEL = "Fees collected (by last payment date)";
 // F2-A (spec §5.2 (g)): paid_cents now holds the late fees paid too
-export const FEES_COLLECTED_MEANING = "Our fees and late fees paid, by the day they were paid.";
+export const FEES_COLLECTED_MEANING = "Our fees and late fees paid, each counted on the day of its last payment.";
 
 export type StuckReason = "stage" | "no_decision" | "documents" | "stip" | "offer_expiring";
 

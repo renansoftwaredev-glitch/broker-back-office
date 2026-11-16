@@ -44,6 +44,8 @@ export function FeesOwed({ clientId, fees }: { clientId: number; fees: FeeOwed[]
           })}
         </ul>
       )}
+      {/* G2 (fix round 1, EN894, minor 10): the late fee so far's one line */}
+      {rows.some((r) => r.late) && <p className="meta">{HQ_WORDS.lateMeaning}</p>}
     </section>
   );
 }

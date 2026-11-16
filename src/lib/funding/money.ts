@@ -25,7 +25,8 @@ export function noFeeReason(d: { submitted: boolean; sba: boolean; card: boolean
 // and figures (a double click, a second tab, or a deal moved off Funded and marked again); otherwise why there is no fee line, or that
 // the agreement does not state the commission. Commission "off": the client's plan has no lender hub, so no lender or commission is kept
 // (ruling PL16: Mark funded itself is core on the funding pack).
-export type MarkFundedSummary = { fee: "created" | "exists" | NoFeeReason; commission: "created" | "exists" | "not_stated" | "off" };
+// "fee_void" (F2-A fix round 1, EN894): the deal's one fee line is void, so marking it funded again made no new one.
+export type MarkFundedSummary = { fee: "created" | "exists" | "fee_void" | NoFeeReason; commission: "created" | "exists" | "not_stated" | "off" };
 
 export const NO_FEE_TEXT: Record<NoFeeReason, string> = {
   never_submitted: "No fee line: the deal was never submitted to a lender.",
@@ -98,6 +99,7 @@ export const FEE_WORDS = {
   notBilled: "Not billed yet",
   partPaid: "Part paid",
   void: "Void",
+  voidLine: "Void: this fee is not owed.",
   noDue: "No due date: this fee was agreed before the fee agreement, so no late fee applies.",
   owedMeaning: "Owed is the fee plus any late fee added, less what was paid.",
   reference: "FastAppPros reference (optional)",
@@ -117,12 +119,14 @@ export const FEE_WORDS = {
   paidHint: "The day the client paid, from FastAppPros. Late fees stop counting once the fee itself is paid.",
   savePayment: "Save the payment",
   lateWarning: (cents: number) => `A ${usd(cents)} late fee is not added yet. Add it first, or it will not be charged.`,
+  lateAddedOwed: (owed: number) => `Late fee added. ${usd(owed)} is owed now. Save the payment to record it.`,
   addFirst: "Add the late fee first",
   saveWithout: "Save without it",
   paidSaved: (owed: number) => (owed === 0 ? "Payment saved. The fee is paid." : `Payment saved. ${usd(owed)} is still owed.`),
   correct: "Correct the payment",
   totalPaid: "Total paid so far",
   why: "Why (only your team sees this)",
+  whyHint: "Everyone on your team can read this. Leave amounts out.",
   saveCorrection: "Save the correction",
   corrected: "Payment corrected.",
   askAdmin: "Ask an owner or admin to correct a payment.",
@@ -150,10 +154,12 @@ export function feeView(f: FeeFigures): { chip: { text: string; tone: "neutral" 
   const add = f.status === "to_invoice" || f.status === "invoiced" ? unaddedCents(f) : 0;
   const addAction: FeeAction[] = add > 0 ? ["add_late"] : [];
   if (f.status === "paid") return { chip: { text: f.paid_on ? `Paid ${dayWords(f.paid_on)}` : "Paid", tone: "success" }, lines: [], actions: [], addLateCents: 0 };
-  if (f.status !== "to_invoice" && f.status !== "invoiced") return { chip: { text: FEE_WORDS.void, tone: "neutral" }, lines: [], actions: [], addLateCents: 0 };
+  if (f.status !== "to_invoice" && f.status !== "invoiced") return { chip: { text: FEE_WORDS.void, tone: "neutral" }, lines: [FEE_WORDS.voidLine], actions: [], addLateCents: 0 };
   const days = f.late && f.late_stops_on === null ? f.late.days : 0; // the fee itself paid: no longer late, only owed
-  const soFar = `Late fee so far: ${usd(f.late?.so_far_cents ?? 0)}`;
   const terms = lateTerms(f.terms);
+  // G2 (fix round 1, EN894, minor 10): the late fee so far with its one-line meaning, in every state that shows it
+  const rule = terms ? ` · ${usd(terms.late_cents_per_business_day)} for each business day late, up to ${terms.late_max_business_days} days (${usd(lateFeeCents(terms.late_max_business_days, terms))}).` : ".";
+  const soFar = `Late fee so far: ${usd(f.late?.so_far_cents ?? 0)}${rule}`;
   const noDue = f.due_on === null ? [FEE_WORDS.noDue] : [];
   if (f.status === "to_invoice") {
     return days > 0
@@ -164,16 +170,15 @@ export function feeView(f: FeeFigures): { chip: { text: string; tone: "neutral" 
   if ((f.paid_cents ?? 0) > 0) {
     return {
       chip: { text: FEE_WORDS.partPaid, tone: "info" },
-      lines: [...(add > 0 ? [`${soFar}. Not added yet.`] : []), `Owed ${usd(owed)} of ${usd(f.amount_cents + f.late_fee_cents)}`],
+      lines: [...(add > 0 ? [`${soFar} Not added yet.`] : []), `Owed ${usd(owed)} of ${usd(f.amount_cents + f.late_fee_cents)}`],
       actions: [...addAction, "mark_paid"],
       addLateCents: add,
     };
   }
   if (days > 0) {
-    const rule = terms ? ` · ${usd(terms.late_cents_per_business_day)} for each business day late, up to ${terms.late_max_business_days} days (${usd(lateFeeCents(terms.late_max_business_days, terms))}).` : ".";
     return {
       chip: { text: `Late · ${businessDays(days)}`, tone: "warning" },
-      lines: [`${soFar}${rule} ${add > 0 ? "Not added yet." : "Added."}`, `Owed ${usd(owed)}`],
+      lines: [`${soFar} ${add > 0 ? "Not added yet." : "Added."}`, `Owed ${usd(owed)}`],
       actions: [...addAction, "mark_paid"],
       addLateCents: add,
     };
@@ -238,7 +243,8 @@ export const MONEY_WORDS = {
   netHint: "What lands in the bank account, after the lender's fees and any payoff.",
   marked: "Marked funded.",
   already: "Already marked funded.",
-  feeMade: "A fee line was made, to invoice.",
+  feeMade: "A fee line was made. Bill it in FastAppPros, then Record the bill you sent.",
+  feeVoid: "No new fee line: this deal's fee line is void.",
   commissionMade: "The expected commission is on file.",
   commissionNotStated: "The lender's agreement does not state this commission, so none is expected.",
   notStated: "not stated",
@@ -303,7 +309,7 @@ export function payoutWords(c: Parameters<typeof payoutState>[0], today: string)
 // a commission.
 export function markFundedWords(s: MarkFundedSummary): string {
   if (s.fee === "exists" || s.commission === "exists") return MONEY_WORDS.already;
-  const fee = s.fee === "created" ? MONEY_WORDS.feeMade : NO_FEE_TEXT[s.fee];
+  const fee = s.fee === "created" ? MONEY_WORDS.feeMade : s.fee === "fee_void" ? MONEY_WORDS.feeVoid : NO_FEE_TEXT[s.fee];
   if (s.commission === "off") return `${MONEY_WORDS.marked} ${fee}`;
   return `${MONEY_WORDS.marked} ${fee} ${s.commission === "created" ? MONEY_WORDS.commissionMade : MONEY_WORDS.commissionNotStated}`;
 }

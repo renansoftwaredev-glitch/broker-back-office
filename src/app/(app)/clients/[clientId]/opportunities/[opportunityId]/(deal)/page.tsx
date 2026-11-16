@@ -321,7 +321,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 hub
                   ? supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id")
                   : null,
-                supabase.rpc("funding_fees_owed", { p_client_id: clientId }),
+                supabase.rpc("funding_fees_owed", { p_client_id: clientId }).eq("opportunity_id", id),
               ])
             : null,
         )

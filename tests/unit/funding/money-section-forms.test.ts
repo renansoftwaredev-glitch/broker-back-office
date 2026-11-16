@@ -71,7 +71,7 @@ test("Mark paid: Add the late fee first keeps the $6,000 typed, says what is owe
   await press(button(form, FEE_WORDS.addFirst));
   expect(addLateFee).toHaveBeenCalledWith({ fee_id: 3, on: "2026-11-27" });
   expect(amount.value).toBe("6000.00"); // what is in the field stays
-  const said = form.querySelector('[role="status"]');
+  const said = form.querySelector('[aria-live="polite"]'); // announced, and no second status beside the section's own
   expect(said?.textContent).toBe(FEE_WORDS.lateAddedOwed(602_500));
   expect(document.activeElement).toBe(amount);
   expect(form.textContent).not.toContain(FEE_WORDS.lateWarning(2500));

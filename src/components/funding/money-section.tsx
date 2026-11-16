@@ -204,7 +204,7 @@ function OurFee({ fee, today, business, admin, done }: { fee: FeeFigures; today:
         ) : (
           <p className="meta">{FEE_WORDS.askAdmin}</p>
         ))}
-      {admin && fee.status !== "void" && (
+      {admin && fee.status !== "void" && fee.status !== "paid" && (
         <Collapsible flat title={FEE_WORDS.voidFee}>
           <VoidForm feeId={fee.id} onDone={() => done(FEE_WORDS.voided)} />
         </Collapsible>
@@ -274,23 +274,27 @@ function AddLate({ feeId, question, onDone }: { feeId: number; question: string;
 }
 
 // Mark paid: "Amount paid now" (what is owed, to start) and the day the client paid. While a late fee as of that day is not added, the
-// database saves nothing and the form warns: Add the late fee first (as of the typed day; the amount then shows what is owed again) or Save
-// without it.
+// database saves nothing and the form warns: Add the late fee first (as of the typed day) or Save without it. Fix round 1 (EN894, I2): Add
+// the late fee first keeps what is in the amount, says what is owed now and returns to the amount, so §5.6's default path saves the $6,000
+// typed and leaves the $25 owed; the amount follows the line only while it still holds what was prefilled. A new Paid on clears the warning.
 function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number) => void }) {
   const p = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const close = useCloseCollapsible();
   const router = useRouter();
-  // "Amount paid now" starts at what is owed, and follows it when the line changes (a late fee added, a payment saved)
   const owed = owedCents(fee);
   const [amount, setAmount] = useState(dollarsText(owed));
-  const [amountFor, setAmountFor] = useState(owed);
-  if (amountFor !== owed) {
-    setAmountFor(owed);
-    setAmount(dollarsText(owed));
+  // what the amount was last prefilled with, for what owed: when the line changes, an amount still holding it follows; a typed one stays
+  const [prefill, setPrefill] = useState({ owed, text: dollarsText(owed) });
+  if (prefill.owed !== owed) {
+    const follow = amount === prefill.text;
+    setPrefill({ owed, text: follow ? dollarsText(owed) : prefill.text });
+    if (follow) setAmount(dollarsText(owed));
   }
   const [warning, setWarning] = useState<{ cents: number; on: string } | null>(null);
+  const [note, setNote] = useState("");
   const warningRef = useRef<HTMLParagraphElement>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (warning) warningRef.current?.focus();
   }, [warning]);
@@ -298,6 +302,7 @@ function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number
   async function save(withoutLate: boolean) {
     const form = formRef.current!;
     const on = field(form, `${p}on`);
+    setNote("");
     const saved = await submit(() => markFeePaid({ fee_id: fee.id, amount, paid_on: on, without_late: withoutLate }));
     if (!saved) return;
     if (!saved.saved) {
@@ -305,6 +310,9 @@ function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number
       return;
     }
     setWarning(null);
+    // the next payment starts from what is owed now
+    setAmount(dollarsText(saved.owed_cents));
+    setPrefill({ owed: saved.owed_cents, text: dollarsText(saved.owed_cents) });
     close();
     onDone(saved.owed_cents);
   }
@@ -312,8 +320,12 @@ function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number
     if (!warning) return;
     const added = await submit(() => addLateFee({ fee_id: fee.id, on: warning.on }));
     if (!added) return;
+    const now = owedCents({ ...fee, late_fee_cents: added.late_fee_cents });
     setWarning(null);
-    setAmount(dollarsText(owedCents({ ...fee, late_fee_cents: added.late_fee_cents })));
+    // the amount in the field stays: the line's new owed is no prefill to follow
+    setPrefill({ owed: now, text: dollarsText(now) });
+    setNote(FEE_WORDS.lateAddedOwed(now));
+    amountRef.current?.focus();
     router.refresh(); // the section's late fee lines say it is added
   }
   return (
@@ -329,6 +341,7 @@ function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField
+          ref={amountRef}
           label={FEE_WORDS.amountNow}
           id={`${p}amount`}
           inputMode="decimal"
@@ -337,8 +350,19 @@ function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number
           onChange={(event) => setAmount(event.target.value)}
           error={fieldErrors.amount ?? null}
         />
-        <TextField label={FEE_WORDS.paidOn} id={`${p}on`} type="date" required hint={FEE_WORDS.paidHint} error={fieldErrors.paid_on ?? null} />
+        <TextField
+          label={FEE_WORDS.paidOn}
+          id={`${p}on`}
+          type="date"
+          required
+          hint={FEE_WORDS.paidHint}
+          onChange={() => setWarning(null)}
+          error={fieldErrors.paid_on ?? null}
+        />
       </div>
+      <p aria-live="polite" className="text-sm">
+        {note}
+      </p>
       <FocusedError id={`${p}error`} message={errorOf(error, fieldErrors)} />
       {warning ? (
         <div role="alert" className="flex flex-col gap-2 rounded-md border border-warning/30 bg-warning-soft p-3">
@@ -385,7 +409,7 @@ function CorrectForm({ fee, onDone }: { fee: FeeFigures; onDone: () => void }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField label={FEE_WORDS.totalPaid} id={`${p}total`} inputMode="decimal" autoComplete="off" defaultValue={dollarsText(fee.paid_cents)} error={fieldErrors.total ?? null} />
         <TextField label={FEE_WORDS.paidOn} id={`${p}on`} type="date" defaultValue={fee.paid_on ?? ""} error={fieldErrors.paid_on ?? null} />
-        <TextField label={FEE_WORDS.why} id={`${p}why`} maxLength={500} autoComplete="off" error={fieldErrors.reason ?? null} />
+        <TextField label={FEE_WORDS.why} id={`${p}why`} maxLength={500} autoComplete="off" hint={FEE_WORDS.whyHint} error={fieldErrors.reason ?? null} />
       </div>
       <FocusedError id={`${p}error`} message={errorOf(error, fieldErrors)} />
       <div>
@@ -404,8 +428,12 @@ function VoidForm({ feeId, onDone }: { feeId: number; onDone: () => void }) {
   const close = useCloseCollapsible();
   const [confirming, setConfirming] = useState(false);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const askRef = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
   useEffect(() => {
     if (confirming) confirmRef.current?.focus();
+    else if (cancelled.current) askRef.current?.focus(); // Cancel: back to Void this fee
+    cancelled.current = false;
   }, [confirming]);
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -422,7 +450,7 @@ function VoidForm({ feeId, onDone }: { feeId: number; onDone: () => void }) {
   }
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-      <TextField label={FEE_WORDS.why} id={`${p}why`} maxLength={500} autoComplete="off" error={fieldErrors.reason ?? null} />
+      <TextField label={FEE_WORDS.why} id={`${p}why`} maxLength={500} autoComplete="off" hint={FEE_WORDS.whyHint} error={fieldErrors.reason ?? null} />
       <FocusedError id={`${p}error`} message={errorOf(error, fieldErrors)} />
       {confirming ? (
         <div className="flex flex-col gap-2 rounded-md border p-3">
@@ -433,14 +461,22 @@ function VoidForm({ feeId, onDone }: { feeId: number; onDone: () => void }) {
             <Button ref={confirmRef} type="submit" variant="destructive" disabled={busy} aria-describedby={`${p}confirm`}>
               {FEE_WORDS.voidConfirm}
             </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                cancelled.current = true;
+                setConfirming(false);
+              }}
+            >
               {FEE_WORDS.cancel}
             </Button>
           </div>
         </div>
       ) : (
         <div>
-          <Button type="submit" variant="outline" disabled={busy}>
+          <Button ref={askRef} type="submit" variant="outline" disabled={busy}>
             {FEE_WORDS.voidFee}
           </Button>
         </div>
