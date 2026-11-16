@@ -66,6 +66,16 @@ test("a contact over the length limits is imported cut down, with one warning pe
   ]);
 });
 
+// C576 fix round 1 (EN900 item 4): a text value past its field's 5000 is cut to it and noted, never dropped whole
+test("a custom text value past 5000 characters is imported cut to 5000, with a note that names the field only", async () => {
+  ghl.contacts[1]!.customFields = [{ id: "gf1", value: "p".repeat(6000) }];
+  await runToEnd("contacts_only");
+
+  expect(localContact("b@x.com").custom).toEqual({ plan: "p".repeat(5000) });
+  expect(messages()).toContainEqual(expect.stringMatching(/^contact gc\d: custom\.plan: cut to 5000 characters$/));
+  expect(messages().join("\n")).not.toContain("ppp");
+});
+
 // ---------------------------------------------------------------- the 50-tag cap (P5)
 
 test("a mapped contact never goes over 50 tags: its own stay first, the new ones fill the room, the rest is reported without naming a tag", async () => {
