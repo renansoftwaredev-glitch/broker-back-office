@@ -470,7 +470,7 @@ test.describe.serial("money on the deal", () => {
     await expect(card).toContainText("Owed now: $14,200 · about $8,169 a month in payments");
     // Add an advance: a lender's letter, $5,000 at $210 a business day
     const add = await expand(page, ADVANCE_WORDS.add);
-    await add.getByLabel(ADVANCE_WORDS.lender).fill("Cedar Funding");
+    await add.getByLabel(ADVANCE_WORDS.lender, { exact: true }).fill("Cedar Funding"); // exact: "Terms, in the lender's words" holds the word too
     await add.getByLabel(ADVANCE_WORDS.source).selectOption({ label: ADVANCE_WORDS.sources.lender });
     await add.getByLabel(ADVANCE_WORDS.balance, { exact: true }).fill("5000");
     await add.getByLabel(ADVANCE_WORDS.payment, { exact: true }).fill("210");
@@ -488,7 +488,10 @@ test.describe.serial("money on the deal", () => {
 
     // the offer pays off Summit: its balance fills the payoff; paying off Summit and Cedar: the total typed, and Cedar marked paid off
     await openPhase(page, "Offers");
-    const edit = await expand(page, OFFER_WORDS.editOffer);
+    // its own disclosure, not expand's: the form inside holds More from the lender's
+    const summary = page.getByRole("list", { name: "Offers" }).locator("summary", { hasText: new RegExp(`^${OFFER_WORDS.editOffer}$`) });
+    await summary.click();
+    const edit = summary.locator("..");
     const which = edit.getByLabel(OFFER_WORDS.payoffWhich);
     await expect(which.locator("option")).toHaveText([OFFER_WORDS.payoffWhichNone, "Summit Ridge Capital · $14,200 still owed", "Cedar Funding · $5,250 still owed"]);
     await which.selectOption({ label: "Summit Ridge Capital · $14,200 still owed" });
