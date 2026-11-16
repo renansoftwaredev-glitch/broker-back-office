@@ -131,7 +131,7 @@ export const MONEY_WORDS = {
   clawedBack: "Clawed back",
   returned: "Returned after repayment",
   recordPayout: "Record the payout",
-  amountReceived: "Amount received",
+  amountReceived: "Total received so far",
   receivedOn: "Received on",
   savePayout: "Save the payout",
   payoutSaved: "Payout recorded.",
@@ -164,6 +164,11 @@ export function varianceWords(expected: number | null, received: number | null):
   if (variance === null) return MONEY_WORDS.notStated;
   if (variance === 0) return "As expected";
   return `${usd(Math.abs(variance))} ${variance > 0 ? "more" : "less"} than expected`;
+}
+
+// F2-3: "Short by $600: $1,800 of $2,400 received." while the total received is below the expected amount; null otherwise.
+export function shortWords(expected: number | null, received: number): string | null {
+  return expected !== null && received < expected ? `Short by ${usd(expected - received)}: ${usd(received)} of ${usd(expected)} received.` : null;
 }
 
 // The payout in words, days as "Nov 9, 2026". Late counts from the day after late_on (payoutState).

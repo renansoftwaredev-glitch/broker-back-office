@@ -11,7 +11,7 @@ import { recordClawback, recordCommission, recordReturned, updateFee } from "@/l
 import { invoiceFee } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 import { dayWords } from "@/lib/funding/lenders";
-import { FEE_STATUS_WORDS, FEE_STATUSES, feeTermsWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import { FEE_STATUS_WORDS, FEE_STATUSES, feeTermsWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, shortWords, varianceWords } from "@/lib/funding/money";
 import { dollarsText } from "@/lib/money";
 import { usd } from "@/lib/proposals/figure";
 
@@ -155,7 +155,7 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
             </ul>
           )}
           <Collapsible flat title={MONEY_WORDS.recordPayout}>
-            <PayoutForm id={commission.id} today={today} onDone={() => done(MONEY_WORDS.payoutSaved)} />
+            <PayoutForm id={commission.id} today={today} onDone={(received) => done(shortWords(commission.expected_cents, received) ?? MONEY_WORDS.payoutSaved)} />
           </Collapsible>
           {/* offered while something received is not clawed back yet, and a return while less came back than was clawed back; the
               database holds both caps */}
@@ -272,8 +272,8 @@ function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
   );
 }
 
-// The lender's payout; it closes the late-payout task.
-function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: () => void }) {
+// The lender's payout, the total received so far; it closes the late-payout task once that reaches the expected amount (F2-3).
+function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: (receivedCents: number) => void }) {
   const p = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const close = useCloseCollapsible();
@@ -285,7 +285,7 @@ function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: 
     );
     if (!saved) return;
     close();
-    onDone();
+    onDone(saved.received_cents);
   }
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">

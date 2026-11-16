@@ -293,7 +293,7 @@ describe("MoneySection", () => {
   test("every label is a word, no code, and all copy passes the claims check", () => {
     const markup = html();
     expect(markup).not.toContain("Fee rate"); // FX-0: the fee is the agreed one; nothing here changes it
-    for (const field of ["Status", "Invoice reference", "Invoiced on", "Paid on", "Amount paid", "Amount received", "Received on"]) {
+    for (const field of ["Status", "Invoice reference", "Invoiced on", "Paid on", "Amount paid", "Total received so far", "Received on"]) {
       expect(markup).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${field.replace(/[()]/g, "\\$&")}</label>`));
     }
     const text = textOf(markup);

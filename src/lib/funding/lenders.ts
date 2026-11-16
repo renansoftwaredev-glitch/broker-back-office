@@ -98,7 +98,7 @@ export const AGREEMENT_TERMS = [
   { key: "term_months", label: "Term", kind: "months", section: true },
   { key: "auto_renew", label: "Renews by itself", kind: "yesno", section: true },
   { key: "notice_days", label: "Notice to end it", kind: "days", section: true },
-  { key: "renewal_check_days", label: "Check before it renews", kind: "days", section: true },
+  { key: "renewal_check_days", label: "Days after funding to check for a renewal", kind: "days", section: true },
   { key: "clawback_days", label: "Clawback window", kind: "days", section: true },
   { key: "clawback_returns_after_repayment", label: "Clawed-back commission returns after full repayment", kind: "yesno", section: true },
   { key: "extra_client_fee_allowed", label: "A client fee on top is allowed", kind: "yesno", section: true },
@@ -113,6 +113,8 @@ export const AGREEMENT_TERMS = [
 export type TermKey = (typeof AGREEMENT_TERMS)[number]["key"];
 export type AgreementTerms = Record<TermKey, string | number | boolean | null>;
 
+// F2-3: Mark funded counts these days from funding to the client's renewal check; the agreement's own renewal is the terms above.
+export const RENEWAL_CHECK_HINT = "Used only when the funded offer has no payment schedule. It is not this agreement's own renewal.";
 export const ENDS_ON_HINT = "The agreement file is kept 5 years after this date. Moving the date earlier later does not shorten that.";
 export const AGREEMENT_FILE = "Attach the signed agreement file (a lender agreement), not another document.";
 

@@ -133,15 +133,15 @@ export async function updateFee(input: {
 
 const payoutSchema = z.object({ commission_id: recordId(), received: dollars, received_on: day("Enter the day it arrived") });
 
-// The lender's payout: it closes the late-payout task.
-export async function recordCommission(input: { commission_id: number; received: string; received_on: string }): Promise<ActionResult<{ id: number }>> {
+// The lender's payout, the total received so far: it closes the late-payout task once that reaches the expected amount (F2-3).
+export async function recordCommission(input: { commission_id: number; received: string; received_on: string }): Promise<ActionResult<{ id: number; received_cents: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(payoutSchema, input);
     const clientId = await commissionClient(supabase, data.commission_id);
     if (clientId !== null) await requireModule(clientId, "lender_hub");
     const { error } = await supabase.rpc("commission_record", { p_commission_id: data.commission_id, p_received_cents: data.received, p_received_on: data.received_on });
     if (error) throw failure(error, "record the payout");
-    return { ok: true, data: { id: data.commission_id } };
+    return { ok: true, data: { id: data.commission_id, received_cents: data.received } };
   });
 }
 
