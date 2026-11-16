@@ -279,6 +279,39 @@ test("the skip test at send: received or accepted counts as given (I15); a link 
   expect(approvedState("stip_requested", { ...FACTS, replaced: true, items: [item("voided_check", "needed")] })).toEqual({ skip: "REPLACED" });
 });
 
+// Task F2-A0 (funding spec §5.2 h): the renewal and growth emails go on a won or lost deal, so the closed-deal skip is not theirs; every
+// other template keeps it
+test("approvedState does not skip DEAL_CLOSED for the two offer emails", () => {
+  for (const template of ["renewal_ready", "growth_steps"] as const) {
+    expect(approvedState(template, { ...FACTS, deal_open: false }), template).toEqual({ values: {} });
+    expect(approvedState(template, FACTS), template).toEqual({ values: {} });
+  }
+  for (const template of ["fee_agreement_ready", "owner_sign_ready", "offer_ready", "application_ready"] as const) {
+    expect(approvedState(template, { ...FACTS, deal_open: false, items: [item("application", "needed")] }), template).toEqual({ skip: "DEAL_CLOSED" });
+  }
+});
+
+// Task F2-A0 (funding spec G5): an offer email is marketing by email only: never texted to a contact with a phone and a plain name, and
+// sent as marketing (the gate's marketing consent, the footer's FN001, the unsubscribe line)
+test("an approved renewal or growth email goes by email only, as marketing, with its template key", async () => {
+  for (const [template, values] of [["renewal_ready", {}], ["growth_steps", { steps: "Reaches 12 months in business on Mar 1, 2027", when: "Mar 1, 2027" }]] as const) {
+    sent.calls = [];
+    const { db, done } = fakeDb();
+    sent.answers.push({ ok: true, status: "sent", messageId: 51 });
+    expect(await sendClientMessage({ db, providers: {}, client }, row({ template, content_class: "offer", values, approved_by: "user-1", approved_at: LOCK })), template).toBe("sent");
+    expect(sent.calls.map((m) => [m.channel, m.purpose, m.queuedTemplate, m.contentClass])).toEqual([["email", "marketing", template, "offer"]]);
+    expect(String(sent.calls[0]!.body)).toMatch(/^Hi Ana, /);
+    expect(done).toEqual([expect.objectContaining({ p_status: "sent", p_message_id: 51 })]);
+  }
+});
+
+test("every other client message stays transactional", async () => {
+  const { db } = fakeDb();
+  sent.answers.push({ ok: true, status: "sent", messageId: 52 });
+  await sendClientMessage({ db, providers: {}, client }, row());
+  expect(sent.calls[0]).not.toHaveProperty("purpose");
+});
+
 test("an approved lender's item: the stip read now, the link's own token (reason email), the masked copy, and email only", async () => {
   vi.stubEnv("APP_URL", "https://app.example.test");
   const { db, rpcs } = approvedDb({ ...FACTS, items: [item("voided_check", "needed", "A voided business check")] });

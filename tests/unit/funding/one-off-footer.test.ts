@@ -160,3 +160,44 @@ test("a rendered message's stored copy masks its values, the footer after them",
   expect(mails[0]!.body).toBe(`Hi Ana, here is a new link to your file with Trifecta: ${link}\n\n${FOOTER}`);
   expect(stored()[0]).toBe(`Hi Ana, here is a new link to your file with Trifecta: [your link]\n\n${FOOTER}`);
 });
+
+// Task F2-A0 (funding spec G5, F1 §9): an offer email (a client message of class offer, the only one-off that is marketing) carries the
+// contact's unsubscribe line and the one-click pair as the engine's marketing email does (step.ts), the footer after them; the stored copy
+// is masked by the database (private.redact_text). With no address on the broker profile it is refused (FN001) before the gate.
+const OFFER: OneOff = {
+  channel: "email", subject: "Checking in about your business funding", body: "Hi Ana, your business has paid down a good part of its current funding.",
+  requestId: "r-8", userId: null, rendered: true, sendAnyway: false, purpose: "marketing", contentClass: "offer", queuedTemplate: "renewal_ready",
+};
+
+test("a marketing email carries the unsubscribe line above the footer, the one-click pair, and goes to the gate as marketing", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  vi.stubEnv("LINK_TOKEN_SECRET", "s".repeat(32));
+  const { db, rpcs } = fakeDb();
+  expect(await sendOneOff(db, to(), OFFER, { email })).toMatchObject({ ok: true });
+  const mail = mails[0] as unknown as { body: string; headers?: Record<string, string> };
+  const link = mail.body.match(/\n\nUnsubscribe: (https:\/\/app\.example\.test\/u\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43})\n\n/)?.[1];
+  expect(link).toBeDefined();
+  expect(mail.body).toBe(`${OFFER.body}\n\nUnsubscribe: ${link}\n\n${FOOTER}`);
+  expect(mail.headers).toEqual({ "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+  expect(rpcs.find((r) => r.name === "message_begin")!.args.p_send).toMatchObject({ purpose: "marketing", template: "renewal_ready" });
+  vi.unstubAllEnvs();
+});
+
+test("a marketing email with no address on the broker profile is refused (FN001), and nothing reaches the gate", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  vi.stubEnv("LINK_TOKEN_SECRET", "s".repeat(32));
+  const { db, rpcs } = fakeDb(null);
+  expect(await sendOneOff(db, to(), OFFER, { email })).toMatchObject({ ok: false, code: "FN001" });
+  expect(rpcs).toEqual([]);
+  expect(mails).toEqual([]);
+  vi.unstubAllEnvs();
+});
+
+test("a marketing email with no link secret is refused in its own code, and nothing reaches the gate", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  vi.stubEnv("LINK_TOKEN_SECRET", "");
+  const { db, rpcs } = fakeDb();
+  expect(await sendOneOff(db, to(), OFFER, { email })).toMatchObject({ ok: false, code: "LINK_SECRET_MISSING" });
+  expect(rpcs).toEqual([]);
+  vi.unstubAllEnvs();
+});

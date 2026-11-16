@@ -46,8 +46,50 @@ test("renderTemplate fills the subject and refuses a missing placeholder", () =>
 test("a value is inserted as text, never read as another placeholder", () =>
   expect(renderTemplate("stip_requested", { business: "B", first_name: "Ana", link: "L", stip: "{link}" }).subject).toBe("B needs one more item: {link}"));
 
-test("every template has a content class the GHL texting rule allows", () =>
-  expect(new Set(Object.values(CLIENT_TEMPLATES).map((t) => t.content_class))).toEqual(new Set(["document", "stip", "status", "appointment"])));
+// Task F2-A0 (funding spec §5.2 h, G5): the two "other funding" emails are class offer, which the gate's text list (gate 2a) never holds:
+// every other template has a class it allows
+test("every template has a content class the GHL texting rule allows, except the two offer emails", () => {
+  expect(new Set(Object.values(CLIENT_TEMPLATES).map((t) => t.content_class))).toEqual(new Set(["document", "stip", "status", "appointment", "offer"]));
+  expect((Object.keys(CLIENT_TEMPLATES) as TemplateKey[]).filter((key) => CLIENT_TEMPLATES[key].content_class === "offer")).toEqual(["renewal_ready", "growth_steps"]);
+  const gate = globSync("supabase/migrations/*.sql").sort().map((file) => readFileSync(file, "utf8")).filter((sql) => sql.includes("function private.send_gate(")).at(-1)!;
+  const texted = gate.match(/p_content_class not in \(([^)]*)\)/)?.[1];
+  expect([...(texted ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort()).toEqual(["appointment", "document", "status", "stip"]);
+});
+
+// Task F2-A0 (funding spec §5.2 h, §5.4, §6.5, §10.4, §11.4): the four new templates, in the spec's words
+test("the four F-2 templates: the fee agreement, an owner's signature, a renewal and the growth steps", () => {
+  expect(CLIENT_TEMPLATES.fee_agreement_ready).toEqual({
+    content_class: "document",
+    subject: "Please sign our fee agreement",
+    body: "Hi {first_name}, please read and sign {business}'s fee agreement for your funding file here: {link}",
+  });
+  expect(CLIENT_TEMPLATES.owner_sign_ready).toEqual({
+    content_class: "document",
+    subject: "Please add your details and sign",
+    body: "Hi {first_name}, you are listed as an owner on a business funding application with {business}. Please add your details and sign here: {link}",
+  });
+  expect(CLIENT_TEMPLATES.renewal_ready).toEqual({
+    content_class: "offer",
+    subject: "Checking in about your business funding",
+    body: "Hi {first_name}, your business has paid down a good part of its current funding. Many lenders look at new funding at this stage. If you would like {business} to check what is open to you, reply to this email or call us. This is not an offer or an approval.",
+  });
+  expect(CLIENT_TEMPLATES.growth_steps).toEqual({
+    content_class: "offer",
+    subject: "What lenders look for next",
+    body: "Hi {first_name}, here is what the lenders we work with look for, and where your business stands today:\n{steps}\nIf you want, we can check again on {when}. Lenders decide on their own; this is not a promise of approval.",
+  });
+  const steps = "Reaches 12 months in business on Mar 1, 2027\nPays down to 1 advance or none · now 2";
+  expect(renderTemplate("growth_steps", { first_name: "Dana", business: "Trifecta Funding", steps, when: "Mar 1, 2027" }).body).toBe(
+    `Hi Dana, here is what the lenders we work with look for, and where your business stands today:\n${steps}\nIf you want, we can check again on Mar 1, 2027. Lenders decide on their own; this is not a promise of approval.`,
+  );
+  expect(() => renderTemplate("growth_steps", { first_name: "Dana", business: "B", when: "Mar 1, 2027" })).toThrow("missing placeholder steps");
+});
+
+// The growth steps are filled at approval and stored in the message (spec §11.2): the claims check reads them as typed values
+test("messageProblems reads the growth steps filled in", () => {
+  expect(messageProblems("growth_steps", { steps: "Reaches 12 months in business on Mar 1, 2027" })).toEqual([]);
+  expect(messageProblems("growth_steps", { steps: "Our AI says you are approved" })).not.toEqual([]);
+});
 
 // A message with no contact is a dated task titled with the subject (the reminder below, with its time typed).
 const taskInput = {
@@ -95,7 +137,7 @@ const queued = { client_id: 1, contact_id: 2, opportunity_id: 3, due_at: "2026-1
 
 test("FN003: queueClientMessage refuses every template that needs the link, writing nothing (no task, no queue)", async () => {
   const linked = (Object.keys(CLIENT_TEMPLATES) as TemplateKey[]).filter((key) => CLIENT_TEMPLATES[key].body.includes("{link}") && !SYSTEM_TEMPLATES.includes(key as never));
-  expect(linked).toEqual(["documents_missing", "stip_requested", "offer_ready", "application_ready"]);
+  expect(linked).toEqual(["documents_missing", "stip_requested", "offer_ready", "application_ready", "fee_agreement_ready", "owner_sign_ready"]);
   for (const template of linked) {
     for (const contact_id of [2, null]) {
       const fake = new FakeSupabase();
@@ -109,10 +151,24 @@ test("FN003: queueClientMessage refuses every template that needs the link, writ
   expect(CODE_MESSAGES.FN003).toBe("This message needs a person's approval before it goes.");
 });
 
-// The SQL twin: client_messages_link_check (the funding_f1_stips migration) lists exactly the templates whose body holds {link}.
+// Task F2-A0 (funding spec G5): the two offer emails go only after a person approves them in the Send dialog, never queued here
+test("queueClientMessage refuses the two offer emails, writing nothing (no task, no queue)", async () => {
+  for (const template of ["renewal_ready", "growth_steps"] as const) {
+    for (const contact_id of [2, null]) {
+      const fake = new FakeSupabase();
+      expect(await asAction(() => queueClientMessage(fake.client() as never, { ...queued, contact_id, template, values: { business: "B", steps: "A step", when: "Mar 1, 2027" } })), template).toEqual({
+        ok: false,
+        error: CODE_MESSAGES.FN003,
+      });
+      expect(fake.calls).toEqual([]);
+    }
+  }
+});
+
+// The SQL twin: client_messages_link_check (its newest migration, F2-A0's) lists exactly the templates whose body holds {link}.
 test("the {link} check's template list is the templates whose body holds the link", () => {
-  const [file] = globSync("supabase/migrations/*_funding_f1_stips.sql");
-  const check = readFileSync(file!, "utf8").match(/add constraint client_messages_link_check check \(\s*template not in \(([^)]*)\)/)?.[1];
+  const sql = globSync("supabase/migrations/*.sql").sort().map((file) => readFileSync(file, "utf8")).filter((text) => text.includes("add constraint client_messages_link_check")).at(-1);
+  const check = (sql ?? "").match(/add constraint client_messages_link_check check \(\s*template not in \(([^)]*)\)/)?.[1];
   const listed = [...(check ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
   expect(listed).toEqual((Object.keys(CLIENT_TEMPLATES) as TemplateKey[]).filter((key) => CLIENT_TEMPLATES[key].body.includes("{link}")).sort());
 });
