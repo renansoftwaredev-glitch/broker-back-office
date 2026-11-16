@@ -328,7 +328,7 @@ select is(pg_temp.held('own-Pia'), 'voice:marketing', '... so her calls box is s
 select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Pia'), false, true)$$, 'then she says no on the link that holds it');
 select is(pg_temp.held('own-Pia'), null, 'I1: her no takes the calls box off the list as well');
 select lives_ok($q$select public.link_application_answers((select f from fx), pg_temp.h('own-Pia'), 2, '{"legal_name": "Pia Shop LLC", "entity_type": "LLC",
-  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 0, "credit_range": "700-749", "owners": []}')$q$,
+  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "700-749", "owners": []}')$q$,
   'she posts step 2');
 reset role;
 select is((select string_agg(channel || ':' || status || ':' || source, ',' order by channel, id) from consents where contact_id = (select pia from fx) and purpose = 'marketing'),

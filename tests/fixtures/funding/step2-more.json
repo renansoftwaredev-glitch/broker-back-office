@@ -1,0 +1,11 @@
+{
+  "business_street": "12 Harbor Way",
+  "business_city": "Tampa",
+  "business_zip": "33602",
+  "incorporation_state": "FL",
+  "annual_sales_cents": 50400000,
+  "property_type": "Rent",
+  "property_current": true,
+  "seasonal": false,
+  "has_advances": false
+}

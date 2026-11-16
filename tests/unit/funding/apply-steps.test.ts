@@ -25,29 +25,37 @@ describe("the side route (§17.4): About you · Your business · What you need �
       { name: "About you", line: "Done", state: "done" },
       { name: "Your business", line: "Done", state: "done" },
       { name: "What you need", line: "3 questions", state: "current" },
-      { name: "Bank statements", line: "Last 3 months", state: "later" },
+      { name: "Statements and your details", line: "Last 3 months and your address", state: "later" }, // F2-C1 (§6.2)
       { name: "Review and sign", line: "About 2 minutes", state: "later" },
     ]);
-    expect(routeStops(2).map((s) => s.line)).toEqual(["Done", "6 questions", "3 questions", "Last 3 months", "About 2 minutes"]);
+    expect(routeStops(2).map((s) => s.line)).toEqual(["Done", "About 5 minutes", "3 questions", "Last 3 months and your address", "About 2 minutes"]);
     expect(routeStops(1)[0]!.state).toBe("current");
   });
 });
 
 describe("the step a portal link opens on", () => {
   const none = { answers: {}, detailsDone: false, documents: [] as { status: string }[] };
-  const two = { legal_name: "Brightline Plumbing LLC", entity_type: "LLC", industry: "Plumbing", state: "FL", started: "2023-08", monthly_sales_cents: 9_000_000, existing_advances: 1, credit_range: "700-749" };
+  const two = { legal_name: "Brightline Plumbing LLC", entity_type: "LLC", industry: "Plumbing", state: "FL", started: "2023-08", monthly_sales_cents: 9_000_000, existing_advances: 1, credit_range: "700-749",
+    business_street: "12 Harbor Way", business_city: "Tampa", business_zip: "33602", incorporation_state: "FL", annual_sales_cents: 108_000_000, property_type: "Rent", seasonal: false };
+  const home = { home_street: "8 Palm Court", home_city: "Tampa", home_state: "FL", home_zip: "33606" };
   const three = { amount_cents: 6_000_000, use_of_funds: "A second van" };
 
   test("Your business until its answers are on the file", () => {
     expect(startStep(none)).toBe(2);
     expect(startStep({ ...none, answers: { ...two, credit_range: null } })).toBe(2);
+    // F2-C1: a file from before v19 opens on Your business for the new questions
+    for (const key of ["business_street", "business_city", "business_zip", "incorporation_state", "annual_sales_cents", "property_type", "seasonal"]) {
+      expect(startStep({ ...none, answers: { ...two, [key]: null } }), key).toBe(2);
+    }
   });
   test("then What you need, then Bank statements, then Review and sign once the numbers are in and every document reached us", () => {
     expect(startStep({ ...none, answers: two })).toBe(3);
     expect(startStep({ ...none, answers: { ...two, ...three } })).toBe(4);
     expect(startStep({ answers: { ...two, ...three }, detailsDone: true, documents: [{ status: "received" }, { status: "needed" }] })).toBe(4);
     expect(startStep({ answers: { ...two, ...three }, detailsDone: false, documents: [{ status: "received" }] })).toBe(4);
-    expect(startStep({ answers: { ...two, ...three }, detailsDone: true, documents: [{ status: "received" }, { status: "accepted" }] })).toBe(5);
+    expect(startStep({ answers: { ...two, ...three, ...home }, detailsDone: true, documents: [{ status: "received" }, { status: "accepted" }] })).toBe(5);
+    // F2-C1: the home address is part of step 4
+    expect(startStep({ answers: { ...two, ...three, ...home, home_zip: null }, detailsDone: true, documents: [{ status: "accepted" }] })).toBe(4);
   });
 });
 

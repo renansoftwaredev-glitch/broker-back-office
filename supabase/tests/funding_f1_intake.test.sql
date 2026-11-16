@@ -532,7 +532,7 @@ select is((select string_agg(a.action, ',' order by a.id) from audit_log a where
 
 set local role service_role;
 select lives_ok($$select public.link_application_answers(f, pg_temp.h('tok-nina'), 2, '{"legal_name": "Nina Bakery LLC", "dba": "Nina''s", "entity_type": "LLC",
-  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 1, "credit_range": "650-699",
+  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "has_advances": true, "advances": [{"lender": "Summit", "balance_cents": 100}], "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "650-699",
   "owners": [{"name": "Sam Lee", "email": "sam@example.test", "ownership_percent": 40}, {"name": "Kim Again", "email": "known@example.test", "ownership_percent": 5}]}') from fx$$,
   'step 2 is saved');
 reset role;
@@ -558,14 +558,14 @@ select is((select to_jsonb(k) - 'updated_at' from contacts k where first_name = 
 -- EN661 I-3 (a): at most 3 other owners made by the online application on a company, however many posts; m-3: the pack's states only
 set local role service_role;
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-nina'), 2, '{"legal_name": "Nina Bakery LLC", "entity_type": "LLC",
-  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 1, "credit_range": "650-699",
+  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "has_advances": true, "advances": [{"lender": "Summit", "balance_cents": 100}], "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "650-699",
   "owners": [{"name": "Ann One", "email": "ann@example.test", "ownership_percent": 20}, {"name": "Ben Two", "email": "ben@example.test", "ownership_percent": 20},
              {"name": "Cy Three", "email": "cy@example.test", "ownership_percent": 20}]}') from fx$q$, 'I-3: step 2 posted again with three more owners');
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-nina'), 2, '{"legal_name": "Nina Bakery LLC", "entity_type": "LLC",
-  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 1, "credit_range": "650-699",
+  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "has_advances": true, "advances": [{"lender": "Summit", "balance_cents": 100}], "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "650-699",
   "owners": [{"name": "Dot Four", "email": "dot@example.test", "ownership_percent": 20}]}') from fx$q$, 'and again with one more');
 select throws_ok($q$select public.link_application_answers(f, pg_temp.h('tok-nina'), 2, '{"legal_name": "Nina Bakery LLC", "entity_type": "LLC",
-  "industry": "Bakery", "state": "ZZ", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 1, "credit_range": "650-699", "owners": []}') from fx$q$,
+  "industry": "Bakery", "state": "ZZ", "started": "2023-09", "monthly_sales_cents": 4200000, "has_advances": true, "advances": [{"lender": "Summit", "balance_cents": 100}], "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "650-699", "owners": []}') from fx$q$,
   '22023', null, 'm-3: a state outside the pack''s list is refused');
 reset role;
 select is((select string_agg(k.first_name, ',' order by k.id) from contacts k, nina where k.company_id = (select company_id from contacts where id = nina.contact) and k.id <> nina.contact),
@@ -579,7 +579,7 @@ select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('to
   where k.email = 'pia@example.test'$q$, 'her continue email''s token');
 select lives_ok($q$select public.link_preferences_set(f, pg_temp.h('tok-pia'), false, true) from fx$q$, 'she turns other funding options off in the portal first');
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-pia'), 2, '{"legal_name": "Pia Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
-  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'then posts step 2');
+  "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "700-749", "owners": []}') from fx$q$, 'then posts step 2');
 reset role;
 select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.source), ',' order by c.channel, c.purpose, c.id) from consents c join contacts k on k.id = c.contact_id
            where k.email = 'pia@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')),
@@ -598,7 +598,7 @@ set local role service_role;
 select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-rue'), 'continue') from document_links l join contacts k on k.id = l.contact_id
   where k.email = 'rue@example.test'$q$, 'its continue email''s token');
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-rue'), 2, '{"legal_name": "Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
-  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'Rue posts step 2');
+  "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "700-749", "owners": []}') from fx$q$, 'Rue posts step 2');
 reset role;
 select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
            where k.email = 'rue@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), null, 'R2-I1: and her step 2 confirms none of the stranger''s boxes');
@@ -609,7 +609,7 @@ select is(pg_temp.submit('twice@example.test', 'tok-x', '{"texts": false}'), 'em
 select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-twice'), 'continue') from document_links l join contacts k on k.id = l.contact_id
   where k.email = 'twice@example.test'$q$, 'its continue email''s token');
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-twice'), 2, '{"legal_name": "Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
-  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'Tess posts step 2');
+  "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "700-749", "owners": []}') from fx$q$, 'Tess posts step 2');
 reset role;
 select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
            where k.email = 'twice@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), 'email:marketing:granted,voice:marketing:granted', 'R2-I1: only the box every submit ticked is confirmed');
@@ -641,7 +641,7 @@ update document_links l set contact_id = (select id from contacts where first_na
 alter table document_links enable trigger document_links_guard_update;
 set local role service_role;
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-moved'), 2, '{"legal_name": "Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
-  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'step 2 posted on the link, now Yon''s');
+  "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "700-749", "owners": []}') from fx$q$, 'step 2 posted on the link, now Yon''s');
 reset role;
 select is(coalesce((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
            where k.email = 'moved@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), '') || coalesce((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
@@ -652,7 +652,7 @@ reset role;
 insert into document_requests (client_id, link_id, kind, position, title) select f, dee_link, 'application', 32, 'Review and sign' from fx;
 set local role service_role;
 select lives_ok($$select public.link_application_answers(f, pg_temp.h('tok-pushed'), 2, '{"legal_name": "Typed Other Name LLC", "entity_type": "LLC", "industry": "Bakery",
-  "state": "FL", "started": "2020-01", "monthly_sales_cents": 1, "existing_advances": 0, "credit_range": "750 and up", "owners": []}') from fx$$, 'step 2 on a contact with a company');
+  "state": "FL", "started": "2020-01", "monthly_sales_cents": 1, "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "750 and up", "owners": []}') from fx$$, 'step 2 on a contact with a company');
 reset role;
 select is((select c.name from companies c join contacts k on k.company_id = c.id, fx where k.id = fx.dee), 'Dee Bakery LLC', 'C1: an existing company is never edited');
 select is((select string_agg(t.title, ',') from tasks t, fx where t.opportunity_id = fx.dee_deal and t.title like 'Check the business name%'),
@@ -660,7 +660,7 @@ select is((select string_agg(t.title, ',') from tasks t, fx where t.opportunity_
 update tasks t set done_at = now() from fx where t.opportunity_id = fx.dee_deal and t.engine_key = 'business_name:' || fx.dee_deal; -- R-m2: staff close it
 set local role service_role;
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-pushed'), 2, '{"legal_name": "Third Name LLC", "entity_type": "LLC", "industry": "Bakery",
-  "state": "FL", "started": "2020-01", "monthly_sales_cents": 1, "existing_advances": 0, "credit_range": "750 and up", "owners": []}') from fx$q$,
+  "state": "FL", "started": "2020-01", "monthly_sales_cents": 1, "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "750 and up", "owners": []}') from fx$q$,
   'I-3: step 2 posted again with another name');
 reset role;
 select is((select string_agg(t.title || ':' || (t.done_at is null), ',') from tasks t, fx where t.opportunity_id = fx.dee_deal and t.title like 'Check the business name%'),

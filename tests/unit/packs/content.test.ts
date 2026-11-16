@@ -109,10 +109,10 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s", (_key, p) => {
 
   // The 8 to 20 range is the field-count guideline from the Task 5 dispatch: practical packs, not every research field.
   // It is checked on the loaded (merged) pack, so an overlay's fields count together with its base's.
-  // Spec §5 (owner-approved) adds 12 fields to b2b's 14 for ai-agency. Spec §4.1 and §4.3 (owner-approved) add 38 fields to b2b's 14 for funding; Task F1-2a 3 more (spec §18.2).
+  // Spec §5 (owner-approved) adds 12 fields to b2b's 14 for ai-agency. Spec §4.1 and §4.3 (owner-approved) add 38 fields to b2b's 14 for funding; Task F1-2a 3 more (spec §18.2); Task F2-C1 21 more (F-2 spec §6.2).
   test("has 8 to 20 fields; dropdowns have options and other types have none", () => {
     expect(p.fields.length).toBeGreaterThanOrEqual(8);
-    expect(p.fields.length).toBeLessThanOrEqual({ "ai-agency": 26, funding: 55 }[p.key] ?? 20);
+    expect(p.fields.length).toBeLessThanOrEqual({ "ai-agency": 26, funding: 76 }[p.key] ?? 20);
     for (const f of p.fields) {
       const choice = f.type === "dropdown" || f.type === "multi-select";
       expect(Boolean(f.options?.length), `${f.key} options`).toBe(choice);
@@ -641,7 +641,7 @@ describe("funding and credit-repair packs", () => {
     expect(names("lender_programs").slice(7)).toEqual(["Portal Access and Test File", "Active", "Not a Fit", "Declined"]);
   });
 
-  test("funding: the 41 added fields (Task F1-2a's three among them), their types and objects, and the option lists", () => {
+  test("funding: the 62 added fields (Task F1-2a's three and Task F2-C1's 21 among them), their types and objects, and the option lists", () => {
     const p = pack("funding");
     const added = p.fields.slice(pack("b2b").fields.length);
     expect(added.map((f) => `${f.object}.${f.key}:${f.type}`)).toEqual(
@@ -653,10 +653,15 @@ describe("funding and credit-repair packs", () => {
        opportunity.nsfs_90d:number opportunity.negative_days_90d:number opportunity.positions:number opportunity.expected_funding_on:date opportunity.funded_on:date
        opportunity.funded_amount:money opportunity.net_disbursed:money opportunity.sba_deal:boolean opportunity.card_product:boolean opportunity.sba_form_159_done_on:date
        opportunity.renewal_check_on:date opportunity.dnb_found:boolean opportunity.experian_found:boolean opportunity.equifax_found:boolean opportunity.paydex:number
-       opportunity.intelliscore:number opportunity.equifax_business_score:number opportunity.dnb_report_on:date opportunity.experian_report_on:date opportunity.equifax_report_on:date`
+       opportunity.intelliscore:number opportunity.equifax_business_score:number opportunity.dnb_report_on:date opportunity.experian_report_on:date opportunity.equifax_report_on:date
+       company.business_street:text company.business_city:text company.business_state:dropdown company.business_zip:text company.location_phone:phone
+       company.incorporation_state:dropdown opportunity.annual_revenue_stated:money opportunity.monthly_card_sales_stated:money opportunity.property_type:dropdown
+       opportunity.property_current:boolean opportunity.property_payment:money opportunity.landlord_name:text opportunity.landlord_contact:text
+       opportunity.landlord_phone:phone opportunity.seasonal_business:boolean opportunity.renewal_of_deal:number contact.home_street:text contact.home_city:text
+       contact.home_state:dropdown contact.home_zip:text contact.home_phone:phone`
         .split(/\s+/),
     );
-    expect(added).toHaveLength(41);
+    expect(added).toHaveLength(62);
     const field = (k: string) => p.fields.find((f) => f.key === k)!;
     expect(field("purpose_of_funds").options).toEqual(["Business", "Personal"]);
     // The business products first, then the personal ones; FR36 and FR37 add their two after Equipment, the last business product.
@@ -1315,7 +1320,8 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
     const r5c3 = 1; // Task R5c-3: every pack (the shared appointment reminders: the booking's video link, D22 and C245)
     const r5d4 = JOB_ESTIMATE(p.key) ? 1 : 0; // Task R5d-4: the job-estimate packs (the On the way text, D23)
     const f12a = p.key === "funding" ? 1 : 0; // Task F1-2a: funding (Did not finish, needed_by, business_started_on, ownership_percent)
-    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405 + c200 + r5c3 + r5d4 + f12a); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    const f2c1 = p.key === "funding" ? 1 : 0; // Task F2-C1: funding (the application's new fields, F-2 spec §6.2)
+    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405 + c200 + r5c3 + r5d4 + f12a + f2c1); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
   }
 });
 

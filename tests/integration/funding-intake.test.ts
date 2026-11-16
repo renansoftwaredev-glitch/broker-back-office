@@ -24,6 +24,7 @@ import { portalView, resolveDocumentLink } from "@/lib/vault/link";
 import { openDataKey } from "@/lib/vault/server";
 import { Fixture, localAdmin, ok, superuserExec, superuserQuery } from "./db";
 import { fakeEmail, tick } from "./engine-fixture";
+import MORE from "../fixtures/funding/step2-more.json";
 
 const APP = "http://localhost:3100";
 const admin = localAdmin();
@@ -217,11 +218,15 @@ test("the secure details are sealed server-side, answered as the last 4, and nev
 
 test("step 2's answers are saved on the file; an answer the page would refuse is invalid", async () => {
   const link = (await resolveDocumentLink(admin, firstToken))!;
-  const answers = { legal_name: "Novak Bakery LLC", entity_type: "LLC", industry: "Bakery", state: "FL", started: "2023-09", monthly_sales_cents: 4_200_000, existing_advances: 0, credit_range: "700-749" };
+  const answers = { legal_name: "Novak Bakery LLC", entity_type: "LLC", industry: "Bakery", state: "FL", started: "2023-09", monthly_sales_cents: 4_200_000, credit_range: "700-749", ...MORE };
   const response = await answersRoute(json(`/d/${firstToken}/answers`, { step: 2, answers }), { params: Promise.resolve({ token: firstToken }) });
   expect([response.status, await response.json()]).toEqual([200, { ok: true }]);
   const deal = ok(await admin.from("opportunities").select("name, custom").eq("id", link.opportunityId!).single(), "read the deal");
   expect(deal).toMatchObject({ name: "Novak Bakery LLC", custom: { state: "FL", business_started_on: "2023-09-01", monthly_revenue_stated: 4_200_000 } });
+  // Task F2-C1 (§6.2): the new answers on the deal and the company the step made
+  expect(deal.custom).toMatchObject({ annual_revenue_stated: 50_400_000, property_type: "Rent", property_current: true, seasonal_business: false, existing_advances: 0 });
+  const firm = ok(await admin.from("contacts").select("companies(name, domain, custom)").eq("id", link.contactId).single(), "read the company");
+  expect(firm.companies).toMatchObject({ name: "Novak Bakery LLC", domain: null, custom: { business_street: "12 Harbor Way", business_city: "Tampa", business_state: "FL", business_zip: "33602", incorporation_state: "FL" } });
   const refused = await answersRoute(json(`/d/${firstToken}/answers`, { step: 2, answers: { ...answers, state: "XX" } }), { params: Promise.resolve({ token: firstToken }) });
   expect([refused.status, (await refused.json()).error]).toEqual([400, "invalid"]);
 });
@@ -237,12 +242,29 @@ test("the portal's reads: the application unfinished with its answers so far, wh
       answers: {
         legal_name: "Novak Bakery LLC", dba: null, entity_type: "LLC", industry: "Bakery", state: "FL", started: "2023-09", monthly_sales_cents: 4_200_000,
         existing_advances: 0, credit_range: "700-749", amount_cents: null, use_of_funds: null, needed_by: null, product: null,
+        // Task F2-C1: the new answers so far, to show again on step 2
+        business_street: "12 Harbor Way", business_city: "Tampa", business_zip: "33602", incorporation_state: "FL", annual_sales_cents: 50_400_000, property_type: "Rent",
+        property_current: true, seasonal: false, website: null, location_phone: null, advances: [], home_street: null,
       },
     },
     details: { asked: true, done: false, onFile: { ssn: true, itin: false, dob: false, ein: false } },
     footer: FOOTER,
   });
   expect(JSON.stringify(view)).not.toMatch(/6789|7890/); // no number, not even its last 4
+});
+
+// Task F2-C1 (§6.2): step 4 saves the applicant's home address on the link's own contact; the portal shows it again
+test("F2-C1: step 4's home address is saved on the link's contact and read back; a bad ZIP is invalid", async () => {
+  const link = (await resolveDocumentLink(admin, firstToken))!;
+  const home = { home_street: "8 Palm Court", home_city: "Tampa", home_state: "FL", home_zip: "33606", home_phone: "(813) 555-0123" };
+  const response = await answersRoute(json(`/d/${firstToken}/answers`, { step: 4, answers: home }), { params: Promise.resolve({ token: firstToken }) });
+  expect([response.status, await response.json()]).toEqual([200, { ok: true }]);
+  const contact = ok(await admin.from("contacts").select("custom").eq("id", link.contactId).single(), "read the contact");
+  expect(contact.custom).toMatchObject({ ...home, home_phone: "+18135550123" });
+  const view = await portalView(scopedDb(admin, clientId), link, firstToken);
+  expect(view.application.answers).toMatchObject({ ...home, home_phone: "+18135550123" });
+  const refused = await answersRoute(json(`/d/${firstToken}/answers`, { step: 4, answers: { ...home, home_zip: "336" } }), { params: Promise.resolve({ token: firstToken }) });
+  expect([refused.status, (await refused.json()).error]).toEqual([400, "invalid"]);
 });
 
 // Task F1-2e (EN665, EN667, EN673, C419): the boxes a new person ticked on step 1 wait in the held table; the emailed link's view shows them
@@ -265,7 +287,7 @@ test("F1-2e: the emailed link's view shows the held boxes; texts unticked throug
   expect(await held()).toEqual(["voice:marketing"]);
   expect((await portalView(scopedDb(admin, clientId), link, token)).consents).toMatchObject({ emailMarketing: { status: "granted" }, texts: { status: "revoked" } });
 
-  const answers = { legal_name: "Held Bakery LLC", entity_type: "LLC", industry: "Bakery", state: "FL", started: "2024-01", monthly_sales_cents: 1_000_000, existing_advances: 0, credit_range: "650-699" };
+  const answers = { legal_name: "Held Bakery LLC", entity_type: "LLC", industry: "Bakery", state: "FL", started: "2024-01", monthly_sales_cents: 1_000_000, credit_range: "650-699", ...MORE };
   const posted = await answersRoute(json(`/d/${token}/answers`, { step: 2, answers }), { params: Promise.resolve({ token }) });
   expect([posted.status, await posted.json()]).toEqual([200, { ok: true }]);
   expect(await held()).toEqual([]);
@@ -291,7 +313,7 @@ test("F1-2e I1: a no to other funding options takes both held marketing boxes; s
   expect([prefs.status, await prefs.json()]).toEqual([200, { ok: true }]);
   expect(await held()).toEqual([]); // texts granted from the portal, both marketing boxes revoked
 
-  const answers = { legal_name: "Ivy Florist LLC", entity_type: "LLC", industry: "Florist", state: "FL", started: "2024-02", monthly_sales_cents: 900_000, existing_advances: 0, credit_range: "700-749" };
+  const answers = { legal_name: "Ivy Florist LLC", entity_type: "LLC", industry: "Florist", state: "FL", started: "2024-02", monthly_sales_cents: 900_000, credit_range: "700-749", ...MORE };
   const posted = await answersRoute(json(`/d/${token}/answers`, { step: 2, answers }), { params: Promise.resolve({ token }) });
   expect([posted.status, await posted.json()]).toEqual([200, { ok: true }]);
   const rows = superuserQuery(

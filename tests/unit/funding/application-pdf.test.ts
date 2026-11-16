@@ -16,14 +16,25 @@ import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 // Task F1-2d (funding spec §12, §20): the application the applicant signs, composed by the server from the deal's current answers.
 
 const BUSINESS = "Trifecta Funding";
+const NO_HOME = { street: null, city: null, state: null, zip: null };
 const ANSWERS: ApplicationAnswers = {
-  business: { legalName: "Dee Bakery LLC", dba: "Dee's", entityType: "LLC", industry: "Bakery", state: "NY", startedOn: "2019-03-01", ein: "4321" },
+  business: {
+    legalName: "Dee Bakery LLC", dba: "Dee's", entityType: "LLC", industry: "Bakery", state: "NY", startedOn: "2019-03-01", ein: "4321",
+    address: { street: "40 Mott Street", city: "New York", state: "NY", zip: "10013" }, phone: "+12125550100", website: "deebakery.com", formedIn: "DE",
+  },
   owners: [
-    { name: "Dana Reyes", email: "dana@example.test", phone: "+12125550142", percent: 60, applicant: true, ssn: "1234", itin: null },
-    { name: "Sam Reyes", email: "sam@example.test", phone: null, percent: 40, applicant: false, ssn: null, itin: null },
+    {
+      name: "Dana Reyes", email: "dana@example.test", phone: "+12125550142", percent: 60, applicant: true, ssn: "1234", itin: null,
+      home: { street: "8 Elm Place", city: "Brooklyn", state: "NY", zip: "11201" }, homePhone: "+17185550123",
+    },
+    { name: "Sam Reyes", email: "sam@example.test", phone: null, percent: 40, applicant: false, ssn: null, itin: null, home: NO_HOME, homePhone: null },
   ],
   need: { amountCents: 6_000_000, product: "Term loan", useOfFunds: "A second oven", neededBy: "2026-12-01" },
-  stated: { monthlySalesCents: 4_200_000, existingAdvances: 1, creditRange: "650-699" },
+  stated: {
+    monthlySalesCents: 4_200_000, existingAdvances: 1, creditRange: "650-699", annualSalesCents: 50_400_000, cardSalesCents: 1_500_000, seasonal: false,
+    advances: [{ lender: "Summit Ridge Capital", balanceCents: 1_420_000, paymentCents: 38_900, every: "daily" }],
+  },
+  place: { type: "Rent", current: true, paymentCents: 450_000, landlord: "Mott Realty", landlordContact: "Ann Mott", landlordPhone: "+12125550199" },
 };
 
 // the text drawn on every page, as pdf-lib writes it (hex strings), decoded (as tests/unit/signing/document.test.ts reads it)
@@ -61,6 +72,44 @@ test("each part of §12, in order: the business, owners and shares, what you nee
   expect(text).toContain("Monthly sales, as you told us: $42,000.00");
   expect(text).toContain("Credit score range, as you told us: 650-699");
   expect(text.match(/Signature of /g)).toHaveLength(1); // one box, for the applicant
+});
+
+// Task F2-C1 (funding F-2 spec §6.2, §6.6): the new questions in the sections they belong to, in Trifecta's own words
+test("F2-C1: the address, phones, website, state formed, sales, place of business, seasonal and the advances listed", () => {
+  const text = lines();
+  const within = (heading: string, next: string) => text.slice(text.indexOf(heading), text.indexOf(next));
+  const business = within("The business", "Owners and shares");
+  expect(business).toContain("Business address: 40 Mott Street, New York, NY 10013");
+  expect(business).toContain("Business phone: (212) 555-0100");
+  expect(business).toContain("Website: deebakery.com");
+  expect(business).toContain("State where the business was formed: DE");
+  const owners = within("Owners and shares", "What you need");
+  expect(owners).toContain("Home address: 8 Elm Place, Brooklyn, NY 11201");
+  expect(owners).toContain("Home phone: (718) 555-0123");
+  expect(owners.match(/Home address/g)).toHaveLength(1); // another owner's only once given (F2-C2 asks them)
+  const told = within("What you told us", "Place of business");
+  expect(told).toContain("Sales in the last 12 months, as you told us: $504,000.00");
+  expect(told).toContain("Card sales in a typical month, as you told us: $15,000.00");
+  expect(told).toContain("Seasonal sales: No");
+  expect(told).toContain("Loan or advance: Summit Ridge Capital, $14,200.00 still owed, $389.00 Daily (business days)");
+  const place = within("Place of business", "Certification");
+  expect(place).toContain("Place of business: Rented");
+  expect(place).toContain("Payments up to date: Yes");
+  expect(place).toContain("Monthly rent or mortgage payment: $4,500.00");
+  expect(place).toContain("Landlord or mortgage company: Mott Realty (Ann Mott, (212) 555-0199)");
+  expect(claimProblems(text)).toEqual([]);
+});
+
+test("F2-C1: Neither asks nothing more; a mortgage reads as one; a row with no payment says only what is owed", () => {
+  const neither = lines({ ...ANSWERS, place: { type: "Neither", current: null, paymentCents: null, landlord: null, landlordContact: null, landlordPhone: null } });
+  expect(neither).toContain("Place of business: Neither");
+  expect(neither).not.toMatch(/Payments up to date|Monthly rent or mortgage payment|Landlord or mortgage company/);
+  const mortgage = lines({ ...ANSWERS, place: { ...ANSWERS.place, type: "Mortgage", current: false, landlord: "Harbor Bank", landlordContact: null, landlordPhone: null } });
+  expect(mortgage).toContain("Place of business: Has a mortgage");
+  expect(mortgage).toContain("Payments up to date: No");
+  expect(mortgage).toContain("Landlord or mortgage company: Harbor Bank\n");
+  const owed = lines({ ...ANSWERS, stated: { ...ANSWERS.stated, advances: [{ lender: "Cedar Funding", balanceCents: 500_000, paymentCents: null, every: null }] } });
+  expect(owed).toContain("Loan or advance: Cedar Funding, $5,000.00 still owed\n");
 });
 
 test("identity numbers read on file, ending 1234, and never a full number", async () => {
@@ -114,10 +163,11 @@ test("golden: these answers make exactly these bytes", async () => {
 
 test("missing answers read Not given; nothing is invented", () => {
   const empty: ApplicationAnswers = {
-    business: { legalName: null, dba: null, entityType: null, industry: null, state: null, startedOn: null, ein: null },
-    owners: [{ name: "Dana Reyes", email: null, phone: null, percent: null, applicant: true, ssn: null, itin: null }],
+    business: { legalName: null, dba: null, entityType: null, industry: null, state: null, startedOn: null, ein: null, address: NO_HOME, phone: null, website: null, formedIn: null },
+    owners: [{ name: "Dana Reyes", email: null, phone: null, percent: null, applicant: true, ssn: null, itin: null, home: NO_HOME, homePhone: null }],
     need: { amountCents: null, product: null, useOfFunds: null, neededBy: null },
-    stated: { monthlySalesCents: null, existingAdvances: null, creditRange: null },
+    stated: { monthlySalesCents: null, existingAdvances: null, creditRange: null, annualSalesCents: null, cardSalesCents: null, seasonal: null, advances: [] },
+    place: { type: null, current: null, paymentCents: null, landlord: null, landlordContact: null, landlordPhone: null },
   };
   const text = lines(empty);
   expect(text).toContain("Legal name: Not given");
@@ -125,6 +175,15 @@ test("missing answers read Not given; nothing is invented", () => {
   expect(text).toContain("Dana Reyes (applicant): share not given");
   expect(text).toContain("EIN: not on file");
   expect(text).not.toContain("Doing business as"); // an optional answer left out is not a line
+  // F2-C1 (§6.6): a deal from before v19 prints the new questions as Not given
+  for (const line of [
+    "Business address: Not given", "Business phone: Not given", "Website: Not given", "State where the business was formed: Not given", "Home address: Not given",
+    "Sales in the last 12 months, as you told us: Not given", "Card sales in a typical month, as you told us: Not given", "Seasonal sales: Not given",
+    "Place of business: Not given",
+  ]) {
+    expect(text, line).toContain(line);
+  }
+  expect(text).not.toMatch(/Home phone|Loan or advance:|Payments up to date/);
 });
 
 test("the answers are read from the deal, the applicant, the company's other owners and the numbers on file", () => {
@@ -133,10 +192,19 @@ test("the answers are read from the deal, the applicant, the company's other own
       custom: {
         entity_type: "LLC", industry: "Bakery", state: "NY", business_started_on: "2019-03-01", monthly_revenue_stated: 4_200_000, existing_advances: 1,
         credit_range_stated: "650-699", amount_requested: 6_000_000, use_of_funds: "A second oven", needed_by: "2026-12-01", product: "Term loan",
+        annual_revenue_stated: 50_400_000, monthly_card_sales_stated: 1_500_000, seasonal_business: false, property_type: "Rent", property_current: true,
+        property_payment: 450_000, landlord_name: "Mott Realty", landlord_contact: "Ann Mott", landlord_phone: "+12125550199",
+        advances_stated: [{ lender: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily", as_of: "2026-11-01" }],
       },
     },
-    applicant: { id: 11, first_name: "Dana", last_name: "Reyes", email: "dana@example.test", phone: "+12125550142", custom: { ownership_percent: 60 } },
-    company: { name: "Dee Bakery LLC", custom: { dba: "Dee's" } },
+    applicant: {
+      id: 11, first_name: "Dana", last_name: "Reyes", email: "dana@example.test", phone: "+12125550142",
+      custom: { ownership_percent: 60, home_street: "8 Elm Place", home_city: "Brooklyn", home_state: "NY", home_zip: "11201", home_phone: "+17185550123" },
+    },
+    company: {
+      name: "Dee Bakery LLC", domain: "deebakery.com",
+      custom: { dba: "Dee's", business_street: "40 Mott Street", business_city: "New York", business_state: "NY", business_zip: "10013", location_phone: "+12125550100", incorporation_state: "DE" },
+    },
     others: [
       { id: 12, first_name: "Sam", last_name: "Reyes", email: "sam@example.test", phone: null, custom: { ownership_percent: 40 } },
       { id: 13, first_name: "Pat", last_name: "Clerk", email: "pat@example.test", phone: null, custom: {} }, // not an owner: no share
