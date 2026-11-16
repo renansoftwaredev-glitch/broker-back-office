@@ -3,7 +3,7 @@ import { normalizePhone } from "@/lib/contacts/phone";
 import { toCents } from "@/lib/money";
 
 // The columns of a field_definitions row that validation needs; a database row fits.
-export type FieldDefinition = { key: string; type: string; options?: unknown; required?: boolean };
+export type FieldDefinition = { key: string; type: string; label?: string; options?: unknown; required?: boolean };
 
 export type CustomResult =
   | { ok: true; value: Record<string, unknown> }
@@ -13,6 +13,14 @@ type Parsed = { value: unknown } | { error: string };
 
 const emailSchema = z.email();
 const urlSchema = z.url({ protocol: /^https?$/ }); // never javascript: or data: links
+
+// C576 (EN899): the server's bound on each type that keeps typed text, whatever the browser sent. Definitions carry no maximum of their
+// own; text is one type for short answers and for GHL's large text, so it gets the long bound. The database refuses longer (CF001).
+const MAX_LENGTH: Record<string, number> = { text: 2000, email: 254, url: 2000 };
+// shortcut: a ZIP is known by its key ("zip", "home_zip", "zip_code"), there being no ZIP type; add one if clients name ZIP fields otherwise.
+const ZIP_KEY = /(^|_)zip(_?code)?$/;
+const ZIP = /^\d{5}(-\d{4})?$/;
+const named = (def: FieldDefinition) => def.label?.trim() || "This field";
 
 // Number or numeric string. Hex, exponents, NaN and Infinity are refused.
 function toNumber(raw: unknown): number | null {
@@ -34,8 +42,11 @@ function parseValue(def: FieldDefinition, raw: unknown): Parsed {
   const options = Array.isArray(def.options) ? def.options.filter((o): o is string => typeof o === "string") : [];
   const oneOf = { error: `Must be one of: ${options.join(", ")}` };
   const text = typeof raw === "string" ? raw.trim() : null;
+  const max = MAX_LENGTH[def.type];
+  if (max !== undefined && text !== null && [...text].length > max) return { error: `${named(def)} can be at most ${max} characters` };
   switch (def.type) {
     case "text":
+      if (text !== null && ZIP_KEY.test(def.key) && !ZIP.test(text)) return { error: `${named(def)} must be 5 digits, or ZIP+4 like 30309-1234` };
       return text === null ? { error: "Enter text" } : { value: text };
     case "number": {
       const n = toNumber(raw);

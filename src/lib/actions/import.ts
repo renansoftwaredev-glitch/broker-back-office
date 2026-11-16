@@ -21,7 +21,7 @@ export async function importCsvChunk(
   return attempt(async () => {
     const { data, supabase } = await begin(schema, { clientId, rows });
     const [{ data: defs, error: defsError }, known] = await Promise.all([
-      supabase.from("field_definitions").select("key, type, options, required").eq("client_id", data.clientId).eq("object", "contact"),
+      supabase.from("field_definitions").select("key, label, type, options, required").eq("client_id", data.clientId).eq("object", "contact"),
       clientTags(supabase, data.clientId),
     ]);
     if (defsError) throw dbFailure(defsError, "check the custom fields");
