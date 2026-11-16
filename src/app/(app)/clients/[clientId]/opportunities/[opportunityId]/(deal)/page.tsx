@@ -216,17 +216,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const noLive = <span className="meta">{DEMO_WORDS.noLive}</span>;
   const historyRows = rows(history, "load the history");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
-  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer] = await Promise.all([
-    timelineMessages(supabase, historyRows),
-    timelineSignings(supabase, clientId, historyRows),
-    // Task 35: the installments (they carry no deal) and repeating invoices behind the listed invoices
-    withPlanRows(supabase, invoiceList),
-    teamRead,
-    contractsRead,
-    bookingRead,
-    viewerRead,
-  ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);
   // Tradelines live on the funding pack's business credit deals (Task 14)
@@ -247,9 +236,19 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const lenderHubP = lenderDeal ? moduleOn(clientId, "lender_hub") : Promise.resolve(false);
   // The second round: each read starts as soon as what it needs is known, so the longest chain sets the time, not the sum of the steps.
   // The deal's lenders wait only for the plan, the readiness card only for the lenders (its chosen lender), the money only for the powers.
+  // Task P-1 (EN867): the timeline, the invoices' plans and the reads started at the top join this round, as none of it needs them.
   const powersP = vault ? getClientPowers(clientId) : null;
   const lendersP = vault ? lenderHubP.then((hub) => (hub ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null)) : null;
-  const [lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding] = await Promise.all([
+    // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
+    timelineMessages(supabase, historyRows),
+    timelineSignings(supabase, clientId, historyRows),
+    // Task 35: the installments (they carry no deal) and repeating invoices behind the listed invoices
+    withPlanRows(supabase, invoiceList),
+    teamRead,
+    contractsRead,
+    bookingRead,
+    viewerRead,
     lenderHubP,
     powersP,
     vault ? getClientTeam(clientId) : [],
