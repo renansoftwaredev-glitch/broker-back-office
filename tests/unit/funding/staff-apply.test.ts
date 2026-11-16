@@ -287,8 +287,8 @@ describe("F2-C1: the new questions on the staff form", () => {
       expect(file).toBeDefined();
       const fields = added();
       expect(fields.map((f) => f.object)).toEqual([...Array(6).fill("company"), ...Array(10).fill("opportunity"), ...Array(5).fill("contact")]);
-      const keys = new Set(fields.map(id));
-      expect(fields).toEqual(PACK.filter((f) => keys.has(id(f))));
+      // If a later pack version relabels one of these fields, copy the v19 list into this test; never edit the migration.
+      expect(fields).toEqual(PACK.slice(55, 76));
     });
 
     test("the staff form saves the new answers on that client, which it refused as an unknown field before", () => {
