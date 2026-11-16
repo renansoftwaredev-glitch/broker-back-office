@@ -2,7 +2,7 @@
 
 import { PenLine } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CLAUSES, initialsProblem, MAX_INITIALS } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -90,6 +90,14 @@ export function FeeAgreementSign({ requestId, disclosure, today, shown, headingC
   const [busy, setBusy] = useState(false);
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
+  // EN901 (M10): once signed, the page is drawn again without this stop; focus then goes to What you signed, which now holds the agreement
+  const done = useRef(false);
+  useEffect(
+    () => () => {
+      if (done.current) setTimeout(() => document.getElementById("file-signed")?.focus(), 0);
+    },
+    [],
+  );
 
   function stop(text: string, field: string | null) {
     setResult({ text, error: true });
@@ -118,6 +126,7 @@ export function FeeAgreementSign({ requestId, disclosure, today, shown, headingC
       return;
     }
     setResult({ text: LINK_COPY.agreementDone, error: false });
+    done.current = true;
     router.refresh(); // signed: the page draws What you signed again
   }
 
@@ -170,7 +179,7 @@ export function FeeAgreementSign({ requestId, disclosure, today, shown, headingC
               className="h-14 w-full min-w-0 border-0 border-b-[1.5px] border-current bg-transparent px-1 font-heading text-4xl italic outline-offset-2 aria-invalid:border-destructive"
             />
             <label htmlFor="agreement-name" className={`text-xs ${INK_SOFT}`}>
-              {LINK_COPY.signature}
+              {LINK_COPY.agreementFullName}
             </label>
           </div>
           <div className="flex flex-col">

@@ -47,6 +47,7 @@ export function LinkPanel(props: {
   product: string | null; // the deal's product field, to preset the application's product (FR29)
   canReview: boolean; // FR32: owners, admins and staff with the vault grant, who can open the files
   canSetFee?: boolean; // FX-0, FR59: owners, admins and staff with the money grant name the fee in the fee consent
+  agreement?: boolean; // F2-B (EN901, M4): a business funding deal, the only one the fee agreement is offered on
   links: LinkRow[];
   grants: GrantRow[];
   lenders?: Lender[]; // the client's lenders a lender-sharing box may name (Task 24)
@@ -174,6 +175,7 @@ function RequestForm({
   product,
   lenders = [],
   canSetFee = false,
+  agreement = false,
   onMade,
 }: {
   clientId: number;
@@ -186,6 +188,7 @@ function RequestForm({
   product: string | null;
   lenders?: Lender[];
   canSetFee?: boolean;
+  agreement?: boolean;
   onMade: (made: { path: string; documents: number }) => void;
 }) {
   const router = useRouter();
@@ -234,7 +237,7 @@ function RequestForm({
       }
       case "fee_terms": {
         // F2-B (§5.2 (b)): the fee agreement by default, its exact terms (the database gives it the agreement's own text)
-        if (text("link_fee_choice") !== "other") return { ...FEE_AGREEMENT_TERMS };
+        if (agreement && text("link_fee_choice") !== "other") return { ...FEE_AGREEMENT_TERMS };
         // FX-0: an amount in dollars as typed ("$1,500"), or a percent ("2.5" or "2.5%", to basis points) and what it is of; blank is
         // no figure, and a typed value that is not a figure goes as null, which the action names
         const typed = (name: string, kind: "money" | "share") => (text(name).trim() === "" ? undefined : toCents(cleanFigure(text(name), kind)));
@@ -325,7 +328,7 @@ function RequestForm({
             </label>
             {kinds.includes(kind) && (
               <div className="ml-6 flex flex-col gap-3">
-                <ScopeFields kind={kind} targets={targets} figures={figures} product={product} lenders={lenders} errorFor={(field) => kindError(kind, field)} />
+                <ScopeFields kind={kind} targets={targets} figures={figures} product={product} lenders={lenders} agreement={agreement} errorFor={(field) => kindError(kind, field)} />
                 <FormError id={`link-${kind}-error`} message={kindLevelError(kind)} />
               </div>
             )}
@@ -351,8 +354,9 @@ function RequestForm({
 // at Mark funded is it.
 // F2-B (§5.2 (b), §5.4): first the choice, the fee agreement (10% of the funded amount, Renan's own document, signed with the client's
 // initials) by default, or another fee with today's fields, on a fee text other than the agreement's.
-function FeeFields({ errorFor }: { errorFor: (field: string) => string | null }) {
+function FeeFields({ errorFor, agreement }: { errorFor: (field: string) => string | null; agreement: boolean }) {
   const [pick, setPick] = useState<"agreement" | "other">("agreement");
+  if (!agreement) return <OtherFee errorFor={errorFor} />; // EN901 (M4): off business funding, another fee only
   return (
     <>
       <fieldset className="flex flex-col gap-1">
@@ -415,6 +419,7 @@ function ScopeFields({
   figures,
   product,
   lenders,
+  agreement,
   errorFor,
 }: {
   kind: AuthKind;
@@ -422,6 +427,7 @@ function ScopeFields({
   figures: Partial<Record<Figure, number>>;
   product: string | null;
   lenders: Lender[];
+  agreement: boolean;
   errorFor: (field: string) => string | null;
 }) {
   // the client reads each chosen lender's name before ticking (Task 24); none to offer on a client without lenders
@@ -485,7 +491,7 @@ function ScopeFields({
         </>
       );
     case "fee_terms":
-      return <FeeFields errorFor={errorFor} />;
+      return <FeeFields errorFor={errorFor} agreement={agreement} />;
     case "share_summary":
       return (
         <>

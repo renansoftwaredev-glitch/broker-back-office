@@ -70,7 +70,16 @@ const forWhom = (askedBy: (string | null)[]) => {
 };
 
 /** The band's heading and one card per item still missing (received ones too: a person accepts them); null when nothing is missing. */
-export function missingBand(i: { first: string; missing: WantedItem[]; requests: BandRequest[]; stips: BandStip[]; timeZone: string; canAsk: boolean }): {
+// `canAskAgreement` (EN901, M7): the fee agreement's Ask is any member's on an open deal with a contact, with or without the lender hub
+export function missingBand(i: {
+  first: string;
+  missing: WantedItem[];
+  requests: BandRequest[];
+  stips: BandStip[];
+  timeZone: string;
+  canAsk: boolean;
+  canAskAgreement?: boolean;
+}): {
   heading: string;
   cards: BandCard[];
   askAll: AskAll | null;
@@ -153,12 +162,13 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
         : template === "documents_missing"
           ? { missing: String(waiting.length), total: String(listed.length) }
           : { stip: waiting.map((r) => liveStip(r.stipId)?.title ?? "").join(", "), count: String(waiting.length) };
-    const ask: Ask | null =
-      !i.canAsk || item.state === "received"
+    const ask: Ask | null = agreement
+      ? (i.canAskAgreement ?? i.canAsk)
+        ? { kind: "fee_agreement" }
+        : null
+      : !i.canAsk || item.state === "received"
         ? null
-        : agreement
-          ? { kind: "fee_agreement" }
-          : item.state === "asked" || item.state === "replace"
+        : item.state === "asked" || item.state === "replace"
           ? { kind: "remind", template, key: item.key, values }
           : toAsk.length > 0
             ? { kind: "stip", stipIds: toAsk, key: item.key }

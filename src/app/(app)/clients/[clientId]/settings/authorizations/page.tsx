@@ -57,6 +57,9 @@ export default async function AuthorizationSettingsPage({ params }: PageProps<"/
           <section key={kind} aria-labelledby={`authorization-${kind}`} className="card flex flex-col gap-3 p-5">
             <h2 id={`authorization-${kind}`} className="section-title">{AUTH_KIND_LABELS[kind]}</h2>
             <p className="meta">{list[0] ? `Version ${list[0].version} · ${published(list[0])}` : "Not published yet"}</p>
+            {kind === "fee_terms" && (
+              <p className="meta">{`A text published here is for Another fee.${agreement ? " The fee agreement has its own text, below." : ""}`}</p>
+            )}
             {kind === "fee_terms" && agreement && (
               <article aria-labelledby="authorization-fee-agreement" className="flex flex-col gap-1 rounded-md border bg-surface-2 px-4 py-3">
                 <h3 id="authorization-fee-agreement" className="font-medium">

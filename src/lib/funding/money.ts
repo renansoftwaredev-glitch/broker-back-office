@@ -228,7 +228,6 @@ export const MONEY_WORDS = {
   markFunded: "Mark funded",
   mark: "Mark this deal funded",
   markHint: "Check the figures against the lender's funding confirmation: they cannot be changed once the deal is marked funded.",
-  noAgreement: "No fee agreement is signed, so no fee line will be made. Ask {first} to sign it first.", // F2-B (§5.2 (b))
   // Task QF-2 (QA-1 F5): said first in the Mark funded panel, which holds the confirmation's upload
   confirmation: "Funding confirmation",
   confirmNeeded: "Mark funded needs the lender's funding confirmation first. Upload it here: it is kept in this deal's vault.",
@@ -330,3 +329,7 @@ export function payoutState(
   if (c.late_on !== null && today > c.late_on) return "late";
   return today >= c.due_on ? "due" : "not_due";
 }
+
+/** Mark funded's warning with no fee consent in force (F2-B, §5.2 (b); EN901, M6): the fee agreement on a business funding file, else plain words. */
+export const noFeeWarning = (business: boolean, first: string): string =>
+  business ? `No fee agreement is signed, so no fee line will be made. Ask ${first || "the client"} to sign it first.` : "No fee consent is in force, so no fee line will be made.";

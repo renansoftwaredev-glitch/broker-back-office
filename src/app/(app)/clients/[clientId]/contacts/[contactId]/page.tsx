@@ -79,7 +79,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
           getClientTeam(clientId),
           c.pack_key === FUNDING_PACK
             ? null
-            : supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+            : supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at, scope").match({ ...mine, contact_id: contactId }), // scope: EN901 (I1)
           loadReadiness(supabase, clientId, contactId, c.timezone),
         ])
       : null,

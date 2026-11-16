@@ -40,7 +40,7 @@ import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { GROWTH_WORDS } from "@/lib/funding/gaps";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
-import { feeFigures, markFundedState, MONEY_WORDS } from "@/lib/funding/money";
+import { feeFigures, markFundedState, MONEY_WORDS, noFeeWarning } from "@/lib/funding/money";
 import { choiceAction, clocks, declineWords, NO_DISCLOSURE_WORDS, OFFER_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments, signedCopies, unsignedOwners } from "@/lib/funding/submissions";
@@ -533,6 +533,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       product={typeof custom.product === "string" ? custom.product : null}
       canReview={!!powers?.vault}
       canSetFee={!!powers?.money}
+      agreement={pipelineKey === "business_funding" && client.pack_key === "funding"} // EN901 (M4): the fee agreement is business funding's
       figures={Object.fromEntries(
         (["monthly_revenue_stated", "annual_income_stated", "monthly_debt_stated"] as const).flatMap((key) => (Number.isSafeInteger(custom[key]) ? [[key, custom[key] as number]] : [])),
       )}
@@ -657,7 +658,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         confirmation={documents.find((d) => d.class === "funding_confirmation" && d.status === "stored")?.file_name ?? null}
         prefill={mark.prefill}
         // F2-B (§5.2 (b)): no fee consent in force, so Mark funded makes no fee line (money holders only read the consent's terms)
-        noFee={powers?.money && link && link.feeScope === null ? MONEY_WORDS.noAgreement.replace("{first}", contact?.first_name?.trim() || "the client") : null}
+        noFee={powers?.money && link && link.feeScope === null ? noFeeWarning(pipelineKey === "business_funding", contact?.first_name?.trim() ?? "") : null}
       />
     ),
   };

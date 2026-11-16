@@ -51,3 +51,9 @@ export function initialsProblem(initials: string): boolean {
   const t = initials.trim();
   return Array.from(t).length < 1 || Array.from(t).length > MAX_INITIALS || !PRINTABLE.test(t) || !/\p{L}/u.test(t);
 }
+
+/**
+ * EN901 (M5): a link still applies while it asks the application and that is not signed yet: step 5 then holds the fee agreement, and only
+ * once it does not (on an open file) does the agreement's own Sign stop show. The portal page and the sign route read this one rule.
+ */
+export const stillApplying = (application: { asked: boolean; signed: boolean }): boolean => application.asked && !application.signed;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
-import { CLAUSES, FEE_AGREEMENT_BODY, initialsProblem, isAgreementScope } from "@/lib/funding/fee-agreement";
+import { CLAUSES, FEE_AGREEMENT_BODY, initialsProblem, isAgreementScope, stillApplying } from "@/lib/funding/fee-agreement";
 import { feeAgreementPdf } from "@/lib/funding/fee-agreement-pdf";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
@@ -49,7 +49,8 @@ const WORDS: Record<string, string> = {
 const refuse = (error: string, status: number) => linkReply({ error, message: WORDS[error] ?? WORDS.RETRY }, status);
 
 type Box = { id: number; kind: string; status: string; authorization_kind: string | null; scope: unknown; authorization_texts: { title: string; body: string } | null };
-type Signed = { request_id: number | null; signer_id?: number; email?: string; reused?: boolean };
+// `signed` (EN901, M1): the agreement was signed and only its grant is still to write
+type Signed = { request_id: number | null; signer_id?: number; email?: string; reused?: boolean; signed?: boolean };
 // F2-B: the link's fee agreement request: the agreement's text and its exact terms (the database holds the two together)
 const isAgreement = (b: Box) => b.authorization_kind === "fee_terms" && isAgreementScope(b.scope) && b.authorization_texts?.body === FEE_AGREEMENT_BODY;
 const POINTS = CLAUSES.length;
@@ -100,14 +101,15 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     const initials = parsed.data.initials ?? [];
     const initialled = initials.length === POINTS && !initials.some(initialsProblem);
     const who = caller(request);
-    const applying = rows.some((r) => r.kind === "application" && r.status !== "done");
+    const app = rows.find((r) => r.kind === "application");
+    const applying = stillApplying({ asked: app !== undefined, signed: app?.status === "done" }); // EN901 (M5): the page's own rule
     if (!applying && !agreement && boxes.some(isAgreement)) return refuse("SIGNED", 409); // the agreement signed, and no application left
     if (agreement && !applying) {
       if (ticked.size !== 1 || !ticked.has(agreement.id)) return refuse("BOXES", 400);
       if (!initialled) return refuse("INITIALS", 400);
       const disclosure = await portalDisclosure(db, link.business);
       if (parsed.data.shown !== shownHash([...CLAUSES], disclosure.lines)) return refuse("CHANGED", 409);
-      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who });
+      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who, alone: true });
       return refusal ?? linkReply({ done: "signed" });
     }
     // a box the page cannot say in full, or shows no words for (C441: its words are kept with the signature), is never signed with
@@ -153,7 +155,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     for (const box of needed.filter((b) => b !== agreement)) await authorize(db, token, box.id, who);
     // F2-B: the fee agreement before the application's own signature, so a retry finds it done and signs the application alone
     if (agreement) {
-      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who });
+      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who, alone: false });
       if (refusal) return refusal;
     }
     // the signer's token: made here, its hash the signer's one working link for a day, the token itself never leaving this request
@@ -208,6 +210,8 @@ async function authorize(db: ScopedDb, token: string, requestId: number, who: Ca
  * their name and the day, hash first (link_fee_agreement_sign reuses an unsigned request of the same bytes, else the document is begun,
  * sealed and stored as a contract on the deal, purpose fee_agreement), a signer token the server mints and never sends, signing's own
  * consent (the portal's disclosure) and sign steps; then the fee_terms grant through link_authorize, unchanged. A refusal, else null.
+ * EN901: signed before but its grant never written (M1), only the grant is written now; with the client's agreement already in force (M2),
+ * the press with the application goes on without it (`alone` false), and the agreement's own press is answered as already signed.
  */
 async function signAgreement(
   db: ScopedDb,
@@ -215,15 +219,20 @@ async function signAgreement(
   token: string,
   link: { business: string; timeZone: string },
   requestId: number,
-  { name, initials, disclosure, who }: { name: string; initials: string[]; disclosure: { version: number; lines: string[] }; who: Caller },
+  { name, initials, disclosure, who, alone }: { name: string; initials: string[]; disclosure: { version: number; lines: string[] }; who: Caller; alone: boolean },
 ): Promise<Response | null> {
   const doc = await feeAgreementPdf({ business: link.business, name, initials, date: dateSignedText(new Date(), link.timeZone) });
   const sha256 = sha256Hex(doc.bytes);
   const sign = (documentId: number | null) =>
     db.rpc("link_fee_agreement_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(sha256), p_page_count: doc.pages });
   let answer = await sign(null);
+  if (answer.error?.message === "already signed" && !alone) return null;
   if (answer.error) return refused(answer.error);
   let made = answer.data as Signed;
+  if (made.signed) {
+    await authorize(db, token, requestId, who);
+    return null;
+  }
   if (made.request_id === null) {
     const documentId = await storeOriginal(db, admin, token, doc.bytes, "link_fee_agreement_begin");
     answer = await sign(documentId);

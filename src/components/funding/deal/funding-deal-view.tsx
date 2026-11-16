@@ -178,6 +178,7 @@ export function FundingDealView(p: {
     stips: bandStips,
     timeZone,
     canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
+    canAskAgreement: p.deal.contactId !== null && p.deal.status === "open", // EN901 (M7)
   });
   // the application's one record (C433): the signing request the deal's contact signed; a staff-emailed one a later signature left live (C428)
   const applications = x?.applications ?? [];

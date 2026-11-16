@@ -26,8 +26,6 @@ import type { ActionResult } from "./result";
 const NOT_IN_FORCE = "This authorization is no longer in force, so there is nothing to revoke.";
 // FX-0 (FR59): the fee in a fee consent is chosen by someone who may set the client's fee (the database's CR007)
 const FEE_MONEY_ONLY = "Only owners, admins and staff with money access set the client's fee. Leave Fee terms out, or ask one of them.";
-// F2-B (§5.2 (b)): "Another fee" takes a fee text that is not the agreement's; the database refuses with these words (FN011)
-const NO_OTHER_FEE_TEXT = "No other fee text is published. Publish one in Settings › Authorizations first.";
 
 // Staff type these and the client reads them (FC32): no promise, no tool name.
 const claims = (text: string, ctx: z.RefinementCtx) => {
@@ -176,7 +174,8 @@ const createSchema = z
           class: z.enum(LINK_CLASSES, { error: "Choose a type" }),
           // Task F1-2b (§14.2, §14.3): the catalogue's item it asks for, so an upload meets what the file is missing; never the identity
           // numbers, which are given on their secure step, not uploaded
-          item_key: z.string().refine((key) => key !== "details" && isItemKey(key), "Choose an item from the list, or none").optional(),
+          // F2-B (EN901, M12): nor the fee agreement, which is signed on its own request, never uploaded
+          item_key: z.string().refine((key) => key !== "details" && key !== "fee_agreement" && isItemKey(key), "Choose an item from the list, or none").optional(),
         }),
       )
       .max(LINK_MAX_ITEMS),
@@ -212,9 +211,10 @@ export async function createDocumentLink(input: {
       const { data: texts, error } = await supabase.from("authorization_texts").select("kind").eq("client_id", data.client_id);
       if (error) throw dbFailure(error, "check the authorization texts");
       const published = new Set((texts ?? []).map((t) => t.kind));
-      // F2-B: the fee agreement brings its own text (made on first use)
+      // F2-B: a fee box's text is the database's to choose (the agreement's own, made on first use, else another fee's or FN011); EN901 (M8):
+      // a member without the money grant does not read another fee's text, and the database answers them (CR007)
       const missing = data.authorizations.flatMap((item, i) =>
-        published.has(item.kind) || (item.kind === "fee_terms" && isAgreementScope(item.scope))
+        published.has(item.kind) || item.kind === "fee_terms"
           ? []
           : [[`authorizations.${i}.kind`, `Publish the ${AUTH_KIND_LABELS[item.kind]} text first, under Settings, Authorizations.`]],
       );
@@ -261,7 +261,6 @@ export async function createDocumentLink(input: {
     });
     if (error?.code === "22023") throw fail("The link could not be made. Check the deal, the contact and each authorization's details, then try again.");
     if (error?.code === "CR007") throw fail(FEE_MONEY_ONLY);
-    if (error?.code === "FN011") throw fail(NO_OTHER_FEE_TEXT);
     if (error) throw dbFailure(error, "make the link");
     const link = await issueDocumentLink(scopedDb(createAdminSupabase(), data.client_id), linkId, expiresAt);
     if (link === null) throw fail("The link could not be made, so it was turned off. Try again."); // EN154
@@ -307,7 +306,8 @@ export async function reviewDocumentRequest(input: { id: number; status: "accept
 }
 
 const revokeSchema = z.object({ id: recordId(), note: z.string().trim().max(300, "Use 300 characters or fewer") });
-const GRANT_COLUMNS = "id, client_id, contact_id, kind, status, revokes_id, captured_at";
+// scope (EN901, I1): a fee consent's sort, the fee agreement's or another fee's, which FR25 now reads
+const GRANT_COLUMNS = "id, client_id, contact_id, kind, status, revokes_id, captured_at, scope";
 
 // Records the client's revocation of an authorization. Only a grant still in force (FR25): revoking one a later revocation already
 // withdrew would withdraw every grant given since. The database refuses it too.
@@ -326,6 +326,8 @@ export async function revokeAuthorization(input: { id: number; note: string }): 
     if (!inForce(grant, revocations ?? [])) throw fail(NOT_IN_FORCE);
     const { data: id, error: revokeError } = await supabase.rpc("authorization_revoke", { p_authorization_id: grant.id, p_note: data.note });
     if (revokeError?.code === "22023") throw fail(NOT_IN_FORCE);
+    // EN901 (M8): another fee's consent is money: only a holder of the money grant records its revocation
+    if (revokeError?.code === "CR007") throw fail("Only owners, admins and staff with money access record a change to the client's fee.");
     if (revokeError) throw dbFailure(revokeError, "revoke the authorization");
     return { ok: true, data: { id } };
   });
@@ -337,8 +339,9 @@ const dealOnly = z.object({ opportunity_id: recordId(), copy: z.boolean().option
 
 // A token of its own for an open link of the deal, shown once (a token row, so any link sent before keeps working); on a demo client only,
 // which sends nothing (G5): the person opens the client's page themselves (spec §16).
+const DEMO_ONLY = "Copy link is for demo clients. Send the email instead.";
 async function copyPath(clientId: number, linkId: number): Promise<string> {
-  if (!(await getDemoClient(clientId))) throw fail("Copy link is for demo clients. Send the email instead.");
+  if (!(await getDemoClient(clientId))) throw fail(DEMO_ONLY);
   const { token, hash } = newLinkToken();
   const { error } = await scopedDb(createAdminSupabase(), clientId).rpc("link_token_add", { p_link_id: linkId, p_token_hash: hash, p_reason: "staff" });
   if (error) throw dbFailure(error, "make a link to copy");
@@ -353,16 +356,21 @@ async function copyPath(clientId: number, linkId: number): Promise<string> {
 export async function askFeeAgreement(input: { opportunity_id: number; copy?: boolean }): Promise<ActionResult<{ link: string | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(dealOnly, input);
+    // EN901 (M11): Copy link is a demo client's only, checked before anything is asked
+    let clientId: number | null = null;
+    if (data.copy) {
+      const { data: deal, error: readError } = await supabase.from("opportunities").select("client_id").eq("id", data.opportunity_id).maybeSingle();
+      if (readError) throw dbFailure(readError, "read the deal");
+      if (!deal) throw fail("Deal not found.");
+      if (!(await getDemoClient(deal.client_id))) throw fail(DEMO_ONLY);
+      clientId = deal.client_id;
+    }
     const { data: linkId, error } = await supabase.rpc("fee_agreement_ask", { p_opportunity_id: data.opportunity_id });
     // its refusals are plain words: no contact, already signed, not an open business funding file
     if (error?.code === "22023") throw fail(error.message);
     if (error?.code === "42501") throw fail("Deal not found.");
     if (error) throw dbFailure(error, "ask for the fee agreement");
-    if (!data.copy) return { ok: true, data: { link: null as string | null } };
-    const { data: deal, error: readError } = await supabase.from("opportunities").select("client_id").eq("id", data.opportunity_id).maybeSingle();
-    if (readError) throw dbFailure(readError, "read the deal");
-    if (!deal) throw fail("Deal not found.");
-    return { ok: true, data: { link: await copyPath(deal.client_id, linkId) } };
+    return { ok: true, data: { link: clientId === null ? null : await copyPath(clientId, linkId) } };
   });
 }
 
