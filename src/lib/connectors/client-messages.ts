@@ -44,7 +44,8 @@ const GIVEN = new Set(["received", "accepted", "done"]); // I15: received counts
 
 /** Whether an approved {link} message still goes, and the values it fills at send; else why it skips itself (I15). */
 export function approvedState(template: TemplateKey, facts: MessageItems): { skip: string } | { values: Record<string, string> } {
-  // F2-A0 (funding spec §5.2 h): the two offer emails go on a won or lost deal and ask for no item
+  // F2-A0 (funding spec §5.2 h): the two offer emails go on a won or lost deal and ask for no item. Fix round 1 (EN882, M2): they carry no
+  // link, so the send never reads their items or calls this today; the rule is kept here, with the other skips, for when one does
   const offer = CLIENT_TEMPLATES[template].content_class === "offer";
   if (facts.link_off) return { skip: "LINK_OFF" };
   if (!facts.deal_open && !offer) return { skip: "DEAL_CLOSED" };
