@@ -69,3 +69,12 @@ export function freshnessDays(docType: string, pursued: boolean): number | null 
   if (GUIDANCE_DOCS.includes(docType)) return 90;
   return docType === "regulation" ? 180 : null;
 }
+
+// Task 8 fix round 1 (ruling T8-a: spec §7.2, §7.3 win over the plan): a link-only or excluded document is never fetched. We keep its title,
+// link and our note only, so the fetch job ends on it without a request, a licence check that leaves it link only queues none, and Check again
+// is neither offered nor taken for it.
+export const neverFetched = (licenceStatus: string): boolean => licenceStatus === "link_only" || licenceStatus === "excluded";
+
+/** "Check again" (review M-6): a document with an address whose licence check is recorded and in force, and that may be fetched at all. */
+export const mayFetchAgain = (d: { hasUrl: boolean; reviewed: boolean; licenceStatus: string; revoked: boolean; expired: boolean }): boolean =>
+  d.hasUrl && d.reviewed && !neverFetched(d.licenceStatus) && !d.revoked && !d.expired;

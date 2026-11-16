@@ -616,27 +616,32 @@ export type KnowledgeItemView = {
 
 export const KNOWLEDGE_LIST_MAX = 100;
 
-// Spec §16.1: the items the caller reads (shared ones and their agency's, row-level security), those without a licence check first, then the
-// newest reviewed, at most KNOWLEDGE_LIST_MAX, with how many there are; the funders for the filters and the add form; and whether the caller
-// is the platform owner, who alone adds and reviews shared items (GR030).
-export async function loadKnowledgeView(supabase: Supabase, today = new Date().toISOString().slice(0, 10)) {
-  const [found, funders, operator] = await Promise.all([
-    supabase
-      .from("grant_knowledge_items")
-      .select(
-        "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)",
-        { count: "exact" },
-      )
+const KNOWLEDGE_COLUMNS =
+  "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)";
+
+// Spec §16.1: the client's agency's items and the shared ones (fix round 1, M-7: never another agency of the caller's; row-level security
+// as well), those without a licence check first, then the newest reviewed, then the excluded ones (M-9: nobody acts on them), at most
+// KNOWLEDGE_LIST_MAX, with how many there are; the funders for the filters and the add form; and whether the caller is the platform owner,
+// who alone adds and reviews shared items (GR030).
+export async function loadKnowledgeView(supabase: Supabase, agencyId: number, today = new Date().toISOString().slice(0, 10)) {
+  const items = (excluded: boolean) => {
+    const q = supabase.from("grant_knowledge_items").select(KNOWLEDGE_COLUMNS, { count: "exact" }).or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`);
+    return (excluded ? q.eq("licence_status", "excluded") : q.neq("licence_status", "excluded"))
       .order("reviewed_at", { ascending: false, nullsFirst: true })
       .order("id", { ascending: false })
       .limit(KNOWLEDGE_LIST_MAX)
-      .then((r) => ({ items: rows(r, "load the knowledge items"), total: r.count ?? 0 })),
+      .then((r) => ({ items: rows(r, "load the knowledge items"), total: r.count ?? 0 }));
+  };
+  const [kept, excluded, funders, operator] = await Promise.all([
+    items(false),
+    items(true),
     supabase.from("grant_funders").select("id, name").order("name").order("id").then((r) => rows(r, "load the funders")),
     supabase.rpc("is_platform_owner").then(({ data, error }) => {
       if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);
       return data === true;
     }),
   ]);
+  const found = { items: [...kept.items, ...excluded.items].slice(0, KNOWLEDGE_LIST_MAX), total: kept.total + excluded.total };
   return {
     items: found.items.map((i): KnowledgeItemView => ({
       id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, scope: i.scope, funder: one(i.funder)?.name ?? null, publisher: i.publisher,

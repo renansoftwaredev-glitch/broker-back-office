@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { checkWords, DOC_TYPE_WORDS, headlineParts, isFetchFailure, LICENCE_WORDS, SECTION_KIND_WORDS } from "@/lib/grants/knowledge/words";
+import { CHECK_WORDS, checkWords, DOC_TYPE_WORDS, headlineParts, isFetchFailure, LICENCE_WORDS, SECTION_KIND_WORDS } from "@/lib/grants/knowledge/words";
 
-// Phase 3 Task 8 (ruling T7-h): one table of a document check's code to words. "Could not re-check on <date>" only for a fetch that failed;
-// blocked_terms, save_failed and the parse codes have their own words.
+// Phase 3 Task 8 (ruling T7-h): one table of a document check's code to words, CHECK_WORDS. "Could not re-check on <date>" only for a fetch
+// that failed once a version exists, "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, save_failed and the parse
+// codes have their own words.
 const DAY = "Nov 16, 2026";
 
 describe("checkWords", () => {
@@ -10,33 +11,39 @@ describe("checkWords", () => {
   const FETCH_FAILED = ["not_https", "bad_url", "port_not_allowed", "host_not_allowed", "redirect_not_allowed", "too_many_redirects", "private_address",
     "unreachable", "network", "timeout", "tls_error", "too_large", "http_404", "http_403", "http_500", "http_503", "http_418"];
 
-  it.each(FETCH_FAILED)("%s is a failed fetch: Could not re-check on the day, with why", (code) => {
+  it.each(FETCH_FAILED)("%s is a failed fetch: Could not re-check on the day, or Could not fetch before a version exists, with why", (code) => {
     expect(isFetchFailure(code)).toBe(true);
-    expect(checkWords(code, DAY)).toMatch(/^Could not re-check on Nov 16, 2026 \(.+\)$/);
+    expect(checkWords(code, DAY, true)).toMatch(/^Could not re-check on Nov 16, 2026 \(.+\)$/);
+    expect(checkWords(code, DAY, false)).toMatch(/^Could not fetch on Nov 16, 2026 \(.+\)$/);
+  });
+
+  it("CHECK_WORDS is the one table: every named fetch failure is in it, marked as one", () => {
+    for (const code of FETCH_FAILED.filter((c) => !/^http_(418|5)/.test(c))) expect(CHECK_WORDS[code]?.[0], code).toBe(true);
+    for (const code of ["blocked_terms", "save_failed", "no_text", "source_not_approved"]) expect(CHECK_WORDS[code]?.[0], code).toBe(false);
   });
 
   it("says why in words", () => {
-    expect(checkWords("http_404", DAY)).toBe("Could not re-check on Nov 16, 2026 (the page was not found)");
-    expect(checkWords("http_502", DAY)).toBe("Could not re-check on Nov 16, 2026 (the site had a server error)");
-    expect(checkWords("tls_error", DAY)).toBe("Could not re-check on Nov 16, 2026 (the site's security certificate was refused)");
-    expect(checkWords("host_not_allowed", DAY)).toBe("Could not re-check on Nov 16, 2026 (its site is not a government site or an approved source)");
+    expect(checkWords("http_404", DAY, true)).toBe("Could not re-check on Nov 16, 2026 (the page was not found)");
+    expect(checkWords("http_502", DAY, true)).toBe("Could not re-check on Nov 16, 2026 (the site had a server error)");
+    expect(checkWords("tls_error", DAY, false)).toBe("Could not fetch on Nov 16, 2026 (the site's security certificate was refused)");
+    expect(checkWords("host_not_allowed", DAY, true)).toBe("Could not re-check on Nov 16, 2026 (its site is not a government site or an approved source)");
   });
 
   it("blocked_terms, save_failed and the parse codes are not failed fetches", () => {
     for (const code of ["blocked_terms", "save_failed", "no_text", "too_many_pages", "too_many_chars", "unsupported_type", "pdf_locked", "pdf_invalid",
       "pdf_unreadable", "pdf_scanner", "parse_crashed", "parse_timeout", "docx_zip", "docx_macro", "source_not_approved"]) {
       expect(isFetchFailure(code), code).toBe(false);
-      expect(checkWords(code, DAY), code).not.toMatch(/Could not re-check/);
+      expect(checkWords(code, DAY, true), code).not.toMatch(/Could not/);
     }
-    expect(checkWords("blocked_terms", DAY)).toBe("Not fetched: this site's terms allow manual use only (Nov 16, 2026)");
-    expect(checkWords("no_text", DAY)).toBe("Fetched, but no readable text (Nov 16, 2026)");
-    expect(checkWords("docx_macro", DAY)).toBe("Fetched, but the file could not be read (Nov 16, 2026)");
-    expect(checkWords("save_failed", DAY)).toBe("Fetched, but it could not be saved. It is tried again shortly (Nov 16, 2026)");
+    expect(checkWords("blocked_terms", DAY, false)).toBe("Not fetched: this site's terms allow manual use only (Nov 16, 2026)");
+    expect(checkWords("no_text", DAY, true)).toBe("Fetched, but no readable text (Nov 16, 2026)");
+    expect(checkWords("docx_macro", DAY, true)).toBe("Fetched, but the file could not be read (Nov 16, 2026)");
+    expect(checkWords("save_failed", DAY, true)).toBe("Fetched, but it could not be saved. It is tried again shortly (Nov 16, 2026)");
   });
 
   it("a good check needs no line; an unknown code is shown as it is", () => {
-    for (const code of [null, "ok", "not_modified"]) expect(checkWords(code, DAY)).toBeNull();
-    expect(checkWords("something_new", DAY)).toBe("Last checked on Nov 16, 2026 (something_new)");
+    for (const code of [null, "ok", "not_modified"]) expect(checkWords(code, DAY, true)).toBeNull();
+    expect(checkWords("something_new", DAY, true)).toBe("Last checked on Nov 16, 2026 (something_new)");
   });
 });
 

@@ -15,7 +15,8 @@ import { SelectField, TextField } from "@/components/text-field";
 import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { dayIn, plural } from "@/lib/format";
-import { type KnowledgeItemView, loadKnowledgeView } from "@/lib/grants/data";
+import { KNOWLEDGE_LIST_MAX, type KnowledgeItemView, loadKnowledgeView } from "@/lib/grants/data";
+import { mayFetchAgain, neverFetched } from "@/lib/grants/knowledge/licence";
 import { type KnowledgeHit, knowledgeQuery, searchKnowledge } from "@/lib/grants/knowledge/search";
 import {
   checkWords, DOC_TYPE_WORDS, EXPIRED_WORDS, headlineParts, LICENCE_WORDS, REVOKED_WORDS, SECTION_KIND_WORDS, TERM_TIPS, WAITING_WORDS,
@@ -61,11 +62,13 @@ function Hit({ hit, day }: { hit: KnowledgeHit; day: (iso: string) => string }) 
       </p>
       {hit.heading && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Section: {hit.heading}</p>}
       {hit.headline ? (
-        <Headline text={hit.headline} />
+        <>
+          <Headline text={hit.headline} />
+          {/* spec §7.2: an open licence's quote is shown with its attribution (fix round 1, I-2) */}
+          {hit.attribution && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Attribution: {hit.attribution}</p>}
+        </>
       ) : (
-        <p className="text-sm text-muted-foreground">
-          {hit.licenceStatus === "link_only" ? "Link only: no text from this document is stored or shown." : "No text from this section is shown here."} Open the official page to read it.
-        </p>
+        <p className="text-sm text-muted-foreground">No text from this section is shown here. Open the official page to read it.</p>
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
         {hit.licenceStatus && <LicenceChip status={hit.licenceStatus} />}
@@ -80,11 +83,14 @@ function Hit({ hit, day }: { hit: KnowledgeHit; day: (iso: string) => string }) 
 
 // The Knowledge page (spec §7.4, §15.6, §16.1, §16.3; F4): the official documents and playbooks, searched by their words. One primary action,
 // Search: its words and filters live in the address (public documents, never personal data). A result shows its text only as far as its
-// licence allows (the database's headline), with its licence, retrieval date and official page; a superseded one only when asked, with what
-// replaced it. The documents list shows each one's licence state and freshness ("Could not re-check on <date>" for a failed fetch, ruling
-// T7-h), its official page as the source and a mirror only as an unofficial one. Owners and admins add a source, which waits for its licence
-// review (its owners and admins are told), record the licence check (a shared document: the platform owner only) and check a document again.
-// Every member of the client reads the page; funding clients only (404 otherwise), the locked page without the grant desk.
+// licence allows (the database's headline, with an open licence's attribution), with its licence, retrieval date and official page; a
+// superseded one only when asked, with what replaced it; a status line tells a screen reader how many were found. The documents list shows
+// each one's licence state and freshness ("Could not re-check on <date>" for a failed fetch once a version exists, "Could not fetch on
+// <date>" before, ruling T7-h), its official page as the source and a mirror only as an unofficial one; a link-only or excluded document only
+// its title, link and our note (it is never fetched or searched, ruling T8-a). Owners and admins add a source, which waits for its licence
+// review (its owners and admins are told), record the licence check (a shared document: the platform owner only) and check again a document
+// whose licence is in force. The page keeps to the client's agency: its own documents and the shared ones (fix round 1, M-7). Every member of
+// the client reads it; funding clients only (404 otherwise), the locked page without the grant desk.
 export default async function KnowledgePage({ params, searchParams }: PageProps<"/clients/[clientId]/grants/knowledge">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -92,7 +98,10 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const { q, values, filters, filtered } = knowledgeQuery(await searchParams);
   const supabase = await createServerSupabase();
-  const [view, hits] = await Promise.all([loadKnowledgeView(supabase), q ? searchKnowledge(supabase, q, filters) : null]);
+  const [view, hits] = await Promise.all([
+    loadKnowledgeView(supabase, client.agency_id),
+    q ? searchKnowledge(supabase, q, { ...filters, agencyId: client.agency_id }) : null,
+  ]);
   const base = `/clients/${client.id}/grants/knowledge`;
   const day = (iso: string) => dayIn(iso, client.timezone);
   // an agency's document: its owners and admins; a shared one: the platform owner (GR030)
@@ -136,7 +145,8 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
             </SelectField>
             <SelectField label="Licence" id="knowledge-licence" name="licence" defaultValue={values.licence}>
               <option value="">Any licence</option>
-              {Object.entries(LICENCE_WORDS).filter(([value]) => value !== "excluded").map(([value, words]) => <option key={value} value={value}>{words.label}</option>)}
+              {/* link-only and excluded documents are never searched (ruling T8-a) */}
+              {Object.entries(LICENCE_WORDS).filter(([value]) => !neverFetched(value)).map(([value, words]) => <option key={value} value={value}>{words.label}</option>)}
             </SelectField>
             <SelectField label="Funder" id="knowledge-funder" name="funder" defaultValue={values.funder} hint="Its documents and those of the bodies above it.">
               <option value="">Any funder</option>
@@ -153,6 +163,10 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
           </div>
         </details>
       </Form>
+      {/* fix round 1 (M-8): what the search found, said to a screen reader; the line stays on the page, so each new result is announced */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {hits ? (hits.length === 0 ? `Nothing found for “${q}”.` : `${plural(hits.length, "section")} found for “${q}”.`) : ""}
+      </p>
 
       {hits && hits.length === 0 && (
         <EmptyState icon={SearchX} title="Nothing found.">
@@ -182,7 +196,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
           // under Add a source, a rule keeps the form apart from the first document
           <ul className={`flex flex-col${admin ? " border-t" : ""}`} aria-label="Documents">
             {view.items.map((i) => {
-              const check = i.lastCheckedAt ? checkWords(i.lastCheckCode, day(i.lastCheckedAt)) : null;
+              const check = i.lastCheckedAt ? checkWords(i.lastCheckCode, day(i.lastCheckedAt), i.retrievedAt !== null) : null;
               const waiting = !i.reviewed && i.licenceStatus !== "excluded";
               return (
                 <li key={i.id} id={`knowledge-item-${i.id}`} tabIndex={-1} aria-label={i.title}
@@ -212,7 +226,8 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                       Read on an unofficial mirror: <SourceLink href={i.mirrorUrl}>{host(i.mirrorUrl)}</SourceLink>
                     </p>
                   )}
-                  {i.sourceUrl && (
+                  {/* a reviewed link-only or excluded document is never fetched, so it has no freshness (ruling T8-a); one waiting for its check may be */}
+                  {i.sourceUrl && (waiting || !neverFetched(i.licenceStatus)) && (
                     <p className="text-sm text-muted-foreground">
                       {i.retrievedAt ? `Retrieved ${day(i.retrievedAt)}` : "Not fetched yet"}
                       {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{` · ${check}`}</span>}
@@ -230,14 +245,16 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                   {waiting && !mayChange(i) && admin && i.ownerAgencyId === null && (
                     <p className="text-sm text-muted-foreground">The platform owner records the licence check of a shared document.</p>
                   )}
-                  {!waiting && admin && i.sourceUrl && i.licenceStatus !== "excluded" && <RecheckButton clientId={client.id} itemId={i.id} title={i.title} />}
+                  {admin && mayFetchAgain({ hasUrl: i.sourceUrl !== null, reviewed: i.reviewed, licenceStatus: i.licenceStatus, revoked: i.revoked, expired: i.expired }) && (
+                    <RecheckButton clientId={client.id} itemId={i.id} title={i.title} />
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
         {view.total > view.items.length && (
-          <p className="meta">Showing {plural(view.items.length, "document")} of {view.total}: those waiting for review, then the newest.</p>
+          <p className="meta">Showing the first {KNOWLEDGE_LIST_MAX} documents. Search to find others.</p>
         )}
       </Section>
     </div>

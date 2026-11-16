@@ -14,13 +14,14 @@ function db(result: { data: unknown; error: { code?: string } | null }) {
 const ROW = {
   section_id: 9, heading: "Cost sharing", headline: "\u0002Cost\u0003 sharing is not required.", item_id: 3, title: "Uniform guidance", version_label: "2024",
   licence_status: "public_domain_us_gov", source_url: "https://www.hhs.gov/guide.pdf", retrieved_at: "2026-11-15T10:00:00Z", superseded_by_title: null, data_origin: "live",
+  attribution_text: null,
 };
 
 describe("searchKnowledge", () => {
   it("sends only the filters given, as the function's keys", async () => {
     const { client, calls } = db({ data: [], error: null });
-    await searchKnowledge(client, "  cost sharing ", { funderId: 4, sectionKinds: ["eligibility"], docTypes: [], includeSuperseded: false, limit: 5 });
-    expect(calls).toEqual([{ fn: "grant_knowledge_search", args: { p_query: "cost sharing", p_filters: { funder_id: 4, section_kind: ["eligibility"] }, p_limit: 5 } }]);
+    await searchKnowledge(client, "  cost sharing ", { agencyId: 3, funderId: 4, sectionKinds: ["eligibility"], docTypes: [], includeSuperseded: false, limit: 5 });
+    expect(calls).toEqual([{ fn: "grant_knowledge_search", args: { p_query: "cost sharing", p_filters: { agency_id: 3, funder_id: 4, section_kind: ["eligibility"] }, p_limit: 5 } }]);
     await searchKnowledge(client, "x", { opportunityId: 2, assistanceListing: "10.080", licenceStatuses: ["link_only"], scope: "funder", includeSuperseded: true });
     expect(calls[1]!.args).toEqual({
       p_query: "x", p_limit: 20,
@@ -29,12 +30,13 @@ describe("searchKnowledge", () => {
   });
 
   it("reads each row as a section hit", async () => {
-    const { client } = db({ data: [ROW, { ...ROW, section_id: 10, headline: null, superseded_by_title: "New guide", data_origin: "fixture" }], error: null });
+    const { client } = db({ data: [ROW, { ...ROW, section_id: 10, headline: null, superseded_by_title: "New guide", data_origin: "fixture", attribution_text: "Example, CC BY 4.0" }], error: null });
     expect(await searchKnowledge(client, "cost sharing")).toEqual([
       { kind: "section", id: 9, title: "Uniform guidance", heading: "Cost sharing", versionLabel: "2024", headline: "\u0002Cost\u0003 sharing is not required.",
-        licenceStatus: "public_domain_us_gov", sourceUrl: "https://www.hhs.gov/guide.pdf", retrievedAt: "2026-11-15T10:00:00Z", supersededBy: null, dataOrigin: "live" },
+        licenceStatus: "public_domain_us_gov", sourceUrl: "https://www.hhs.gov/guide.pdf", retrievedAt: "2026-11-15T10:00:00Z", supersededBy: null, dataOrigin: "live", attribution: null },
       { kind: "section", id: 10, title: "Uniform guidance", heading: "Cost sharing", versionLabel: "2024", headline: null,
-        licenceStatus: "public_domain_us_gov", sourceUrl: "https://www.hhs.gov/guide.pdf", retrievedAt: "2026-11-15T10:00:00Z", supersededBy: "New guide", dataOrigin: "fixture" },
+        licenceStatus: "public_domain_us_gov", sourceUrl: "https://www.hhs.gov/guide.pdf", retrievedAt: "2026-11-15T10:00:00Z", supersededBy: "New guide", dataOrigin: "fixture",
+        attribution: "Example, CC BY 4.0" },
     ]);
   });
 

@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { officialUrl } from "@/lib/grants/knowledge/fetch";
-import { freshnessDays, LICENCE_USES } from "@/lib/grants/knowledge/licence";
+import { freshnessDays, LICENCE_USES, mayFetchAgain, neverFetched } from "@/lib/grants/knowledge/licence";
 import { DOC_TYPE_WORDS, SECTION_KIND_WORDS, THIRD_PARTY_WORDS } from "@/lib/grants/knowledge/words";
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -16,12 +16,15 @@ import type { ActionResult } from "./result";
 // writer checks the caller's role (an agency's item: its owner or admin, GR004; a shared item: the platform owner, GR030) and the licence's
 // Needs (GR032, GR045); these check the fields first, so a person reads which one is missing, and say each refusal in the house words, read by
 // its code. A recorded licence check queues the item's fetch (fetch_official_document, dedupe fetch_doc:<id>), as "Check again" does: the job
-// queue is the service role's, so it is reached only after the member's own session wrote or read the item.
+// queue is the service role's, so it is reached only after the member's own session wrote or read the item. Fix round 1: a link-only or
+// excluded document is never fetched (ruling T8-a); Check again takes only a document whose licence check is in force (M-6); and an item is
+// this client's only when it is shared or the client's agency's own (M-7), as the page lists them.
 
 const NOT_FOUND = "This knowledge item was not found. Open Knowledge again.";
 const QUEUE_FAILED = "The licence check was saved, but the document's fetch could not be queued. Choose Check again.";
 const NOT_ALLOWED = "This cannot be recorded as given. Open Knowledge again and check each field.";
 const PLAIN_URL = "Use a plain https address, such as https://www.nsf.gov/policies/pappg.jsp";
+const NOT_FETCHED_AGAIN = "Only a document whose licence check is recorded and in force, and that is not link only, is fetched again.";
 
 // The client's agency through row-level security, with the grant desk on its plan.
 async function clientAgency(supabase: Supabase, clientId: number): Promise<number> {
@@ -30,6 +33,18 @@ async function clientAgency(supabase: Supabase, clientId: number): Promise<numbe
   if (!data) throw fail("This client was not found.");
   await requireModule(clientId, "grant_desk");
   return data.agency_id;
+}
+
+// The item through row-level security, when it is this client's: shared, or the client's agency's own. Anything else is not found.
+async function clientItem(supabase: Supabase, agencyId: number, id: number) {
+  const { data, error } = await supabase
+    .from("grant_knowledge_items")
+    .select("id, owner_agency_id, source_url, licence_status, reviewed_at, revoked_at, licence_expires_on")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw dbFailure(error, "read the knowledge item");
+  if (!data || (data.owner_agency_id !== null && data.owner_agency_id !== agencyId)) throw fail(NOT_FOUND);
+  return data;
 }
 
 async function queueFetch(clientId: number, itemId: number): Promise<number> {
@@ -130,12 +145,13 @@ const reviewSchema = z
   });
 
 // The licence check (spec §7.2). The open licence's scope is every use or none (the form sends it so); licensed and permission_on_file are an
-// agency's own items only (the form offers them there; 22023 otherwise). Then the document is fetched, so the text its licence allows is stored.
+// agency's own items only (the form offers them there; 22023 otherwise). Then the document is fetched, so the text its licence allows is stored;
+// a check that leaves it link only fetches nothing (ruling T8-a).
 export async function reviewKnowledgeItem(input: z.input<typeof reviewSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(reviewSchema, input);
     const { client_id: clientId, id, ...licence } = data;
-    await clientAgency(supabase, clientId);
+    const item = await clientItem(supabase, await clientAgency(supabase, clientId), id);
     const { error } = await supabase.rpc("grant_knowledge_item_review", {
       p_id: id,
       p: { ...licence, licence_basis: licence.licence_basis ?? null, licence_reference: licence.licence_reference ?? null,
@@ -144,9 +160,7 @@ export async function reviewKnowledgeItem(input: z.input<typeof reviewSchema>): 
     if (error?.code === "P0002") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(NOT_ALLOWED);
     if (error) throw dbFailure(error, "record the licence check"); // GR032, GR045, GR004, GR030 in their own words
-    const { data: item, error: readError } = await supabase.from("grant_knowledge_items").select("source_url").eq("id", id).maybeSingle();
-    if (readError) throw dbFailure(readError, "read the knowledge item");
-    if (item?.source_url) {
+    if (item.source_url && !neverFetched(licence.licence_status)) {
       try {
         await queueFetch(clientId, id);
       } catch (cause) {
@@ -166,7 +180,7 @@ const excludeSchema = z.strictObject({ client_id: recordId(), id: recordId(), re
 export async function excludeKnowledgeItem(input: z.input<typeof excludeSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(excludeSchema, input);
-    await clientAgency(supabase, data.client_id);
+    await clientItem(supabase, await clientAgency(supabase, data.client_id), data.id);
     const { error } = await supabase.rpc("grant_knowledge_item_exclude", { p_id: data.id, p_reason: data.reason });
     if (error?.code === "P0002") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw invalid({ reason: "Say why in up to 1,000 characters" });
@@ -182,7 +196,7 @@ const idSchema = z.strictObject({ client_id: recordId(), id: recordId() });
 export async function revokeKnowledgeItem(input: z.input<typeof idSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(idSchema, input);
-    await clientAgency(supabase, data.client_id);
+    await clientItem(supabase, await clientAgency(supabase, data.client_id), data.id);
     const { error } = await supabase.rpc("grant_knowledge_item_revoke", { p_id: data.id });
     if (error?.code === "P0002") throw fail(NOT_FOUND);
     if (error) throw dbFailure(error, "record the withdrawn licence");
@@ -223,18 +237,17 @@ export async function savePlaybook(input: z.input<typeof playbookSchema>): Promi
 // ---------------------------------------------------------------- Check again
 
 // "Check again" (owners and admins): the document is fetched again now. The member's own session checks the role and reads the item first
-// (row-level security: shared items and the agency's own); only then is the fetch queued. A playbook has no page, and an excluded item is
-// never fetched.
+// (row-level security; shared or the client's agency's own); only then is the fetch queued. Only a document with a page whose licence check
+// is recorded and in force, and that is not link only or excluded, is fetched again (M-6, ruling T8-a), as the page offers it.
 export async function recheckKnowledgeItem(input: z.input<typeof idSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(idSchema, input);
-    await clientAgency(supabase, data.client_id);
+    const agencyId = await clientAgency(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
-    const { data: item, error } = await supabase.from("grant_knowledge_items").select("id, source_url, licence_status").eq("id", data.id).maybeSingle();
-    if (error) throw dbFailure(error, "read the knowledge item");
-    if (!item) throw fail(NOT_FOUND);
-    if (!item.source_url) throw fail("A playbook has no page to fetch.");
-    if (item.licence_status === "excluded") throw fail("This item is excluded, so it is never fetched.");
+    const item = await clientItem(supabase, agencyId, data.id);
+    const today = new Date().toISOString().slice(0, 10);
+    if (!mayFetchAgain({ hasUrl: item.source_url !== null, reviewed: item.reviewed_at !== null, licenceStatus: item.licence_status, revoked: item.revoked_at !== null,
+                         expired: item.licence_expires_on !== null && item.licence_expires_on < today })) throw fail(NOT_FETCHED_AGAIN);
     try {
       await queueFetch(data.client_id, item.id);
     } catch (cause) {

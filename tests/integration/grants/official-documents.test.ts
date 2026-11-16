@@ -5,7 +5,9 @@
 // (link only) and an address the tables refuse each end as the spec says. Fix round 1: a refused address and any other fetch failure no
 // retry can change are recorded on the item and end the job done; only a transient failure (5xx, 408, 429, network, timeout) is retried;
 // the item's code names the parse result; a version that was not read is fetched in full again. Fix round 2: a host a source marked
-// manual_only lists is blocked_terms, a .gov one too. The official_documents source is approved for the run.
+// manual_only lists is blocked_terms, a .gov one too. The official_documents source is approved for the run. Task 8 fix round 1 (ruling
+// T8-a, spec §7.2, §7.3): a link-only document (a state page, the Cornell mirror) is never requested and gets no version; a version whose
+// text was kept out by its licence is fetched in full once the licence lets us store it (I-2's twin, review I-1), so the search then quotes it.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
@@ -15,7 +17,7 @@ import { fetchOfficialDocument } from "@/lib/grants/jobs/fetch-official-document
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
-import { localAdmin, ok, superuserExec, superuserQuery } from "../db";
+import { localAdmin, ok, removeUser, signedInMember, superuserExec, superuserQuery } from "../db";
 import { type OfficialDocsMock, startOfficialDocsMock } from "../mocks/official-docs";
 
 const admin = localAdmin();
@@ -24,7 +26,7 @@ const NOFO = new Uint8Array(readFileSync("tests/fixtures/grants/docs/nofo-sectio
 const PAGE_URL = `https://www.grants.gov/search-results-detail/${STAMP}`;
 const NOFO_URL = `https://www.nsf.gov/${STAMP}/nofo.pdf`;
 const STATE_URL = `https://www.energy.ca.gov/${STAMP}/notice.pdf`;
-const ORG_URL = `https://www.example.org/${STAMP}/plan.pdf`; // on no allowlist
+const ORG_URL = `https://www.fs.fed.us/${STAMP}/plan.pdf`; // a federal host (public domain) that is on no allowlist
 const CORNELL_URL = `https://www.law.cornell.edu/${STAMP}/cfr.html`; // on official_documents' list (the unofficial mirror)
 const ECFR_URL = `https://www.ecfr.gov/${STAMP}/part-200.html`; // a .gov host official_documents also lists
 const WORD_URL = `https://www.nsf.gov/${STAMP}/form.doc`;
@@ -37,6 +39,9 @@ let grantId = 0;
 let registrationJob = 0;
 let before: { approved_at: string | null; approved_by: string | null; automation: string | null } = { approved_at: null, approved_by: null, automation: null };
 let nofoId = 0;
+const LICENSED_URL = `https://www.nsf.gov/${STAMP}/licensed.html`;
+const MEMBER = `t7-${STAMP}@example.com`;
+let agencyId = 0;
 
 const sha = (v: string | Uint8Array) => createHash("sha256").update(v).digest("hex");
 const work = async () => {
@@ -100,6 +105,12 @@ afterAll(async () => {
   superuserExec(`delete from public.grant_jobs where kind = 'fetch_official_document' and (payload ->> 'opportunity_id' = '${grantId}' or payload ->> 'note' = '${STAMP}'
                  or (payload ->> 'item_id')::bigint in (select id from public.grant_knowledge_items where opportunity_id = ${grantId}))`);
   superuserExec(`delete from public.grant_opportunities where source_key = 'grants_gov' and source_id = '${STAMP}'`); // its items, versions and sections go with it
+  if (agencyId) {
+    superuserExec(`delete from public.grant_jobs where kind = 'fetch_official_document'
+                   and (payload ->> 'item_id')::bigint in (select id from public.grant_knowledge_items where owner_agency_id = ${agencyId})`);
+    superuserExec(`delete from public.agencies where id = ${agencyId}`); // its licensed item, versions and sections go with it
+  }
+  await removeUser(admin, MEMBER);
   superuserExec(`update public.grant_sources set approved_at = ${sql(before.approved_at)}, approved_by = ${sql(before.approved_by)}, automation = ${sql(before.automation)}
                  where key = 'official_documents'`);
 });
@@ -148,19 +159,17 @@ it("a page that needs JavaScript ends no_text, named so on the item, and its tex
   expect(await sections(version!.id)).toEqual([]);
 });
 
-it("an attachment on a host outside FEDERAL_DOMAINS is link only: its sections keep hashes and no text", async () => {
+it("an attachment on a host outside FEDERAL_DOMAINS is link only: never requested, no version, its job done (ruling T8-a)", async () => {
   const state = await item(STATE_URL);
-  expect(state.licence_status).toBe("link_only");
-  const [version] = await versions(state.id);
-  expect(version).toMatchObject({ text_status: "read", text_stored: false, text_hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
-  const parts = await sections(version!.id);
-  expect(parts).toHaveLength(8);
-  expect(parts.every((s) => s.text === null && /^[0-9a-f]{64}$/.test(s.section_hash))).toBe(true);
+  expect(state).toMatchObject({ licence_status: "link_only", current_version_id: null, last_check_code: null });
+  expect(await versions(state.id)).toEqual([]);
+  expect(requested(`/${STAMP}/notice.pdf`)).toEqual([]);
+  expect(await job(`fetch_doc:${state.id}`)).toEqual({ status: "done", last_error_code: null });
 });
 
 it("an attachment on a host on no allowlist records host_not_allowed and its job ends done, with nothing requested (I1)", async () => {
   const org = await item(ORG_URL);
-  expect(org).toMatchObject({ last_check_code: "host_not_allowed", current_version_id: null });
+  expect(org).toMatchObject({ licence_status: "public_domain_us_gov", last_check_code: "host_not_allowed", current_version_id: null });
   expect(await job(`fetch_doc:${org.id}`)).toEqual({ status: "done", last_error_code: null });
   expect(requested(`/${STAMP}/plan.pdf`)).toEqual([]);
 });
@@ -263,20 +272,51 @@ it("a version that cannot be saved is recorded as save_failed and retried (M5)",
 it("a host a manual_only source lists is blocked_terms, a .gov one too: recorded, the job done, nothing requested (fix round 2)", async () => {
   const cornell = await item(CORNELL_URL);
   const ecfr = await item(ECFR_URL);
-  expect([cornell.last_check_code, ecfr.last_check_code]).toEqual(["ok", "ok"]); // read while official_documents allowed automation
-  const sent = [requested(`/${STAMP}/cfr.html`).length, requested(`/${STAMP}/part-200.html`).length];
+  // the Cornell mirror is not a federal host, so its item is link only and never requested (ruling T8-a)
+  expect([cornell.licence_status, cornell.last_check_code, requested(`/${STAMP}/cfr.html`).length]).toEqual(["link_only", null, 0]);
+  expect(ecfr.last_check_code).toBe("ok"); // read while official_documents allowed automation
+  const sent = requested(`/${STAMP}/part-200.html`).length;
   superuserExec("update public.grant_sources set automation = 'manual_only' where key = 'official_documents'");
   try {
-    await fetchAgain(cornell.id);
     await fetchAgain(ecfr.id);
   } finally {
     superuserExec("update public.grant_sources set automation = 'allowed' where key = 'official_documents'");
   }
-  for (const i of [cornell, ecfr]) {
-    expect(await job(`fetch_doc:${i.id}`)).toEqual({ status: "done", last_error_code: null });
-  }
-  expect([(await item(CORNELL_URL)).last_check_code, (await item(ECFR_URL)).last_check_code]).toEqual(["blocked_terms", "blocked_terms"]);
-  expect([requested(`/${STAMP}/cfr.html`).length, requested(`/${STAMP}/part-200.html`).length]).toEqual(sent);
+  expect(await job(`fetch_doc:${ecfr.id}`)).toEqual({ status: "done", last_error_code: null });
+  expect((await item(ECFR_URL)).last_check_code).toBe("blocked_terms");
+  expect(requested(`/${STAMP}/part-200.html`)).toHaveLength(sent);
+});
+
+it("a version whose text the licence kept out is fetched in full once the licence allows store, and the search then quotes it (Task 8 I-1)", async () => {
+  agencyId = ok(await admin.from("agencies").insert({ name: `T7 ${STAMP}` }).select("id").single(), "add an agency").id;
+  page(`/${STAMP}/licensed.html`, "<html><body><p>Rural water partners share the costs of the pilot.</p></body></html>");
+  docs.pages.set(`/${STAMP}/licensed.html`, { ...docs.pages.get(`/${STAMP}/licensed.html`)!, etag: '"l1"' });
+  // an agency's licensed document whose agreement lets us summarize it but not store its text
+  superuserExec(`insert into public.grant_knowledge_items (owner_agency_id, scope, doc_type, title, source_url, licence_status, licence_basis, licence_reference,
+                   licence_scope, licence_expires_on, evidence_label, reviewed_by, reviewed_at, data_origin, retrieved_from)
+                 values (${agencyId}, 'global', 'policy_guide', 'Licensed pilot guide ${STAMP}', '${LICENSED_URL}', 'licensed', 'Agreement 9', 'Contract 9',
+                   '{summarize}', '2099-01-01', 'verified', gen_random_uuid(), now(), 'live', 'https://www.nsf.gov')`);
+  const licensed = await item(LICENSED_URL);
+  await fetchAgain(licensed.id);
+  const [kept] = await versions(licensed.id);
+  expect(kept).toMatchObject({ text_status: "read", text_stored: false, etag: '"l1"' });
+  expect((await sections(kept!.id)).every((s) => s.text === null)).toBe(true);
+
+  superuserExec(`update public.grant_knowledge_items set licence_scope = '{store,quote,summarize,model_processing}' where id = ${licensed.id}`);
+  await fetchAgain(licensed.id);
+  // the stored state did not match the licence, so no conditional header: a 304 would have kept the text out
+  expect(requested(`/${STAMP}/licensed.html`).at(-1)).toEqual({ path: `/${STAMP}/licensed.html`, ifNoneMatch: null, ifModifiedSince: null });
+  const [stored, ...more] = await versions(licensed.id);
+  expect(more).toEqual([]);
+  expect(stored).toMatchObject({ id: kept!.id, text_stored: true });
+  expect((await sections(stored!.id)).map((s) => s.text).join(" ")).toContain("Rural water partners share the costs");
+
+  const member = await signedInMember(admin, agencyId, MEMBER, "staff");
+  const hits = ok(await member.client.rpc("grant_knowledge_search", { p_query: "rural water partners", p_filters: { agency_id: agencyId } }), "search");
+  expect(hits.map((h) => [h.title, h.headline?.includes("\u0002") ?? false])).toEqual([[`Licensed pilot guide ${STAMP}`, true]]);
+  // once text and licence agree, the next check asks with the ETag again
+  await fetchAgain(licensed.id);
+  expect(requested(`/${STAMP}/licensed.html`).at(-1)).toMatchObject({ ifNoneMatch: '"l1"' });
 });
 
 it("before the platform owner approves the source, nothing is fetched and the check records source_not_approved", async () => {

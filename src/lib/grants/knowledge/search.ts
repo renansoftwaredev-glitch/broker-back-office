@@ -8,6 +8,7 @@ import type { Database, Json } from "@/lib/database.types";
 import { DOC_TYPE_WORDS, LICENCE_WORDS, SECTION_KIND_WORDS } from "./words";
 
 export type KnowledgeFilters = {
+  agencyId?: number | null; // only this agency's own items and the shared ones (fix round 1, M-7: the client's agency)
   funderId?: number | null; // the funder and its parents
   opportunityId?: number | null;
   assistanceListing?: string | null;
@@ -19,7 +20,8 @@ export type KnowledgeFilters = {
   limit?: number; // 20 by default, at most 100
 };
 
-// heading, versionLabel and dataOrigin beyond the plan's fields: a section's own heading, the document's version, and test data (F4)
+// heading, versionLabel and dataOrigin beyond the plan's fields: a section's own heading, the document's version, and test data (F4).
+// attribution (fix round 1, I-2): the credit line an open licence asks for, shown with any quote of it (spec §7.2).
 export type KnowledgeHit = {
   kind: "section" | "profile_item" | "award";
   id: number;
@@ -32,6 +34,7 @@ export type KnowledgeHit = {
   retrievedAt: string | null;
   supersededBy: string | null; // the title of the item that replaced this one
   dataOrigin: string;
+  attribution: string | null;
 };
 
 export const QUERY_MAX = 200;
@@ -42,7 +45,7 @@ export async function searchKnowledge(db: SupabaseClient<Database>, query: strin
   const f = filters;
   const p = Object.fromEntries(
     Object.entries({
-      funder_id: f.funderId, opportunity_id: f.opportunityId, assistance_listing: f.assistanceListing, scope: f.scope,
+      agency_id: f.agencyId, funder_id: f.funderId, opportunity_id: f.opportunityId, assistance_listing: f.assistanceListing, scope: f.scope,
       doc_type: f.docTypes?.length ? f.docTypes : null, section_kind: f.sectionKinds?.length ? f.sectionKinds : null,
       licence_status: f.licenceStatuses?.length ? f.licenceStatuses : null, include_superseded: f.includeSuperseded || null,
     }).filter(([, v]) => v !== null && v !== undefined),
@@ -61,6 +64,7 @@ export async function searchKnowledge(db: SupabaseClient<Database>, query: strin
     retrievedAt: r.retrieved_at,
     supersededBy: r.superseded_by_title,
     dataOrigin: r.data_origin,
+    attribution: r.attribution_text,
   }));
 }
 

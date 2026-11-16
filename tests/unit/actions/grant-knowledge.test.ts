@@ -26,8 +26,12 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   fake.allModulesOn(7);
   fake.ok("clients.select", { agency_id: 3 });
-  fake.ok("grant_knowledge_items.select", { id: 5, source_url: "https://www.ecfr.gov/current/title-2", licence_status: "public_domain_us_gov" });
+  fake.ok("grant_knowledge_items.select", ITEM);
 });
+
+// the item as the member's own session reads it: the client's agency's (3), reviewed and public domain
+const ITEM = { id: 5, owner_agency_id: 3, source_url: "https://www.ecfr.gov/current/title-2", licence_status: "public_domain_us_gov", reviewed_at: "2026-11-15T10:00:00Z",
+  revoked_at: null, licence_expires_on: null };
 
 test("addKnowledgeItem: the client's agency, the address as the tables store it, and its re-check interval", async () => {
   fake.ok("rpc.grant_knowledge_item_add", 5);
@@ -101,8 +105,21 @@ test("reviewKnowledgeItem: a fetch that cannot be queued says so; a playbook has
   queue.mockRejectedValueOnce(new Error("down"));
   expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The licence check was saved, but the document's fetch could not be queued. Choose Check again." });
   queue.mockClear();
-  fake.ok("grant_knowledge_items.select", { source_url: null });
+  fake.ok("grant_knowledge_items.select", { ...ITEM, source_url: null });
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("reviewKnowledgeItem: a check that leaves the item link only queues no fetch (ruling T8-a: link-only items are never fetched)", async () => {
   expect(await reviewKnowledgeItem({ ...PUBLIC_DOMAIN, licence_status: "link_only", licence_basis: "" })).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.all("rpc.grant_knowledge_item_review")).toHaveLength(1);
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("reviewKnowledgeItem: an item of another agency is not this client's to check (M-7), and nothing is written", async () => {
+  fake.ok("grant_knowledge_items.select", { ...ITEM, owner_agency_id: 9 });
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "This knowledge item was not found. Open Knowledge again." });
+  expect(fake.all("rpc.grant_knowledge_item_review")).toEqual([]);
   expect(queue).not.toHaveBeenCalled();
 });
 
@@ -114,9 +131,22 @@ test("recheckKnowledgeItem: owners and admins only, and never an excluded item",
   expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: true, data: { id: 5 } });
   expect(queue).toHaveBeenCalledWith("service-role", { kind: "fetch_official_document", payload: { item_id: 5 }, clientId: 7, dedupeKey: "fetch_doc:5" });
   queue.mockClear();
-  fake.ok("grant_knowledge_items.select", { id: 5, source_url: "https://www.ecfr.gov/x", licence_status: "excluded" });
-  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "This item is excluded, so it is never fetched." });
   fake.ok("grant_knowledge_items.select", null);
   expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "This knowledge item was not found. Open Knowledge again." });
+  fake.ok("grant_knowledge_items.select", { ...ITEM, owner_agency_id: 9 }); // another agency's (M-7)
+  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "This knowledge item was not found. Open Knowledge again." });
   expect(queue).not.toHaveBeenCalled();
+});
+
+test("recheckKnowledgeItem: only a reviewed document whose licence is in force and not link only is fetched again (T8-a, M-6)", async () => {
+  fake.ok("agency_members.select", { role: "owner" });
+  const refused = "Only a document whose licence check is recorded and in force, and that is not link only, is fetched again.";
+  for (const item of [{ ...ITEM, licence_status: "link_only" }, { ...ITEM, licence_status: "excluded", reviewed_at: null }, { ...ITEM, reviewed_at: null },
+    { ...ITEM, revoked_at: "2026-11-15T10:00:00Z" }, { ...ITEM, licence_status: "licensed", licence_expires_on: "2020-01-01" }, { ...ITEM, source_url: null }]) {
+    fake.ok("grant_knowledge_items.select", item);
+    expect(await recheckKnowledgeItem({ client_id: 7, id: 5 }), JSON.stringify(item)).toEqual({ ok: false, error: refused });
+  }
+  expect(queue).not.toHaveBeenCalled();
+  fake.ok("grant_knowledge_items.select", { ...ITEM, owner_agency_id: null }); // a shared document is every agency's to check again
+  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: true, data: { id: 5 } });
 });

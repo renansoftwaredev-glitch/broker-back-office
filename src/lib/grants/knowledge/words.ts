@@ -1,7 +1,8 @@
 // Phase 3 Task 8 (spec §7.2, §7.3, §15.6, §16.2): the Knowledge page's words. Pure and client-safe: the page, its forms and searchKnowledge
-// read the same tables. The one table of a document check's code to words is CHECK_WORDS (ruling T7-h): "Could not re-check on <date>" is for
-// a fetch that failed (the codes fetchOfficial in fetch.ts returns with status failed or too_large); blocked_terms, save_failed and the
-// parse codes of fetch-official-document.ts have their own words.
+// read the same tables. The one table of a document check's code to words is CHECK_WORDS (ruling T7-h), read by checkWords: a fetch that
+// failed (the codes fetchOfficial in fetch.ts returns with status failed or too_large) reads "Could not re-check on <date>" once a version
+// exists and "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, save_failed and the parse codes of
+// fetch-official-document.ts have their own words.
 
 export const LICENCE_WORDS: Readonly<Record<string, { label: string; tip: string }>> = {
   public_domain_us_gov: {
@@ -84,57 +85,53 @@ export const TERM_TIPS = {
   superseded: "Replaced by a newer document. Older documents are searched only when you ask for them.",
 } as const;
 
-// fetchOfficial's codes for a request that did not bring the document back (status failed or too_large), with the reason in words
-const FETCH_FAILURES: Readonly<Record<string, string>> = {
-  not_https: "its address is not https",
-  bad_url: "its address is not a plain https address",
-  port_not_allowed: "its address names a port",
-  host_not_allowed: "its site is not a government site or an approved source",
-  redirect_not_allowed: "the page sent us to an address we do not fetch",
-  too_many_redirects: "the page redirected too many times",
-  private_address: "its site points to a private network",
-  unreachable: "the site could not be reached",
-  network: "the site could not be reached",
-  timeout: "the site did not answer in time",
-  tls_error: "the site's security certificate was refused",
-  too_large: "the file is larger than 25 MB",
-};
-
-const HTTP_WORDS: Readonly<Record<string, string>> = {
-  http_401: "the site refused the request",
-  http_403: "the site refused the request",
-  http_404: "the page was not found",
-  http_410: "the page was removed",
-  http_429: "the site asked us to slow down",
-};
-
-// Every other code a check records (fetch-official-document.ts): what happened, said once
-const OTHER_WORDS: Readonly<Record<string, string>> = {
-  blocked_terms: "Not fetched: this site's terms allow manual use only",
-  source_not_approved: "Not fetched: the official documents source is not approved yet. The platform owner approves it on the Sources page",
-  save_failed: "Fetched, but it could not be saved. It is tried again shortly",
-  no_text: "Fetched, but no readable text",
-  pdf_locked: "Fetched, but the PDF is locked with a password",
-  too_many_pages: "Fetched, but it is longer than 400 pages, so it was not read",
-  too_many_chars: "Fetched, but its text is longer than 1,500,000 characters, so it was not read",
-  unsupported_type: "Fetched, but it is not a PDF, a Word file or a web page",
+// code → [a failed fetch, the words]. A failed fetch's words are its reason; any other code's are the whole line. Codes not named here:
+// any other http_NNN is a failed fetch; the parse codes pdf_*, docx_*, parse_crashed and parse_timeout read as an unreadable file.
+export const CHECK_WORDS: Readonly<Record<string, readonly [fetchFailed: boolean, words: string]>> = {
+  not_https: [true, "its address is not https"],
+  bad_url: [true, "its address is not a plain https address"],
+  port_not_allowed: [true, "its address names a port"],
+  host_not_allowed: [true, "its site is not a government site or an approved source"],
+  redirect_not_allowed: [true, "the page sent us to an address we do not fetch"],
+  too_many_redirects: [true, "the page redirected too many times"],
+  private_address: [true, "its site points to a private network"],
+  unreachable: [true, "the site could not be reached"],
+  network: [true, "the site could not be reached"],
+  timeout: [true, "the site did not answer in time"],
+  tls_error: [true, "the site's security certificate was refused"],
+  too_large: [true, "the file is larger than 25 MB"],
+  http_401: [true, "the site refused the request"],
+  http_403: [true, "the site refused the request"],
+  http_404: [true, "the page was not found"],
+  http_410: [true, "the page was removed"],
+  http_429: [true, "the site asked us to slow down"],
+  blocked_terms: [false, "Not fetched: this site's terms allow manual use only"],
+  source_not_approved: [false, "Not fetched: the official documents source is not approved yet. The platform owner approves it on the Sources page"],
+  save_failed: [false, "Fetched, but it could not be saved. It is tried again shortly"],
+  no_text: [false, "Fetched, but no readable text"],
+  pdf_locked: [false, "Fetched, but the PDF is locked with a password"],
+  too_many_pages: [false, "Fetched, but it is longer than 400 pages, so it was not read"],
+  too_many_chars: [false, "Fetched, but its text is longer than 1,500,000 characters, so it was not read"],
+  unsupported_type: [false, "Fetched, but it is not a PDF, a Word file or a web page"],
 };
 const UNREADABLE = /^(pdf_[a-z_]+|docx_[a-z_]+|parse_crashed|parse_timeout)$/;
 
 /** Whether the code is a fetch that failed (the old version, if any, stays in place: spec §7.3). */
-export const isFetchFailure = (code: string): boolean => Object.hasOwn(FETCH_FAILURES, code) || /^http_\d{3}$/.test(code);
+export const isFetchFailure = (code: string): boolean => (Object.hasOwn(CHECK_WORDS, code) ? CHECK_WORDS[code]![0] : /^http_\d{3}$/.test(code));
 
 /**
  * The line a document's last check shows, or null when it needs none (ok, not_modified, never checked). `day`: the check's date as the
- * page shows it. A fetch that failed: "Could not re-check on <day> (<reason>)".
+ * page shows it; `fetched`: a version exists. A fetch that failed: "Could not re-check on <day> (<reason>)", or "Could not fetch on <day>
+ * (<reason>)" when it never was.
  */
-export function checkWords(code: string | null, day: string): string | null {
+export function checkWords(code: string | null, day: string, fetched: boolean): string | null {
   if (code === null || code === "ok" || code === "not_modified") return null;
+  const named = Object.hasOwn(CHECK_WORDS, code) ? CHECK_WORDS[code]! : null;
   if (isFetchFailure(code)) {
-    const reason = FETCH_FAILURES[code] ?? HTTP_WORDS[code] ?? (/^http_5\d\d$/.test(code) ? "the site had a server error" : `the site answered ${code.slice(5)}`);
-    return `Could not re-check on ${day} (${reason})`;
+    const reason = named?.[1] ?? (/^http_5\d\d$/.test(code) ? "the site had a server error" : `the site answered ${code.slice(5)}`);
+    return `${fetched ? "Could not re-check" : "Could not fetch"} on ${day} (${reason})`;
   }
-  if (Object.hasOwn(OTHER_WORDS, code)) return `${OTHER_WORDS[code]} (${day})`;
+  if (named) return `${named[1]} (${day})`;
   if (UNREADABLE.test(code)) return `Fetched, but the file could not be read (${day})`;
   return `Last checked on ${day} (${code})`;
 }

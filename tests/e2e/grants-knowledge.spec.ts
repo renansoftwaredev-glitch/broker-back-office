@@ -3,14 +3,16 @@ import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./hel
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The Knowledge page (grant intelligence Phase 3 Task 8, spec §7.2, §7.4, §15.6, §16.1, §16.3; F4; ruling T7-h). This spec's owner, admin A1
-// and staff S1 join the suite's single agency. beforeAll writes four of the agency's documents as the superuser, each version through the
+// and staff S1 join the suite's single agency. beforeAll writes five of the agency's documents as the superuser, each version through the
 // service role's grant_knowledge_version_save (official_documents approved for the run, put back afterwards): a fixture cost-sharing guide,
-// reviewed as public domain (app.grants_seed on, as the seed scripts write test data); an indirect-cost notice whose version was saved while
-// it waited for its licence review (link only, so only its headings are kept); a guide whose last re-check got a 404; and a handbook read on a
-// mirror. S1 finds the guide with its licence and retrieval date, gets the no-hit words, and has no Add a source or licence form. A1 adds a
-// source and sees it waiting for licence review (the owner is told), records the notice's licence check, after which the notice is
-// searchable and its fetch queued (dedupe fetch_doc:<id>), and sees the failed re-check and the mirror under "unofficial mirror". axe passes
-// in every state; screenshots go to the plan's own folder (git-ignored, never staged).
+// reviewed as public domain (app.grants_seed on, as the seed scripts write test data); an indirect-cost notice waiting for its licence review
+// and never fetched (an item added by hand is fetched only after its licence check); a guide retrieved on Nov 10 whose re-check on Nov 14 got
+// a 404; a guide whose only fetch timed out; and a link-only handbook read on a mirror. S1 finds the guide with its licence and retrieval
+// date, hears the count, gets the no-hit words, and has no Add a source or licence form. A1 adds a source and sees it waiting for licence
+// review (the owner is told), records the notice's licence check, after which its fetch is queued (dedupe fetch_doc:<id>); the version that
+// fetch saves (written here as the job would) makes the notice searchable with its words in bold. A1 sees the failed re-check, the failed
+// first fetch, and the mirror only under "unofficial mirror" on a link-only document that is never fetched and has no Check again (ruling
+// T8-a). axe passes in every state; screenshots go to the plan's own folder (git-ignored, never staged).
 const ownerEmail = "e2e-grant-knowledge-owner@example.com";
 const a1Email = "e2e-grant-knowledge-a1@example.com";
 const s1Email = "e2e-grant-knowledge-s1@example.com";
@@ -20,6 +22,7 @@ const GUIDE = "Cost Sharing Guide (synthetic e2e)";
 const NOTICE = "Indirect Cost Notice (synthetic e2e)";
 const FAILED = "Program Rules (synthetic e2e)";
 const MIRRORED = "Mirrored Handbook (synthetic e2e)";
+const UNREACHED = "Unreached Guide (synthetic e2e)";
 const ADDED = "Added Policy (synthetic e2e)";
 const MIRROR_URL = "https://mirror.example.org/e2e-knowledge/handbook.pdf";
 const NO_HIT = "Nothing found. Search uses exact words; try the funder's own term.";
@@ -57,9 +60,9 @@ async function search(page: Page, words: string) {
 const itemId = (title: string) => localQuery<{ id: number }>(`select id from grant_knowledge_items where title = '${title}'`)[0]!.id;
 const sql = (v: unknown) => `'${JSON.stringify(v).replaceAll("'", "''")}'::jsonb`;
 // a version of the document, through the service role's writer (it stores text only when the licence allows it)
-const version = (title: string, origin: string, sections: [heading: string, kind: string, text: string][]) => `perform public.grant_knowledge_version_save(${sql({
+const version = (title: string, origin: string, sections: [heading: string, kind: string, text: string][], retrievedAt?: string) => `perform public.grant_knowledge_version_save(${sql({
   url_fetched: `${PREFIX}/doc`, http_status: 200, mime: "text/html", bytes: 100, raw_sha256: "a".repeat(64), text_hash: "b".repeat(64), text_status: "read", pages: 1,
-  page_starts: [0], retrieved_from: "https://www.nsf.gov", data_origin: origin,
+  page_starts: [0], retrieved_from: "https://www.nsf.gov", data_origin: origin, ...(retrievedAt ? { retrieved_at: retrievedAt } : {}),
   sections: sections.map(([heading, section_kind, text], n) => ({ section_no: n, heading, section_kind, page_from: 1, page_to: 1, char_start: 0, char_end: text.length, section_hash: "c".repeat(64), text })),
 })} || jsonb_build_object('item_id', (select id from public.grant_knowledge_items where title = '${title}')))`;
 
@@ -93,11 +96,12 @@ test.describe.serial("grant knowledge", () => {
       ${insert(GUIDE, "guide.pdf", "public_domain_us_gov", { origin: "fixture" })}
       ${version(GUIDE, "fixture", [["Cost sharing", "budget", "Cost sharing is not required for this program."]])};
       ${insert(NOTICE, "indirect.pdf", "link_only", { reviewed: false })}
-      ${version(NOTICE, "live", [["Indirect cost rates", "budget", "Indirect cost rates follow the negotiated agreement."]])};
       ${insert(FAILED, "rules.pdf", "public_domain_us_gov")}
-      ${version(FAILED, "live", [["Program rules", "other", "The program rules are set each year."]])};
+      ${version(FAILED, "live", [["Program rules", "other", "The program rules are set each year."]], "2026-11-10T17:00:00Z")};
+      ${insert(UNREACHED, "unreached.pdf", "public_domain_us_gov")}
       ${insert(MIRRORED, "handbook.pdf", "link_only", { mirror: MIRROR_URL })}
       update public.grant_knowledge_items set last_checked_at = '2026-11-14T17:00:00Z', last_check_code = 'http_404' where title = '${FAILED}';
+      update public.grant_knowledge_items set last_checked_at = '2026-11-14T17:00:00Z', last_check_code = 'timeout' where title = '${UNREACHED}';
     end $$`);
   });
   test.afterAll(async () => {
@@ -129,11 +133,13 @@ test.describe.serial("grant knowledge", () => {
     await expect(hit.locator("strong").first()).toHaveText("Cost");
     await expect(hit.getByRole("link", { name: /^Official page/ })).toHaveAttribute("href", `${PREFIX}/guide.pdf`);
     await expect(results.getByText(NOTICE)).toHaveCount(0); // waiting for its licence review: not searched
+    await expect(page.getByRole("status").filter({ hasText: "found for" })).toHaveText("1 section found for “cost sharing”."); // M-8: said to a screen reader
     await axe(page);
     await shots(page, "knowledge-search");
 
     await search(page, "zzqv nonexistent words");
     await expect(page.locator("[data-slot=empty-state]")).toHaveText(NO_HIT, { useInnerText: true });
+    await expect(page.getByRole("status").filter({ hasText: "Nothing found for" })).toHaveText("Nothing found for “zzqv nonexistent words”.");
     await axe(page);
   });
 
@@ -156,7 +162,7 @@ test.describe.serial("grant knowledge", () => {
     await axe(page);
   });
 
-  test("an admin records the licence check of a document that waits: it becomes searchable, and its fetch is queued", async ({ page }) => {
+  test("an admin records the licence check of a document that waits: its fetch is queued, and once fetched its words are searchable and quoted", async ({ page }) => {
     test.setTimeout(90_000); // screenshots at two widths
     await loginWithMfa(page, a1);
     await open(page, base);
@@ -178,25 +184,38 @@ test.describe.serial("grant knowledge", () => {
     expect(localQuery<{ n: number }>(`select count(*)::int as n from grant_jobs where kind = 'fetch_official_document' and dedupe_key = 'fetch_doc:${id}'
       and payload = '{"item_id": ${id}}'::jsonb and status in ('queued', 'running', 'done', 'failed')`)[0]!.n).toBe(1);
 
+    // the queued fetch saves the document's version (written here as the job would, through the service role's writer); its licence now
+    // allows store, so the text is kept (review M-1)
+    superuser(`do $$ begin ${version(NOTICE, "live", [["Indirect cost rates", "budget", "Indirect cost rates follow the negotiated agreement."]])}; end $$`);
     await search(page, "indirect cost");
     const hit = page.getByRole("region", { name: "Results for “indirect cost”" }).getByRole("listitem").filter({ hasText: NOTICE });
     await expect(hit).toContainText("Section: Indirect cost rates");
     await expect(hit.getByRole("button", { name: "Public domain" })).toBeVisible();
+    await expect(hit.locator("strong")).toHaveText(["Indirect", "cost"]); // the headline, its matched words in bold
+    await expect(hit).toContainText("rates follow the negotiated agreement.");
     await axe(page);
     await shots(page, "knowledge");
+    await page.getByRole("region", { name: "Results for “indirect cost”" }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/knowledge-2.png`, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
   });
 
-  test("a failed re-check shows its date; a mirrored document keeps its official page as the source", async ({ page }) => {
+  test("a failed re-check and a failed first fetch show their dates; a mirrored link-only document keeps its official page as the source", async ({ page }) => {
     await loginWithMfa(page, a1);
     await open(page, base);
     const failed = page.getByRole("listitem", { name: FAILED });
-    await expect(failed).toContainText("Could not re-check on Nov 14, 2026 (the page was not found)");
+    await expect(failed).toContainText("Retrieved Nov 10, 2026 · Could not re-check on Nov 14, 2026 (the page was not found)");
+    // never fetched: "fetch", not "re-check" (review M-5)
+    await expect(page.getByRole("listitem", { name: UNREACHED })).toContainText("Not fetched yet · Could not fetch on Nov 14, 2026 (the site did not answer in time)");
     const mirrored = page.getByRole("listitem", { name: MIRRORED });
     await expect(mirrored.getByText(/^Source:/)).toBeVisible();
     await expect(mirrored.getByText(/^Source:/).getByRole("link")).toHaveAttribute("href", `${PREFIX}/handbook.pdf`);
     const mirror = mirrored.getByText(/unofficial mirror/);
     await expect(mirror.getByRole("link")).toHaveAttribute("href", MIRROR_URL);
     await expect(mirrored.locator(`a[href="${MIRROR_URL}"]`)).toHaveCount(1); // the mirror only under "unofficial mirror"
+    // link only: its title, link and our note, never fetched, so no freshness line and no Check again (ruling T8-a)
+    await expect(mirrored).not.toContainText(/Not fetched yet|Retrieved/);
+    await expect(mirrored.getByRole("button", { name: /^Check again/ })).toHaveCount(0);
+    await expect(page.getByRole("listitem", { name: FAILED }).getByRole("button", { name: `Check again: ${FAILED}` })).toBeVisible();
     await axe(page);
   });
 });

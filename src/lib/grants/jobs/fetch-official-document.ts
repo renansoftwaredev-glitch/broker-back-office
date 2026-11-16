@@ -5,17 +5,20 @@ import "server-only";
 //    knowledge tables would refuse has no item to record on: every other address is registered and queued first, then the registration
 //    fails once with bad_url (its job's code, and grant_job_failed tells owners and admins), never retried.
 //  * { item_id }: the item's address fetched (fetchOfficial, conditional on the current version's ETag and Last-Modified only when that
-//    version was read), read (PDF and DOCX through the parse worker with the official limits, HTML through sourceText), normalized and
-//    split, and saved as a version with its sections (grant_knowledge_version_save stores text only when the licence allows it; the same
-//    text again reuses its version). Every attempt is recorded on the item (grant_knowledge_item_checked): ok for a read version, the
-//    parse result's code for any other, not_modified, or the fetch's failure code. A failed fetch saves no version, so the last one stays.
+//    version was read and its stored text matches the licence: Task 8 fix round 1, I-1), read (PDF and DOCX through the parse worker with
+//    the official limits, HTML through sourceText), normalized and split, and saved as a version with its sections
+//    (grant_knowledge_version_save stores text only when the licence allows it; the same text again reuses its version). Every attempt is
+//    recorded on the item (grant_knowledge_item_checked): ok for a read version, the parse result's code for any other, not_modified, or
+//    the fetch's failure code. A failed fetch saves no version, so the last one stays.
 //    Only a transient failure (5xx, 408, 429, network, timeout, DNS) or a failed save throws, to be retried; its final failure tells owners
 //    and admins (grant_job_failed). A refusal or any other failure no retry can change ends the job done with its code on the item.
+//    A link-only or excluded item is never fetched (Task 8 ruling T8-a, spec §7.2, §7.3): its job ends done with no request and no check.
 // Fetched bytes are never executed or written to disk. Logs hold codes and ids only.
 import { createHash } from "node:crypto";
 import type { Json } from "@/lib/database.types";
 import { documentPages, OFFICIAL_LIMITS, type PageTextResult } from "../extract/text";
 import { docsOrigin, fetchOfficial, officialUrl } from "../knowledge/fetch";
+import { licenceAllows, neverFetched } from "../knowledge/licence";
 import { normalizeText, sha256Hex, split } from "../research/split";
 import { sourceText } from "../search";
 import { reviewSources } from "../sentences";
@@ -31,11 +34,12 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
   if (!isId(job.payload.item_id)) throw new JobError("bad_payload", false);
   const { data: item, error } = await admin
     .from("grant_knowledge_items")
-    .select("id, source_url, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status)")
+    .select("id, source_url, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
     .eq("id", job.payload.item_id)
     .maybeSingle();
   if (error) throw dbError("read a knowledge item", error);
   if (!item?.source_url) return; // gone, or a playbook: nothing to fetch
+  if (neverFetched(item.licence_status)) return; // link only or excluded: its title, link and note only (ruling T8-a)
 
   const checked = async (code: string) => {
     const { error: e } = await admin.rpc("grant_knowledge_item_checked", { p_item_id: item.id, p_code: code });
@@ -55,7 +59,10 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
   if (sourcesError) throw dbError("read the sources", sourcesError);
   const hostsOf = (keep: (s: NonNullable<typeof sources>[number]) => boolean) => sources.filter(keep).flatMap((s) => s.allowed_hosts ?? []);
 
-  const read = item.version?.text_status === "read"; // a version that was not read is fetched in full again, never kept behind a 304
+  // a 304 keeps what is stored, so it is asked for only when that is all the licence wants: a version that was not read, or whose text a
+  // narrower licence kept out and the licence now lets us store (I-1), is fetched in full again
+  const today = new Date().toISOString().slice(0, 10);
+  const read = item.version?.text_status === "read" && (item.version.text_stored || !licenceAllows(item, "store", today));
   const result = await fetchOfficial(item.source_url, {
     allowedHosts: hostsOf((s) => s.approved_at !== null && s.automation !== "manual_only"),
     blockedHosts: hostsOf((s) => s.automation === "manual_only"),

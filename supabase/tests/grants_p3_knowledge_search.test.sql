@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(27);
+select plan(33);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -20,9 +20,11 @@ do $$ begin
 end $$;
 
 -- Phase 3 Task 8 (spec §7.2, §7.4): grant_knowledge_search. Fixtures (superuser; rolled back): agency P is the platform's own (PO its owner);
--- agency A has AO (owner) and AS (staff); agency B has BA (admin). official_documents is approved, so the service role saves versions.
+-- agency A has AO (owner) and AS (staff); agency B has BA (admin); TW is staff of both A and B. official_documents is approved, so the
+-- service role saves versions. Fix round 1 (task-8-review.md; ruling T8-a): a link-only item is never searched; an open licence's quote
+-- carries its attribution (I-2); agency_id keeps the search to one agency (M-7); the query is cut at 200 characters (M-10).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('33333333-3333-3333-3333-333333333333'),
-  ('55555555-5555-5555-5555-555555555555'), ('44444444-4444-4444-4444-444444444444');
+  ('55555555-5555-5555-5555-555555555555'), ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666');
 insert into agencies (name) values ('agency-p'), ('agency-a'), ('agency-b');
 update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-p');
 insert into agency_members (agency_id, user_id, role)
@@ -30,7 +32,9 @@ insert into agency_members (agency_id, user_id, role)
   join (values ('agency-p', '11111111-1111-1111-1111-111111111111', 'owner'),
                ('agency-a', '33333333-3333-3333-3333-333333333333', 'owner'),
                ('agency-a', '55555555-5555-5555-5555-555555555555', 'staff'),
-               ('agency-b', '44444444-4444-4444-4444-444444444444', 'admin')) v (n, u, r) on v.n = a.name;
+               ('agency-b', '44444444-4444-4444-4444-444444444444', 'admin'),
+               ('agency-a', '66666666-6666-6666-6666-666666666666', 'staff'),
+               ('agency-b', '66666666-6666-6666-6666-666666666666', 'staff')) v (n, u, r) on v.n = a.name;
 update grant_sources set approved_at = now(), approved_by = '11111111-1111-1111-1111-111111111111' where key = 'official_documents';
 create function pg_temp.as_user(p_id text) returns void language sql as $$
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', 'aal2')::text, true);
@@ -40,18 +44,23 @@ create function pg_temp.item(p_title text) returns bigint language sql security 
 grant execute on function pg_temp.item(text) to authenticated, service_role;
 create function pg_temp.h(p text) returns text language sql as $$ select encode(sha256(convert_to(p, 'UTF8')), 'hex') $$;
 grant execute on function pg_temp.h(text) to authenticated, service_role;
+-- an agency's section ids, read past row-level security (M-3: the comparison must not run under the caller's own policy)
+create function pg_temp.agency_sections(p_agency text) returns bigint[] language sql security definer as $$
+  select coalesce(array_agg(s.id), '{}') from public.grant_knowledge_sections s join public.agencies a on a.id = s.owner_agency_id where a.name = p_agency $$;
+grant execute on function pg_temp.agency_sections(text) to authenticated;
 -- a reviewed item, as its licence check leaves it (the writers' rules are grants_p3_knowledge.test.sql's)
 create function pg_temp.add(p_title text, p_url text, p_status text, p_extra jsonb default '{}') returns bigint language sql as $$
   insert into public.grant_knowledge_items (owner_agency_id, scope, funder_id, doc_type, title, source_url, licence_status, licence_basis, licence_reference,
                                             licence_scope, licence_expires_on, max_quote_words, evidence_label, reviewed_by, reviewed_at, data_origin,
-                                            retrieved_from)
+                                            retrieved_from, attribution_text)
   values ((p_extra ->> 'owner_agency_id')::bigint, coalesce(p_extra ->> 'scope', 'global'), (p_extra ->> 'funder_id')::bigint,
           coalesce(p_extra ->> 'doc_type', 'policy_guide'), p_title, p_url, p_status,
-          case when p_status = 'public_domain_us_gov' then '17 U.S.C. 105; federal notice' when p_status = 'licensed' then 'Agreement 7' end,
+          case when p_status = 'public_domain_us_gov' then '17 U.S.C. 105; federal notice' when p_status = 'licensed' then 'Agreement 7'
+               when p_status = 'open_licence' then 'CC BY 4.0' end,
           p_extra ->> 'licence_reference', array(select jsonb_array_elements_text(p_extra -> 'licence_scope')),
           (p_extra ->> 'licence_expires_on')::date, case when p_status = 'link_only' then 0 end, 'verified',
           case when coalesce((p_extra ->> 'unreviewed')::boolean, false) then null else '11111111-1111-1111-1111-111111111111'::uuid end,
-          case when coalesce((p_extra ->> 'unreviewed')::boolean, false) then null else now() end, 'live', 'https://example.gov')
+          case when coalesce((p_extra ->> 'unreviewed')::boolean, false) then null else now() end, 'live', 'https://example.gov', p_extra ->> 'attribution_text')
   returning id;
 $$;
 -- a fetched version of the item, one section per [heading, kind, text]
@@ -80,6 +89,8 @@ select pg_temp.add('Unreviewed notice', 'https://www.nsf.gov/notice.pdf', 'publi
 select pg_temp.add('Licensed handbook', 'https://www.example.org/handbook', 'licensed', jsonb_build_object('owner_agency_id', (select id from agencies where name = 'agency-a'),
   'licence_reference', 'Contract 7', 'licence_scope', jsonb_build_array('store', 'summarize'), 'licence_expires_on', '2099-01-01'));
 select pg_temp.add('Versioned guide', 'https://www.nsf.gov/versioned.pdf', 'public_domain_us_gov', '{}');
+select pg_temp.add('Open handbook', 'https://www.example.org/open', 'open_licence', jsonb_build_object('licence_reference', 'https://creativecommons.org/licenses/by/4.0/',
+  'licence_scope', jsonb_build_array('store', 'quote', 'summarize', 'model_processing'), 'attribution_text', 'Example Foundation, CC BY 4.0'));
 
 set local role service_role;
 select pg_temp.ver(pg_temp.item('Uniform guidance'), '[["Eligibility", "eligibility", "Small businesses may apply."], ["Cost sharing", "budget", "Cost sharing is not required for this program."]]');
@@ -90,6 +101,7 @@ select pg_temp.ver(pg_temp.item('Unreviewed notice'), '[["Cost sharing", "budget
 select pg_temp.ver(pg_temp.item('Licensed handbook'), '[["Chapter 3", "budget", "Cost sharing explained in plain words."]]');
 select pg_temp.ver(pg_temp.item('Versioned guide'), '[["Matching funds", "budget", "Matching funds old wording."]]');
 select pg_temp.ver(pg_temp.item('Versioned guide'), '[["Matching funds", "budget", "Matching funds new wording."]]');
+select pg_temp.ver(pg_temp.item('Open handbook'), '[["Match rules", "budget", "Cost sharing may come from partners."]]');
 reset role;
 
 -- agency A's own playbook, through its writer
@@ -111,15 +123,16 @@ select ok(not has_function_privilege('anon', 'public.grant_knowledge_search(text
 
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select results_eq($$select title, heading, headline is null, licence_status from public.grant_knowledge_search('cost sharing', '{}') where title = 'State program page'$$,
-  $$values ('State program page'::text, 'Cost sharing rules'::text, true, 'link_only'::text)$$,
-  'a link_only item is found by its heading, with its title and no headline');
+select ok(not ('State program page' = any (pg_temp.titles('cost sharing'))),
+  'a link_only item is never searched, even by a heading it kept: the Documents list shows its title, link and note (T8-a)');
 select ok((select headline like '%' || chr(2) || 'Cost' || chr(3) || ' ' || chr(2) || 'sharing' || chr(3) || '%'
            from public.grant_knowledge_search('cost sharing', '{}') where title = 'Uniform guidance' and heading = 'Cost sharing'),
   'a public-domain item''s section has a headline, its matched words marked');
-select results_eq($$select source_url, retrieved_at is not null, data_origin, superseded_by_title is null
+select results_eq($$select source_url, retrieved_at is not null, data_origin, superseded_by_title is null, attribution_text is null
                     from public.grant_knowledge_search('cost sharing', '{}') where title = 'Uniform guidance' and heading = 'Cost sharing'$$,
-  $$values ('https://www.hhs.gov/guide.pdf'::text, true, 'live'::text, true)$$, 'a hit carries its source address, retrieval date and origin');
+  $$values ('https://www.hhs.gov/guide.pdf'::text, true, 'live'::text, true, true)$$, 'a hit carries its source address, retrieval date and origin');
+select results_eq($$select headline is not null, attribution_text from public.grant_knowledge_search('cost sharing', '{}') where title = 'Open handbook'$$,
+  $$values (true, 'Example Foundation, CC BY 4.0'::text)$$, 'an open licence''s quote comes with its attribution (I-2)');
 select results_eq($$select headline is null from public.grant_knowledge_search('cost sharing', '{}') where title = 'Licensed handbook'$$,
   $$values (true)$$, 'a licensed item whose scope leaves out quote has its text stored but no headline');
 select is((select count(*)::int from grant_knowledge_sections where item_id = pg_temp.item('Licensed handbook') and text is not null), 1,
@@ -144,11 +157,23 @@ select is(pg_temp.titles('cost sharing', jsonb_build_object('funder_id', (select
   array['Uniform guidance'], 'a funder finds the items of its parents too (NIH finds the HHS guidance)');
 select is(pg_temp.titles('cost sharing', jsonb_build_object('funder_id', (select id from grant_funders where funder_key = 'us:nsf'))),
   '{}'::text[], 'another funder does not find them');
-select is(pg_temp.titles('cost sharing', '{"licence_status": ["link_only"]}'), array['State program page'], 'licence_status filters by licence');
+select is(pg_temp.titles('cost sharing', '{"licence_status": ["licensed"]}'), array['Licensed handbook'], 'licence_status filters by licence');
 select is(pg_temp.titles('cost sharing', '{"doc_type": ["playbook"]}'), array['A playbook'], 'doc_type filters by document type');
 select is(pg_temp.titles('cost sharing', '{"scope": "funder"}'), array['Uniform guidance'], 'scope filters by scope');
 select is((select count(*)::int from public.grant_knowledge_search('cost sharing', '{}', 1)), 1, 'p_limit caps the rows');
 select is((select count(*)::int from public.grant_knowledge_search('  ', '{}')), 0, 'a blank query finds nothing');
+select ok((select count(*) from public.grant_knowledge_search('cost ' || repeat('or zzzq ', 30), '{}')) > 0, '(an either-word query finds a word in its first 200 characters)');
+select is((select count(*)::int from public.grant_knowledge_search(repeat('zzzq or ', 30) || 'cost', '{}')), 0,
+  'the query is cut at 200 characters: a word after them is not searched (M-10)');
+select ok((select count(*) from public.grant_knowledge_search('cost sharing', '{}') where section_id = any (pg_temp.agency_sections('agency-a'))) > 0,
+  '(agency A''s staff find agency A''s own sections)');
+
+-- a member of two agencies: agency_id keeps the search to the client's agency (M-7)
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select ok(not ('A playbook' = any (pg_temp.titles('cost sharing', jsonb_build_object('agency_id', (select id from agencies where name = 'agency-b'))))),
+  'searching for agency B leaves out agency A''s own items, though the caller is in both');
+select ok('A playbook' = any (pg_temp.titles('cost sharing', jsonb_build_object('agency_id', (select id from agencies where name = 'agency-a')))),
+  '(searching for agency A finds them)');
 
 -- ---------------------------------------------------------------- another agency, and a revoked licence
 
@@ -156,8 +181,8 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select ok(not ('A playbook' = any (pg_temp.titles('cost sharing'))) and not ('Licensed handbook' = any (pg_temp.titles('cost sharing'))),
   'agency B''s search never returns agency A''s playbook or licensed item');
 select ok('Uniform guidance' = any (pg_temp.titles('cost sharing')), '(agency B finds the shared items)');
-select is((select count(*)::int from public.grant_knowledge_search('cost sharing', '{}') where section_id in (
-             select s.id from grant_knowledge_sections s where s.owner_agency_id is not null)), 0, '(no section of another agency at all)');
+select is((select count(*)::int from public.grant_knowledge_search('cost sharing', '{}') where section_id = any (pg_temp.agency_sections('agency-a'))), 0,
+  'no section of agency A at all, compared with A''s section ids read past row-level security (M-3)');
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select public.grant_knowledge_item_revoke(pg_temp.item('Licensed handbook'));
 select ok(not ('Licensed handbook' = any (pg_temp.titles('cost sharing'))), 'a revoked item is no longer searched');
