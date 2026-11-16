@@ -1,0 +1,15 @@
+[
+  { "paid_cents": 2760000, "payback_cents": 8100000, "paid_bp": 3407 },
+  { "paid_cents": 4941000, "payback_cents": 8100000, "paid_bp": 6100 },
+  { "paid_cents": 0, "payback_cents": 8100000, "paid_bp": 0 },
+  { "paid_cents": 8100000, "payback_cents": 8100000, "paid_bp": 10000 },
+  { "paid_cents": 500000, "payback_cents": 1000000, "paid_bp": 5000 },
+  { "paid_cents": 1, "payback_cents": 3, "paid_bp": 3333 },
+  { "paid_cents": 2, "payback_cents": 3, "paid_bp": 6667 },
+  { "paid_cents": 1, "payback_cents": 20000, "paid_bp": 1 },
+  { "paid_cents": 1, "payback_cents": 20001, "paid_bp": 0 },
+  { "paid_cents": 99999999999, "payback_cents": 100000000000, "paid_bp": 10000 },
+  { "paid_cents": 100, "payback_cents": 0, "paid_bp": null },
+  { "paid_cents": null, "payback_cents": 8100000, "paid_bp": null },
+  { "paid_cents": 100, "payback_cents": null, "paid_bp": null }
+]

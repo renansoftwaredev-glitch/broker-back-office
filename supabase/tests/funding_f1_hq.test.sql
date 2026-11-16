@@ -468,11 +468,11 @@ select is((select (v -> 'needs') - 'renewals' from route_m),
   'needs you: online applications still in New Application, messages whose fallback task is open, a blank business address, the older renewal checks');
 select is((select v -> 'needs' -> 'renewals' from route_m),
   jsonb_build_array(
-    jsonb_build_object('opportunity_id', pg_temp.deal('Funded paid'), 'name', 'Funded paid', 'check_on', (select today - 90 from fx), 'lender', 'Beta Funding'),
-    jsonb_build_object('opportunity_id', pg_temp.deal('Funded old'), 'name', 'Funded old', 'check_on', (select today - 5 from fx), 'lender', 'Alpha Capital'),
-    jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx), 'lender', 'Beta Funding'),
-    jsonb_build_object('opportunity_id', pg_temp.deal('Personal funded'), 'name', 'Personal funded', 'check_on', (select today + 30 from fx), 'lender', null)),
-  'renewal checks from the last 90 days and every one due within 30 days, funded files only, soonest first, with the funded submission''s lender');
+    jsonb_build_object('opportunity_id', pg_temp.deal('Funded paid'), 'name', 'Funded paid', 'check_on', (select today - 90 from fx), 'lender', 'Beta Funding', 'paid_bp', null, 'basis', null, 'confirmed_on', null),
+    jsonb_build_object('opportunity_id', pg_temp.deal('Funded old'), 'name', 'Funded old', 'check_on', (select today - 5 from fx), 'lender', 'Alpha Capital', 'paid_bp', null, 'basis', null, 'confirmed_on', null),
+    jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx), 'lender', 'Beta Funding', 'paid_bp', null, 'basis', null, 'confirmed_on', null),
+    jsonb_build_object('opportunity_id', pg_temp.deal('Personal funded'), 'name', 'Personal funded', 'check_on', (select today + 30 from fx), 'lender', null, 'paid_bp', null, 'basis', null, 'confirmed_on', null)),
+  'renewal checks from the last 90 days and every one due within 30 days, funded files only, soonest first, with the funded submission''s lender (F2-F: and no paid-down figure without our funding''s row)');
 select is((select jsonb_build_object('older', v #> '{needs,renewals_older}', 'listed', jsonb_path_query_array(v, '$.needs.renewals[*].name'))
            from route_m),
   '{"older": 1, "listed": ["Funded paid", "Funded old", "Funded last month", "Personal funded"]}',
@@ -492,7 +492,7 @@ select is((select jsonb_build_object('open', v -> 'open', 'files', jsonb_path_qu
 select is((select v -> 'needs' from route_s),
   jsonb_build_object('new_applications', 1, 'message_fallbacks', 1, 'broker_address_missing', true, 'renewals_older', 1, 'renewals',
     jsonb_build_array(jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx),
-                                         'lender', 'Beta Funding'))),
+                                         'lender', 'Beta Funding', 'paid_bp', null, 'basis', null, 'confirmed_on', null))),
   'with an owner: needs you follows that owner''s files; the business address is the client''s');
 
 -- staff without the money grant: the same counts, no dollar of money anywhere

@@ -186,6 +186,24 @@ describe("the sentence and its actions, one row at a time", () => {
     expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-23", fee: null }))).toEqual({ sentence: "Funded Nov 23, 2026.", actions: [] });
   });
 
+  // F2-F (spec §10.3): a funded file's renewal step, once no fee step waits (renewals.ts words it); a renewal deal's first sentence names the
+  // funding it renews
+  test("F2-F: the renewal's next step on a funded file, and a renewal deal's Apply sentence", () => {
+    const renewal = { next: "Email Dana about a renewal next.", action: "Email Dana about a renewal" };
+    const funded = (over: Partial<HeadlineFacts>) => said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-23", fee: null, renewal, ...over }));
+    expect(funded({})).toEqual({ sentence: "Funded Nov 23, 2026. Email Dana about a renewal next.", actions: ["renewal: Email Dana about a renewal"] });
+    // a fee step waiting comes first, alone; once the fee is paid, the renewal follows it
+    expect(funded({ fee: FEE })).toEqual({ sentence: "Funded Nov 23, 2026. Bill the $6,000 fee in FastAppPros next: due Nov 25, 2026.", actions: ["record_bill: Record the bill you sent"] });
+    expect(funded({ fee: { ...FEE, status: "paid", paid_cents: 600_000, paid_on: "2026-12-01", late: null } })).toEqual({
+      sentence: "Funded Nov 23, 2026. Fee paid Dec 1, 2026. Email Dana about a renewal next.", actions: ["renewal: Email Dana about a renewal"],
+    });
+    expect(funded({ renewal: null })).toEqual({ sentence: "Funded Nov 23, 2026.", actions: [] });
+    const apply = (renewalOf: HeadlineFacts["renewalOf"]) => said(f({ phase: "apply", stageName: "New Application", renewalOf }));
+    expect(apply({ fundedOn: "2026-11-23", lender: "Harbor" })).toEqual({ sentence: "Renewal of the Nov 23, 2026 funding with Harbor. Send the application next.", actions: ["application: Send the application"] });
+    expect(apply({ fundedOn: null, lender: null }).sentence).toBe("Renewal of an earlier funding. Send the application next.");
+    for (const words of [funded({}).sentence, apply({ fundedOn: "2026-11-23", lender: "Harbor" }).sentence]) expect(claimProblems(words), words).toEqual([]);
+  });
+
   test("Lost", () => expect(said(f({ phase: null, status: "lost", stageName: "Changed Mind" }))).toEqual({ sentence: "Closed: Changed Mind.", actions: [] }));
 
   test("no contact: the client, never an empty name", () => {

@@ -18,7 +18,8 @@ end $$;
 
 -- Task F2-A0 (funding spec §5.2 h, G5, §5.6; ruling EN881): the four F-2 client messages follow their rows of the table.
 --  * renewal_ready and growth_steps (class offer, marketing): a won or lost business funding deal, the deal's contact with email marketing
---    consent, no link; refused on an open deal, on personal funding and without the consent.
+--    consent, no link; refused on an open deal, on personal funding and without the consent. F2-F (C569): renewal_ready only once the
+--    renewal is due (funding_f2_renewals.test.sql has the cases), so the Won deal's balance is confirmed and the Lost deal is refused.
 --  * owner_sign_ready: the owner in p_values.contact_id (another contact of the deal's company with 20% or more) is the message's contact,
 --    on that owner's open link with an application request; contact_id is not stored.
 --  * fee_agreement_ready: the deal's contact, on the open link with an open fee_terms request, else FN010.
@@ -66,6 +67,10 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, company
   join pipelines p on p.client_id = pg_temp.a() and p.key = v.pipe
   join pipeline_stages s on s.pipeline_id = p.id and s.key = v.st;
 select set_config('trifecta.marking_funded', '', true);
+-- F2-F (C569): the Won deal was funded 100 days ago and Harbor confirmed its balance today, 61% paid down, so its renewal is due
+update opportunities set custom = jsonb_build_object('funded_on', to_char((now() at time zone 'America/Chicago')::date - 100, 'YYYY-MM-DD')) where name = 'Won';
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, payback_cents, payment_cents, payment_every, source, as_of)
+  select client_id, id, 'Harbor', 3159000, 8100000, 60000, 'daily', 'funded_here', (now() at time zone 'America/Chicago')::date from opportunities where name = 'Won';
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at)
   select pg_temp.a(), pg_temp.k(v.who), pg_temp.deal_id(v.deal), sha256(convert_to('f2a0-' || v.deal || v.who, 'UTF8')), now() + interval '14 days', now()
   from (values ('Open', 'Dana'), ('Open', 'Luis'), ('Bare', 'Dana'), ('POpen', 'Dana')) v (deal, who);
@@ -111,7 +116,8 @@ select is((select (p.prosecdef, p.proconfig @> array['search_path=""'], has_func
 
 select pg_temp.as_s();
 select lives_ok($$select pg_temp.approve('renewal won', 'Won', 'renewal_ready')$$, 'renewal_ready is accepted on a won business funding deal');
-select lives_ok($$select pg_temp.approve('renewal lost', 'Lost', 'renewal_ready')$$, '... and on a lost one');
+-- F2-F (C569): a renewal email only once the renewal is due, so never on a lost file
+select throws_ok($$select pg_temp.approve('renewal lost', 'Lost', 'renewal_ready')$$, '22023', 'A renewal email goes only on a funded file.', '... and refused on a lost one (C569)');
 select lives_ok($$select pg_temp.approve('growth lost', 'Lost', 'growth_steps', '{"steps": "Reaches 12 months in business on Mar 1, 2027", "when": "Mar 1, 2027"}')$$,
   'growth_steps is accepted on a lost business funding deal');
 select lives_ok($$select pg_temp.approve('growth won', 'Won', 'growth_steps', '{"steps": "Pays down to 1 advance or none", "when": "Mar 1, 2027"}')$$,
@@ -126,7 +132,7 @@ select is(pg_temp.queued('renewal won'), 'renewal_ready:offer:Dana:no link:Call 
 select is(pg_temp.queued('growth lost'),
   'growth_steps:offer:Dana:no link:Call Dana about the growth steps:{"when": "Mar 1, 2027", "steps": "Reaches 12 months in business on Mar 1, 2027"}',
   'growth_steps: class offer, no link, its own fallback title, the steps and the day stored as typed values');
-select is((select approval || ':' || (approved_at is not null)::text from client_messages where id = (select id from messages where name = 'renewal lost')),
+select is((select approval || ':' || (approved_at is not null)::text from client_messages where id = (select id from messages where name = 'renewal won')),
   'person:true', '... approved by a person');
 select pg_temp.as_s();
 select throws_ok($$select pg_temp.approve('renewal open', 'Open', 'renewal_ready')$$, '22023', 'This email goes only on a won or lost deal.',

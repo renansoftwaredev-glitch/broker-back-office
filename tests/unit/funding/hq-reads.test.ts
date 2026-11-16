@@ -36,9 +36,9 @@ const busy: HqRoute = {
     message_fallbacks: 2,
     broker_address_missing: true,
     renewals: [
-      { opportunity_id: 13, name: "Cafe file", check_on: "2026-11-03", lender: "Harbor Capital" },
-      { opportunity_id: 14, name: "Salon file", check_on: "2026-11-08", lender: null },
-      { opportunity_id: 15, name: "Garage file", check_on: "2026-11-20", lender: "Bayview Funding" },
+      { opportunity_id: 13, name: "Cafe file", check_on: "2026-11-03", lender: "Harbor Capital", paid_bp: 6100, basis: "confirmed", confirmed_on: "2026-11-02" },
+      { opportunity_id: 14, name: "Salon file", check_on: "2026-11-08", lender: null, paid_bp: null, basis: null, confirmed_on: null },
+      { opportunity_id: 15, name: "Garage file", check_on: "2026-11-20", lender: "Bayview Funding", paid_bp: 3407, basis: "estimate", confirmed_on: null },
     ],
     renewals_older: 0,
   },
@@ -201,7 +201,7 @@ describe("needs you", () => {
   test("every new fixed word of the stuck and renewal cards passes the claims check (spec §21, re-review R-M1)", () => {
     const oldest = { ...busy.stuck.oldest!, stage: "Submitted", phase: "lenders" as const, days: 9 };
     const all: StuckReason[] = ["stage", "no_decision", "documents", "stip", "offer_expiring"];
-    const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null });
+    const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null, paid_bp: null, basis: null, confirmed_on: null });
     const cards = [
       ...[...all.map((reason) => [reason]), all].flatMap((reasons) =>
         [1, 2, 4].flatMap((files) => hqNeeds(7, { ...empty, stuck: { files, oldest: { ...oldest, reasons } } })),
@@ -216,7 +216,7 @@ describe("needs you", () => {
   });
 
   test("renewals: one card each up to 3, else one summary card that counts the older checks too (review M1)", () => {
-    const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null });
+    const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null, paid_bp: null, basis: null, confirmed_on: null });
     const withRenewals = (renewals: HqRoute["needs"]["renewals"], renewals_older: number) => hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals, renewals_older } });
     expect(withRenewals([r(1, "2026-11-01"), r(2, "2026-11-08"), r(3, "2026-11-30")], 0).map((n) => n.key)).toEqual(["renewal-1", "renewal-2", "renewal-3"]);
     const summary = {
