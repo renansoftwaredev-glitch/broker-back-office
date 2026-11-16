@@ -383,8 +383,16 @@ test("F2-D: the statements' payees not on the list yet, each in words with what 
   ]);
   expect(advanceSuggestions(open, [])[1]!.line).toBe("From the statements: Summit Ridge Cap., about $1,250 a week since Aug 3, 2026");
   expect(advanceSuggestions([], ["CEDAR FUNDING"])).toEqual([]);
-  // EN918 (I2): a statement cuts a name short; one key starting with the other is the same lender, either way round
+  // EN918 (I2), EN919: a statement cuts a name short; word by word, the shorter name's words are the longer's first ones, its last word
+  // only a start of the longer's when it has 2 or more words; either way round
   expect(advanceSuggestions(open, ["Summit Ridge Capital", "Cedar Funding LLC"])).toEqual([]);
   expect(advanceSuggestions(open, ["Summit"]).map((s) => s.payee)).toEqual(["CEDAR FUNDING"]);
   expect(advanceSuggestions(open, ["Summit Ridge Partners"]).map((s) => s.payee)).toEqual(["CEDAR FUNDING", "Summit Ridge Cap."]);
+  const one = (payee: string, listed: string) => advanceSuggestions([{ ...open[0]!, payee }], [listed]).length === 0; // true: already listed
+  expect(one("SUMMIT RIDGE CAP", "Summit")).toBe(true);
+  expect(one("Summit Ridge Capital", "Summit Ridge Cap")).toBe(true);
+  expect(one("SUMMIT RIDGE CAPITAL", "Summit Ridge Cap")).toBe(true);
+  expect(one("CAPIFY", "Cap")).toBe(false); // one word: never a start
+  expect(one("SUMMIT RIDGE", "Summ")).toBe(false);
+  expect(advanceSuggestions(open, ["A"])).toHaveLength(2); // "A" matches nothing
 });
