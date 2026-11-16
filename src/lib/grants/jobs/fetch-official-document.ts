@@ -2,23 +2,26 @@ import "server-only";
 // Phase 3 Task 7 (spec §5.5, §6.1 S0 to S2; F4): an official document read into a knowledge version. Two payloads:
 //  * { opportunity_id }: the grant's own page, attachments and linked page become knowledge items (grant_knowledge_item_auto: a federal
 //    body's host is public domain, any other link only), each fetched by its own job (dedupe key fetch_doc:<item_id>). An address the
-//    knowledge tables would refuse is skipped with a logged code, so one odd attachment never fails the rest.
-//  * { item_id }: the item's address fetched (fetchOfficial, conditional on the current version's ETag and Last-Modified), read (PDF and
-//    DOCX through the parse worker with the official limits, HTML through sourceText), normalized and split, and saved as a version with its
-//    sections (grant_knowledge_version_save stores text only when the licence allows it; the same text again adds nothing). Every attempt
-//    is recorded on the item (grant_knowledge_item_checked: ok, not_modified or the failure code). A failed fetch saves no version, so the
-//    last one stays; it retries when a retry can help, and its final failure tells owners and admins (grant_job_failed).
+//    knowledge tables would refuse has no item to record on: every other address is registered and queued first, then the registration
+//    fails once with bad_url (its job's code, and grant_job_failed tells owners and admins), never retried.
+//  * { item_id }: the item's address fetched (fetchOfficial, conditional on the current version's ETag and Last-Modified only when that
+//    version was read), read (PDF and DOCX through the parse worker with the official limits, HTML through sourceText), normalized and
+//    split, and saved as a version with its sections (grant_knowledge_version_save stores text only when the licence allows it; the same
+//    text again reuses its version). Every attempt is recorded on the item (grant_knowledge_item_checked): ok for a read version, the
+//    parse result's code for any other, not_modified, or the fetch's failure code. A failed fetch saves no version, so the last one stays.
+//    Only a transient failure (5xx, 408, 429, network, timeout, DNS) or a failed save throws, to be retried; its final failure tells owners
+//    and admins (grant_job_failed). A refusal or any other failure no retry can change ends the job done with its code on the item.
 // Fetched bytes are never executed or written to disk. Logs hold codes and ids only.
 import { createHash } from "node:crypto";
 import type { Json } from "@/lib/database.types";
 import { documentPages, OFFICIAL_LIMITS, type PageTextResult } from "../extract/text";
 import { docsOrigin, fetchOfficial, officialUrl } from "../knowledge/fetch";
 import { normalizeText, sha256Hex, split } from "../research/split";
-import { MAX_HTML, sourceText } from "../search";
+import { sourceText } from "../search";
 import { reviewSources } from "../sentences";
 import { type Admin, enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 
-const RETRYABLE = /^(http_5\d\d|http_429|network|timeout|unreachable)$/;
+const TRANSIENT = /^(http_5\d\d|http_408|http_429|network|timeout|unreachable)$/;
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 const fits = (value: string | null, max: number) => (value !== null && value.length <= max ? value : null);
@@ -28,7 +31,7 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
   if (!isId(job.payload.item_id)) throw new JobError("bad_payload", false);
   const { data: item, error } = await admin
     .from("grant_knowledge_items")
-    .select("id, source_url, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified)")
+    .select("id, source_url, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status)")
     .eq("id", job.payload.item_id)
     .maybeSingle();
   if (error) throw dbError("read a knowledge item", error);
@@ -38,59 +41,79 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     const { error: e } = await admin.rpc("grant_knowledge_item_checked", { p_item_id: item.id, p_code: code });
     if (e) throw dbError("record a document check", e);
   };
-  // the version writer refuses until the platform owner approves the source (GR029): no request is made before then
+  // the version writer refuses until the platform owner approves the source (GR029): no request is made before then, and owners and
+  // admins are told (the job fails, not retried)
   const { data: usable, error: usableError } = await admin.rpc("grant_source_usable", { p_key: "official_documents" });
   if (usableError) throw dbError("read the official documents source", usableError);
   if (!usable) {
     await checked("source_not_approved");
     throw new JobError("source_not_approved", false);
   }
-  const { data: sources, error: sourcesError } = await admin.from("grant_sources").select("allowed_hosts").not("approved_at", "is", null);
+  // a source whose terms allow no automated reads (manual_only) lends the fetcher none of its hosts
+  const { data: sources, error: sourcesError } = await admin.from("grant_sources").select("allowed_hosts, automation").not("approved_at", "is", null);
   if (sourcesError) throw dbError("read the approved sources", sourcesError);
 
+  const read = item.version?.text_status === "read"; // a version that was not read is fetched in full again, never kept behind a 304
   const result = await fetchOfficial(item.source_url, {
-    allowedHosts: sources.flatMap((s) => s.allowed_hosts ?? []),
-    etag: item.version?.etag,
-    lastModified: item.version?.last_modified,
+    allowedHosts: sources.filter((s) => s.automation !== "manual_only").flatMap((s) => s.allowed_hosts ?? []),
+    etag: read ? item.version?.etag : null,
+    lastModified: read ? item.version?.last_modified : null,
   });
   if (result.status === "not_modified") return checked("not_modified");
   if (result.status !== "ok") {
     await checked(result.code);
-    throw new JobError(result.code, RETRYABLE.test(result.code));
+    if (TRANSIENT.test(result.code)) throw new JobError(result.code, true);
+    return;
   }
 
-  const read = await pagesOf(result.bytes, result.mime);
-  const { text, pageStarts } = read.status === "read" ? normalizeText(read.pages.map((p) => p.text)) : { text: "", pageStarts: [] };
+  const pages = await pagesOf(result.bytes, result.mime, result.charset).catch((): PageTextResult => ({ status: "failed", code: "parse_crashed" }));
+  const { text, pageStarts } = pages.status === "read" ? normalizeText(pages.pages.map((p) => p.text)) : { text: "", pageStarts: [] };
   const sections = text ? split(text, pageStarts).map((s) => ({ ...s, text: text.slice(s.char_start, s.char_end) })) : [];
+  const raw = createHash("sha256").update(result.bytes).digest("hex");
   const { error: saveError } = await admin.rpc("grant_knowledge_version_save", {
     p: {
       item_id: item.id, url_fetched: item.source_url, final_url: result.finalUrl, http_status: result.httpStatus, etag: fits(result.etag, 500),
-      last_modified: fits(result.lastModified, 200), mime: result.mime.slice(0, 200), bytes: result.bytes.length,
-      raw_sha256: createHash("sha256").update(result.bytes).digest("hex"), text_hash: sha256Hex(text), text_status: read.status,
-      pages: read.status === "read" ? read.pages.length : null, page_starts: pageStarts, ...result.origin, sections,
+      last_modified: fits(result.lastModified, 200), mime: result.mime.slice(0, 200), bytes: result.bytes.length, raw_sha256: raw,
+      // ruling T7-e: a version with no text is told apart by its status and bytes, so a later empty read of other bytes is a version of its own
+      text_hash: text ? sha256Hex(text) : sha256Hex(`${pages.status}:${raw}`), text_status: pages.status,
+      pages: pages.status === "read" ? pages.pages.length : null, page_starts: pageStarts, ...result.origin, sections,
     } as Json,
   });
-  if (saveError) throw dbError("save a document version", saveError);
-  await checked("ok");
+  if (saveError) {
+    await checked("save_failed");
+    throw dbError("save a document version", saveError);
+  }
+  await checked(pages.status === "read" ? "ok" : pages.code);
 };
 
-// HTML is read by sourceText, which stops at MAX_HTML: a longer page is too_large rather than saved cut short as if whole.
-async function pagesOf(bytes: Uint8Array, mime: string): Promise<PageTextResult> {
+// HTML is decoded with its charset and read by sourceText up to the official character limit; a longer page is too_large, never cut short.
+async function pagesOf(bytes: Uint8Array, mime: string, charset: string | null): Promise<PageTextResult> {
   if (mime !== "text/html") return documentPages(bytes, mime, OFFICIAL_LIMITS);
-  const html = new TextDecoder().decode(bytes);
-  if (html.length > MAX_HTML) return { status: "too_large", code: "too_many_chars" };
-  const text = sourceText(html).join("\n");
+  const tooLong: PageTextResult = { status: "too_large", code: "too_many_chars" };
+  if (bytes.length > 4 * OFFICIAL_LIMITS.maxChars) return tooLong; // no character takes more than 4 bytes, so this is over before decoding
+  const html = decoder(charset).decode(bytes);
+  if (html.length > OFFICIAL_LIMITS.maxChars) return tooLong;
+  const text = sourceText(html, OFFICIAL_LIMITS.maxChars).join("\n");
   return text ? { status: "read", pages: [{ page: 1, text }] } : { status: "no_text", code: "no_text" }; // a page that needs JavaScript shows nothing
 }
+
+const decoder = (charset: string | null): TextDecoder => {
+  try {
+    return new TextDecoder(charset ?? "utf-8");
+  } catch {
+    return new TextDecoder("utf-8"); // a label the decoder does not know
+  }
+};
 
 async function registerDocuments(admin: Admin, opportunityId: number, clientId: number | null): Promise<void> {
   const { data: grant, error } = await admin.from("grant_opportunities").select("official_url, additional_info_url, attachments").eq("id", opportunityId).maybeSingle();
   if (error) throw dbError("read a grant record", error);
   if (!grant) return;
+  let skipped = 0;
   for (const source of reviewSources(grant)) {
     const url = source.url === null ? null : officialUrl(source.url);
     if (!url) {
-      console.warn("grants fetch: an address was skipped", { opportunityId, code: "bad_url" });
+      skipped++;
       continue;
     }
     const { data: itemId, error: autoError } = await admin.rpc("grant_knowledge_item_auto", {
@@ -98,5 +121,9 @@ async function registerDocuments(admin: Admin, opportunityId: number, clientId: 
     });
     if (autoError) throw dbError("register a grant document", autoError);
     await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: itemId }, clientId, dedupeKey: `fetch_doc:${itemId}` });
+  }
+  if (skipped > 0) {
+    console.warn("grants fetch: addresses were skipped", { opportunityId, skipped, code: "bad_url" });
+    throw new JobError("bad_url", false);
   }
 }

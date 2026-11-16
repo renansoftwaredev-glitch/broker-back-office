@@ -5,10 +5,11 @@ import { EventEmitter } from "node:events";
 import type https from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchOfficial, FETCH_MAX_BYTES, HOST_GAP_MS, hostAllowed, isPublicAddress, officialUrl } from "@/lib/grants/knowledge/fetch";
+import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, fetchOfficial, HOST_GAP_MS, hostAllowed, isPublicAddress, officialUrl } from "@/lib/grants/knowledge/fetch";
 
 type Address = { address: string; family: number };
-type Reply = { status: number; headers?: Record<string, string>; body?: Readable | string };
+// `hang`: no answer until the request's signal aborts it; `error`: the request fails with that error (a TLS refusal, say)
+type Reply = { status: number; headers?: Record<string, string>; body?: Readable | string | Buffer; hang?: boolean; error?: NodeJS.ErrnoException };
 type Call = { options: https.RequestOptions; connectedTo: Address[] };
 
 // Each request is answered by `reply` (by the call's host and path); the call records its options and the addresses it connected to.
@@ -23,7 +24,9 @@ function fakeRequest(reply: (call: { host: string; path: string }) => Reply) {
         if (error) return void req.emit("error", error);
         call.connectedTo = addresses as unknown as Address[];
         const r = reply({ host: String(options.hostname), path: String(options.path) });
-        const res = typeof r.body === "object" ? r.body : Readable.from([Buffer.from(r.body ?? "")]);
+        if (r.error) return void process.nextTick(() => req.emit("error", r.error));
+        if (r.hang) return void options.signal!.addEventListener("abort", () => req.emit("error", new Error("aborted")));
+        const res = r.body instanceof Readable ? r.body : Readable.from([Buffer.from(r.body ?? "")]);
         process.nextTick(() => onResponse(Object.assign(res, { statusCode: r.status, headers: r.headers ?? {} })));
       });
       return req;
@@ -76,7 +79,8 @@ describe("hostAllowed (ruling T7-a)", () => {
 describe("isPublicAddress", () => {
   it("refuses private, loopback, link-local, CGNAT, unique-local, unspecified and IPv4-mapped private addresses", () => {
     for (const ip of ["10.0.0.5", "127.0.0.1", "169.254.169.254", "100.64.0.1", "100.127.255.254", "0.0.0.0", "192.168.1.1", "172.16.0.1", "::1", "::",
-      "::ffff:10.0.0.5", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "fc00::1", "fd12:3456::1", "fe80::1", "fe80::1%eth0", "not an address"]) {
+      "::ffff:10.0.0.5", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "fc00::1", "fd12:3456::1", "fe80::1", "fe80::1%eth0", "not an address",
+      "64:ff9b::a00:5", "2002:a00:5::", "224.0.0.1", "ff02::1", "192.0.2.1", "198.51.100.1", "203.0.113.1", "2001:db8::1"]) { // NAT64, 6to4, multicast, documentation
       expect([ip, isPublicAddress(ip)]).toEqual([ip, false]);
     }
     for (const ip of ["93.184.216.34", "100.128.0.1", "2606:2800:220:1::1"]) expect([ip, isPublicAddress(ip)]).toEqual([ip, true]);
@@ -103,7 +107,21 @@ describe("fetchOfficial refusals", () => {
     expect(await fetchOfficial("https://example.com/x", { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "host_not_allowed" });
     expect(await fetchOfficial(`https://${fresh()}./x`, { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "bad_url" });
     expect(await fetchOfficial("https://user@www.nsf.gov/x", { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "bad_url" });
+    expect(await fetchOfficial(`https://${fresh()}:8443/x`, { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "port_not_allowed" });
+    expect(await fetchOfficial(`https://${fresh()}:0/x`, { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "port_not_allowed" });
     expect([lookup.mock.calls.length, calls.length]).toEqual([0, 0]);
+  });
+
+  it("takes port 443 written out, as the default", async () => {
+    const host = fresh();
+    const { request, calls } = fakeRequest(() => PDF);
+    expect(await fetchOfficial(`https://${host}:443/x`, { allowedHosts: [], request, lookup: PUBLIC() })).toMatchObject({ status: "ok", finalUrl: `https://${host}/x` });
+    expect(calls[0]!.options.port).toBeUndefined();
+  });
+
+  it("refuses a redirect to another port (redirect_not_allowed)", async () => {
+    const { request } = fakeRequest(() => ({ status: 302, headers: { location: `https://${fresh()}:8443/x.pdf` } }));
+    expect(await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request, lookup: PUBLIC() })).toEqual({ status: "failed", code: "redirect_not_allowed" });
   });
 
   it("refuses a host that resolves to a private, loopback, metadata or IPv6 loopback address (private_address), and sends nothing", async () => {
@@ -154,7 +172,7 @@ describe("fetchOfficial refusals", () => {
 });
 
 describe("fetchOfficial pinning", () => {
-  it("resolves once and connects to the checked address, with the Host header and server name of the original host", async () => {
+  it("resolves once and connects to the checked address, with the Host header, server name and generic agent of the original host", async () => {
     const lookup = fakeLookup(["93.184.216.34"], ["10.0.0.5"]); // a second answer would rebind to a private address
     const host = fresh();
     const { request, calls } = fakeRequest(() => PDF);
@@ -162,19 +180,38 @@ describe("fetchOfficial pinning", () => {
     expect(lookup).toHaveBeenCalledTimes(1);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.connectedTo).toEqual([{ address: "93.184.216.34", family: 4 }]);
-    expect(calls[0]!.options).toMatchObject({ hostname: host, servername: host, path: "/doc.pdf?v=2", method: "GET", agent: false, headers: { host } });
+    expect(calls[0]!.options).toMatchObject({ hostname: host, servername: host, path: "/doc.pdf?v=2", method: "GET", agent: false,
+                                              headers: { host, "user-agent": "TrifectaCRM-grants/1.0" } });
     // the single-address form of Node's lookup gets the same address
     calls[0]!.options.lookup!(host, {}, (_e, address, family) => expect([address, family]).toEqual(["93.184.216.34", 4]));
     expect(result).toEqual({
       status: "ok", bytes: Buffer.from("%PDF-1.7 fake"), mime: "application/pdf", finalUrl: `https://${host}/doc.pdf?v=2#part`, httpStatus: 200,
-      etag: '"v1"', lastModified: "Mon, 02 Nov 2026 10:00:00 GMT", origin: { data_origin: "live", retrieved_from: `https://${host}` },
+      etag: '"v1"', lastModified: "Mon, 02 Nov 2026 10:00:00 GMT", charset: null, origin: { data_origin: "live", retrieved_from: `https://${host}` },
     });
+  });
+
+  it("hands Node every checked address (all public), so it can fall back from one to the next", async () => {
+    const { request, calls } = fakeRequest(() => PDF);
+    const host = fresh();
+    expect((await fetchOfficial(`https://${host}/x`, { allowedHosts: [], request, lookup: fakeLookup(["2606:2800:220:1::1", "93.184.216.34"]) })).status).toBe("ok");
+    expect(calls[0]!.connectedTo).toEqual([{ address: "2606:2800:220:1::1", family: 6 }, { address: "93.184.216.34", family: 4 }]);
+    calls[0]!.options.lookup!(host, {}, (_e, address, family) => expect([address, family]).toEqual(["2606:2800:220:1::1", 6]));
   });
 
   it("fetches a host on an approved source's list (Cornell, the unofficial mirror)", async () => {
     const { request } = fakeRequest(() => ({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: "<p>x</p>" }));
     expect(await fetchOfficial("https://www.law.cornell.edu/cfr/text/2/200.1", { allowedHosts: ["www.law.cornell.edu"], request, lookup: PUBLIC() }))
-      .toMatchObject({ status: "ok", mime: "text/html", origin: { data_origin: "live", retrieved_from: "https://www.law.cornell.edu" } });
+      .toMatchObject({ status: "ok", mime: "text/html", charset: "utf-8", origin: { data_origin: "live", retrieved_from: "https://www.law.cornell.edu" } });
+  });
+
+  it("reads a PDF sent as application/octet-stream or with no type as a PDF only when its first bytes are %PDF-", async () => {
+    const mimeOf = async (headers: Record<string, string>, body: string) =>
+      ((await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request: fakeRequest(() => ({ status: 200, headers, body })).request, lookup: PUBLIC() })) as { mime: string }).mime;
+    expect(await mimeOf({ "content-type": "application/octet-stream" }, "%PDF-1.7 x")).toBe("application/pdf");
+    expect(await mimeOf({}, "%PDF-1.7 x")).toBe("application/pdf");
+    expect(await mimeOf({ "content-type": "application/octet-stream" }, "PK zip")).toBe("application/octet-stream");
+    expect(await mimeOf({ "content-type": "application/octet-stream" }, " %PDF-1.7")).toBe("application/octet-stream"); // byte 0 only
+    expect(await mimeOf({ "content-type": "text/html; charset=windows-1252" }, "%PDF-1.7 x")).toBe("text/html"); // a stated type is kept
   });
 });
 
@@ -199,6 +236,44 @@ describe("fetchOfficial limits", () => {
     expect(await fetchOfficial(`https://${fresh()}/x.pdf`, { allowedHosts: [], etag: '"v1"', lastModified: "Mon, 02 Nov 2026 10:00:00 GMT", request, lookup: PUBLIC() }))
       .toEqual({ status: "not_modified" });
     expect(calls[0]!.options.headers).toMatchObject({ "if-none-match": '"v1"', "if-modified-since": "Mon, 02 Nov 2026 10:00:00 GMT" });
+  });
+
+  it("gives a certificate refusal its own code (tls_error) and any other socket failure network", async () => {
+    const cert = fakeRequest(() => ({ status: 0, error: Object.assign(new Error("certificate has expired"), { code: "CERT_HAS_EXPIRED" }) }));
+    expect(await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request: cert.request, lookup: PUBLIC() })).toEqual({ status: "failed", code: "tls_error" });
+    const name = fakeRequest(() => ({ status: 0, error: Object.assign(new Error("altname"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }) }));
+    expect(await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request: name.request, lookup: PUBLIC() })).toEqual({ status: "failed", code: "tls_error" });
+    const reset = fakeRequest(() => ({ status: 0, error: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) }));
+    expect(await fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request: reset.request, lookup: PUBLIC() })).toEqual({ status: "failed", code: "network" });
+  });
+
+  it("ends timeout when one 30 s deadline runs out, in the request or in the lookup", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { request } = fakeRequest(() => ({ status: 0, hang: true }));
+    const hung = fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request, lookup: PUBLIC() });
+    const slowDns = fetchOfficial(`https://${fresh()}/x`, { allowedHosts: [], request, lookup: () => new Promise<string[]>(() => {}) });
+    let settled = false;
+    void Promise.race([hung, slowDns]).then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([await hung, await slowDns]).toEqual([{ status: "failed", code: "timeout" }, { status: "failed", code: "timeout" }]);
+  });
+
+  it("the deadline covers every hop together, not each one", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const [first, second] = [fresh(), fresh()];
+    // the first hop answers a redirect after 20 s; the second never answers, so the fetch ends 10 s later, 30 s after it began
+    const { request } = fakeRequest(({ host }) => (host === first ? { status: 302, headers: { location: `https://${second}/x` } } : { status: 0, hang: true }));
+    const slow = ((options: https.RequestOptions, cb: (res: Readable) => void) =>
+      request(options, (res) => void setTimeout(() => cb(res), options.hostname === first ? 20_000 : 0))) as unknown as typeof request;
+    let settled = false;
+    const result = fetchOfficial(`https://${first}/x`, { allowedHosts: [], request: slow, lookup: PUBLIC() });
+    void result.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toEqual({ status: "failed", code: "timeout" });
   });
 
   it("gives an error status as its code, and a failed lookup as unreachable", async () => {

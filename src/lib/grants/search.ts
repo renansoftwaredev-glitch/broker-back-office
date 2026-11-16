@@ -310,7 +310,7 @@ export function httpsUrl(value: unknown): string | null {
 
 // ---------------------------------------------------------------- source text
 
-export const MAX_HTML = 200_000; // RAW_MAX_BYTES: no stored field is longer (Phase 3 Task 7: a longer official page is too_large)
+const MAX_HTML = 200_000; // RAW_MAX_BYTES: no stored field is longer
 const SKIP = new Set(["script", "style", "template", "noscript", "head", "iframe", "object", "svg", "math"]);
 // private.grant_text_key (SQL) breaks the text at exactly these tags and drops SKIP's like this walk: change both together (I-N2)
 const BLOCK = new Set(["address", "article", "blockquote", "br", "dd", "div", "dl", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre",
@@ -320,9 +320,10 @@ const squash = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").re
 /**
  * A source's text (Grants.gov sends titles with entities and descriptions as HTML) as plain paragraphs: entities read, tags dropped,
  * scripts and styles dropped with their content, a paragraph per block element, <br> and blank line. Walked with a stack, so deep nesting
- * cannot exhaust the call stack.
+ * cannot exhaust the call stack. `limit`: the most of the markup read (Phase 3 Task 7: an official page passes OFFICIAL_LIMITS.maxChars and
+ * refuses a longer page itself, so its text is never cut short).
  */
-export function sourceText(html: string | null | undefined): string[] {
+export function sourceText(html: string | null | undefined, limit = MAX_HTML): string[] {
   if (!html) return [];
   const lines: string[] = [];
   let line = "";
@@ -331,7 +332,7 @@ export function sourceText(html: string | null | undefined): string[] {
     if (t) lines.push(t);
     line = "";
   };
-  const stack: (T.ChildNode | "end")[] = [...parseFragment(html.slice(0, MAX_HTML)).childNodes].reverse();
+  const stack: (T.ChildNode | "end")[] = [...parseFragment(html.slice(0, limit)).childNodes].reverse();
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (node === "end") flush();

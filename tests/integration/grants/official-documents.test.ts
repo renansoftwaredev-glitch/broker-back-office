@@ -2,7 +2,11 @@
 // mock (GRANT_DOCS_BASE_URL: every document's path and query go there, so no test reaches a real site). A grant's page, attachments and
 // linked page become knowledge items, each read by its own job: the synthetic NOFO (tests/fixtures/grants/docs/nofo-sections.pdf, Section A
 // to H) becomes a read version of 8 sections; an unchanged ETag, a changed body, a page that needs JavaScript, a 404, a state attachment
-// (link only) and an address the tables refuse each end as the spec says. The official_documents source is approved for the run.
+// (link only) and an address the tables refuse each end as the spec says. Fix round 1: a refused address and any other fetch failure no
+// retry can change are recorded on the item and end the job done; only a transient failure (5xx, 408, 429, network, timeout) is retried;
+// the item's code names the parse result; a version that was not read is fetched in full again; a source marked manual_only lends the
+// fetcher no hosts. The official_documents source is approved for the run.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -20,22 +24,32 @@ const NOFO = new Uint8Array(readFileSync("tests/fixtures/grants/docs/nofo-sectio
 const PAGE_URL = `https://www.grants.gov/search-results-detail/${STAMP}`;
 const NOFO_URL = `https://www.nsf.gov/${STAMP}/nofo.pdf`;
 const STATE_URL = `https://www.energy.ca.gov/${STAMP}/notice.pdf`;
+const ORG_URL = `https://www.example.org/${STAMP}/plan.pdf`; // on no allowlist
+const CORNELL_URL = `https://www.law.cornell.edu/${STAMP}/cfr.html`; // on official_documents' list (the unofficial mirror)
+const WORD_URL = `https://www.nsf.gov/${STAMP}/form.doc`;
+const HUGE_URL = `https://www.nsf.gov/${STAMP}/huge.html`;
 const INFO_URL = `https://www.nsf.gov/${STAMP}/info.html`;
 const ODD_URL = `https://nsf.gov./${STAMP}/odd.pdf`; // a trailing dot: the URL parser keeps it, the knowledge tables refuse it
 const MODIFIED = "Mon, 02 Nov 2026 10:00:00 GMT";
 let docs: OfficialDocsMock;
 let grantId = 0;
-let approvedBefore: { approved_at: string | null; approved_by: string | null } = { approved_at: null, approved_by: null };
+let registrationJob = 0;
+let before: { approved_at: string | null; approved_by: string | null; automation: string | null } = { approved_at: null, approved_by: null, automation: null };
 let nofoId = 0;
 
-const work = () => runGrantWorker({ admin, handlers: { fetch_official_document: fetchOfficialDocument } });
+const sha = (v: string | Uint8Array) => createHash("sha256").update(v).digest("hex");
+const work = async () => {
+  await runGrantWorker({ admin, handlers: { fetch_official_document: fetchOfficialDocument } });
+  await runGrantWorker({ admin, handlers: { fetch_official_document: fetchOfficialDocument } }); // any left when the budget ran out under load
+};
 const item = async (url: string) =>
   ok(await admin.from("grant_knowledge_items").select("id, licence_status, current_version_id, last_checked_at, last_check_code, data_origin, retrieved_from").eq("source_url", url).single(), "read the item");
 const versions = async (itemId: number) =>
-  ok(await admin.from("grant_knowledge_versions").select("id, text_status, text_stored, pages, page_starts, data_origin, retrieved_from, etag, last_modified, http_status, mime").eq("item_id", itemId).order("id"), "read the versions");
+  ok(await admin.from("grant_knowledge_versions").select("id, text_status, text_stored, text_hash, raw_sha256, pages, page_starts, data_origin, retrieved_from, retrieved_at, etag, last_modified, http_status, mime").eq("item_id", itemId).order("id"), "read the versions");
 const sections = async (versionId: number) =>
   ok(await admin.from("grant_knowledge_sections").select("section_no, section_kind, section_hash, text, page_from").eq("version_id", versionId).order("section_no"), "read the sections");
 const job = async (key: string) => ok(await admin.from("grant_jobs").select("status, last_error_code").eq("dedupe_key", key).order("id", { ascending: false }).limit(1).single(), "read the job");
+const requested = (path: string) => docs.requests.filter((r) => r.path === path);
 const sql = (v: string | null) => (v === null ? "null" : `'${v}'`);
 // as grant_source_approve leaves it (approved_by and approved_at are set together); the platform owner's own approval is Task 3's to test
 const approve = () =>
@@ -44,16 +58,23 @@ const fetchAgain = async (itemId: number) => {
   await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: itemId }, dedupeKey: `fetch_doc:${itemId}` });
   await work();
 };
+const page = (path: string, html: string, type = "text/html; charset=utf-8") => docs.pages.set(path, { type, body: html });
 
 beforeAll(async () => {
   docs = await startOfficialDocsMock();
   vi.stubEnv("GRANT_DOCS_BASE_URL", docs.url);
-  approvedBefore = (superuserQuery("select approved_at, approved_by from public.grant_sources where key = 'official_documents'") as (typeof approvedBefore)[])[0]!;
+  before = (superuserQuery("select approved_at, approved_by, automation from public.grant_sources where key = 'official_documents'") as (typeof before)[])[0]!;
   approve();
-  docs.pages.set(`/search-results-detail/${STAMP}`, { type: "text/html; charset=utf-8", body: "<html><body><h1>Rural Water Pilot</h1><p>Applications close in March.</p></body></html>" });
+  superuserExec("update public.grant_sources set automation = 'allowed' where key = 'official_documents'");
+  // windows-1252: the page's é is one byte, which a utf-8 read would turn into a replacement character
+  docs.pages.set(`/search-results-detail/${STAMP}`, { type: "text/html; charset=windows-1252", body: Buffer.from("<html><body><h1>Rural Water Pilot</h1><p>Café owners may apply.</p></body></html>", "latin1") });
   docs.pages.set(`/${STAMP}/nofo.pdf`, { body: NOFO, etag: '"n1"', lastModified: MODIFIED });
   docs.pages.set(`/${STAMP}/notice.pdf`, { body: NOFO, etag: '"s1"' });
-  docs.pages.set(`/${STAMP}/info.html`, { type: "text/html", body: "<html><head><script>renderApp()</script></head><body></body></html>" });
+  docs.pages.set(`/${STAMP}/form.doc`, { type: "application/msword", body: NOFO, etag: '"w1"' }); // a type the reader does not take
+  page(`/${STAMP}/cfr.html`, "<html><body><p>2 CFR 200.1 Definitions.</p></body></html>");
+  page(`/${STAMP}/huge.html`, `<html><body><p>${"x".repeat(1_500_001)}</p></body></html>`); // markup over OFFICIAL_LIMITS.maxChars
+  page(`/${STAMP}/info.html`, "<html><head><script>renderApp()</script></head><body></body></html>");
+  page(`/${STAMP}/plan.pdf`, "never read");
   grantId = ok(await admin.rpc("grant_opportunity_upsert", {
     p: {
       source_key: "grants_gov", source_id: STAMP, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: "Rural Water Pilot",
@@ -61,6 +82,10 @@ beforeAll(async () => {
       attachments: [
         { name: "Notice of funding opportunity", url: NOFO_URL, mime: "application/pdf", size: NOFO.length },
         { name: "State energy notice", url: STATE_URL, mime: "application/pdf", size: NOFO.length },
+        { name: "Partner plan", url: ORG_URL, mime: "application/pdf", size: 1 },
+        { name: "Uniform guidance", url: CORNELL_URL, mime: "text/html", size: 1 },
+        { name: "Application form", url: WORD_URL, mime: "application/msword", size: 1 },
+        { name: "Full program text", url: HUGE_URL, mime: "text/html", size: 1 },
         { name: "Odd link", url: ODD_URL, mime: "application/pdf", size: 1 },
       ],
     } as Json,
@@ -69,10 +94,11 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs();
   await docs?.close();
-  superuserExec(`delete from public.grant_jobs where kind = 'fetch_official_document' and (payload ->> 'opportunity_id' = '${grantId}'
+  superuserExec(`delete from public.grant_jobs where kind = 'fetch_official_document' and (payload ->> 'opportunity_id' = '${grantId}' or payload ->> 'note' = '${STAMP}'
                  or (payload ->> 'item_id')::bigint in (select id from public.grant_knowledge_items where opportunity_id = ${grantId}))`);
   superuserExec(`delete from public.grant_opportunities where source_key = 'grants_gov' and source_id = '${STAMP}'`); // its items, versions and sections go with it
-  superuserExec(`update public.grant_sources set approved_at = ${sql(approvedBefore.approved_at)}, approved_by = ${sql(approvedBefore.approved_by)} where key = 'official_documents'`);
+  superuserExec(`update public.grant_sources set approved_at = ${sql(before.approved_at)}, approved_by = ${sql(before.approved_by)}, automation = ${sql(before.automation)}
+                 where key = 'official_documents'`);
 });
 beforeEach(async () => {
   // jobs another file left due would take the claims: set them aside (local database only)
@@ -83,14 +109,17 @@ it("is the handler the worker runs for fetch_official_document", () => {
   expect(grantJobHandlers.fetch_official_document).toBe(fetchOfficialDocument);
 });
 
-it("registers the grant's documents, one job each, skips an address the tables refuse, and reads the NOFO into 8 sections", async () => {
-  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grantId } });
+it("registers the grant's documents, one job each, and reads the NOFO into 8 sections; an address the tables refuse fails the registration once its code", async () => {
+  registrationJob = await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grantId } });
   await work();
   const items = ok(await admin.from("grant_knowledge_items").select("id, source_url, title").eq("opportunity_id", grantId).order("id"), "read the items");
   expect(items.map((i) => [i.source_url, i.title])).toEqual([
-    [PAGE_URL, "The grant's official page"], [NOFO_URL, "Notice of funding opportunity"], [STATE_URL, "State energy notice"], [INFO_URL, "The linked eligibility page"],
+    [PAGE_URL, "The grant's official page"], [NOFO_URL, "Notice of funding opportunity"], [STATE_URL, "State energy notice"], [ORG_URL, "Partner plan"],
+    [CORNELL_URL, "Uniform guidance"], [WORD_URL, "Application form"], [HUGE_URL, "Full program text"], [INFO_URL, "The linked eligibility page"],
   ]);
   for (const i of items) expect([i.source_url, await job(`fetch_doc:${i.id}`)]).toEqual([i.source_url, { status: "done", last_error_code: null }]);
+  // every other address was registered and queued first; the skipped one is the registration's own code (M5), never a retry
+  expect(ok(await admin.from("grant_jobs").select("status, last_error_code").eq("id", registrationJob).single(), "read the registration")).toEqual({ status: "failed", last_error_code: "bad_url" });
 
   const nofo = await item(NOFO_URL);
   nofoId = nofo.id;
@@ -107,10 +136,12 @@ it("registers the grant's documents, one job each, skips an address the tables r
   expect(parts[2]!.text).toContain("Counties, cities and tribes may apply.");
 });
 
-it("a page that needs JavaScript to show its text ends no_text", async () => {
+it("a page that needs JavaScript ends no_text, named so on the item, and its text_hash is of its status and bytes (T7-e)", async () => {
   const info = await item(INFO_URL);
+  expect(info.last_check_code).toBe("no_text");
   const [version] = await versions(info.id);
   expect(version).toMatchObject({ id: info.current_version_id, text_status: "no_text", mime: "text/html" });
+  expect(version!.text_hash).toBe(sha(`no_text:${version!.raw_sha256}`));
   expect(await sections(version!.id)).toEqual([]);
 });
 
@@ -118,10 +149,44 @@ it("an attachment on a host outside FEDERAL_DOMAINS is link only: its sections k
   const state = await item(STATE_URL);
   expect(state.licence_status).toBe("link_only");
   const [version] = await versions(state.id);
-  expect(version).toMatchObject({ text_status: "read", text_stored: false });
+  expect(version).toMatchObject({ text_status: "read", text_stored: false, text_hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
   const parts = await sections(version!.id);
   expect(parts).toHaveLength(8);
   expect(parts.every((s) => s.text === null && /^[0-9a-f]{64}$/.test(s.section_hash))).toBe(true);
+});
+
+it("an attachment on a host on no allowlist records host_not_allowed and its job ends done, with nothing requested (I1)", async () => {
+  const org = await item(ORG_URL);
+  expect(org).toMatchObject({ last_check_code: "host_not_allowed", current_version_id: null });
+  expect(await job(`fetch_doc:${org.id}`)).toEqual({ status: "done", last_error_code: null });
+  expect(requested(`/${STAMP}/plan.pdf`)).toEqual([]);
+});
+
+it("HTML is decoded with its Content-Type charset", async () => {
+  const official = await item(PAGE_URL);
+  const [version] = await versions(official.id);
+  expect((await sections(version!.id)).map((s) => s.text).join(" ")).toContain("Café owners may apply.");
+});
+
+it("markup over the official character limit is too_large, never read cut short (T7-b)", async () => {
+  const huge = await item(HUGE_URL);
+  expect(huge.last_check_code).toBe("too_many_chars");
+  const [version] = await versions(huge.id);
+  expect(version).toMatchObject({ text_status: "too_large", text_hash: sha(`too_large:${version!.raw_sha256}`) });
+  expect(await sections(version!.id)).toEqual([]);
+});
+
+it("a version that was not read is fetched in full again, and a PDF sent as application/octet-stream is read (T7-c, T7-d)", async () => {
+  const word = await item(WORD_URL);
+  expect(word.last_check_code).toBe("unsupported_type");
+  const [failed] = await versions(word.id);
+  expect(failed).toMatchObject({ text_status: "failed", etag: '"w1"', text_hash: sha(`failed:${failed!.raw_sha256}`) });
+  docs.pages.set(`/${STAMP}/form.doc`, { type: "application/octet-stream", body: NOFO, etag: '"w1"' }); // the same ETag: a conditional GET would get a 304
+  await fetchAgain(word.id);
+  expect(requested(`/${STAMP}/form.doc`).at(-1)).toEqual({ path: `/${STAMP}/form.doc`, ifNoneMatch: null, ifModifiedSince: null });
+  const [, read] = await versions(word.id);
+  expect(read).toMatchObject({ id: (await item(WORD_URL)).current_version_id, text_status: "read", mime: "application/pdf" });
+  expect((await item(WORD_URL)).last_check_code).toBe("ok");
 });
 
 it("a second run with an unchanged ETag writes no new version and records not_modified", async () => {
@@ -131,30 +196,80 @@ it("a second run with an unchanged ETag writes no new version and records not_mo
   expect((await item(NOFO_URL)).last_check_code).toBe("not_modified");
 });
 
+let changedPdf = new Uint8Array();
 it("a changed body writes a new version whose unchanged sections keep their section_hash", async () => {
-  const before = await sections((await versions(nofoId))[0]!.id);
+  const first = await sections((await versions(nofoId))[0]!.id);
   const changed = await PDFDocument.load(NOFO);
   const font = await changed.embedFont(StandardFonts.Helvetica);
   changed.addPage([612, 792]).drawText("The program office moved to a new address.", { x: 50, y: 740, size: 11, font }); // Section H grows
-  docs.pages.set(`/${STAMP}/nofo.pdf`, { body: await changed.save(), etag: '"n2"', lastModified: MODIFIED });
+  changedPdf = await changed.save();
+  docs.pages.set(`/${STAMP}/nofo.pdf`, { body: changedPdf, etag: '"n2"', lastModified: MODIFIED });
   await fetchAgain(nofoId);
   const [, latest, ...more] = await versions(nofoId);
   expect(more).toEqual([]);
   expect(latest).toMatchObject({ id: (await item(NOFO_URL)).current_version_id, text_status: "read", pages: 5, etag: '"n2"' });
   const after = await sections(latest!.id);
-  expect(after.slice(0, 7).map((s) => s.section_hash)).toEqual(before.slice(0, 7).map((s) => s.section_hash));
-  expect(after[7]!.section_hash).not.toBe(before[7]!.section_hash);
+  expect(after.slice(0, 7).map((s) => s.section_hash)).toEqual(first.slice(0, 7).map((s) => s.section_hash));
+  expect(after[7]!.section_hash).not.toBe(first[7]!.section_hash);
 });
 
-it("a 404 writes no version, keeps the current one, and records http_404 with the time", async () => {
-  const before = await item(NOFO_URL);
+it("the same text under a new ETag reuses its version and takes the new ETag, so the next check gets a 304", async () => {
+  const [, latest] = await versions(nofoId);
+  docs.pages.set(`/${STAMP}/nofo.pdf`, { body: changedPdf, etag: '"n3"', lastModified: "Tue, 03 Nov 2026 10:00:00 GMT" });
+  await fetchAgain(nofoId);
+  const [, reused, ...more] = await versions(nofoId);
+  expect(more).toEqual([]);
+  expect(reused).toMatchObject({ id: latest!.id, etag: '"n3"', last_modified: "Tue, 03 Nov 2026 10:00:00 GMT" });
+  expect(Date.parse(reused!.retrieved_at)).toBeGreaterThan(Date.parse(latest!.retrieved_at));
+  await fetchAgain(nofoId);
+  expect(docs.requests.at(-1)).toMatchObject({ path: `/${STAMP}/nofo.pdf`, ifNoneMatch: '"n3"' });
+  expect((await item(NOFO_URL)).last_check_code).toBe("not_modified");
+});
+
+it("a 404 writes no version, keeps the current one, records http_404 with the time and ends the job done (no retry can change it)", async () => {
+  const current = await item(NOFO_URL);
   docs.pages.set(`/${STAMP}/nofo.pdf`, { status: 404 });
   await fetchAgain(nofoId);
   const after = await item(NOFO_URL);
   expect(await versions(nofoId)).toHaveLength(2);
-  expect(after).toMatchObject({ current_version_id: before.current_version_id, last_check_code: "http_404" });
-  expect(Date.parse(after.last_checked_at!)).toBeGreaterThan(Date.parse(before.last_checked_at!));
-  expect(await job(`fetch_doc:${nofoId}`)).toEqual({ status: "failed", last_error_code: "http_404" }); // a 404 is not retried
+  expect(after).toMatchObject({ current_version_id: current.current_version_id, last_check_code: "http_404" });
+  expect(Date.parse(after.last_checked_at!)).toBeGreaterThan(Date.parse(current.last_checked_at!));
+  expect(await job(`fetch_doc:${nofoId}`)).toEqual({ status: "done", last_error_code: null });
+});
+
+it("a 503 is recorded and retried (a transient failure)", async () => {
+  docs.pages.set(`/${STAMP}/nofo.pdf`, { status: 503 });
+  await fetchAgain(nofoId);
+  expect((await item(NOFO_URL)).last_check_code).toBe("http_503");
+  expect(await job(`fetch_doc:${nofoId}`)).toEqual({ status: "queued", last_error_code: "http_503" });
+});
+
+it("a version that cannot be saved is recorded as save_failed and retried (M5)", async () => {
+  docs.pages.set(`/${STAMP}/nofo.pdf`, { body: NOFO, etag: '"n4"' });
+  superuserExec("revoke execute on function public.grant_knowledge_version_save(jsonb) from service_role");
+  try {
+    await fetchAgain(nofoId);
+  } finally {
+    superuserExec("grant execute on function public.grant_knowledge_version_save(jsonb) to service_role");
+  }
+  expect((await item(NOFO_URL)).last_check_code).toBe("save_failed");
+  expect(await job(`fetch_doc:${nofoId}`)).toMatchObject({ status: "queued" });
+  expect(await versions(nofoId)).toHaveLength(2);
+});
+
+it("a source marked manual_only lends the fetcher none of its hosts", async () => {
+  const cornell = await item(CORNELL_URL);
+  expect(cornell.last_check_code).toBe("ok"); // read while official_documents allowed automation
+  const sent = requested(`/${STAMP}/cfr.html`).length;
+  superuserExec("update public.grant_sources set automation = 'manual_only' where key = 'official_documents'");
+  try {
+    await fetchAgain(cornell.id);
+  } finally {
+    superuserExec("update public.grant_sources set automation = 'allowed' where key = 'official_documents'");
+  }
+  expect((await item(CORNELL_URL)).last_check_code).toBe("host_not_allowed");
+  expect(await job(`fetch_doc:${cornell.id}`)).toEqual({ status: "done", last_error_code: null });
+  expect(requested(`/${STAMP}/cfr.html`)).toHaveLength(sent);
 });
 
 it("before the platform owner approves the source, nothing is fetched and the check records source_not_approved", async () => {
@@ -168,4 +283,10 @@ it("before the platform owner approves the source, nothing is fetched and the ch
   } finally {
     approve();
   }
+});
+
+it("a payload with neither id fails at once with bad_payload", async () => {
+  const id = await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { note: STAMP } });
+  await work();
+  expect(ok(await admin.from("grant_jobs").select("status, last_error_code").eq("id", id).single(), "read the job")).toEqual({ status: "failed", last_error_code: "bad_payload" });
 });

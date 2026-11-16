@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(107);
+select plan(108);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -140,6 +140,15 @@ select is(public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('http
   (select id from grant_knowledge_versions where item_id = pg_temp.item('https://www.nsf.gov/c.pdf')), 'the same text again returns the stored version');
 reset role;
 select is((select count(*)::int from grant_knowledge_versions where item_id = pg_temp.item('https://www.nsf.gov/c.pdf')), 1, 'and adds no version');
+-- Task 7 fix round 1 (20261115000700): the reused version takes the new fetch's validators and time, so the next check can get a 304
+set local role service_role;
+select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nsf.gov/c.pdf'), 'n1')
+  || jsonb_build_object('etag', '"e2"', 'last_modified', 'Tue, 03 Nov 2026 10:00:00 GMT', 'retrieved_at', '2026-11-16T09:00:00Z'));
+reset role;
+select results_eq($$select count(*)::int, max(etag), max(last_modified), max(retrieved_at) from grant_knowledge_versions
+                    where item_id = pg_temp.item('https://www.nsf.gov/c.pdf')$$,
+  $$values (1, '"e2"', 'Tue, 03 Nov 2026 10:00:00 GMT', '2026-11-16T09:00:00Z'::timestamptz)$$,
+  'the same text again keeps one version and takes the new ETag, Last-Modified and retrieval time');
 
 -- grant_knowledge_item_checked
 set local role service_role;
