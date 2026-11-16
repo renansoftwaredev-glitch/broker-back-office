@@ -151,14 +151,22 @@ describe("saveAdvance and markAdvancePaidOff", () => {
   });
 
   // F2-F fix round 1 (EN928, M2): Still open on our own funding's row takes its day back to the funded day, so the balance Mark paid off
-  // left is not read as one the lender confirmed (renewals read a balance dated after the funded day as the lender's figure)
-  test("Still open on our funding's row sets its day back to the funded day", async () => {
-    fake.ok("funding_advances.select", { client_id: 7, source: "funded_here", opportunity_id: 21 });
+  // left is not read as one the lender confirmed (renewals read a balance dated after the funded day as the lender's figure); fix round 2
+  // (EN929, 1): and its balance back to the payback, so a confirmed $31,590 is not kept under the funded day: the row as Mark funded left it
+  test("Still open on our funding's row sets it back to how Mark funded left it: the payback, as of the funded day", async () => {
+    fake.ok("funding_advances.select", { client_id: 7, source: "funded_here", opportunity_id: 21, payback_cents: 8_100_000 });
     fake.ok("clients.select", { pack_key: "funding" });
     fake.ok("opportunities.select", { custom: { funded_on: "2026-08-03" } });
     fake.ok("funding_advances.update", [{ id: 5 }]);
     expect(await markAdvanceOpen({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
-    expect(fake.one("funding_advances.update").payload).toEqual({ status: "open", as_of: "2026-08-03" });
+    expect(fake.one("funding_advances.update").payload).toEqual({ status: "open", as_of: "2026-08-03", balance_cents: 8_100_000 });
+    // without an offer Mark funded wrote no payback, so no balance either
+    fake.ok("funding_advances.select", { client_id: 7, source: "funded_here", opportunity_id: 21, payback_cents: null });
+    fake.ok("clients.select", { pack_key: "funding" });
+    fake.ok("opportunities.select", { custom: { funded_on: "2026-08-03" } });
+    fake.ok("funding_advances.update", [{ id: 5 }]);
+    expect(await markAdvanceOpen({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+    expect(fake.all("funding_advances.update").at(-1)!.payload).toEqual({ status: "open", as_of: "2026-08-03", balance_cents: null });
   });
 
   // EN918 (I2): Remove, for a row a person added by mistake; the database's policy says which rows (never the client's, our funding's

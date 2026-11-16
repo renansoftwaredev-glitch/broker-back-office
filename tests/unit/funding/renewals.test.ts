@@ -29,6 +29,9 @@ test("F2-F: the Funded block's paid-down line (§10.4): the estimate labelled as
   expect(paidDownLine(BASE, "Harbor")).toBe("About 34% paid down · an estimate from the offer's payments, not the lender's figure.");
   expect(paidDownLine(CONFIRMED, "Harbor")).toBe("61% paid down · Harbor confirmed a $31,590 balance on Mar 2, 2027.");
   expect(paidDownLine({ ...CONFIRMED, paid_bp: null, paid_pct: null, payback_cents: null }, "Harbor")).toBe("Harbor confirmed a $31,590 balance on Mar 2, 2027.");
+  // fix round 2 (EN929): with no funded submission the lender is "the lender", in capitals where it starts what is said
+  expect(paidDownLine({ ...CONFIRMED, paid_bp: null, paid_pct: null, payback_cents: null }, "the lender")).toBe("The lender confirmed a $31,590 balance on Mar 2, 2027.");
+  expect(paidDownLine(CONFIRMED, "the lender")).toBe("61% paid down · The lender confirmed a $31,590 balance on Mar 2, 2027.");
   expect(paidDownLine({ ...BASE, basis: null }, "Harbor")).toBe("Cannot estimate: the offer has no payment and how often. Ask Harbor for the balance.");
   expect(paidDownLine({ ...BASE, basis: "paid_off", paid_bp: 10_000, paid_pct: 100, as_of: "2027-05-03" }, "Harbor")).toBe("Paid off, May 3, 2027.");
   // fix round 1 (I1, M9): no payback on our funding's row (no offer, or no lender hub); no row of ours at all
@@ -61,6 +64,7 @@ test("F2-F: the next step (G1): email once due, else confirm the balance; the re
   expect(renewalStep({ ...STEP, due: false, paid: { ...CONFIRMED, paid_pct: 40 } }).why).toBe("Harbor's confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.");
   expect(renewalStep({ ...STEP, due: false, paid: { ...CONFIRMED, paid_pct: 40, as_of: "2027-02-01" } }).why).toBe("Harbor's confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.");
   expect(renewalStep({ ...STEP, due: false, paid: { ...CONFIRMED, paid_pct: 40, as_of: "2027-01-31" } }).why).toBe("Confirm the balance with Harbor first.");
+  expect(renewalStep({ ...STEP, lender: "the lender", due: false, paid: { ...CONFIRMED, paid_pct: 40 } }).why).toBe("The lender's confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.");
   expect(renewalStep({ ...STEP, due: false, paid: { ...CONFIRMED, paid_pct: 40, as_of: "2027-03-04" } }).why).toBe("Confirm the balance with Harbor first.");
   expect(renewalStep({ ...STEP, renewal: { id: 9, name: "Renewal: Acme" } })).toEqual({ primary: "open", next: "Renewal started as a new deal.", act: true, why: null });
   // personal funding: no renewal email and no renewal deal (G5), only the balance; the headline names the check day, with no action
@@ -82,7 +86,8 @@ test("F2-F: the headline's action (M6, M7): call when the email cannot go and th
   const head = (over: Partial<Parameters<typeof renewalStep>[0]>, phone: string | null = "(407) 555-0186") => renewalHeadline(renewalStep({ ...STEP, ...over }), "Dana", phone);
   expect(head({})).toEqual({ next: "Email Dana about a renewal next.", action: { key: "renewal", label: "Email Dana about a renewal" } });
   expect(head({ email: "no_consent" })).toEqual({ next: "Call Dana about a renewal next.", action: { key: "call", label: "Call Dana · (407) 555-0186" } });
-  expect(head({ email: "no_consent" }, null)).toEqual({ next: "Call Dana about a renewal next.", action: { key: "renewal", label: "Start the renewal" } });
+  // fix round 2 (EN929): with no phone to call, the words say what the button does
+  expect(head({ email: "no_consent" }, null)).toEqual({ next: "Start the renewal once Dana says yes.", action: { key: "renewal", label: "Start the renewal" } });
   expect(head({ due: false, paid: BASE })).toEqual({ next: "Renewal check Mar 4, 2027: confirm the balance with Harbor first.", action: { key: "renewal", label: "Confirm the balance" } });
   expect(head({ renewal: { id: 9, name: "Renewal: Acme" } })).toEqual({ next: "Renewal started as a new deal.", action: { key: "renewal_deal", label: "Open the renewal" } });
   expect(head({ due: false, paid: BASE, today: "2027-02-01" })).toEqual({ next: "Renewal check Mar 4, 2027.", action: null });

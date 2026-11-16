@@ -177,7 +177,8 @@ test.describe.serial("renewals at 50% paid down", () => {
     // due, but Robin has not agreed to emails about other funding: call, or start the renewal
     await expect(block()).toContainText("Robin has not agreed to emails about other funding. Call instead.");
     await expect(block().getByRole("button")).toHaveText([RENEWAL_WORDS.start, RENEWAL_WORDS.confirm]);
-    await expect(headline()).toHaveText(`Funded ${day(fundedOn)}. Call Robin about a renewal next.`);
+    // fix round 2 (EN929): Robin has no phone, so the headline says what its button does
+    await expect(headline()).toHaveText(`Funded ${day(fundedOn)}. Start the renewal once Robin says yes.`);
 
     consent(deals.file);
     await open(`/clients/${clientId}/opportunities/${deals.file}`);
