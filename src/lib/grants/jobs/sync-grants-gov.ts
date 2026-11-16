@@ -67,7 +67,8 @@ export async function seedFunders(admin: Admin, records: Record<string, unknown>
   const { data, error } = await admin.from("grant_funder_codes").select("code, funder_id").eq("source_key", sourceKey).in("code", lookup);
   if (error) throw dbError("read the funder codes", error);
   const known = new Map(data.map((c) => [c.code, c.funder_id]));
-  for (const [code, name] of names) {
+  // a code without a hyphen first, so a parent made on this page is known when its sub-agency is made (a page's order never decides)
+  for (const [code, name] of [...names].sort(([a], [b]) => Number(a.includes("-")) - Number(b.includes("-")))) {
     if (known.has(code)) continue;
     const slug = code.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     if (slug.length < 2 || slug.length > 60) continue;
@@ -99,7 +100,12 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
   const origin = originFor(backend.name === "simpler" ? "SIMPLER_GRANTS_BASE_URL" : "GRANTS_GOV_BASE_URL");
   if (result.skipped > 0) console.error("grants sync: records skipped", { source: "grants_gov", page, skipped: result.skipped });
   if (!(await savePage(admin, result.records, origin))) throw await sourceFailed(admin, "grants_gov", new JobError("shape", true));
-  await seedFunders(admin, result.records, origin);
+  try {
+    await seedFunders(admin, result.records, origin);
+  } catch {
+    // a funder problem never stalls the sync: the page is saved, the next page is queued, and the codes are tried again on the next run
+    console.error("grants sync: funders not seeded", { source: "grants_gov", page, code: "funder_seed_failed" });
+  }
 
   if (result.hasMore) {
     await enqueueGrantJob(admin, { kind: "sync_grants_gov", payload: { page: page + 1, since }, dedupeKey: `sync_grants_gov:${since.slice(0, 10)}:${page + 1}` });

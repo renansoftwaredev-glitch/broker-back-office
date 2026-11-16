@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(19);
+select plan(26);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Phase 3 Task 4 (spec §4.1; ruling P7): funders and funder codes. Fixtures (superuser; rolled back): agency A with member A1 (owner).
-insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
+insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444'); -- 4444: a session in no agency (the nearest a partner comes: partners sign in to the partner portal, never as agency members)
 insert into agencies (name) values ('agency-a');
 insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies where name = 'agency-a';
 create function pg_temp.as_user(p_id text) returns void language sql as $$
@@ -79,9 +79,32 @@ reset role;
 set local role anon;
 select throws_ok($$select count(*) from grant_funders$$, '42501', null, 'anonymous cannot read the funders');
 reset role;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is((select count(*) from grant_funders), 0::bigint, 'a session in no agency (a partner, a non-member) reads no funders');
+select is((select count(*) from grant_funder_codes), 0::bigint, 'a session in no agency reads no funder codes');
+select throws_ok($$select public.grant_funder_code_set('usaspending', 'Zed Agency', 1)$$, '42501', null, 'a member-level session cannot call grant_funder_code_set');
+reset role;
 set local role service_role;
 select is(public.grant_funder_upsert('{"funder_key": "us:zzz", "name": "Zed", "kind": "federal_agency", "data_origin": "live", "retrieved_from": "https://x.gov"}'::jsonb) > 0,
   true, 'the service role upserts a funder');
+reset role;
+
+-- grant_funder_code_set: a new code points at the funder; the same code set again points at the new funder
+select public.grant_funder_code_set('usaspending', 'Zed Agency', (select id from grant_funders where funder_key = 'us:zzz'));
+select is((select f.funder_key from grant_funder_codes c join grant_funders f on f.id = c.funder_id where c.source_key = 'usaspending' and c.code = 'Zed Agency'),
+  'us:zzz', 'grant_funder_code_set stores a new code');
+select public.grant_funder_code_set('usaspending', 'Zed Agency', (select id from grant_funders where funder_key = 'us:nsf'));
+select is((select array_agg(f.funder_key) from grant_funder_codes c join grant_funders f on f.id = c.funder_id where c.source_key = 'usaspending' and c.code = 'Zed Agency'),
+  array['us:nsf'], 'the same code set again points at the new funder, and stays one row');
+
+-- M1 (fix round 1): a non-live row never rewrites the name or kind of a live one; a non-live row is still updated by a non-live one
+select public.grant_funder_upsert('{"funder_key": "us:nsf", "name": "Changed", "kind": "other", "data_origin": "simulated", "retrieved_from": "http://mock"}'::jsonb);
+select is((select name || ' ' || kind || ' ' || data_origin from grant_funders where funder_key = 'us:nsf'), 'National Science Foundation federal_agency live',
+  'a simulated upsert keeps the live funder''s name, kind and origin');
+select public.grant_funder_upsert('{"funder_key": "us:zzs", "name": "A", "kind": "other", "data_origin": "simulated", "retrieved_from": "http://mock"}'::jsonb);
+select public.grant_funder_upsert('{"funder_key": "us:zzs", "name": "B", "kind": "foundation", "data_origin": "simulated", "retrieved_from": "http://mock"}'::jsonb);
+select is((select name || ' ' || kind from grant_funders where funder_key = 'us:zzs'), 'B foundation', 'a simulated upsert still updates a simulated funder');
 reset role;
 
 select * from finish();

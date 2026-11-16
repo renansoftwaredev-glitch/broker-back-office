@@ -33,10 +33,11 @@ const jobsSince = async (kind: string, since: string) =>
 // the agency's notices under a key, from both of its grant clients
 const told = async (key: string) =>
   ok(await admin.from("notifications").select("client_id, user_id, text, link, repeats, read_at").in("client_id", [clientId, secondClientId]).like("engine_key", `${key}:%`).order("id"), "read the notifications");
-// one statement per call (superuserExec): the codes first, as they point at the funders
+// Only what these tests make: every funder they create is simulated (the mock's origin; the seeded ones are live), so other files' and later
+// tasks' rows that point at live funders stay. One statement per call (superuserExec): the codes first, as they point at the funders.
 const dropFunders = () => {
-  superuserExec("delete from public.grant_funder_codes where source_key = 'grants_gov' and code not in ('NSF', 'HHS', 'HHS-NIH11')");
-  superuserExec("delete from public.grant_funders where funder_key not in ('us:nsf', 'us:hhs', 'us:hhs-nih')");
+  superuserExec("delete from public.grant_funder_codes where funder_id in (select id from public.grant_funders where data_origin = 'simulated')");
+  superuserExec("delete from public.grant_funders where data_origin = 'simulated'");
 };
 const CLEANUP = "delete from public.grant_opportunities where source_key in ('grants_gov', 'sam_listings') and (data_origin = 'simulated' or source_id = '990001')";
 
@@ -218,6 +219,31 @@ it("a sync seeds funders from the agency codes a page holds: a known code resolv
   expect(await code("HHS-XYZ9")).toBe(byKey("us:hhs-xyz9")!.id);
   await syncDay(); // a second run creates none
   expect(await funders()).toEqual(after);
+});
+
+it("a parent link does not depend on the order of a page: ZZQ-A listed before ZZQ is still created under ZZQ", async () => {
+  dropFunders();
+  ["ZZQ-A", "ZZQ"].forEach((c, i) => (gov.hits[i]!.agencyCode = c));
+  await syncDay();
+  const funders = ok(await admin.from("grant_funders").select("id, funder_key, kind, parent_funder_id").in("funder_key", ["us:zzq", "us:zzq-a"]), "read the funders");
+  const parent = funders.find((f) => f.funder_key === "us:zzq")!;
+  expect(parent).toMatchObject({ kind: "federal_agency", parent_funder_id: null });
+  expect(funders.find((f) => f.funder_key === "us:zzq-a")).toMatchObject({ kind: "federal_subagency", parent_funder_id: parent.id });
+});
+
+it("a funder that cannot be saved does not fail the page: the error is logged with a code, and the next page is queued", async () => {
+  dropFunders();
+  gov.hits[0]!.agencyCode = "ZZR9";
+  const target = admin as unknown as { rpc: (fn: string, args?: unknown) => Promise<unknown> }; // the typed rpc is too deep to spy on
+  const real = target.rpc.bind(admin);
+  vi.spyOn(target, "rpc").mockImplementation((fn, args) => (fn === "grant_funder_upsert" ? Promise.resolve({ data: null, error: { code: "XX000" } }) : real(fn, args)));
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const since = new Date().toISOString();
+  await syncDay();
+  expect(log).toHaveBeenCalledWith("grants sync: funders not seeded", { source: "grants_gov", page: 1, code: "funder_seed_failed" });
+  expect((await jobsSince("sync_grants_gov", since)).map((j) => `${(j.payload as { page: number }).page} ${j.status} ${j.last_error_code}`)).toEqual(["1 done null", "2 done null"]);
+  expect(ok(await admin.from("grant_funders").select("id").eq("funder_key", "us:zzr9"), "read the funder")).toEqual([]);
+  expect(await source("grants_gov")).toMatchObject({ status: "available", last_error_code: null });
 });
 
 it("a page whose every record the database refuses fails as a shape change, and the run stops there", async () => {
