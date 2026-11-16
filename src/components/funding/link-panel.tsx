@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
 import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import { FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
 import { renderTemplate } from "@/lib/funding/templates";
 import { LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { dollarsText, toCents } from "@/lib/money";
@@ -232,6 +233,8 @@ function RequestForm({
         return { ...named(), ...(issuer ? { issuer } : {}), product: text("link_product"), ...(Object.keys(attested).length > 0 ? { attested } : {}) };
       }
       case "fee_terms": {
+        // F2-B (§5.2 (b)): the fee agreement by default, its exact terms (the database gives it the agreement's own text)
+        if (text("link_fee_choice") !== "other") return { ...FEE_AGREEMENT_TERMS };
         // FX-0: an amount in dollars as typed ("$1,500"), or a percent ("2.5" or "2.5%", to basis points) and what it is of; blank is
         // no figure, and a typed value that is not a figure goes as null, which the action names
         const typed = (name: string, kind: "money" | "share") => (text(name).trim() === "" ? undefined : toCents(cleanFigure(text(name), kind)));
@@ -270,7 +273,8 @@ function RequestForm({
 
   const toggleKind = (kind: AuthKind, on: boolean) => setKinds((list) => (on ? AUTH_KINDS.filter((k) => k === kind || list.includes(k)) : list.filter((k) => k !== kind)));
   // FX-0 (FR59): the fee in a fee consent is set by someone who may set the client's fee; the box is offered to them only
-  const offered = AUTH_KINDS.filter((kind) => publishedKinds.includes(kind) && (kind !== "fee_terms" || canSetFee));
+  // F2-B: the fee agreement needs no published fee text, so the fee box is theirs whatever is published
+  const offered = AUTH_KINDS.filter((kind) => (kind === "fee_terms" ? canSetFee : publishedKinds.includes(kind)));
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
@@ -312,7 +316,7 @@ function RequestForm({
         ) : (
           <p className="meta">The client reads the published text of each one you tick, with the details below, and agrees on the link&apos;s page.</p>
         )}
-        {publishedKinds.includes("fee_terms") && !canSetFee && <p className="meta">Fee terms are set by owners, admins and staff with money access.</p>}
+        {!canSetFee && <p className="meta">Fee terms are set by owners, admins and staff with money access. Anyone can ask for the fee agreement from the Missing items.</p>}
         {offered.map((kind) => (
           <div key={kind} className="flex flex-col gap-2">
             <label className={choice}>
@@ -345,7 +349,34 @@ function RequestForm({
 // FX-0 (C397, C398): the fee this client agrees to, set here before the consent is sent: an amount, or a percent of the amount funded or
 // of the net disbursed. The client reads it on the link as its fee for each deal, billed only after that deal is funded; the fee line made
 // at Mark funded is it.
+// F2-B (§5.2 (b), §5.4): first the choice, the fee agreement (10% of the funded amount, Renan's own document, signed with the client's
+// initials) by default, or another fee with today's fields, on a fee text other than the agreement's.
 function FeeFields({ errorFor }: { errorFor: (field: string) => string | null }) {
+  const [pick, setPick] = useState<"agreement" | "other">("agreement");
+  return (
+    <>
+      <fieldset className="flex flex-col gap-1">
+        <legend className="text-sm font-medium">Which fee</legend>
+        <label className={choice}>
+          <input type="radio" name="link_fee_choice" value="agreement" checked={pick === "agreement"} onChange={() => setPick("agreement")} className={box} />
+          The fee agreement (10% of the funded amount)
+        </label>
+        <label className={choice}>
+          <input type="radio" name="link_fee_choice" value="other" checked={pick === "other"} onChange={() => setPick("other")} className={box} />
+          Another fee
+        </label>
+      </fieldset>
+      {pick === "agreement" ? (
+        <p className="meta">The client reads the fee agreement word for word, types their initials next to each of its 7 points and signs it. Due 2 business days after funding.</p>
+      ) : (
+        <OtherFee errorFor={errorFor} />
+      )}
+    </>
+  );
+}
+
+// FX-0's fields for a fee other than the agreement: an amount, or a percent and what it is of.
+function OtherFee({ errorFor }: { errorFor: (field: string) => string | null }) {
   const [kind, setKind] = useState<"amount" | "percent">("percent");
   return (
     <>

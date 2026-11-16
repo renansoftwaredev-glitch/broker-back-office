@@ -19,7 +19,7 @@ import { markFundedWords, MONEY_WORDS } from "@/lib/funding/money";
 // deal page header's "Mark funded" panel (the deal's primary action), so the form is shown as it is; the waiting sentence is the page's.
 // Task QF-2 (QA-1 F5, spec §17.1 item 6): the panel first says the lender's funding confirmation is needed and holds its upload (the deal's
 // vault, class Funding confirmation, as Documents would store it), or names the one on file; the amounts start at the chosen offer's.
-export function MarkFundedForm({ clientId, contactId, opportunityId, state, lenders, preselected, today, confirmation, prefill }: {
+export function MarkFundedForm({ clientId, contactId, opportunityId, state, lenders, preselected, today, confirmation, prefill, noFee = null }: {
   clientId: number;
   contactId: number | null; // the deal's contact, as the deal's vault uploads carry it
   opportunityId: number;
@@ -29,6 +29,7 @@ export function MarkFundedForm({ clientId, contactId, opportunityId, state, lend
   today: string; // the client's local date
   confirmation: string | null; // the stored funding confirmation's file name on this deal; null: none yet
   prefill: { funded: string; net: string } | null; // the chosen offer's amounts (markFundedState)
+  noFee?: string | null; // F2-B: no fee consent is in force, so no fee line will be made; the words say who to ask
 }) {
   const router = useRouter();
   const p = useId();
@@ -78,6 +79,7 @@ export function MarkFundedForm({ clientId, contactId, opportunityId, state, lend
       {state === "form" && (
           <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
             <p className="text-sm">{MONEY_WORDS.markHint}</p>
+            {noFee && <p className="rounded-md border border-warning/50 bg-warning-soft/40 px-3 py-2.5 text-sm">{noFee}</p>}
             <div className="grid gap-3 sm:grid-cols-2">
               {lenders !== null && (
                 <SelectField label={MONEY_WORDS.lender} id={`${p}lender`} defaultValue={preselected === null ? "" : String(preselected)} error={fieldErrors.lender_id ?? null}>

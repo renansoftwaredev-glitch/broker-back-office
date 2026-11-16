@@ -9,6 +9,7 @@ import type { OnRecordChoices } from "@/components/funding/portal-footer";
 import { FileHero, WhatYouSigned } from "@/components/funding/portal-file";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
+import { CLAUSES } from "@/lib/funding/fee-agreement";
 import { intakePage } from "@/lib/funding/intake-server";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -74,6 +75,14 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     })),
   };
   const held = heldGroups(portal.heldBoxes);
+  // F2-B (§5.2 (c)): the fee agreement still to sign on a link that asks no application to sign: its own Sign stop, with the points and the
+  // disclosure it shows hashed as the sign route builds them again
+  const agreementBox = view.authorizations.find((box) => box.agreement && !box.done);
+  const agreementProps = async () => {
+    const lines = (await portalDisclosure(db, link.business)).lines;
+    const now = new Date();
+    return agreementBox ? { requestId: agreementBox.requestId, disclosure: lines, today: portalDate(now.toISOString(), link.timeZone, true), shown: shownHash([...CLAUSES], lines) } : null;
+  };
   const applying = funding && portal.application.asked && !portal.application.signed && portal.file?.status === "open";
   if (applying) {
     const now = new Date();
@@ -112,7 +121,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     return (
       <main className="mx-auto w-full max-w-[72ch] px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
         <h1 className="page-title">{`${LINK_COPY.heading} ${view.business}`}</h1>
-        <LinkPage {...common} held={held} />
+        <LinkPage {...common} held={held} agreement={agreementBox && funding ? await agreementProps() : null} />
       </main>
     );
   }
@@ -149,6 +158,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         <LinkPage
           {...common}
           held={held}
+          agreement={agreementBox ? await agreementProps() : null}
           documents={documents}
           file={{
             hero: (

@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
+import { CLAUSES, FEE_AGREEMENT_BODY, initialsProblem, isAgreementScope } from "@/lib/funding/fee-agreement";
+import { feeAgreementPdf } from "@/lib/funding/fee-agreement-pdf";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { caller, issueSigningHash, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
-import { bytea, putSealed, removeSigned } from "@/lib/signing/store";
-import { consentStep, portalDisclosure, signStep } from "@/lib/signing/steps";
+import { dateSignedText } from "@/lib/signing/fields";
+import { bytea, putSealed, removeSigned, sha256Hex } from "@/lib/signing/store";
+import { type Caller, consentStep, portalDisclosure, signStep } from "@/lib/signing/steps";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
@@ -13,7 +17,7 @@ import { documentContext } from "@/lib/vault/files";
 import { describeScope, linkNotFound, linkReply, linkRoute, signedApplicationText, smallBody } from "@/lib/vault/link";
 import { newWrappedKey } from "@/lib/vault/server";
 
-export const maxDuration = 60; // composing, sealing, stamping and storing two PDFs
+export const maxDuration = 60; // composing, sealing, stamping and storing two PDFs, four with the fee agreement (F2-B: measured, under 30 s)
 
 const DAY = 86_400_000;
 const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntrl:]] may read them
@@ -27,6 +31,7 @@ const input = z.object({
   eRecords: z.unknown().optional(),
   name: z.string().max(1000),
   shown: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  initials: z.array(z.string().max(100)).max(20).optional(), // F2-B: the fee agreement's, one per point, checked below (INITIALS)
 });
 
 // What the page is told for each refusal, in plain words (§20); the codes are the page's to word again if it likes.
@@ -39,11 +44,15 @@ const WORDS: Record<string, string> = {
   CLOSED: "This application can no longer be signed here. Your funding specialist can help.",
   SIGNED: "You already signed this application.",
   CHANGED: "This page changed. Reload it and check the application again.", // C472
+  INITIALS: "Type your initials next to each of the 7 points.", // F2-B
 };
 const refuse = (error: string, status: number) => linkReply({ error, message: WORDS[error] ?? WORDS.RETRY }, status);
 
 type Box = { id: number; kind: string; status: string; authorization_kind: string | null; scope: unknown; authorization_texts: { title: string; body: string } | null };
 type Signed = { request_id: number | null; signer_id?: number; email?: string; reused?: boolean };
+// F2-B: the link's fee agreement request: the agreement's text and its exact terms (the database holds the two together)
+const isAgreement = (b: Box) => b.authorization_kind === "fee_terms" && isAgreementScope(b.scope) && b.authorization_texts?.body === FEE_AGREEMENT_BODY;
+const POINTS = CLAUSES.length;
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
 
 // Sign and send (Task F1-2d, funding spec §12, §14.4, §19; I12, R2), from the portal's step 5: { requestIds (the ticked boxes), eRecords:
@@ -57,7 +66,10 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 // C441: link_application_text), then the permissions through link_authorize, a signer token the server
 // mints and never sends, logs or stores in the clear (its hash, 1 day: signing_issue_token's shortest, R2), and signing's own consent and
 // sign steps with it: the applicant never leaves the page, signing's done email sends the signed copy, and the link's application ends done
-// (the database's trigger). Answers { done: "signed" } or { error, message }.
+// (the database's trigger). Answers { done: "signed" } or { error, message }. Task F2-B (funding F-2 spec §5.2 (c)): a link's fee agreement
+// takes `initials` (one for each of its 7 points, INITIALS before any write) and is signed in the same press, as its own written document
+// (purpose fee_agreement) before the application's signature; on a link that asks no application to sign, the press is the agreement's
+// alone, its `shown` the hash of its points and the disclosure.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/sign">) {
   if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
   const origin = request.headers.get("origin");
@@ -78,13 +90,31 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       .in("kind", ["authorization", "application"])
       .order("position"); // step 5's order
     if (error) throw failure("read the link's boxes", error.code);
-    const boxes = ((data ?? []) as Box[]).filter((b) => b.kind === "authorization" && BOXES.includes(b.authorization_kind ?? ""));
+    const rows = (data ?? []) as Box[];
+    const boxes = rows.filter((b) => b.kind === "authorization" && BOXES.includes(b.authorization_kind ?? ""));
     const ticked = new Set(parsed.data.requestIds);
     const needed = boxes.filter((b) => b.status === "needed");
+    // F2-B (§5.2 (c)): the fee agreement is initialled point by point, then signed with the same name; on a link that asks no application
+    // to sign (Ask Dana's, or after the application), the press is the agreement's alone
+    const agreement = needed.find(isAgreement) ?? null;
+    const initials = parsed.data.initials ?? [];
+    const initialled = initials.length === POINTS && !initials.some(initialsProblem);
+    const who = caller(request);
+    const applying = rows.some((r) => r.kind === "application" && r.status !== "done");
+    if (!applying && !agreement && boxes.some(isAgreement)) return refuse("SIGNED", 409); // the agreement signed, and no application left
+    if (agreement && !applying) {
+      if (ticked.size !== 1 || !ticked.has(agreement.id)) return refuse("BOXES", 400);
+      if (!initialled) return refuse("INITIALS", 400);
+      const disclosure = await portalDisclosure(db, link.business);
+      if (parsed.data.shown !== shownHash([...CLAUSES], disclosure.lines)) return refuse("CHANGED", 409);
+      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who });
+      return refusal ?? linkReply({ done: "signed" });
+    }
     // a box the page cannot say in full, or shows no words for (C441: its words are kept with the signature), is never signed with
     if (needed.some((b) => !ticked.has(b.id) || !describeScope(b.scope, b.authorization_kind) || !b.authorization_texts) || [...ticked].some((id) => !boxes.some((b) => b.id === id))) {
       return refuse("BOXES", 400);
     }
+    if (agreement && !initialled) return refuse("INITIALS", 400);
 
     // EN674 M7: a deal or applicant no longer there is the same plain answer as the definer's own refusals, not a retry message
     const doc = await composeApplication(db, link.opportunityId, link.business).catch((caught: unknown) => {
@@ -101,7 +131,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (answer.error) return refused(answer.error);
     let made = answer.data as Signed;
     if (made.request_id === null) {
-      const documentId = await storeOriginal(db, admin, token, doc.bytes);
+      const documentId = await storeOriginal(db, admin, token, doc.bytes, "link_application_document_begin");
       answer = await sign(documentId);
       made = (answer.data ?? { request_id: null }) as Signed;
       // a refusal, or a reuse found after the document was begun (two signs at once): the document is on no request, so it goes (bar a)
@@ -113,16 +143,18 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     // fix round 1 (M1): every sign box the page shows, a box agreed on an earlier try (its permission recorded before a later step failed) too
     const lines = signedApplicationText(
       doc.text,
-      boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, scope: describeScope(b.scope, b.authorization_kind) }] : [])),
+      // F2-B: the fee agreement under the title the page shows it by (its text's own, "Fee agreement 2026", is staff's)
+      boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, ...(isAgreement(b) && { title: LINK_COPY.agreementTitle }), scope: describeScope(b.scope, b.authorization_kind) }] : [])),
       disclosure.lines,
     );
     const { error: keptError } = await db.rpc("link_application_text", { p_token_hash: tokenHash(token), p_request_id: made.request_id!, p_lines: lines });
     if (keptError) throw failure("keep the text signed", keptError.code);
 
-    const who = caller(request);
-    for (const box of needed) {
-      const { error: grantError } = await db.rpc("link_authorize", { p_token_hash: tokenHash(token), p_request_id: box.id, p_ip: who.ip as string, p_user_agent: who.userAgent as string });
-      if (grantError) throw failure("record a permission", grantError.code);
+    for (const box of needed.filter((b) => b !== agreement)) await authorize(db, token, box.id, who);
+    // F2-B: the fee agreement before the application's own signature, so a retry finds it done and signs the application alone
+    if (agreement) {
+      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who });
+      if (refusal) return refusal;
     }
     // the signer's token: made here, its hash the signer's one working link for a day, the token itself never leaving this request
     const signer = newLinkToken();
@@ -145,9 +177,15 @@ function refused(error: { code?: string; message?: string }): Response {
 }
 
 // The composed PDF into the vault: begun as a pending contract on the deal (its own data key, wrapped), sealed under its row's context, put.
-async function storeOriginal(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, token: string, bytes: Uint8Array): Promise<number> {
+async function storeOriginal(
+  db: ScopedDb,
+  admin: ReturnType<typeof createAdminSupabase>,
+  token: string,
+  bytes: Uint8Array,
+  begin: "link_application_document_begin" | "link_fee_agreement_begin",
+): Promise<number> {
   const { dataKey, wrapped, version } = await newWrappedKey();
-  const { data, error } = await db.rpc("link_application_document_begin", { p_token_hash: tokenHash(token), p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version });
+  const { data, error } = await db.rpc(begin, { p_token_hash: tokenHash(token), p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version });
   const row = data?.[0];
   if (error || !row) throw failure("start the application's file", error?.code);
   try {
@@ -159,3 +197,48 @@ async function storeOriginal(db: ScopedDb, admin: ReturnType<typeof createAdminS
   return row.id;
 }
 
+// A permission the client gave with the signature, through link_authorize (bound to the token's hash), with the request's IP and user agent.
+async function authorize(db: ScopedDb, token: string, requestId: number, who: Caller) {
+  const { error } = await db.rpc("link_authorize", { p_token_hash: tokenHash(token), p_request_id: requestId, p_ip: who.ip as string, p_user_agent: who.userAgent as string });
+  if (error) throw failure("record a permission", error.code);
+}
+
+/**
+ * F2-B (funding F-2 spec §5.2 (c)): the fee agreement signed in the portal, as the application is: composed with the client's initials,
+ * their name and the day, hash first (link_fee_agreement_sign reuses an unsigned request of the same bytes, else the document is begun,
+ * sealed and stored as a contract on the deal, purpose fee_agreement), a signer token the server mints and never sends, signing's own
+ * consent (the portal's disclosure) and sign steps; then the fee_terms grant through link_authorize, unchanged. A refusal, else null.
+ */
+async function signAgreement(
+  db: ScopedDb,
+  admin: ReturnType<typeof createAdminSupabase>,
+  token: string,
+  link: { business: string; timeZone: string },
+  requestId: number,
+  { name, initials, disclosure, who }: { name: string; initials: string[]; disclosure: { version: number; lines: string[] }; who: Caller },
+): Promise<Response | null> {
+  const doc = await feeAgreementPdf({ business: link.business, name, initials, date: dateSignedText(new Date(), link.timeZone) });
+  const sha256 = sha256Hex(doc.bytes);
+  const sign = (documentId: number | null) =>
+    db.rpc("link_fee_agreement_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(sha256), p_page_count: doc.pages });
+  let answer = await sign(null);
+  if (answer.error) return refused(answer.error);
+  let made = answer.data as Signed;
+  if (made.request_id === null) {
+    const documentId = await storeOriginal(db, admin, token, doc.bytes, "link_fee_agreement_begin");
+    answer = await sign(documentId);
+    made = (answer.data ?? { request_id: null }) as Signed;
+    if (answer.error || made.reused) await removeSigned(db, admin, documentId);
+    if (answer.error) return refused(answer.error);
+  }
+  const signer = newLinkToken();
+  await issueSigningHash(db, made.signer_id!, signer.hash, new Date(Date.now() + DAY + 60_000).toISOString(), made.email!);
+  const signing = await resolveSigningLink(admin, signer.token);
+  if (!signing || signing.mode !== "open") return refuse("RETRY", 409);
+  const consentRefused = await consentStep(db, signing, who, disclosure);
+  if (consentRefused) return refuse(consentRefused, 409);
+  const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true });
+  if ("error" in signed) return refuse(signed.error, signed.status);
+  await authorize(db, token, requestId, who);
+  return null;
+}

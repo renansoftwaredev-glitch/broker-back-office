@@ -1,6 +1,6 @@
 // The funding deal page's Missing band (F1-6b, spec §14.3, §15.2, §17.1 item 3), the approvals Cancel reminders stops, and the application's
 // one record (C433, C428). Pure: the page loads the rows; this reads them. Dates leave as the client's own calendar days.
-import { dayWords } from "@/lib/format";
+import { dayIn, dayWords } from "@/lib/format";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import type { WantedItem } from "@/lib/funding/missing";
 import { localDate } from "@/lib/time";
@@ -28,7 +28,9 @@ export type BandStip = { id: number; itemKey: string | null; status: string; tit
 export type Ask =
   | { kind: "stip"; stipIds: number[]; key: string }
   | { kind: "document"; key: string; title: string; class: VaultClass }
-  | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string; values: Record<string, string> };
+  | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string; values: Record<string, string> }
+  // F2-B: the fee agreement's one button, Ask Dana, asked or not (fee_agreement_ask, then fee_agreement_ready)
+  | { kind: "fee_agreement" };
 // `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link)
 export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null };
 // Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
@@ -126,7 +128,11 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
               : dead
                 ? "Asked on a link that is no longer open"
                 : "Not asked yet";
-    const line = details && item.state === "not_asked" ? state : [state, ...who, ...due, ...off].join(" · ");
+    // F2-B (§5.4): the fee agreement is signed, never uploaded: "Not signed yet", and when it was asked
+    const agreement = item.key === "fee_agreement";
+    const line = agreement
+      ? ["Not signed yet", ...(item.state === "asked" ? [`asked on ${i.first ? `${i.first}'s` : "the client's"} link${firstAsked ? ` ${day(firstAsked)}` : ""}`] : [])].join(" · ")
+      : details && item.state === "not_asked" ? state : [state, ...who, ...due, ...off].join(" · ");
     // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link), a
     // live lender's only (N3). Task F1-8 (C474): stip_ask_client puts the first on the link and the others share its request, so the link
     // holds one request per key (one card, counted once, stopped by one upload) and every condition is marked asked
@@ -150,7 +156,9 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     const ask: Ask | null =
       !i.canAsk || item.state === "received"
         ? null
-        : item.state === "asked" || item.state === "replace"
+        : agreement
+          ? { kind: "fee_agreement" }
+          : item.state === "asked" || item.state === "replace"
           ? { kind: "remind", template, key: item.key, values }
           : toAsk.length > 0
             ? { kind: "stip", stipIds: toAsk, key: item.key }
@@ -235,6 +243,7 @@ const MESSAGE_WORDS: Record<string, string> = {
   application_ready: "Sign your application",
   offer_ready: "An offer to review",
   status_update: "A status update",
+  fee_agreement_ready: "The fee agreement", // F2-B
 };
 export type WaitingRow = { id: number; template: string; approved_at: string | null; due_at: string; item_keys: string[] };
 
@@ -272,6 +281,13 @@ const signedByContact = (r: AppRequest) => r.status === "signed" && r.signing_si
 export function applicationSignedAt(rows: AppRequest[], contactId: number | null): string | null {
   if (contactId === null) return null;
   return rows.filter((r) => r.contact_id === contactId && r.signed_at !== null && signedByContact(r)).map((r) => r.signed_at!).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+}
+
+/** F2-B (§5.3): the Apply phase's line once signed: the application, and the fee agreement when it is signed too (one day when both were). */
+export function signedLine(who: string, applicationAt: string, agreementAt: string | null, timeZone: string): string {
+  const [app, fee] = [dayIn(applicationAt, timeZone), agreementAt && dayIn(agreementAt, timeZone)];
+  if (!fee) return `${who} signed the application on ${app}.`;
+  return fee === app ? `${who} signed the application and the fee agreement on ${app}.` : `${who} signed the application on ${app} and the fee agreement on ${fee}.`;
 }
 
 /** A staff-emailed application still waiting (it reminds every 3 days) though a newer request was signed since (C428): staff void it. */

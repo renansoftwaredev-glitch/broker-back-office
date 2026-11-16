@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { Database, Json } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
+import { FEE_AGREEMENT_BODY, isAgreementScope } from "@/lib/funding/fee-agreement";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { HoursRange } from "@/lib/conversations/hours";
 import { loadFundingFooter } from "@/lib/funding/footer";
 import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
@@ -76,7 +78,8 @@ export async function resolveDocumentLink(admin: SupabaseClient<Database>, token
 export type LinkDocument = { requestId: number; title: string; status: "needed" | "received" | "accepted" | "replace"; reason: string | null; plainText: boolean };
 // `scope` null: the page cannot say every key of it, so the box shows its text and no tick (FR27). The title and body are the published
 // text's (authorization_texts), never the request's.
-export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean };
+// `agreement` (F2-B): the fee agreement, initialled point by point and signed (the sign route), never ticked; its title is the client's
+export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean; agreement?: boolean };
 export type LinkView = { business: string; documents: LinkDocument[]; authorizations: LinkAuthorization[]; offers: OfferView[] };
 
 type RequestRow = {
@@ -134,14 +137,18 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
       })),
     authorizations: rows
       .filter((r) => r.kind === "authorization" && r.authorization_texts)
-      .map((r) => ({
-        requestId: r.id,
-        kind: r.authorization_kind as AuthKind,
-        title: r.authorization_texts!.title,
-        body: r.authorization_texts!.body,
-        scope: describeScope(r.scope, r.authorization_kind),
-        done: r.status === "done",
-      })),
+      .map((r) => {
+        const agreement = r.authorization_kind === "fee_terms" && isAgreementScope(r.scope) && r.authorization_texts!.body === FEE_AGREEMENT_BODY;
+        return {
+          requestId: r.id,
+          kind: r.authorization_kind as AuthKind,
+          title: agreement ? LINK_COPY.agreementTitle : r.authorization_texts!.title,
+          body: r.authorization_texts!.body,
+          scope: describeScope(r.scope, r.authorization_kind),
+          done: r.status === "done",
+          ...(agreement && { agreement }),
+        };
+      }),
     offers: link.opportunityId === null ? [] : await linkOffers(db, link.linkId, link.opportunityId, link.contactId, link.timeZone),
   };
 }

@@ -12,6 +12,8 @@ export const ITEMS = [
   { key: "bank_statements", title: "Business bank statements, last 3 months, all pages", helper: "The PDFs your bank gives you, every page.", class: "bank_statement", phase: "application" },
   { key: "owner_id", title: "A photo ID for each owner", helper: "A driver's license or passport, front and back.", class: "identity", phase: "application" },
   { key: "details", title: "Your identity numbers (secure)", helper: "Entered on a secure step, never by email.", class: null, phase: "application" },
+  // F2-B: signed on the link (seven initials and a signature), never uploaded; a business funding file's only (missing.ts)
+  { key: "fee_agreement", title: "Fee agreement", helper: "Read each point, type your initials next to it, then sign.", class: null, phase: "application" },
   { key: "articles", title: "Articles of organization or incorporation", helper: "The filing that formed your business with the state.", class: "business_document", phase: "application" },
   { key: "ein_letter", title: "The IRS letter with your EIN", helper: "The letter the IRS sent when it gave you the EIN.", class: "business_document", phase: "application" },
   { key: "operating_agreement", title: "Operating agreement", helper: "The signed agreement between the owners.", class: "business_document", phase: "application" },

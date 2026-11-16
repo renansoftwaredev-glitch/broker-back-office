@@ -32,6 +32,7 @@ export type DealItems = {
   stips: readonly { id: number; submissionId: number; itemKey: string | null; title: string; phase: "underwriting" | "funding"; dueOn: string | null; status: string }[];
   requests: readonly { itemKey: string | null; stipId: number | null; status: string }[];
   held?: readonly string[];
+  business?: boolean; // F2-B: a business funding file, the only one the fee agreement is wanted on
 };
 
 /** A submission no lender waits on: declined, withdrawn, or another submission of the same file funded. */
@@ -42,6 +43,8 @@ export const submissionEnded = (s: Pick<Submission, "id" | "status">, all: reado
 const RANK: Record<MissingState, number> = { not_asked: 0, asked: 1, replace: 2, received: 3, accepted: 4 };
 const stateOf = (status: string): MissingState =>
   status === "accepted" || status === "done" ? "accepted" : status === "received" ? "received" : status === "replace" ? "replace" : "asked";
+
+const AGREEMENT = "fee_agreement";
 
 export function missingItems(deal: DealItems): { items: WantedItem[]; missing: WantedItem[] } {
   const live = new Map(deal.submissions.filter((s) => !submissionEnded(s, deal.submissions)).map((s) => [s.id, s]));
@@ -54,8 +57,9 @@ export function missingItems(deal: DealItems): { items: WantedItem[]; missing: W
   };
   const keyed = (key: ItemKey, by: string | null) => want(key, { key, stipId: null, title: itemOf(key).title, phase: itemOf(key).phase }, by);
 
-  for (const item of itemsFor(deal.product)) if (item.phase === "application") keyed(item.key as ItemKey, null);
-  for (const s of live.values()) for (const key of s.requiredItems) if (key !== "other" && ITEMS.some((i) => i.key === key)) keyed(key as ItemKey, s.lender);
+  // F2-B: the fee agreement is Trifecta's own, on business funding only: never a personal file's, never a lender's
+  for (const item of itemsFor(deal.product)) if (item.phase === "application" && (item.key !== AGREEMENT || deal.business)) keyed(item.key as ItemKey, null);
+  for (const s of live.values()) for (const key of s.requiredItems) if (key !== "other" && key !== AGREEMENT && ITEMS.some((i) => i.key === key)) keyed(key as ItemKey, s.lender);
   for (const stip of deal.stips) {
     const s = live.get(stip.submissionId);
     if (!s || stip.status === "cleared") continue;

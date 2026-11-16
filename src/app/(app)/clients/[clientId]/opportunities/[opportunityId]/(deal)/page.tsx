@@ -32,7 +32,7 @@ import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
 import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authorizations";
-import { agreedFeeScope } from "@/components/funding/deal/offer-rows";
+import { agreedFeeScope, agreementSignedAt } from "@/components/funding/deal/offer-rows";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { fundingFooter } from "@/lib/funding/footer";
 import { dealPeriods } from "@/lib/funding/statement-server";
@@ -101,6 +101,8 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
     // F1-6b: the fee the client agreed (FX-0) as Mark funded bills it, the contact's newest fee terms in force (fix round 1, M7); shown to
     // money holders only
     feeScope: agreedFeeScope(all),
+    // F2-B: when the contact signed the fee agreement (every member reads its rows, C574), for the Missing item and the Apply phase
+    agreementSignedAt: agreementSignedAt(all),
   };
 }
 
@@ -654,6 +656,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         // deal_mark_funded's own check (CR025): a stored funding confirmation on this deal
         confirmation={documents.find((d) => d.class === "funding_confirmation" && d.status === "stored")?.file_name ?? null}
         prefill={mark.prefill}
+        // F2-B (§5.2 (b)): no fee consent in force, so Mark funded makes no fee line (money holders only read the consent's terms)
+        noFee={powers?.money && link && link.feeScope === null ? MONEY_WORDS.noAgreement.replace("{first}", contact?.first_name?.trim() || "the client") : null}
       />
     ),
   };
@@ -684,6 +688,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         funding={funding && {
           ...funding,
           feeScope: powers?.money ? (link?.feeScope ?? null) : null,
+          agreementSignedAt: link?.agreementSignedAt ?? null,
           documents: documents.filter((d) => d.class === "bank_statement" && d.status === "stored").map((d) => ({ id: d.id, name: d.file_name })),
           canVault: !!powers?.vault,
           money: !!powers?.money,

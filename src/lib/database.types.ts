@@ -5572,6 +5572,9 @@ isOneToOne: false
 "estimate_viewed":
 { Args: { "p_token": string }; Returns: undefined
                            },
+"fee_agreement_ask":
+{ Args: { "p_opportunity_id": number }; Returns: number
+                           },
 "fee_invoice":
 { Args: { "p_due_on": string,"p_fee_id": number }; Returns: number
                            },
@@ -5789,6 +5792,14 @@ isOneToOne: false
                            },
 "link_document_complete":
 { Args: { "p_client_id": number,"p_document_id": number,"p_token_hash": string }; Returns: undefined
+                           },
+"link_fee_agreement_begin":
+{ Args: { "p_client_id": number,"p_kek_version": string,"p_size": number,"p_token_hash": string,"p_wrapped_key": string }; Returns: {
+              "id": number,"storage_path": string
+            }[]
+                           },
+"link_fee_agreement_sign":
+{ Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_sha256": string,"p_token_hash": string }; Returns: Json
                            },
 "link_held_boxes":
 { Args: { "p_client_id": number,"p_token_hash": string }; Returns: {

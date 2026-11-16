@@ -12,6 +12,7 @@ import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
 import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
 import type { HeldGroup } from "./apply/held";
+import { FeeAgreementSign } from "./fee-agreement-sign";
 import { post } from "./link-post";
 import { type OnRecordChoices, PortalFooter } from "./portal-footer";
 
@@ -471,7 +472,8 @@ export type FileView = {
  * `empty`: the link asks nothing (portal.ts nothingAsked); `footer`: the broker footer line; `canClose`: an open funding deal to close;
  * `privacyUrl`: the broker's privacy policy; `preferences`: what is on record, or false on a link that is not a funding one (C431);
  * `file`: the file view, when the link has a funding file to show; `held`: the boxes held from step 1, which the preferences show (F1-4, C419);
- * `fees`: each offer's fee line by offer id (C477).
+ * `fees`: each offer's fee line by offer id (C477); `agreement` (F2-B): the fee agreement to sign here, on a link that asks no application to
+ * sign: its Sign stop takes the agreement's place among the permissions (it is initialled and signed, never ticked).
  */
 export function LinkPage({
   documents,
@@ -485,6 +487,7 @@ export function LinkPage({
   file = null,
   held = [],
   fees = {},
+  agreement = null,
 }: Pick<LinkView, "documents" | "authorizations" | "offers"> & {
   empty?: boolean;
   footer?: string | null;
@@ -494,12 +497,15 @@ export function LinkPage({
   file?: FileView | null;
   held?: HeldGroup[];
   fees?: Record<number, string>;
+  agreement?: { requestId: number; disclosure: string[]; today: string; shown: string } | null;
 }) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
   const [choices, setChoices] = useState<ReadonlyMap<number, OfferView["choice"]>>(() => new Map(offers.map((offer) => [offer.id, offer.choice])));
   const [closed, setClosed] = useState(false);
-  const [asked] = useState(() => authorizations.filter((box) => !box.done)); // the file view asks only these; the rest are in What you signed
+  // F2-B: the fee agreement is never a tick box; its own Sign stop asks it (agreement), and What you signed shows it once signed
+  const ticks = authorizations.filter((box) => !box.agreement);
+  const [asked] = useState(() => ticks.filter((box) => !box.done)); // the file view asks only these; the rest are in What you signed
   // the file view's sentence and route are drawn on the server: after an upload, an agreement or a choice, it draws them again, so they
   // agree with the closing line (fix round 1, EN696 M1); what the client did here (each item's state, the boxes asked, the choices) stays
   const [changes, setChanges] = useState(0);
@@ -510,7 +516,8 @@ export function LinkPage({
   const received = (item: LinkDocument) => item.status === "received" || item.status === "accepted" || uploaded.has(item.requestId);
   const closing = receivedLine(documents.filter(received).length, documents.length);
   const steps = [
-    ...(authorizations.length > 0 ? [{ label: LINK_COPY.stepAgree, done: authorizations.every((box) => !box.scope || agreed.has(box.requestId)) }] : []),
+    ...(ticks.length > 0 ? [{ label: LINK_COPY.stepAgree, done: ticks.every((box) => !box.scope || agreed.has(box.requestId)) }] : []),
+    ...(agreement ? [{ label: LINK_COPY.agreementStep, done: false }] : []),
     ...(documents.length > 0 ? [{ label: LINK_COPY.stepUpload, done: documents.every(received) }] : []),
     ...(offers.length > 0
       ? [{ label: LINK_COPY.stepOffer, done: offers.some((offer) => choiceOf(offer) === "accepted") || offers.every((offer) => offer.expired || choiceOf(offer) !== null) }]
@@ -546,8 +553,11 @@ export function LinkPage({
   );
   // the file view's Still needed: the permissions still to agree to, then the items, titled by who asked (§13.2)
   const byId = new Map(documents.map((item) => [item.requestId, item]));
+  const agreementSection = (heading: string) =>
+    agreement && <FeeAgreementSign requestId={agreement.requestId} disclosure={agreement.disclosure} today={agreement.today} shown={agreement.shown} headingClass={heading} />;
   const neededSection = file && (
     <>
+      {agreementSection(FILE_H2)}
       {asked.length > 0 && <Authorizations boxes={asked} agreed={agreed} onAgreed={onAgreed} heading={FILE_H2} />}
       {file.groups.map((group, g) => (
         <section key={group.title} aria-labelledby={`file-needed-${g}`} className="flex flex-col gap-5">
@@ -585,7 +595,8 @@ export function LinkPage({
         <>
           {changes > 0 && <Redraw changes={changes} />}
           <Steps steps={steps} />
-          {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={onAgreed} />}
+          {agreementSection("section-title")}
+          {ticks.length > 0 && <Authorizations boxes={ticks} agreed={agreed} onAgreed={onAgreed} />}
           {documents.length > 0 && (
             <section aria-labelledby="link-needed" className="flex flex-col gap-4">
               <h2 id="link-needed" className="section-title">

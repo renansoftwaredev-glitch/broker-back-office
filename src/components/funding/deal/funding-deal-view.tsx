@@ -2,7 +2,8 @@ import { Banknote, CircleCheck, ClipboardCheck, FileSignature, Hourglass, Mail }
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { type Activity, Details } from "@/components/contact-sections";
-import { type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
+import { ApplicantLinkCopy } from "@/components/funding/deal/applicant-link-copy";
+import { type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, signedLine, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
 import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
 import { MissingBand } from "@/components/funding/deal/missing-band";
@@ -70,6 +71,7 @@ export type FundingExtra = {
   rules: { lender_id: number; product: string | null; rate_bp: number | null; basis: string | null }[] | null;
   barsFee: Record<number, boolean> | null; // by lender: every active agreement bars an extra client fee (money grant only)
   feeScope: unknown;
+  agreementSignedAt: string | null; // F2-B: when the contact signed the fee agreement (in force), for every member
   documents: { id: number; name: string }[]; // the stored bank statements
   canVault: boolean;
   money: boolean;
@@ -160,7 +162,9 @@ export function FundingDealView(p: {
     })),
     stips: (x?.stips ?? []).map((t) => ({ id: t.id, submissionId: t.submission_id, itemKey: t.item_key, title: t.title, phase: t.phase === "funding" ? "funding" : "underwriting", dueOn: t.due_on, status: t.status })),
     requests: asked,
-    held: x?.held ?? [],
+    // F2-B: the fee agreement in force (on this deal or another) counts as given, as an item the vault holds does
+    held: [...(x?.held ?? []), ...(x?.agreementSignedAt ? ["fee_agreement"] : [])],
+    business: p.pipeline.key === "business_funding",
   });
   // fix round 2 (EN747, N1, N3): a condition of an ended submission is never asked, and the email leaves it out
   const ended = new Set(p.submissions.filter((s) => submissionEnded(s, p.submissions)).map((s) => s.id));
@@ -214,7 +218,7 @@ export function FundingDealView(p: {
     checklistReady: p.checklistReady,
     hub: p.hub,
     application: { signedAt },
-    wanted: wanted.items,
+    wanted: wanted.items.filter((w) => w.key !== "fee_agreement"), // F2-B: the fee agreement is signed with the application, not a document
     statements,
     lenders: joined.map((m) => ({ name: m.name, fits: m.result.kind === "fits", declined: m.declined, open: m.openStatus !== null })),
     submissions: p.submissions,
@@ -273,7 +277,7 @@ export function FundingDealView(p: {
   const chosenSubmission = p.submissions.find((s) => s.status === "accepted" || s.status === "funded" || s.offers.some((o) => o.client_choice === "accepted"));
   const conditions = (chosenSubmission?.stips ?? []).filter((t) => t.phase === "funding" && t.status !== "cleared");
   const applicationWords = signedAt
-    ? `${cap(who)} signed the application on ${dayIn(signedAt, timeZone)}.`
+    ? signedLine(cap(who), signedAt, p.pipeline.key === "business_funding" ? (x?.agreementSignedAt ?? null) : null, timeZone)
     : waitingSign
       ? `Sent ${dayIn(waitingSign.sent_at ?? waitingSign.created_at, timeZone)}, waiting for ${who} to sign.`
       : "Not sent to sign yet.";
@@ -346,6 +350,8 @@ export function FundingDealView(p: {
                 )}
               </div>
             ))}
+            {/* F2-B (§16, N6): a demo client sends nothing, so the applicant's own link is opened by copying it */}
+            {canSend && p.growth.demo && !signedAt && <ApplicantLinkCopy opportunityId={p.dealId} first={first} />}
             {canSend && (
               <a href="#panel-application" className="self-start text-sm underline underline-offset-4 hover:no-underline">
                 {signedAt ? "Sign again" : "Send the application to sign"}
@@ -674,6 +680,7 @@ export function FundingDealView(p: {
             business={p.clientName}
             footer={x?.footer ?? null}
             ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
+            demo={p.growth.demo}
           />
         ) : (
           growth

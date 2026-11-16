@@ -1,6 +1,7 @@
 // An offer card's rows on the funding deal page (F1-6b, spec §17.1 phase 5, §17.6 R5, R6, §18.2): each figure as the lender states it, a
 // number over the lender's own words ("as stated", M9), the total cost computed with its cost per $1, one line for what the lender leaves
 // out, and for money-grant holders only the fee as agreed and the commission estimate (the view leaves both out for anyone else). Pure.
+import { isRecord } from "@/lib/record";
 import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
 import { feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason } from "@/lib/funding/money";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
@@ -78,6 +79,13 @@ export function feeTerms(scope: unknown): FeeTerms | null {
 export function agreedFeeScope(rows: (AuthorizationRow & { scope: unknown })[]): unknown {
   const live = rows.filter((a) => a.kind === "fee_terms" && inForce(a, rows));
   return live.sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at) || b.id - a.id)[0]?.scope ?? null;
+}
+
+// F2-B (§5.2 (b)): when the contact signed the fee agreement, as private.authorization_in_force reads it (scope has agreement_version), on any
+// deal; null while none is in force (the Missing item, the Apply phase's line). Every member reads these rows (C574: the agreement's own).
+export function agreementSignedAt(rows: (AuthorizationRow & { scope: unknown })[]): string | null {
+  const live = rows.filter((a) => a.kind === "fee_terms" && isRecord(a.scope) && Object.hasOwn(a.scope, "agreement_version") && inForce(a, rows));
+  return live.map((a) => a.captured_at).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
 }
 
 /**
