@@ -96,7 +96,7 @@ export async function loadDealLenders(db: SupabaseClient<Database>, clientId: nu
     db
       .from("submissions")
       .select(
-        "id, lender_id, product, channel, status, decline_code, packaged_at, submitted_at, decided_at, offer_at, funded_at, submission_stips(id, title, requested_on, due_on, status, document_requests(status, vault_document_id)), offers(id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, payoff_cents, basis_amount_cents, published_at, client_choice, disclosure_document_id, no_disclosure_reason)",
+        "id, lender_id, product, channel, status, decline_code, packaged_at, submitted_at, decided_at, offer_at, funded_at, submission_stips(id, title, requested_on, due_on, status, document_requests(status, vault_document_id)), offers(id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, payoff_cents, lender_fees_cents, basis_amount_cents, published_at, client_choice, disclosure_document_id, no_disclosure_reason)",
       )
       .match({ ...mine, opportunity_id: dealId })
       .order("id", { ascending: false })

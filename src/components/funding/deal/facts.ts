@@ -18,7 +18,7 @@ export type RouteSubmission = {
   status: string;
   submitted_at: string | null;
   stips: { status: string; phase?: string }[];
-  offers: (Pick<OfferFigures, "amount_cents" | "net_disbursed_cents" | "total_repayment_cents" | "payoff_cents"> & { published_at: string | null; client_choice: string | null })[];
+  offers: (Pick<OfferFigures, "amount_cents" | "lender_fees_cents" | "net_disbursed_cents" | "total_repayment_cents" | "payoff_cents"> & { published_at: string | null; client_choice: string | null })[];
 };
 
 export type RouteInput = {

@@ -73,14 +73,14 @@ const PAYOFF: OfferFigures = { ...NONE, amount_cents: 6_000_000, lender_fees_cen
 test("F2-1: total cost takes off the payoff of a current advance; cost per $1 is worked out on it", () => {
   expect(computedTotalCost(PAYOFF)).toEqual({ value: 2_220_000, label: "computed" }); // not the $30,600 shown before
   expect(costPerDollar(PAYOFF)).toEqual({ value: 0.37, label: "computed" });
-  expect(computedTotalCost({ ...PAYOFF, payoff_cents: null })).toEqual({ value: 3_060_000, label: "computed" }); // no payoff: today's result
+  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, payoff_cents: null })).toEqual({ value: 3_060_000, label: "computed" }); // no payoff: today's result
   expect(computedTotalCost({ ...MCA, payoff_cents: null })).toEqual({ value: 1_150_000, label: "computed" });
 });
 
 test("F2-1: a negative total cost gives null, and so does a missing payback or net, payoff or not", () => {
-  expect(computedTotalCost({ ...PAYOFF, payoff_cents: 3_100_000 })).toBeNull(); // $81,000 − $50,400 − $31,000 < 0
-  expect(costPerDollar({ ...PAYOFF, payoff_cents: 3_100_000 })).toBeNull();
-  expect(computedTotalCost({ ...PAYOFF, payoff_cents: 3_060_000 })).toEqual({ value: 0, label: "computed" });
+  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_100_000 })).toBeNull(); // $81,000 − $50,400 − $31,000 < 0
+  expect(costPerDollar({ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_100_000 })).toBeNull();
+  expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_060_000 })).toEqual({ value: 0, label: "computed" });
   expect(computedTotalCost({ ...PAYOFF, total_repayment_cents: null })).toBeNull();
   expect(computedTotalCost({ ...PAYOFF, net_disbursed_cents: null })).toBeNull();
 });
@@ -129,7 +129,7 @@ test("F2-1: cost per $1 is rounded to the cent, half up (G3)", () => {
 });
 
 test("F2-1: figures that give a negative total cost show no figure, and say so", () => {
-  const rows = comparisonRows([{ ...PAYOFF, payoff_cents: 3_100_000 }, PAYOFF, NONE]);
+  const rows = comparisonRows([{ ...PAYOFF, lender_fees_cents: null, payoff_cents: 3_100_000 }, PAYOFF, NONE]);
   expect(rows.at(-1)!.values).toEqual([LINK_COPY.figuresDoNotAddUp, "$22,200.00", null]);
   expect(LINK_COPY.figuresDoNotAddUp).toBe("The lender's figures do not add up. Check the payback, the net and the payoff.");
   expect(claimProblems(LINK_COPY.figuresDoNotAddUp)).toEqual([]);

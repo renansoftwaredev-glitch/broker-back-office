@@ -11,24 +11,30 @@ import { feeCents } from "./money";
 export type OfferFigures = Pick<
   Tables<"offers">,
   | "amount_cents" | "net_disbursed_cents" | "total_repayment_cents" | "term_months" | "payment_cents" | "payment_frequency" | "fees_text"
-  | "prepayment_text" | "personal_guarantee" | "collateral_text" | "holdback_text" | "rate_text" | "expires_on" | "payoff_cents"
+  | "prepayment_text" | "personal_guarantee" | "collateral_text" | "holdback_text" | "rate_text" | "expires_on" | "payoff_cents" | "lender_fees_cents"
 >;
 
+type CostFigures = Pick<OfferFigures, "amount_cents" | "lender_fees_cents" | "net_disbursed_cents" | "total_repayment_cents" | "payoff_cents">;
 // Total repayment minus net disbursed minus the payoff of a current advance (F-2 spec §4; a payoff not stated counts as 0), when the lender
-// states the repayment and the net (spec §5.6); null without them, and null when the figures give less than nothing (figuresDoNotAddUp).
-const totalCost = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">) =>
+// states the repayment and the net (spec §5.6); null without them, and null when the figures do not add up (figuresDoNotAddUp).
+const totalCost = (o: CostFigures) =>
   o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : o.total_repayment_cents - o.net_disbursed_cents - (o.payoff_cents ?? 0);
-export const computedTotalCost = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">): { value: number; label: "computed" } | null => {
+// EN868: the net is the cash to the business after the lender's fees and any payoff (a payoff not stated counts as 0); checked only when the
+// amount, the fees and the net are stated, so a net typed before the payoff never shows as a cheaper offer
+const netAddsUp = (o: CostFigures) =>
+  o.amount_cents == null || o.lender_fees_cents == null || o.net_disbursed_cents == null || o.net_disbursed_cents === o.amount_cents - o.lender_fees_cents - (o.payoff_cents ?? 0);
+// A total cost under zero, or a net that is not the amount less the fees and the payoff: no figure, and the card says so.
+export const figuresDoNotAddUp = (o: CostFigures) => !netAddsUp(o) || (totalCost(o) ?? 0) < 0;
+export const computedTotalCost = (o: CostFigures): { value: number; label: "computed" } | null => {
   const cost = totalCost(o);
-  return cost === null || cost < 0 ? null : { value: cost, label: "computed" };
+  return cost === null || figuresDoNotAddUp(o) ? null : { value: cost, label: "computed" };
 };
-export const figuresDoNotAddUp = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">) => (totalCost(o) ?? 0) < 0;
 
 // ---------------------------------------------------------------- Task F1-2b: the lender's figures as numbers (funding spec §17.6 R5, R6)
 
 // Cost per $1: the total cost over the offer's amount, to the cent half up (F-2 G3's halfUp), labelled computed; null without the total cost
 // or a positive amount.
-export const costPerDollar = (o: Pick<OfferFigures, "amount_cents" | "total_repayment_cents" | "net_disbursed_cents" | "payoff_cents">): { value: number; label: "computed" } | null => {
+export const costPerDollar = (o: CostFigures): { value: number; label: "computed" } | null => {
   const cost = computedTotalCost(o);
   return cost === null || o.amount_cents === null || o.amount_cents <= 0
     ? null
@@ -85,7 +91,7 @@ const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
 ];
 
 // One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), then "Total cost (computed)",
-// null for an offer that does not state both figures it needs, and the do-not-add-up line for figures that give less than nothing (F2-1).
+// null for an offer that does not state both figures it needs, and the do-not-add-up line for figures that do not add up (F2-1).
 export function comparisonRows(offers: OfferFigures[]): { label: string; values: (string | null)[]; computed: boolean }[] {
   return [
     ...FIGURES.map(([label, say]) => ({ label, values: offers.map(say), computed: false })),

@@ -101,10 +101,11 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
 
 // The form's fields: the offers columns as the lender states them (null is blank, "not stated").
 const MONEY = [
-  ["amount", "Amount", "amount_cents"],
-  ["net_disbursed", "Net disbursed", "net_disbursed_cents"],
-  ["total_repayment", "Total repayment or purchased amount", "total_repayment_cents"],
-  ["payment", "Payment amount", "payment_cents"],
+  ["amount", "Amount", "amount_cents", "In dollars"],
+  // F2-1, EN868: the cash after the fees and the payoff, which the total cost takes off the payback
+  ["net_disbursed", "Cash to the business (net)", "net_disbursed_cents", "What lands in the business's bank account, after the lender's fees and any payoff."],
+  ["total_repayment", "Total repayment or purchased amount", "total_repayment_cents", "In dollars"],
+  ["payment", "Payment amount", "payment_cents", "In dollars"],
 ] as const;
 // F1-6b (§17.6 R5): the lender's figures as numbers, each optional: blank is "not stated"
 const STATED_MONEY = [
@@ -172,8 +173,8 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <p className="meta">{W.figuresHint}</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        {MONEY.map(([name, label, column]) => (
-          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint="In dollars" />
+        {MONEY.map(([name, label, column, hint]) => (
+          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint={hint} />
         ))}
         <TextField label="Term in months" inputMode="numeric" {...field("term_months")} defaultValue={f?.term_months?.toString() ?? ""} />
         <TextField label="Offer expires on" type="date" {...field("expires_on")} defaultValue={f?.expires_on ?? ""} />

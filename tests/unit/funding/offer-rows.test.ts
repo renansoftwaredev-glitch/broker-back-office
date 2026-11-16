@@ -93,7 +93,7 @@ describe("the rows", () => {
       "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
     );
     expect(said({ ...payoff, net_disbursed_cents: 5_880_000, lender_fees_cents: null }).rows.at(-1)).toBe("Total cost (computed): $13,800 · $0.23 per $1");
-    expect(said({ ...payoff, payoff_cents: 3_100_000 }).rows.at(-1)).toBe(
+    expect(said({ ...payoff, lender_fees_cents: null, payoff_cents: 3_100_000 }).rows.at(-1)).toBe(
       "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
     );
   });
