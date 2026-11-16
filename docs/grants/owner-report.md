@@ -37,7 +37,7 @@ Owners and admins also get a Review page (grants, rules, reviews and disposals w
 
 ## 3. What is not proven yet
 
-Tests never call the real Grants.gov, SAM.gov or AI provider. They use recorded answers and stand-ins, so they prove our code and not the live services. Three live paths stay unproven until you act:
+Tests never call the real Grants.gov, SAM.gov or AI provider. They use recorded answers and stand-ins, so they prove our code and not the live services. Three live paths were unproven; the first is now checked, the other two wait for you:
 
 1. **Live Grants.gov after the fixes: now checked.** The live smoke run on 2026-11-16, after every fix round, passed 17 checks with 0 failures (`docs/grants/smoke/2026-11-16.md`). It ran against the local database only; a deployed copy still needs its own run.
 2. **The real request to the AI provider.** Document reading has only ever talked to a stand-in. One paid call proves the real request works, and it waits for your yes.
