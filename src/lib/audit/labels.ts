@@ -234,6 +234,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_knowledge.review": "Recorded the licence check of a knowledge item",
   "grant_knowledge.exclude": "Excluded a knowledge item from use",
   "grant_knowledge.revoke": "Revoked the licence of a knowledge item",
+  "grant_knowledge.unexclude": "Took a knowledge item off the excluded list", // Task 5 fix round 1 (M4)
   "grant_knowledge.playbook_save": "Saved a grant playbook",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),

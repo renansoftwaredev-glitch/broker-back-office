@@ -6428,6 +6428,9 @@ isOneToOne: false
 "grant_knowledge_item_revoke":
 { Args: { "p_id": number }; Returns: undefined
                            },
+"grant_knowledge_item_unexclude":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
 "grant_knowledge_playbook_save":
 { Args: { "p": Json }; Returns: number
                            },

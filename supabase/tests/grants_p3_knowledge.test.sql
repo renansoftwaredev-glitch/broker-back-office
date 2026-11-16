@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(60);
+select plan(95);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -304,6 +304,162 @@ select is(array[(select count(*)::int from grant_knowledge_items), (select count
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is((select count(*)::int from grant_knowledge_items where owner_agency_id is null), 3, 'any agency member reads the shared items');
 reset role;
+
+-- ================================================================ fix round 1 (task-5-review.md; migration 20261115000510)
+
+-- I1, M1, M9: an address is read the same way by the fetcher (WHATWG) and by SQL, so a lookalike host is never public domain
+set local role service_role;
+select public.grant_knowledge_item_auto(jsonb_build_object('opportunity_id', pg_temp.grant_id('p3k-1'), 'source_url', v.u, 'title', 'Lookalike',
+  'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'))
+  from (values ('https://nih.gov.evil.com/a.pdf'), ('https://xnsf.gov/a.pdf'), ('https://WWW.NSF.GOV/upper.pdf')) v (u);
+select throws_ok($$select public.grant_knowledge_item_auto(jsonb_build_object('opportunity_id', pg_temp.grant_id('p3k-1'), 'source_url', 'https://www.nsf.gov./dot.pdf',
+  'title', 'x', 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'))$$, '22023', null, 'a host with a trailing dot is refused');
+select throws_ok($$select public.grant_knowledge_item_auto(jsonb_build_object('opportunity_id', pg_temp.grant_id('p3k-1'),
+  'source_url', 'https://www.energy.ca.gov' || chr(92) || '@nsf.gov/x.pdf', 'title', 'x', 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov'))$$,
+  '22023', null, 'a backslash before an @ (the fetcher reads www.energy.ca.gov, not nsf.gov) is refused');
+reset role;
+select is(array[(select licence_status from grant_knowledge_items where source_url = 'https://nih.gov.evil.com/a.pdf'),
+                (select licence_status from grant_knowledge_items where source_url = 'https://xnsf.gov/a.pdf'),
+                (select licence_status || ' ' || licence_basis from grant_knowledge_items where source_url = 'https://WWW.NSF.GOV/upper.pdf')],
+  array['link_only', 'link_only', 'public_domain_us_gov 17 U.S.C. 105; federal notice from www.nsf.gov'],
+  'nih.gov.evil.com and xnsf.gov are link_only; an upper-case federal host is public domain, named in lower case');
+select throws_ok($$insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+  values ('global', 'other', 'x', 'https://www.energy.ca.gov' || chr(92) || '@nsf.gov/x', 'link_only', 'verified', 'live', 'https://x.gov')$$,
+  '23514', null, 'a source_url with a backslash is refused by the table');
+select throws_ok($$insert into grant_knowledge_items (scope, doc_type, title, source_url, mirror_url, licence_status, evidence_label, data_origin, retrieved_from)
+  values ('global', 'other', 'x', 'https://x.gov/m', 'https://mirror.org' || chr(92) || 'x', 'link_only', 'verified', 'live', 'https://x.gov')$$,
+  '23514', null, 'a mirror_url with a backslash is refused by the table');
+select throws_ok($$insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+  values ('global', 'other', 'x', 'https://evil.com@www.nsf.gov/x', 'link_only', 'verified', 'live', 'https://x.gov')$$,
+  '23514', null, 'a source_url with user info is refused by the table');
+select throws_ok($$insert into grant_knowledge_versions (item_id, text_hash, text_status, page_starts, retrieved_from, data_origin)
+  select id, repeat('a', 64), 'read', '{0}', 'tests', 'fixture' from grant_knowledge_items where source_url = 'https://xnsf.gov/a.pdf'$$,
+  'GR008', null, 'a fixture version without the seed flag raises GR008');
+
+-- I4, M5: the table's own checks
+select throws_ok($$insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+  values ('global', 'other', 'x', 'https://x.gov/b', 'public_domain_us_gov', 'verified', 'live', 'https://x.gov')$$,
+  '23514', null, 'licence_basis may be null only for link_only and excluded');
+select throws_ok($$insert into grant_knowledge_items (owner_agency_id, scope, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin,
+  retrieved_from) values (pg_temp.agency('agency-a'), 'global', 'other', 'x', 'https://x.gov/c', 'agency_owned', 'ours', 'verified', 'live', 'https://x.gov')$$,
+  '23514', null, 'agency_owned is refused on an item with a source_url');
+
+-- M9: agency B's admin on agency A's item is told it does not exist (the id comes through a definer helper: B cannot read it)
+create function pg_temp.a_item() returns bigint language sql security definer as $$
+  select id from public.grant_knowledge_items where source_url = 'https://aggregator.example.com/faq' $$;
+grant execute on function pg_temp.a_item() to authenticated;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select public.grant_knowledge_item_review(pg_temp.a_item(), '{"licence_status": "link_only"}'::jsonb)$$, 'P0002', null,
+  'agency B''s admin cannot review agency A''s item (P0002)');
+select throws_ok($$select public.grant_knowledge_item_exclude(pg_temp.a_item(), 'no')$$, 'P0002', null, 'agency B''s admin cannot exclude agency A''s item (P0002)');
+select throws_ok($$select public.grant_knowledge_item_revoke(pg_temp.a_item())$$, 'P0002', null, 'agency B''s admin cannot revoke agency A''s item (P0002)');
+reset role;
+
+-- I3: a reported item is reviewed once a person read the official page and records it
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.grant_knowledge_item_review(pg_temp.a_item(), '{"licence_status": "link_only", "evidence_label": "reported"}'::jsonb)$$,
+  '22023', null, 'a review can only record verified or verified_mirror');
+select lives_ok($$select public.grant_knowledge_item_review(pg_temp.a_item(), '{"licence_status": "link_only", "evidence_label": "verified"}'::jsonb)$$,
+  'a reported item is reviewed once the review records that the official page was read');
+reset role;
+select results_eq($$select i.evidence_label, i.reviewed_by is not null, a.before ->> 'evidence_label', a.after ->> 'evidence_label'
+                    from grant_knowledge_items i join audit_log a on a.object_id = i.id::text and a.action = 'grant_knowledge.review'
+                    where i.id = pg_temp.a_item()$$,
+  $$values ('verified'::text, true, 'reported'::text, 'verified'::text)$$, 'the label is now verified, the item reviewed, and the change audited');
+
+-- I5, M6: spec §7.2's Needs, by status
+create function pg_temp.review(p jsonb) returns void language sql as $$
+  select public.grant_knowledge_item_review((select id from public.grant_knowledge_items where title = 'Review target'), p) $$;
+grant execute on function pg_temp.review(jsonb) to authenticated;
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select public.grant_knowledge_item_add(jsonb_build_object('agency_id', pg_temp.agency('agency-a'), 'scope', 'global', 'doc_type', 'policy_guide',
+  'title', 'Review target', 'source_url', 'https://www.example.org/target', 'evidence_label', 'verified'));
+select throws_ok($$select pg_temp.review('{"licence_status": "open_licence", "licence_basis": "CC BY 4.0", "attribution_text": "By X",
+  "licence_scope": ["store", "quote", "summarize", "model_processing"]}')$$, 'GR032', null, 'open_licence needs the licence URL');
+select throws_ok($$select pg_temp.review('{"licence_status": "open_licence", "licence_basis": "CC BY 4.0", "licence_reference": "https://creativecommons.org/licenses/by/4.0/",
+  "licence_scope": ["store", "quote", "summarize", "model_processing"]}')$$, 'GR032', null, 'open_licence needs the attribution text');
+select throws_ok($$select pg_temp.review('{"licence_status": "open_licence", "licence_basis": "CC BY 4.0", "licence_reference": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution_text": "By X", "licence_scope": ["store", "quote"]}')$$, '22023', null, 'open_licence with a partial scope is refused');
+select throws_ok($$select pg_temp.review('{"licence_status": "licensed", "licence_basis": "Agreement", "licence_reference": "Contract 7 in the drive",
+  "licence_scope": ["store"]}')$$, 'GR032', null, 'licensed needs its term (licence_expires_on)');
+select throws_ok($$select pg_temp.review('{"licence_status": "permission_on_file", "licence_basis": "Signed permission", "licence_reference": "Letter in the drive",
+  "licence_scope": ["quote"]}')$$, 'GR032', null, 'permission_on_file needs its expiry');
+select throws_ok($$select pg_temp.review('{"licence_status": "public_domain_us_gov", "licence_basis": "17 U.S.C. 105; federal notice"}')$$, 'GR032', null,
+  'public_domain_us_gov needs the recorded third-party check (third_party_flags, empty when none was found)');
+select throws_ok($$select pg_temp.review('{"licence_status": "public_domain_us_gov", "licence_basis": "Government work", "third_party_flags": []}')$$, 'GR032', null,
+  'public_domain_us_gov needs the 17 U.S.C. 105 basis');
+select throws_ok($$select pg_temp.review('{"licence_status": "agency_owned", "licence_basis": "Ours"}')$$, '23514', null,
+  'a review cannot make a fetched item agency_owned (playbooks only)');
+select lives_ok($$select pg_temp.review('{"licence_status": "public_domain_us_gov", "licence_basis": "17 U.S.C. 105; federal notice", "third_party_flags": []}')$$,
+  'a complete public-domain review is saved');
+select is((select coalesce(max_quote_words::text, 'none') from grant_knowledge_items where title = 'Review target'), 'none',
+  'a new status takes its default quote limit (public domain: none), unless the review gives one');
+select lives_ok($$select pg_temp.review('{"licence_status": "licensed", "licence_basis": "Agreement", "licence_reference": "Contract 7 in the drive",
+  "licence_scope": ["store", "quote"], "licence_expires_on": "2099-01-01"}')$$, 'a complete licensed review is saved');
+select pg_temp.review('{"licence_status": "link_only"}');
+select is((select max_quote_words from grant_knowledge_items where title = 'Review target'), 0, 'link_only takes 0 quote words by default');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$select public.grant_knowledge_item_review(pg_temp.item('https://xnsf.gov/a.pdf'), '{"licence_status": "licensed", "licence_basis": "Agreement",
+  "licence_reference": "Contract 8", "licence_scope": ["store"], "licence_expires_on": "2099-01-01"}'::jsonb)$$, '22023', null,
+  'licensed is refused on a shared item (it is one agency''s)');
+reset role;
+
+-- M4: a review never clears excluded; taking an item off the excluded list is its own audited step
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.grant_knowledge_item_review(pg_temp.item('https://www.example.org/guide'), '{"licence_status": "link_only"}'::jsonb)$$,
+  '22023', null, 'an excluded item cannot be reviewed');
+select public.grant_knowledge_item_unexclude(pg_temp.item('https://www.example.org/guide'));
+reset role;
+select results_eq($$select i.licence_status, i.excluded_reason is null, i.reviewed_by is null, a.before ->> 'excluded_reason'
+                    from grant_knowledge_items i join audit_log a on a.object_id = i.id::text and a.action = 'grant_knowledge.unexclude'
+                    where i.id = pg_temp.item('https://www.example.org/guide')$$,
+  $$values ('link_only'::text, true, true, 'A FOIA-released application, no permission on file'::text)$$,
+  'unexcluding returns the item to link_only, waiting for review, audited with the old reason');
+
+-- I2, I6: a playbook's text is stored only while its licence allows it, and an earlier text saved again is current again
+create function pg_temp.pb(p_id bigint, p_title text, p_text text) returns jsonb language sql as $$
+  select jsonb_strip_nulls(jsonb_build_object('id', p_id, 'agency_id', (select id from public.agencies where name = 'agency-a'), 'title', p_title,
+    'sections', jsonb_build_array(jsonb_build_object('heading', 'Notes', 'text', p_text)))) $$;
+grant execute on function pg_temp.pb(bigint, text, text) to authenticated;
+create function pg_temp.pb_id(p_title text) returns bigint language sql as $$ select id from public.grant_knowledge_items where title = p_title $$;
+grant execute on function pg_temp.pb_id(text) to authenticated;
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select public.grant_knowledge_playbook_save(pg_temp.pb(null, 'Second playbook', 'First words.'));
+select public.grant_knowledge_item_review(pg_temp.pb_id('Second playbook'), '{"licence_status": "link_only"}'::jsonb);
+select throws_ok($$select public.grant_knowledge_playbook_save(pg_temp.pb(pg_temp.pb_id('Second playbook'), 'Second playbook', 'New words.'))$$,
+  'GR032', null, 'a link_only playbook saved again gets no text back');
+select public.grant_knowledge_item_revoke(pg_temp.pb_id('Our SBIR playbook'));
+select throws_ok($$select public.grant_knowledge_playbook_save(pg_temp.pb(pg_temp.pb_id('Our SBIR playbook'), 'Our SBIR playbook', 'New words.'))$$,
+  'GR032', null, 'a revoked playbook saved again gets no text back');
+select public.grant_knowledge_playbook_save(pg_temp.pb(null, 'Revert playbook', 'Alpha text.'));
+select public.grant_knowledge_playbook_save(pg_temp.pb(pg_temp.pb_id('Revert playbook'), 'Revert playbook', 'Beta text.'));
+select public.grant_knowledge_playbook_save(pg_temp.pb(pg_temp.pb_id('Revert playbook'), 'Revert playbook', 'Alpha text.'));
+reset role;
+select is((select count(*)::int from grant_knowledge_sections where item_id in (pg_temp.pb_id('Second playbook'), pg_temp.pb_id('Our SBIR playbook'))
+           and text is not null), 0, 'neither the link_only nor the revoked playbook holds text');
+select results_eq($$select v.text_hash, (select count(*)::int from grant_knowledge_versions w where w.item_id = i.id)
+                    from grant_knowledge_items i join grant_knowledge_versions v on v.id = i.current_version_id where i.title = 'Revert playbook'$$,
+  $$values (pg_temp.h('Alpha text.'), 2)$$, 'saving A, then B, then A leaves A current, with two versions');
+
+-- I7: once the licence allows store, the unchanged document's text is stored when it is saved again
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select public.grant_knowledge_item_review(pg_temp.item('https://www.energy.ca.gov/a.pdf'), '{"licence_status": "open_licence", "licence_basis": "CC BY 4.0",
+  "licence_reference": "https://creativecommons.org/licenses/by/4.0/", "attribution_text": "California Energy Commission",
+  "licence_scope": ["store", "quote", "summarize", "model_processing"]}'::jsonb);
+reset role;
+set local role service_role;
+select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.energy.ca.gov/a.pdf'), 's1'));
+reset role;
+select results_eq($$select count(*) filter (where s.text is not null)::int, bool_and(v.text_stored), count(distinct v.id)::int
+                    from grant_knowledge_sections s join grant_knowledge_versions v on v.id = s.version_id
+                    where s.item_id = pg_temp.item('https://www.energy.ca.gov/a.pdf')$$,
+  $$values (2, true, 1)$$, 'the same text saved after an open-licence review stores its sections'' text, in the same version');
 
 -- ---------------------------------------------------------------- the gate (kept for Task 18)
 

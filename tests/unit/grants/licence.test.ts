@@ -71,6 +71,17 @@ describe("autoLicence", () => {
     }
   });
 
+  test("lookalikes are not federal; an upper-case federal host is, named in lower case (fix round 1, M1)", () => {
+    for (const host of ["xnsf.gov", "nih.gov.evil.com"]) expect(autoLicence(host).licence_status, host).toBe("link_only");
+    expect(autoLicence("WWW.NSF.GOV")).toMatchObject({ licence_status: "public_domain_us_gov", licence_basis: "17 U.S.C. 105; federal notice from www.nsf.gov" });
+  });
+
+  test("a host that is not a plain host name is refused, as the migration refuses its address (a trailing dot included)", () => {
+    for (const host of ["nsf.gov.", "nsf.gov..", "www.energy.ca.gov\\@nsf.gov", "evil.com@nsf.gov", "", "nsf..gov"]) {
+      expect(() => autoLicence(host), host).toThrow(RangeError);
+    }
+  });
+
   test("the migration's federal list is FEDERAL_DOMAINS", () => {
     const sql = readFileSync("supabase/migrations/20261115000500_grants_knowledge.sql", "utf8");
     const list = sql.match(/-- FEDERAL_DOMAINS\r?\n\s*array\[([^\]]+)\]/)?.[1];

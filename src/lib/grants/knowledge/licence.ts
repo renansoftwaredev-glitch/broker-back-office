@@ -1,6 +1,6 @@
 // Grant knowledge: what each licence status allows (spec §7.2), the licence a grant's own document enters with (ruling P3-12: only federal
 // bodies' hosts are public domain; state and city .gov sites are not federal works), quote limits and re-check intervals (spec §7.3). Pure.
-// The migration 20261115000500_grants_knowledge.sql holds the same licence and host rules in SQL.
+// The migrations 20261115000500_grants_knowledge.sql and its fix 20261115000510 hold the same licence and host rules in SQL.
 
 export const LICENCE_USES = ["store", "quote", "summarize", "model_processing"] as const;
 export type LicenceUse = (typeof LICENCE_USES)[number];
@@ -39,12 +39,17 @@ export function licenceAllows(item: LicenceFields, use: LicenceUse, today: strin
   }
 }
 
+// A plain host name, as the migration's address check requires (fix round 1: no trailing dot, no user info, no backslash).
+const PLAIN_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+
+// Throws a RangeError for a host that is not a plain host name: the migration refuses its address the same way.
 export function autoLicence(host: string): {
   licence_status: "public_domain_us_gov" | "link_only";
   licence_basis: string;
   max_quote_words: number | null;
 } {
-  const h = host.toLowerCase().replace(/\.$/, "");
+  const h = host.toLowerCase();
+  if (!PLAIN_HOST.test(h)) throw new RangeError("autoLicence: not a plain host name");
   const federal = h.endsWith(".mil") || h.endsWith(".fed.us") || FEDERAL_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
   return federal
     ? { licence_status: "public_domain_us_gov", licence_basis: `17 U.S.C. 105; federal notice from ${h}`, max_quote_words: null }
