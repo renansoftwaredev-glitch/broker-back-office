@@ -14,6 +14,16 @@ import { channelWords, JOINED_WORDS, MATCH_WORDS, type MatchRow, SEND_WORDS, sen
 const box = "size-4 shrink-0 accent-primary";
 const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
 
+// Focus is nowhere the person put it: on the page itself, or still in the closed dialog (its opener had gone, so the browser left it there).
+const focusLost = (dialog: HTMLDialogElement | null) => {
+  const at = document.activeElement;
+  return !at || at === document.body || !!dialog?.contains(at);
+};
+// ...then it goes to the bar or, once that has gone too, to the heading of the phase the panel sits in
+function focusBack(dialog: HTMLDialogElement | null, bar: HTMLElement | null, root: HTMLElement | null) {
+  if (focusLost(dialog)) (bar ?? root?.closest("section")?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]"))?.focus();
+}
+
 // F2-2b: Open the package from the several-lenders dialog's result: the package's own disclosure (the submission's, in the lender's row)
 // and every one it sits in open, its summary focused. The row reads the new package in with the refresh, which the button waits for.
 function openPackage(submissionId: number) {
@@ -81,20 +91,16 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
   // read the new packages in; fix round 1 (EN890, M4): when every lender left was packaged, the bar goes too, so to the heading of the
   // phase the panel sits in
   const refocus = useRef(false);
-  const focusBack = () => {
-    if (document.activeElement !== document.body) return; // the person has moved on
-    (bar.current ?? root.current?.closest("section")?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]"))?.focus();
-  };
   const closed = () => {
     setPress(null);
-    if (document.activeElement !== document.body) return;
+    if (!focusLost(dialog.current)) return; // Open the package, or the bar's own button, has it
     if (refreshing) refocus.current = true;
-    else focusBack();
+    else focusBack(dialog.current, bar.current, root.current);
   };
   useEffect(() => {
     if (refreshing || !refocus.current) return;
     refocus.current = false;
-    focusBack();
+    focusBack(dialog.current, bar.current, root.current);
   }, [refreshing]);
   let rank = 0;
   return (
