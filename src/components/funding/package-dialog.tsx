@@ -135,7 +135,7 @@ export function PackageDialog({
           <ul className="flex flex-col gap-2">
             {documents.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="break-all">{`${d.label}: ${d.file_name}`}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{`${d.label}: ${d.file_name}`}</span>
                 {canOpen && (
                   <Button
                     type="button"
