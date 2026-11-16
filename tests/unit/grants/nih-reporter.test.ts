@@ -83,7 +83,7 @@ describe("mapSearch", () => {
     expect(mapSearch(answer(older, newer), NUMBER)?.keywords).toEqual(["Newer Term"]);
     const supplement = { ...row(), appl_id: 3, fiscal_year: 2025, terms: "<Supplement Term>" };
     expect(mapSearch(answer(newer, supplement), NUMBER)?.keywords).toEqual(["Supplement Term"]);
-    // a newest row without terms (as recorded on supplements of U41RR007707) gives way to the newest that has them
+    // a newest row without terms gives way to the newest that has them (rows with terms null were recorded on U41RR007707, FY1997 and older)
     expect(mapSearch(answer(older, { ...newer, terms: null }), NUMBER)?.keywords).toEqual(["Older Term"]);
     expect(mapSearch(answer({ ...older, terms: null }, { ...newer, terms: null }), NUMBER)).toEqual({ activity_code: "R41", keywords: [] });
   });
@@ -233,6 +233,23 @@ describe("pacing and retries (fake timers, no real waiting)", () => {
     expect(calls).toHaveLength(3);
     expect(calls[1]!.at - calls[0]!.at).toBeGreaterThanOrEqual(1_000);
     expect(calls[2]!.at - calls[1]!.at).toBeGreaterThanOrEqual(1_000);
+  });
+
+  it("calls started together on one client wait their turn, a second apart (ruling T12-e)", async () => {
+    const { fetchImpl, calls } = stub(search());
+    const api = nihReporter({ fetchImpl });
+    const all = await settle(Promise.all([api.byProjectNumber(NUMBER), api.byProjectNumber(NUMBER), api.byProjectNumber(NUMBER)]));
+    expect(all).toMatchObject({ value: [{ activity_code: "R41" }, { activity_code: "R41" }, { activity_code: "R41" }] });
+    expect(calls).toHaveLength(3);
+    expect(calls[1]!.at - calls[0]!.at).toBeGreaterThanOrEqual(1_000);
+    expect(calls[2]!.at - calls[1]!.at).toBeGreaterThanOrEqual(1_000);
+    // a retry takes the next free second too, behind a call that started while it waited
+    const flaky = stub({ status: 503, headers: { "retry-after": "0" } }, search());
+    const shared = nihReporter({ fetchImpl: flaky.fetchImpl });
+    await settle(Promise.all([shared.byProjectNumber(NUMBER), shared.byProjectNumber(NUMBER)]));
+    const starts = flaky.calls.map((c) => c.at);
+    expect(starts).toHaveLength(3);
+    for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBeGreaterThanOrEqual(1_000);
   });
 
   it("a wait that would pass the deadline is not taken: no request, a timeout", async () => {

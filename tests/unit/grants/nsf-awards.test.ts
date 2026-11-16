@@ -134,13 +134,15 @@ describe("nsfAwards().byId", () => {
     expect(await nsfAwards({ fetchImpl: stub(NONE).fetchImpl, now: MONDAY }).byId("9999999")).toBeNull();
   });
 
-  it("returns null without a request while nsfDown is true (ruling T12-d), and calls again once it ends", async () => {
+  it("fails NSF_AWARDS_DOWN without a request while nsfDown is true, never null (ruling T12-e), and calls again once it ends", async () => {
     const { fetchImpl, calls } = stub(recorded());
     let clock = new Date("2026-11-14T03:30:00Z");
     const api = nsfAwards({ fetchImpl, now: () => clock });
-    expect(await api.byId(ID)).toBeNull();
+    const down = await api.byId(ID).catch((error: unknown) => error);
+    expect(down).toBeInstanceOf(ProviderError);
+    expect(down).toMatchObject({ code: "NSF_AWARDS_DOWN", status: null, reached: false, retryAfterMs: null }); // nothing was sent
     clock = new Date("2026-11-15T16:59:00Z");
-    expect(await api.byId(ID)).toBeNull();
+    await expect(api.byId(ID)).rejects.toMatchObject({ code: "NSF_AWARDS_DOWN" });
     expect(calls).toHaveLength(0);
     clock = new Date("2026-11-15T17:01:00Z");
     expect(await api.byId(ID)).toMatchObject({ program_element: "537300" });

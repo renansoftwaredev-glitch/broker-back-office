@@ -3,7 +3,7 @@
 // value forms are the live API's, recorded 2026-11-16 (tests/fixtures/grants/nsf, LIVE CHECK 3 in the Task 12 report). The API ignores
 // printFields, so every answer carries the abstract and PI and program-officer contacts: nothing but the two fields is read or returned. The
 // answer is parsed with zod before mapping, and one that does not parse throws. One client sends at most 1 request a second and none in
-// NSF's scheduled downtime; 429, 5xx and network failures are retried through callSource.
+// NSF's scheduled downtime (a call then fails NSF_AWARDS_DOWN); 429, 5xx and network failures are retried through callSource.
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
 import { testBase } from "@/lib/connectors/test-override";
@@ -51,12 +51,12 @@ export function nsfAwards(opts: { fetchImpl?: typeof fetch; now?: () => Date } =
   const pace: Pace = { next: 0 }; // shortcut: each client keeps its own second; one sync job holds one client, so share one if jobs ever run side by side
   return {
     /**
-     * The fields NSF adds to the award with this number, or null when NSF has no such award. Null without a request while nsfDown is true
-     * (ruling T12-d): the sync checks nsfDown itself and re-queues (Task 13). `deadline` (epoch ms): no call or wait runs past it.
+     * The fields NSF adds to the award with this number, or null only when NSF has no such award. While nsfDown is true it fails
+     * NSF_AWARDS_DOWN (not reached: nothing is sent) without a request (ruling T12-e). `deadline` (epoch ms): no call or wait runs past it.
      */
     async byId(awardNumber: string, deadline?: number): Promise<NsfFields | null> {
       if (!AWARD_NUMBER.test(awardNumber)) throw new RangeError("An NSF award number is seven digits.");
-      if (nsfDown(now())) return null;
+      if (nsfDown(now())) throw new ProviderError("NSF_AWARDS_DOWN", null, false, null);
       // the override is refused in production when set (Task 89)
       const data = await callSource("nsf_awards", `${testBase("NSF_AWARDS_BASE_URL") ?? ORIGIN}/services/v1/awards.json?id=${awardNumber}`,
         { method: "GET", headers: HEADERS }, { timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl, pace });

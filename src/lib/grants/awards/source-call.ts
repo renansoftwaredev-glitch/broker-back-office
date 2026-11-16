@@ -2,7 +2,7 @@
 // usaspending.ts so the three share it: the parsed JSON body of a 200 answer. 429, 5xx and network failures are retried at most 3 times
 // within the caller's deadline (retryWait), never sooner than a second after the failed request (ruling T11-d). A body read in full that is
 // not JSON is a shape change, never retried; any other status is providerFetch's ProviderError (code and status only). Never follows a
-// redirect, never caches. With `pace`, no request starts within a second of the last one that client started.
+// redirect, never caches. With `pace`, no request starts within a second of the last one that client started, calls that overlap included.
 import { ProviderError } from "@/lib/automation/errors";
 import { providerFetch, type ProviderFetchOptions } from "@/lib/connectors/http";
 import { retryWait } from "@/lib/grants/connectors/grants-gov-legacy";
@@ -21,11 +21,11 @@ export async function callSource(provider: string, url: string, init: RequestIni
   const { deadline, pace } = opts;
   for (let attempt = 0; ; attempt++) {
     if (pace) {
-      const wait = Math.max(0, pace.next - Date.now());
+      const start = Math.max(Date.now(), pace.next);
       // out of time before the request may start: nothing was sent
-      if (deadline !== undefined && Date.now() + wait >= deadline) throw new ProviderError(`${tag}_TIMEOUT`, null, false, null);
-      if (wait > 0) await sleep(wait);
-      pace.next = Date.now() + MIN_GAP_MS;
+      if (deadline !== undefined && start >= deadline) throw new ProviderError(`${tag}_TIMEOUT`, null, false, null);
+      pace.next = start + MIN_GAP_MS; // the slot is taken before the wait, so calls that overlap each wait their own turn
+      if (start > Date.now()) await sleep(start - Date.now());
     }
     try {
       const response = await providerFetch(provider, url, { ...init, cache: "no-store", redirect: "error" }, {
