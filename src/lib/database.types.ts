@@ -1641,14 +1641,14 @@ isOneToOne: false
                   ]
                 },"deal_fees": {
                   Row: {
-                    "amount_cents": number | null,"authorization_id": number | null,"base_cents": number,"basis": string,"client_id": number,"created_at": string,"created_by": string | null,"fixed_cents": number | null,"id": number,"invoice_id": number | null,"invoice_ref": string | null,"invoiced_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number | null,"status": string,"updated_at": string
+                    "amount_cents": number | null,"authorization_id": number | null,"base_cents": number,"basis": string,"client_id": number,"created_at": string,"created_by": string | null,"due_on": string | null,"fixed_cents": number | null,"id": number,"invoice_id": number | null,"invoice_ref": string | null,"invoiced_on": string | null,"late_fee_cents": number,"late_stops_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents": number,"basis"?: string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id": number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
+                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents": number,"basis"?: string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"due_on"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"late_fee_cents"?: number,"late_stops_on"?: string | null,"opportunity_id": number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents"?: number,"basis"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id"?: number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
+                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents"?: number,"basis"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"due_on"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"late_fee_cents"?: number,"late_stops_on"?: string | null,"opportunity_id"?: number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -5575,14 +5575,31 @@ isOneToOne: false
 "fee_invoice":
 { Args: { "p_due_on": string,"p_fee_id": number }; Returns: number
                            },
+"fee_late_add":
+{ Args: { "p_fee_id": number,"p_on"?: string }; Returns: number
+                           },
+"fee_payment_add":
+{ Args: { "p_cents": number,"p_fee_id": number,"p_on": string,"p_without_late"?: boolean }; Returns: Json
+                           },
+"fee_payment_correct":
+{ Args: { "p_cents": number,"p_fee_id": number,"p_on": string,"p_reason": string }; Returns: undefined
+                           },
 "fee_update":
 { Args: { "p_fee_id": number,"p_invoice_ref": string,"p_invoiced_on": string,"p_paid_cents": number,"p_paid_on": string,"p_rate_bp": number,"p_status": string }; Returns: undefined
+                           },
+"fee_void":
+{ Args: { "p_fee_id": number,"p_reason": string }; Returns: undefined
                            },
 "find_shared_contact":
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
                            },
 "funding_application_send":
 { Args: { "p_client_id": number,"p_document_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_page_count": number,"p_sha256": string }; Returns: Json
+                           },
+"funding_fees_owed":
+{ Args: { "p_client_id": number }; Returns: {
+              "amount_cents": number,"business": string,"due_on": string,"fee_id": number,"invoiced_on": string,"late_days": number,"late_fee_cents": number,"late_so_far_cents": number,"opportunity_id": number,"owed_cents": number,"paid_cents": number,"status": string
+            }[]
                            },
 "funding_files":
 { Args: { "p_client_id"?: number }; Returns: {

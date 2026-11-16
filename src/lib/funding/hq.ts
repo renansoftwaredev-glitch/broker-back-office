@@ -72,6 +72,8 @@ export type LenderStat = {
 // funding_money_stats books each fee's amount paid on its last payment date: deal_fees keeps one cumulative paid_cents and one paid_on,
 // not each payment, so the tile says so (review m7).
 export const FEES_COLLECTED_LABEL = "Fees collected (by last payment date)";
+// F2-A (spec §5.2 (g)): paid_cents now holds the late fees paid too
+export const FEES_COLLECTED_MEANING = "Our fees and late fees paid, by the day they were paid.";
 
 export type StuckReason = "stage" | "no_decision" | "documents" | "stip" | "offer_expiring";
 

@@ -2,7 +2,7 @@ import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { DataList } from "@/components/ui/data-list";
 import { formatCount, plural } from "@/lib/format";
-import { FEES_COLLECTED_LABEL, type fundingTiles } from "@/lib/funding/hq";
+import { FEES_COLLECTED_LABEL, FEES_COLLECTED_MEANING, type fundingTiles } from "@/lib/funding/hq";
 import { usd } from "@/lib/proposals/figure";
 import { vaultActor } from "@/lib/vault/files";
 
@@ -21,7 +21,8 @@ export type MoneyFigures = {
   hasCommissions: boolean;
 };
 
-export type Cell = { label: string; period: string | null; value: string; empty: boolean; href: string; action: string };
+// `meaning`: the figure's one line (G2), said under the figures
+export type Cell = { label: string; period: string | null; value: string; empty: boolean; href: string; action: string; meaning?: string };
 
 // The Numbers figures, in the order they take the four full-size tiles (Task 98-3a): what was funded, what is owed to the business (fees
 // outstanding, commissions late), how the files move, then this month's flows. The flows (invoiced, collected, expected, received) count
@@ -73,7 +74,7 @@ export function numberCells(
     cents("Fees outstanding", null, money.fees_outstanding_cents, money.hasFees, notListed),
     ...hub([{ label: "Commissions late", period: null, value: late ? formatCount(money.commissions_late) : "", empty: !late, ...notListed }]),
     ...fileCells,
-    cents(FEES_COLLECTED_LABEL, "this month", money.fees_collected_cents, money.hasFees, notListed),
+    { ...cents(FEES_COLLECTED_LABEL, "this month", money.fees_collected_cents, money.hasFees, notListed), meaning: FEES_COLLECTED_MEANING }, // F2-A
     cents("Fees invoiced", "this month", money.fees_invoiced_cents, money.hasFees, notListed),
     ...hub([
       cents("Commissions expected", "due this month", money.commissions_expected_cents, money.hasCommissions, notListed),
@@ -93,6 +94,7 @@ export function FundingNumbers({ cells }: { cells: Cell[] }) {
   const [tiles, also] = [shown.slice(0, TILES), shown.slice(TILES)];
   const nothing = cells.filter((c) => c.empty);
   const name = (c: Cell) => `${named(c)} ${c.value}. ${c.action}`;
+  const meanings = cells.filter((c) => c.meaning);
   return (
     <section aria-label="Numbers" className="card overflow-hidden">
       {tiles.length > 0 && (
@@ -110,7 +112,7 @@ export function FundingNumbers({ cells }: { cells: Cell[] }) {
           ))}
         </ul>
       )}
-      {(also.length > 0 || nothing.length > 0) && (
+      {(also.length > 0 || nothing.length > 0 || meanings.length > 0) && (
         <div className={`meta flex flex-col gap-1 bg-card px-4 py-3 md:px-5 ${tiles.length > 0 ? "border-t" : ""}`}>
           {also.length > 0 && (
             <p>
@@ -125,6 +127,9 @@ export function FundingNumbers({ cells }: { cells: Cell[] }) {
             </p>
           )}
           {nothing.length > 0 && <p>{`Nothing yet: ${nothing.map(named).join(" · ")}.`}</p>}
+          {meanings.map((c) => (
+            <p key={c.label}>{`${c.label}: ${c.meaning}`}</p>
+          ))}
         </div>
       )}
     </section>

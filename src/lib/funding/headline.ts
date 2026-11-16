@@ -4,6 +4,7 @@
 // Pure; every string passes claimProblems (tests). Dates are calendar days ("YYYY-MM-DD", the client's own), money is integer cents.
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
+import { type FeeFigures, owedCents } from "./money";
 import type { ClientStatus, Phase } from "./phases";
 
 export type HeadlineOffer = {
@@ -46,14 +47,16 @@ export type HeadlineFacts = {
   chosen: string | null; // the lender of the accepted offer or submission
   mark: "form" | "waiting" | "hidden"; // markFundedState
   fundedOn: string | null;
-  feeToInvoice: boolean | null; // null: the person has no money access
+  fee: FeeFigures | null; // F2-A: the deal's fee line; null: none, or the person has no money access (G8)
   textsSince: string | null; // the day the contact's text consent in force was given; null: no texts
   statements: ReaderFacts | null; // null: the person cannot read them, or no statement is on the deal
   conditions: number; // the conditions to fund still open on the client's pick (§14.2)
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
-export type ActionKey = "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "invoice_fee" | "call" | "email" | "programs" | "missing" | "application";
+export type ActionKey =
+  | "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "record_bill" | "add_late_fee" | "mark_paid" | "call" | "email" | "programs" | "missing"
+  | "application";
 export type HeadlineAction = { key: ActionKey; label: string };
 // `href`: the part is a link there (Funding HQ's open files, UI-1)
 export type Part = { text: string; strong?: true; href?: string };
@@ -103,10 +106,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const who = f.first || "the client";
   const Who = cap(who);
   if (f.phase === null) return [[`Closed: ${f.stageName}.`], []];
-  if (f.status === "funded")
-    return f.feeToInvoice
-      ? [[funded(f.fundedOn), "Invoice the fee next."], [{ key: "invoice_fee", label: "Invoice this fee" }]]
-      : [[funded(f.fundedOn)], []];
+  if (f.status === "funded") return feeRow(f);
 
   const mark: HeadlineAction[] = [{ key: "mark_funded", label: "Mark funded" }];
   if (f.chosen !== null && f.conditions > 0) return [[`${Who} chose ${f.chosen}.`, `Clear ${counted(f.conditions, "closing condition")} next.`], [{ key: "missing", label: `Ask ${who}` }]];
@@ -178,6 +178,33 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
 }
 
 const funded = (on: string | null) => (on ? `Funded ${dayWords(on)}.` : "Funded.");
+
+// F2-A (spec §5.3): a funded file's fee, its state and next step, for a money-grant holder (the page passes no fee to anyone else, G8). Late
+// is counted in business days in SQL (funding_fees_owed); once the fee itself is paid the file is no longer late, only owed.
+function feeRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
+  const fee = f.fee;
+  if (!fee || fee.status === "void") return [[funded(f.fundedOn)], []];
+  if (fee.status === "paid") return [[funded(f.fundedOn), fee.paid_on ? `Fee paid ${dayWords(fee.paid_on)}.` : "Fee paid."], []];
+  const who = f.first || "the client";
+  const amount = money(fee.amount_cents);
+  const late = fee.late && fee.late_stops_on === null ? fee.late.days : 0;
+  const lateWords = `The ${amount} fee is ${counted(late, "business day")} late.`;
+  const bill: HeadlineAction[] = [{ key: "record_bill", label: "Record the bill you sent" }];
+  const paid: HeadlineAction[] = [{ key: "mark_paid", label: "Mark paid" }];
+  if (fee.status === "to_invoice")
+    return late > 0 ? [[lateWords, "Bill it in FastAppPros next."], bill] : [[funded(f.fundedOn), `Bill the ${amount} fee in FastAppPros next${fee.due_on ? `: due ${dayWords(fee.due_on)}` : ""}.`], bill];
+  if ((fee.paid_cents ?? 0) > 0)
+    return [[`Part paid: ${money(owedCents(fee))} of ${money(fee.amount_cents + fee.late_fee_cents)} still owed.`, "Mark paid when the rest arrives."], paid];
+  if (late > 0) {
+    const add = (fee.late?.so_far_cents ?? 0) > fee.late_fee_cents;
+    const call: HeadlineAction[] = f.phone ? [{ key: "call", label: `Call ${who} · ${f.phone}` }] : [];
+    const next = add ? (f.phone ? `Add the late fee or call ${who}.` : "Add the late fee next.") : f.phone ? `Call ${who} to collect it.` : "Mark paid when it arrives.";
+    const actions: HeadlineAction[] = [...(add ? [{ key: "add_late_fee" as const, label: "Add the late fee" }] : []), ...call];
+    return [[lateWords, next], actions.length > 0 ? actions : paid];
+  }
+  const billed = fee.invoiced_on ? `Fee billed ${dayWords(fee.invoiced_on)}` : "Fee billed";
+  return [[`${billed}: ${amount} ${fee.due_on ? `due ${dayWords(fee.due_on)}` : "owed"}.`], paid];
+}
 
 // "Brightline asked for $60,000. The most cash so far is $58,800 from Harbor. Bayview's offer waits on 3 items from Dana." Records only;
 // a part with no data is dropped, and an ask of $0 is no data.

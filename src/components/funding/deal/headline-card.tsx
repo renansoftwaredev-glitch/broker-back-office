@@ -29,7 +29,9 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
               edit: "#panel-edit",
               move: "#panel-move",
               mark_funded: "#panel-funded",
-              invoice_fee: "#phase-funded",
+              record_bill: "#phase-funded",
+              add_late_fee: "#phase-funded",
+              mark_paid: "#phase-funded",
               missing: "#missing",
               application: "#panel-application",
             } as const)[key];

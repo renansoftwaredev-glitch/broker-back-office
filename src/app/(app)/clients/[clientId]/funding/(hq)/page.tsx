@@ -2,13 +2,14 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { AttentionList } from "@/components/attention-list";
 import { Commissions } from "@/components/funding/hq/commissions";
+import { FeesOwed } from "@/components/funding/hq/fees-owed";
 import { HqHeader } from "@/components/funding/hq/header";
 import { HqHeadline } from "@/components/funding/hq/headline";
 import { NextLender } from "@/components/funding/hq/next-lender";
 import { Renewals } from "@/components/funding/hq/renewals";
 import { Scorecard } from "@/components/funding/hq/scorecard";
 import {
-  asOfWords, feesLine, figuresCard, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, periodWords, scoreRows, upkeepLines,
+  asOfWords, feesOwedCard, figuresCard, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, periodWords, scoreRows, upkeepLines,
   withFigures,
 } from "@/components/funding/hq/words";
 import { type FundedFile, FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
@@ -100,11 +101,14 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     // Without the lender hub: the files the page reads (open ones for the stuck lines, funded this year, links made since the day before
     // this month began, every one of them in pages under the API's 1,000-row cap, C399) and, for money holders, the fee figures.
     const monthStart = `${today.slice(0, 7)}-01`;
-    const [fileRows, moneyRows, fees] = await Promise.all([
+    const [fileRows, moneyRows, fees, owedRows] = await Promise.all([
       fundingFiles(supabase, id, yearStart, addDays(monthStart, -1)),
       powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
       powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
+      powers.money ? supabase.rpc("funding_fees_owed", { p_client_id: id }) : null, // F2-A: the money grant only
     ]);
+    const owed = owedRows ? rows(owedRows, "load the fees owed") : null;
+    const feesCard = owed ? feesOwedCard(owed) : null;
     const files = fileRows as FundingFile[]; // the generated types mark every column of funding_files non-null
     let money: MoneyFigures | null = null;
     if (moneyRows && fees) {
@@ -126,7 +130,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
       <div className="flex min-w-0 flex-col gap-7">
         <HqHeader clientId={id} asOf={asOf} owner={null} team={null} period={null} />
         <p className="meta -mt-4">{HQ_WORDS.noHub}</p>
-        {await needsList(stuck, "Nothing needs you today: no file is stuck.")}
+        {await needsList([...stuck, ...(feesCard ? [feesCard] : [])], "Nothing needs you today: no file is stuck.")}
+        {owed && <FeesOwed clientId={id} fees={owed} />}
         {/* fix round 1 M4: without the money power the funded tiles count files and the list has no amount column */}
         <FundingNumbers
           cells={numberCells(id, fundingTiles(files, today), money, false, {
@@ -148,10 +153,11 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     const read = supabase.from("opportunities").select("id, pipelines!inner(key)", { count: "exact", head: true }).match({ ...mine, status: "open", "pipelines.key": key });
     return owner ? read.eq("owner_user_id", owner) : read;
   };
-  const [route, card, money, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts] = await Promise.all([
+  const [route, card, money, owedRows, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts] = await Promise.all([
     hqRoute(supabase, id, owner),
     hqScorecard(supabase, id, period.from, period.to),
     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
+    powers.money ? supabase.rpc("funding_fees_owed", { p_client_id: id }) : null, // F2-A: Fees owed, the money grant only too
     // lender upkeep (existing): the active lenders' contact and review dates and volume; the broker's insurance comes with loadBroker's
     // profile below (fix round 1 M3: the broker profile is read once)
     supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }),
@@ -164,6 +170,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     powers.vault ? figuresWaiting(supabase, id).then((w) => ownersOnly(supabase, id, owner, w.deals)) : [],
     Promise.all(FUNDING_BOARDS.map((b) => openIn(b.key))),
   ]);
+  const owed = owedRows ? rows(owedRows, "load the fees owed") : null;
+  const feesCard = owed ? feesOwedCard(owed) : null;
   const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
   const upkeep = fundingNeeds(id, {
     stuck: [],
@@ -192,9 +200,13 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
       <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
       {/* UI-1 (EN858): the open files' count opens their board, or one per funding pipeline (fix round 1, EN860 M1) */}
       <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route, boards)} route={route} boardHref={boardHref} />
-      {await needsList([...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no file is stuck and no lender needs upkeep.")}
+      {await needsList(
+        [...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...(feesCard ? [feesCard] : []), ...upkeep],
+        "Nothing needs you today: no file is stuck and no lender needs upkeep.",
+      )}
+      {owed && <FeesOwed clientId={id} fees={owed} />}
       <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
-        {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}
+        {money && <Commissions rows={ledgerRows(money, today)} />}
         <Renewals clientId={id} route={route} />
       </div>
       <Scorecard

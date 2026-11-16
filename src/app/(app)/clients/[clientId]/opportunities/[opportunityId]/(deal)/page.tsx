@@ -40,7 +40,7 @@ import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { GROWTH_WORDS } from "@/lib/funding/gaps";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
-import { markFundedState, MONEY_WORDS } from "@/lib/funding/money";
+import { feeFigures, markFundedState, MONEY_WORDS } from "@/lib/funding/money";
 import { choiceAction, clocks, declineWords, NO_DISCLOSURE_WORDS, OFFER_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
@@ -271,7 +271,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       ? Promise.all([powersP, lenderHubP]).then(([{ money: moneyPower }, hub]) =>
           moneyPower
             ? Promise.all([
-                supabase.from("deal_fees").select("id, base_cents, rate_bp, basis, fixed_cents, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents, invoice_id, invoices!deal_fees_invoice_fkey(status)").match({ ...mine, opportunity_id: id }).maybeSingle(),
+                // F2-A: with its consent's terms, and (below) the late fee so far from Fees owed
+                supabase
+                  .from("deal_fees")
+                  .select("id, status, rate_bp, basis, base_cents, fixed_cents, amount_cents, late_fee_cents, paid_cents, due_on, invoiced_on, paid_on, invoice_ref, late_stops_on, authorizations!deal_fees_authorization_fkey(scope)")
+                  .match({ ...mine, opportunity_id: id })
+                  .maybeSingle(),
                 hub
                   ? supabase
                       .from("commissions")
@@ -282,6 +287,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 hub
                   ? supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id")
                   : null,
+                supabase.rpc("funding_fees_owed", { p_client_id: clientId }),
               ])
             : null,
         )
@@ -381,7 +387,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   }));
   // Mark funded (Task 27) at the marking stage of an open funding deal (markFundedState says with which lenders)
   const mark = markFundedState({ pipelineKey, stageKey: stage?.key ?? null, status: deal.status, submissions, lenders });
-  const fee = money && row(money[0], "load the fee line");
+  const feeLine = money && row(money[0], "load the fee line");
+  const fee = feeLine ? feeFigures(feeLine, rows(money[3], "load the fees owed")) : null;
   const commission = money?.[1] ? row(money[1], "load the commission") : null;
   const events = money?.[2] ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
   // Once a version is sent, the deal offers to create the client on the accepted option's plan: Option A's plan from the latest sent version
@@ -511,6 +518,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       commission={commission && { ...commission, lender: lenders.find((l) => l.id === commission.lender_id)?.name ?? "A lender" }}
       events={events}
       today={today}
+      business={business}
+      admin={!!powers?.admin}
     />
   );
   const detailsItems: [string, ReactNode][] = [
@@ -664,7 +673,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         }
         submissionProps={{ business, answers, canOpen: !!powers?.vault, disclosures, names: { business: client.name, firstName: contact?.first_name ?? "" } }}
         mark={mark.state}
-        feeToInvoice={money ? fee?.status === "to_invoice" : null}
+        fee={fee}
         checklistReady={readinessCard ? (lanes ?? []).every((lane) => readinessCard.result[lane].total > 0 && readinessCard.result[lane].ready === readinessCard.result[lane].total) : null}
         sms={sms}
         history={{ rows: historyRows, capped: historyRows.length >= HISTORY_LIMIT, words: timelineWords }}

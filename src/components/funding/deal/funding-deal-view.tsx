@@ -33,7 +33,7 @@ import { growthSteps } from "@/lib/funding/gaps";
 import { monthsInBusiness } from "@/lib/funding/intake";
 import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import type { LenderForMatch } from "@/lib/funding/match";
-import { MONEY_WORDS } from "@/lib/funding/money";
+import { type FeeFigures, MONEY_WORDS } from "@/lib/funding/money";
 import { missingItems, submissionEnded } from "@/lib/funding/missing";
 import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
 import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
@@ -109,7 +109,7 @@ export function FundingDealView(p: {
   match: { rows: MatchRow[]; next: string[] | null; product: string | null; card: boolean } | null; // null without the lender hub
   submissionProps: { business: string; answers: PackageAnswer[]; canOpen: boolean; disclosures: Disclosure[]; names: MessageNames };
   mark: "form" | "waiting" | "hidden";
-  feeToInvoice: boolean | null;
+  fee: FeeFigures | null; // F2-A: the fee line, for a money-grant holder only (G8)
   checklistReady: boolean | null;
   sms: { consent: { status: string; captured_at: string } | null; dnd: boolean };
   history: { rows: Activity[]; capped: boolean; words: Parameters<typeof FileSoFar>[0]["words"] };
@@ -219,7 +219,7 @@ export function FundingDealView(p: {
     lenders: joined.map((m) => ({ name: m.name, fits: m.result.kind === "fits", declined: m.declined, open: m.openStatus !== null })),
     submissions: p.submissions,
     mark: p.mark,
-    feeToInvoice: p.feeToInvoice,
+    fee: p.fee,
     smsConsent: p.sms.consent,
     smsDnd: p.sms.dnd,
   });

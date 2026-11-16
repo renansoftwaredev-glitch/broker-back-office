@@ -4,6 +4,7 @@
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import type { HeadlineFacts, ReaderFacts } from "@/lib/funding/headline";
 import type { MissingState } from "@/lib/funding/missing";
+import type { FeeFigures } from "@/lib/funding/money";
 import { costPerDollar, netIfAddsUp, OFF_LINK_STATUSES, type OfferFigures } from "@/lib/funding/offers";
 import { type FileRecords, type Needs, type Phase, phaseNeeds } from "@/lib/funding/phases";
 import { localDate } from "@/lib/time";
@@ -42,7 +43,7 @@ export type RouteInput = {
   lenders: { name: string; fits: boolean; declined: boolean; open: boolean }[]; // the joined lenders, best first
   submissions: RouteSubmission[]; // newest first
   mark: "form" | "waiting" | "hidden";
-  feeToInvoice: boolean | null;
+  fee: FeeFigures | null; // F2-A: the fee line, for a money-grant holder only (G8)
   smsConsent: { status: string; captured_at: string } | null; // the contact's newest text consent for status messages
   smsDnd: boolean; // Do not disturb on for texts
 };
@@ -130,7 +131,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       statements: i.statements,
       mark: i.mark,
       fundedOn: isDay(i.custom.funded_on) ? i.custom.funded_on : null,
-      feeToInvoice: i.feeToInvoice,
+      fee: i.fee,
       // the send gate's text consent (EN654 (d)): the newest consent for status texts granted, and texts not turned off
       textsSince: i.smsConsent?.status === "granted" && !i.smsDnd ? day(i.smsConsent.captured_at) : null,
     },
