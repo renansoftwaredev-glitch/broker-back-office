@@ -24,7 +24,8 @@ const LNIH = "97.913";
 const LNSF = "97.914";
 const LOFF = "97.915";
 const LSHAPE = "97.916";
-const LISTINGS = [L230, L620, LNIH, LNSF, LOFF, LSHAPE];
+const LREFUSED = "97.917";
+const LISTINGS = [L230, L620, LNIH, LNSF, LOFF, LSHAPE, LREFUSED];
 const ROW = recorded("list-47.084").results[0];
 const DETAIL = recorded("detail-nsf");
 let usa: UsaspendingMock;
@@ -212,6 +213,24 @@ it("NIH: an award of the National Institutes of Health gets NIH's funder and its
   const at = usa.requests.filter((r) => r.path.includes("T13979130") || r.body?.filters?.program_numbers?.[0] === LNIH).map((r) => r.at);
   expect(at).toHaveLength(3);
   for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(1_000);
+}, 60_000);
+
+// Task 13 fix round 1 (review M-4, M-3): carry 10, and a source that answers is shown available even when it has none of the awards
+it("NIH: an award number the client refuses is skipped and counted without a request; NIH answering only 'not found' shows available again", async () => {
+  const hhs = { "Awarding Agency": "Department of Health and Human Services", "Awarding Sub Agency": "National Institutes of Health" };
+  addRows([row(LREFUSED, 0, { ...hhs, "Award ID": "NIH-123" }), row(LREFUSED, 1, { ...hhs, "Award ID": "R43XX999999" })]);
+  await grant("refused", { funder_code: "HHS-NIH11", assistance_listings: [LREFUSED] });
+  superuserExec("update public.grant_sources set status = 'failing', last_error_code = 'http_500' where key = 'nih_reporter'");
+  const warn = vi.spyOn(console, "warn");
+  const before = nih.requests.length;
+  await start(LREFUSED);
+  await work();
+  expect(nih.requests.slice(before).map((r) => r.body.criteria.project_nums[0])).toEqual(["R43XX999999"]); // never the refused one
+  expect(warn).toHaveBeenCalledWith("grants awards: additions not stored", expect.objectContaining({ listing: LREFUSED, source: "nih_reporter", skipped: 1, notFound: 1 }));
+  warn.mockRestore();
+  expect((await jobs(LREFUSED, "enrich")).map((j) => j.status)).toEqual(["done"]);
+  expect((await listingRow(LREFUSED))!.detail_done_at).not.toBeNull();
+  expect(await source("nih_reporter")).toEqual({ status: "available", last_error_code: null });
 }, 60_000);
 
 it("NSF: in NSF's downtime the job waits for the window's end without a call; then it adds the program element as NSF writes it and the expected total", async () => {

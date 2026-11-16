@@ -62,12 +62,16 @@ export function quoteWithinLimit(quote: string, maxQuoteWords: number | null): b
 
 const PURSUED_DOCS = ["nofo", "application_guide", "rubric", "faq"];
 const GUIDANCE_DOCS = ["notice", "policy_guide", "guidance_page", "reviewer_guidance", "form_instructions"];
+const NEVER_SCHEDULED = ["sample_application", "playbook"]; // never fetched (spec §7.3): reviewed by hand
 
 // Days between fetches; null: not fetched on a schedule (a grant's own documents only while it is pursued; samples and playbooks by hand).
-export function freshnessDays(docType: string, pursued: boolean): number | null {
+// Task 13 fix round 1 (ruling T13-c): a grant's own document (`program` scope) of a type with no rule, as Task 7 registers them ("other"),
+// is re-checked weekly, as a NOFO. private.grant_freshness_days is this rule in SQL; both are tested on the same cases.
+export function freshnessDays(docType: string, pursued: boolean, scope?: string): number | null {
   if (PURSUED_DOCS.includes(docType)) return pursued ? 7 : null;
   if (GUIDANCE_DOCS.includes(docType)) return 90;
-  return docType === "regulation" ? 180 : null;
+  if (docType === "regulation") return 180;
+  return scope === "program" && !NEVER_SCHEDULED.includes(docType) ? 7 : null;
 }
 
 // Task 8 fix round 1 (ruling T8-a: spec §7.2, §7.3 win over the plan): a link-only or excluded document is never fetched. We keep its title,

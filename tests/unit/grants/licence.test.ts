@@ -110,6 +110,22 @@ describe("quoteWithinLimit and freshnessDays", () => {
     expect(freshnessDays("playbook", false)).toBeNull();
     expect(freshnessDays("sample_application", true)).toBeNull();
   });
+
+  // Task 13 fix round 1 (ruling T13-c): the cases grants_p3_research_cron.test.sql checks on private.grant_freshness_days
+  test("a grant's own document (program scope) of a type with no rule is re-checked weekly, as a NOFO", () => {
+    expect(freshnessDays("other", true, "program")).toBe(7);
+    expect(freshnessDays("other", false, "program")).toBe(7);
+    expect(freshnessDays("program_page", false, "program")).toBe(7);
+    expect(freshnessDays("other", true, "global")).toBeNull();
+    expect(freshnessDays("other", false, "funder")).toBeNull();
+    expect(freshnessDays("other", true)).toBeNull();
+    expect(freshnessDays("nofo", false, "program")).toBeNull(); // the NOFO rule itself: weekly only while the grant is pursued
+    expect(freshnessDays("policy_guide", false, "program")).toBe(90);
+    expect(freshnessDays("sample_application", true, "program")).toBeNull(); // never fetched (spec §7.3)
+    expect(freshnessDays("playbook", true, "program")).toBeNull();
+    expect(freshnessDays("nofo", true, "global")).toBe(7);
+    expect(freshnessDays("regulation", false, "global")).toBe(180);
+  });
 });
 
 // Task 9 fix round 1 (ruling T9-e, spec §5.8, §7.3): a sample application is the applicant's copyrighted work, so the licence check offers

@@ -164,9 +164,18 @@ export function syncAwardsWith(deps: { now?: () => Date; gapMs?: number } = {}):
         c[what]++;
         counts.set(source, c);
       };
-      const read = new Set<Addition>();
+      const read = new Set<Addition>(); // the sources that answered a call in this job
       let after = step.after!;
       let more = due.length > BATCH;
+      // the counts logged and each source that answered shown available, before any way this job ends but a failure (review M-3)
+      const report = async () => {
+        for (const [source, c] of counts) console.warn("grants awards: additions not stored", { listing, source, ...c });
+        for (const source of read) await setSourceState(admin, source, { status: "available", success: true });
+      };
+      const waitForNsf = async () => {
+        await report();
+        await queue({ ...step, n: step.n + 1, after }, nsfUp(now()));
+      };
       for (const award of due.slice(0, BATCH)) {
         const source = award.source as Addition;
         if (Date.now() + GAP_MS + ROOM_MS > deadline) {
@@ -179,7 +188,7 @@ export function syncAwardsWith(deps: { now?: () => Date; gapMs?: number } = {}):
           after = award.id;
           continue;
         }
-        if (source === "nsf_awards" && nsfDown(now())) return void (await queue({ ...step, n: step.n + 1, after }, nsfUp(now())));
+        if (source === "nsf_awards" && nsfDown(now())) return waitForNsf();
         let fields: Record<string, unknown> | null;
         try {
           fields = source === "nih_reporter" ? await nih.byProjectNumber(award.award_number, deadline) : await nsf.byId(award.award_number, deadline);
@@ -190,7 +199,7 @@ export function syncAwardsWith(deps: { now?: () => Date; gapMs?: number } = {}):
             continue;
           }
           // NSF's downtime as the client's backstop, then a wait for the client's second that the deadline cut short: nothing was sent
-          if (error instanceof ProviderError && error.code === "NSF_AWARDS_DOWN") return void (await queue({ ...step, n: step.n + 1, after }, nsfUp(now())));
+          if (error instanceof ProviderError && error.code === "NSF_AWARDS_DOWN") return waitForNsf();
           if (error instanceof ProviderError && !error.reached && error.code.endsWith("_TIMEOUT")) {
             more = true;
             break;
@@ -199,6 +208,7 @@ export function syncAwardsWith(deps: { now?: () => Date; gapMs?: number } = {}):
           if (!failure.retryable || job.attempts > JOB_MAX_ATTEMPTS) await done(); // the job's last try: the listing does not wait on it
           throw failure;
         }
+        read.add(source); // it answered, "no such award" included
         if (fields === null) count(source, "notFound");
         else {
           const origin = originFor(source === "nih_reporter" ? "NIH_REPORTER_BASE_URL" : "NSF_AWARDS_BASE_URL");
@@ -208,12 +218,10 @@ export function syncAwardsWith(deps: { now?: () => Date; gapMs?: number } = {}):
           if (addError && !refused(addError.code)) throw dbError("add to an award", addError);
           if (addError) count(source, "refused");
           else if (!added) count(source, "unmatched");
-          read.add(source);
         }
         after = award.id;
       }
-      for (const [source, c] of counts) console.warn("grants awards: additions not stored", { listing, source, ...c });
-      for (const source of read) await setSourceState(admin, source, { status: "available", success: true });
+      await report();
       if (more) return void (await queue({ ...step, n: step.n + 1, after }));
       return done();
     }
