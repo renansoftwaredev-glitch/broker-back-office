@@ -139,7 +139,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(0, 1) })).toBeFocused();
     const missing = dialog.getByRole("listitem").filter({ hasText: `${EXAMPLE} ·` });
     await expect(missing).toContainText(`${EXAMPLE} · ${SEND_WORDS.notPackaged}:`);
-    await expect(dialog).toContainText(SEND_WORDS.fix);
+    await expect(dialog).toContainText(`${SEND_WORDS.tasks} ${SEND_WORDS.again}`);
     for (const words of [
       `Get the client's authorization to share their file with ${EXAMPLE}`,
       `Get the client's soft credit pull authorization for ${EXAMPLE}`,

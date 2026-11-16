@@ -298,6 +298,9 @@ test.describe.serial("Funding HQ", () => {
     await press.getByRole("button", { name: SEND_WORDS.package, exact: true }).click();
     await expect(press.getByRole("heading", { name: SEND_WORDS.made(1, 1) })).toBeFocused();
     await press.getByRole("button", { name: SEND_WORDS.close }).click();
+    // fix round 1 (EN890, M4): every lender left was packaged, so the bar has gone and focus goes to the phase's heading
+    await expect(lenders(page).getByRole("button", { name: /^Package for / })).toHaveCount(0);
+    await expect(lenders(page).getByRole("heading", { level: 2 }).first()).toBeFocused();
     page = await dealPage();
     await openRows(page);
     const packaged = sentItem(page, SUBMISSION_STATUS_WORDS.packaged!);
