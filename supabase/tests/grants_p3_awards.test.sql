@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(88);
+select plan(103);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -190,28 +190,54 @@ reset role;
 -- ---------------------------------------------------------------- grant_award_enrich (service role)
 
 set local role service_role;
-select is(public.grant_award_enrich('{"award_number": "NOPE", "source": "nih_reporter", "keywords": ["x"], "activity_code": "R01"}'::jsonb), false,
-  'an addition for an unknown award number returns false');
+select is(public.grant_award_enrich('{"award_number": "NOPE", "source": "nih_reporter", "data_origin": "live", "keywords": ["x"],
+  "activity_code": "R01"}'::jsonb), false, 'an addition for an unknown award number returns false');
 reset role;
 select is((select count(*)::int from grant_awards where activity_code is not null or keywords <> '{}' or enriched_from <> '{}'), 0,
   '... and writes nothing');
 set local role service_role;
-select is(public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "keywords": ["immunology", "adjuvant"],
-  "activity_code": "R01"}'::jsonb), true, 'an addition for a stored award returns true');
-select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "activity_code": "R01"}'::jsonb);
+select is(public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "data_origin": "live",
+  "keywords": ["immunology", "adjuvant"], "activity_code": "R01"}'::jsonb), true, 'an addition for a stored award returns true');
+select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "data_origin": "live", "activity_code": "R01"}'::jsonb);
 reset role;
 select is((select array[array_to_string(keywords, ','), activity_code, array_to_string(enriched_from, ',')] from grant_awards where source_id = 'ASST_NON_2'),
   array['immunology,adjuvant', 'R01', 'nih_reporter'], 'it adds keywords and the activity code, names its source once, and a key left out keeps its value');
 select is((select count(*)::int from grant_awards), 2, 'an addition never creates a row');
+-- T10-d (fix round 1, I-1): an addition writes only awards of its own origin, so a mock never touches a live row
+create temp table h2 as select content_hash from grant_awards where source_id = 'ASST_NON_2';
 set local role service_role;
-select throws_ok($$select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "usaspending"}'::jsonb)$$, '22023', null,
+select is(public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "data_origin": "simulated",
+  "keywords": ["mock"], "activity_code": "R99"}'::jsonb), false, 'a simulated addition returns false when no simulated award has the number');
+reset role;
+select is((select content_hash from grant_awards where source_id = 'ASST_NON_2'), (select content_hash from h2),
+  '... and leaves the live award with that number unchanged');
+set local role service_role;
+select throws_ok($$select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "usaspending", "data_origin": "live"}'::jsonb)$$, '22023', null,
   'only NIH RePORTER and NSF Award Search add fields');
+select throws_ok($$select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter"}'::jsonb)$$, '22023', null,
+  'an addition names its data origin');
+-- T10-f (M-1): keywords are a list of at most 100 terms of at most 100 characters, refused (never cut) beyond that
+select throws_ok($$select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "data_origin": "live",
+  "keywords": "immunology"}'::jsonb)$$, '22023', null, 'keywords that are not a list are refused');
+select throws_ok($$select public.grant_award_enrich(jsonb_build_object('award_number', 'R01AI000001', 'source', 'nih_reporter', 'data_origin', 'live',
+  'keywords', (select jsonb_agg('term ' || n) from generate_series(1, 101) n)))$$, '22023', null, '101 keywords are refused');
+select throws_ok($$select public.grant_award_enrich(jsonb_build_object('award_number', 'R01AI000001', 'source', 'nih_reporter', 'data_origin', 'live',
+  'keywords', jsonb_build_array(repeat('a', 101))))$$, '22023', null, 'a keyword over 100 characters is refused');
+select is(public.grant_award_enrich(jsonb_build_object('award_number', 'R01AI000001', 'source', 'nih_reporter', 'data_origin', 'live',
+  'keywords', (select jsonb_agg(case when n = 1 then repeat('a', 100) else 'term ' || n end) from generate_series(1, 100) n))), true,
+  '100 keywords of up to 100 characters are taken');
+select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "data_origin": "live", "keywords": ["immunology", "adjuvant"]}'::jsonb);
 reset role;
 
 -- ---------------------------------------------------------------- grant_award_listing_done and grant_award_links_rebuild (service role)
 
+-- T10-e: listed_at is the start of the list pass; the awards read in this transaction (retrieved_at = now()) are in it
+create function pg_temp.done(p_listing text, p_capped boolean, p_listed_at timestamptz, p_origin text default 'live') returns void language sql as $$
+  select public.grant_award_listing_done(jsonb_build_object('listing', p_listing, 'capped', p_capped, 'data_origin', p_origin,
+                                                            'retrieved_from', 'https://api.usaspending.gov', 'listed_at', p_listed_at)) $$;
+grant execute on function pg_temp.done(text, boolean, timestamptz, text) to service_role;
 set local role service_role;
-select public.grant_award_listing_done('{"listing": "47.084", "capped": true, "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb);
+select pg_temp.done('47.084', true, now() - interval '1 hour');
 reset role;
 select is((select array[capped::text, (listed_at is not null)::text, (detail_done_at is not null)::text, data_origin] from grant_award_listings
            where listing = '47.084'), array['true', 'true', 'true', 'live'], 'the listing records capped, listed_at and detail_done_at');
@@ -227,7 +253,7 @@ select is((select array_agg(coalesce(owner_agency_id::text, '-') order by opport
   array['-', '-', (select id::text from agencies where name = 'agency-a')], 'each link copies its grant''s owner agency');
 create temp table ids as select array_agg(id order by id) as v from grant_award_links;
 set local role service_role;
-select public.grant_award_listing_done('{"listing": "47.084", "capped": false, "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb);
+select pg_temp.done('47.084', false, now() - interval '1 hour');
 reset role;
 select is((select array_agg(id order by id) from grant_award_links), (select v from ids), 'a second run keeps the same links');
 select is((select capped from grant_award_listings where listing = '47.084'), false, 'a second run records the new capped value');
@@ -238,10 +264,10 @@ reset role;
 select is((select array_agg(award_id) from grant_award_links where opportunity_id = pg_temp.g('p3a-1')), array[pg_temp.w('ASST_NON_1')],
   'a rebuild removes a link that no longer matches');
 set local role service_role;
-select throws_ok($$select public.grant_award_listing_done('{"listing": "93.855", "capped": false, "data_origin": "fixture", "retrieved_from": "tests"}'::jsonb)$$,
-  'GR008', null, 'a fixture listing without the seed flag raises GR008');
-select throws_ok($$select public.grant_award_listing_done('{"listing": "47.84", "capped": false, "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb)$$,
-  '22023', null, 'a listing is two digits, a dot and three digits');
+select throws_ok($$select pg_temp.done('93.855', false, now(), 'fixture')$$, 'GR008', null, 'a fixture listing without the seed flag raises GR008');
+select throws_ok($$select pg_temp.done('47.84', false, now())$$, '22023', null, 'a listing is two digits, a dot and three digits');
+select throws_ok($$select public.grant_award_listing_done('{"listing": "47.084", "capped": false, "data_origin": "live",
+  "retrieved_from": "https://api.usaspending.gov"}'::jsonb)$$, '22023', null, 'a finished listing needs listed_at, the start of its list pass');
 reset role;
 
 -- ---------------------------------------------------------------- who reads and writes
@@ -258,6 +284,9 @@ select throws_ok($$insert into grant_award_listings (listing, data_origin, retri
   'a member cannot insert a listing');
 select throws_ok($$select public.grant_award_upsert('{"source_id": "x"}'::jsonb)$$, '42501', null, 'a member cannot call grant_award_upsert');
 select throws_ok($$select public.grant_award_links_rebuild(1)$$, '42501', null, 'a member cannot call grant_award_links_rebuild');
+select throws_ok($$select public.grant_award_enrich('{"award_number": "R01AI000001"}'::jsonb)$$, '42501', null, 'a member cannot call grant_award_enrich');
+select throws_ok($$select public.grant_award_listing_done('{"listing": "47.084"}'::jsonb)$$, '42501', null,
+  'a member cannot call grant_award_listing_done');
 select is((select count(*)::int from grant_award_links where award_id = pg_temp.w('ASST_NON_1')), 3, 'agency A reads the link to its own grant');
 select is((select count(*)::int from grant_award_listings), 1, 'a member reads the listings');
 
@@ -291,6 +320,48 @@ reset role;
 set local role anon;
 select throws_ok($$select count(*) from grant_awards$$, '42501', null, 'anonymous cannot read the awards');
 select throws_ok($$select * from grant_award_search('ocean')$$, '42501', null, 'anonymous cannot search the awards');
+reset role;
+
+-- ---------------------------------------------------------------- fix round 1
+
+-- T10-f (M-3): an upsert whose origin changes replaces the row whole, so the detail is read again
+set local role service_role;
+select public.grant_award_upsert('{"source_id": "ASST_NON_5", "award_number": "5", "title": "Bridge repair", "official_url": "https://www.usaspending.gov/award/5",
+  "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb);
+select public.grant_award_upsert('{"source_id": "ASST_NON_5", "detail": true, "opportunity_number": "DOT 26-1", "recipient_classes": ["government"]}'::jsonb);
+select public.grant_award_upsert('{"source_id": "ASST_NON_5", "award_number": "5", "official_url": "https://www.usaspending.gov/award/5",
+  "data_origin": "simulated", "retrieved_from": "http://mock"}'::jsonb);
+reset role;
+select is((select array[data_origin, coalesce(detail_retrieved_at::text, '-'), coalesce(opportunity_number, '-'), cardinality(recipient_classes)::text,
+                        coalesce(title, '-')] from grant_awards where source_id = 'ASST_NON_5'),
+  array['simulated', '-', '-', '0', '-'], 'a simulated upsert over a live award replaces it whole: no detail, no field it left out');
+
+-- T10-e (I-2): links come only from awards of a listing's latest list pass. A grant whose listing was never marked done gets none.
+select public.grant_opportunity_upsert('{"source_key": "grants_gov", "source_id": "p3a-3", "data_origin": "live", "retrieved_from": "https://api.grants.gov",
+  "title": "Vaccine grant", "funder_code": "HHS-NIH11", "assistance_listings": ["93.855"],
+  "official_url": "https://grants.gov/search-results-detail/3", "source_status": "posted"}'::jsonb);
+set local role service_role;
+select is(public.grant_award_links_rebuild(pg_temp.g('p3a-3')), 0, 'a grant whose listing was never marked done gets no links');
+select pg_temp.done('93.855', false, now() - interval '1 hour');
+reset role;
+select is((select array_agg(a.source_id || ' ' || l.match_level) from grant_award_links l join grant_awards a on a.id = l.award_id
+           where l.opportunity_id = pg_temp.g('p3a-3')), array['ASST_NON_2 program'], '... and gets them once the listing is done');
+
+-- a second pass that re-reads only part of the set: ASST_NON_1 was read before it started, ASST_NON_4 in it
+update grant_awards set retrieved_at = now() - interval '40 days' where source_id = 'ASST_NON_1';
+set local role service_role;
+select public.grant_award_upsert('{"source_id": "ASST_NON_4", "award_number": "2400004", "awarding_agency": "National Science Foundation",
+  "assistance_listings": ["47.084"], "title": "Reef survey", "official_url": "https://www.usaspending.gov/award/4", "data_origin": "live",
+  "retrieved_from": "https://api.usaspending.gov"}'::jsonb);
+select pg_temp.done('47.084', true, now() - interval '1 minute');
+reset role;
+select is((select array_agg(o.source_id || ' ' || a.source_id || ' ' || l.match_level order by o.source_id) from grant_award_links l
+           join grant_awards a on a.id = l.award_id join grant_opportunities o on o.id = l.opportunity_id
+           where o.source_id in ('p3a-1', 'p3a-2', 'p3a-private')),
+  array['p3a-1 ASST_NON_4 program', 'p3a-2 ASST_NON_4 program'],
+  'a second pass leaves links only to the awards it read again (the exact and program links to ASST_NON_1 are gone)');
+set local role service_role;
+select is(public.grant_award_links_rebuild(pg_temp.g('p3a-private')), 0, 'a rebuild applies the same rule: the private grant''s exact link stays gone');
 reset role;
 
 select * from finish();
