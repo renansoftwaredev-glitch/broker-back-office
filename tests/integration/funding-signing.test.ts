@@ -595,3 +595,19 @@ test("EN908 I1: an owner of the deal's company, not the applicant's, signs a cop
   expect((await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`)).text).toContain("Ray Stone: 30%");
   await expect(composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, 999_999_999)).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
+
+// EN912: a deal whose company is not set yet (the New deal form has no company field) reads its contact's business and owners
+test("EN912: a deal with no company yet prints its contact's business and owners", async () => {
+  const f = await file("Zoe");
+  const company = ok(await admin.from("contacts").select("company_id").eq("id", f.contact).single(), "read the company").company_id;
+  ok(await admin.from("opportunities").update({ company_id: null }).eq("id", f.deal).select("id"), "a deal with no company");
+  const kit = ok(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: "Kit", last_name: "Lane", email: `kit.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 40 } }).select("id").single(),
+    "add an owner of the contact's company",
+  ).id;
+  const db = scopedDb(admin, clientId);
+  const applicant = await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`);
+  expect(applicant.text).toContain("Legal name: Zoe Bakery LLC");
+  expect(applicant.text).toContain("Kit Lane: 40%");
+  expect((await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, kit)).text).toContain("Signature of Kit Lane");
+});

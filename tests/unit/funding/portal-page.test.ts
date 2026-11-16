@@ -387,7 +387,7 @@ test("EN908 I2: an owner who signed sees the day and what they signed; a closed 
   reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull")];
   for (const [owner, line] of [
     [{ ...OWNER, open: false }, "This file is closed. Nothing more is needed from you."],
-    [{ ...OWNER, signs: false }, "You are no longer listed as an owner who signs this application. Nothing more is needed from you."],
+    [{ ...OWNER, signs: false }, "You are not listed as an owner who signs this application. Nothing more is needed from you."],
   ] as const) {
     reads.owner = owner;
     tree = await render();

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(62);
+select plan(66);
 
 -- Self-contained: every agency goes inside this transaction, and comes back at the rollback.
 do $$ begin
@@ -41,12 +41,13 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, company_id, name, status, owner_user_id)
   select c.id, p.id, s.id, k.id, k.company_id, v.n, v.st, '11111111-1111-1111-1111-111111111111'
   from (values ('biz', 'business_funding', 'open'), ('pers', 'personal_funding', 'open'), ('lost', 'business_funding', 'lost'),
-               ('nocontact', 'business_funding', 'open')) v (n, pipe, st)
+               ('nocontact', 'business_funding', 'open'), ('nocompany', 'business_funding', 'open')) v (n, pipe, st)
   cross join clients c
   join pipelines p on p.client_id = c.id and p.key = v.pipe
   join pipeline_stages s on s.pipeline_id = p.id and s.key = case when v.st = 'lost' then 'lost' else 'new_application' end
   join contacts k on k.client_id = c.id and k.first_name = 'Dana';
 update opportunities set contact_id = null where name = 'nocontact'; -- EN908 M3: the company is the same, the deal has no contact
+update opportunities set company_id = null where name = 'nocompany'; -- EN912: the New deal form sets no company; the contact's is the deal's
 
 create temp table fx as
 select (select id from clients) as k, (select id from opportunities where name = 'biz') as biz,
@@ -127,6 +128,13 @@ select throws_ok($$select public.owner_link_ask(pg_temp.deal('lost'), pg_temp.k(
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('pers'), pg_temp.k('Luis'))$$, '22023', 'Owners are asked on an open business funding file.', 'nor on personal funding');
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('nocontact'), pg_temp.k('Luis'))$$, '22023', 'Add a contact to this deal first.',
   'EN908 M3: a deal with no contact asks nobody');
+select lives_ok($$select public.owner_link_ask(pg_temp.deal('nocompany'), pg_temp.k('Luis'))$$,
+  'EN912: a deal with no company yet reads its contact''s: Luis is an owner of it');
+reset role; -- schema private is no member's
+select ok(private.deal_owner((select k from fx), (select o from opportunities o where o.name = 'nocompany'), pg_temp.k('Luis'))
+          and not private.deal_owner((select k from fx), (select o from opportunities o where o.name = 'nocompany'), pg_temp.k('Ana')),
+  '... by the same 20% rule');
+select pg_temp.m();
 select pg_temp.s();
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('biz'), pg_temp.k('Luis'))$$, '42501', null, 'a member who does not reach the client is refused');
 reset role;
@@ -136,7 +144,10 @@ select ok(has_function_privilege('authenticated', 'public.owner_link_ask(bigint,
   'owner_link_ask: members only, a definer with an empty search path');
 
 -- the tokens the portal holds: Luis's link (open), Ana's (a link of hers on the deal, as staff could make one) and Dana's applicant link
+select is((select issued_at from document_links where id = (select link from asked2)), null, 'asked but never sent: not issued yet');
 select public.link_token_add((select k from fx), (select link from asked2), pg_temp.h('owner-luis'), 'staff');
+select isnt((select issued_at from document_links where id = (select link from asked2)), null,
+  'EN912: a staff token (Copy link on a demo client) issues the link, so the owner counts as asked');
 create temp table ana_link as select (private.funding_link_make((select k from fx), (select ana from fx), (select biz from fx), 'staff')).id as link;
 select public.link_token_add((select k from fx), (select link from ana_link), pg_temp.h('owner-ana'), 'staff');
 create temp table dana_link as select (private.funding_link_make((select k from fx), (select dana from fx), (select biz from fx), 'staff')).id as link;
