@@ -72,6 +72,11 @@ export type BoardProps = {
 
 export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort, params, title, nowIso, nowMin, data, openId = null, demo = false }: BoardProps) {
   const base = `/clients/${clientId}/calendar`;
+  // P-1 fix round 1 (EN871): their code loads right after the page is up, so no first click waits for it and a later deploy cannot lose it
+  useEffect(() => {
+    void import("./book-dialog");
+    void import("./appointment-panel");
+  }, []);
   const [selected, setSelected] = useState<number | null>(openId);
   // the panel opens with focus on its name; closed, focus goes back to what opened it (the appointment on the grid, the agenda or the list)
   const opener = useRef<HTMLElement | null>(null);

@@ -1,8 +1,10 @@
 -- Task P-1 (Ruling EN867): the health check reads pg_cron's run history (cron.job_run_details, about 70k rows, no index on jobid) in one
 -- grouped pass. Before, each job ran two subqueries over it and `watching` a third scan, so one check took about 2.1 s and 30% of all database
--- time. Each job's last finished status (newest start first, as before: `order by start_time desc`, so a finished run with no start time
--- still sorts first), its last start and the health check's own first start now come from one `runs` CTE. Same signature, grants and output.
--- Re-created from its newest body (20261030180200_health_privacy.sql); only the `jobs` and `watching` CTEs changed.
+-- time. Each job's last finished status, its last start and the health check's own first start now come from one `runs` CTE. Same signature
+-- and grants. Re-created from its newest body (20261030180200_health_privacy.sql); only the `jobs` and `watching` CTEs changed.
+-- Fix round 1 (EN871): the last finished run is the newest by runid, not by start time. pg_cron writes a run it could not start (no
+-- connection, no worker, a restart) as failed with no start time; `start_time desc` sorted it first, so the job stayed failed after it
+-- recovered, for as long as that row stayed in the history.
 
 create or replace function private.health_check() returns integer
 language plpgsql security definer set search_path = ''
@@ -38,11 +40,11 @@ begin
   delete from private.booking_leads l where l.at < now() - interval '30 days';
   perform set_config('engine.bulk', coalesce(v_bulk, ''), true);
   for v_found in
-    -- Task P-1: pg_cron's run history in one grouped pass (it has no index on jobid): each job's last finished status (newest start first,
-    -- with `desc`'s nulls first, as before), its last start and its first start
+    -- Task P-1: pg_cron's run history in one grouped pass (it has no index on jobid): each job's last finished status (the newest run by
+    -- runid, as a run with no start time has one too: EN871), its last start and its first start
     with runs as (
       select d.jobid,
-             (array_agg(d.status order by d.start_time desc) filter (where d.status in ('succeeded', 'failed')))[1] as last_status,
+             (array_agg(d.status order by d.runid desc) filter (where d.status in ('succeeded', 'failed')))[1] as last_status,
              max(d.start_time) as last_start, min(d.start_time) as first_start
       from cron.job_run_details d
       group by d.jobid
