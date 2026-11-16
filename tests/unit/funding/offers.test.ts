@@ -437,6 +437,25 @@ test("F2-2a: More from the lender, folded, with In the lender's words; no basis 
   expect(formHtml(null)).toContain("More from the lender (optional)");
 });
 
+// Task F2-D (funding F-2 spec §7.2, Minor 9): Pays off picks one of the deal's open advances; its balance fills the payoff (editable). With
+// none on the list the form is as before.
+test("F2-D: Which advance it pays off lists the open advances, the offer's own picked; none listed, no choice", () => {
+  const open = [
+    { id: 4, lender_name: "Summit Ridge Capital", balance_cents: 1_420_000 },
+    { id: 5, lender_name: "CEDAR FUNDING", balance_cents: null },
+  ];
+  const html = renderToStaticMarkup(createElement(OfferForm, { submissionId: 61, offer: formRow({ stated: { ...formRow().stated!, payoff_advance_id: 4 } }), advances: open }));
+  const pick = html.match(/<select[^>]*id="offer-3-payoff_advance"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+  expect([...pick.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([
+    ["", "Not one on the list"], ["4", "Summit Ridge Capital · $14,200 still owed"], ["5", "CEDAR FUNDING · balance not given"],
+  ]);
+  expect(pick).toMatch(/<option value="4" selected="">/);
+  expect(label(html, OFFER_WORDS.payoffWhich)).toBeLessThan(label(html, OFFER_WORDS.payoff)); // the choice, then the amount it fills
+  expect(textOf(html)).toContain(OFFER_WORDS.payoffWhichHint);
+  expect(OFFER_WORDS.payoffWhichHint).toBe("Its balance fills in the payoff. Paying off two? Pick the larger, type the total payoff, then mark the other one paid off in Current advances.");
+  expect(formHtml(formRow())).not.toContain("payoff_advance");
+});
+
 // fix round 1 (EN883, I1): each figure says what it means in plain words (the co-owner fills this form), tied to its field
 test("EN883 I1: the offer form's plain meanings, each the field's hint", () => {
   const html = formHtml(formRow());
@@ -823,6 +842,27 @@ describe("offers", () => {
       rate_text: "1.20 factor", expires_on: null, lender_fees_cents: null, payoff_cents: null, term_text: null, factor_rate: null,
       apr_bp: null, apr_basis: null, holdback_bp: null,
     });
+  });
+
+  test("F2-D: saveOffer keeps the advance it pays off when the form gives one; blank is none, and a form without it leaves it", async () => {
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
+    funding();
+    fake.ok("offers.update", [{ id: 9 }]);
+    expect(await saveOffer({ ...blank, id: 9, payoff: "14200", payoff_advance: "4" })).toEqual({ ok: true, data: { id: 9 } });
+    expect(fake.one("offers.update").payload).toMatchObject({ payoff_cents: 1_420_000, payoff_advance_id: 4 });
+    fake.reset();
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
+    funding();
+    fake.ok("offers.update", [{ id: 9 }]);
+    await saveOffer({ ...blank, id: 9, payoff_advance: "" });
+    expect(fake.one("offers.update").payload).toMatchObject({ payoff_advance_id: null });
+    fake.reset();
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
+    funding();
+    fake.ok("offers.update", [{ id: 9 }]);
+    await saveOffer({ ...blank, id: 9 });
+    expect(fake.one("offers.update").payload).not.toHaveProperty("payoff_advance_id");
+    expect(await saveOffer({ ...blank, payoff_advance: "x" })).toMatchObject({ ok: false, fieldErrors: { payoff_advance: "Choose an advance from the list" } });
   });
 
   test("F2-2a: saveOffer: How often is one of the four or not stated; an update leaves the old frequency and the basis amount", async () => {

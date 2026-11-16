@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type ConfirmRow, flagsToLook, type ReadRow, readFailure, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+import { advanceSuggestions, type ConfirmRow, flagsToLook, type ReadRow, readFailure, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
 import { figuresWaitingFrom } from "@/lib/funding/hq";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
@@ -369,4 +369,18 @@ describe("I2: Funding HQ and the deal page agree on the numbers waiting", () => 
     // and every number waiting has something to press: the statements' number to Confirm, or the kept value to Confirm again
     for (const n of deal.cards.flatMap((c) => c.numbers).filter((x) => x.state.kind !== "confirmed")) expect(n.proposed !== null || n.kept !== null, n.key).toBe(true);
   });
+});
+
+// Task F2-D (funding F-2 spec §7.2, §7.3 step 2): each open position the statements show and the list does not hold yet is offered, for a
+// person to add (never added without one)
+test("F2-D: the statements' payees not on the list yet, each in words with what Add to the list saves", () => {
+  const open = [
+    { payee: "CEDAR FUNDING", cadence: "daily" as const, typical_cents: 21_000, count: 40, first_date: "2026-09-04", last_date: "2026-10-28", min_gap_days: 1, max_gap_days: 3 },
+    { payee: "Summit Ridge Cap.", cadence: "weekly" as const, typical_cents: 125_000, count: 8, first_date: "2026-08-03", last_date: "2026-10-26", min_gap_days: 7, max_gap_days: 7 },
+  ];
+  expect(advanceSuggestions(open, ["SUMMIT RIDGE CAP"])).toEqual([
+    { payee: "CEDAR FUNDING", line: "From the statements: CEDAR FUNDING, about $210 a business day since Sep 4, 2026", payment_cents: 21_000, every: "daily", as_of: "2026-10-28" },
+  ]);
+  expect(advanceSuggestions(open, [])[1]!.line).toBe("From the statements: Summit Ridge Cap., about $1,250 a week since Aug 3, 2026");
+  expect(advanceSuggestions([], ["CEDAR FUNDING"])).toEqual([]);
 });

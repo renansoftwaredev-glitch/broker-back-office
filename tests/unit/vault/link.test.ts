@@ -344,6 +344,26 @@ test("portalView gives empty lists and nulls when the reads find nothing (a link
   });
 });
 
+// Task F2-D (funding F-2 spec §7.2): step 2 shows again the rows the client posted, read from the deal's advances (the answers route's own,
+// the client's and never a person's), oldest first; a key step 2 wrote before the table is never read
+test("F2-D: portalView's advances are the deal's rows step 2 posted", async () => {
+  fake.ok("rpc.link_held_boxes", []);
+  fake.ok("rpc.link_portal_view", null);
+  fake.ok("opportunities.select", { name: "Dee Bakery LLC", custom: { advances_stated: [{ lender: "Old Lender", balance_cents: 1 }] }, contacts: null });
+  fake.ok("funding_advances.select", [
+    { lender_name: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily" },
+    { lender_name: "Cedar Funding", balance_cents: 500_000, payment_cents: null, payment_every: null },
+  ]);
+  const view = await portalView(scopedDb(client(), 7), LINK, TOKEN);
+  expect(view.application.answers.advances).toEqual([
+    { lender: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily" },
+    { lender: "Cedar Funding", balance_cents: 500_000, payment_cents: null, payment_every: null },
+  ]);
+  expect(fake.one("funding_advances.select").filters).toEqual(
+    expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", LINK.opportunityId], ["eq", "source", "client"], ["is", "created_by", null], ["order", "id"]]),
+  );
+});
+
 // Task F1-2h, C470 (funding spec §13.2's closing line, §13.5): the statements line's facts, months and a date, never a number; absent or null
 // (an older answer, no read statement, a deal no longer the contact's) reads as null.
 test("C470: portalView maps the statements' first and last month and their confirmation date", async () => {

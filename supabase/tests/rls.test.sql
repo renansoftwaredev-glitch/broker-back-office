@@ -126,6 +126,8 @@ insert into submissions (client_id, opportunity_id, lender_id, product, authoriz
   select o.client_id, o.id, l.id, 'Term loan', '{}' from opportunities o join lenders l on l.client_id = o.client_id;
 insert into submission_stips (client_id, submission_id, title) select client_id, id, 'Voided check' from submissions;
 insert into offers (client_id, submission_id, opportunity_id) select client_id, id, opportunity_id from submissions;
+-- F2-D: a current advance per deal (members add, edit and mark them paid off; none deletes)
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Fixture Lender', 100, 'client', '2026-10-01' from opportunities;
 -- money (written by deal_mark_funded and the money functions only, FR49; read under the money rule): a fee line and a commission per deal
 insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 5000000, 1000 from opportunities;
 insert into commissions (client_id, opportunity_id, lender_id) select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id;
@@ -667,7 +669,8 @@ select is(
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
-                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')
+                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons',
+                                 'funding_advances') -- F2-D: members add, edit and mark paid off; none deletes
                 then 'INSERT,SELECT,UPDATE'
               when c.relname in ('tradeline_reports', 'conversation_stars',
                                  'appointment_lists') -- Task R5d-4: a person's own saved lists, never changed (removed and saved again)

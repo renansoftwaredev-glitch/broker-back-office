@@ -16,7 +16,7 @@ const person = (id: number, custom: Record<string, unknown>): ApplicationContact
 
 test("applicationAnswers names a company contact an owner exactly when the fixture says it has a share", () => {
   for (const c of cases) {
-    const owners = applicationAnswers({ deal: { custom: {} }, applicant: person(1, {}), company: { name: "Co", custom: {} }, others: [person(2, c.custom)], values: [] }).owners;
+    const owners = applicationAnswers({ deal: { custom: {} }, applicant: person(1, {}), company: { name: "Co", custom: {} }, others: [person(2, c.custom)], values: [], advances: [] }).owners;
     expect(owners.length, JSON.stringify(c.custom)).toBe(c.owner ? 2 : 1);
   }
 });

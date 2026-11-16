@@ -201,9 +201,16 @@ test("the answers are read from the deal, the applicant, the company's other own
         credit_range_stated: "650-699", amount_requested: 6_000_000, use_of_funds: "A second oven", needed_by: "2026-12-01", product: "Term loan",
         annual_revenue_stated: 50_400_000, monthly_card_sales_stated: 1_500_000, seasonal_business: false, property_type: "Rent", property_current: true,
         property_payment: 450_000, landlord_name: "Mott Realty", landlord_contact: "Ann Mott", landlord_phone: "+12125550199",
-        advances_stated: [{ lender: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily", as_of: "2026-11-01" }],
+        // F2-D: a key step 2 wrote before the advances had their table is never read
+        advances_stated: [{ lender: "Old Lender", balance_cents: 1, as_of: "2026-11-01" }],
       },
     },
+    // F2-D (§7.2): the advances are the deal's rows the client stated; a row from the statements, a lender or our funding is not an answer
+    advances: [
+      { lender_name: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily", source: "client" },
+      { lender_name: "CEDAR FUNDING", balance_cents: null, payment_cents: 21_000, payment_every: "daily", source: "statements" },
+      { lender_name: "Harbor Capital", balance_cents: 8_100_000, payment_cents: 60_000, payment_every: "daily", source: "funded_here" },
+    ],
     applicant: {
       id: 11, first_name: "Dana", last_name: "Reyes", email: "dana@example.test", phone: "+12125550142",
       custom: { ownership_percent: 60, home_street: "8 Elm Place", home_city: "Brooklyn", home_state: "NY", home_zip: "11201", home_phone: "+17185550123" },

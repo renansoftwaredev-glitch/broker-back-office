@@ -253,6 +253,45 @@ test("the portal's reads: the application unfinished with its answers so far, wh
   expect(JSON.stringify(view)).not.toMatch(/6789|7890/); // no number, not even its last 4
 });
 
+// Task F2-D (funding F-2 spec §7.2, §7.6): step 2's loans or advances are rows of the link's own deal, the client's; another deal of the
+// same contact gets none, a row staff added stays, and the portal shows step 2's own rows again
+test("F2-D: the answers route saves the advances only to its own deal, as the client's rows", async () => {
+  const STAFF = "00000000-0000-4000-8000-000000000001"; // created_by has no foreign key: the record outlives the account
+  const link = (await resolveDocumentLink(admin, firstToken))!;
+  const deal = ok(await admin.from("opportunities").select("pipeline_id, stage_id").eq("id", link.opportunityId!).single(), "read the deal");
+  const other = ok(
+    await admin.from("opportunities").insert({ client_id: clientId, contact_id: link.contactId, name: "Novak second file", pipeline_id: deal.pipeline_id, stage_id: deal.stage_id }).select("id").single(),
+    "another deal of the contact",
+  ).id;
+  // members add rows through the deal page; the service role only reads them (the portal), so the superuser seeds this one
+  superuserExec(
+    `insert into public.funding_advances (client_id, opportunity_id, lender_name, payment_cents, payment_every, source, as_of, created_by) values (${clientId}, ${link.opportunityId}, 'CEDAR FUNDING', 21000, 'daily', 'statements', '2026-10-28', '${STAFF}')`,
+  );
+  const answers = {
+    legal_name: "Novak Bakery LLC", entity_type: "LLC", industry: "Bakery", state: "FL", started: "2023-09", monthly_sales_cents: 4_200_000, credit_range: "700-749", ...MORE,
+    has_advances: true, advances: [{ lender: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily" }, { lender: "Cedar Funding", balance_cents: 500_000, payment_cents: null, payment_every: null }],
+  };
+  const response = await answersRoute(json(`/d/${firstToken}/answers`, { step: 2, answers }), { params: Promise.resolve({ token: firstToken }) });
+  expect([response.status, await response.json()]).toEqual([200, { ok: true }]);
+  const rows = ok(await admin.from("funding_advances").select("opportunity_id, lender_name, balance_cents, source, created_by").eq("client_id", clientId).order("id"), "read the advances");
+  expect(rows).toEqual([
+    { opportunity_id: link.opportunityId, lender_name: "CEDAR FUNDING", balance_cents: null, source: "statements", created_by: STAFF },
+    { opportunity_id: link.opportunityId, lender_name: "Summit Ridge Capital", balance_cents: 1_420_000, source: "client", created_by: null },
+    { opportunity_id: link.opportunityId, lender_name: "Cedar Funding", balance_cents: 500_000, source: "client", created_by: null },
+  ]);
+  expect(rows.some((r) => r.opportunity_id === other)).toBe(false);
+  const deals = ok(await admin.from("opportunities").select("id, custom").in("id", [link.opportunityId!, other]).order("id"), "read the deals");
+  expect(deals.map((d) => [(d.custom as Record<string, unknown>).existing_advances ?? null, Object.hasOwn(d.custom as object, "advances_stated")])).toEqual([[2, false], [null, false]]);
+  const view = await portalView(scopedDb(admin, clientId), link, firstToken);
+  expect(view.application.answers.advances).toEqual(answers.advances);
+  // a No takes back step 2's rows, never staff's
+  const no = await answersRoute(json(`/d/${firstToken}/answers`, { step: 2, answers: { ...answers, has_advances: false, advances: [] } }), { params: Promise.resolve({ token: firstToken }) });
+  expect(no.status).toBe(200);
+  expect(ok(await admin.from("funding_advances").select("lender_name").eq("client_id", clientId), "read the advances")).toEqual([{ lender_name: "CEDAR FUNDING" }]);
+  superuserExec(`delete from public.funding_advances where client_id = ${clientId}`);
+  ok(await admin.from("opportunities").delete().eq("id", other).select("id"), "clean up the other deal");
+});
+
 // Task F2-C1 (§6.2): step 4 saves the applicant's home address on the link's own contact; the portal shows it again
 test("F2-C1: step 4's home address is saved on the link's contact and read back; a bad ZIP is invalid", async () => {
   const link = (await resolveDocumentLink(admin, firstToken))!;

@@ -1,8 +1,12 @@
+import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
+import { ADVANCE_WORDS } from "../../src/lib/funding/advances";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { dayWords } from "../../src/lib/funding/lenders";
 import { FEE_WORDS, MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
+import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
+import { dayWords as day } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
 import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openMore, openMoveForm, openPhase, PDF } from "./helpers";
 import {
@@ -24,7 +28,8 @@ const emails = { owner: "e2e-money-owner@example.com", staff: "e2e-money-staff@e
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
 let clientId = 0;
-const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, none: 0, other: 0, late: 0 };
+const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, none: 0, other: 0, late: 0, advances: 0 };
+const SHOTS_D = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f2-d"; // Task F2-D's: never staged
 let otherId = 0;
 let today = "";
 
@@ -77,6 +82,16 @@ test.describe.serial("money on the deal", () => {
     await seedFeeConsent(clientId, deals.late, {
       fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1,
     });
+    // F2-D (§7.3): a file whose applicant listed Summit Ridge Capital on step 2 (the row the answers route leaves: the client's, no person's),
+    // with Example Capital's offer still being entered on its accepted submission
+    deals.advances = await seedClosingDeal(clientId, { name: "Bakery advances", product: "Merchant cash advance", ownerEmail: emails.owner, company: "Acme Bakery Six LLC", lenderId: active });
+    await storeFundingConfirmation(clientId, deals.advances);
+    localQuery(
+      `insert into public.funding_advances (client_id, opportunity_id, lender_name, balance_cents, payment_cents, payment_every, source, as_of, created_by) values (${clientId}, ${deals.advances}, 'Summit Ridge Capital', 1420000, 38900, 'daily', 'client', '2026-10-30', null) returning id`,
+    );
+    localQuery(
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_every, lender_fees_cents) select s.client_id, s.opportunity_id, s.id, 6000000, 4055000, 8100000, 60000, 'daily', 0 from public.submissions s where s.opportunity_id = ${deals.advances} returning id`,
+    );
     otherId = await createPackClient(people.owner, OTHER, "hvac");
     [{ id: deals.other }] = localQuery<{ id: number }>(
       `with p as (insert into public.pipelines (client_id, key, name) values (${otherId}, 'business_funding', 'Business funding') returning id, client_id),
@@ -439,6 +454,91 @@ test.describe.serial("money on the deal", () => {
     await page.goto(hq);
     await hydrated(page);
     await expect(page.getByRole("region", { name: "Fees owed" })).not.toContainText("Acme Bakery Five LLC");
+  });
+
+  // Task F2-D (funding F-2 spec §7.3, §7.4): step 2's advance on the card, one added by staff, an offer that pays off the larger (its balance
+  // fills the payoff) while the other is marked paid off (Minor 9), then Mark funded: the advance paid off by Example Capital's funding and
+  // our own funding's row. axe and 390 px on the card and the offer form.
+  test("F2-D: current advances: the client's, Add an advance, Pays off, Mark paid off, then Mark funded's paid off and our row", async () => {
+    test.setTimeout(120_000);
+    const page = await dealPage("owner", deals.advances);
+    await openPhase(page, "Review");
+    const card = page.getByRole("region", { name: ADVANCE_WORDS.title });
+    const rows = card.getByRole("list", { name: ADVANCE_WORDS.title }).getByRole("listitem");
+    await expect(card).toContainText(ADVANCE_WORDS.lead);
+    await expect(rows).toHaveText(["Summit Ridge Capital · $14,200 still owed (Robin said, Oct 30, 2026) · $389 a business dayEditMark paid off"]);
+    await expect(card).toContainText("Owed now: $14,200 · about $8,169 a month in payments");
+    // Add an advance: a lender's letter, $5,000 at $210 a business day
+    const add = await expand(page, ADVANCE_WORDS.add);
+    await add.getByLabel(ADVANCE_WORDS.lender).fill("Cedar Funding");
+    await add.getByLabel(ADVANCE_WORDS.source).selectOption({ label: ADVANCE_WORDS.sources.lender });
+    await add.getByLabel(ADVANCE_WORDS.balance, { exact: true }).fill("5000");
+    await add.getByLabel(ADVANCE_WORDS.payment, { exact: true }).fill("210");
+    await add.getByLabel(ADVANCE_WORDS.every).selectOption("daily");
+    await add.getByRole("button", { name: ADVANCE_WORDS.save }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1)).toContainText(`Cedar Funding · $5,000 still owed (the lender's letter, ${day(today)}) · $210 a business day`);
+    await expect(card).toContainText("Owed now: $19,200 · about $12,579 a month in payments");
+    // Edit takes the newer figure the lender gave
+    await rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.edit}: Cedar Funding` }).click();
+    await rows.nth(1).getByLabel(ADVANCE_WORDS.balance, { exact: true }).fill("5250");
+    await rows.nth(1).getByRole("button", { name: ADVANCE_WORDS.save }).click();
+    await expect(rows.nth(1)).toContainText("Cedar Funding · $5,250 still owed");
+    await axe(page);
+
+    // the offer pays off Summit: its balance fills the payoff; paying off Summit and Cedar: the total typed, and Cedar marked paid off
+    await openPhase(page, "Offers");
+    const edit = await expand(page, OFFER_WORDS.editOffer);
+    const which = edit.getByLabel(OFFER_WORDS.payoffWhich);
+    await expect(which.locator("option")).toHaveText([OFFER_WORDS.payoffWhichNone, "Summit Ridge Capital · $14,200 still owed", "Cedar Funding · $5,250 still owed"]);
+    await which.selectOption({ label: "Summit Ridge Capital · $14,200 still owed" });
+    const payoff = edit.getByLabel(OFFER_WORDS.payoff, { exact: true });
+    await expect(payoff).toHaveValue("14200.00");
+    await payoff.fill("19450");
+    await axe(page);
+    await edit.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
+    await expect
+      .poll(() =>
+        localQuery<{ payoff_cents: number; lender: string }>(
+          `select o.payoff_cents, a.lender_name as lender from public.offers o join public.funding_advances a on a.id = o.payoff_advance_id where o.opportunity_id = ${deals.advances}`,
+        ),
+      )
+      .toEqual([{ payoff_cents: 1_945_000, lender: "Summit Ridge Capital" }]);
+    await openPhase(page, "Review");
+    await rows.nth(1).getByRole("button", { name: `${ADVANCE_WORDS.paidOff}: Cedar Funding` }).click();
+    await expect(rows.nth(1)).toHaveText(`Cedar Funding · Paid off, ${day(today)}Edit`);
+    await expect(card).toContainText("Owed now: $14,200 · about $8,169 a month in payments");
+
+    // the client chooses it on their link (seeded as the link leaves it), then Mark funded
+    localQuery(
+      `update public.offers set no_disclosure_reason = 'no_state_rule', published_at = now(), client_choice = 'accepted', chosen_at = now() where opportunity_id = ${deals.advances} returning id`,
+    );
+    await page.reload();
+    await hydrated(page);
+    await markFunded(page, "60,000.00", "40550");
+    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toBeFocused();
+    await page.reload();
+    await hydrated(page);
+    await openPhase(page, "Review");
+    await expect(rows).toHaveText([
+      `Summit Ridge Capital · Paid off by ${EXAMPLE}'s funding, ${day(today)}Edit`,
+      `Cedar Funding · Paid off, ${day(today)}Edit`,
+      `${EXAMPLE} · $81,000 still owed (our funding, ${day(today)}) · $600 a business dayEditMark paid off`,
+    ]);
+    await expect(card).toContainText("Owed now: $81,000 · about $12,600 a month in payments");
+    mkdirSync(SHOTS_D, { recursive: true });
+    await card.screenshot({ path: `${SHOTS_D}/advances-1440.png`, animations: "disabled" });
+    // 390 px: no sideways scroll; axe with Add an advance and an Edit open
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await hydrated(page);
+    await openPhase(page, "Review");
+    await expand(page, ADVANCE_WORDS.add);
+    await rows.nth(2).getByRole("button", { name: `${ADVANCE_WORDS.edit}: ${EXAMPLE}` }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await card.screenshot({ path: `${SHOTS_D}/advances-390.png`, animations: "disabled" });
+    await axe(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
   });
 
   // Task 36 (FR60, concern 3): the deal page's won stage and Mark funded follow the client's pack, not the pipeline's key

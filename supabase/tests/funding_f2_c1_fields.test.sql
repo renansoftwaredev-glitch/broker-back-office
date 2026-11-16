@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(65);
+select plan(67);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -61,22 +61,35 @@ select is((select jsonb_build_object('name', f.name, 'domain', f.domain, 'custom
 select is(pg_temp.deal('Nina') - array['entity_type', 'industry', 'state', 'business_started_on', 'months_in_business', 'monthly_revenue_stated', 'credit_range_stated', 'renewal_of_deal',
                                      'application_company'],
   jsonb_build_object('annual_revenue_stated', 50400000, 'monthly_card_sales_stated', 1500000, 'property_type', 'Rent', 'property_current', true, 'property_payment', 450000,
-    'landlord_name', 'Mott Realty', 'landlord_contact', 'Ann Mott', 'landlord_phone', '+12125550199', 'seasonal_business', false, 'existing_advances', 1,
-    'advances_stated', jsonb_build_array(jsonb_build_object('lender', 'Summit Ridge Capital', 'balance_cents', 1420000, 'payment_cents', 38900, 'payment_every', 'daily',
-      'as_of', private.client_today(pg_temp.c())))),
-  'the deal holds the sales, the place of business, seasonal and the advances listed, each with the client''s today; the count is the rows''');
+    'landlord_name', 'Mott Realty', 'landlord_contact', 'Ann Mott', 'landlord_phone', '+12125550199', 'seasonal_business', false, 'existing_advances', 1),
+  'the deal holds the sales, the place of business and seasonal; the count is the rows''');
+-- F2-D (§7.2): the advances listed are the deal's rows, the client's, each with the client's today, made by no person
+select is((select jsonb_agg(jsonb_build_object('lender', a.lender_name, 'balance', a.balance_cents, 'payment', a.payment_cents, 'every', a.payment_every, 'source', a.source,
+                                               'as_of', a.as_of, 'status', a.status, 'by', a.created_by) order by a.id)
+           from funding_advances a where a.opportunity_id = (select id from opportunities where contact_id = pg_temp.k('Nina'))),
+  jsonb_build_array(jsonb_build_object('lender', 'Summit Ridge Capital', 'balance', 1420000, 'payment', 38900, 'every', 'daily', 'source', 'client',
+                                       'as_of', private.client_today(pg_temp.c()), 'status', 'open', 'by', null)),
+  'F2-D: the advances listed are the deal''s rows: the client''s, each with the client''s today');
 select is((pg_temp.deal('Nina') ->> 'renewal_of_deal')::int, 7, 'a value step 2 does not ask (renewal_of_deal, v19) stays as it is');
 select is(pg_temp.deal('Nina') ->> 'existing_advances', '1', 'the posted count is not taken: the rows make it');
 
 -- the count follows the rows; a no keeps none
+-- F2-D: a row a person added (from the statements here) is theirs: step 2 posted again replaces only the rows step 2 made
+insert into funding_advances (client_id, opportunity_id, lender_name, payment_cents, payment_every, source, as_of, created_by)
+  select o.client_id, o.id, 'CEDAR FUNDING', 21000, 'daily', 'statements', current_date, '00000000-0000-0000-0000-000000000001'
+  from opportunities o where o.contact_id = pg_temp.k('Nina');
 select lives_ok($$select pg_temp.two('Nina', '{"advances": [{"lender": "A", "balance_cents": 1}, {"lender": "B", "balance_cents": 2}, {"lender": "C", "balance_cents": 3}]}')$$, 'three rows');
 select is(pg_temp.deal('Nina') ->> 'existing_advances', '2', 'three rows are 2 or more');
-select is(jsonb_array_length(pg_temp.deal('Nina') -> 'advances_stated'), 3, 'each row kept');
-select is(pg_temp.deal('Nina') -> 'advances_stated' -> 0, jsonb_build_object('lender', 'A', 'balance_cents', 1, 'as_of', private.client_today(pg_temp.c())),
-  'a row without a payment keeps no payment');
+select is((select string_agg(a.lender_name || ':' || a.source || ':' || coalesce(a.payment_cents::text, '-'), ', ' order by a.id) from funding_advances a
+           where a.opportunity_id = (select id from opportunities where contact_id = pg_temp.k('Nina'))),
+  'CEDAR FUNDING:statements:21000, A:client:-, B:client:-, C:client:-', 'each row kept in its order, the one a person added kept too; a row without a payment keeps none');
 select lives_ok($$select pg_temp.two('Nina', '{"has_advances": false, "advances": []}')$$, 'no loans or advances now');
 select is(pg_temp.deal('Nina') ->> 'existing_advances', '0', 'a no is 0');
-select ok(not (pg_temp.deal('Nina') ? 'advances_stated'), 'and no rows are kept');
+select is((select string_agg(a.lender_name, ', ') from funding_advances a where a.opportunity_id = (select id from opportunities where contact_id = pg_temp.k('Nina'))),
+  'CEDAR FUNDING', 'and none of step 2''s rows are kept');
+select ok(not exists (select 1 from opportunities where custom ? 'advances_stated'), 'F2-D: no deal keeps the rows in its fields');
+select is((select count(*)::int from funding_advances a join opportunities o on o.id = a.opportunity_id where o.contact_id <> pg_temp.k('Nina')), 0,
+  'the answers wrote to their own deal only');
 
 -- Neither keeps no payment and no landlord; the optional answers not given are removed
 select lives_ok($$select pg_temp.two('Nina', '{"property_type": "Neither", "property_current": null, "card_sales_cents": null}')$$, 'Neither');

@@ -116,6 +116,8 @@ insert into submissions (client_id, opportunity_id, lender_id, product, authoriz
   select o.client_id, o.id, l.id, 'Term loan', '{}' from opportunities o join lenders l on l.client_id = o.client_id;
 insert into submission_stips (client_id, submission_id, title) select client_id, id, 'Voided check' from submissions;
 insert into offers (client_id, submission_id, opportunity_id) select client_id, id, opportunity_id from submissions;
+-- F2-D: a current advance per deal, read by every member of the client
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Fixture Lender', 100, 'client', '2026-10-01' from opportunities;
 -- money (written by deal_mark_funded and the money functions only, FR49; read under the money rule): a fee line and a commission per deal
 insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 5000000, 1000 from opportunities;
 insert into commissions (client_id, opportunity_id, lender_id) select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id;
