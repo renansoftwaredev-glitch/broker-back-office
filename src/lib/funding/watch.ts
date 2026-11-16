@@ -39,7 +39,6 @@ export const WATCH_WORDS = {
   afterEnd: (ends: string) => `If you learn the client funded with one of these lenders by ${ends}, record it here. The fee is still owed.`, // EN921 (M5)
   nothingHintDone: (ends: string) => `The midway check is saved. From ${ends} on, Nothing found ends the watch.`, // EN921 (M3)
   noMoney: "Only people with money access record a fee. Ask an owner or admin.",
-  noLender: "No lender is left on this watch: each one has declined the file since it closed.",
   pick: "Choose what you found.",
   save: "Save",
   done: "Done",
@@ -71,6 +70,13 @@ export const fundedWith = (w: WatchRow): string | null =>
 
 /** EN921 (M3): what "Nothing found" does now: before the midway check is saved, it saves it; after, it only ends the watch from the last day. */
 export const nothingHint = (w: WatchRow): string => (w.mid_done_on === null ? WATCH_WORDS.nothingHint : WATCH_WORDS.nothingHintDone)(dayWords(w.ends_on));
+
+/** EN923 (N3): the watch can still take a fee: a lender is left to name, and it is open or ended with nothing found (EN921, M5). */
+export const takesFee = (w: WatchRow): boolean => w.lenders.length > 0 && (w.outcome === null || w.outcome === "none");
+
+/** EN923 (N3): Record what you found is offered: on an open watch (Nothing found is always there), and on one ended with nothing found only
+ * when the person may record the fee and a lender is left to name, so the dialog never dead-ends. */
+export const recordable = (w: WatchRow, money: boolean): boolean => w.outcome === null || (w.outcome === "none" && money && takesFee(w));
 
 /** EN921 (M4): the latest funded day the watch takes: today, or its last day once that has passed. */
 export const fundedMax = (w: WatchRow, today: string): string => (today < w.ends_on ? today : w.ends_on);

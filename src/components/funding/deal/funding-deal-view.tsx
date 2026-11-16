@@ -47,7 +47,7 @@ import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWo
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import type { MatchRow, PackageAnswer } from "@/lib/funding/submissions";
-import { fundedWith, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
+import { fundedWith, recordable, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
 import { isRecord } from "@/lib/record";
 import { localDate } from "@/lib/time";
 
@@ -747,8 +747,8 @@ export function FundingDealView(p: {
             { label: "Edit deal", panel: "edit" },
             ...(canSend ? [{ label: signedAt ? "Sign again" : "Send the application to sign", panel: "application" }] : []),
             ...(waiting.length > 0 ? [{ label: "Cancel reminders", panel: "reminders" }] : []),
-            // EN921 (M5): a watch ended with nothing found still takes a money holder's fee
-            ...(p.watch && (p.watch.outcome === null || (p.watch.outcome === "none" && x?.money)) ? [{ label: WATCH_WORDS.record, panel: "watch" }] : []),
+            // EN921 (M5): a watch ended with nothing found still takes a money holder's fee; EN923 (N3): only with a lender left to name
+            ...(p.watch && recordable(p.watch, !!x?.money) ? [{ label: WATCH_WORDS.record, panel: "watch" }] : []),
           ]}
         />
       }
