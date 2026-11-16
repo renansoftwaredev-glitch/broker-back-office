@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor, offerCardRows } from "@/components/funding/deal/offer-rows";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { costPerDollar, offerView } from "@/lib/funding/offers";
+import { comparisonRows, costPerDollar, offerView } from "@/lib/funding/offers";
 
 // F1-6b (spec §17.1 phase 5, §17.6 R5, R6, §18.2): an offer card's rows as the lender states them, a number over the lender's own words
 // ("as stated"), the computed total cost with its cost per $1, one line for what the lender leaves out, the fee and commission rows for
@@ -93,6 +93,10 @@ describe("the rows", () => {
       "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
     );
     expect(said({ ...payoff, net_disbursed_cents: 5_880_000, lender_fees_cents: null }).rows.at(-1)).toBe("Total cost (computed): $13,800 · $0.23 per $1");
+    // fix round 1 (EN873, concern 4): no payback, no total to check: today's words, even with that net
+    expect(said({ ...payoff, net_disbursed_cents: 5_880_000, total_repayment_cents: null }).rows.at(-1)).toBe(
+      "Total cost (computed): cannot be worked out: a figure it needs is not stated",
+    );
     expect(said({ ...payoff, lender_fees_cents: null, payoff_cents: 3_100_000 }).rows.at(-1)).toBe(
       "Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff.",
     );
@@ -141,6 +145,24 @@ test("F2-1: the line under the cards names the offer that pays off an advance as
   const pinecrest = figures({ total_repayment_cents: 8_280_000 }); // $24,000: $0.40 per $1
   const line = comparisonLine([harbor, pinecrest].map((f, i) => ({ lender: ["Harbor", "Pinecrest"][i]!, netCents: f.net_disbursed_cents, costPerDollar: costPerDollar(f)?.value ?? null })));
   expect(line).toBe("Most cash: Pinecrest, $58,800 · Lowest total cost: Harbor, $0.37 per $1");
+});
+
+// F2-1 fix round 1 (EN873, concern 2): §4's line asks staff to check the figures; the client is told we are checking them
+const early = figures({ lender_fees_cents: 120_000, payoff_cents: 840_000, total_repayment_cents: 8_100_000, net_disbursed_cents: 5_880_000 });
+const onLink = (f: CardFigures) => offerView({ ...f, id: 1, lender: null, disclosure_document_id: null, client_choice: null, expired: false });
+
+test("F2-1 fix round 1: on the client's link, figures that do not add up show no figure and say we are checking them", () => {
+  const checking = { label: LINK_COPY.figureTotalCost, value: "We are checking these figures with the lender." };
+  expect(onLink(early).figures.at(-1)).toEqual(checking); // a net typed before the payoff
+  expect(onLink({ ...early, lender_fees_cents: null, payoff_cents: 3_100_000, net_disbursed_cents: 5_040_000 }).figures.at(-1)).toEqual(checking); // under zero
+  expect(LINK_COPY.figuresChecking).toBe(checking.value);
+  expect(claimProblems(LINK_COPY.figuresChecking)).toEqual([]);
+  expect(JSON.stringify(onLink(early))).not.toContain(LINK_COPY.figuresDoNotAddUp);
+});
+
+test("F2-1 fix round 1: the staff screens keep §4's line", () => {
+  expect(said(early).rows.at(-1)).toBe("Total cost (computed): The lender's figures do not add up. Check the payback, the net and the payoff."); // the deal's offer cards
+  expect(comparisonRows([early]).at(-1)!.values).toEqual([LINK_COPY.figuresDoNotAddUp]); // the submission's offer list
 });
 
 test("F2-1: offerView carries the fixed total cost to the client's link", () => {

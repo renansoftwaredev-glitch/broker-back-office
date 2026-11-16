@@ -416,7 +416,9 @@ describe("MarkFundedForm", () => {
     const html = form({ lenders: [lenders[0]!], preselected: 5 });
     expect(html).toContain('<option value="5" selected="">Example Capital (Demo)</option>');
     expect(html).not.toContain(MONEY_WORDS.chooseLender);
-    for (const label of [MONEY_WORDS.lender, MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net]) expect(html).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${label}</label>`));
+    for (const label of [MONEY_WORDS.lender, MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net]) {
+      expect(html).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${label.replace(/[()]/g, "\\$&")}</label>`));
+    }
     expect(html).toContain('value="2026-10-10"');
     expect(html).toContain('method="post"');
     expect(html).toContain('role="status"');
@@ -490,8 +492,14 @@ describe("the client fee (FX-0: C397, C398)", () => {
     const html = renderToStaticMarkup(
       createElement(MarkFundedForm, { clientId: 4, contactId: 3, opportunityId: 21, state: "form", lenders, preselected: 5, today: "2026-10-10", confirmation: "funding-confirmation-1.pdf", prefill: null }),
     );
-    expect(textOf(html)).not.toMatch(/fee|%/i);
-    expect(MONEY_WORDS.netHint).toBe("What the lender paid out to the client.");
+    expect(textOf(html).replace(MONEY_WORDS.netHint, "")).not.toMatch(/fee|%/i); // the net's hint names the lender's fees, not ours
+  });
+
+  // F2-1 fix round 1 (EN873, concern 5): one name for the net everywhere, as the offer form says it (EN868)
+  test("Mark funded names the net as the offer form does, with the same hint", () => {
+    expect(MONEY_WORDS.net).toBe("Cash to the business (net)");
+    expect(MONEY_WORDS.netHint).toBe("What lands in the business's bank account, after the lender's fees and any payoff.");
+    expect(claimProblems(`${MONEY_WORDS.net} ${MONEY_WORDS.netHint}`)).toEqual([]);
   });
 
   test("CR035 says a funding or credit repair client's pack is fixed, in plain words", () => {

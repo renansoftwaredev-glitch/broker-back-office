@@ -105,6 +105,14 @@ test("F2-1, EN868: a net typed before the payoff ($58,800 with an $8,400 payoff)
   expect(computedTotalCost({ ...PAYOFF, payoff_cents: 0 })).toBeNull();
 });
 
+// F2-1 fix round 1 (EN873, concern 4): the net check applies only when there is a total to show
+test("F2-1 fix round 1: with no payback there is no total to check, so the row says it cannot be worked out", () => {
+  const noPayback = { ...PAYOFF, net_disbursed_cents: 5_880_000, total_repayment_cents: null }; // its net check would fail
+  expect(figuresDoNotAddUp(noPayback)).toBe(false);
+  expect(computedTotalCost(noPayback)).toBeNull();
+  expect(comparisonRows([noPayback]).at(-1)!.values).toEqual([null]); // the screens say LINK_COPY.notComputed
+});
+
 test("F2-1, EN868: a missing fees value skips the check (and so does a missing amount)", () => {
   expect(computedTotalCost({ ...PAYOFF, lender_fees_cents: null, net_disbursed_cents: 5_880_000 })).toEqual({ value: 1_380_000, label: "computed" });
   expect(computedTotalCost({ ...PAYOFF, amount_cents: null, net_disbursed_cents: 5_880_000 })).toEqual({ value: 1_380_000, label: "computed" });
