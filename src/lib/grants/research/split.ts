@@ -95,7 +95,7 @@ function headingsOf(text: string, layout: Layout): Heading[] {
     const title = text.slice(m.index, Math.min(m.index + 80, all[i + 1]?.index ?? Infinity));
     const entry = layout.entry(m as RegExpExecArray, title);
     // shortcut: the heading's end is not marked in flat text, so the label is the next 70 characters, cut at a word only when cut
-    const label = title.length > 70 ? title.slice(0, 70).replace(/sS*$/, "") : title.trim();
+    const label = title.length > 70 ? title.slice(0, 70).replace(/\s\S*$/, "") : title.trim();
     return entry ? [{ at: m.index, rank: entry.rank, kind: entry.kind, heading: label }] : [];
   });
   const best: number[][] = [];

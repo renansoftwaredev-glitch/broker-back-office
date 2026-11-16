@@ -113,6 +113,10 @@ describe("split on messy documents", () => {
     const text = "Section A. X Section B. Awards Section C. Eligibility";
     expect(split(text, [0])[0]!.heading).toBe("Section A. X");
   });
+  it("cuts a heading label over 70 characters at the last whole word", () => {
+    const text = "Section A. Program Description and Requirements for Applicants and Their Partners Statewide Section B. Awards Section C. Eligibility";
+    expect(split(text, [0])[0]!.heading).toBe("Section A. Program Description and Requirements for Applicants and");
+  });
   it("splits a 60,000-character section whole and a 60,001 one into windows, with a short last window", () => {
     const head = "Section A. Program Description ";
     expect(split(head + "a".repeat(60_000 - head.length), [0])).toHaveLength(1);
