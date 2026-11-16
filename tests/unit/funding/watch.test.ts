@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { askLine, checkDue, either, fundedMax, fundedWith, nothingHint, watchCard, watchCheck, watchRows, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
+import { askLine, checkDue, either, fundedMax, fundedWith, nothingHint, recordable, takesFee, watchCard, watchCheck, watchRows, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
 
 // F2-E (funding F-2 spec §8.3, §8.4): the 120-day watch in words, for Funding HQ's "Closed files we are watching", its needs-you card and
 // the deal's dialog. A watch opened on Nov 30, 2026: the midway check Jan 29, 2027, the last day Mar 30, 2027.
@@ -86,6 +86,23 @@ describe("EN921: the Funded phase, the dialog's hint and its last day", () => {
   test("M4: the funded day is at most today and the watch's last day", () => {
     expect(fundedMax(W, "2027-02-01")).toBe("2027-02-01");
     expect(fundedMax(W, "2027-04-02")).toBe("2027-03-30");
+  });
+});
+
+describe("EN923 (N3): the dialog never dead-ends", () => {
+  test("the fee choice shows while a lender is left to name, on an open watch or one ended with nothing found", () => {
+    expect(takesFee(W)).toBe(true);
+    expect(takesFee(w({ outcome: "none", outcome_on: "2027-03-30" }))).toBe(true);
+    expect(takesFee(w({ lenders: [] }))).toBe(false);
+    expect(takesFee(w({ outcome: "funded_elsewhere", outcome_on: "2027-02-02", fee_id: 9 }))).toBe(false);
+  });
+
+  test("Record what you found: any open watch; one ended with nothing found only for a money holder with a lender to name", () => {
+    expect(recordable(w({ lenders: [] }), false)).toBe(true); // Nothing found is still there
+    expect(recordable(w({ outcome: "none", outcome_on: "2027-03-30" }), true)).toBe(true);
+    expect(recordable(w({ outcome: "none", outcome_on: "2027-03-30" }), false)).toBe(false);
+    expect(recordable(w({ outcome: "none", outcome_on: "2027-03-30", lenders: [] }), true)).toBe(false);
+    expect(recordable(w({ outcome: "funded_elsewhere", outcome_on: "2027-02-02", fee_id: 9 }), true)).toBe(false);
   });
 });
 

@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(75);
+select plan(76);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -74,10 +74,11 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, company
   join pipeline_stages s on s.pipeline_id = p.id and s.kind = 'open'
   join contacts k on k.client_id = c.id and k.first_name = v.who
   join companies co on co.client_id = c.id;
--- the submissions: Harbor sent first, then Bayview; Cedar declined; Delta packaged and never sent
+-- the submissions: Harbor sent first, then Bayview; Cedar declined; Delta packaged and never sent. EN923 (N1): sent before a fixed time
+-- (Fri Oct 30, 2026, 10:00 in Chicago), never the real clock, as the client's today is pinned below
 insert into submissions (client_id, opportunity_id, lender_id, product, status, decline_code, submitted_at, authorization_ids)
   select o.client_id, o.id, l.id, 'Term loan', v.status, case when v.status = 'declined' then 'credit' end,
-         case when v.status <> 'packaged' then now() - v.ago::interval end, '{}'
+         case when v.status <> 'packaged' then timestamptz '2026-10-30 10:00 America/Chicago' - v.ago::interval end, '{}'
   from (values ('watched', 'Harbor Capital', 'submitted', '5 days'), ('watched', 'Bayview Funding', 'offer', '4 days'),
                ('watched', 'Cedar Lending', 'declined', '6 days'), ('watched', 'Delta Bank', 'packaged', '1 day'),
                ('nogrant', 'Harbor Capital', 'submitted', '5 days'), ('declined_only', 'Cedar Lending', 'declined', '5 days'),
@@ -190,7 +191,7 @@ select pg_temp.reopen('reopen');
 select is((pg_temp.watch('reopen')).cancelled_on, date '2026-11-02', 'a reopened deal cancels its watch');
 select ok((pg_temp.task((pg_temp.watch('reopen')).mid_task_id)).done_at is not null and (pg_temp.task((pg_temp.watch('reopen')).end_task_id)).done_at is not null,
           'and closes both tasks');
-select is(pg_temp.said('reopen', '120-day watch cancelled: the file reopened.'), 1, 'and says so in the history (EN921, M6)');
+select is(pg_temp.said('reopen', '120-day watch cancelled: the file was reopened or marked funded.'), 1, 'and says so in the history (EN921, M6; EN923, N4)');
 select pg_temp.lose('reopen');
 select is((select count(*)::int from funding_watches w where w.opportunity_id = pg_temp.deal('reopen') and w.cancelled_on is null), 1,
           'closed again: a new watch, the cancelled one kept');
@@ -252,6 +253,12 @@ select throws_ok($$select watch_fee_record((pg_temp.watch('late_end')).id, pg_te
 select lives_ok($$select watch_fee_record((pg_temp.watch('watched')).id, pg_temp.lender('Bayview Funding'), '2027-02-15', 4000000)$$,
                 'a watch ended with nothing found still takes the fee, funded within its days');
 reset role;
+-- EN923 (N2): only while the file is still lost; a watch that ended with nothing found stays when the file reopens
+select pg_temp.reopen('late_end');
+select pg_temp.g();
+select throws_ok($$select watch_fee_record((pg_temp.watch('late_end')).id, pg_temp.lender('Harbor Capital'), '2027-02-01', 5000000)$$, '22023',
+                 'This file is no longer closed as lost, so the watch takes no fee.', 'a reopened file takes no watch fee (EN923, N2)');
+reset role;
 select is((select row(w.outcome, w.outcome_on, f.amount_cents)::text from funding_watches w join deal_fees f on f.id = w.fee_id where w.id = (pg_temp.watch('watched')).id),
           '(funded_elsewhere,2027-02-15,400000)', 'nothing found turns into funded elsewhere, with the fee line');
 
@@ -273,10 +280,8 @@ select throws_ok($$select watch_fee_record((pg_temp.watch('fee')).id, pg_temp.le
 select throws_ok($$select watch_fee_record((pg_temp.watch('fee')).id, pg_temp.lender('Harbor Capital'), '2026-12-16', 5000000)$$, '22023',
                  'Enter the day they funded (today or earlier, and no later than the watch''s last day) and the amount funded.', 'a day not come yet is refused');
 select throws_ok($$select watch_fee_record((pg_temp.watch('fee')).id, pg_temp.lender('Harbor Capital'), '2026-12-07', 0)$$, '22023', null, 'so is no amount');
-select throws_ok(format('select watch_fee_record((pg_temp.watch(%L)).id, pg_temp.lender(%L), %L, 5000000)', 'fee', 'Harbor Capital',
-                        ((now() - interval '5 days') at time zone 'America/Chicago')::date - 1),
-                 '22023', format('That lender got this file on %s. Enter the day they funded, on or after it.',
-                                 to_char(((now() - interval '5 days') at time zone 'America/Chicago')::date, 'Mon FMDD, YYYY')),
+select throws_ok($$select watch_fee_record((pg_temp.watch('fee')).id, pg_temp.lender('Harbor Capital'), '2026-10-24', 5000000)$$, '22023',
+                 'That lender got this file on Oct 25, 2026. Enter the day they funded, on or after it.',
                  'a day before the file went to that lender is refused (EN921, M4)');
 select lives_ok($$select watch_fee_record((pg_temp.watch('fee')).id, pg_temp.lender('Harbor Capital'), '2026-12-07', 5000000)$$, 'a watched lender, the day and the amount');
 reset role;
