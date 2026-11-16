@@ -7,7 +7,7 @@ import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
 import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, putOnPlan, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp } from "./users";
 
 // The funding deal page as a route, look C (F1-6a, spec §17.0, §17.1, §17.7), on today's data. This spec's own owner (every power, money
 // too) and a staff member assigned to the client without the money grant, each with a TOTP factor of their own and signed in once in a
@@ -20,6 +20,7 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, seed
 // the conditions to fund, the application's one record and a staff request a portal sign left live. Screenshots go to f1-6b.
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-6b";
 const CLIENT = "E2E Funding Deal Route";
+const NO_HUB = "E2E Funding Deal No Hub"; // EN904: a funding client whose plan has no lender hub
 const emails = { owner: "e2e-route-owner@example.com", staff: "e2e-route-staff@example.com" };
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
@@ -227,6 +228,7 @@ test.describe.serial("the funding deal page as a route", () => {
   test.afterAll(async () => {
     for (const page of Object.values(pages)) await page?.context().close();
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(NO_HUB);
     for (const email of Object.values(emails)) await deleteUserByEmail(email);
   });
 
@@ -1024,5 +1026,45 @@ test.describe.serial("the funding deal page as a route", () => {
     await noSideways(page);
     await axe(page);
     await shot(page, "lost-390");
+  });
+
+  // EN904: a client without the lender hub sends no client email (the approval needs the hub), so Ask Dana asks the fee agreement and shows
+  // its link once, with Copy link and the message to send from your own email or phone, filled from fee_agreement_ready
+  test("EN904: without the lender hub, Ask Dana shows the fee agreement's link once with the message to send", async () => {
+    await deleteClientsNamed(NO_HUB);
+    const noHub = await createPackClient(people.owner, NO_HUB, "funding");
+    await putOnPlan(noHub, { plan_key: null, internal: false }); // the core only: no lender hub
+    const deal = await seedDeal(noHub, { name: "Brightline, no hub", stageKey: "docs_needed", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    localQuery(`update public.contacts c set email = 'dana.whitfield@example.com' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
+    const page = pages.owner!;
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/clients/${noHub}/opportunities/${deal}`);
+      await hydrated(page);
+      const band = page.getByRole("region", { name: /^Missing · / });
+      const agreement = band.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Fee agreement" });
+      await expect(agreement).toContainText("Not signed yet");
+      await expect(band.getByRole("button", { name: /^Ask Dana for / })).toHaveCount(0); // the documents press needs the hub
+      if (width === 390) {
+        await noSideways(page);
+        await axe(page);
+        continue;
+      }
+      await agreement.getByRole("button", { name: "Ask Dana to sign the fee agreement" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0); // no Send dialog
+      await expect(band.getByRole("button", { name: "Copy link" })).toBeVisible();
+      const url = await band.getByLabel("Document link").inputValue();
+      expect(url).toMatch(/\/d\/[A-Za-z0-9_-]{43}$/);
+      await expect(band.getByLabel("Message to send from your own email or phone")).toHaveValue(
+        `Hi Dana, please read and sign ${NO_HUB}'s fee agreement for your funding file here: ${url}`,
+      );
+      expect(
+        localQuery<{ n: number }>(
+          `select count(*)::int as n from public.document_requests r join public.document_links l on l.id = r.link_id where l.opportunity_id = ${deal} and r.authorization_kind = 'fee_terms' and r.status = 'needed'`,
+        )[0]!.n,
+      ).toBe(1);
+      await axe(page);
+      await shot11(page, "en904-no-hub-copy-1440");
+    }
   });
 });

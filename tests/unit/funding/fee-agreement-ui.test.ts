@@ -6,15 +6,18 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 // F2-B fix round 1 (EN901): the staff and portal parts of the fee agreement, in a DOM, pressed as a person presses them: the Apply phase's Copy
 // link on a demo client (M13), Mark funded's warning (M6), and the Sign stop's "Full name" (M9) and its focus once signed (M10).
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock("@/lib/actions/links", () => ({ copyApplicantLink: vi.fn() }));
+vi.mock("@/lib/actions/links", () => ({ askFeeAgreement: vi.fn(), copyApplicantLink: vi.fn(), createDocumentLink: vi.fn() }));
+vi.mock("@/lib/actions/client-messages", () => ({ approveClientMessage: vi.fn() }));
+vi.mock("@/lib/actions/offers", () => ({ askClientForStips: vi.fn() }));
 vi.mock("@/lib/actions/money", () => ({ markFunded: vi.fn() }));
 vi.mock("@/components/funding/vault-upload", () => ({ VaultUpload: () => null }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 import { ApplicantLinkCopy } from "@/components/funding/deal/applicant-link-copy";
+import { MissingBand } from "@/components/funding/deal/missing-band";
 import { FeeAgreementSign } from "@/components/funding/fee-agreement-sign";
 import { MarkFundedForm } from "@/components/funding/mark-funded-form";
-import { copyApplicantLink } from "@/lib/actions/links";
+import { askFeeAgreement, copyApplicantLink } from "@/lib/actions/links";
 import { stillApplying } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { noFeeWarning } from "@/lib/funding/money";
@@ -88,4 +91,33 @@ test("M9, M10: the Sign stop's name is the Full name; once signed and the page d
   await draw(createElement(Fragment, null, signed));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(document.activeElement?.id).toBe("file-signed");
+});
+
+// EN904: with no email to send (a demo client, or one without the lender hub), Ask Dana asks the agreement and shows its link once, with
+// the message to send from your own email or phone, filled from fee_agreement_ready
+test("EN904: with no email to send, Ask Dana shows the agreement's link once and the message to send", async () => {
+  const path = `/d/${"a".repeat(43)}`;
+  vi.mocked(askFeeAgreement).mockResolvedValueOnce({ ok: true, data: { link: path } });
+  const card = { id: "fee_agreement", title: "Fee agreement", line: "Not signed yet", ask: { kind: "fee_agreement" as const }, note: null };
+  await draw(
+    createElement(MissingBand, {
+      heading: "Missing · 1 item, for the application",
+      cards: [card],
+      askAll: null,
+      requests: [],
+      stips: [],
+      to: { first: "Dana", name: "Dana Whitfield", email: "dana@example.test" },
+      business: "Brightline",
+      footer: null,
+      ids: { client: 7, contact: 5, opportunity: 21 },
+      copyLink: true,
+    }),
+  );
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Ask Dana to sign the fee agreement"]')!.click());
+  expect(askFeeAgreement).toHaveBeenCalledWith({ opportunity_id: 21, copy: true });
+  const url = `${window.location.origin}${path}`;
+  expect(host.querySelector<HTMLInputElement>("input[readonly]")!.value).toBe(url);
+  expect(host.querySelector("textarea")!.value).toBe(`Hi Dana, please read and sign Brightline's fee agreement for your funding file here: ${url}`);
+  expect(button("Copy link")).toBeTruthy();
+  expect(host.querySelector("dialog[open]")).toBeNull(); // no Send dialog
 });

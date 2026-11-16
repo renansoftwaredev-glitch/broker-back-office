@@ -36,6 +36,7 @@ import { fake, textOf } from "./fake-supabase";
 // The staff side of the document link (Funding Task 13): make a link with its requested documents and authorizations, review what the
 // client uploads, turn a link off, and record a client's revocation.
 const M = "11111111-1111-1111-1111-111111111111";
+const COPY_REFUSED = "Copy link is for demo clients and clients without the lender hub. Send the email instead.";
 const NOW = new Date("2026-10-09T15:00:00Z");
 const base = { client_id: 7, contact_id: 5, opportunity_id: 21 };
 const documents = [
@@ -240,10 +241,10 @@ test("F2-B: the fee agreement goes as its exact terms with no fee text published
   fake.reset();
   fake.user = { id: M };
   fake.ok("authorization_texts.select", [{ kind: "fee_terms" }]);
-  fake.fail("rpc.document_link_create", { code: "FN011", message: "No other fee text is published. Publish one in Settings › Authorizations first." });
+  fake.fail("rpc.document_link_create", { code: "FN011", message: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations." });
   expect(await link({ authorizations: [{ kind: "fee_terms", scope: { fee_bp: 300, fee_basis: "funded_amount" } }] })).toEqual({
     ok: false,
-    error: "No other fee text is published. Publish one in Settings › Authorizations first.",
+    error: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations.",
   });
 });
 
@@ -608,7 +609,8 @@ test("F2-B: askFeeAgreement asks through fee_agreement_ask; a link to copy only 
   expect(fake.all("rpc.link_token_add")).toEqual([]);
   fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
   fake.ok("rpc.client_is_demo", false);
-  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: "Copy link is for demo clients. Send the email instead." });
+  fake.allModulesOn(7); // EN904: the lender hub on, so the email is the way
+  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: COPY_REFUSED });
   expect(fake.all("rpc.link_token_add")).toEqual([]);
   fake.ok("rpc.client_is_demo", true);
   fake.ok("rpc.link_token_add", null);
@@ -638,8 +640,22 @@ test("EN901 M11: a link to copy on a client that is not a demo asks nothing", as
   fake.user = { id: M };
   fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
   fake.ok("rpc.client_is_demo", false);
-  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: "Copy link is for demo clients. Send the email instead." });
+  fake.allModulesOn(7);
+  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: COPY_REFUSED });
   expect(fake.all("rpc.fee_agreement_ask")).toEqual([]);
+});
+
+// EN904: a client without the lender hub sends no client email (client_message_approve needs it), so the agreement's link is copied there too
+test("EN904: on a client without the lender hub, Ask Dana gives the agreement's link to copy", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
+  fake.ok("rpc.client_is_demo", false);
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: false, modules: [], usage: {} }]);
+  fake.ok("rpc.fee_agreement_ask", 41);
+  fake.ok("rpc.link_token_add", null);
+  const made = await askFeeAgreement({ opportunity_id: 21, copy: true });
+  expect(made).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\/[A-Za-z0-9_-]{43}$/) } });
+  expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 41, p_reason: "staff" });
 });
 
 test("EN901 M12: a document never asks for the fee agreement (it is signed, on its own request)", async () => {

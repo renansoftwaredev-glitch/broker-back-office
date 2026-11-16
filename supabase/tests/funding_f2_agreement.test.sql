@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(67);
+select plan(71);
 
 -- Self-contained (as funding_f2_fees.test.sql): every agency goes inside this transaction, and comes back at the rollback.
 do $$ begin
@@ -144,7 +144,7 @@ select throws_ok($$select public.document_link_create((select k from fx), (selec
   '22023', 'a scope value is not valid', 'another fee refuses an agreement key');
 select throws_ok($$select public.document_link_create((select p from fx), (select pia from fx), pg_temp.deal('pbiz'), now() + interval '14 days',
   '[{"kind": "authorization", "authorization_kind": "fee_terms", "scope": {"fee_bp": 300, "fee_basis": "funded_amount"}}]', now() + interval '3 days')$$,
-  'FN011', 'No other fee text is published. Publish one in Settings › Authorizations first.', 'another fee with only the agreement''s text refuses in plain words');
+  'FN011', 'No other fee text is published. Ask an owner to publish one in Settings › Authorizations.', 'another fee with only the agreement''s text refuses in plain words');
 select lives_ok($$select public.document_link_create((select p from fx), (select pia from fx), pg_temp.deal('pbiz'), now() + interval '14 days',
   jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'fee_terms', 'scope', (select terms from ag))), now() + interval '3 days')$$,
   'the agreement needs no fee text published');
@@ -335,6 +335,37 @@ insert into document_requests (client_id, link_id, kind, position, title, author
 select private.link_token_insert((select k from fx), (select id from document_links where token_hash = sha256('newest')), sha256('newest-token'), 'staff');
 select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('newest-token'), null, sha256('doc'), 1)$$,
   '22023', 'already signed', 'M2: the agreement in force: already signed');
+
+-- ---------------------------------------------------------------- EN904: one signature answers every link that asks it
+
+-- Pia's link A asks the agreement (made above, its token pia-token); staff ask it again on link B; Pia signs on B (link_authorize, the
+-- service role's): A's request is done too, pointing at the same grant, so step 5 on A never asks her seven initials again
+create temp table pia as
+with b as (insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
+           values ((select p from fx), (select pia from fx), pg_temp.deal('pbiz'), sha256('pia-b'), now() + interval '14 days') returning id)
+select (select id from b) as b,
+       (select r.id from document_requests r join document_links l on l.id = r.link_id
+        where l.client_id = (select p from fx) and l.token_hash <> sha256('pia-b') and r.authorization_kind = 'fee_terms' and r.status = 'needed' limit 1) as a_request;
+insert into document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
+  select (select p from fx), (select b from pia), 'authorization', 1, 'x', 'fee_terms', private.fee_agreement_text_id((select p from fx)), private.fee_agreement_terms();
+select private.link_token_insert((select p from fx), (select b from pia), sha256('pia-b-token'), 'staff');
+create temp table pia_grant as
+select public.link_authorize((select p from fx), sha256('pia-b-token'),
+                             (select r.id from document_requests r where r.link_id = (select b from pia) and r.authorization_kind = 'fee_terms'), '203.0.113.9', 'pgTAP') as id;
+select is((select row(r.status, r.authorization_id = (select id from pia_grant))::text from document_requests r where r.id = (select a_request from pia)),
+  '(done,t)', 'EN904: signed on link B, link A''s waiting agreement request is done too, pointing at the same grant');
+select is((select count(*) from document_requests r join document_links l on l.id = r.link_id
+           where l.contact_id = (select pia from fx) and r.authorization_kind = 'fee_terms' and r.status = 'needed'), 0::bigint,
+  '... and no agreement request of Pia''s still waits');
+select throws_ok($$select public.link_fee_agreement_sign((select p from fx), sha256('pia-token'), null, sha256('doc'), 1)$$,
+  '22023', 'already signed', '... while link A itself answers already signed (the backstop)');
+-- another fee's grant answers nothing of the agreement's
+insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope)
+  select t.client_id, (select dana from fx), 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 300, "fee_basis": "funded_amount"}'
+  from authorization_texts t where t.client_id = (select k from fx) and t.title = 'Fee terms';
+select ok(exists (select 1 from document_requests r where r.link_id = (select id from document_links where token_hash = sha256('newest'))
+                    and r.authorization_kind = 'fee_terms' and r.status = 'needed'),
+  'EN904: another fee''s grant leaves a waiting agreement request waiting');
 
 select * from finish();
 rollback;

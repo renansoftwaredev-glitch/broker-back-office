@@ -189,7 +189,7 @@ select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x1'::bytea), 
 -- text, its own words
 select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x1'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"fee_terms"}]', now()) from fx$$,
-  'FN011', 'No other fee text is published. Publish one in Settings › Authorizations first.', '... a fee box with no other fee text says so');
+  'FN011', 'No other fee text is published. Ask an owner to publish one in Settings › Authorizations.', '... a fee box with no other fee text says so');
 select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x2'::bytea), now() + interval '14 days',
   (select jsonb_agg(jsonb_build_object('kind', 'document', 'title', 'Page ' || n, 'class', 'business_document')) from generate_series(1, 51) n), null) from fx$$,
   '22023', null, 'a link asks for at most 50 items');
