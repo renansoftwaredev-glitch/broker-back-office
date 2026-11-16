@@ -131,6 +131,32 @@ test("M6: an offer email already waiting on the deal says so", async () => {
   }
 });
 
+// ---------------------------------------------------------------- Task F2-G (C568): the typed growth steps at approval
+
+test("C568: the typed steps get the send's own checks at approval, so a refused line says why before anything is queued", async () => {
+  const growth = (steps: string) => approveClientMessage({ ...f2, template: "growth_steps", values: { steps, when: "2027-03-01" } });
+  const refused: [string, string][] = [
+    // the claims check the send runs (messageProblems)
+    ["Reaches 12 months in business on Mar 1, 2027\nour AI says you qualify", '"AI" names a tool. Client copy names only the business.'],
+    ["We guarantee your approval", '"guarantee" promises a result. Remove it.'],
+    // the content gate the send runs on a marketing email: these made the email a task in silence (REG_Z_TERM, REVENUE_PROMISE, CARD_NUMBER)
+    ["Shows $25,000 a month in deposits · now $18,200", "Take out the payment terms, such as an amount a month or a number of payments: an email about other funding cannot carry them."],
+    ["Make 12 payments on time", "Take out the payment terms, such as an amount a month or a number of payments: an email about other funding cannot carry them."],
+    ["We will make you more revenue", "Take out the promise of results: an email about other funding cannot carry it."],
+    ["Pay with card 4242 4242 4242 4242", "Take out the card or Social Security number: no email may carry one."],
+    // the stored values hold at most 2,000 bytes: the steps at most 1,500 (UTF-8), whatever their length in characters
+    ["€".repeat(501), "These steps are too long for one email. Shorten them or take one out."],
+  ];
+  for (const [steps, words] of refused) expect(await growth(steps), steps).toMatchObject({ ok: false, fieldErrors: { "values.steps": words } });
+  expect(fake.calls).toEqual([]);
+  // the generated lines, and 1,500 bytes exactly, go through
+  for (const steps of ["Shows $25,000 in monthly deposits · now $18,200\nPays down to 1 advance or none · now 2", "€".repeat(500)]) {
+    fake.reset();
+    fake.ok("rpc.client_message_approve", 52);
+    expect(await growth(steps), steps).toEqual({ ok: true, data: { id: 52 } });
+  }
+});
+
 test("cancelClientMessages cancels what still waits, and says so when nothing did", async () => {
   fake.ok("rpc.client_message_cancel", 3);
   expect(await cancelClientMessages({ id: 41 })).toEqual({ ok: true, data: { cancelled: 3 } });
