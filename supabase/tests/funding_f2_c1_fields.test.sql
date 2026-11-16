@@ -58,7 +58,8 @@ select is((select jsonb_build_object('name', f.name, 'domain', f.domain, 'custom
   '{"name": "Nina Bakery LLC", "domain": "ninabakery.com", "custom": {"business_street": "40 Mott Street", "business_city": "New York", "business_state": "NY",
     "business_zip": "10013", "location_phone": "+12125550110", "incorporation_state": "DE"}}'::jsonb,
   'the new company holds the address (its state is the file''s), the business phone, the state formed and the website''s host');
-select is(pg_temp.deal('Nina') - array['entity_type', 'industry', 'state', 'business_started_on', 'months_in_business', 'monthly_revenue_stated', 'credit_range_stated', 'renewal_of_deal'],
+select is(pg_temp.deal('Nina') - array['entity_type', 'industry', 'state', 'business_started_on', 'months_in_business', 'monthly_revenue_stated', 'credit_range_stated', 'renewal_of_deal',
+                                     'application_company'],
   jsonb_build_object('annual_revenue_stated', 50400000, 'monthly_card_sales_stated', 1500000, 'property_type', 'Rent', 'property_current', true, 'property_payment', 450000,
     'landlord_name', 'Mott Realty', 'landlord_contact', 'Ann Mott', 'landlord_phone', '+12125550199', 'seasonal_business', false, 'existing_advances', 1,
     'advances_stated', jsonb_build_array(jsonb_build_object('lender', 'Summit Ridge Capital', 'balance_cents', 1420000, 'payment_cents', 38900, 'payment_every', 'daily',

@@ -27,7 +27,7 @@ export const APPLY_COPY = {
   formedInHint: "Often the same state. Your formation papers say which.",
   // Money and place of business
   annualSales: "Sales in the last 12 months",
-  annualSalesHint: "Your best estimate. Your bank statements confirm it.",
+  annualSalesHint: "Your best estimate. If the business is newer, the sales since it started.",
   cardSales: "Card sales in a typical month (optional)",
   cardSalesHint: "Leave blank if you do not take cards.",
   place: "Your place of business",

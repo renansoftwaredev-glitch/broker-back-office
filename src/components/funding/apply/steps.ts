@@ -49,6 +49,17 @@ export function startStep(input: { answers: Record<string, unknown>; detailsDone
 export type Note = { kind: "warning" | "note"; text: string };
 
 /**
+ * EN897 M5: where focus goes after a list of rows changes (loans or advances, other owners): a row added, its key (its first field); a row
+ * removed, the row before it, or "add" (the Add button) when it was the first; nothing changed, null.
+ */
+export function rowFocus(was: readonly number[], now: readonly number[]): number | "add" | null {
+  if (now.length > was.length) return now.at(-1)!;
+  if (now.length === was.length) return null;
+  const gone = was.findIndex((key) => !now.includes(key));
+  return gone > 0 ? was[gone - 1]! : "add";
+}
+
+/**
  * §11.3's notes, each under the answer it concerns: intakeWarnings asked one answer at a time, so a note lands where its answer is. None
  * without a summary (no lender with an agreement, or no lender hub).
  */

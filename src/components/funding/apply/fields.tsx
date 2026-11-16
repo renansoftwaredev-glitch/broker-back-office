@@ -1,11 +1,11 @@
 import { CircleCheck, Info, Plus, X } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { APPLY_COPY } from "@/lib/funding/apply-copy";
 import { ADVANCE_EVERY, CREDIT_RANGES, ENTITY_TYPES, FUNDING_KINDS, INTAKE_WORDS, MAX_ADVANCES, STATES } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import type { Note } from "./steps";
+import { type Note, rowFocus } from "./steps";
 
 // The online application's questions (Task F1-4, funding spec §11.2, §11.3, §17.4, §17.7; F2-C1, F-2 spec §6.2), shared by the public step
 // 1, the portal's steps 2 to 4 and the staff form. Plain inputs read through FormData by the form that holds them (a native post still never puts an answer in a
@@ -339,10 +339,26 @@ export function advanceRows(data: FormData): { lender: string; balance: string; 
     .map((key) => ({ lender: t(`advance-${key}-lender`), balance: t(`advance-${key}-balance`), payment: t(`advance-${key}-payment`), every: t(`advance-${key}-every`) }));
 }
 
+/**
+ * EN897 M5: after rows change, focus goes where rowFocus says: a new row's first field, or the row before a removed one, or the Add button
+ * when the first row went. The first render and an unchanged list move nothing.
+ */
+function useRowFocus(keys: number[], firstField: (key: number) => string, add: RefObject<HTMLButtonElement | null>) {
+  const before = useRef(keys);
+  useEffect(() => {
+    const target = rowFocus(before.current, keys);
+    before.current = keys;
+    if (target === "add") add.current?.focus();
+    else if (target !== null) document.getElementById(firstField(target))?.focus();
+  }, [keys, firstField, add]);
+}
+
 /** Step 2's loans or advances (§7.2): up to 4 rows, each a lender and its balance, the payment folded; a row's errors marked on it. */
 function AdvanceRows({ prefix, initial, errors }: { prefix: string; initial: AdvanceDefaults[]; errors: Record<string, string> }) {
   const [keys, setKeys] = useState<number[]>(() => (initial.length > 0 ? initial.map((_, i) => i) : [0]));
   const next = useRef(Math.max(initial.length, 1));
+  const addRef = useRef<HTMLButtonElement>(null);
+  useRowFocus(keys, (key) => `${prefix}-advance-${key}-lender`, addRef);
   return (
     <div className="flex flex-col gap-3">
       {keys.map((key, i) => {
@@ -375,7 +391,7 @@ function AdvanceRows({ prefix, initial, errors }: { prefix: string; initial: Adv
       })}
       {keys.length < MAX_ADVANCES && (
         <div>
-          <Button type="button" variant="outline" onClick={() => setKeys((all) => [...all, next.current++])} className="max-sm:h-11">
+          <Button ref={addRef} type="button" variant="outline" onClick={() => setKeys((all) => [...all, next.current++])} className="max-sm:h-11">
             {APPLY_COPY.addAdvance}
           </Button>
         </div>
@@ -501,7 +517,6 @@ export function BusinessFields({
       </Group>
 
       <Group id={id("group-money")} legend={APPLY_COPY.groupMoney} lead={APPLY_COPY.groupLead}>
-        <TextField id={id("annual_sales")} name="annual_sales" label={APPLY_COPY.annualSales} value={values.annual_sales} inputMode="decimal" hint={APPLY_COPY.annualSalesHint} error={errors.annual_sales_cents} />
         <TextField
           id={id("monthly_sales")}
           name="monthly_sales"
@@ -512,6 +527,7 @@ export function BusinessFields({
           error={errors.monthly_sales_cents}
           notes={notes.monthly_sales_cents}
         />
+        <TextField id={id("annual_sales")} name="annual_sales" label={APPLY_COPY.annualSales} value={values.annual_sales} inputMode="decimal" hint={APPLY_COPY.annualSalesHint} error={errors.annual_sales_cents} />
         <TextField id={id("card_sales")} name="card_sales" label={APPLY_COPY.cardSales} value={values.card_sales} inputMode="decimal" hint={APPLY_COPY.cardSalesHint} error={errors.card_sales_cents} />
         <Choices id={id("property_type")} name="property_type" legend={APPLY_COPY.place} choices={PLACES} value={values.property_type} onChoose={setPlace} error={errors.property_type} />
         {renting && (
@@ -610,6 +626,8 @@ export function HomeFields({
 
 /** Other owners with 20% or more (§11.2): up to 3, each a name, an email and a share; `keys` are the rows shown. */
 export function OwnerFields({ prefix, keys, errors, onAdd, onRemove }: { prefix: string; keys: number[]; errors: Record<string, string>; onAdd: () => void; onRemove: (key: number) => void }) {
+  const addRef = useRef<HTMLButtonElement>(null);
+  useRowFocus(keys, (key) => `${prefix}-owner-${key}-name`, addRef); // EN897 M5
   return (
     <fieldset className="flex min-w-0 flex-col gap-3" aria-describedby={`${prefix}-owners-hint`}>
       <legend className={LABEL}>{LINK_COPY.owners}</legend>
@@ -638,7 +656,7 @@ export function OwnerFields({ prefix, keys, errors, onAdd, onRemove }: { prefix:
       })}
       {keys.length < 3 && (
         <div>
-          <Button type="button" variant="outline" onClick={onAdd} className="max-sm:h-11">
+          <Button ref={addRef} type="button" variant="outline" onClick={onAdd} className="max-sm:h-11">
             {LINK_COPY.addOwner}
           </Button>
         </div>

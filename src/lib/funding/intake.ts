@@ -84,14 +84,14 @@ export const ADVANCE_EVERY = ["daily", "weekly", "every_2_weeks", "monthly"] as 
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 /**
  * A website as `companies.domain` keeps it: the host only, lower case, without "www." ("https://www.Brightline.com/about" is
- * "brightline.com"); null for anything that is not a host with a dot and a top-level name starting with a letter. The SQL definer checks
- * the same rule again.
+ * "brightline.com"); null for anything that is not a host with a dot and a top-level name starting with a letter, or that holds an identity
+ * or card number. The SQL definer checks the same rule again.
  */
 export function websiteHost(text: string): string | null {
   const host = text.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[/?#]/)[0]!.replace(/:\d+$/, "").replace(/^www\./, "");
   const labels = host.split(".");
   const ok = host.length <= 253 && labels.length >= 2 && labels.every((l) => LABEL.test(l)) && /^[a-z]/.test(labels.at(-1)!) && labels.at(-1)!.length >= 2;
-  return ok ? host : null;
+  return ok && findSensitive(fold(host)) === null ? host : null; // EN897 M1: never an identity number shaped as a host (CR020)
 }
 
 const PHONE = "Enter a phone number we can reach";

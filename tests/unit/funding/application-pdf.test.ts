@@ -54,8 +54,9 @@ async function drawnText(bytes: Uint8Array): Promise<string> {
     })
     .join("\n");
 }
-// F2-C1 changed the words on purpose (the new questions, §6.2): every application signed before it reads "changed since signed"
-const GOLDEN_SHA256 = "29e57efc88469e02d5691fa4088794fc85a2fdc453902cf7860b915d0301207d";
+// F2-C1 changed the words on purpose (the new questions, §6.2): every application signed before it reads "changed since signed". Its
+// fix round 1 (EN897 M4) changed them again on purpose: the payment reads "a business day", and the state line goes when the address shows it
+const GOLDEN_SHA256 = "4b930f1777927e4f61b70b72d7bfc044efe2f0d727c9603f1f68911802b01a65";
 const lines = (answers = ANSWERS) => applicationText(answers, BUSINESS).join("\n");
 
 test("each part of §12, in order: the business, owners and shares, what you need, the stated figures, the certification, one box", () => {

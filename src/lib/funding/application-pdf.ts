@@ -3,7 +3,6 @@ import { formatMoney } from "@/lib/format";
 import { isRecord } from "@/lib/record";
 import type { WrittenDocument } from "@/lib/signing/document";
 import { composePdf } from "@/lib/signing/pdf";
-import { everyWords } from "./offers";
 
 // "Business funding application" (Task F1-2d, funding spec §12, §20): the Letter PDF the applicant signs, composed by the server from the
 // deal's current answers. Pure, so the portal's sign route, the staff send and the deal page's read share it: the same answers always make
@@ -159,8 +158,10 @@ const phoneText = (v: string | null) => (v ? formatPhone(v) : NOT_GIVEN);
 const addressText = (a: Address) => [a.street, a.city, [a.state, a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || NOT_GIVEN;
 const given = (a: Address) => Object.values(a).some((v) => v !== null);
 const PLACES: Record<string, string> = { Rent: "Rented", Mortgage: "Has a mortgage", Neither: "Neither" };
+// EN897 M4: how often a payment is made, as a sentence says it ("$389.00 a business day")
+const EVERY: Record<string, string> = { daily: "a business day", weekly: "a week", every_2_weeks: "every 2 weeks", monthly: "a month" };
 const advanceLine = (r: ApplicationAdvance) => {
-  const payment = r.paymentCents !== null ? [formatMoney(r.paymentCents), everyWords(r.every)].filter(Boolean).join(" ") : null;
+  const payment = r.paymentCents !== null ? [formatMoney(r.paymentCents), r.every ? EVERY[r.every] : null].filter(Boolean).join(" ") : null;
   return `Loan or advance: ${[r.lender, `${money(r.balanceCents)} still owed`, payment].filter(Boolean).join(", ")}`;
 };
 const landlordLine = (p: ApplicationAnswers["place"]) => {
@@ -180,7 +181,8 @@ function sections(a: ApplicationAnswers): Section[] {
         ...(b.dba ? [`Doing business as: ${b.dba}`] : []),
         `Kind of business: ${b.entityType ?? NOT_GIVEN}`,
         `Industry: ${b.industry ?? NOT_GIVEN}`,
-        `State: ${b.state ?? NOT_GIVEN}`,
+        // EN897 M4: the address shows the state; without one, the state the business is in stands alone
+        ...(b.address.state ? [] : [`State the business is in: ${b.state ?? NOT_GIVEN}`]),
         `Business address: ${addressText(b.address)}`,
         `Business phone: ${phoneText(b.phone)}`,
         `Website: ${b.website ?? NOT_GIVEN}`,
