@@ -436,7 +436,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await add.locator(":scope > summary").click();
     await add.getByLabel("Amount", { exact: true }).fill("50000");
     await add.getByLabel(MONEY_WORDS.net, { exact: true }).fill("48500");
-    await add.getByLabel("Total repayment or purchased amount", { exact: true }).fill("60000");
+    await add.getByLabel("Total payback", { exact: true }).fill("60000");
     await add.locator("summary", { hasText: OFFER_WORDS.moreFromLender }).click(); // F2-2a: the lender's own words are folded
     await add.getByLabel("Holdback, as stated", { exact: true }).fill("10% of daily card sales");
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.20 factor");
@@ -620,7 +620,9 @@ test.describe.serial("matching, packaging and submit", () => {
     await dialog.getByLabel(OFFER_WORDS.choiceNote).fill("Said yes on the 2 pm call");
     await dialog.getByRole("button", { name: OFFER_WORDS.saveChoice }).click();
     await expect(dialog).toBeHidden();
-    await expect(fourth).toContainText(/Chose this on a call · recorded by e2e-submissions-owner@example\.com, \w{3} \d{1,2}, \d{4}/);
+    // fix round 1 (EN883, I2): the chip is one short line; who recorded it, on the line by Undo this choice
+    await expect(fourth.locator('[data-slot="chip"]')).toHaveText(OFFER_WORDS.choseOnCall);
+    await expect(fourth).toContainText(/Recorded from a call by e2e-submissions-owner@example\.com, \w{3} \d{1,2}, \d{4}/);
     await expect(fourth.getByRole("button", { name: `${OFFER_WORDS.recordChoice}: Fourth Lender (Demo)` })).toHaveCount(0);
     await fourth.screenshot({ path: `${CHOICE_SHOTS}/card-chosen-on-call.png`, animations: "disabled" });
     expect(localQuery<{ choice: string; by: boolean; note: string }>(
@@ -640,6 +642,7 @@ test.describe.serial("matching, packaging and submit", () => {
       await expect(offer.getByRole("status")).toHaveText(/^You chose (Fourth Lender \(Demo\)'s|this) offer on a call on \w{3} \d{1,2}\.$/);
       await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toHaveCount(0);
       expect(claimProblems(await offer.innerText())).toEqual([]);
+      expect(await client.content()).not.toContain("2 pm call"); // fix round 1 (EN883, M7): what staff wrote never reaches the client
       expect(await client.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await axe(client);
       await shot(client, `link-on-call-${width}`);

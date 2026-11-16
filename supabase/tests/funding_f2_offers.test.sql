@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(54);
+select plan(58);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -181,6 +181,26 @@ select is(pg_temp.terms((select weekly_o from fx)), jsonb_build_object('offer_id
 select is((select count(*)::int from jsonb_array_elements(pg_temp.view() -> 'offer_terms')), 6, 'only the published offers the client sees (no draft, no declined)');
 select unalike(pg_temp.view()::text, '%11111111-1111-1111-1111-111111111111%', 'never who recorded the choice');
 select unalike(pg_temp.view()::text, '%2 pm call%', 'nor what they wrote');
+reset role;
+
+-- ---------------------------------------------------------------- fix round 1 (EN883, M2): what they said marks a staff choice
+
+-- a member who records a choice and is then deleted: chosen_by goes to null (its key's set null), the choice stays staff-recorded
+insert into auth.users (id) values ('33333333-3333-3333-3333-333333333333');
+insert into agency_members (agency_id, user_id, role) select id, '33333333-3333-3333-3333-333333333333', 'admin' from agencies where name = 'agency-1';
+create temp table gone as select pg_temp.offer('gone') as gone_o;
+grant select on gone to authenticated, service_role;
+select pg_temp.as('33333333-3333-3333-3333-333333333333', 'aal2');
+select lives_ok($$select offer_choice_record(gone_o, 'accepted', 'Said yes to Sam on the phone') from gone$$, 'a member records a choice, and is later deleted');
+reset role;
+delete from auth.users where id = '33333333-3333-3333-3333-333333333333';
+select is((select row(client_choice, chosen_by, chosen_note)::text from offers where id = (select gone_o from gone)),
+  row('accepted', null::uuid, 'Said yes to Sam on the phone')::text, 'a deleted member''s recorded choice keeps its words, with no one named');
+set local role service_role;
+select is((pg_temp.terms((select gone_o from gone)) ->> 'chosen_on_call')::boolean, true, 'the link still says it was chosen on a call');
+reset role;
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select lives_ok($$select offer_choice_undo(gone_o) from gone$$, 'and it can still be undone');
 reset role;
 
 -- ---------------------------------------------------------------- the monthly figure (G3)

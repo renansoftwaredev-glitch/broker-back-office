@@ -315,7 +315,7 @@ test.describe.serial("the funding deal page as a route", () => {
     // C566 (2): the warning under the net describes the field too, once the figures do not add up ($58,800 + the $8,400 payoff > $60,000)
     await form.getByLabel("Amount", { exact: true }).fill("60000");
     await form.getByLabel(OFFER_WORDS.payoff, { exact: true }).fill("8400");
-    await form.getByLabel("Total repayment or purchased amount", { exact: true }).fill("81000");
+    await form.getByLabel("Total payback", { exact: true }).fill("81000");
     await net.fill("58800");
     await expect(net).toHaveAccessibleDescription(`${MONEY_WORDS.netHint} ${OFFER_WORDS.figuresDoNotAddUp}`);
     await net.fill("50400");

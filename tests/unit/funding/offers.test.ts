@@ -24,7 +24,7 @@ import { OfferForm, type OfferRow } from "@/components/funding/offer-form";
 import { MONEY_WORDS } from "@/lib/funding/money";
 import { openDataKey, signedDownload } from "@/lib/vault/server";
 import { LinkPage } from "@/components/funding/link-page";
-import { withOfferTerms } from "@/lib/funding/portal";
+import { offerRows, withOfferTerms } from "@/lib/funding/portal";
 import { askClientForStip, askClientForStips, deleteStip, publishOffer, recordOfferChoice, saveOffer, saveStip, setSubmissionStatus, undoOfferChoice } from "@/lib/actions/offers";
 import { OfferCards } from "@/components/funding/deal/offer-cards";
 import { CODE_MESSAGES } from "@/lib/actions/common";
@@ -197,7 +197,7 @@ test("F2-1 fix round 2: the offer form warns under the net when the figures do n
   const warned = html({ ...PAYOFF, net_disbursed_cents: 5_880_000 });
   const text = textOf(warned);
   expect(text.indexOf(STAFF_LINE)).toBeGreaterThan(text.indexOf(MONEY_WORDS.netHint)); // under the net field
-  expect(text.indexOf(STAFF_LINE)).toBeLessThan(text.indexOf("Total repayment or purchased amount"));
+  expect(text.indexOf(STAFF_LINE)).toBeLessThan(text.indexOf("Total payback"));
   expect(textOf(warned.match(/<p[^>]*role="status"[^>]*>[^<]*<\/p>/g)!.join(" "))).toContain(STAFF_LINE); // said politely, as it changes
   expect(warned).not.toContain('aria-invalid="true"'); // a warning, not a refusal
   // C566 (2): the warning keeps its space (never hidden while empty), and the net field is described by it
@@ -374,14 +374,15 @@ test("F2-2a: the monthly line, on the deal's cards and the client's link; How of
 // yet; Undo only on a staff-recorded choice, until the submission is marked accepted (offer_choice_record and offer_choice_undo check the same)
 test("F2-2a: choiceAction: Record the client's choice, Undo, or neither", () => {
   const today = "2026-11-06";
-  const offer = { published: true, expires_on: null as string | null, client_choice: null as string | null, chosen_by: null as string | null };
+  const offer = { published: true, expires_on: null as string | null, client_choice: null as string | null, chosen_note: null as string | null };
   expect(choiceAction(offer, "offer", today)).toBe("record");
   expect(choiceAction({ ...offer, expires_on: today }, "offer", today)).toBe("record"); // its last day
   expect(choiceAction({ ...offer, expires_on: "2026-11-05" }, "offer", today)).toBeNull(); // expired
   expect(choiceAction({ ...offer, published: false }, "offer", today)).toBeNull();
   for (const status of ["declined", "withdrawn", "accepted", "funded"]) expect(choiceAction(offer, status, today), status).toBeNull();
   expect(choiceAction({ ...offer, client_choice: "accepted" }, "offer", today)).toBeNull(); // chosen on the link
-  const staff = { ...offer, client_choice: "accepted", chosen_by: "11111111-1111-1111-1111-111111111111" };
+  // fix round 1 (EN883, M2): what they said marks a staff-recorded choice, whoever recorded it (the member may since be deleted)
+  const staff = { ...offer, client_choice: "accepted", chosen_note: "Said yes on the 2 pm call" };
   expect(choiceAction(staff, "offer", today)).toBe("undo");
   expect(choiceAction({ ...staff, expires_on: "2026-11-01" }, "offer", today)).toBe("undo");
   for (const status of ["accepted", "funded"]) expect(choiceAction(staff, status, today), status).toBeNull();
@@ -399,7 +400,7 @@ test("F2-2a: the offer form: What the lender offers, open, in the client's readi
   const html = formHtml(formRow());
   const lead = html.indexOf(">What the lender offers</legend>");
   expect(lead).toBeGreaterThan(-1);
-  const order = ["Amount", "Lender fees", OFFER_WORDS.payoff, MONEY_WORDS.net, "Total repayment or purchased amount", "Payment amount", "How often", "Term in months", "Offer expires on"].map((l) => label(html, l));
+  const order = ["Amount", "Lender fees", OFFER_WORDS.payoff, MONEY_WORDS.net, "Total payback", "Payment amount", "How often", "Term in months", "Offer expires on"].map((l) => label(html, l));
   expect(order.every((at) => at > lead)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
   // How often is a choice of four (blank: not stated)
@@ -423,7 +424,7 @@ test("F2-2a: More from the lender, folded, with In the lender's words; no basis 
   const at = fold.indexOf(">In the lender&#x27;s words</legend>");
   expect(at).toBeGreaterThan(label(fold, "Personal guarantee"));
   const words = fold.slice(at);
-  const stated = ["Term, as the lender states it", "Rate or factor, as stated", "Holdback, as stated", "Fees, as stated", "Prepayment terms, as stated", "Collateral or UCC, as stated"].map((l) => label(words, l));
+  const stated = ["Term, as the lender states it", "Rate or factor, as stated", "Holdback, as stated", "Fees, as stated", "Paying early, as stated", "Collateral or lien (UCC), as stated"].map((l) => label(words, l));
   expect(stated.every((i) => i > -1)).toBe(true);
   expect(stated).toEqual([...stated].sort((a, b) => a - b));
   // D10: the state rule's basis amount is gone, and the old free-text frequency is no longer on the form
@@ -434,6 +435,31 @@ test("F2-2a: More from the lender, folded, with In the lender's words; no basis 
     expect(html, name).toContain(`name="offer-3-${name}"`);
   }
   expect(formHtml(null)).toContain("More from the lender (optional)");
+});
+
+// fix round 1 (EN883, I1): each figure says what it means in plain words (the co-owner fills this form), tied to its field
+test("EN883 I1: the offer form's plain meanings, each the field's hint", () => {
+  const html = formHtml(formRow());
+  const hints: [string, string][] = [
+    ["amount", "What the lender offers, before its fees."],
+    ["lender_fees", "What the lender keeps out of the amount."],
+    ["payoff", "What this offer pays to close an advance the business already has."],
+    ["net_disbursed", MONEY_WORDS.netHint],
+    ["total_repayment", "Everything the business pays back. A cash advance may call it the purchased amount."],
+    ["payment", "One payment, as the lender states it."],
+    ["factor_rate", "What each $1 costs: 1.35 means $1.35 back for each $1. Like 1.35."],
+    ["apr", "The yearly rate, only as the lender states it. Like 45.99."],
+    ["holdback_percent", "The share of daily card sales the lender takes. Like 12.5."],
+    ["personal_guarantee", "Whether the owner is personally on the hook if the business does not pay."],
+  ];
+  for (const [name, hint] of hints) {
+    expect(html, name).toMatch(new RegExp(`id="offer-3-${name}"[^>]*aria-describedby="[^"]*offer-3-${name}-hint`));
+    expect(textOf(html.match(new RegExp(`<p id="offer-3-${name}-hint"[^>]*>([^<]*)</p>`))?.[1] ?? ""), name).toBe(hint);
+  }
+  expect(html).not.toContain("In dollars");
+  for (const old of ["Total repayment or purchased amount", "Prepayment terms, as stated", "Collateral or UCC, as stated"]) expect(html, old).not.toContain(old);
+  // fix round 1 (EN883, M8): the two group headings read as headings, not as field labels
+  for (const legend of html.match(/<legend class="([^"]*)"/g)!) expect(legend).toContain("text-base");
 });
 
 // spec §9.2: the deal's card records the client's choice from a call (its dialog), says who recorded it and when, and offers Undo
@@ -454,11 +480,16 @@ test("F2-2a: the offer card's Record the client's choice, its dialog, the call c
   expect(textOf(record)).toContain("Payment $389 · Daily (business days) About $8,169 a month · payment × payments in an average month, an estimate");
   // absent otherwise
   for (const none of [{ choiceAction: null }, {}]) expect(textOf(cards(none))).not.toContain(OFFER_WORDS.recordChoice);
+  // fix round 1 (EN883, I2): the chip is one short line; who recorded it, on a line by the button that wraps anywhere
   const chosen = cards({ choice: "accepted", call: { by: "maya@example.test", on: "Nov 6, 2026" }, choiceAction: "undo" });
-  expect(textOf(chosen)).toContain("Chose this on a call · recorded by maya@example.test, Nov 6, 2026");
-  expect(chosen).toMatch(/<button[^>]*aria-label="Undo: Harbor"[^>]*>Undo<\/button>/);
-  expect(textOf(cards({ choice: "declined", call: { by: "maya@example.test", on: "Nov 6, 2026" } }))).toContain("Said no on a call · recorded by maya@example.test, Nov 6, 2026");
+  expect(chosen).toMatch(/<span data-slot="chip"[^>]*>(<svg[\s\S]*?<\/svg>)?Chose this on a call<\/span>/);
+  expect(chosen).toMatch(/<p class="[^"]*\[overflow-wrap:anywhere\][^"]*">Recorded from a call by maya@example.test, Nov 6, 2026<\/p>/);
+  expect(chosen).toMatch(/<button[^>]*aria-label="Undo this choice: Harbor"[^>]*>Undo this choice<\/button>/);
+  const no = cards({ choice: "declined", call: { by: "maya@example.test", on: "Nov 6, 2026" } });
+  expect(no).toMatch(/<span data-slot="chip"[^>]*>(<svg[\s\S]*?<\/svg>)?Said no on a call<\/span>/);
+  expect(textOf(no)).toContain("Recorded from a call by maya@example.test, Nov 6, 2026"); // the line stays when Undo has gone
   expect(textOf(cards({ choice: "accepted" }))).toContain(OFFER_WORDS.chose); // the client's own, on the link
+  expect(textOf(cards({ choice: "accepted" }))).not.toContain("Recorded from a call");
   expect(textOf(cards({ choice: "accepted", call: { by: "maya@example.test", on: "Nov 6, 2026" }, choiceAction: null }))).not.toContain("Undo");
 });
 
@@ -479,7 +510,8 @@ test("clocks: submit to decision and offer to funded in whole days from the stor
 
 test("every word the staff screens show for stips, declines, reasons and offers passes the claims check", () => {
   for (const list of [STIP_STATUS_WORDS, DECLINE_CODE_WORDS, NO_DISCLOSURE_WORDS, OFFER_WORDS]) for (const words of Object.values(list)) expect(claimProblems(words), words).toEqual([]);
-  expect(CHOICE_FIRST).toBe("Record the client's choice first: they choose the offer on their link.");
+  // fix round 1 (EN883, M3): staff may record the choice after a call too
+  expect(CHOICE_FIRST).toBe("Record the client's choice first: they choose the offer on their link, or press Record the client's choice after a call.");
 });
 
 test("a stip may be deleted only while its request is still only asked (the database's rule, Task 23 M2)", () => {
@@ -518,7 +550,7 @@ describe("setSubmissionStatus", () => {
   test("FR47: accepted before the client's choice says so; any other refused move is said in status words, never the database's text", async () => {
     fake.ok("submissions.select", { client_id: 7, status: "offer" });
     funding();
-    fake.fail("rpc.submission_set_status", failure("22023", CHOICE_FIRST));
+    fake.fail("rpc.submission_set_status", failure("22023", "Record the client's choice first: they choose the offer on their link.")); // the database's words
     expect(await setSubmissionStatus({ submission_id: 61, status: "accepted", decline_code: null })).toEqual({ ok: false, error: CHOICE_FIRST });
     fake.fail("rpc.submission_set_status", failure("22023", "A submission cannot go from offer to funded."));
     expect(await setSubmissionStatus({ submission_id: 61, status: "funded", decline_code: null })).toEqual({
@@ -1181,6 +1213,13 @@ describe("the link page's offers", () => {
     expect(withOfferTerms(base, undefined, tz)).toEqual(base);
     const page = textOf(renderToStaticMarkup(createElement(LinkPage, { documents: [], authorizations: [], offers: [shown] })));
     for (const words of ["About $8,169 a month · payment × payments in an average month, an estimate", "You chose Harbor's offer on a call on Nov 6."]) expect(page, words).toContain(words);
+    // fix round 1 (EN883, M5): under How often, by the payment rows, before the rows after them
+    expect(page).toContain(`${LINK_COPY.figurePaymentFrequency} Daily (business days) About $8,169 a month`);
+    expect(page.indexOf("About $8,169")).toBeLessThan(page.indexOf(LINK_COPY.figureHoldback));
+    // the file view's cheque: the same line, under How often
+    expect(offerRows(shown).find((r) => r.label === LINK_COPY.figurePaymentFrequency)).toEqual({
+      label: LINK_COPY.figurePaymentFrequency, value: "Daily (business days)", asStated: "About $8,169 a month · payment × payments in an average month, an estimate",
+    });
     expect(page).not.toContain(LINK_COPY.chooseOffer);
     expect(page).not.toContain(LINK_COPY.chosen);
     expect(claimProblems(page)).toEqual([]);

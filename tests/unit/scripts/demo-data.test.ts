@@ -476,6 +476,8 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
         for (const words of [offer.rate_text!, offer.fees_text!]) expect(claimProblems(words, { lenderDocument: true })).toEqual([]);
       }
       expect(d.portal.offers[1]!.offer).toMatchObject({ factor_rate: 1.33, holdback_bp: 1000 });
+      // F2-2a fix round 1 (EN883, M6): How often, so the cards and the link show "about $X a month"
+      expect(d.portal.offers.map((o) => o.offer.payment_every)).toEqual(["monthly", "daily"]);
       expect(d.portal.offers.map((o) => o.lender)).toContain(d.portal.stip.lender);
       expect(d.portal.stip.dueOn > today && localDate(new Date(d.portal.textsAt), funding.timezone) <= today && d.portal.linkExpiresOn > today).toBe(true);
       expect(funding.deals[d.stopSharing]!.name).toMatch(/^Expansion term loan: /);
