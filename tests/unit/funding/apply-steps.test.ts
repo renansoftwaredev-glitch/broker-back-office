@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { heldAfterSave, recordAfterConfirm, recordAfterSave, step2Preferences } from "@/components/funding/apply/held";
-import { answerNotes, heldGroups, moneyCents, preferencesToSave, routeStops, startStep } from "@/components/funding/apply/steps";
+import { answerNotes, heldGroups, moneyCents, preferencesToSave, routeStops, rowFocus, startStep } from "@/components/funding/apply/steps";
 import { INTAKE_WORDS, type IntakeSummary } from "@/lib/funding/intake";
 
 // The online application's pure pieces (Task F1-4, funding spec §11.3, §11.4, §17.4, C419, EN673 (4)): the side route's states, the step a
@@ -167,5 +167,23 @@ describe("what is on record, and what is still held, after each save on the page
     const step2 = step2Preferences(heldAfterSave(held, new Set(["marketing"])), new Set()); // marketing unticked
     expect(step2).toEqual({ emailMarketing: false, texts: null });
     expect(recordAfterSave(step2, record)).toEqual({ emailMarketing: "revoked", texts: "revoked" });
+  });
+});
+
+// EN897 M5: the rows of loans or advances and of other owners: a new row takes focus on its first field; a removed row hands focus to the row
+// before it, or to the Add button when it was the first
+describe("EN897 M5: focus after a row is added or removed", () => {
+  test("a new row: its own key", () => {
+    expect(rowFocus([0], [0, 1])).toBe(1);
+    expect(rowFocus([], [3])).toBe(3);
+  });
+  test("a removed row: the row before it, else the Add button", () => {
+    expect(rowFocus([0, 1, 2], [0, 2])).toBe(0);
+    expect(rowFocus([0, 1, 2], [0, 1])).toBe(1);
+    expect(rowFocus([4, 5], [5])).toBe("add");
+    expect(rowFocus([4], [])).toBe("add");
+  });
+  test("nothing changed (the first render, or the same rows): nothing moves", () => {
+    expect(rowFocus([0, 1], [0, 1])).toBeNull();
   });
 });

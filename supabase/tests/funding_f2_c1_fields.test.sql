@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(62);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -95,12 +95,36 @@ select is((select jsonb_build_object('name', f.name, 'domain', f.domain, 'zip', 
   '{"name": "Dee Bakery LLC", "domain": "deebakery.com", "zip": "60601", "street": "40 Mott Street", "hq": "IL", "formed": "DE"}'::jsonb,
   'C1: the ZIP on file is kept; the blank street and state formed are filled; nothing else changes');
 select is((select title from tasks where engine_key = 'business_details:' || (select id from opportunities where name = 'Dee Bakery LLC')),
-  'Check the business details: typed ZIP code 10013; on file 60601', 'the ZIP that differs is a staff task, naming both');
+  'Check the business details: ZIP code typed 10013, on file 60601', 'the ZIP that differs is a staff task, naming both');
 select lives_ok($$select pg_temp.two('Dee', '{"website": "dee.example.com", "business_zip": "10014"}')$$, 'posted again with another website and ZIP');
 select is((select domain from pg_temp.firm('Dee')), 'deebakery.com', 'the website on file is kept');
 select is((select string_agg(title, ' | ') from tasks where engine_key = 'business_details:' || (select id from opportunities where name = 'Dee Bakery LLC')),
-  'Check the business details: typed ZIP code 10014, website dee.example.com; on file 60601, deebakery.com', 'one task per deal, naming the newest typed values');
+  'Check the business details: ZIP code typed 10014, on file 60601; website typed dee.example.com, on file deebakery.com',
+  'one task per deal, naming the newest typed values, each beside the one on file');
 select is((select count(*)::int from tasks where engine_key like 'business_name:%'), 0, 'the same business name makes no name task');
+
+-- EN897 M6: long values are cut each on its own, so every "on file" stays inside the title's 200 characters
+update companies set custom = custom || jsonb_build_object('business_city', repeat('C', 100)) where id = (select company_id from contacts where first_name = 'Dee');
+select lives_ok(format('select pg_temp.two(%L, %L)', 'Dee', jsonb_build_object('website', 'dee.example.com', 'business_zip', '10014', 'business_city', repeat('D', 100))),
+  'posted with a long city that differs from a long one on file');
+select ok((select char_length(title) <= 200 and title like 'Check the business details: city typed DDD%, on file CCC%; ZIP code typed 10014, on file 60601; website typed %'
+           from tasks where engine_key = 'business_details:' || (select id from opportunities where name = 'Dee Bakery LLC')),
+  'M6: each value shortened, each typed one beside the one on file');
+
+-- ---------------------------------------------------------------- EN897 I1: a correction reaches what this file wrote to the company
+
+select lives_ok($$select pg_temp.two('Nina', '{"business_zip": "10014", "state": "NJ", "location_phone": null}')$$,
+  'Nina corrects her ZIP and her state, and takes back the business phone');
+select is((select jsonb_build_object('zip', f.custom ->> 'business_zip', 'state', f.custom ->> 'business_state', 'phone', f.custom ->> 'location_phone') from pg_temp.firm('Nina') f),
+  '{"zip": "10014", "state": "NJ", "phone": null}'::jsonb, 'I1: what this file wrote is corrected: the ZIP, the state (the file''s), the phone taken back');
+select is((select count(*)::int from tasks where engine_key = 'business_details:' || (select id from opportunities where contact_id = pg_temp.k('Nina'))), 0, 'and no task opens');
+select is(pg_temp.deal('Nina') -> 'application_company' ->> 'business_zip', '10014', 'the deal keeps what step 2 last wrote to the company');
+-- staff change the ZIP after the application: theirs is kept, and a later typed one is a task
+update companies set custom = custom || '{"business_zip": "10099"}' where id = (select company_id from contacts where first_name = 'Nina');
+select lives_ok($$select pg_temp.two('Nina', '{"business_zip": "10015", "state": "NJ"}')$$, 'posted again after staff changed the ZIP');
+select is((select f.custom ->> 'business_zip' from pg_temp.firm('Nina') f), '10099', 'the ZIP staff set is kept');
+select is((select title from tasks where engine_key = 'business_details:' || (select id from opportunities where contact_id = pg_temp.k('Nina'))),
+  'Check the business details: ZIP code typed 10015, on file 10099', 'and the typed one is a task');
 
 -- ---------------------------------------------------------------- the bounds, checked again in the database
 
@@ -121,6 +145,7 @@ select throws_ok(format('select pg_temp.two(%L, %L)', 'Nina', jsonb_build_object
   '22023', 'an answer out of bounds: step 2', 'at most 4 rows');
 select throws_ok($$select pg_temp.two('Nina', '{"location_phone": "212 555 0110"}')$$, '22023', 'an answer out of bounds: location_phone', 'a phone is E.164, as the page sends it');
 select throws_ok($$select pg_temp.two('Nina', '{"website": "https://ninabakery.com/"}')$$, '22023', 'an answer out of bounds: website', 'the website is the host only');
+select throws_ok($$select pg_temp.two('Nina', '{"website": "123-45-6789.com"}')$$, '22023', 'an answer out of bounds: website', 'EN897 M1: no identity number as a host');
 select throws_ok($$select pg_temp.two('Nina', '{"landlord_name": "Realty 123-45-6789"}')$$, '22023', 'an answer out of bounds: landlord_name', 'CR020: no identity number in the landlord');
 select throws_ok($$select pg_temp.two('Nina', '{"advances": [{"lender": "4111 1111 1111 1111", "balance_cents": 1}]}')$$, '22023', 'an answer out of bounds: lender', 'nor a card number in a lender''s name');
 

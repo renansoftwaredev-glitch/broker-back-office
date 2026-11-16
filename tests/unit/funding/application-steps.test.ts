@@ -167,7 +167,7 @@ describe("step 2, Your business", () => {
   test("F2-C1: plain labels and hints; the optional ones say so and the phone and website are folded", () => {
     const text = textOf(html);
     for (const words of [
-      "Business street address", "ZIP code", "State where the business was formed", "Sales in the last 12 months", "Your best estimate. Your bank statements confirm it.",
+      "Business street address", "ZIP code", "State where the business was formed", "Sales in the last 12 months", "Your best estimate. If the business is newer, the sales since it started.",
       "Card sales in a typical month (optional)", "Leave blank if you do not take cards.", "Your place of business", "We rent it", "We have a mortgage on it", "Neither",
       "Are the payments up to date?", "Monthly rent or mortgage payment (optional)", "Landlord or mortgage company (optional)", "Are your sales seasonal?",
       "Do you have loans or advances now?", "Business phone (optional)", "Website (optional)",
@@ -177,6 +177,8 @@ describe("step 2, Your business", () => {
     expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>(?:(?!<\/summary>)[\s\S])*Add a business phone or website(?:(?!<\/details>)[\s\S])*name="location_phone"(?:(?!<\/details>)[\s\S])*name="website"/);
     expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>(?:(?!<\/summary>)[\s\S])*Add a contact person and phone(?:(?!<\/details>)[\s\S])*name="landlord_contact"(?:(?!<\/details>)[\s\S])*name="landlord_phone"/);
     expect(claimProblems(text)).toEqual([]);
+    // EN897 M2: the monthly sales first, then the 12 months
+    expect(html.indexOf('name="monthly_sales"')).toBeLessThan(html.indexOf('name="annual_sales"'));
   });
   test("F2-C1: the answers so far are shown again, the advances listed one row each", () => {
     for (const value of ["12 Harbor Way", "Tampa", "33602", "brightline.com", "1,080,000", "4,500", "Bay Realty", "Summit Ridge Capital", "14,200"]) expect(html, value).toContain(`value="${value}"`);

@@ -298,6 +298,11 @@ test.describe.serial("the online application", () => {
     await money.getByRole("radiogroup", { name: "Do you have loans or advances now?" }).getByRole("radio", { name: "Yes" }).check();
     await money.getByLabel("Lender", { exact: true }).fill("Summit Ridge Capital");
     await money.getByLabel("Balance now").fill("14,200");
+    // EN897 M5: a new row takes focus on its Lender; removing it hands focus back to the row before
+    await money.getByRole("button", { name: "Add another loan or advance" }).click();
+    await expect(money.getByLabel("Lender", { exact: true }).nth(1)).toBeFocused();
+    await money.getByRole("button", { name: "Remove loan or advance 2" }).click();
+    await expect(money.getByLabel("Lender", { exact: true })).toBeFocused();
     await checked(page, 390, "step-2");
 
     // Save and finish later: the link goes to the email on file (link_new), the same answer either way

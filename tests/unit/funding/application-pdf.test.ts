@@ -84,6 +84,8 @@ test("F2-C1: the address, phones, website, state formed, sales, place of busines
   expect(business).toContain("Business phone: (212) 555-0100");
   expect(business).toContain("Website: deebakery.com");
   expect(business).toContain("State where the business was formed: DE");
+  // EN897 M4: the address shows the state, so no separate state line
+  expect(business).not.toMatch(/^State: |State the business is in/m);
   const owners = within("Owners and shares", "What you need");
   expect(owners).toContain("Home address: 8 Elm Place, Brooklyn, NY 11201");
   expect(owners).toContain("Home phone: (718) 555-0123");
@@ -92,7 +94,7 @@ test("F2-C1: the address, phones, website, state formed, sales, place of busines
   expect(told).toContain("Sales in the last 12 months, as you told us: $504,000.00");
   expect(told).toContain("Card sales in a typical month, as you told us: $15,000.00");
   expect(told).toContain("Seasonal sales: No");
-  expect(told).toContain("Loan or advance: Summit Ridge Capital, $14,200.00 still owed, $389.00 Daily (business days)");
+  expect(told).toContain("Loan or advance: Summit Ridge Capital, $14,200.00 still owed, $389.00 a business day"); // EN897 M4
   const place = within("Place of business", "Certification");
   expect(place).toContain("Place of business: Rented");
   expect(place).toContain("Payments up to date: Yes");
@@ -237,4 +239,17 @@ test("the deal page's state: none, sent and unsigned, signed, changed since sign
   // EN674 M3: a request the portal made and never signed (a failure; no email, a token nobody holds) is not "sent and unsigned"
   expect(applicationState([{ ...open, sent_by: null }], "bb")).toEqual({ state: "none", requestId: null });
   expect(applicationState([signed, { ...open, sent_by: null }], "aa")).toEqual({ state: "signed", requestId: 1 });
+});
+
+// EN897 M4: how often an advance is paid, in the application's own words; the state line only where the address does not show it
+test("EN897 M4: a payment reads a business day, a week, every 2 weeks, a month; the state stands alone only without an address", () => {
+  const every = (e: string) =>
+    lines({ ...ANSWERS, stated: { ...ANSWERS.stated, advances: [{ lender: "Cedar Funding", balanceCents: 500_000, paymentCents: 21_000, every: e }] } });
+  expect(every("daily")).toContain("Loan or advance: Cedar Funding, $5,000.00 still owed, $210.00 a business day");
+  expect(every("weekly")).toContain("$210.00 a week");
+  expect(every("every_2_weeks")).toContain("$210.00 every 2 weeks");
+  expect(every("monthly")).toContain("$210.00 a month");
+  const noAddress = lines({ ...ANSWERS, business: { ...ANSWERS.business, address: { street: null, city: null, state: null, zip: null } } });
+  expect(noAddress).toContain("State the business is in: NY");
+  expect(noAddress).toContain("Business address: Not given");
 });

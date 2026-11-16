@@ -201,6 +201,7 @@ test("F2-C1 step 2: phones as step 1's, the website as its host only", () => {
   expect(websiteHost("not a site")).toBeNull();
   expect(websiteHost("javascript:alert(1)")).toBeNull();
   expect(websiteHost(`${"a".repeat(64)}.com`)).toBeNull(); // a label over 63
+  expect(websiteHost("123-45-6789.com")).toBeNull(); // EN897 M1: an identity number shaped as a host is refused (CR020)
   expect(step2Schema(TODAY).parse({ ...STEP2, website: "https://www.brightline.com/" }).website).toBe("brightline.com");
   expect(errorsOf(two({ website: "brightline" })).website).toBe("Enter a website like brightline.com");
 });
