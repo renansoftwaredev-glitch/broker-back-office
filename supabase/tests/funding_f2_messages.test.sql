@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(37);
+select plan(44);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -91,6 +91,11 @@ create function pg_temp.queued(p_name text) returns text language sql stable as 
   select m.template || ':' || m.content_class || ':' || k.first_name || ':' || coalesce(m.link_id::text, 'no link') || ':' || m.fallback_title || ':' || m."values"::text
   from public.client_messages m join public.contacts k on k.id = m.contact_id where m.id = (select id from messages where name = p_name)
 $$;
+-- Fix round 1 (EN882, C1): what the send reads for the message (client_message_items, service role): its items' statuses
+create function pg_temp.items(p_name text) returns text language sql as $$
+  select string_agg(coalesce(i ->> 'item_key', '-') || ':' || (i ->> 'status'), ',' order by n)
+  from jsonb_array_elements(public.client_message_items(pg_temp.a(), (select id from messages where name = p_name)) -> 'items') with ordinality x (i, n)
+$$;
 -- the gate as message_begin calls it for a client message (superuser: it is private): the template key, its class and purpose
 create function pg_temp.gate(p_client bigint, p_contact bigint, p_channel text, p_purpose text, p_class text, p_template text) returns jsonb language sql as $$
   select private.send_gate(p_client, p_contact, p_channel, p_purpose, null, null, p_class, true, '2026-11-16 17:00Z', null, p_template)
@@ -111,6 +116,10 @@ select lives_ok($$select pg_temp.approve('growth lost', 'Lost', 'growth_steps', 
   'growth_steps is accepted on a lost business funding deal');
 select lives_ok($$select pg_temp.approve('growth won', 'Won', 'growth_steps', '{"steps": "Pays down to 1 advance or none", "when": "Mar 1, 2027"}')$$,
   '... and on a won one');
+-- fix round 1 (EN882, M6): one offer email of each kind waits per deal
+select throws_ok($$select pg_temp.approve('renewal won again', 'Won', 'renewal_ready')$$, '23505', null, 'a second renewal email while one waits on the deal is refused');
+select throws_ok($$select pg_temp.approve('growth won again', 'Won', 'growth_steps', '{"steps": "A step", "when": "Mar 1, 2027"}')$$, '23505', null,
+  '... and a second growth email');
 reset role;
 select is(pg_temp.queued('renewal won'), 'renewal_ready:offer:Dana:no link:Call Dana about a renewal:{}',
   'renewal_ready: class offer, to the deal''s contact, no link, its own fallback title');
@@ -151,6 +160,9 @@ select lives_ok($$select pg_temp.approve('owner luis', 'Open', 'owner_sign_ready
 reset role;
 select is(pg_temp.queued('owner luis'), format('owner_sign_ready:document:Luis:%s:Ask Luis to sign the application:{}', pg_temp.link('Open', 'Luis')),
   '... the queued row''s contact is the owner, on his own link that asks his signature, with no contact_id stored');
+set local role service_role;
+select is(pg_temp.items('owner luis'), '-:needed', '... and the send reads his open application request, so it goes (C1: never NOTHING_ASKED)');
+reset role;
 select pg_temp.as_s();
 select throws_ok(format($$select pg_temp.approve('owner kim', 'Open', 'owner_sign_ready', '{"contact_id": %s}')$$, pg_temp.k('Kim')), '22023',
   'Only owners with 20% or more are asked.', 'an owner under 20% is refused');
@@ -173,6 +185,9 @@ select lives_ok($$select pg_temp.approve('fee open', 'Open', 'fee_agreement_read
 reset role;
 select is(pg_temp.queued('fee open'), format('fee_agreement_ready:document:Dana:%s:Send Dana the fee agreement:{}', pg_temp.link('Open', 'Dana')),
   '... to the deal''s contact, on that link, with its own fallback title');
+set local role service_role;
+select is(pg_temp.items('fee open'), '-:needed', '... and the send reads the open fee agreement request, so it goes (C1: never NOTHING_ASKED)');
+reset role;
 select pg_temp.as_s();
 select throws_ok($$select pg_temp.approve('fee bare', 'Bare', 'fee_agreement_ready')$$, 'FN010',
   'No open link of this deal asks for the fee agreement. Press Ask Dana again.', 'fee_agreement_ready is refused without a link holding the request (FN010)');
@@ -190,6 +205,16 @@ reset role;
 select throws_ok(format($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
                           values (%s, %s, 'renewal_ready', 'offer', 'Call Dana about a renewal', now())$$, pg_temp.a(), pg_temp.k('Dana')),
   '23514', null, 'an offer email row needs a person''s approval');
+-- fix round 1 (EN882, M1): the class offer is the two offer emails' own, and theirs only, approved by a person
+select throws_ok(format($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
+                          values (%s, %s, 'status_update', 'offer', 'Send the client: An update on your file', now())$$, pg_temp.a(), pg_temp.k('Dana')),
+  '23514', null, 'status_update with class offer is refused');
+select throws_ok(format($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at, approved_at)
+                          values (%s, %s, 'renewal_ready', 'status', 'Call Dana about a renewal', now(), now())$$, pg_temp.a(), pg_temp.k('Dana')),
+  '23514', null, '... and an offer email of another class');
+select throws_ok(format($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at, approved_at, approval)
+                          values (%s, %s, 'growth_steps', 'offer', 'Call Dana about the growth steps', now(), now(), 'system')$$, pg_temp.a(), pg_temp.k('Dana')),
+  '23514', null, '... and one that is not a person''s approval');
 select pg_temp.as_s();
 select throws_ok(format($$select public.client_message_queue(%s, %s, %s, 'growth_steps', 'offer', '{"steps": "A step", "when": "Mar 1, 2027"}', 'Call Dana', now(), null)$$,
                         pg_temp.a(), pg_temp.k('Dana'), pg_temp.deal_id('Lost')),
