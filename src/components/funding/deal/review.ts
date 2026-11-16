@@ -217,13 +217,18 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
 /**
  * Task F2-D (funding F-2 spec §7.2, §7.3 step 2): the open positions the statements show that the deal's list does not hold yet (by the
  * payee's joining key, so "Summit Ridge Cap." is "SUMMIT RIDGE CAP"), each in words with what Add to the list saves: the payee, its
- * typical payment and how often, as of its newest payment. A person adds each one; nothing is added without one. Fix round 1 (EN918 I2):
- * a statement cuts names short, so a key that starts the other, from its first word, is the same lender ("summit ridge cap" is "summit
- * ridge capital").
+ * typical payment and how often, as of its newest payment. A person adds each one; nothing is added without one. Fix rounds 1 and 2
+ * (EN918 I2, EN919): a statement cuts names short, so two names are the same lender when, word by word, each word of the shorter one (fewer
+ * words, then fewer letters) is the longer one's word in the same place, its last word only a start of that word when it has 2 or more
+ * words: "Summit" is "SUMMIT RIDGE CAP" and "Summit Ridge Cap" is "Summit Ridge Capital", but "Cap" is not "CAPIFY".
  */
 export function advanceSuggestions(open: OpenPosition[], listed: string[]): AdvanceSuggestion[] {
   const known = listed.map(payeeKey).filter(Boolean);
-  const same = (a: string, b: string) => a !== "" && (a.startsWith(b) || b.startsWith(a));
+  const same = (a: string, b: string) => {
+    if (a === "") return false;
+    const [short, long] = [a, b].map((k) => k.split(" ")).sort((x, y) => x.length - y.length || x.join(" ").length - y.join(" ").length) as [string[], string[]];
+    return short.every((word, i) => word === long[i] || (i === short.length - 1 && short.length >= 2 && long[i]?.startsWith(word) === true));
+  };
   return open
     .filter((o) => (o.cadence === "daily" || o.cadence === "weekly") && !known.some((k) => same(payeeKey(o.payee), k)))
     .map((o) => ({
