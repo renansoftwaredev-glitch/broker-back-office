@@ -62,6 +62,8 @@ async function runPackage(supabase: Supabase, t: Target & { channel: PackageChan
     p_channel: t.channel,
     p_stacking_ack: t.stacking_ack,
   });
+  // C572: a press at the same moment already packaged this lender (the database's guard under the deal lock)
+  if (error?.code === "CR042") throw fail(SEND_WORDS.alreadyOpen);
   if (error) throw target22023(error, "make the package");
   return id;
 }
@@ -109,9 +111,8 @@ export async function packageSubmissions(input: {
     const { data, supabase } = await begin(pressSchema, input);
     const clientId = await fundingOnly(supabase, data);
     if (clientId !== null) await requireModule(clientId, "lender_hub");
-    // fix round 1 (EN890, I1): a lender with a submission open on this deal gets no second package
-    // shortcut: read once before the press, so two presses at the same moment can both pass it; the full guard belongs in submission_package
-    // under its deal lock, in a later SQL task
+    // fix round 1 (EN890, I1): a lender with a submission open on this deal gets no second package; read once before the press, and
+    // submission_package refuses one under its deal lock too (C572, CR042), for two presses at the same moment
     const { data: existing, error } = await supabase.from("submissions").select("lender_id, status").eq("opportunity_id", data.opportunity_id);
     if (error) throw dbFailure(error, "read the deal's submissions");
     const open = new Set((existing ?? []).filter((s) => !CLOSED_STATUSES.includes(s.status)).map((s) => s.lender_id));
@@ -131,7 +132,9 @@ export async function packageSubmissions(input: {
         );
       } catch (error) {
         if (!(error instanceof ActionError)) throw error;
-        results.push({ lender_id: l.lender_id, id: null, problems: [error.result.error], why: "refused" });
+        // C572: the database found the lender's open package (CR042), so the line reads as the read above would have made it
+        const why = error.result.error === SEND_WORDS.alreadyOpen ? "open" : "refused";
+        results.push({ lender_id: l.lender_id, id: null, problems: [error.result.error], why });
       }
     }
     return { ok: true, data: { results } };
