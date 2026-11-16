@@ -431,13 +431,13 @@ test.describe.serial("matching, packaging and submit", () => {
     let section = await dealPage();
     let sent = await sentItem(section);
     const add = block(await offersPhase(), `${OFFER_WORDS.addOffer}: ${EXAMPLE}`); // F1-6a: the Offers phase records and publishes
-    await add.locator("summary").click();
+    await add.locator(":scope > summary").click();
     await add.getByLabel("Amount", { exact: true }).fill("50000");
     await add.getByLabel(MONEY_WORDS.net, { exact: true }).fill("48500");
     await add.getByLabel("Total repayment or purchased amount", { exact: true }).fill("60000");
+    await add.locator("summary", { hasText: OFFER_WORDS.moreFromLender }).click(); // F2-2a: the lender's own words are folded
     await add.getByLabel("Holdback, as stated", { exact: true }).fill("10% of daily card sales");
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.20 factor");
-    await add.getByLabel(OFFER_WORDS.basis, { exact: true }).fill("50000");
     await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
     const offers = phase(staff!, "Offers").getByRole("list", { name: "Offers" });
     await expect(offers.getByRole("listitem")).toHaveCount(1);
@@ -586,6 +586,80 @@ test.describe.serial("matching, packaging and submit", () => {
     await axe(client);
     await client.context().close();
     expect(localQuery<{ choice: string }>(`select client_choice as choice from public.offers where opportunity_id = ${dealId} and amount_cents = 4000000`)).toEqual([{ choice: "accepted" }]);
+  });
+
+  // F2-2a (funding F-2 spec §9.2, §9.6): the client decides by phone; staff record it on the offer's card, and may undo it until the lender's
+  // acceptance. The card and the client's link show how often it is paid with "about $X a month", and the link says the choice was made on
+  // a call. The offer form and the client's cards at 390 px, with axe.
+  test("F2-2a: staff record a choice made on a call and undo it; the link shows about a month and the call", async ({ browser }) => {
+    test.setTimeout(120_000);
+    localQuery(
+      `with s as (insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) select client_id, ${dealId}, id, 'Merchant cash advance', '{}', 'offer', now() from public.lenders where client_id = ${clientId} and name = 'Fourth Lender (Demo)' returning id, client_id)
+       insert into public.offers (client_id, submission_id, opportunity_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_every, published_at)
+       select client_id, id, ${dealId}, 7000000, 6900000, 8400000, 38900, 'daily', now() from s returning id`,
+    );
+    const monthly = "About $8,169 a month · payment × payments in an average month, an estimate";
+    await dealPage();
+    const shown = await offersPhase();
+    const fourth = card("Fourth Lender (Demo)");
+    await expect(fourth).toContainText(`Payment$389 · Daily (business days)${monthly}`);
+    await expect(card(EXAMPLE).getByRole("button", { name: new RegExp(`^${OFFER_WORDS.recordChoice}`) })).toHaveCount(0); // its submission is accepted
+
+    // the dialog: what they decided and what they said, both needed
+    await fourth.getByRole("button", { name: `${OFFER_WORDS.recordChoice}: Fourth Lender (Demo)` }).click();
+    const dialog = staff!.getByRole("dialog", { name: "What did Robin decide?" });
+    await expect(dialog).toBeVisible();
+    await axe(staff!);
+    await dialog.getByRole("button", { name: OFFER_WORDS.saveChoice }).click();
+    await expect(dialog.getByText("Choose what they decided")).toBeVisible();
+    await dialog.getByRole("radio", { name: OFFER_WORDS.choseThis }).check();
+    await dialog.getByLabel(OFFER_WORDS.choiceNote).fill("Said yes on the 2 pm call");
+    await dialog.getByRole("button", { name: OFFER_WORDS.saveChoice }).click();
+    await expect(dialog).toBeHidden();
+    await expect(fourth).toContainText(/Chose this on a call · recorded by e2e-submissions-owner@example\.com, \w{3} \d{1,2}, \d{4}/);
+    await expect(fourth.getByRole("button", { name: `${OFFER_WORDS.recordChoice}: Fourth Lender (Demo)` })).toHaveCount(0);
+    expect(localQuery<{ choice: string; by: boolean; note: string }>(
+      `select client_choice as choice, chosen_by is not null as by, chosen_note as note from public.offers where opportunity_id = ${dealId} and amount_cents = 7000000`,
+    )).toEqual([{ choice: "accepted", by: true, note: "Said yes on the 2 pm call" }]);
+    expect(localQuery(`select body ->> 'text' as text from public.activities where opportunity_id = ${dealId} and type = 'system' and body ->> 'text' like 'Recorded from a call%'`)).toEqual([
+      { text: "Recorded from a call: Robin chose Fourth Lender (Demo)'s offer. Said yes on the 2 pm call" },
+    ]);
+
+    // the client's link: How often, about a month, and the choice made on a call; at 1440 and 390 px
+    for (const width of [1440, 390]) {
+      const client = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+      await client.goto(offerLinkUrl);
+      await hydrated(client);
+      const offer = client.getByRole("article").filter({ hasText: monthly });
+      await expect(offer).toContainText("Daily (business days)");
+      await expect(offer.getByRole("status")).toHaveText(/^You chose (Fourth Lender \(Demo\)'s|this) offer on a call on \w{3} \d{1,2}\.$/);
+      await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toHaveCount(0);
+      expect(claimProblems(await offer.innerText())).toEqual([]);
+      expect(await client.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await axe(client);
+      await client.context().close();
+    }
+
+    // Undo, until the lender's acceptance: the client can choose on the link again
+    await fourth.getByRole("button", { name: `${OFFER_WORDS.undoChoice}: Fourth Lender (Demo)` }).click();
+    await expect(shown.getByRole("status").filter({ hasText: OFFER_WORDS.choiceUndone })).toBeVisible();
+    await expect(fourth.getByRole("button", { name: `${OFFER_WORDS.recordChoice}: Fourth Lender (Demo)` })).toBeVisible();
+    expect(localQuery<{ choice: string | null; by: string | null }>(`select client_choice as choice, chosen_by as by from public.offers where opportunity_id = ${dealId} and amount_cents = 7000000`)).toEqual([
+      { choice: null, by: null },
+    ]);
+
+    // the offer form at 390 px: its two groups, the folded one opened, with axe
+    await staff!.setViewportSize({ width: 390, height: 900 });
+    const add = block(shown, `${OFFER_WORDS.addOffer}: Fourth Lender (Demo)`);
+    await add.locator(":scope > summary").click();
+    await expect(add.getByRole("group", { name: OFFER_WORDS.lenderOffers })).toBeVisible();
+    await add.locator("summary", { hasText: OFFER_WORDS.moreFromLender }).click();
+    await expect(add.getByRole("group", { name: OFFER_WORDS.lenderWords })).toBeVisible();
+    await expect(add.getByLabel(OFFER_WORDS.howOften)).toBeVisible();
+    expect(await staff!.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(staff!);
+    await add.locator(":scope > summary").click();
+    await staff!.setViewportSize({ width: 1280, height: 720 });
   });
 
   test("the Closing stage shows the expected funding date (fix round 1, M11)", async () => {

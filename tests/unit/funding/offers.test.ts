@@ -24,12 +24,14 @@ import { OfferForm, type OfferRow } from "@/components/funding/offer-form";
 import { MONEY_WORDS } from "@/lib/funding/money";
 import { openDataKey, signedDownload } from "@/lib/vault/server";
 import { LinkPage } from "@/components/funding/link-page";
-import { askClientForStip, askClientForStips, deleteStip, publishOffer, saveOffer, saveStip, setSubmissionStatus } from "@/lib/actions/offers";
+import { withOfferTerms } from "@/lib/funding/portal";
+import { askClientForStip, askClientForStips, deleteStip, publishOffer, recordOfferChoice, saveOffer, saveStip, setSubmissionStatus, undoOfferChoice } from "@/lib/actions/offers";
+import { OfferCards } from "@/components/funding/deal/offer-cards";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import {
-  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, costPerDollar, DECLINE_CODE_WORDS, figuresDoNotAddUp, netIfAddsUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
-  STIP_STATUS_WORDS, stipDeletable,
+  CHOICE_FIRST, choiceAction, clocks, comparisonOffers, comparisonRows, computedTotalCost, costPerDollar, DECLINE_CODE_WORDS, EVERY_WORDS, figuresDoNotAddUp, monthlyCents, monthlyLine, netIfAddsUp, NO_DISCLOSURE_CHOICES,
+  NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView, PAYMENT_EVERY, STIP_STATUS_WORDS, stipDeletable,
 } from "@/lib/funding/offers";
 import { LINK_COPY } from "@/lib/funding/templates";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
@@ -40,11 +42,12 @@ import { linkOfferFigures, linkView } from "@/lib/vault/link";
 import type { Database } from "@/lib/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fake, FakeSupabase, failure, textOf } from "../actions/fake-supabase";
+import monthlyFixture from "../../fixtures/funding/monthly-cents.json";
 
 const NONE: OfferFigures = {
   amount_cents: null, net_disbursed_cents: null, total_repayment_cents: null, term_months: null, payment_cents: null, payment_frequency: null, fees_text: null,
   prepayment_text: null, personal_guarantee: null, collateral_text: null, holdback_text: null, rate_text: null, expires_on: null, payoff_cents: null,
-  lender_fees_cents: null,
+  lender_fees_cents: null, payment_every: null,
 };
 // a merchant cash advance as a lender states it: no term, a factor and a holdback in its own words
 const MCA: OfferFigures = {
@@ -72,8 +75,8 @@ test("no total cost unless both figures it needs are stated", () => {
 // F2-1 (funding F-2 spec §4): an offer that pays off a current advance: $60,000, $1,200 fees, $8,400 payoff, $81,000 payback, $50,400 net
 const PAYOFF: OfferFigures = { ...NONE, amount_cents: 6_000_000, lender_fees_cents: 120_000, net_disbursed_cents: 5_040_000, total_repayment_cents: 8_100_000, payoff_cents: 840_000 };
 // fix round 2 (EN876): the rows as staff read them and as the client's link reads them (offerView)
-const staffRows = (offers: OfferFigures[]) => comparisonRows(offers, OFFER_WORDS.figuresDoNotAddUp, MONEY_WORDS.net);
-const linkRows = (offers: OfferFigures[]) => comparisonRows(offers, LINK_COPY.figuresChecking, LINK_COPY.figureNetDisbursed);
+const staffRows = (offers: OfferFigures[]) => comparisonRows(offers, OFFER_WORDS.figuresDoNotAddUp, MONEY_WORDS.net, OFFER_WORDS.payoff);
+const linkRows = (offers: OfferFigures[]) => comparisonRows(offers, LINK_COPY.figuresChecking, LINK_COPY.figureNetDisbursed, LINK_COPY.figurePayoff);
 const STAFF_LINE = "The lender's figures do not add up. Check the amount, fees, payoff, payback and cash received.";
 
 test("F2-1: total cost takes off the payoff of a current advance; cost per $1 is worked out on it", () => {
@@ -154,14 +157,27 @@ test("F2-1 fix round 1: with no payback there is no total to check, so the row s
 test("F2-1 fix round 2: the net that Most cash reads is null for figures that do not add up", () => {
   expect(netIfAddsUp(PAYOFF)).toBe(5_040_000);
   expect(netIfAddsUp({ ...PAYOFF, net_disbursed_cents: 5_880_000 })).toBeNull();
-  expect(netIfAddsUp({ ...PAYOFF, total_repayment_cents: null, net_disbursed_cents: 5_880_000 })).toBe(5_880_000); // no total: nothing to check
+  // C566 (3): with no payback too, so Most cash never leads with a net that does not add up
+  expect(netIfAddsUp({ ...PAYOFF, total_repayment_cents: null, net_disbursed_cents: 5_880_000 })).toBeNull();
+  expect(netIfAddsUp({ ...PAYOFF, total_repayment_cents: null })).toBe(5_040_000);
+});
+
+// C566 (4), EN880: the wider rule is net + (payoff or 0) > amount, so a net above the amount does not add up with no payoff stated too
+test("C566, EN880: a net above the amount does not add up, payoff stated or not", () => {
+  const over = { ...PAYOFF, payoff_cents: null, net_disbursed_cents: 6_100_000 }; // $61,000 of a $60,000 offer
+  expect(figuresDoNotAddUp(over)).toBe(true);
+  expect(computedTotalCost(over)).toBeNull();
+  expect(netIfAddsUp(over)).toBeNull();
+  expect(netIfAddsUp({ ...over, total_repayment_cents: null })).toBeNull();
+  expect(computedTotalCost({ ...over, net_disbursed_cents: 6_000_000, lender_fees_cents: null })).toEqual({ value: 2_100_000, label: "computed" }); // exactly the amount
+  expect(figuresDoNotAddUp({ ...over, lender_fees_cents: null, amount_cents: null })).toBe(false); // no amount: nothing to check against
 });
 
 test("F2-1 fix round 2: the offer form and the staff offer list call the net Cash received (net), with its hint", () => {
   const sub: SubmissionRow = {
     id: 61, lender: "Example Capital (Demo)", product: "Merchant cash advance", channel: "portal", status: "offer", packaged: "Oct 10, 2026", sent: "Oct 10, 2026",
     pack: null, decline: null, clocks: [], stips: [],
-    offers: [{ id: 9, figures: PAYOFF, basis_amount_cents: null, published: true, choice: null, disclosure: null, reason: null }],
+    offers: [{ id: 9, figures: PAYOFF, published: true, choice: null, disclosure: null, reason: null }],
   };
   const text = textOf(renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme", answers: [], canOpen: true, rows: [sub], disclosures: [], names: { business: "B", firstName: "R" } })));
   expect(MONEY_WORDS.net).toBe("Cash received (net)");
@@ -175,15 +191,21 @@ test("F2-1 fix round 2: the offer form and the staff offer list call the net Cas
 test("F2-1 fix round 2: the offer form warns under the net when the figures do not add up, and only then", () => {
   const row = (figures: OfferFigures): OfferRow => ({
     id: 3, figures, stated: { lender_fees_cents: figures.lender_fees_cents, payoff_cents: figures.payoff_cents, factor_rate: null, holdback_bp: null, term_text: null, apr_bp: null, apr_basis: null },
-    basis_amount_cents: null, published: false, choice: null, disclosure: null, reason: null,
+    published: false, choice: null, disclosure: null, reason: null,
   });
   const html = (figures: OfferFigures) => renderToStaticMarkup(createElement(OfferForm, { submissionId: 61, offer: row(figures) }));
   const warned = html({ ...PAYOFF, net_disbursed_cents: 5_880_000 });
   const text = textOf(warned);
   expect(text.indexOf(STAFF_LINE)).toBeGreaterThan(text.indexOf(MONEY_WORDS.netHint)); // under the net field
   expect(text.indexOf(STAFF_LINE)).toBeLessThan(text.indexOf("Total repayment or purchased amount"));
-  expect(textOf(warned.match(/<p role="status"[^>]*>[^<]*<\/p>/g)!.join(" "))).toContain(STAFF_LINE); // said politely, as it changes
+  expect(textOf(warned.match(/<p[^>]*role="status"[^>]*>[^<]*<\/p>/g)!.join(" "))).toContain(STAFF_LINE); // said politely, as it changes
   expect(warned).not.toContain('aria-invalid="true"'); // a warning, not a refusal
+  // C566 (2): the warning keeps its space (never hidden while empty), and the net field is described by it
+  const warning = warned.match(/<p id="offer-3-net_disbursed-warning" role="status" class="([^"]*)"/);
+  expect(warning?.[1]).toContain("min-h-5");
+  expect(warning?.[1]).not.toContain("empty:hidden");
+  expect(warned).toMatch(/<input[^>]*id="offer-3-net_disbursed"[^>]*aria-describedby="offer-3-net_disbursed-hint offer-3-net_disbursed-warning"/);
+  expect(html(PAYOFF)).toMatch(/<p id="offer-3-net_disbursed-warning" role="status" class="[^"]*min-h-5[^"]*"><\/p>/); // empty, still there
   expect(textOf(html(PAYOFF))).not.toContain(STAFF_LINE);
   expect(textOf(renderToStaticMarkup(createElement(OfferForm, { submissionId: 61, offer: null })))).not.toContain(STAFF_LINE);
 });
@@ -209,7 +231,10 @@ test("F2-1 fix round 2: the rows list the payoff when an offer states one", () =
   expect(rows.map((r) => r.label).slice(0, 3)).toEqual([LINK_COPY.figureAmount, LINK_COPY.figurePayoff, LINK_COPY.figureNetDisbursed]);
   expect(rows.find((r) => r.label === LINK_COPY.figurePayoff)!.values).toEqual(["$8,400.00", LINK_COPY.notStated]);
   expect(linkRows([MCA]).some((r) => r.label === LINK_COPY.figurePayoff)).toBe(false);
-  expect(staffRows([PAYOFF]).map((r) => r.label).slice(0, 3)).toEqual([LINK_COPY.figureAmount, LINK_COPY.figurePayoff, MONEY_WORDS.net]);
+  // C566 (1): the staff screens name the payoff as the form does; the client's link keeps its own words
+  expect(staffRows([PAYOFF]).map((r) => r.label).slice(0, 3)).toEqual([LINK_COPY.figureAmount, OFFER_WORDS.payoff, MONEY_WORDS.net]);
+  expect(OFFER_WORDS.payoff).toBe("Pays off a current advance");
+  expect(LINK_COPY.figurePayoff).toBe("Pays off your current advance");
 });
 
 test("the comparison keeps the lender's text unchanged and says not stated for a missing figure", () => {
@@ -310,6 +335,131 @@ test("C445: offerView carries the lender's stated figures; an offer stating none
   expect(offerView({ ...MCA, id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated).toEqual(NOT_STATED);
   // an APR basis the database would refuse is not passed on as one
   expect(offerView({ ...MCA, ...STATED, apr_basis: "market", id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated.aprBasis).toBeNull();
+});
+
+// ---------------------------------------------------------------- F2-2a (funding F-2 spec §9.2): the form, the monthly figure, the choice
+
+// G3: monthlyCents and its SQL twin private.monthly_cents read one fixture; the pgTAP file holds its literal
+test("F2-2a: monthlyCents is payment × payments in an average month, half up, as monthly-cents.json pins it", () => {
+  for (const c of monthlyFixture) expect(monthlyCents(c.payment_cents, c.every), JSON.stringify(c)).toBe(c.monthly_cents);
+  expect(PAYMENT_EVERY).toEqual(["daily", "weekly", "every_2_weeks", "monthly"]);
+  expect(monthlyCents(38_900, "yearly")).toBeNull(); // not one of the four
+});
+
+test("F2-2a: the pgTAP file's monthly-cents literal is the fixture", () => {
+  const sql = readFileSync("supabase/tests/funding_f2_offers.test.sql", "utf8");
+  const block = sql.match(/-- the monthly cents\n([\s\S]*?)\) v \(payment, every, monthly\)/);
+  expect(block).not.toBeNull();
+  const value = (t: string) => (t === "null" ? null : t.startsWith("'") ? t.slice(1, -1) : Number(t));
+  const rows = [...block![1]!.matchAll(/\((\w+), ('\w+'|null), (\w+)\)/g)].map((m) => ({ payment_cents: value(m[1]!), every: value(m[2]!), monthly_cents: value(m[3]!) }));
+  expect(rows).toEqual(monthlyFixture);
+});
+
+test("F2-2a: the monthly line, on the deal's cards and the client's link; How often in words", () => {
+  expect(monthlyLine(38_900, "daily")).toBe("About $8,169 a month · payment × payments in an average month, an estimate");
+  expect(monthlyLine(100_000, "weekly")).toBe("About $4,333.33 a month · payment × payments in an average month, an estimate");
+  expect(monthlyLine(null, "daily")).toBeNull();
+  expect(monthlyLine(38_900, null)).toBeNull();
+  expect(EVERY_WORDS).toEqual({ daily: "Daily (business days)", weekly: "Weekly", every_2_weeks: "Every 2 weeks", monthly: "Monthly" });
+  for (const words of [monthlyLine(38_900, "daily")!, ...Object.values(EVERY_WORDS), LINK_COPY.chosenOnCall, LINK_COPY.chosenOnCallAny]) expect(claimProblems(words), words).toEqual([]);
+  // the client's link: How often in place of the old free text, which shows until How often is set
+  const rows = linkRows([{ ...MCA, payment_every: "weekly" }, MCA]);
+  expect(rows.find((r) => r.label === LINK_COPY.figurePaymentFrequency)!.values).toEqual(["Weekly", "Daily, business days"]);
+  const view = offerView({ ...MCA, payment_cents: 38_900, payment_every: "daily", id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false });
+  expect(view.monthly).toBe("About $8,169 a month · payment × payments in an average month, an estimate");
+  expect(view.onCall).toBeNull();
+});
+
+// spec §9.2: the button only on a published offer that has not expired, whose submission is still open with the lender, with no choice
+// yet; Undo only on a staff-recorded choice, until the submission is marked accepted (offer_choice_record and offer_choice_undo check the same)
+test("F2-2a: choiceAction: Record the client's choice, Undo, or neither", () => {
+  const today = "2026-11-06";
+  const offer = { published: true, expires_on: null as string | null, client_choice: null as string | null, chosen_by: null as string | null };
+  expect(choiceAction(offer, "offer", today)).toBe("record");
+  expect(choiceAction({ ...offer, expires_on: today }, "offer", today)).toBe("record"); // its last day
+  expect(choiceAction({ ...offer, expires_on: "2026-11-05" }, "offer", today)).toBeNull(); // expired
+  expect(choiceAction({ ...offer, published: false }, "offer", today)).toBeNull();
+  for (const status of ["declined", "withdrawn", "accepted", "funded"]) expect(choiceAction(offer, status, today), status).toBeNull();
+  expect(choiceAction({ ...offer, client_choice: "accepted" }, "offer", today)).toBeNull(); // chosen on the link
+  const staff = { ...offer, client_choice: "accepted", chosen_by: "11111111-1111-1111-1111-111111111111" };
+  expect(choiceAction(staff, "offer", today)).toBe("undo");
+  expect(choiceAction({ ...staff, expires_on: "2026-11-01" }, "offer", today)).toBe("undo");
+  for (const status of ["accepted", "funded"]) expect(choiceAction(staff, status, today), status).toBeNull();
+});
+
+const formRow = (over: Partial<OfferRow> = {}): OfferRow => ({
+  id: 3, figures: { ...PAYOFF, payment_cents: 38_900, payment_every: "daily" }, published: false, choice: null, disclosure: null, reason: null,
+  stated: { lender_fees_cents: 120_000, payoff_cents: 840_000, factor_rate: 1.32, holdback_bp: 1_000, term_text: "140 business days", apr_bp: 4_599, apr_basis: "estimate" },
+  ...over,
+});
+const formHtml = (offer: OfferRow | null) => renderToStaticMarkup(createElement(OfferForm, { submissionId: 61, offer }));
+const label = (html: string, text: string) => html.indexOf(`>${text.replaceAll("'", "&#x27;")}</label>`);
+
+test("F2-2a: the offer form: What the lender offers, open, in the client's reading order", () => {
+  const html = formHtml(formRow());
+  const lead = html.indexOf(">What the lender offers</legend>");
+  expect(lead).toBeGreaterThan(-1);
+  const order = ["Amount", "Lender fees", OFFER_WORDS.payoff, MONEY_WORDS.net, "Total repayment or purchased amount", "Payment amount", "How often", "Term in months", "Offer expires on"].map((l) => label(html, l));
+  expect(order.every((at) => at > lead)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  // How often is a choice of four (blank: not stated)
+  const often = html.match(/<select[^>]*id="offer-3-payment_every"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+  expect([...often.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([
+    ["", "Not stated"], ["daily", "Daily (business days)"], ["weekly", "Weekly"], ["every_2_weeks", "Every 2 weeks"], ["monthly", "Monthly"],
+  ]);
+  expect(html).toMatch(/<option value="daily" selected="">/);
+});
+
+test("F2-2a: More from the lender, folded, with In the lender's words; no basis amount and no free-text frequency", () => {
+  const html = formHtml(formRow());
+  const fold = html.match(/<details[^>]*>\s*<summary[^>]*>[\s\S]*?More from the lender \(optional\)[\s\S]*?<\/details>/)?.[0] ?? "";
+  expect(fold).not.toBe("");
+  expect(fold).not.toMatch(/^<details[^>]* open/); // folded
+  const order = ["Factor rate", "APR", "The lender calls it", "Holdback", "Personal guarantee"].map((l) => label(fold, l));
+  expect(order.every((at) => at > -1)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  const calls = fold.match(/<select[^>]*id="offer-3-apr_basis"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+  expect([...calls.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([["", "Not stated"], ["stated", "APR"], ["estimate", "An APR estimate"]]);
+  const at = fold.indexOf(">In the lender&#x27;s words</legend>");
+  expect(at).toBeGreaterThan(label(fold, "Personal guarantee"));
+  const words = fold.slice(at);
+  const stated = ["Term, as the lender states it", "Rate or factor, as stated", "Holdback, as stated", "Fees, as stated", "Prepayment terms, as stated", "Collateral or UCC, as stated"].map((l) => label(words, l));
+  expect(stated.every((i) => i > -1)).toBe(true);
+  expect(stated).toEqual([...stated].sort((a, b) => a - b));
+  // D10: the state rule's basis amount is gone, and the old free-text frequency is no longer on the form
+  for (const gone of ["Basis amount", "basis_amount", "Payment frequency", "payment_frequency"]) expect(html, gone).not.toContain(gone);
+  expect(Object.hasOwn(OFFER_WORDS, "basis")).toBe(false);
+  // every field the form had before is still in it, folded or not
+  for (const name of ["amount", "lender_fees", "payoff", "net_disbursed", "total_repayment", "payment", "payment_every", "term_months", "expires_on", "factor_rate", "apr", "apr_basis", "holdback_percent", "personal_guarantee", "term_text", "rate_text", "holdback_text", "fees_text", "prepayment_text", "collateral_text"]) {
+    expect(html, name).toContain(`name="offer-3-${name}"`);
+  }
+  expect(formHtml(null)).toContain("More from the lender (optional)");
+});
+
+// spec §9.2: the deal's card records the client's choice from a call (its dialog), says who recorded it and when, and offers Undo
+test("F2-2a: the offer card's Record the client's choice, its dialog, the call chip and Undo", () => {
+  const cards = (offer: Partial<OfferRow>) =>
+    renderToStaticMarkup(
+      createElement(OfferCards, {
+        submissions: [{ id: 61, lender: "Harbor", product: "Term loan", open: true, offLink: false, offers: [formRow({ published: true, ...offer })] }],
+        disclosures: [], names: { business: "B", firstName: "Dana" }, first: "Dana", money: null, comparison: null,
+      }),
+    );
+  const record = cards({ choiceAction: "record" });
+  expect(textOf(record)).toContain(OFFER_WORDS.recordChoice);
+  expect(record).toMatch(/<dialog[^>]*>[\s\S]*What did Dana decide\?[\s\S]*<\/dialog>/);
+  for (const words of ["Chose this offer", "Said no to this offer", "What they said, and when", "Save the choice"]) expect(textOf(record), words).toContain(words);
+  expect(record).toMatch(/<textarea[^>]*maxLength="300"/);
+  // the payment row and the monthly figure under it
+  expect(textOf(record)).toContain("Payment $389 · Daily (business days) About $8,169 a month · payment × payments in an average month, an estimate");
+  // absent otherwise
+  for (const none of [{ choiceAction: null }, {}]) expect(textOf(cards(none))).not.toContain(OFFER_WORDS.recordChoice);
+  const chosen = cards({ choice: "accepted", call: { by: "maya@example.test", on: "Nov 6, 2026" }, choiceAction: "undo" });
+  expect(textOf(chosen)).toContain("Chose this on a call · recorded by maya@example.test, Nov 6, 2026");
+  expect(chosen).toMatch(/<button[^>]*>Undo<span class="sr-only">: Harbor<\/span><\/button>/);
+  expect(textOf(cards({ choice: "declined", call: { by: "maya@example.test", on: "Nov 6, 2026" } }))).toContain("Said no on a call · recorded by maya@example.test, Nov 6, 2026");
+  expect(textOf(cards({ choice: "accepted" }))).toContain(OFFER_WORDS.chose); // the client's own, on the link
+  expect(textOf(cards({ choice: "accepted", call: { by: "maya@example.test", on: "Nov 6, 2026" }, choiceAction: null }))).not.toContain("Undo");
 });
 
 // ---------------------------------------------------------------- clocks (carry 10)
@@ -622,8 +772,8 @@ describe("askClientForStips", () => {
 
 describe("offers", () => {
   const blank = {
-    submission_id: 61, amount: "", net_disbursed: "", total_repayment: "", term_months: "", payment: "", payment_frequency: "", fees_text: "", prepayment_text: "",
-    personal_guarantee: "" as const, collateral_text: "", holdback_text: "", rate_text: "", expires_on: "", basis_amount: "",
+    submission_id: 61, amount: "", net_disbursed: "", total_repayment: "", term_months: "", payment: "", payment_every: "" as const, fees_text: "", prepayment_text: "",
+    personal_guarantee: "" as const, collateral_text: "", holdback_text: "", rate_text: "", expires_on: "",
     lender_fees: "", payoff: "", term_text: "", factor_rate: "", apr: "", apr_basis: "" as const, holdback_percent: "",
   };
 
@@ -631,14 +781,28 @@ describe("offers", () => {
     fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
     funding();
     fake.ok("offers.insert", [{ id: 9 }]);
-    const typed = { ...blank, amount: "$50,000", net_disbursed: "48,500.50", total_repayment: "60000", holdback_text: " 10% of daily card sales ", rate_text: "1.20 factor", personal_guarantee: "yes" as const, term_months: "12", basis_amount: "50000" };
+    const typed = { ...blank, amount: "$50,000", net_disbursed: "48,500.50", total_repayment: "60000", holdback_text: " 10% of daily card sales ", rate_text: "1.20 factor", personal_guarantee: "yes" as const, term_months: "12", payment: "389", payment_every: "daily" as const };
     expect(await saveOffer(typed)).toEqual({ ok: true, data: { id: 9 } });
+    // F2-2a: How often as one of four; the old free-text frequency and the state rule's basis amount are no longer the form's, so a save
+    // leaves them as they are (D10)
     expect(fake.one("offers.insert").payload).toEqual({
       client_id: 7, submission_id: 61, opportunity_id: 21, amount_cents: 5_000_000, net_disbursed_cents: 4_850_050, total_repayment_cents: 6_000_000, term_months: 12,
-      payment_cents: null, payment_frequency: null, fees_text: null, prepayment_text: null, personal_guarantee: true, collateral_text: null, holdback_text: "10% of daily card sales",
-      rate_text: "1.20 factor", expires_on: null, basis_amount_cents: 5_000_000, lender_fees_cents: null, payoff_cents: null, term_text: null, factor_rate: null,
+      payment_cents: 38_900, payment_every: "daily", fees_text: null, prepayment_text: null, personal_guarantee: true, collateral_text: null, holdback_text: "10% of daily card sales",
+      rate_text: "1.20 factor", expires_on: null, lender_fees_cents: null, payoff_cents: null, term_text: null, factor_rate: null,
       apr_bp: null, apr_basis: null, holdback_bp: null,
     });
+  });
+
+  test("F2-2a: saveOffer: How often is one of the four or not stated; an update leaves the old frequency and the basis amount", async () => {
+    expect(await saveOffer({ ...blank, payment_every: "yearly" as never })).toMatchObject({ ok: false, fieldErrors: { payment_every: "Choose how often from the list" } });
+    expect(fake.calls).toEqual([]);
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
+    funding();
+    fake.ok("offers.update", [{ id: 9 }]);
+    expect(await saveOffer({ ...blank, id: 9, payment_frequency: "each week", basis_amount: "50000" } as never)).toEqual({ ok: true, data: { id: 9 } });
+    const payload = fake.one("offers.update").payload as Record<string, unknown>;
+    expect(payload).toMatchObject({ payment_every: null });
+    for (const kept of ["payment_frequency", "basis_amount_cents"]) expect(payload, kept).not.toHaveProperty(kept);
   });
 
   // Task F1-2b (funding spec §17.6 R5, §18.2): the lender's own figures as numbers beside its words: fees and a payoff in dollars, the term as
@@ -681,7 +845,7 @@ describe("offers", () => {
     fake.ok("offers.select", offerRow());
     funding();
     fake.fail("rpc.offer_publish", failure("CR023"));
-    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "over_threshold" })).toEqual({ ok: false, error: CODE_MESSAGES.CR023 });
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "no_state_rule" })).toEqual({ ok: false, error: CODE_MESSAGES.CR023 });
     expect(CODE_MESSAGES.CR023).toBe("This disclosure or reason does not fit this offer. Choose another, or leave both blank.");
     fake.fail("rpc.offer_publish", failure("22023", OFFER_WORDS.closedSubmission)); // fix round 1, I1
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "no_state_rule" })).toEqual({ ok: false, error: OFFER_WORDS.closedSubmission });
@@ -698,7 +862,8 @@ describe("offers", () => {
   });
 
   test("FX-0: the small-provider reason is never offered nor taken; the bank reason only for a lender recorded as a bank", async () => {
-    expect(NO_DISCLOSURE_CHOICES).toEqual(["bank_financer", "over_threshold", "no_state_rule"]);
+    // F2-2a (D10): with the basis amount gone from the form, "over the state rule's amount" can no longer be shown, so it is not offered
+    expect(NO_DISCLOSURE_CHOICES).toEqual(["bank_financer", "no_state_rule"]);
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "small_provider" as never })).toMatchObject({
       ok: false, fieldErrors: { no_disclosure_reason: "Choose a reason from the list" },
     });
@@ -714,7 +879,7 @@ describe("offers", () => {
   });
 
   test("publishOffer: a disclosure and a reason together is a field error; the lender's name and words the client reads pass the claims check", async () => {
-    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: "over_threshold" })).toMatchObject({ ok: false, fieldErrors: { no_disclosure_reason: expect.any(String) } });
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: "no_state_rule" })).toMatchObject({ ok: false, fieldErrors: { no_disclosure_reason: expect.any(String) } });
     fake.ok("offers.select", offerRow({ submissions: { lenders: { name: "Instant Approval AI Capital", class: "term" }, opportunities: { contact_id: 11, owner_user_id: null } } }));
     funding();
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({
@@ -902,6 +1067,65 @@ test("EN661 m-7 (revision 1.5): an offer with a disclosure carries its figures i
   expect(JSON.stringify(view.offers[0])).toContain("$50,000.00");
 });
 
+// F2-2a (spec §9.2): staff record what the client decided on a call (offer_choice_record), or take it back (offer_choice_undo); each
+// refusal in words, the link's with the client's first name
+describe("the client's choice, recorded by staff", () => {
+  const offer = (first: string | null = "Dana") => ({ client_id: 7, submissions: { opportunities: { contacts: first === null ? null : { first_name: first } } } });
+
+  test("recordOfferChoice: the choice and what they said, trimmed, to offer_choice_record", async () => {
+    fake.ok("offers.select", offer());
+    funding();
+    fake.ok("rpc.offer_choice_record", null);
+    expect(await recordOfferChoice({ offer_id: 9, choice: "accepted", note: "  Said yes on the 2 pm call, Nov 6  " })).toEqual({ ok: true, data: { id: 9 } });
+    expect(fake.one("rpc.offer_choice_record").payload).toEqual({ p_offer_id: 9, p_choice: "accepted", p_note: "Said yes on the 2 pm call, Nov 6" });
+  });
+
+  test("recordOfferChoice: a choice and a note are needed, the note 300 characters at most; nothing is called", async () => {
+    expect(await recordOfferChoice({ offer_id: 9, choice: "maybe" as never, note: "x" })).toMatchObject({ ok: false, fieldErrors: { choice: "Choose what they decided" } });
+    expect(await recordOfferChoice({ offer_id: 9, choice: "declined", note: "   " })).toMatchObject({ ok: false, fieldErrors: { note: "Say what they said, and when" } });
+    expect(await recordOfferChoice({ offer_id: 9, choice: "declined", note: "x".repeat(301) })).toMatchObject({ ok: false, fieldErrors: { note: "Use 300 characters or fewer" } });
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("recordOfferChoice: the database's refusals in words, the link's with the client's first name", async () => {
+    for (const [said, words] of [
+      ["This offer is not on the client's link or has expired, so a choice cannot be recorded.", "This offer is not on Dana's link or has expired, so a choice cannot be recorded."],
+      ["This submission is no longer open with the lender, so a choice cannot be recorded.", "This submission is no longer open with the lender, so a choice cannot be recorded."],
+      ["A choice is already recorded on this offer.", "A choice is already recorded on this offer."],
+      ["something else", "Could not record the choice. Reload the page and try again."],
+    ] as const) {
+      fake.reset();
+      fake.ok("offers.select", offer());
+      funding();
+      fake.fail("rpc.offer_choice_record", failure("22023", said));
+      expect(await recordOfferChoice({ offer_id: 9, choice: "accepted", note: "Yes" }), said).toEqual({ ok: false, error: words });
+    }
+    fake.reset();
+    fake.ok("offers.select", offer(null)); // no contact: the client
+    funding();
+    fake.fail("rpc.offer_choice_record", failure("22023", "This offer is not on the client's link or has expired, so a choice cannot be recorded."));
+    expect(await recordOfferChoice({ offer_id: 9, choice: "accepted", note: "Yes" })).toEqual({ ok: false, error: "This offer is not on the client's link or has expired, so a choice cannot be recorded." });
+    fake.reset();
+    fake.ok("offers.select", null);
+    expect(await recordOfferChoice({ offer_id: 9, choice: "accepted", note: "Yes" })).toEqual({ ok: false, error: "Offer not found." });
+  });
+
+  test("undoOfferChoice: offer_choice_undo, its refusals said as they are", async () => {
+    fake.ok("offers.select", offer());
+    funding();
+    fake.ok("rpc.offer_choice_undo", null);
+    expect(await undoOfferChoice({ offer_id: 9 })).toEqual({ ok: true, data: { id: 9 } });
+    expect(fake.one("rpc.offer_choice_undo").payload).toEqual({ p_offer_id: 9 });
+    for (const said of ["Only a choice recorded from a call can be undone. The client made this choice on their link.", "The lender's acceptance is recorded, so this choice stays."]) {
+      fake.reset();
+      fake.ok("offers.select", offer());
+      funding();
+      fake.fail("rpc.offer_choice_undo", failure("22023", said));
+      expect(await undoOfferChoice({ offer_id: 9 }), said).toEqual({ ok: false, error: said });
+    }
+  });
+});
+
 describe("the link page's offers", () => {
   const offers = [
     // as linkView gives it since EN661 m-7: the figures with the offer; F1-5a dropped the disclosure-first step, so the page shows them at once (C416)
@@ -941,13 +1165,34 @@ describe("the link page's offers", () => {
   });
 
   test("the offers' words pass the claims check", () => expect(claimProblems(textOf(html))).toEqual([]));
+  // F2-2a (spec §9.2): the link joins the portal view's offer_terms (how often, a choice recorded on a call) to its cards
+  test("F2-2a: the link shows about a month, How often in words, and a choice recorded on a call", () => {
+    const tz = "America/Chicago";
+    const terms = { offerId: 9, every: "daily", chosenOnCall: true, chosenAt: "2026-11-06T20:00:00Z" };
+    const base = offerView({ ...MCA, payment_cents: 38_900, id: 9, lender: "Harbor", disclosure_document_id: null, client_choice: "accepted", expired: false });
+    const shown = withOfferTerms(base, terms, tz);
+    expect(shown.figures.find((f) => f.label === LINK_COPY.figurePaymentFrequency)!.value).toBe("Daily (business days)");
+    expect(shown.monthly).toBe("About $8,169 a month · payment × payments in an average month, an estimate");
+    expect(shown.onCall).toBe("You chose Harbor's offer on a call on Nov 6.");
+    expect(withOfferTerms({ ...base, lender: null }, terms, tz).onCall).toBe("You chose this offer on a call on Nov 6."); // QF-6: not shared yet
+    expect(withOfferTerms(base, { ...terms, chosenOnCall: false }, tz).onCall).toBeNull(); // chosen on the link
+    expect(withOfferTerms({ ...base, choice: "declined" }, terms, tz).onCall).toBeNull(); // said no: today's words
+    expect(withOfferTerms(base, { ...terms, every: null }, tz).figures).toEqual(base.figures); // the old free text stays
+    expect(withOfferTerms(base, undefined, tz)).toEqual(base);
+    const page = textOf(renderToStaticMarkup(createElement(LinkPage, { documents: [], authorizations: [], offers: [shown] })));
+    for (const words of ["About $8,169 a month · payment × payments in an average month, an estimate", "You chose Harbor's offer on a call on Nov 6."]) expect(page, words).toContain(words);
+    expect(page).not.toContain(LINK_COPY.chooseOffer);
+    expect(page).not.toContain(LINK_COPY.chosen);
+    expect(claimProblems(page)).toEqual([]);
+  });
+
 });
 
 test("fix round 1, I1: staff see a published offer of a declined or withdrawn submission as no longer on the client's link", () => {
   const sub = (status: string): SubmissionRow => ({
     id: 61, lender: "Example Capital (Demo)", product: "Merchant cash advance", channel: "portal", status, packaged: "Oct 10, 2026", sent: "Oct 10, 2026",
     pack: null, decline: null, clocks: [], stips: [],
-    offers: [{ id: 9, figures: MCA, basis_amount_cents: null, published: true, choice: null, disclosure: null, reason: "The lender's small-provider exemption" }],
+    offers: [{ id: 9, figures: MCA, published: true, choice: null, disclosure: null, reason: "The lender's small-provider exemption" }],
   });
   const render = (status: string) =>
     textOf(renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme", answers: [], canOpen: true, rows: [sub(status)], disclosures: [], names: { business: "B", firstName: "R" } })));

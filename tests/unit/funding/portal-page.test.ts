@@ -33,6 +33,8 @@ const reads = vi.hoisted(() => ({
   applications: [] as unknown[],
   statements: null as unknown,
   offerFees: [] as unknown[],
+  offers: [] as unknown[],
+  offerTerms: [] as unknown[],
 }));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
@@ -56,7 +58,7 @@ vi.mock("@/lib/sync/scoped-db", () => {
 });
 vi.mock("@/lib/vault/link", () => ({
   resolveDocumentLink: async () => ({ linkId: 1, clientId: 7, contactId: 3, opportunityId: 5, business: "Example Plumbing", timeZone: "America/Chicago" }),
-  linkView: async () => ({ business: "Example Plumbing", documents: reads.documents, authorizations: reads.authorizations, offers: [] }),
+  linkView: async () => ({ business: "Example Plumbing", documents: reads.documents, authorizations: reads.authorizations, offers: reads.offers }),
   portalView: async () => ({
     source: "online_application",
     application: { asked: reads.application, signed: reads.signed, answers: { legal_name: "Brightline Plumbing LLC" } },
@@ -74,6 +76,7 @@ vi.mock("@/lib/vault/link", () => ({
     applications: reads.applications,
     statements: reads.statements,
     offerFees: reads.offerFees,
+    offerTerms: reads.offerTerms,
   }),
 }));
 // Task F1-10, C460: step 5 shows the application's own words, which the sign route composes the same way (lane 1's composeApplication)
@@ -117,6 +120,8 @@ beforeEach(() => {
   reads.applications = [];
   reads.statements = null;
   reads.offerFees = [];
+  reads.offers = [];
+  reads.offerTerms = [];
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -302,4 +307,33 @@ test("a funded file asks no lender's item: Still needed and the closing count ke
   expect((funded?.file as { groups: unknown[] }).groups).toEqual([{ title: "We still need", requestIds: [1] }]);
   reads.file = { ...FILE, status: "open", stage: { key: "closing", kind: "open" } }; // still open: the lender's item is asked
   expect(((await linkPage())?.documents as { requestId: number }[]).map((d) => d.requestId)).toEqual([1, 2]);
+});
+
+// F2-2a (funding F-2 spec §9.2): the page joins the portal view's offer terms to the link's offers by id, in the client's zone: How often in
+// words, about a month, and a choice recorded on a call
+test("F2-2a: each offer's How often, monthly figure and call reach the cards by offer id", async () => {
+  const { offerView } = await import("@/lib/funding/offers");
+  const figures = {
+    amount_cents: 6_000_000, net_disbursed_cents: 5_880_000, total_repayment_cents: 7_920_000, term_months: null, payment_cents: 38_900, payment_frequency: null, fees_text: null,
+    prepayment_text: null, personal_guarantee: null, collateral_text: null, holdback_text: null, rate_text: null, expires_on: null, payoff_cents: null, lender_fees_cents: null,
+    payment_every: null,
+  };
+  reads.pack = "funding";
+  reads.offers = [
+    offerView({ ...figures, id: 4, lender: "Harbor", disclosure_document_id: null, client_choice: "accepted", expired: false }),
+    offerView({ ...figures, id: 9, lender: null, disclosure_document_id: null, client_choice: null, expired: false }),
+  ];
+  reads.offerTerms = [
+    { offerId: 4, every: "daily", chosenOnCall: true, chosenAt: "2026-11-07T03:30:00Z" },
+    { offerId: 9, every: "weekly", chosenOnCall: false, chosenAt: null },
+  ];
+  for (const file of [FILE, null]) {
+    reads.file = file;
+    reads.documents = [NEEDED];
+    const offers = (await linkPage())?.offers as { id: number; monthly: string | null; onCall: string | null }[];
+    expect(offers.map((o) => [o.id, o.monthly, o.onCall])).toEqual([
+      [4, "About $8,169 a month · payment × payments in an average month, an estimate", "You chose Harbor's offer on a call on Nov 6."], // Chicago's day
+      [9, "About $1,685.67 a month · payment × payments in an average month, an estimate", null],
+    ]);
+  }
 });

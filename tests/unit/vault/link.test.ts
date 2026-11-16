@@ -350,6 +350,27 @@ test("C470: portalView maps the statements' first and last month and their confi
 // by deal_mark_funded's order (noFeeReason on the offer's facts, then a fee consent in force naming a fee: no_fee_agreed), and when it is,
 // the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page. Fix round 1
 // (EN761, §13.2's "about $1,800 if $60,000 is funded", M6): each offer also gives its amount in cents, the worked example's base, or null.
+// F2-2a (funding F-2 spec §9.5): link_portal_view's offer_terms, per published offer the client sees: how often it is paid, whether its
+// choice was recorded on a call and when; only those fields, and none from an older answer
+test("F2-2a: portalView maps each offer's How often and a choice recorded on a call", async () => {
+  fake.ok("rpc.link_held_boxes", []);
+  fake.ok("rpc.link_portal_view", {
+    ...FILE_VIEW,
+    offer_terms: [
+      { offer_id: 41, payment_every: "daily", chosen_on_call: true, chosen_at: "2026-11-06T20:00:00+00:00", chosen_by: "11111111-1111-1111-1111-111111111111" },
+      { offer_id: 42, payment_every: null, chosen_on_call: false, chosen_at: null },
+    ],
+  });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerTerms).toEqual([
+    { offerId: 41, every: "daily", chosenOnCall: true, chosenAt: "2026-11-06T20:00:00+00:00" },
+    { offerId: 42, every: null, chosenOnCall: false, chosenAt: null },
+  ]);
+  for (const raw of [FILE_VIEW, null]) {
+    fake.ok("rpc.link_portal_view", raw);
+    expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerTerms).toEqual([]);
+  }
+});
+
 test("C477: portalView gives each offer's fee: billed with the agreed terms, or the reason there is none", async () => {
   fake.ok("rpc.link_held_boxes", []);
   const offer = (id: number, facts: Record<string, boolean> = {}, amount: number | null = 6_000_000) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, amount_cents: amount, ...facts });

@@ -30,6 +30,7 @@ const figures = (over: Partial<CardFigures> = {}): CardFigures => ({
   apr_bp: null,
   apr_basis: null,
   holdback_bp: null,
+  payment_every: null,
   ...over,
 });
 const said = (f: CardFigures) => {
@@ -72,7 +73,7 @@ describe("the rows", () => {
     ).toEqual([
       "Amount: $60,000",
       "Lender fees: $1,200 (as stated: Origination 2%)",
-      "Pays off current advance: $8,400",
+      "Pays off a current advance: $8,400", // C566 (1): the form's words
       "Total payback: $79,200",
       "Payment: $565.71 · each business day",
       "Term: 7 months (as stated: 140 business days)",
@@ -102,6 +103,19 @@ describe("the rows", () => {
     expect(said({ ...payoff, total_repayment_cents: 5_800_000 }).rows.at(-1)).toBe( // under zero
       `Total cost (computed): ${OFFER_WORDS.figuresDoNotAddUp}`,
     );
+  });
+
+  // F2-2a (spec §9.2): How often in words, with the monthly figure under the payment; the old free text shows until How often is set
+  test("F2-2a: the payment row: How often, and about a month under it", () => {
+    const row = (f: CardFigures) => said(f).rows.find((r) => r.startsWith("Payment:"));
+    expect(row(figures({ payment_cents: 38_900, payment_every: "daily", payment_frequency: null }))).toBe(
+      "Payment: $389 · Daily (business days) (About $8,169 a month · payment × payments in an average month, an estimate)",
+    );
+    expect(row(figures({ payment_cents: 38_900, payment_every: "weekly" }))).toBe( // How often set: it wins over the old words
+      "Payment: $389 · Weekly (About $1,685.67 a month · payment × payments in an average month, an estimate)",
+    );
+    expect(row(figures())).toBe("Payment: $565.71 · each business day"); // no How often yet: no monthly figure
+    expect(row(figures({ payment_cents: null, payment_every: "monthly", payment_frequency: null }))).toBe("Payment: Monthly");
   });
 
   test("an APR the lender states; a total cost it does not allow", () => {
@@ -164,7 +178,7 @@ test("F2-1 fix round 1: on the client's link, figures that do not add up show no
 
 test("F2-1 fix round 1: the staff screens keep §4's line", () => {
   expect(said(early).rows.at(-1)).toBe(`Total cost (computed): ${OFFER_WORDS.figuresDoNotAddUp}`); // the deal's offer cards
-  expect(comparisonRows([early], OFFER_WORDS.figuresDoNotAddUp, MONEY_WORDS.net).at(-1)!.values).toEqual([OFFER_WORDS.figuresDoNotAddUp]); // the submission's offer list
+  expect(comparisonRows([early], OFFER_WORDS.figuresDoNotAddUp, MONEY_WORDS.net, OFFER_WORDS.payoff).at(-1)!.values).toEqual([OFFER_WORDS.figuresDoNotAddUp]); // the submission's offer list
 });
 
 test("F2-1: offerView carries the fixed total cost to the client's link", () => {

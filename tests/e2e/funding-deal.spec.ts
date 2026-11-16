@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
+import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
 import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase } from "./helpers";
@@ -308,7 +309,17 @@ test.describe.serial("the funding deal page as a route", () => {
     // F2-1 (EN868, fix round 2): the offer form's net field, renamed, with its hint
     const recordSummary = offers.locator("summary", { hasText: "Record an offer: Third Lender (Demo)" });
     await recordSummary.click();
-    await expect(recordSummary.locator("xpath=..").getByLabel(MONEY_WORDS.net, { exact: true })).toHaveAccessibleDescription(MONEY_WORDS.netHint);
+    const form = recordSummary.locator("xpath=..");
+    const net = form.getByLabel(MONEY_WORDS.net, { exact: true });
+    await expect(net).toHaveAccessibleDescription(MONEY_WORDS.netHint); // the warning under it is empty
+    // C566 (2): the warning under the net describes the field too, once the figures do not add up ($58,800 + the $8,400 payoff > $60,000)
+    await form.getByLabel("Amount", { exact: true }).fill("60000");
+    await form.getByLabel(OFFER_WORDS.payoff, { exact: true }).fill("8400");
+    await form.getByLabel("Total repayment or purchased amount", { exact: true }).fill("81000");
+    await net.fill("58800");
+    await expect(net).toHaveAccessibleDescription(`${MONEY_WORDS.netHint} ${OFFER_WORDS.figuresDoNotAddUp}`);
+    await net.fill("50400");
+    await expect(net).toHaveAccessibleDescription(MONEY_WORDS.netHint);
     await recordSummary.click();
     expect(claimProblems(await page.getByRole("main").innerText())).toEqual([]);
     await noSideways(page);
