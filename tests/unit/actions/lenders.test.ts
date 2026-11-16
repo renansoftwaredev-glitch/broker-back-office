@@ -367,11 +367,12 @@ describe("the lender screens say words, never codes", () => {
     expect(words.find((t) => t.key === "ends_on")?.value).toBe("Sep 30, 2027");
   });
 
-  // F2-3 (spec §13): Mark funded reads this term as days from funding to the renewal check, not as the agreement's own renewal
+  // F2-3 (spec §13; fix round 1, EN877): Mark funded reads this term as days from funding to the renewal check, not as the agreement's own
+  // renewal; the hint says what Mark funded does today (F2-F moves it to §13's words)
   test("the renewal check term is named for what Mark funded uses it for, with its hint on the form", () => {
     const label = "Days after funding to check for a renewal";
     expect(AGREEMENT_TERMS.find((t) => t.key === "renewal_check_days")?.label).toBe(label);
-    expect(RENEWAL_CHECK_HINT).toBe("Used only when the funded offer has no payment schedule. It is not this agreement's own renewal.");
+    expect(RENEWAL_CHECK_HINT).toBe("Mark funded sets the client's renewal check this many days after the funding day. It is not this agreement's own renewal.");
     const form = textOf(renderToStaticMarkup(createElement(AgreementForm, { clientId: 1, lenderId: 2, agreement: null, programs: [], files: [] })));
     const at = form.indexOf(label);
     expect(at).toBeGreaterThan(-1);

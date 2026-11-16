@@ -324,6 +324,16 @@ describe("MoneySection's forms (fix round 1: FR53, M7)", () => {
     expect(section({ commission: { ...commission, returned_cents: 30_000, returned_on: "2026-12-01" } })).not.toContain(MONEY_WORDS.recordReturned);
   });
 
+  // F2-3 fix round 1 (EN877): the payout field is the running total, and its hint, tied to the field, says so
+  test("the payout field says it takes the whole amount paid so far", () => {
+    const markup = html();
+    const id = /<label for="([^"]+)"[^>]*>Total received so far<\/label>/.exec(markup)?.[1];
+    expect(id).toBeDefined();
+    const hint = "The whole amount the lender has paid on this commission, not only this payment.";
+    expect(markup).toMatch(new RegExp(`<input[^>]*aria-describedby="${id}-hint"[^>]*>`));
+    expect(markup).toContain(`<p id="${id}-hint" class="text-sm text-muted-foreground">${hint}</p>`);
+  });
+
   test("a void fee line offers no change", () => {
     expect(section()).toContain(MONEY_WORDS.editFee);
     expect(section({ fee: { ...fee, status: "paid" } })).toContain(MONEY_WORDS.editFee);
