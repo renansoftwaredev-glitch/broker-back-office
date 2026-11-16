@@ -55,6 +55,13 @@ export const TEST_OVERRIDES = {
   SIMPLER_GRANTS_BASE_URL: { vendor: "Simpler.Grants.gov", origins: ["https://api.simpler.grants.gov"] },
   // grant intelligence Task 17: SAM.gov's Assistance Listings API (federal programs), used when SAM_API_KEY is set
   SAM_BASE_URL: { vendor: "SAM.gov", origins: ["https://api.sam.gov"] },
+  // grant intelligence Phase 3 Task 2: the award sources (USAspending, NIH RePORTER, NSF) and California's open-data portal; official documents
+  // have no vendor origin (the fetcher of Task 7 sets its own origin and goes through the address guard)
+  USASPENDING_BASE_URL: { vendor: "USAspending", origins: ["https://api.usaspending.gov"] },
+  NIH_REPORTER_BASE_URL: { vendor: "NIH RePORTER", origins: ["https://api.reporter.nih.gov"] },
+  NSF_AWARDS_BASE_URL: { vendor: "NSF Awards", origins: ["https://api.nsf.gov"] },
+  CA_GRANTS_BASE_URL: { vendor: "California Grants Portal", origins: ["https://data.ca.gov"] },
+  GRANT_DOCS_BASE_URL: { vendor: "official grant documents", origins: [] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;
 export type OverrideName = keyof typeof TEST_OVERRIDES;
 

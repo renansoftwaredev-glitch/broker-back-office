@@ -3,7 +3,7 @@ import { APIConnectionError, APIError } from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { aiCostMicrocents, AI_PRICES_MICROCENTS_PER_TOKEN } from "@/lib/ai/prices";
 import { z } from "zod";
-import { AI_MODELS, AI_TIMEOUT_MS, AiError, aiBlocked, type AiFacts, DRAFT_MAX, REPLY_SMS_MAX, runAiStep, runAiStructured } from "@/lib/ai/step";
+import { AI_MODELS, AI_TIMEOUT_MS, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, AiError, aiBlocked, type AiFacts, DRAFT_MAX, REPLY_SMS_MAX, runAiStep, runAiStructured } from "@/lib/ai/step";
 import { AUTOPILOT_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { ENGINE_BUDGET_MS } from "@/lib/automation/run";
 import { KNOWLEDGE_BUDGET } from "@/lib/receptionist/knowledge-words";
@@ -503,5 +503,23 @@ describe("runAiStructured", () => {
     const failing = { beta: { messages: { create: vi.fn(async () => Promise.reject(new APIError(429, {}, "slow down", new Headers({ "retry-after": "3" })))) } } } as unknown as Anthropic;
     const error = (await runAiStructured({ kind: "outreach_draft", system: "s", input: "{}", schema, client: failing }).catch((e: unknown) => e)) as AiError;
     expect([error.code, error.status, error.retryAfterMs, error.retryable, error.message]).toEqual(["AI_HTTP_429", 429, 3_000, true, "AI_HTTP_429"]);
+  });
+});
+
+describe("Phase 3 grant research kinds", () => {
+  const kinds = ["grant_extract", "grant_support", "grant_infer", "grant_brief"] as const;
+  it("all run on claude-opus-5-5", () => {
+    for (const k of kinds) expect(AI_MODELS[k]).toBe("claude-opus-5-5");
+  });
+  it("token and time limits stay inside the SDK's non-streaming guard", () => {
+    for (const k of kinds) {
+      expect(GRANT_RESEARCH_MAX_TOKENS[k]).toBeLessThan(20_000);
+      expect(GRANT_RESEARCH_TIMEOUT_MS[k]).toBeLessThanOrEqual(240_000);
+    }
+  });
+  it("max tokens reach the model call", async () => {
+    const { client, create } = fake({ text: "{}" });
+    await runAiStructured({ kind: "grant_support", system: "s", input: "{}", schema: z.object({}), client });
+    expect((create.mock.calls[0]![0] as unknown as { max_tokens: number }).max_tokens).toBe(GRANT_RESEARCH_MAX_TOKENS.grant_support);
   });
 });

@@ -7,7 +7,8 @@ import type { Database, Json } from "@/lib/database.types";
 
 export type Admin = SupabaseClient<Database>; // the service-role client the route hands in, as the sync worker's
 
-export type GrantJobKind = "sync_grants_gov" | "sync_sam" | "fetch_detail" | "extract_document" | "expire_facts" | "recheck";
+export type GrantJobKind = "sync_grants_gov" | "sync_sam" | "fetch_detail" | "extract_document" | "expire_facts" | "recheck"
+  | "fetch_official_document" | "extract_section" | "infer_profile" | "build_brief" | "sync_awards" | "sync_ca_portal";
 export type GrantJob = { id: number; kind: GrantJobKind; payload: Record<string, unknown>; client_id: number | null; attempts: number };
 
 /** A handler's failure. `retryable` false fails the job at once; `retryAfterMs` (a 429's Retry-After) replaces the backoff. */

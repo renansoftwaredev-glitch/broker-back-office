@@ -33,6 +33,11 @@ export default defineConfig({
       SIMPLER_GRANTS_API_KEY: "", // a key in the terminal must never switch a test to the Simpler backend
       SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9", // grants Task 16: same for the Simpler backend (fixtures built from the docs)
       SAM_BASE_URL: "http://127.0.0.1:9", // grants Task 17: and SAM.gov (fixture built from the docs)
+      USASPENDING_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      NIH_REPORTER_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      NSF_AWARDS_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      CA_GRANTS_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      GRANT_DOCS_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
       SAM_API_KEY: "", // a key in the terminal must never reach a test
     },
   },

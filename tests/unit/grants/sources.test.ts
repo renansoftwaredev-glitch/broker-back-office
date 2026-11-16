@@ -12,6 +12,10 @@ describe("originFor", () => {
     ["GRANTS_GOV_BASE_URL", "https://api.grants.gov"],
     ["SIMPLER_GRANTS_BASE_URL", "https://api.simpler.grants.gov"],
     ["SAM_BASE_URL", "https://api.sam.gov"],
+    ["USASPENDING_BASE_URL", "https://api.usaspending.gov"],
+    ["NIH_REPORTER_BASE_URL", "https://api.reporter.nih.gov"],
+    ["NSF_AWARDS_BASE_URL", "https://api.nsf.gov"],
+    ["CA_GRANTS_BASE_URL", "https://data.ca.gov"],
   ] as const)("%s unset: live, from %s", (name, vendor) => {
     vi.stubEnv(name, "");
     expect(originFor(name)).toEqual({ data_origin: "live", retrieved_from: vendor });
@@ -20,6 +24,11 @@ describe("originFor", () => {
   it("the vendor's own origin (a trailing slash or spaces are trimmed): live", () => {
     vi.stubEnv("GRANTS_GOV_BASE_URL", " https://api.grants.gov/ ");
     expect(originFor("GRANTS_GOV_BASE_URL")).toEqual({ data_origin: "live", retrieved_from: "https://api.grants.gov" });
+  });
+
+  it("a Phase 3 source pointed at a mock: simulated", () => {
+    vi.stubEnv("USASPENDING_BASE_URL", "http://127.0.0.1:54321");
+    expect(originFor("USASPENDING_BASE_URL")).toEqual({ data_origin: "simulated", retrieved_from: "http://127.0.0.1:54321" });
   });
 
   it("a mock: simulated, with the mock's origin", () => {

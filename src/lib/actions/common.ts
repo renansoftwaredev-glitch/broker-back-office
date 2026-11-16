@@ -426,6 +426,25 @@ export const CODE_MESSAGES: Record<string, string> = {
   // fix wave C (L5): staff's fourth Try again on one document in a UTC day (grant_document_retry); owners and admins are not capped
   GR028: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow.",
   // residual E1: grant_check_save (service role only) refuses an Eligible check the engine could not have reached
+  // grant intelligence Phase 3 (ruling P3-12)
+  GR029: "This source has not been approved for use yet. The platform owner approves it on the Sources page.",
+  GR030: "Only the platform owner can do this.",
+  GR031: "These words were not found in the official document. Copy the sentence exactly as it is written.",
+  GR032: "This item has no recorded licence, so its text cannot be stored or used.",
+  GR033: "This research changed after the review was saved. Open it again before approving.",
+  GR034: "This customer is not eligible for this grant, so strategy work cannot start.",
+  GR035: "This brief is out of date. Build it again before approving it.",
+  GR036: "This brief cannot be approved as Proceed yet. The page lists what is still open.",
+  GR037: "Tell the client that this grant may pay for our services, and record it, before this step.",
+  GR038: "A second person must review this before it goes to the client.",
+  GR039: "A program can be marked open only with its official page, the sentence that says it is open, and the date you saw it.",
+  GR040: "Record who confirmed this, and how, before going on.",
+  GR041: "Reviewer comments are kept but not read. Reading them needs the client's signed permission and is not switched on yet.",
+  GR042: "This page may not be checked automatically (its robots file or terms say so). Check it by hand.",
+  GR043: "This funder does not accept applications written by AI. Strategy, outlines and review are available; drafting sections is not.",
+  GR044: "Remove the promise or the odds. We never promise an award or state a chance of winning.",
+  GR045: "This item was reported by another site. Check it on the official page before it is used.",
+  GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
   GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
 };
 

@@ -11,8 +11,8 @@ import { failureCode } from "@/lib/sync/worker";
 import type { CloseDefault } from "./connectors/normalized";
 import { type Admin, JobError } from "./jobs/queue";
 
-export type SourceKey = "grants_gov" | "sam_listings";
-type OriginVar = "GRANTS_GOV_BASE_URL" | "SIMPLER_GRANTS_BASE_URL" | "SAM_BASE_URL";
+export type SourceKey = "grants_gov" | "sam_listings" | "ca_grants_portal" | "usaspending" | "nih_reporter" | "nsf_awards" | "official_documents";
+type OriginVar = "GRANTS_GOV_BASE_URL" | "SIMPLER_GRANTS_BASE_URL" | "SAM_BASE_URL" | "USASPENDING_BASE_URL" | "NIH_REPORTER_BASE_URL" | "NSF_AWARDS_BASE_URL" | "CA_GRANTS_BASE_URL";
 export type Origin = { data_origin: "live" | "simulated"; retrieved_from: string };
 
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);

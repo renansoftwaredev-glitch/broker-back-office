@@ -23,3 +23,28 @@ test("Task 13's codes say exactly what global-constraints.md says", () => {
   expect(CODE_MESSAGES.GR012).toBe("Approve or reject each staff rule on this grant before approving the review.");
   expect(CODE_MESSAGES.GR013).toBe("This grant changed after the review was saved. Save the review again before approving it.");
 });
+
+test("Phase 3's codes say exactly what the Phase 3 global constraints say", () => {
+  const words: Record<string, string> = {
+    GR029: "This source has not been approved for use yet. The platform owner approves it on the Sources page.",
+    GR030: "Only the platform owner can do this.",
+    GR031: "These words were not found in the official document. Copy the sentence exactly as it is written.",
+    GR032: "This item has no recorded licence, so its text cannot be stored or used.",
+    GR033: "This research changed after the review was saved. Open it again before approving.",
+    GR034: "This customer is not eligible for this grant, so strategy work cannot start.",
+    GR035: "This brief is out of date. Build it again before approving it.",
+    GR036: "This brief cannot be approved as Proceed yet. The page lists what is still open.",
+    GR037: "Tell the client that this grant may pay for our services, and record it, before this step.",
+    GR038: "A second person must review this before it goes to the client.",
+    GR039: "A program can be marked open only with its official page, the sentence that says it is open, and the date you saw it.",
+    GR040: "Record who confirmed this, and how, before going on.",
+    GR041: "Reviewer comments are kept but not read. Reading them needs the client's signed permission and is not switched on yet.",
+    GR042: "This page may not be checked automatically (its robots file or terms say so). Check it by hand.",
+    GR043: "This funder does not accept applications written by AI. Strategy, outlines and review are available; drafting sections is not.",
+    GR044: "Remove the promise or the odds. We never promise an award or state a chance of winning.",
+    GR045: "This item was reported by another site. Check it on the official page before it is used.",
+    GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
+    GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
+  };
+  for (const [code, text] of Object.entries(words)) expect(CODE_MESSAGES[code], code).toBe(text);
+});

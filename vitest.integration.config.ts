@@ -43,6 +43,11 @@ export default defineConfig({
       SIMPLER_GRANTS_API_KEY: "", // .env.local or the terminal may hold Renan's key: tests use the legacy backend unless one sets its own
       SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9", // grants Task 16: and no test reaches Simpler.Grants.gov either
       SAM_BASE_URL: "http://127.0.0.1:9", // grants Task 17: nor SAM.gov
+      USASPENDING_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      NIH_REPORTER_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      NSF_AWARDS_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      CA_GRANTS_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
+      GRANT_DOCS_BASE_URL: "http://127.0.0.1:9", // grants Phase 3: no test reaches a real source
       SAM_API_KEY: "", // .env.local or the terminal may hold Renan's key: no integration test uses it
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",
