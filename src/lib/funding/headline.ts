@@ -6,7 +6,7 @@ import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { type FeeFigures, owedCents } from "./money";
 import type { ClientStatus, Phase } from "./phases";
-import { type WatchRow, WATCH_WORDS, watchLine } from "./watch";
+import { fundedWith, type WatchRow, WATCH_WORDS, watchLine } from "./watch";
 
 export type HeadlineOffer = {
   lender: string;
@@ -275,6 +275,7 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
   const done = f.documents.items.filter((i) => i.accepted).map((i) => i.title);
   const toCome = f.documents.items.filter((i) => !i.accepted).map((i) => i.title);
   const lost = f.phase === null;
+  const elsewhere = f.lost?.watch ? fundedWith(f.lost.watch) : null; // EN921 (M2): the watch made the fee line
   const shown = f.offers.filter((o) => o.published && !o.offLink).length;
   const waiting = unpublished(f).length;
   const signed = f.grants.map((g, i) => (i === 0 ? g.label.charAt(0).toLowerCase() + g.label.slice(1) : g.label.toLowerCase()));
@@ -339,12 +340,14 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
       passed: "Passed with no offer on the link",
     },
     funded: {
-      stop: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}` : lost ? "Closed before funding" : `After ${who}'s pick and closing`,
+      stop: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}` : (elsewhere ?? (lost ? "Closed before funding" : `After ${who}'s pick and closing`)),
       folded: f.fundedOn
         ? `Funded ${dayWords(f.fundedOn)}.`
-        : lost
-          ? "Closed before funding."
-          : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
+        : elsewhere
+          ? `${elsewhere}.`
+          : lost
+            ? "Closed before funding."
+            : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
       opens: lost ? null : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
       passed: null, // the last phase: never behind another
     },

@@ -507,6 +507,15 @@ describe("F2-E: the lost headline, the watch and the growth card", () => {
     );
   });
 
+  test("EN921 (M2): the Funded phase names a watch fee's lender and day, on the route and folded", () => {
+    const elsewhere = { ...WATCH, outcome: "funded_elsewhere" as const, outcome_lender: "Harbor", outcome_on: "2027-02-02", fee_id: 9 };
+    expect(phaseLines(lost({ byClient: false, watch: elsewhere, growth: null })).funded).toMatchObject({
+      stop: "Funded with Harbor on Feb 2, 2027 (120-day watch)",
+      folded: "Funded with Harbor on Feb 2, 2027 (120-day watch).",
+    });
+    expect(phaseLines(lost({ byClient: false, watch: WATCH, growth: null })).funded).toMatchObject({ stop: "Closed before funding", folded: "Closed before funding." });
+  });
+
   test("a watch whose lenders all declined since it opened names none", () =>
     expect(said(lost({ byClient: false, watch: { ...WATCH, lenders: [] }, growth: null })).sentence).toBe("Closed: Changed Mind. Watching until Mar 30, 2027."));
 
