@@ -1,0 +1,188 @@
+"use client";
+
+import { CircleAlert, CircleCheck } from "lucide-react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { Modal } from "@/components/calendars/shared";
+import { FormError, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
+import { packageSubmissions } from "@/lib/actions/submissions";
+import {
+  channelWords, MATCH_WORDS, type MatchRow, PACKAGE_CHANNEL_LABELS, PACKAGE_CHANNELS, PACKAGE_WORDS, type PackageChannel, pressRows, SEND_WORDS,
+} from "@/lib/funding/submissions";
+
+const box = "size-4 shrink-0 accent-primary";
+const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
+
+export type PressLine = { lenderId: number; name: string; channel: PackageChannel; id: number | null; problems: string[] }; // id: the package
+
+// F2-2b (F-2 spec §9.3): the several-lenders dialog. The deal's product; each ticked lender with its channel (its own first) and, for a
+// card, its issuer; one stacking tick when any lender needs it (pressRows); Package. The server checks and packages each lender on its
+// own (packageSubmissions), and the dialog turns into the result: how many were packaged, each one's channel with Open the package, each
+// refusal in words, and the next step. `rows`: the lenders ticked at the press. `refreshing`: the page is still reading the new packages
+// in, so Open the package waits. `onPackaged`: the lenders packaged. `onOpen`: a package's submission, to open in its row.
+export function PackageLendersDialog({ dialog, opportunityId, product, card, rows, refreshing, onPackaged, onOpen, onClose }: {
+  dialog: RefObject<HTMLDialogElement | null>;
+  opportunityId: number;
+  product: string;
+  card: boolean;
+  rows: MatchRow[];
+  refreshing: boolean;
+  onPackaged: (lenderIds: number[]) => void;
+  onOpen: (submissionId: number) => void;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const { rows: ordered, stacking } = pressRows(rows);
+  const [ackError, setAckError] = useState<string | null>(null);
+  const [lines, setLines] = useState<PressLine[] | null>(null);
+  const ackRef = useRef<HTMLInputElement>(null);
+  const close = () => dialog.current?.close();
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const ack = data.get(`${id}-ack`) === "on";
+    setAckError(null);
+    if (stacking.length > 0 && !ack) {
+      setAckError(SEND_WORDS.ackNeeded);
+      ackRef.current?.focus();
+      return;
+    }
+    const lenders = ordered.map((r) => ({
+      lender_id: r.lenderId,
+      channel: String(data.get(`${id}-${r.lenderId}-channel`) ?? r.channel) as PackageChannel,
+      issuer: card ? String(data.get(`${id}-${r.lenderId}-issuer`) ?? "") : null,
+    }));
+    const done = await submit(() => packageSubmissions({ opportunity_id: opportunityId, product, card, stacking_ack: ack, lenders }));
+    if (!done) return;
+    setLines(
+      ordered.map((r, i) => {
+        const result = done.results.find((x) => x.lender_id === r.lenderId);
+        return { lenderId: r.lenderId, name: r.name, channel: lenders[i]!.channel, id: result?.id ?? null, problems: result?.problems ?? [] };
+      }),
+    );
+    onPackaged(done.results.flatMap((x) => (x.id === null ? [] : [x.lender_id])));
+  }
+
+  return (
+    <Modal dialog={dialog} title={SEND_WORDS.press(rows.length)} sub={SEND_WORDS.product(product)} busy={busy} onClose={onClose}>
+      {lines ? (
+        <PressResults lines={lines} refreshing={refreshing} onOpen={onOpen} onClose={close} />
+      ) : (
+        <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
+          <p className="meta">{SEND_WORDS.lead}</p>
+          <ul className="flex flex-col rounded-md border">
+            {ordered.map((r, i) => (
+              <li key={r.lenderId} className="border-t px-4 py-3 first:border-t-0">
+                <fieldset className="flex min-w-0 flex-col gap-2">
+                  <legend className="text-sm font-medium break-words">{r.name}</legend>
+                  <div className="flex flex-wrap gap-x-5">
+                    {PACKAGE_CHANNELS.map((channel) => (
+                      <label key={channel} className={choice}>
+                        <input type="radio" name={`${id}-${r.lenderId}-channel`} value={channel} defaultChecked={channel === r.channel} className={box} />
+                        {PACKAGE_CHANNEL_LABELS[channel]}
+                      </label>
+                    ))}
+                  </div>
+                  {card && (
+                    <TextField label={MATCH_WORDS.issuer} id={`${id}-${r.lenderId}-issuer`} maxLength={120} hint={MATCH_WORDS.issuerHint} error={fieldErrors[`lenders.${i}.issuer`]} />
+                  )}
+                </fieldset>
+              </li>
+            ))}
+          </ul>
+          {stacking.length > 0 && (
+            <div className="flex flex-col gap-1 text-sm">
+              {stacking.map((line) => (
+                <p key={line}>{`${MATCH_WORDS.stacking}: ${line}`}</p>
+              ))}
+              <label className={choice}>
+                <input
+                  ref={ackRef}
+                  type="checkbox"
+                  name={`${id}-ack`}
+                  aria-invalid={ackError ? true : undefined}
+                  aria-describedby={ackError ? `${id}-ack-error` : undefined}
+                  className={box}
+                />
+                {MATCH_WORDS.acknowledge}
+              </label>
+              <FormError id={`${id}-ack-error`} message={ackError} />
+            </div>
+          )}
+          <FormError id={`${id}-error`} message={fieldErrors.lenders ?? (Object.keys(fieldErrors).length > 0 ? null : error)} />
+          <div className="flex flex-wrap gap-3 max-md:flex-col">
+            <Button type="submit" disabled={busy} className="max-md:h-11">
+              {SEND_WORDS.package}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={close} className="max-md:h-11">
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
+// The press's result, the one list the person works from: which lenders were packaged and how each goes (Open the package), which were
+// not and why, in words, and the next step. Its heading takes focus when it shows.
+export function PressResults({ lines, refreshing, onOpen, onClose }: { lines: PressLine[]; refreshing: boolean; onOpen: (submissionId: number) => void; onClose: () => void }) {
+  const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  const made = lines.filter((l) => l.id !== null).length;
+  return (
+    <section aria-labelledby={`${id}-made`} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
+      <h3 ref={heading} id={`${id}-made`} tabIndex={-1} className="font-heading text-lg leading-6 font-semibold">
+        {SEND_WORDS.made(made, lines.length)}
+      </h3>
+      <ul className="flex flex-col rounded-md border text-sm">
+        {lines.map((l) => (
+          <li key={l.lenderId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-4 py-3 first:border-t-0">
+            <p className="flex min-w-0 items-start gap-2">
+              {l.id === null ? (
+                <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+              ) : (
+                <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
+              )}
+              <span className="min-w-0 break-words">
+                <span className="font-medium">{l.name}</span>
+                {l.id === null ? ` · ${SEND_WORDS.notPackaged}:` : ` · ${channelWords(l.channel)}`}
+              </span>
+            </p>
+            {l.id === null && (
+              <ul className="w-full list-disc pl-11 break-words">
+                {l.problems.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            )}
+            {l.id !== null && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={refreshing}
+                onClick={() => onOpen(l.id!)}
+                aria-label={`${PACKAGE_WORDS.open}: ${l.name}`}
+                className="max-md:h-11 max-md:w-full"
+              >
+                {PACKAGE_WORDS.open}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {made > 0 && <p className="text-sm">{SEND_WORDS.next}</p>}
+      {made < lines.length && <p className="meta">{SEND_WORDS.fix}</p>}
+      <div>
+        <Button type="button" variant="outline" onClick={onClose} className="max-md:h-11 max-md:w-full">
+          {SEND_WORDS.close}
+        </Button>
+      </div>
+    </section>
+  );
+}

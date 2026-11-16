@@ -43,7 +43,7 @@ import { matchLenders } from "@/lib/funding/match";
 import { feeFigures, markFundedState, MONEY_WORDS } from "@/lib/funding/money";
 import { choiceAction, clocks, declineWords, NO_DISCLOSURE_WORDS, OFFER_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
-import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
+import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments, signedCopies, unsignedOwners } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { loadDealLenders } from "@/lib/data/lenders";
 import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
@@ -109,11 +109,12 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
 // signing requests (C433, C428), the contact's consents and Do not disturb from F1-1's loader (C414; F1-2g gave it dnd, so the page reads
 // no contact_dnd of its own: Task F1-10, EN729), the items the deal's vault holds (C463: deal_items_held, item keys only, whatever the
 // member's own vault grant), and with the vault grant the reader's rows (row-level security gives anyone else none, G1); with the money
-// grant the commission rules. Each through the member's own session.
-async function fundingData(supabase: Supabase, client: { id: number; name: string }, dealId: number, contactId: number | null, vault: boolean, money: boolean) {
+// grant the commission rules. Each through the member's own session. F2-2b (F-2 spec §9.3): the signed application copies every package
+// lists, and the deal's contact and its company's other contacts, for the 20%+ owners who have not signed.
+async function fundingData(supabase: Supabase, client: { id: number; name: string }, dealId: number, contactId: number | null, companyId: number | null, vault: boolean, money: boolean) {
   const clientId = client.id;
   const mine = { client_id: clientId };
-  const [stated, stips, waiting, broker, location, applications, consents, held, reader, rules] = await Promise.all([
+  const [stated, stips, waiting, broker, location, applications, consents, held, reader, rules, people] = await Promise.all([
     supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp").match({ ...mine, opportunity_id: dealId }),
     supabase.from("submission_stips").select("id, submission_id, item_key, phase, title, due_on, status, submissions!inner(opportunity_id)").match({ ...mine, "submissions.opportunity_id": dealId }).order("id"),
     supabase.from("client_messages").select("id, template, approved_at, due_at, item_keys").match({ ...mine, opportunity_id: dealId, status: "queued", approval: "person" }).order("id"),
@@ -121,7 +122,7 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
     supabase.from("locations").select("phone").match(mine).order("id").limit(1).maybeSingle(),
     supabase
       .from("signing_requests")
-      .select("id, status, signed_at, sent_by, sent_at, contact_id, created_at, signing_signers(contact_id, status)")
+      .select("id, status, signed_at, sent_by, sent_at, contact_id, created_at, signed_document_id, signing_signers(contact_id, status, name)")
       .match({ ...mine, opportunity_id: dealId, purpose: "funding_application" })
       .order("id"),
     contactId === null ? null : loadFundingConsents(supabase, clientId, contactId),
@@ -135,7 +136,16 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
         ])
       : null,
     money ? supabase.from("lender_agreements").select("lender_id, extra_client_fee_allowed, lender_commission_rules(product, rate_bp, basis)").match({ ...mine, status: "active" }) : null,
+    contactId === null
+      ? null
+      : supabase
+          .from("contacts")
+          .select("id, first_name, last_name, email, phone, custom")
+          .match(mine)
+          .or(companyId === null ? `id.eq.${contactId}` : `id.eq.${contactId},company_id.eq.${companyId}`)
+          .order("id"),
   ]);
+  const signing = rows(applications, "load the application");
   return {
     stated: rows(stated, "load the offers' figures"),
     stips: rows(stips, "load the conditions"),
@@ -144,7 +154,9 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
       const b = row(broker, "load the broker profile");
       return fundingFooter({ clientName: client.name, legalName: b?.legal_name ?? null, dba: b?.dba ?? null, address: b?.address ?? null, phone: b?.phone ?? null, locationPhone: row(location, "load the business's phone")?.phone ?? null });
     })(),
-    applications: rows(applications, "load the application"),
+    applications: signing,
+    signedCopies: signedCopies(signing),
+    unsigned: people ? unsignedOwners(rows(people, "load the owners"), signing) : null,
     consents,
     dnd: consents?.dnd ?? false,
     held: rows(held, "load what the deal's vault holds"),
@@ -192,7 +204,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase
       .from("opportunities")
       .select(
-        "id, name, value_cents, status, closed_at, created_at, stage_entered_at, custom, pipeline_id, stage_id, contact_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone, custom), companies(name)",
+        "id, name, value_cents, status, closed_at, created_at, stage_entered_at, custom, pipeline_id, stage_id, contact_id, company_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone, custom), companies(name)",
       )
       .match({ ...mine, id })
       .maybeSingle(),
@@ -307,7 +319,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           .limit(1)
       : null,
     // the funding deal page's new data (F1-6b), the contact line's consent from F1-1's loader among it (C414)
-    lenderDeal && powersP ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, p.vault, p.money)) : null,
+    lenderDeal && powersP ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, deal.company_id, p.vault, p.money)) : null,
   ]);
   const creditDeal = creditRows ? (rows(creditRows, "load the business credit deal")[0]?.id ?? null) : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -346,7 +358,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const matches = matchLenders(facts, lenders);
   const matchList = matchRows(
     matches,
-    new Map(lenders.map((l) => [l.id, { channel: l.channel, hasActiveAgreement: l.hasActiveAgreement, joinHref: l.status === "prospect" && l.programKey ? programHref(clientId, l.programKey) : null }])),
+    new Map(
+      lenders.map((l) => [
+        l.id,
+        { channel: l.channel, hasActiveAgreement: l.hasActiveAgreement, joinHref: l.status === "prospect" && l.programKey ? programHref(clientId, l.programKey) : null, bansDoubleFunding: l.bans_double_funding },
+      ]),
+    ),
     submissions,
   );
   const business = one(deal.companies)?.name ?? (contact ? contactName(contact) : deal.name);
@@ -365,8 +382,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     status: s.status,
     packaged: when(s.packaged_at),
     sent: s.submitted_at ? when(s.submitted_at) : null,
-    // a package by portal or email; no other channel is packaged here (an API one is not shown)
-    pack: s.status === "packaged" && (s.channel === "portal" || s.channel === "email") ? packageDocuments(documents, requiredDocuments(lenders, s.lender_id, s.product)) : null,
+    // a package by portal or email; no other channel is packaged here (an API one is not shown). F2-2b: with each signed application copy,
+    // and the 20%+ owners who have not signed
+    pack:
+      s.status === "packaged" && (s.channel === "portal" || s.channel === "email")
+        ? { ...packageDocuments(documents, requiredDocuments(lenders, s.lender_id, s.product), funding?.signedCopies), unsigned: funding?.unsigned ?? null }
+        : null,
     decline: declineWords(s.decline_code),
     clocks: clocks(s, now),
     stips: s.submission_stips.map(({ document_requests, ...t }) => ({ ...t, deletable: document_requests.every(stipDeletable) })),
