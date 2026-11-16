@@ -59,7 +59,10 @@ test("F2-F: the next step (G1): email once due, else confirm the balance; the re
   expect(renewalStep({ ...STEP, renewal: { id: 9, name: "Renewal: Acme" } })).toEqual({ primary: "open", next: "Renewal started as a new deal.", why: null });
   // personal funding: no renewal email and no renewal deal (G5), only the balance
   expect(renewalStep({ ...STEP, business: false })).toEqual({ primary: "confirm", next: null, why: null });
-  expect(renewalStep({ ...STEP, due: false, checkOn: null, paid: BASE }).next).toBe("Confirm the balance with Harbor next.");
+  // the headline says the balance step only once the check is within HQ's 30 days (none without a check day); the block always shows why
+  expect(renewalStep({ ...STEP, due: false, checkOn: null, paid: BASE })).toEqual({ primary: "confirm", next: null, why: "Confirm the balance with Harbor first." });
+  expect(renewalStep({ ...STEP, due: false, paid: BASE, today: "2027-02-01" }).next).toBeNull();
+  expect(renewalStep({ ...STEP, due: false, paid: BASE, today: "2027-02-02" }).next).toBe("Renewal check Mar 4, 2027: confirm the balance with Harbor first.");
 });
 
 test("F2-F: every word passes the claims check (G6), and F2-3's hint now says when the agreement's days are used (§13)", () => {

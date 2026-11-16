@@ -8,6 +8,8 @@ import { addDays } from "@/lib/time";
 
 /** C569 [A]: a balance the lender confirmed counts for the renewal email this many days. */
 export const CONFIRMED_DAYS = 30;
+// Funding HQ lists a renewal check from this many days ahead [A] (funding_hq_route); the headline names the step from then too
+const HQ_DAYS_AHEAD = 30;
 
 /** paid × 10000 over the payback, half up (G3); null without a payback above 0. SQL twin: private.paid_down_bp, pinned by paid-down.json. */
 export function paidDownBp(paid: number | null, payback: number | null): number | null {
@@ -86,7 +88,8 @@ const EMAIL_WHY: Record<Exclude<EmailState, "ok">, (who: string) => string> = {
 /**
  * The renewal's next step (G1), for the block's primary button and the funded headline: once a renewal deal names the file, open it; once
  * the renewal is due (C569), email the contact (or call, with why the email cannot go); else confirm the balance with the lender, with
- * why the email waits (a balance confirmed in the last 30 days under 50%: ask again later). Personal funding gets neither email nor a
+ * why the email waits (a balance confirmed in the last 30 days under 50%: ask again later); the headline says that step only once the
+ * renewal check is within HQ's 30 days, so a file just funded is not told to call the lender. Personal funding gets neither email nor a
  * renewal deal (G5): only the balance. Our funding's row missing (a file funded before F2-D): Start the renewal only.
  */
 export function renewalStep(s: {
@@ -110,9 +113,7 @@ export function renewalStep(s: {
       : { primary: "start", next: `Call ${who} about a renewal next.`, why: EMAIL_WHY[s.email](who) };
   }
   const recent = s.paid.basis === "confirmed" && s.paid.as_of >= addDays(s.today, -CONFIRMED_DAYS);
-  const day = s.checkOn ? dayWords(s.checkOn) : null;
-  if (recent) {
-    return { primary: "confirm", next: day ? `Renewal check ${day}: ask ${s.lender} for the balance again then.` : `Ask ${s.lender} for the balance again later.`, why: RENEWAL_WORDS.under(s.lender) };
-  }
-  return { primary: "confirm", next: day ? `Renewal check ${day}: confirm the balance with ${s.lender} first.` : `Confirm the balance with ${s.lender} next.`, why: RENEWAL_WORDS.confirmFirst(s.lender) };
+  const day = s.checkOn !== null && s.checkOn <= addDays(s.today, HQ_DAYS_AHEAD) ? dayWords(s.checkOn) : null;
+  if (recent) return { primary: "confirm", next: day && `Renewal check ${day}: ask ${s.lender} for the balance again then.`, why: RENEWAL_WORDS.under(s.lender) };
+  return { primary: "confirm", next: day && `Renewal check ${day}: confirm the balance with ${s.lender} first.`, why: RENEWAL_WORDS.confirmFirst(s.lender) };
 }
