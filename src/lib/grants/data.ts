@@ -588,3 +588,65 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     operator,
   };
 }
+
+// ---------------------------------------------------------------- Phase 3 Task 8: the Knowledge page
+
+export type KnowledgeItemView = {
+  id: number;
+  title: string;
+  versionLabel: string | null;
+  docType: string;
+  scope: string;
+  funder: string | null;
+  publisher: string | null;
+  sourceUrl: string | null;
+  mirrorUrl: string | null;
+  summaryNote: string | null;
+  licenceStatus: string;
+  reviewed: boolean;
+  revoked: boolean;
+  expired: boolean;
+  supersededBy: string | null; // the replacing item's title
+  ownerAgencyId: number | null; // null: shared
+  retrievedAt: string | null; // the current version's
+  lastCheckedAt: string | null;
+  lastCheckCode: string | null;
+  dataOrigin: string;
+};
+
+export const KNOWLEDGE_LIST_MAX = 100;
+
+// Spec §16.1: the items the caller reads (shared ones and their agency's, row-level security), those without a licence check first, then the
+// newest reviewed, at most KNOWLEDGE_LIST_MAX, with how many there are; the funders for the filters and the add form; and whether the caller
+// is the platform owner, who alone adds and reviews shared items (GR030).
+export async function loadKnowledgeView(supabase: Supabase, today = new Date().toISOString().slice(0, 10)) {
+  const [found, funders, operator] = await Promise.all([
+    supabase
+      .from("grant_knowledge_items")
+      .select(
+        "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)",
+        { count: "exact" },
+      )
+      .order("reviewed_at", { ascending: false, nullsFirst: true })
+      .order("id", { ascending: false })
+      .limit(KNOWLEDGE_LIST_MAX)
+      .then((r) => ({ items: rows(r, "load the knowledge items"), total: r.count ?? 0 })),
+    supabase.from("grant_funders").select("id, name").order("name").order("id").then((r) => rows(r, "load the funders")),
+    supabase.rpc("is_platform_owner").then(({ data, error }) => {
+      if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);
+      return data === true;
+    }),
+  ]);
+  return {
+    items: found.items.map((i): KnowledgeItemView => ({
+      id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, scope: i.scope, funder: one(i.funder)?.name ?? null, publisher: i.publisher,
+      sourceUrl: i.source_url, mirrorUrl: i.mirror_url, summaryNote: i.summary_note, licenceStatus: i.licence_status, reviewed: i.reviewed_at !== null,
+      revoked: i.revoked_at !== null, expired: i.licence_expires_on !== null && i.licence_expires_on < today, supersededBy: one(i.replacement)?.title ?? null,
+      ownerAgencyId: i.owner_agency_id, retrievedAt: one(i.version)?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code,
+      dataOrigin: i.data_origin,
+    })),
+    total: found.total,
+    funders,
+    operator,
+  };
+}

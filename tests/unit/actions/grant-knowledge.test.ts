@@ -1,0 +1,122 @@
+// Phase 3 Task 8 (spec §7.2, §15.6): the Knowledge page's actions. Each refusal is read by its code; a recorded licence check and Check again
+// queue the item's fetch (fetch_official_document, dedupe fetch_doc:<id>) only after the member's own session wrote or read it.
+import { beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+vi.mock("next/cache", () => ({ refresh: () => undefined }));
+vi.mock("@/lib/grants/jobs/queue", () => ({ enqueueGrantJob: vi.fn(async () => 41) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: vi.fn(() => "service-role") }));
+
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { addKnowledgeItem, recheckKnowledgeItem, reviewKnowledgeItem } from "@/lib/actions/grant-knowledge";
+import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
+import { failure, fake } from "./fake-supabase";
+
+const queue = vi.mocked(enqueueGrantJob);
+const ADD = { client_id: 7, title: "Uniform guidance", source_url: "https://www.ecfr.gov/current/title-2", doc_type: "regulation", scope: "global" as const, evidence_label: "verified" as const };
+const PUBLIC_DOMAIN = { client_id: 7, id: 5, licence_status: "public_domain_us_gov" as const, evidence_label: "verified" as const, licence_basis: "17 U.S.C. 105; federal notice from www.ecfr.gov" };
+
+beforeEach(() => {
+  fake.reset();
+  queue.mockClear();
+  queue.mockResolvedValue(41);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.allModulesOn(7);
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("grant_knowledge_items.select", { id: 5, source_url: "https://www.ecfr.gov/current/title-2", licence_status: "public_domain_us_gov" });
+});
+
+test("addKnowledgeItem: the client's agency, the address as the tables store it, and its re-check interval", async () => {
+  fake.ok("rpc.grant_knowledge_item_add", 5);
+  expect(await addKnowledgeItem({ ...ADD, assistance_listings: "10.080, 93.123" })).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("rpc.grant_knowledge_item_add").payload).toEqual({
+    p: {
+      agency_id: 3, scope: "global", funder_id: null, doc_type: "regulation", title: "Uniform guidance", source_url: "https://www.ecfr.gov/current/title-2",
+      publisher: null, version_label: null, assistance_listings: ["10.080", "93.123"], summary_note: null, evidence_label: "verified", mirror_url: null,
+      freshness_days: 180,
+    },
+  });
+  fake.reset();
+  fake.allModulesOn(7);
+  fake.ok("clients.select", { agency_id: 3 });
+  await addKnowledgeItem({ ...ADD, shared: true });
+  expect(fake.one("rpc.grant_knowledge_item_add").payload).toMatchObject({ p: { agency_id: null } }); // the platform owner's (GR030 for anyone else)
+});
+
+test("addKnowledgeItem: an address the tables refuse, a mirror read without its address and a funder left out are field errors, before any call", async () => {
+  expect(await addKnowledgeItem({ ...ADD, source_url: "https://user@www.nsf.gov/x" })).toMatchObject({ ok: false, fieldErrors: { source_url: expect.stringContaining("plain https") } });
+  expect(await addKnowledgeItem({ ...ADD, evidence_label: "verified_mirror", mirror_url: "" })).toMatchObject({ ok: false, fieldErrors: { mirror_url: "Enter the mirror's address" } });
+  expect(await addKnowledgeItem({ ...ADD, scope: "funder" })).toMatchObject({ ok: false, fieldErrors: { funder_id: "Choose the funder" } });
+  expect(await addKnowledgeItem({ ...ADD, doc_type: "playbook" })).toMatchObject({ ok: false, fieldErrors: { doc_type: expect.any(String) } });
+  expect(fake.all("rpc.grant_knowledge_item_add")).toEqual([]);
+});
+
+test("addKnowledgeItem: the same address again, and the database's refusals, in words", async () => {
+  fake.fail("rpc.grant_knowledge_item_add", failure("23505", "duplicate"));
+  expect(await addKnowledgeItem(ADD)).toMatchObject({ ok: false, fieldErrors: { source_url: "This address is already in the list." } });
+  fake.fail("rpc.grant_knowledge_item_add", failure("GR030", "raw"));
+  expect(await addKnowledgeItem({ ...ADD, shared: true })).toEqual({ ok: false, error: CODE_MESSAGES.GR030 });
+  fake.fail("rpc.grant_knowledge_item_add", failure("GR004", "raw"));
+  expect(await addKnowledgeItem(ADD)).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
+});
+
+test("reviewKnowledgeItem: records the licence check, then queues the document's fetch", async () => {
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("rpc.grant_knowledge_item_review").payload).toEqual({
+    p_id: 5,
+    p: {
+      licence_status: "public_domain_us_gov", evidence_label: "verified", licence_basis: "17 U.S.C. 105; federal notice from www.ecfr.gov", licence_reference: null,
+      licence_scope: [], licence_expires_on: null, third_party_flags: [], attribution_text: null,
+    },
+  });
+  expect(queue).toHaveBeenCalledWith("service-role", { kind: "fetch_official_document", payload: { item_id: 5 }, clientId: 7, dedupeKey: "fetch_doc:5" });
+});
+
+test("reviewKnowledgeItem: each status's Needs are field errors, before any call", async () => {
+  expect(await reviewKnowledgeItem({ ...PUBLIC_DOMAIN, licence_basis: "federal" })).toMatchObject({ ok: false, fieldErrors: { licence_basis: expect.stringContaining("17 U.S.C. 105") } });
+  expect(await reviewKnowledgeItem({ client_id: 7, id: 5, licence_status: "licensed", evidence_label: "verified" })).toMatchObject({
+    ok: false,
+    fieldErrors: { licence_basis: "Name the agreement", licence_reference: expect.any(String), licence_scope: "Tick what it allows", licence_expires_on: "Enter the day it ends" },
+  });
+  expect(await reviewKnowledgeItem({ client_id: 7, id: 5, licence_status: "open_licence", evidence_label: "verified", licence_basis: "CC BY 4.0", licence_reference: "creativecommons.org" }))
+    .toMatchObject({ ok: false, fieldErrors: { licence_reference: expect.stringContaining("https://"), attribution_text: expect.any(String) } });
+  expect(fake.all("rpc.grant_knowledge_item_review")).toEqual([]);
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("reviewKnowledgeItem: GR032 and GR045 in their words, and nothing is queued", async () => {
+  fake.fail("rpc.grant_knowledge_item_review", failure("GR032", "raw"));
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: CODE_MESSAGES.GR032 });
+  fake.fail("rpc.grant_knowledge_item_review", failure("GR045", "raw"));
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: CODE_MESSAGES.GR045 });
+  fake.fail("rpc.grant_knowledge_item_review", failure("P0002", "raw"));
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "This knowledge item was not found. Open Knowledge again." });
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("reviewKnowledgeItem: a fetch that cannot be queued says so; a playbook has none to queue", async () => {
+  queue.mockRejectedValueOnce(new Error("down"));
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The licence check was saved, but the document's fetch could not be queued. Choose Check again." });
+  queue.mockClear();
+  fake.ok("grant_knowledge_items.select", { source_url: null });
+  expect(await reviewKnowledgeItem({ ...PUBLIC_DOMAIN, licence_status: "link_only", licence_basis: "" })).toEqual({ ok: true, data: { id: 5 } });
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("recheckKnowledgeItem: owners and admins only, and never an excluded item", async () => {
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "Only owners and admins can do this." });
+  expect(queue).not.toHaveBeenCalled();
+  fake.ok("agency_members.select", { role: "admin" });
+  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+  expect(queue).toHaveBeenCalledWith("service-role", { kind: "fetch_official_document", payload: { item_id: 5 }, clientId: 7, dedupeKey: "fetch_doc:5" });
+  queue.mockClear();
+  fake.ok("grant_knowledge_items.select", { id: 5, source_url: "https://www.ecfr.gov/x", licence_status: "excluded" });
+  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "This item is excluded, so it is never fetched." });
+  fake.ok("grant_knowledge_items.select", null);
+  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "This knowledge item was not found. Open Knowledge again." });
+  expect(queue).not.toHaveBeenCalled();
+});

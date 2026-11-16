@@ -18,11 +18,12 @@ export function TestDataNote({ dataOrigin, source }: { dataOrigin: string; sourc
 }
 
 // The same words beside a test record's name in a list (the Review page's queues), in the status badge's look (status-badge.tsx).
-export function TestDataTag() {
+// `words`: another kind of record's own (a knowledge document is not a funding opportunity, Phase 3 Task 8).
+export function TestDataTag({ words = STATUS_WORDS.test_data }: { words?: string }) {
   return (
     <span data-slot="grant-status" className="inline-flex min-h-6 w-fit max-w-full items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">
       <FlaskConical aria-hidden="true" className="size-3.5 shrink-0" />
-      {STATUS_WORDS.test_data}
+      {words}
     </span>
   );
 }

@@ -150,6 +150,10 @@ const ALLOWED = [
   // and starts it (grant_application_start checks the reach again, and that the grant is not closed); only then does the check run with the
   // service role for that one application (runCheck: its reads, and grant_check_save, service role only)
   "src/lib/actions/grant-applications.ts",
+  // Phase 3 Task 8 (spec §15.6): a recorded licence check and "Check again" queue the document's fetch. The member's own session writes the
+  // licence check (grant_knowledge_item_review checks the role and the reach) or checks the role and reads the item (row-level security)
+  // first; only then is enqueueGrantJob handed the service role, for that one item's fetch_official_document job
+  "src/lib/actions/grant-knowledge.ts",
   // Grants Task 21 (spec §9.4, ruling T21-d): a grant's page reads its record with the member's own session (row-level security) and, after the
   // page is sent, asks for that one public record's detail again: grant_jobs (service role only) for a fetch_detail job of its key in the last
   // DETAIL_MAX_AGE_HOURS, then enqueueGrantJob; pinned in GRANT_WORKER_DIRECT_CALLS

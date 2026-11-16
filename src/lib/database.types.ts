@@ -6434,6 +6434,11 @@ isOneToOne: false
 "grant_knowledge_playbook_save":
 { Args: { "p": Json }; Returns: number
                            },
+"grant_knowledge_search":
+{ Args: { "p_filters"?: Json,"p_limit"?: number,"p_query": string }; Returns: {
+              "data_origin": string,"heading": string,"headline": string,"item_id": number,"licence_status": string,"retrieved_at": string,"section_id": number,"source_url": string,"superseded_by_title": string,"title": string,"version_label": string
+            }[]
+                           },
 "grant_knowledge_version_save":
 { Args: { "p": Json }; Returns: number
                            },

@@ -1,0 +1,64 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it } from "vitest";
+import type { Database } from "@/lib/database.types";
+import { knowledgeQuery, searchKnowledge } from "@/lib/grants/knowledge/search";
+
+// Phase 3 Task 8 (spec §7.4): searchKnowledge sends the typed filters as grant_knowledge_search's keys and reads its rows as section hits;
+// knowledgeQuery reads the Knowledge page's address. The database's rules are supabase/tests/grants_p3_knowledge_search.test.sql's.
+function db(result: { data: unknown; error: { code?: string } | null }) {
+  const calls: { fn: string; args: unknown }[] = [];
+  const client = { rpc: async (fn: string, args: unknown) => (calls.push({ fn, args }), result) } as unknown as SupabaseClient<Database>;
+  return { client, calls };
+}
+
+const ROW = {
+  section_id: 9, heading: "Cost sharing", headline: "\u0002Cost\u0003 sharing is not required.", item_id: 3, title: "Uniform guidance", version_label: "2024",
+  licence_status: "public_domain_us_gov", source_url: "https://www.hhs.gov/guide.pdf", retrieved_at: "2026-11-15T10:00:00Z", superseded_by_title: null, data_origin: "live",
+};
+
+describe("searchKnowledge", () => {
+  it("sends only the filters given, as the function's keys", async () => {
+    const { client, calls } = db({ data: [], error: null });
+    await searchKnowledge(client, "  cost sharing ", { funderId: 4, sectionKinds: ["eligibility"], docTypes: [], includeSuperseded: false, limit: 5 });
+    expect(calls).toEqual([{ fn: "grant_knowledge_search", args: { p_query: "cost sharing", p_filters: { funder_id: 4, section_kind: ["eligibility"] }, p_limit: 5 } }]);
+    await searchKnowledge(client, "x", { opportunityId: 2, assistanceListing: "10.080", licenceStatuses: ["link_only"], scope: "funder", includeSuperseded: true });
+    expect(calls[1]!.args).toEqual({
+      p_query: "x", p_limit: 20,
+      p_filters: { opportunity_id: 2, assistance_listing: "10.080", licence_status: ["link_only"], scope: "funder", include_superseded: true },
+    });
+  });
+
+  it("reads each row as a section hit", async () => {
+    const { client } = db({ data: [ROW, { ...ROW, section_id: 10, headline: null, superseded_by_title: "New guide", data_origin: "fixture" }], error: null });
+    expect(await searchKnowledge(client, "cost sharing")).toEqual([
+      { kind: "section", id: 9, title: "Uniform guidance", heading: "Cost sharing", versionLabel: "2024", headline: "\u0002Cost\u0003 sharing is not required.",
+        licenceStatus: "public_domain_us_gov", sourceUrl: "https://www.hhs.gov/guide.pdf", retrievedAt: "2026-11-15T10:00:00Z", supersededBy: null, dataOrigin: "live" },
+      { kind: "section", id: 10, title: "Uniform guidance", heading: "Cost sharing", versionLabel: "2024", headline: null,
+        licenceStatus: "public_domain_us_gov", sourceUrl: "https://www.hhs.gov/guide.pdf", retrievedAt: "2026-11-15T10:00:00Z", supersededBy: "New guide", dataOrigin: "fixture" },
+    ]);
+  });
+
+  it("a blank query asks nothing; a database error says its code only", async () => {
+    const blank = db({ data: [ROW], error: null });
+    expect(await searchKnowledge(blank.client, "   ")).toEqual([]);
+    expect(blank.calls).toEqual([]);
+    const failing = db({ data: null, error: { code: "42501" } });
+    await expect(searchKnowledge(failing.client, "cost")).rejects.toThrow("Could not search the knowledge store (database error 42501)");
+  });
+});
+
+describe("knowledgeQuery", () => {
+  it("reads the search and the filters it knows", () => {
+    const { q, filters, filtered } = knowledgeQuery({ q: " cost sharing ", kind: "eligibility", doc: "nofo", licence: "link_only", funder: "12", aln: "10.080", old: "1" });
+    expect(q).toBe("cost sharing");
+    expect(filtered).toBe(true);
+    expect(filters).toEqual({ funderId: 12, assistanceListing: "10.080", docTypes: ["nofo"], sectionKinds: ["eligibility"], licenceStatuses: ["link_only"], includeSuperseded: true });
+  });
+
+  it("leaves out a value it does not know, and takes the first of a repeated one", () => {
+    const { filters, filtered, values } = knowledgeQuery({ q: ["first", "second"], kind: "drop table", doc: "playbooks", licence: "", funder: "0", aln: "10080", old: "yes" });
+    expect(values.q).toBe("first");
+    expect(filtered).toBe(false);
+    expect(filters).toEqual({ funderId: null, assistanceListing: null, docTypes: [], sectionKinds: [], licenceStatuses: [], includeSuperseded: false });
+  });
+});

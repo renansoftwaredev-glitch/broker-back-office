@@ -31,6 +31,7 @@ describe("clientMenu", () => {
     const staff = hrefs({ funding: true, grants: true, grantAdmin: false });
     expect(staff).toContain("/clients/7/grants");
     expect(staff).toContain("/clients/7/grants/customers");
+    expect(staff).toContain("/clients/7/grants/knowledge"); // Phase 3 Task 8: every member searches the knowledge
     expect(staff).not.toContain("/clients/7/grants/review");
     expect(staff).not.toContain("/clients/7/grants/sources");
     expect(staff).not.toContain("/clients/7/grants/retention");

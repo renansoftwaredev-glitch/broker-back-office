@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { checkWords, DOC_TYPE_WORDS, headlineParts, isFetchFailure, LICENCE_WORDS, SECTION_KIND_WORDS } from "@/lib/grants/knowledge/words";
+
+// Phase 3 Task 8 (ruling T7-h): one table of a document check's code to words. "Could not re-check on <date>" only for a fetch that failed;
+// blocked_terms, save_failed and the parse codes have their own words.
+const DAY = "Nov 16, 2026";
+
+describe("checkWords", () => {
+  // every code fetchOfficial (src/lib/grants/knowledge/fetch.ts) returns with status failed or too_large
+  const FETCH_FAILED = ["not_https", "bad_url", "port_not_allowed", "host_not_allowed", "redirect_not_allowed", "too_many_redirects", "private_address",
+    "unreachable", "network", "timeout", "tls_error", "too_large", "http_404", "http_403", "http_500", "http_503", "http_418"];
+
+  it.each(FETCH_FAILED)("%s is a failed fetch: Could not re-check on the day, with why", (code) => {
+    expect(isFetchFailure(code)).toBe(true);
+    expect(checkWords(code, DAY)).toMatch(/^Could not re-check on Nov 16, 2026 \(.+\)$/);
+  });
+
+  it("says why in words", () => {
+    expect(checkWords("http_404", DAY)).toBe("Could not re-check on Nov 16, 2026 (the page was not found)");
+    expect(checkWords("http_502", DAY)).toBe("Could not re-check on Nov 16, 2026 (the site had a server error)");
+    expect(checkWords("tls_error", DAY)).toBe("Could not re-check on Nov 16, 2026 (the site's security certificate was refused)");
+    expect(checkWords("host_not_allowed", DAY)).toBe("Could not re-check on Nov 16, 2026 (its site is not a government site or an approved source)");
+  });
+
+  it("blocked_terms, save_failed and the parse codes are not failed fetches", () => {
+    for (const code of ["blocked_terms", "save_failed", "no_text", "too_many_pages", "too_many_chars", "unsupported_type", "pdf_locked", "pdf_invalid",
+      "pdf_unreadable", "pdf_scanner", "parse_crashed", "parse_timeout", "docx_zip", "docx_macro", "source_not_approved"]) {
+      expect(isFetchFailure(code), code).toBe(false);
+      expect(checkWords(code, DAY), code).not.toMatch(/Could not re-check/);
+    }
+    expect(checkWords("blocked_terms", DAY)).toBe("Not fetched: this site's terms allow manual use only (Nov 16, 2026)");
+    expect(checkWords("no_text", DAY)).toBe("Fetched, but no readable text (Nov 16, 2026)");
+    expect(checkWords("docx_macro", DAY)).toBe("Fetched, but the file could not be read (Nov 16, 2026)");
+    expect(checkWords("save_failed", DAY)).toBe("Fetched, but it could not be saved. It is tried again shortly (Nov 16, 2026)");
+  });
+
+  it("a good check needs no line; an unknown code is shown as it is", () => {
+    for (const code of [null, "ok", "not_modified"]) expect(checkWords(code, DAY)).toBeNull();
+    expect(checkWords("something_new", DAY)).toBe("Last checked on Nov 16, 2026 (something_new)");
+  });
+});
+
+describe("the word tables", () => {
+  it("name every licence status, document type and section kind of the knowledge tables", () => {
+    expect(Object.keys(LICENCE_WORDS).sort()).toEqual(["agency_owned", "excluded", "licensed", "link_only", "open_licence", "permission_on_file", "public_domain_us_gov"]);
+    expect(Object.keys(DOC_TYPE_WORDS).sort()).toEqual(["application_guide", "award_list", "faq", "form_instructions", "guidance_page", "nofo", "notice", "other",
+      "playbook", "policy_guide", "program_page", "regulation", "reviewer_guidance", "rubric", "sample_application"]);
+    expect(Object.keys(SECTION_KIND_WORDS).sort()).toEqual(["application_contents", "award_information", "budget", "eligibility", "other", "program_description",
+      "reporting", "review_criteria", "reviewer_guidance", "submission"]);
+  });
+
+  it("name no vendor and promise nothing", () => {
+    const text = JSON.stringify([LICENCE_WORDS, DOC_TYPE_WORDS, SECTION_KIND_WORDS]);
+    for (const banned of ["Anthropic", "Claude", "OpenAI", "guarantee", "winning", "chance"]) expect(text).not.toContain(banned);
+  });
+});
+
+describe("headlineParts", () => {
+  it("marks each matched word and keeps the rest as it is", () => {
+    expect(headlineParts("\u0002Cost\u0003 \u0002sharing\u0003 is not required.")).toEqual([
+      { text: "Cost", match: true }, { text: " ", match: false }, { text: "sharing", match: true }, { text: " is not required.", match: false },
+    ]);
+  });
+  it("drops markers out of pairs, and a headline with none is one run", () => {
+    expect(headlineParts("plain words")).toEqual([{ text: "plain words", match: false }]);
+    expect(headlineParts("a \u0003b \u0002c")).toEqual([{ text: "a b ", match: false }, { text: "c", match: false }]);
+  });
+});
