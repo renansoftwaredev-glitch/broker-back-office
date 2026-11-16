@@ -47,7 +47,9 @@ const FUNDING_BOARDS = [
 //    counted in SQL over every open file (funding_hq_route; F1-2c);
 //  * Needs you: a vault alert (owners and admins), then hqNeeds's cards in §17.2's order with the statement numbers waiting to be confirmed
 //    (F1-10, vault holders only: G1; one owner's under All processors), then lender upkeep (existing). Task F1-11 (C482, EN757; Renan on
-//    the state deadline cards: "Remove them"): no state deadline line, button or "Not applying" list; the data stays;
+//    the state deadline cards: "Remove them"): no state deadline line, button or "Not applying" list; the data stays; F2-E: a watch card
+//    when a 120-day check is due;
+//  * "Fees owed" (F2-A, money grant), then "Closed files we are watching" (F2-E, every member: funding_watches_list's open watches);
 //  * "Commissions, promised and paid" (funding_hq_money, this year, read only for holders of the money grant) beside "Renewals coming due";
 //  * the lender scorecard over its period (`?from=&to=`, default Jan 1 to today; funding_scorecard leaves the money keys out for anyone
 //    without the money grant) with "Next lender to join".
