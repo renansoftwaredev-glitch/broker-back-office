@@ -11,5 +11,6 @@
   { "paid_cents": 99999999999, "payback_cents": 100000000000, "paid_bp": 10000 },
   { "paid_cents": 100, "payback_cents": 0, "paid_bp": null },
   { "paid_cents": null, "payback_cents": 8100000, "paid_bp": null },
-  { "paid_cents": 100, "payback_cents": null, "paid_bp": null }
+  { "paid_cents": 100, "payback_cents": null, "paid_bp": null },
+  { "paid_cents": 49996, "payback_cents": 100000, "paid_bp": 5000 }
 ]

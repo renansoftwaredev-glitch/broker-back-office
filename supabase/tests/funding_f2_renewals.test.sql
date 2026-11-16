@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(72);
+select plan(83);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -104,7 +104,12 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, company
   from (values ('est', date '2026-11-23', date '2027-03-04'), ('under', (select today - 100 from fx), (select today from fx)),
                ('stale', (select today - 100 from fx), (select today from fx)), ('h_est', (select today - 100 from fx), (select today from fx)),
                ('h_conf', (select today - 100 from fx), (select today from fx)), ('h_paid', (select today - 100 from fx), (select today from fx)),
-               ('h_renewed', (select today - 100 from fx), (select today from fx)), ('h_back', (select today - 100 from fx), (select today from fx))) v (n, funded, check_on)
+               ('h_renewed', (select today - 100 from fx), (select today from fx)), ('h_back', (select today - 100 from fx), (select today from fx)),
+               -- fix round 1 (EN928): the edges of C569, a paid-off file, a funding without the lender hub
+               ('half', (select today - 100 from fx), (select today from fx)), ('day30', (select today - 100 from fx), (select today from fx)),
+               ('future', (select today - 100 from fx), (select today from fx)), ('off_new', (select today - 100 from fx), (select today from fx)),
+               ('off_old', (select today - 100 from fx), (select today from fx)), ('edge', (select today - 100 from fx), (select today from fx)),
+               ('nohub_old', (select today - 100 from fx), (select today from fx))) v (n, funded, check_on)
   join pipeline_stages s on s.id = pg_temp.stage('business_funding', 'funded');
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status, closed_at, custom)
   select (select k from fx), s.pipeline_id, s.id, (select dana from fx), 'personal', 'won', now(), '{"funded_on": "2026-08-03"}' from pipeline_stages s where s.id = pg_temp.stage('personal_funding', 'funded');
@@ -113,7 +118,7 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, s
   select (select k from fx), s.pipeline_id, s.id, (select dana from fx), 'gone', 'lost', now() from pipeline_stages s where s.id = pg_temp.stage('business_funding', 'lost');
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status, closed_at, custom)
   select (select k from fx), s.pipeline_id, s.id, (select dana from fx), v.n, v.st, case when v.st = 'lost' then now() end, jsonb_build_object('renewal_of_deal', pg_temp.deal(v.of))
-  from (values ('r_open', 'open', 'new_application', 'h_renewed'), ('r_lost', 'lost', 'lost', 'h_back')) v (n, st, stage, of)
+  from (values ('r_open', 'open', 'new_application', 'h_renewed'), ('r_lost', 'lost', 'lost', 'h_back'), ('r_nohub', 'open', 'new_application', 'nohub_old')) v (n, st, stage, of)
   join pipeline_stages s on s.id = pg_temp.stage('business_funding', v.stage);
 select pg_temp.ours('est', 8100000, 60000, 'daily', 8100000, date '2026-11-23');
 select pg_temp.ours('under', 8100000, 60000, 'daily', 4860000, (select today from fx)); -- 40% paid down, confirmed today
@@ -123,6 +128,15 @@ select pg_temp.ours('h_conf', 8100000, 60000, 'daily', 3159000, (select today - 
 select pg_temp.ours('h_paid', 8100000, 60000, 'daily', 0, (select today from fx), 'paid_off');
 select pg_temp.ours('h_renewed', 8100000, 60000, 'daily', 8100000, (select today - 100 from fx));
 select pg_temp.ours('h_back', 8100000, 60000, 'daily', 8100000, (select today - 100 from fx));
+select pg_temp.ours('half', 8100000, 60000, 'daily', 4050000, (select today from fx)); -- exactly 50%, confirmed today
+select pg_temp.ours('day30', 8100000, 60000, 'daily', 3159000, (select today - 30 from fx)); -- 61%, confirmed exactly 30 days ago
+select pg_temp.ours('future', 8100000, 60000, 'daily', 3159000, (select today + 1 from fx)); -- a day still to come (written past the function)
+select pg_temp.ours('off_new', 8100000, 60000, 'daily', 0, (select today from fx), 'paid_off');
+select pg_temp.ours('off_old', 8100000, 60000, 'daily', 0, (select today - 40 from fx), 'paid_off');
+select pg_temp.ours('edge', 100000, 1000, 'daily', 50004, (select today from fx)); -- 49,996 of 100,000 paid: 5000 bp half up, 49%
+-- funded without the lender hub: Mark funded names no lender and has no offer
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, original_cents, source, as_of)
+  select o.client_id, o.id, 'Our funding', null, 6000000, 'funded_here', (select today - 100 from fx) from opportunities o where o.name = 'nohub_old';
 
 -- ---------------------------------------------------------------- the twin (G3): paid-down.json
 
@@ -141,7 +155,8 @@ select is(private.paid_down_bp(v.paid::bigint, v.payback::bigint), v.bp::int, fo
   (99999999999, 100000000000, 10000),
   (100, 0, null),
   (null, 8100000, null),
-  (100, null, null)
+  (100, null, null),
+  (49996, 100000, 5000)
 ) v (paid, payback, bp);
 
 -- ---------------------------------------------------------------- the renewal date and the balance task's day (I7)
@@ -169,12 +184,12 @@ select is(array[private.funding_payments_made('daily', date '2026-11-23', date '
   array[46, 2, 1, 1, 0, 1, 1, 2, 0],
   'payments made: business days (46 by Feb 1); whole weeks (2 by Dec 7, 1 by Dec 6); whole two-week spans; month k once the funded day plus k months is reached (none by Feb 27, one on Feb 28, still one on Mar 30, two on Mar 31); none before funding');
 select is(pg_temp.paid('est', date '2027-02-01'),
-  '{"basis": "estimate", "as_of": "2026-11-23", "lender": "Harbor Capital", "paid_bp": 3407, "paid_cents": 2760000, "balance_cents": 8100000, "payback_cents": 8100000}',
+  '{"basis": "estimate", "as_of": "2026-11-23", "lender": "Harbor Capital", "paid_bp": 3407, "paid_pct": 34, "paid_cents": 2760000, "balance_cents": 8100000, "payback_cents": 8100000}',
   'the estimate on Feb 1, 2027: 46 payments, $27,600 of $81,000, 3407 bp');
 select is((pg_temp.paid('est', date '2028-01-03') ->> 'paid_cents')::bigint, 8100000::bigint, 'the estimate stops at the payback');
 update funding_advances set balance_cents = 3159000, as_of = date '2027-03-02' where opportunity_id = pg_temp.deal('est');
 select is(pg_temp.paid('est', date '2027-02-01') - array['lender', 'payback_cents'],
-  '{"basis": "confirmed", "as_of": "2027-03-02", "paid_bp": 6100, "paid_cents": 4941000, "balance_cents": 3159000}',
+  '{"basis": "confirmed", "as_of": "2027-03-02", "paid_bp": 6100, "paid_pct": 61, "paid_cents": 4941000, "balance_cents": 3159000}',
   'a balance confirmed after the funded day: $31,590 of $81,000 still owed is 6100 bp, whatever the day asked');
 update funding_advances set balance_cents = 9000000 where opportunity_id = pg_temp.deal('est');
 select is(pg_temp.paid('est', date '2027-02-01') ->> 'paid_bp', '0', 'a balance above the payback is 0 bp');
@@ -186,8 +201,10 @@ select is(pg_temp.paid('est', date '2027-02-01') -> 'basis', 'null'::jsonb, '...
 update funding_advances set payback_cents = 8100000, payment_every = null where opportunity_id = pg_temp.deal('est');
 select is(pg_temp.paid('est', date '2027-02-01') -> 'basis', 'null'::jsonb, '... or when How often is not set');
 update funding_advances set payment_every = 'daily' where opportunity_id = pg_temp.deal('est');
-select is(pg_temp.paid('h_paid', (select today from fx)) - array['as_of', 'lender', 'balance_cents', 'payback_cents'], '{"basis": "paid_off", "paid_bp": 10000, "paid_cents": 8100000}',
+select is(pg_temp.paid('h_paid', (select today from fx)) - array['as_of', 'lender', 'balance_cents', 'payback_cents'], '{"basis": "paid_off", "paid_bp": 10000, "paid_pct": 100, "paid_cents": 8100000}',
   'our funding marked paid off is all paid down');
+select is((select (p ->> 'paid_bp') || ':' || (p ->> 'paid_pct') from pg_temp.paid('edge', (select today from fx)) p), '5000:49',
+  'fix round 1 (M3): the whole percent shown is paid × 100 over the payback, rounded down, from the integers (49.996% is 49, though its bp rounds half up to 5000)');
 select is((select count(*)::int from private.funded_paid_down((select k from fx), pg_temp.deal('gone'), (select today from fx))), 0, 'a deal with no funding of ours has nothing');
 
 -- ---------------------------------------------------------------- Mark funded with a schedule (§10.2)
@@ -228,7 +245,7 @@ select is(public.advance_balance_confirm((select id from ours), 3159000, (select
 reset role;
 select is((select row(a.balance_cents, a.as_of, a.source)::text from funding_advances a where a.id = (select id from ours)), row(3159000, (select today from fx), 'funded_here')::text,
   'the row holds the balance and its day, and stays our funding''s');
-select is(pg_temp.paid('daily', (select today from fx)) - array['as_of', 'lender', 'balance_cents', 'payback_cents'], '{"basis": "confirmed", "paid_bp": 6100, "paid_cents": 4941000}',
+select is(pg_temp.paid('daily', (select today from fx)) - array['as_of', 'lender', 'balance_cents', 'payback_cents'], '{"basis": "confirmed", "paid_bp": 6100, "paid_pct": 61, "paid_cents": 4941000}',
   '61% paid down, Harbor''s figure');
 select is((select t.done_at is not null from tasks t where t.opportunity_id = pg_temp.deal('daily') and t.title like 'Ask %balance'), true, 'the balance task is done');
 select is((select a.body ->> 'text' from activities a where a.opportunity_id = pg_temp.deal('daily') and a.type = 'system' order by a.id desc limit 1),
@@ -244,6 +261,14 @@ select throws_ok($$select pg_temp.approve('under')$$, '22023', 'Harbor Capital''
   'nor on a confirmed balance under 50% paid down');
 select throws_ok($$select pg_temp.approve('gone')$$, '22023', 'A renewal email goes only on a funded file.', 'nor on a lost file');
 select throws_ok($$select pg_temp.approve('personal')$$, '22023', 'This message is for business funding deals only.', 'personal funding keeps its own refusal');
+-- fix round 1 (EN928): the edges
+select lives_ok($$select pg_temp.approve('half')$$, 'exactly 50% paid down is due (paid × 10000 = 5000 × payback)');
+select lives_ok($$select pg_temp.approve('day30')$$, 'a balance confirmed exactly 30 days ago still counts');
+select throws_ok($$select pg_temp.approve('future')$$, '22023', 'Confirm the balance with Harbor Capital first.', 'M5: a balance dated after today never counts');
+select throws_ok($$select pg_temp.approve('edge')$$, '22023', 'Harbor Capital''s confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.',
+  '49.996% is under 50%, though its bp rounds half up to 5000 (the point is tested on integers)');
+select lives_ok($$select pg_temp.approve('off_new')$$, 'our funding marked paid off within 30 days is due');
+select lives_ok($$select pg_temp.approve('off_old')$$, 'M4: and one marked paid off 40 days ago (a paid-off file does not go stale)');
 reset role;
 select is((select string_agg(m.template, ',') from client_messages m where m.opportunity_id = pg_temp.deal('daily')), 'renewal_ready', 'the approved email waits on the file');
 
@@ -253,19 +278,21 @@ select pg_temp.as('44444444-4444-4444-4444-444444444444');
 select is((select v - 'paid' from public.deal_renewal(pg_temp.deal('daily')) v), '{"of": null, "due": true, "renewal": null}', 'the deal page reads the file''s renewal: due, none started');
 select is((select v #>> '{paid,basis}' || ':' || (v #>> '{paid,paid_bp}') from public.deal_renewal(pg_temp.deal('daily')) v), 'confirmed:6100', '... with its paid down');
 select is((select v -> 'due' from public.deal_renewal(pg_temp.deal('h_est')) v), 'false'::jsonb, 'an estimate is not due');
+select is((select v -> 'of' from public.deal_renewal(pg_temp.deal('r_nohub')) v), jsonb_build_object('id', pg_temp.deal('nohub_old'), 'funded_on', (select today - 100 from fx), 'lender', null),
+  'I1: a renewal of a funding made without the lender hub names no lender (never "Our funding")');
 reset role;
 
 -- ---------------------------------------------------------------- Funding HQ's Renewals (§10.2)
 
-create temp table est as select (pg_temp.paid('h_est', (select today from fx)) -> 'paid_bp') as bp;
+create temp table est as select (pg_temp.paid('h_est', (select today from fx)) -> 'paid_bp') as bp, (pg_temp.paid('h_est', (select today from fx)) -> 'paid_pct') as pct;
 grant select on est to authenticated;
 select pg_temp.as('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.hq(), '["h_back", "h_conf", "h_est"]',
   'today''s list keeps the files due; one whose renewal deal is open, and one whose funding is paid off, have left it; one whose renewal deal was lost is back');
-select is((select jsonb_object_agg(r ->> 'name', jsonb_build_array(r -> 'basis', r -> 'paid_bp', r -> 'confirmed_on'))
+select is((select jsonb_object_agg(r ->> 'name', jsonb_build_array(r -> 'basis', r -> 'paid_bp', r -> 'paid_pct', r -> 'confirmed_on'))
            from jsonb_array_elements(public.funding_hq_route((select k from fx)) #> '{needs,renewals}') r where r ->> 'name' in ('h_est', 'h_conf')),
-  jsonb_build_object('h_est', jsonb_build_array('estimate', (select bp from est), null),
-                     'h_conf', jsonb_build_array('confirmed', 6100, (select today - 2 from fx))),
+  jsonb_build_object('h_est', jsonb_build_array('estimate', (select bp from est), (select pct from est), null),
+                     'h_conf', jsonb_build_array('confirmed', 6100, 61, (select today - 2 from fx))),
   'each row says how far it is paid down and whether that is the estimate or the lender''s figure (and since when)');
 
 -- ---------------------------------------------------------------- Start the renewal (§10.2)
@@ -304,6 +331,15 @@ update opportunities set status = 'lost', closed_at = now(), stage_id = pg_temp.
 select pg_temp.as('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.hq(), '["h_back", "h_conf", "h_est"]', '... and comes back when it is lost');
 reset role;
+-- fix round 1 (M1): our funding with no balance confirmed since the funded day is copied as a statements row with no balance (its payback
+-- is not a balance anyone gave)
+create temp table back (id bigint);
+grant select, insert on back to authenticated;
+select pg_temp.as('44444444-4444-4444-4444-444444444444');
+select lives_ok($$insert into back select public.renewal_start(pg_temp.deal('h_back'))$$, 'S starts the renewal of h_back, its funding never confirmed');
+reset role;
+select is((select array_agg(a.lender_name || ':' || a.source || ':' || coalesce(a.balance_cents::text, 'none') || ':' || a.as_of order by a.id) from funding_advances a where a.opportunity_id = (select id from back)),
+  array['Harbor Capital:statements:none:' || (select today - 100 from fx)], 'M1: copied as a statements row, its balance left for the lender''s figure');
 
 -- ---------------------------------------------------------------- the functions' modes and grants (G9)
 

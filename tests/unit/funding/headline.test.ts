@@ -189,7 +189,7 @@ describe("the sentence and its actions, one row at a time", () => {
   // F2-F (spec §10.3): a funded file's renewal step, once no fee step waits (renewals.ts words it); a renewal deal's first sentence names the
   // funding it renews
   test("F2-F: the renewal's next step on a funded file, and a renewal deal's Apply sentence", () => {
-    const renewal = { next: "Email Dana about a renewal next.", action: "Email Dana about a renewal" };
+    const renewal = { next: "Email Dana about a renewal next.", action: { key: "renewal" as const, label: "Email Dana about a renewal" } };
     const funded = (over: Partial<HeadlineFacts>) => said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-23", fee: null, renewal, ...over }));
     expect(funded({})).toEqual({ sentence: "Funded Nov 23, 2026. Email Dana about a renewal next.", actions: ["renewal: Email Dana about a renewal"] });
     // a fee step waiting comes first, alone; once the fee is paid, the renewal follows it
@@ -198,6 +198,8 @@ describe("the sentence and its actions, one row at a time", () => {
       sentence: "Funded Nov 23, 2026. Fee paid Dec 1, 2026. Email Dana about a renewal next.", actions: ["renewal: Email Dana about a renewal"],
     });
     expect(funded({ renewal: null })).toEqual({ sentence: "Funded Nov 23, 2026.", actions: [] });
+    // fix round 1 (M8): outside HQ's 30 days the check day, with no action
+    expect(funded({ renewal: { next: "Renewal check Mar 4, 2027.", action: null } })).toEqual({ sentence: "Funded Nov 23, 2026. Renewal check Mar 4, 2027.", actions: [] });
     const apply = (renewalOf: HeadlineFacts["renewalOf"]) => said(f({ phase: "apply", stageName: "New Application", renewalOf }));
     expect(apply({ fundedOn: "2026-11-23", lender: "Harbor" })).toEqual({ sentence: "Renewal of the Nov 23, 2026 funding with Harbor. Send the application next.", actions: ["application: Send the application"] });
     expect(apply({ fundedOn: null, lender: null }).sentence).toBe("Renewal of an earlier funding. Send the application next.");

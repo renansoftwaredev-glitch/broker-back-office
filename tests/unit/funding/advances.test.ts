@@ -150,6 +150,17 @@ describe("saveAdvance and markAdvancePaidOff", () => {
     expect(await markAdvanceOpen({ id: 5 })).toEqual({ ok: false, error: "Only an advance marked paid off by hand opens again." });
   });
 
+  // F2-F fix round 1 (EN928, M2): Still open on our own funding's row takes its day back to the funded day, so the balance Mark paid off
+  // left is not read as one the lender confirmed (renewals read a balance dated after the funded day as the lender's figure)
+  test("Still open on our funding's row sets its day back to the funded day", async () => {
+    fake.ok("funding_advances.select", { client_id: 7, source: "funded_here", opportunity_id: 21 });
+    fake.ok("clients.select", { pack_key: "funding" });
+    fake.ok("opportunities.select", { custom: { funded_on: "2026-08-03" } });
+    fake.ok("funding_advances.update", [{ id: 5 }]);
+    expect(await markAdvanceOpen({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+    expect(fake.one("funding_advances.update").payload).toEqual({ status: "open", as_of: "2026-08-03" });
+  });
+
   // EN918 (I2): Remove, for a row a person added by mistake; the database's policy says which rows (never the client's, our funding's
   // or one an offer pays off)
   test("Remove deletes a row a person added; any other is refused in words", async () => {
