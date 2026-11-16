@@ -12,6 +12,7 @@ export type OfferFigures = Pick<
   Tables<"offers">,
   | "amount_cents" | "net_disbursed_cents" | "total_repayment_cents" | "term_months" | "payment_cents" | "payment_frequency" | "fees_text"
   | "prepayment_text" | "personal_guarantee" | "collateral_text" | "holdback_text" | "rate_text" | "expires_on" | "payoff_cents" | "lender_fees_cents"
+  | "payment_every"
 >;
 
 type CostFigures = Pick<OfferFigures, "amount_cents" | "lender_fees_cents" | "net_disbursed_cents" | "total_repayment_cents" | "payoff_cents">;
@@ -20,13 +21,14 @@ type CostFigures = Pick<OfferFigures, "amount_cents" | "lender_fees_cents" | "ne
 const totalCost = (o: CostFigures) =>
   o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : o.total_repayment_cents - o.net_disbursed_cents - (o.payoff_cents ?? 0);
 // EN868: the net is the cash received after the lender's fees and any payoff, so a net typed before the payoff never shows as a cheaper
-// offer. With the amount, the net and the payoff stated, the net and the payoff together are never more than the amount, whatever the fees
-// (EN876's ruling; fees are never below 0); with the fees stated too, the net is the amount less the fees and the payoff (§4).
+// offer. With the amount and the net stated, the net and the payoff (0 when not stated) together are never more than the amount, whatever
+// the fees (EN876's ruling, widened by EN880; fees are never below 0); with the fees and the payoff stated too, the net is the amount less
+// the fees and the payoff (§4).
 const netAddsUp = (o: CostFigures) =>
   o.amount_cents == null ||
   o.net_disbursed_cents == null ||
-  o.payoff_cents == null ||
-  (o.net_disbursed_cents + o.payoff_cents <= o.amount_cents && (o.lender_fees_cents == null || o.net_disbursed_cents === o.amount_cents - o.lender_fees_cents - o.payoff_cents));
+  (o.net_disbursed_cents + (o.payoff_cents ?? 0) <= o.amount_cents &&
+    (o.lender_fees_cents == null || o.payoff_cents == null || o.net_disbursed_cents === o.amount_cents - o.lender_fees_cents - o.payoff_cents));
 // A total cost under zero, or a net that is not the amount less the fees and the payoff: no figure, and the card says so. Only when there is
 // a total to show (fix round 1, EN873): without the payback or the net the row says it cannot be worked out.
 export const figuresDoNotAddUp = (o: CostFigures) => {
@@ -37,8 +39,52 @@ export const computedTotalCost = (o: CostFigures): { value: number; label: "comp
   const cost = totalCost(o);
   return cost === null || figuresDoNotAddUp(o) ? null : { value: cost, label: "computed" };
 };
-// The net "Most cash" compares (fix round 2, EN876): none for figures that do not add up.
-export const netIfAddsUp = (o: CostFigures) => (figuresDoNotAddUp(o) ? null : o.net_disbursed_cents);
+// The net "Most cash" compares (fix round 2, EN876): none for figures that do not add up, nor for a net that does not, payback or not (C566).
+export const netIfAddsUp = (o: CostFigures) => (figuresDoNotAddUp(o) || !netAddsUp(o) ? null : o.net_disbursed_cents);
+
+// ---------------------------------------------------------------- F2-2a: how often, and about a month (F-2 spec §9.2, G3)
+
+export const PAYMENT_EVERY = ["daily", "weekly", "every_2_weeks", "monthly"] as const;
+export type PaymentEvery = (typeof PAYMENT_EVERY)[number];
+export const EVERY_WORDS: Record<PaymentEvery, string> = {
+  daily: LINK_COPY.everyDaily,
+  weekly: LINK_COPY.everyWeekly,
+  every_2_weeks: LINK_COPY.everyTwoWeeks,
+  monthly: LINK_COPY.everyMonthly,
+};
+const isEvery = (every: string | null | undefined): every is PaymentEvery => every != null && Object.hasOwn(EVERY_WORDS, every);
+export const everyWords = (every: string | null | undefined) => (isEvery(every) ? EVERY_WORDS[every] : null);
+// payments in an average month, as a fraction: 21 business days [A], 52 weeks or 26 two-week spans over 12 months, 1
+const PER_MONTH: Record<PaymentEvery, [number, number]> = { daily: [21, 1], weekly: [52, 12], every_2_weeks: [26, 12], monthly: [1, 1] };
+// The payment times the payments in an average month, half up (G3's halfUp); null without both. SQL twin: private.monthly_cents, pinned
+// with this by tests/fixtures/funding/monthly-cents.json.
+export function monthlyCents(paymentCents: number | null, every: string | null): number | null {
+  if (paymentCents === null || !isEvery(every)) return null;
+  const [n, d] = PER_MONTH[every];
+  return Math.floor((2 * paymentCents * n + d) / (2 * d));
+}
+// "About $8,169 a month · payment × payments in an average month, an estimate", on the deal's cards and the client's link
+export function monthlyLine(paymentCents: number | null, every: string | null): string | null {
+  const cents = monthlyCents(paymentCents, every);
+  return cents === null ? null : LINK_COPY.monthlyAbout.replace("{amount}", formatMoney(cents).replace(/\.00$/, ""));
+}
+
+// ---------------------------------------------------------------- F2-2a: the client's choice, recorded by staff (F-2 spec §9.2)
+
+// The submission statuses no choice is recorded on: no longer open with the lender (offer_choice_record refuses them)
+const CHOICE_CLOSED: readonly string[] = ["declined", "withdrawn", "accepted", "funded"];
+// What a published offer's card offers staff for the client's choice: Record it (no choice yet, not past its expiry day in the client's
+// zone, its submission still open with the lender), Undo a staff-recorded one (until the lender's acceptance), or neither. The database
+// checks the same (offer_choice_record, offer_choice_undo).
+export function choiceAction(
+  o: { published: boolean; expires_on: string | null; client_choice: string | null; chosen_by: string | null },
+  status: string,
+  today: string,
+): "record" | "undo" | null {
+  if (!o.published) return null;
+  if (o.chosen_by !== null) return status === "accepted" || status === "funded" ? null : "undo";
+  return o.client_choice === null && !CHOICE_CLOSED.includes(status) && (o.expires_on === null || o.expires_on >= today) ? "record" : null;
+}
 
 // ---------------------------------------------------------------- Task F1-2b: the lender's figures as numbers (funding spec §17.6 R5, R6)
 
@@ -91,7 +137,7 @@ const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
   [LINK_COPY.figureTotalRepayment, (o) => money(o.total_repayment_cents)],
   [LINK_COPY.figureTerm, (o) => (o.term_months === null ? LINK_COPY.notStated : `${o.term_months} ${o.term_months === 1 ? LINK_COPY.monthUnit : LINK_COPY.monthsUnit}`)],
   [LINK_COPY.figurePayment, (o) => money(o.payment_cents)],
-  [LINK_COPY.figurePaymentFrequency, (o) => text(o.payment_frequency)],
+  [LINK_COPY.figurePaymentFrequency, (o) => everyWords(o.payment_every) ?? text(o.payment_frequency)], // F2-2a: How often, else the old words
   [LINK_COPY.figureHoldback, (o) => text(o.holdback_text)],
   [LINK_COPY.figureRate, (o) => text(o.rate_text)],
   [LINK_COPY.figureFees, (o) => text(o.fees_text)],
@@ -103,13 +149,13 @@ const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
 
 // One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), the payoff only when an offer states
 // one (fix round 2, EN876), then "Total cost (computed)", null for an offer that does not state both figures it needs. For figures that do
-// not add up, and for the net's label, the caller's words: the staff's (OFFER_WORDS, MONEY_WORDS) or, on the client's link, the client's
-// (offerView; F2-1 fix rounds 1 and 2).
-export function comparisonRows(offers: OfferFigures[], notAddingUp: string, netLabel: string): { label: string; values: (string | null)[]; computed: boolean }[] {
+// not add up, and for the net's and the payoff's labels, the caller's words: the staff's (OFFER_WORDS, MONEY_WORDS) or, on the client's
+// link, the client's (offerView; F2-1 fix rounds 1 and 2, C566).
+export function comparisonRows(offers: OfferFigures[], notAddingUp: string, netLabel: string, payoffLabel: string): { label: string; values: (string | null)[]; computed: boolean }[] {
   const payoff = offers.some((o) => o.payoff_cents != null);
   return [
     ...FIGURES.filter(([label]) => payoff || label !== LINK_COPY.figurePayoff).map(([label, say]) => ({
-      label: label === LINK_COPY.figureNetDisbursed ? netLabel : label,
+      label: label === LINK_COPY.figureNetDisbursed ? netLabel : label === LINK_COPY.figurePayoff ? payoffLabel : label,
       values: offers.map(say),
       computed: false,
     })),
@@ -139,6 +185,8 @@ export type OfferStated = {
 };
 
 // `expired`: past its expiry date in the client's time zone (fix round 1, M8): the page says so, and the link takes no choice on it.
+// F2-2a: `paymentCents` as the lender states it; `monthly`, "About $8,169 a month · ..." once How often is known; `onCall`, "You chose
+// Harbor's offer on a call on Nov 6." for a choice staff recorded (the link page joins both from the portal view: withOfferTerms).
 export type OfferView = {
   id: number;
   lender: string | null; // QF-6: null while the client has not agreed to share with this lender (§13.5); the card then numbers the offer
@@ -147,6 +195,9 @@ export type OfferView = {
   stated: OfferStated;
   choice: "accepted" | "declined" | null;
   expired: boolean;
+  paymentCents: number | null;
+  monthly: string | null;
+  onCall: string | null;
 };
 
 // A published offer as the link page shows it.
@@ -157,7 +208,7 @@ export function offerView(
     id: o.id,
     lender: o.lender,
     hasDisclosure: o.disclosure_document_id !== null,
-    figures: comparisonRows([o], LINK_COPY.figuresChecking, LINK_COPY.figureNetDisbursed).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
+    figures: comparisonRows([o], LINK_COPY.figuresChecking, LINK_COPY.figureNetDisbursed, LINK_COPY.figurePayoff).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
     stated: {
       lenderFeesCents: o.lender_fees_cents ?? null,
       payoffCents: o.payoff_cents ?? null,
@@ -169,6 +220,9 @@ export function offerView(
     },
     choice: o.client_choice === "accepted" || o.client_choice === "declined" ? o.client_choice : null,
     expired: o.expired,
+    paymentCents: o.payment_cents,
+    monthly: monthlyLine(o.payment_cents, o.payment_every ?? null),
+    onCall: null,
   };
 }
 
@@ -218,7 +272,8 @@ export const stipDeletable = (request: { status: string; vault_document_id: numb
 // reason given). Offers published before FX-0 may hold small_provider; it is said, never chosen: nothing in the CRM shows a lender's yearly
 // transactions, so the reason cannot be checked (NO_DISCLOSURE_CHOICES).
 export const NO_DISCLOSURE_REASONS = ["bank_financer", "over_threshold", "small_provider", "no_state_rule"] as const;
-export const NO_DISCLOSURE_CHOICES = ["bank_financer", "over_threshold", "no_state_rule"] as const;
+// F2-2a (D10): with the basis amount gone from the offer form, "over the state rule's amount" can no longer be shown, so it is not offered
+export const NO_DISCLOSURE_CHOICES = ["bank_financer", "no_state_rule"] as const;
 export const NO_DISCLOSURE_WORDS: Record<(typeof NO_DISCLOSURE_REASONS)[number], string> = {
   bank_financer: "The lender is a bank, which the state rule exempts",
   over_threshold: "Over the state rule's amount, on the lender's basis amount",
@@ -277,8 +332,28 @@ export const OFFER_WORDS = {
   // F2-1 (F-2 spec §4), fix round 2 (EN876): the staff's line for figures that do not add up, on the cards, the offer list and under the
   // offer form's net (a warning there, never a refusal); the client's link says LINK_COPY.figuresChecking instead
   figuresDoNotAddUp: "The lender's figures do not add up. Check the amount, fees, payoff, payback and cash received.",
-  basis: "Basis amount for the state rule",
-  basisHint: "The amount the lender's disclosure rules use, never the client's request.",
+  // C566 (1): one name for the payoff on the staff screens, the form's (the client's link says LINK_COPY.figurePayoff)
+  payoff: "Pays off a current advance",
+  // F2-2a (F-2 spec §9.2): the offer form's two groups and How often
+  lenderOffers: "What the lender offers",
+  moreFromLender: "More from the lender (optional)",
+  lenderWords: "In the lender's words",
+  howOften: "How often",
+  aprCalls: "The lender calls it",
+  // F2-2a: the client's choice, recorded by staff after a call ({first}: the contact's first name)
+  recordChoice: "Record the client's choice",
+  choiceTitle: "What did {first} decide?",
+  choseThis: "Chose this offer",
+  saidNo: "Said no to this offer",
+  choiceNote: "What they said, and when",
+  choiceNoteHint: "Like: said yes on the 2 pm call. Only your team sees this.",
+  saveChoice: "Save the choice",
+  choiceSaved: "Saved. The choice is on the offer and on the client's link.",
+  choseOnCall: "Chose this on a call · recorded by {by}, {on}",
+  saidNoOnCall: "Said no on a call · recorded by {by}, {on}",
+  undoChoice: "Undo",
+  choiceUndone: "Undone. The client can choose on their link again.",
+  notOnLink: "This offer is not on {first}'s link or has expired, so a choice cannot be recorded.",
   unsent: "It is on the client's link, but the email to them could not be queued. Send it again from this deal.",
   // EN154: the new link's token could not be issued, so that link was turned off
   offerLinkOff:

@@ -5,7 +5,7 @@ import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
 import { feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason } from "@/lib/funding/money";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { commissionEstimate, computedTotalCost, costPerDollar, figuresDoNotAddUp, numberOverText, OFFER_WORDS, type OfferFigures } from "@/lib/funding/offers";
+import { commissionEstimate, computedTotalCost, costPerDollar, everyWords, figuresDoNotAddUp, monthlyLine, numberOverText, OFFER_WORDS, type OfferFigures } from "@/lib/funding/offers";
 import { money } from "@/lib/funding/headline";
 import type { Tables } from "@/lib/database.types";
 
@@ -27,9 +27,10 @@ export function offerCardRows(f: CardFigures): { rows: CardRow[]; notStated: str
   const stated: [label: string, gap: string | null, figure: { value: string | null; asStated: string | null }][] = [
     ["Amount", "amount", { value: cents(f.amount_cents), asStated: null }],
     ["Lender fees", "fees", numberOverText(cents(f.lender_fees_cents), f.fees_text)],
-    ["Pays off current advance", null, { value: cents(f.payoff_cents), asStated: null }],
+    [OFFER_WORDS.payoff, null, { value: cents(f.payoff_cents), asStated: null }], // C566 (1): the form's words
     ["Total payback", "total payback", { value: cents(f.total_repayment_cents), asStated: null }],
-    ["Payment", "payment", { value: [cents(f.payment_cents), words(f.payment_frequency)].filter(Boolean).join(" · ") || null, asStated: null }],
+    // F2-2a: How often, else the old free text; about a month under it (no "as stated": it is worked out here)
+    ["Payment", "payment", { value: [cents(f.payment_cents), everyWords(f.payment_every) ?? words(f.payment_frequency)].filter(Boolean).join(" · ") || null, asStated: null }],
     ["Term", "term", numberOverText(months(f.term_months), f.term_text)],
     [f.factor_rate === null ? "Rate or factor" : "Factor", "rate or factor", numberOverText(f.factor_rate === null ? null : String(f.factor_rate), f.rate_text)],
     [f.apr_basis === "estimate" ? "APR estimate, as stated" : "APR", "APR", { value: percent(f.apr_bp), asStated: null }],
@@ -42,7 +43,11 @@ export function offerCardRows(f: CardFigures): { rows: CardRow[]; notStated: str
   const each = costPerDollar(f);
   return {
     rows: [
-      ...stated.flatMap(([label, , figure]) => (figure.value === null ? [] : [{ label, value: figure.value, asStated: figure.asStated && `as stated: ${figure.asStated}` }])),
+      ...stated.flatMap(([label, , figure]) =>
+        figure.value === null
+          ? []
+          : [{ label, value: figure.value, asStated: label === "Payment" ? monthlyLine(f.payment_cents, f.payment_every) : figure.asStated && `as stated: ${figure.asStated}` }],
+      ),
       {
         label: LINK_COPY.figureTotalCost,
         value:

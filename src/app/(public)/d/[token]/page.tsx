@@ -13,7 +13,7 @@ import { intakePage } from "@/lib/funding/intake-server";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { isRoutePipeline } from "@/lib/funding/phases";
-import { feeLine, fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, statementsLine, stillAsked } from "@/lib/funding/portal";
+import { feeLine, fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, statementsLine, stillAsked, withOfferTerms } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalDisclosure } from "@/lib/signing/steps";
@@ -56,10 +56,12 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
   const db = scopedDb(createAdminSupabase(), link.clientId);
   const [view, portal] = await Promise.all([linkView(db, link), portalView(db, link, token)]);
   const funding = portal.pack === "funding";
+  const terms = new Map(portal.offerTerms.map((t) => [t.offerId, t]));
   const common = {
     documents: view.documents,
     authorizations: view.authorizations,
-    offers: view.offers,
+    // F2-2a: each offer with its How often, about a month and a choice recorded on a call, joined by offer id as the fees are
+    offers: view.offers.map((offer) => withOfferTerms(offer, terms.get(offer.id), link.timeZone)),
     empty: nothingAsked(view, portal),
     footer: portal.footer,
     privacyUrl: portal.privacyUrl,

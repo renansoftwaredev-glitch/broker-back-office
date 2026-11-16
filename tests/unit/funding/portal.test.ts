@@ -351,6 +351,7 @@ describe("offerRows: an offer card's figures, number over text (C445, C462)", ()
     apr_bp: 4599 as number | null,
     apr_basis: "estimate" as string | null,
     holdback_bp: 1200 as number | null,
+    payment_every: null,
   };
   type Raw = Omit<typeof RAW, "fees_text" | "holdback_text" | "rate_text" | "term_months"> & { fees_text: string | null; holdback_text: string | null; rate_text: string | null; term_months: number | null };
   const rows = (over: Partial<Raw> = {}) => offerRows(offerView({ ...RAW, ...over }));

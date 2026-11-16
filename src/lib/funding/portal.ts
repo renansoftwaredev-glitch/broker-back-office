@@ -4,11 +4,11 @@
 // the page's client part imports it, and it imports only pure modules.
 import { formatPhone } from "@/lib/contacts/phone";
 import type { HoursRange } from "@/lib/conversations/hours";
-import type { OfferFee, PortalFile, PortalView, ScopeView } from "@/lib/vault/link";
+import type { OfferFee, OfferTerms, PortalFile, PortalView, ScopeView } from "@/lib/vault/link";
 import { money } from "./headline";
 import { LINK_COPY } from "./link-copy";
 import { feeCents, type NoFeeReason } from "./money";
-import { numberOverText, type OfferView } from "./offers";
+import { everyWords, monthlyLine, numberOverText, type OfferView } from "./offers";
 import { clientPhase, clientStop, clientStopWords, fileStagePhase, type Phase, PHASES } from "./phases";
 
 /**
@@ -290,6 +290,26 @@ export function feeLine(fee: OfferFee | undefined, timeZone: string): string | n
   if (terms === null) return null;
   const about = bp !== null && basis === "funded_amount" && fee.amountCents !== null ? fill(LINK_COPY.feeAbout, { fee: money(feeCents(fee.amountCents, bp)), amount: money(fee.amountCents) }) : null;
   return fill(LINK_COPY.feeAgreed, { date: portalDate(agreedAt, timeZone, true), terms: about ? `${terms}, ${about}` : terms });
+}
+
+/**
+ * F2-2a (funding F-2 spec §9.2): an offer card with the portal view's terms for it (portalView's offerTerms, by offer id): How often in
+ * words in place of the old free text, "About $8,169 a month · ..." from the payment, and for a choice staff recorded after a call, "You
+ * chose Harbor's offer on a call on Nov 6." in the client's zone (the lender named only once the client agreed to share with it, QF-6). A
+ * choice said no to on a call keeps today's words; with no terms, the card as it is.
+ */
+export function withOfferTerms(offer: OfferView, terms: OfferTerms | undefined, timeZone: string): OfferView {
+  if (!terms) return offer;
+  const every = everyWords(terms.every);
+  const call = terms.chosenOnCall && terms.chosenAt !== null && offer.choice === "accepted";
+  return {
+    ...offer,
+    figures: every ? offer.figures.map((f) => (f.label === LINK_COPY.figurePaymentFrequency ? { ...f, value: every } : f)) : offer.figures,
+    monthly: monthlyLine(offer.paymentCents, terms.every),
+    onCall: call
+      ? fill(offer.lender === null ? LINK_COPY.chosenOnCallAny : LINK_COPY.chosenOnCall, { lender: offer.lender ?? "", date: portalDate(terms.chosenAt!, timeZone) })
+      : null,
+  };
 }
 
 export type SignedCard = { key: string; title: string; date: string; stopped: string | null; text: { body: string; version: number | null; scope: ScopeView | null } | null };

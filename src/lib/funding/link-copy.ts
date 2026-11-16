@@ -99,6 +99,16 @@ export const LINK_COPY = {
   // funding shows the same offers
   computedNote:
     "Total cost (computed): what is paid back on top of the cash received and any advance this offer pays off. Worked out here; every other figure is the lender's.",
+  // F2-2a (F-2 spec §9.2): how often the payment is made, the staff form's four choices in the same words; {amount}: the payment times
+  // the payments in an average month (monthlyCents), an estimate
+  everyDaily: "Daily (business days)",
+  everyWeekly: "Weekly",
+  everyTwoWeeks: "Every 2 weeks",
+  everyMonthly: "Monthly",
+  monthlyAbout: "About {amount} a month · payment × payments in an average month, an estimate",
+  // F2-2a: a choice staff recorded after a call; {lender} only once the client agreed to share with it (QF-6), else the second
+  chosenOnCall: "You chose {lender}'s offer on a call on {date}.",
+  chosenOnCallAny: "You chose this offer on a call on {date}.",
   offerExpired: "This offer has expired.",
   chosen: "You chose this offer.",
   declinedOffer: "You said this offer is not for you.",

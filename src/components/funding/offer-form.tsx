@@ -12,7 +12,7 @@ import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
 import { dollarsText, toCents } from "@/lib/money";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { MONEY_WORDS } from "@/lib/funding/money";
-import { comparisonRows, figuresDoNotAddUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures, type StatedFigures } from "@/lib/funding/offers";
+import { comparisonRows, EVERY_WORDS, figuresDoNotAddUp, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures, PAYMENT_EVERY, type StatedFigures } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 
 // F1-6b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words in `figures`
@@ -21,9 +21,10 @@ export type OfferRow = {
   id: number;
   figures: OfferFigures;
   stated?: StatedNumbers;
-  basis_amount_cents: number | null;
   published: boolean;
-  choice: string | null; // the client's, on the link
+  choice: string | null; // the client's, on the link or recorded by staff after a call
+  call?: { by: string; on: string } | null; // F2-2a: a choice staff recorded after a call: who recorded it and the day
+  choiceAction?: "record" | "undo" | null; // F2-2a: what the offer's card offers for the client's choice (choiceAction)
   disclosure: string | null; // the attached disclosure's file name
   reason: string | null; // why none is needed, in words
 };
@@ -69,7 +70,7 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
                 <span>{state(offer, offLink)}</span>
               </div>
               <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-1">
-                {comparisonRows([offer.figures], W.figuresDoNotAddUp, MONEY_WORDS.net).map((row) => (
+                {comparisonRows([offer.figures], W.figuresDoNotAddUp, MONEY_WORDS.net, W.payoff).map((row) => (
                   <div key={row.label} className="contents">
                     <dt className="text-muted-foreground">{row.label}</dt>
                     <dd className="min-w-0 break-words">{row.values[0] ?? LINK_COPY.notComputed}</dd>
@@ -100,28 +101,30 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
   );
 }
 
-// The form's fields: the offers columns as the lender states them (null is blank, "not stated").
+// The form's fields: the offers columns as the lender states them (null is blank, "not stated"). F2-2a (F-2 spec §9.2): What the lender
+// offers, open, in the order a client reads an offer; the rest folded under More from the lender, the lender's own words last.
 const MONEY = [
   ["amount", "Amount", "amount_cents", "In dollars"],
+  ["lender_fees", "Lender fees", "lender_fees_cents", "In dollars"],
+  ["payoff", W.payoff, "payoff_cents", "In dollars"], // C566 (1): the staff screens' one name for it
   // F2-1, EN868: the cash after the fees and the payoff, which the total cost takes off the payback; Mark funded's words (fix round 1)
   ["net_disbursed", MONEY_WORDS.net, "net_disbursed_cents", MONEY_WORDS.netHint],
   ["total_repayment", "Total repayment or purchased amount", "total_repayment_cents", "In dollars"],
   ["payment", "Payment amount", "payment_cents", "In dollars"],
 ] as const;
-// F1-6b (§17.6 R5): the lender's figures as numbers, each optional: blank is "not stated"
-const STATED_MONEY = [
-  ["lender_fees", "Lender fees", "lender_fees_cents"],
-  ["payoff", "Pays off a current advance", "payoff_cents"],
-] as const;
 const percentText = (bp: number | null | undefined) => (bp == null ? "" : String(bp / 100));
-const TEXT = [
-  ["payment_frequency", "Payment frequency", 60],
-  ["holdback_text", "Holdback, as stated", 2000],
+// In the lender's words: the term as stated (F1-2b), then the lender's text for its rate, holdback, fees, paying early and collateral
+const WORDS = [
   ["rate_text", "Rate or factor, as stated", 2000],
+  ["holdback_text", "Holdback, as stated", 2000],
   ["fees_text", "Fees, as stated", 2000],
   ["prepayment_text", "Prepayment terms, as stated", 2000],
   ["collateral_text", "Collateral or UCC, as stated", 2000],
 ] as const;
+// the folded fields: a refusal on one opens the fold, so the field in error shows and takes focus
+const FOLDED = ["factor_rate", "apr", "apr_basis", "holdback_percent", "personal_guarantee", "term_text", ...WORDS.map(([name]) => name)];
+const GROUP = "flex min-w-0 flex-col gap-3";
+const LEGEND = "mb-1 text-sm font-semibold";
 
 export function OfferForm({ submissionId, offer }: { submissionId: number; offer: OfferRow | null }) {
   const router = useRouter();
@@ -154,7 +157,7 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       total_repayment: text("total_repayment"),
       term_months: text("term_months"),
       payment: text("payment"),
-      payment_frequency: text("payment_frequency"),
+      payment_every: text("payment_every") as OfferInput["payment_every"],
       fees_text: text("fees_text"),
       prepayment_text: text("prepayment_text"),
       personal_guarantee: text("personal_guarantee") as "yes" | "no" | "",
@@ -162,7 +165,6 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       holdback_text: text("holdback_text"),
       rate_text: text("rate_text"),
       expires_on: text("expires_on"),
-      basis_amount: text("basis_amount"),
       lender_fees: text("lender_fees"),
       payoff: text("payoff"),
       term_text: text("term_text"),
@@ -181,48 +183,72 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
     router.refresh();
   }
 
+  const net = field("net_disbursed");
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} onChange={(event) => setWarn(figuresDoNotAddUp(typed(event.currentTarget)))} noValidate className="flex flex-col gap-3">
+    <form ref={formRef} method="post" onSubmit={onSubmit} onChange={(event) => setWarn(figuresDoNotAddUp(typed(event.currentTarget)))} noValidate className="flex flex-col gap-4">
       <p className="meta">{W.figuresHint}</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {MONEY.map(([name, label, column, hint]) => {
-          const input = <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint={hint} />;
-          return name !== "net_disbursed" ? (
-            input
-          ) : (
-            <div key={name} className="flex flex-col gap-1">
-              {input}
-              {/* the warning under the net, said politely as the figures change (EN876) */}
-              <p role="status" className="text-sm text-warning empty:hidden">
-                {warn ? W.figuresDoNotAddUp : ""}
-              </p>
-            </div>
-          );
-        })}
-        <TextField label="Term in months" inputMode="numeric" {...field("term_months")} defaultValue={f?.term_months?.toString() ?? ""} />
-        <TextField label="Offer expires on" type="date" {...field("expires_on")} defaultValue={f?.expires_on ?? ""} />
-        <SelectField label="Personal guarantee" {...field("personal_guarantee")} defaultValue={f?.personal_guarantee === true ? "yes" : f?.personal_guarantee === false ? "no" : ""}>
-          <option value="">Not stated</option>
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
-        </SelectField>
-        <TextField label={W.basis} inputMode="decimal" {...field("basis_amount")} defaultValue={dollarsText(offer?.basis_amount_cents ?? null)} hint={W.basisHint} />
-        {STATED_MONEY.map(([name, label, column]) => (
-          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(n?.[column] ?? null)} hint="In dollars" />
-        ))}
-        <TextField label="Term, as the lender states it" {...field("term_text")} defaultValue={n?.term_text ?? ""} maxLength={60} hint="Like 140 business days" />
-        <TextField label="Factor rate" inputMode="decimal" {...field("factor_rate")} defaultValue={n?.factor_rate == null ? "" : String(n.factor_rate)} hint="From 1 to 10, like 1.35" />
-        <TextField label="APR" inputMode="decimal" {...field("apr")} defaultValue={percentText(n?.apr_bp)} hint="As a percent, like 45.99" />
-        <SelectField label="APR, as the lender gives it" {...field("apr_basis")} defaultValue={n?.apr_basis ?? ""}>
-          <option value="">Not stated</option>
-          <option value="stated">Stated by the lender</option>
-          <option value="estimate">An estimate the lender gives</option>
-        </SelectField>
-        <TextField label="Holdback" inputMode="decimal" {...field("holdback_percent")} defaultValue={percentText(n?.holdback_bp)} hint="As a percent, like 12.5" />
-      </div>
-      {TEXT.map(([name, label, max]) => (
-        <TextField key={name} label={label} {...field(name)} defaultValue={f?.[name] ?? ""} maxLength={max} />
-      ))}
+      <fieldset className={GROUP}>
+        <legend className={LEGEND}>{W.lenderOffers}</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {MONEY.map(([name, label, column, hint]) =>
+            name !== "net_disbursed" ? (
+              <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint={hint} />
+            ) : (
+              <div key={name} className="flex flex-col gap-1">
+                {/* C566 (2): the field is described by the warning under it too (after its error and hint) */}
+                <TextField
+                  label={label}
+                  inputMode="decimal"
+                  {...net}
+                  defaultValue={dollarsText(f?.[column] ?? null)}
+                  hint={hint}
+                  aria-describedby={[net.error ? `${net.id}-error` : null, `${net.id}-hint`, `${net.id}-warning`].filter(Boolean).join(" ")}
+                />
+                {/* the warning under the net, said politely as the figures change (EN876); its line stays while empty, so nothing moves */}
+                <p id={`${net.id}-warning`} role="status" className="min-h-5 text-sm text-warning">
+                  {warn ? W.figuresDoNotAddUp : ""}
+                </p>
+              </div>
+            ),
+          )}
+          <SelectField label={W.howOften} {...field("payment_every")} defaultValue={f?.payment_every ?? ""}>
+            <option value="">Not stated</option>
+            {PAYMENT_EVERY.map((every) => (
+              <option key={every} value={every}>
+                {EVERY_WORDS[every]}
+              </option>
+            ))}
+          </SelectField>
+          <TextField label="Term in months" inputMode="numeric" {...field("term_months")} defaultValue={f?.term_months?.toString() ?? ""} />
+          <TextField label="Offer expires on" type="date" {...field("expires_on")} defaultValue={f?.expires_on ?? ""} />
+        </div>
+      </fieldset>
+      <Collapsible flat title={W.moreFromLender} open={FOLDED.some((name) => fieldErrors[name]) || undefined}>
+        <div className="flex flex-col gap-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField label="Factor rate" inputMode="decimal" {...field("factor_rate")} defaultValue={n?.factor_rate == null ? "" : String(n.factor_rate)} hint="From 1 to 10, like 1.35" />
+            <TextField label="APR" inputMode="decimal" {...field("apr")} defaultValue={percentText(n?.apr_bp)} hint="As a percent, like 45.99" />
+            <SelectField label={W.aprCalls} {...field("apr_basis")} defaultValue={n?.apr_basis ?? ""}>
+              <option value="">Not stated</option>
+              <option value="stated">APR</option>
+              <option value="estimate">An APR estimate</option>
+            </SelectField>
+            <TextField label="Holdback" inputMode="decimal" {...field("holdback_percent")} defaultValue={percentText(n?.holdback_bp)} hint="As a percent, like 12.5" />
+            <SelectField label="Personal guarantee" {...field("personal_guarantee")} defaultValue={f?.personal_guarantee === true ? "yes" : f?.personal_guarantee === false ? "no" : ""}>
+              <option value="">Not stated</option>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
+            </SelectField>
+          </div>
+          <fieldset className={GROUP}>
+            <legend className={LEGEND}>{W.lenderWords}</legend>
+            <TextField label="Term, as the lender states it" {...field("term_text")} defaultValue={n?.term_text ?? ""} maxLength={60} hint="Like 140 business days" />
+            {WORDS.map(([name, label, max]) => (
+              <TextField key={name} label={label} {...field(name)} defaultValue={f?.[name] ?? ""} maxLength={max} />
+            ))}
+          </fieldset>
+        </div>
+      </Collapsible>
       <FormError id={`${p}error`} message={error} />
       <p role="status" className="min-h-5 text-sm">
         {status}

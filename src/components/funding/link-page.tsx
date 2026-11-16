@@ -291,7 +291,8 @@ function Authorizations({ boxes, agreed, onAgreed, heading = "section-title" }: 
 // choosing never waits on it (C416, EN661 m-7; EN642: the lender sends its own). The disclosure is unsealed here, from a 60-second URL, and
 // shown in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the
 // lender. Task F1-10: the file view's cheque shows F1-2b's figures, each number over the lender's own words (offerRows, C445, C462). Task
-// F1-11 part B (C477): under them, our fee as the client agreed it, or no fee and why (portal.ts feeLine).
+// F1-11 part B (C477): under them, our fee as the client agreed it, or no fee and why (portal.ts feeLine). F2-2a: about a month under the
+// figures, and a choice staff recorded after a call said as one (OfferView's monthly and onCall, joined by withOfferTerms).
 // `title`: the lender's name, or "Offer {n} from a lender" while the client has not agreed to share with it (QF-6); the buttons' hidden words
 // repeat it, so each is told apart from the same button on another card
 function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { offer: OfferView; title: string; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean; fee?: string | null }) {
@@ -355,6 +356,8 @@ function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { off
       {!offer.expired && (
         <>
           {cheque ? <OfferLines rows={offerRows(offer)} /> : <Lines lines={offer.figures} />}
+          {/* F2-2a: about a month, from the payment and How often, an estimate that says so */}
+          {offer.monthly && <p className="text-sm">{offer.monthly}</p>}
           <p className="meta">{LINK_COPY.computedNote}</p>
           {fee && <p className="border-t pt-3 text-sm">{fee}</p>}
         </>
@@ -402,7 +405,8 @@ function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { off
         </div>
       )}
       <p role="status" className={error ? "text-sm text-destructive" : "text-sm font-medium"}>
-        {error ?? (choice === "accepted" ? LINK_COPY.chosen : choice === "declined" ? LINK_COPY.declinedOffer : "")}
+        {/* F2-2a: a choice staff recorded after a call says so ("You chose Harbor's offer on a call on Nov 6.") */}
+        {error ?? (choice === "accepted" ? (offer.onCall ?? LINK_COPY.chosen) : choice === "declined" ? LINK_COPY.declinedOffer : "")}
       </p>
     </article>
   );

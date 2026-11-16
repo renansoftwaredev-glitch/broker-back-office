@@ -11,14 +11,15 @@ const CloseContext = createContext<() => void>(() => {});
 // own, just the summary and its content (the keyboard focus outline is the page's, drawn on the summary).
 // `label`, when given, is the summary's accessible name in place of its visible title (it must start with that title, WCAG 2.5.3): for many
 // disclosures with one short title in a list, such as each task's "Edit" (Task 86).
-export function Collapsible({ title, label, flat = false, children }: { title: string; label?: string; flat?: boolean; children: ReactNode }) {
+// `open`, when true, opens it (F2-2a: a folded part of a form opens when one of its fields is refused, so the field shows and takes focus).
+export function Collapsible({ title, label, flat = false, open, children }: { title: string; label?: string; flat?: boolean; open?: boolean; children: ReactNode }) {
   const details = useRef<HTMLDetailsElement>(null);
   const close = () => {
     if (details.current) details.current.open = false;
     details.current?.querySelector("summary")?.focus();
   };
   return (
-    <details ref={details} className={flat ? "group" : "card group p-4"}>
+    <details ref={details} open={open} className={flat ? "group" : "card group p-4"}>
       <summary aria-label={label} className={`flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden${flat ? " min-h-7 rounded-sm" : ""}`}>
         {/* turned by its own <details> only, so a closed one inside an open one keeps its arrow (F1-6a fix round 1: a lender's row holds
             its submissions' disclosures) */}

@@ -40,7 +40,7 @@ import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
 import { markFundedState, MONEY_WORDS } from "@/lib/funding/money";
-import { clocks, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
+import { choiceAction, clocks, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
@@ -53,7 +53,7 @@ import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { callReadiness } from "@/lib/calls/ready";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
 import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-board";
-import { formatDateTime, formatMoney } from "@/lib/format";
+import { dayIn, formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
 import { loadOffer } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
@@ -344,8 +344,11 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   );
   const business = one(deal.companies)?.name ?? (contact ? contactName(contact) : deal.name);
   const answers = packageAnswers({ business, contact, fields: fieldDefs, custom, values: dealLenders?.values ?? [] });
-  // Task 25: the clocks read the stored times (a span still open reads now, said "so far"); an offer's disclosure by its file name
+  // Task 25: the clocks read the stored times (a span still open reads now, said "so far"); an offer's disclosure by its file name. F2-2a:
+  // a choice staff recorded after a call names who recorded it (their email, as the review's "Confirmed by") and the day in the client's
+  // zone; each offer's card offers Record the client's choice or Undo by the submission and the client's today (choiceAction)
   const now = new Date();
+  const today = localDate(now, client.timezone);
   const submissionRows = submissions.map((s) => ({
     id: s.id,
     lender: lenders.find((l) => l.id === s.lender_id)?.name ?? "A lender",
@@ -359,20 +362,20 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     decline: declineWords(s.decline_code),
     clocks: clocks(s, now),
     stips: s.submission_stips.map(({ document_requests, ...t }) => ({ ...t, deletable: document_requests.every(stipDeletable) })),
-    offers: s.offers.map(({ id, basis_amount_cents, published_at, client_choice, disclosure_document_id, no_disclosure_reason, ...figures }) => ({
+    offers: s.offers.map(({ id, published_at, client_choice, chosen_at, chosen_by, disclosure_document_id, no_disclosure_reason, ...figures }) => ({
       id,
       figures,
       stated: funding?.stated.find((o) => o.id === id),
-      basis_amount_cents,
       published: published_at !== null,
       choice: client_choice,
+      call: chosen_by !== null && chosen_at !== null ? { by: emails.get(chosen_by) || "a team member", on: dayIn(chosen_at, client.timezone) } : null,
+      choiceAction: choiceAction({ published: published_at !== null, expires_on: figures.expires_on, client_choice, chosen_by }, s.status, today),
       disclosure: disclosure_document_id === null ? null : (fileNames.get(disclosure_document_id) ?? "a saved disclosure"),
       reason: no_disclosure_reason !== null && Object.hasOwn(NO_DISCLOSURE_WORDS, no_disclosure_reason) ? NO_DISCLOSURE_WORDS[no_disclosure_reason as keyof typeof NO_DISCLOSURE_WORDS] : null,
     })),
   }));
   // Mark funded (Task 27) at the marking stage of an open funding deal (markFundedState says with which lenders)
   const mark = markFundedState({ pipelineKey, stageKey: stage?.key ?? null, status: deal.status, submissions, lenders });
-  const today = localDate(new Date(), client.timezone);
   const fee = money && row(money[0], "load the fee line");
   const commission = money?.[1] ? row(money[1], "load the commission") : null;
   const events = money?.[2] ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];

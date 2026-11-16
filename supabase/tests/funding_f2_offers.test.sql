@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(51);
+select plan(54);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -38,7 +38,7 @@ insert into document_links (client_id, contact_id, opportunity_id, token_hash, e
   select client_id, contact_id, id, sha256(convert_to('f2-2a', 'UTF8')), now() + interval '14 days', now() from opportunities;
 insert into lenders (client_id, name, class, status) select id, 'Harbor', 'term', 'active' from clients;
 
--- an offer of the deal on its own submission at the status; published unless told otherwise
+-- an offer of the deal on its own Term loan submission at the status (p_name only says which); published unless told otherwise
 create function pg_temp.offer(p_name text, p_status text default 'offer', p_published boolean default true, p_expires date default null,
                               p_every text default null) returns bigint language plpgsql as $$
 declare
@@ -46,7 +46,7 @@ declare
   v_offer bigint;
 begin
   insert into public.submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids, decline_code)
-  select o.client_id, o.id, l.id, p_name, p_status, now() - interval '3 days', '{}', case when p_status = 'declined' then 'other' end
+  select o.client_id, o.id, l.id, 'Term loan', p_status, now() - interval '3 days', '{}', case when p_status = 'declined' then 'other' end
   from public.opportunities o join public.lenders l on l.client_id = o.client_id
   returning id into v_submission;
   insert into public.offers (client_id, submission_id, opportunity_id, amount_cents, payment_cents, payment_every, expires_on, published_at)
@@ -66,7 +66,7 @@ select pg_temp.offer('open', p_every => 'daily') as open_o,
        pg_temp.offer('weekly', p_every => 'weekly') as weekly_o;
 -- the client chose "link" on their link (link_offer_choice's columns)
 update offers set client_choice = 'accepted', chosen_at = now(), chosen_user_agent = 'Browser' where id = (select link_o from fx);
-grant select on fx to authenticated;
+grant select on fx to authenticated, service_role;
 
 -- as(user, aal): the user's JWT claims, and role authenticated (`reset role` afterwards keeps the claims for superuser calls).
 create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
@@ -115,14 +115,24 @@ select is((select count(*)::int from offers o join fx on o.id in (fx.open_o, fx.
 
 -- ---------------------------------------------------------------- a member's own writes never set a choice
 
+-- a member's update reaches no published offer (offers_update's policy), and a member's new offer carries no choice
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
-select throws_ok($$update offers set client_choice = 'accepted', chosen_at = now(), chosen_by = auth.uid(), chosen_note = 'x' where id = (select open_o from fx)$$, '42501', null,
-  'a member cannot write a choice on a published offer by hand');
-select throws_ok($$update offers set chosen_by = null, chosen_note = null, client_choice = null, chosen_at = null where id = (select link_o from fx)$$, '42501', null,
-  'nor take the client''s own choice back');
-select throws_ok($$update offers set payment_every = 'monthly' where id = (select open_o from fx)$$, '42501', null, 'a published offer''s figures do not change');
+select lives_ok($$update offers set client_choice = 'accepted', chosen_at = now(), chosen_by = auth.uid(), chosen_note = 'x', payment_every = 'monthly' where id = (select open_o from fx)$$,
+  'a member''s update of a published offer runs');
+select throws_ok($$insert into offers (client_id, submission_id, opportunity_id, chosen_by) select client_id, submission_id, opportunity_id, auth.uid() from offers where id = (select draft_o from fx)$$,
+  '42501', null, 'a member''s new offer carries no recorded choice');
 select lives_ok($$update offers set payment_every = 'every_2_weeks' where id = (select draft_o from fx)$$, 'an unpublished offer''s How often is the member''s to set');
 select throws_ok($$update offers set payment_every = 'yearly' where id = (select draft_o from fx)$$, '23514', null, 'How often is one of the four');
+reset role;
+select is((select row(client_choice, chosen_by, chosen_note, payment_every)::text from offers where id = (select open_o from fx)), row(null::text, null::uuid, null::text, 'daily')::text,
+  'and changes nothing on it');
+-- the guard, for every other writer: outside the two functions, no choice is written, none is taken back, and a published offer's figures stay
+select throws_ok($$update offers set client_choice = 'accepted', chosen_at = now(), chosen_by = '11111111-1111-1111-1111-111111111111', chosen_note = 'x' where id = (select open_o from fx)$$,
+  '42501', null, 'a staff choice is written only by offer_choice_record');
+select throws_ok($$update offers set chosen_user_agent = null, client_choice = null, chosen_at = null where id = (select link_o from fx)$$, '42501', null,
+  'the client''s own choice is never taken back');
+select throws_ok($$update offers set payment_every = 'monthly' where id = (select open_o from fx)$$, '42501', null, 'a published offer''s How often does not change');
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 
 -- ---------------------------------------------------------------- recording, then the lender's acceptance
 

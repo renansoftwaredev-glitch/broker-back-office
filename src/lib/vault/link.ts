@@ -268,7 +268,11 @@ export type PortalView = {
   // fee line (staff's, the money grant). Fix round 1 (EN761): each with the offer's amount in cents as the lender states it (null when it
   // states none), the base §13.2's "about $1,800 if $60,000 is funded" is worked out on (M6).
   offerFees: OfferFee[];
+  // F2-2a (funding F-2 spec §9.5): for each published offer the page shows (by id), how often it is paid (one of the offer form's four, or
+  // null) and whether staff recorded the client's choice after a call, with when; never who recorded it or what they wrote
+  offerTerms: OfferTerms[];
 };
+export type OfferTerms = { offerId: number; every: string | null; chosenOnCall: boolean; chosenAt: string | null };
 // The agreed fee: an amount in cents (bp and basis null), or a rate in basis points of what basis names (cents null); agreedAt a timestamp
 export type FeeTerms = { cents: number | null; bp: number | null; basis: "funded_amount" | "net_disbursed" | null; agreedAt: string };
 export type OfferFee = { offerId: number; amountCents: number | null } & ({ billed: true; terms: FeeTerms } | { billed: false; reason: NoFeeReason });
@@ -313,6 +317,8 @@ type RawPortal = {
   // C477 (Task F1-2j, 20261110142407_funding_f1_offer_fees.sql): each offer's no-fee facts, and the fee the client agreed
   offer_fees?: { offer_id: number; amount_cents: number | null; submitted: boolean; sba: boolean; card: boolean; lender_bars_fee: boolean }[];
   fee_terms?: { cents: number | null; bp: number | null; basis: FeeTerms["basis"]; agreed_at: string } | null;
+  // F2-2a (20261116053546_funding_f2_2a_offer_choice.sql): each offer's How often and a choice recorded on a call
+  offer_terms?: { offer_id: number; payment_every: string | null; chosen_on_call: boolean; chosen_at: string | null }[];
 };
 
 type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
@@ -404,6 +410,8 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
       ? { months: raw.statements.months ?? [], firstMonth: raw.statements.first_month, lastMonth: raw.statements.last_month, confirmedAt: raw.statements.confirmed_at }
       : null,
     offerFees: offerFees(raw),
+    // only the named fields reach the page
+    offerTerms: (raw?.offer_terms ?? []).map((t) => ({ offerId: t.offer_id, every: t.payment_every, chosenOnCall: t.chosen_on_call === true, chosenAt: t.chosen_at })),
   };
 }
 
