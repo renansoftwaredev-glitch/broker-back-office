@@ -1,13 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { Panel } from "@/components/funding/deal/node";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { type AdvanceInput, markAdvancePaidOff, saveAdvance } from "@/lib/actions/advances";
+import { type AdvanceInput, markAdvanceOpen, markAdvancePaidOff, removeAdvance, saveAdvance } from "@/lib/actions/advances";
 import { ADVANCE_SOURCES, ADVANCE_WORDS as W, advanceLine, type AdvanceRow, type AdvanceSuggestion, owedNow } from "@/lib/funding/advances";
 import { EVERY_WORDS, PAYMENT_EVERY } from "@/lib/funding/offers";
 import { dollarsText } from "@/lib/money";
@@ -15,14 +15,16 @@ import { dollarsText } from "@/lib/money";
 // Task F2-D (funding F-2 spec §7.2, §7.4): the deal's current advances and loans in the Review phase. Each row in words with Edit and, while
 // open, Mark paid off; Owed now under them; the statements' payees not on the list yet with Add to the list (a person adds each); Add an
 // advance. Every action is one press, then Save for a form. `paidBy`: the lender of each of the deal's offers, by offer id, for "Paid off
-// by Harbor Capital's funding".
-export function AdvancesCard({ opportunityId, first, today, rows, paidBy, suggestions }: {
+// by Harbor Capital's funding". Fix round 1 (EN918): Still open on a row paid off by hand (I1); Remove, after a question, on the rows in
+// `removable`, which a person added and no offer pays off (I2); Save gives focus back to the row's Edit (M7).
+export function AdvancesCard({ opportunityId, first, today, rows, paidBy, suggestions, removable }: {
   opportunityId: number;
   first: string; // the client's first name: "Dana said"
   today: string; // the client's own day: the newest As of
   rows: AdvanceRow[];
   paidBy: Record<number, string>;
   suggestions: AdvanceSuggestion[];
+  removable: number[]; // the rows Remove may take away (the database's delete policy decides the same)
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -59,8 +61,23 @@ export function AdvancesCard({ opportunityId, first, today, rows, paidBy, sugges
         <>
           <ul aria-label={W.title} className="flex flex-col">
             {rows.map((r) => (
-              <Row key={r.id} row={r} opportunityId={opportunityId} today={today} line={advanceLine(r, first, r.paid_off_offer_id === null ? null : (paidBy[r.paid_off_offer_id] ?? null))} busy={busy}
-                onPaidOff={() => run(() => markAdvancePaidOff({ id: r.id }), `${r.lender_name} is marked paid off.`)} />
+              <Row
+                key={r.id}
+                row={r}
+                opportunityId={opportunityId}
+                today={today}
+                line={advanceLine(r, first, r.paid_off_offer_id === null ? null : (paidBy[r.paid_off_offer_id] ?? null))}
+                busy={busy}
+                onPaidOff={() => run(() => markAdvancePaidOff({ id: r.id }), `${r.lender_name} is marked paid off.`)}
+                onOpen={() => run(() => markAdvanceOpen({ id: r.id }), `${r.lender_name} is open again.`)}
+                onRemove={
+                  removable.includes(r.id)
+                    ? () => {
+                        if (window.confirm(W.removeAsk(r.lender_name))) void run(() => removeAdvance({ id: r.id }), `${r.lender_name} is removed.`);
+                      }
+                    : null
+                }
+              />
             ))}
           </ul>
           <p className="text-sm font-medium tabular-nums">{owedNow(rows)}</p>
@@ -94,26 +111,49 @@ export function AdvancesCard({ opportunityId, first, today, rows, paidBy, sugges
   );
 }
 
-function Row({ row, opportunityId, today, line, busy, onPaidOff }: { row: AdvanceRow; opportunityId: number; today: string; line: string; busy: boolean; onPaidOff: () => void }) {
+function Row({ row, opportunityId, today, line, busy, onPaidOff, onOpen, onRemove }: {
+  row: AdvanceRow;
+  opportunityId: number;
+  today: string;
+  line: string;
+  busy: boolean;
+  onPaidOff: () => void;
+  onOpen: () => void;
+  onRemove: (() => void) | null;
+}) {
   const [editing, setEditing] = useState(false);
+  const edit = useRef<HTMLButtonElement>(null);
   const form = `advance-${row.id}-form`;
+  const button = (label: string, press: () => void) => (
+    <Button type="button" size="sm" variant="outline" disabled={busy} aria-label={`${label}: ${row.lender_name}`} className="max-md:h-11" onClick={press}>
+      {label}
+    </Button>
+  );
   return (
     <li className="flex flex-col gap-2 border-t py-2.5 first:border-t-0">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <span className="min-w-0 text-sm break-words">{line}</span>
         <span className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" aria-label={`${W.edit}: ${row.lender_name}`} aria-expanded={editing} aria-controls={form} className="max-md:h-11" onClick={() => setEditing(!editing)}>
+          <Button ref={edit} type="button" size="sm" variant="outline" aria-label={`${W.edit}: ${row.lender_name}`} aria-expanded={editing} aria-controls={form} className="max-md:h-11" onClick={() => setEditing(!editing)}>
             {W.edit}
           </Button>
-          {row.status === "open" && (
-            <Button type="button" size="sm" variant="outline" disabled={busy} aria-label={`${W.paidOff}: ${row.lender_name}`} className="max-md:h-11" onClick={onPaidOff}>
-              {W.paidOff}
-            </Button>
-          )}
+          {row.status === "open" && button(W.paidOff, onPaidOff)}
+          {row.status === "paid_off" && row.paid_off_offer_id === null && button(W.stillOpen, onOpen)}
+          {onRemove && button(W.remove, onRemove)}
         </span>
       </div>
       <div id={form} hidden={!editing}>
-        {editing && <AdvanceForm opportunityId={opportunityId} row={row} today={today} onSaved={() => setEditing(false)} />}
+        {editing && (
+          <AdvanceForm
+            opportunityId={opportunityId}
+            row={row}
+            today={today}
+            onSaved={() => {
+              setEditing(false);
+              edit.current?.focus();
+            }}
+          />
+        )}
       </div>
     </li>
   );

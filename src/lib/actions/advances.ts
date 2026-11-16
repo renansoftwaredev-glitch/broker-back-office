@@ -72,6 +72,41 @@ export async function saveAdvance(input: AdvanceInput): Promise<ActionResult<{ i
   });
 }
 
+// The row's client, checked on the funding pack (Still open and Remove)
+async function advanceOf(supabase: Supabase, id: number) {
+  const { data, error } = await supabase.from("funding_advances").select("client_id").eq("id", id).maybeSingle();
+  if (error) throw dbFailure(error, "check the advance");
+  if (!data) throw fail("Advance not found.");
+  await requireFundingClient(supabase, data.client_id, PACK_ONLY);
+}
+
+// EN918 (I1): Still open takes back a Mark paid off done by hand (as F2-2a's Undo); one Mark funded made (it names its offer) stays.
+export async function markAdvanceOpen(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: recordId() }), input);
+    await advanceOf(supabase, data.id);
+    const { data: rows, error } = await supabase
+      .from("funding_advances")
+      .update({ status: "open" })
+      .eq("id", data.id)
+      .eq("status", "paid_off")
+      .is("paid_off_offer_id", null)
+      .select("id");
+    return writtenId(rows, error, "open the advance again", "Only an advance marked paid off by hand opens again.");
+  });
+}
+
+// EN918 (I2): Remove, for a row a person added by mistake. The database's policy deletes only such a row (never the client's own, our
+// funding's or one an offer pays off); any other matches nothing and is said in words.
+export async function removeAdvance(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: recordId() }), input);
+    await advanceOf(supabase, data.id);
+    const { data: rows, error } = await supabase.from("funding_advances").delete().eq("id", data.id).select("id");
+    return writtenId(rows, error, "remove the advance", "Only an advance a person added, that no offer pays off, can be removed.");
+  });
+}
+
 // Mark paid off (§7.2, Minor 9: the other advance an offer pays off): the open row turns paid off as of the client's today.
 export async function markAdvancePaidOff(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {

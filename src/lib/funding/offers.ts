@@ -338,7 +338,8 @@ export const OFFER_WORDS = {
   // F2-D (F-2 spec §7.2, Minor 9): the advance on the deal's list it pays off; its balance fills the payoff above
   payoffWhich: "Which advance it pays off",
   payoffWhichNone: "Not one on the list",
-  payoffWhichHint: "Its balance fills in the payoff. Paying off two? Pick the larger, type the total payoff, then mark the other one paid off in Current advances.",
+  // EN918 (I1): the other one is marked paid off once the offer funds (Still open takes a mistake back)
+  payoffWhichHint: "Its balance fills in the payoff. Paying off two? Pick the larger, type the total payoff, then, once it is funded, mark the other one paid off in Current advances.",
   // F2-2a (F-2 spec §9.2): the offer form's two groups and How often
   lenderOffers: "What the lender offers",
   moreFromLender: "More from the lender (optional)",

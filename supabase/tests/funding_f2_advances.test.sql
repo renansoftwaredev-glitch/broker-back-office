@@ -95,6 +95,15 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', p_aal)::text, true);
   perform set_config('role', 'authenticated', true);
 end $$;
+-- removed(lender, source): how many rows the current role's delete took (row-level security picks them)
+create function pg_temp.removed(p_lender text, p_source text default null) returns int language plpgsql as $$
+declare v_n int;
+begin
+  delete from public.funding_advances where (p_lender is null or lender_name = p_lender) and (p_source is null or source = p_source);
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+grant execute on function pg_temp.removed(text, text) to authenticated;
 create function pg_temp.row(p_lender text) returns public.funding_advances language sql as $$ select * from public.funding_advances where lender_name = p_lender $$;
 -- the commission rule Mark funded chose for a deal: its funding position
 create function pg_temp.position(p_name text) returns int language sql as $$
@@ -163,9 +172,9 @@ select lives_ok($$insert into funding_advances (client_id, opportunity_id, lende
 reset role;
 update offers set payoff_advance_id = (select id from funding_advances where lender_name = 'Named Lender') where id = (select draft from fx);
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
-select is((with d as (delete from funding_advances where lender_name = 'Staff Lender' returning 1) select count(*)::int from d), 1, 'S removes a row a person added');
-select is((with d as (delete from funding_advances where lender_name = 'Named Lender' returning 1) select count(*)::int from d), 0, 'never one an offer pays off');
-select is((with d as (delete from funding_advances where id = (select summit from fx) returning 1) select count(*)::int from d), 0, 'nor the client''s own');
+select is(pg_temp.removed('Staff Lender'), 1, 'S removes a row a person added');
+select is(pg_temp.removed('Named Lender'), 0, 'never one an offer pays off');
+select is(pg_temp.removed('Summit Ridge Capital'), 0, 'nor the client''s own');
 select throws_ok($$insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Ours', 1, 'funded_here', current_date from deal where name = 'other'$$,
   '42501', null, 'our own funding''s row is Mark funded''s');
 select throws_ok($$update funding_advances set source = 'funded_here' where id = (select cedar from fx)$$, '42501', null, 'no row turns into it');
@@ -198,7 +207,7 @@ select lives_ok($$select public.deal_mark_funded((select id from deal where name
 reset role;
 select is((select count(*)::int from funding_advances where source = 'funded_here' and opportunity_id = (select id from deal where name = 'paid')), 1, 'adds no second row');
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
-select is((with d as (delete from funding_advances where source = 'funded_here' returning 1) select count(*)::int from d), 0,
+select is(pg_temp.removed(null, 'funded_here'), 0,
   'EN918 (I2): our funding''s row is never removed, though a person (Mark funded''s) added it');
 reset role;
 

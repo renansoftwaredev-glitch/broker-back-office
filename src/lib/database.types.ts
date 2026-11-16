@@ -1932,11 +1932,11 @@ isOneToOne: false
       referencedRelation: "opportunities"
       referencedColumns: ["client_id","id"]
     },{
-      foreignKeyName: "funding_advances_client_id_paid_off_offer_id_fkey"
-      columns: ["client_id","paid_off_offer_id"]
+      foreignKeyName: "funding_advances_paid_off_offer_fkey"
+      columns: ["client_id","opportunity_id","paid_off_offer_id"]
 isOneToOne: false
       referencedRelation: "offers"
-      referencedColumns: ["client_id","id"]
+      referencedColumns: ["client_id","opportunity_id","id"]
     }
                   ]
                 },"ghl_connections": {

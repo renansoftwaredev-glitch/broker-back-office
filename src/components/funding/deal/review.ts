@@ -217,12 +217,15 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
 /**
  * Task F2-D (funding F-2 spec §7.2, §7.3 step 2): the open positions the statements show that the deal's list does not hold yet (by the
  * payee's joining key, so "Summit Ridge Cap." is "SUMMIT RIDGE CAP"), each in words with what Add to the list saves: the payee, its
- * typical payment and how often, as of its newest payment. A person adds each one; nothing is added without one.
+ * typical payment and how often, as of its newest payment. A person adds each one; nothing is added without one. Fix round 1 (EN918 I2):
+ * a statement cuts names short, so a key that starts the other, from its first word, is the same lender ("summit ridge cap" is "summit
+ * ridge capital").
  */
 export function advanceSuggestions(open: OpenPosition[], listed: string[]): AdvanceSuggestion[] {
-  const known = new Set(listed.map(payeeKey));
+  const known = listed.map(payeeKey).filter(Boolean);
+  const same = (a: string, b: string) => a !== "" && (a.startsWith(b) || b.startsWith(a));
   return open
-    .filter((o) => (o.cadence === "daily" || o.cadence === "weekly") && !known.has(payeeKey(o.payee)))
+    .filter((o) => (o.cadence === "daily" || o.cadence === "weekly") && !known.some((k) => same(payeeKey(o.payee), k)))
     .map((o) => ({
       payee: o.payee,
       line: `From the statements: ${o.payee}, about ${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} since ${dayWords(o.first_date)}`,

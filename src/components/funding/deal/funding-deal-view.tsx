@@ -215,12 +215,15 @@ export function FundingDealView(p: {
   const advanceRows = x?.advances ?? [];
   const named = new Set((x?.stated ?? []).map((o) => o.payoff_advance_id));
   const payable = advanceRows.filter((r) => r.status === "open" || named.has(r.id));
+  // EN918 (I2): Remove on a row a person added that no offer pays off, as the database's delete policy allows; who added it stays here
+  const removable = advanceRows.filter((r) => r.created_by != null && r.source !== "funded_here" && !named.has(r.id)).map((r) => r.id);
   const advancesCard = x ? (
     <AdvancesCard
       opportunityId={p.dealId}
       first={first}
       today={localDate(p.now, timeZone)}
-      rows={advanceRows}
+      rows={advanceRows.map((r) => ({ ...r, created_by: undefined }))}
+      removable={removable}
       paidBy={Object.fromEntries(p.submissions.flatMap((s) => s.offers.map((o) => [o.id, s.lender])))}
       suggestions={proposal ? advanceSuggestions(proposal.open_positions, advanceRows.map((r) => r.lender_name)) : []}
     />

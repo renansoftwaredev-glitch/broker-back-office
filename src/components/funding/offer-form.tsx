@@ -222,7 +222,7 @@ export function OfferForm({ submissionId, offer, advances = [] }: { submissionId
                   <option value="">{W.payoffWhichNone}</option>
                   {advances.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {`${a.lender_name} · ${a.balance_cents === null ? "balance not given" : `${money(a.balance_cents)} still owed`}`}
+                      {`${a.balance_cents === null ? "Balance not given" : money(a.balance_cents)} · ${a.lender_name}`}
                     </option>
                   ))}
                 </SelectField>

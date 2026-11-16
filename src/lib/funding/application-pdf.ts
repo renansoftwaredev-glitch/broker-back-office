@@ -232,7 +232,8 @@ function sections(a: ApplicationAnswers, signer: ApplicationOwner): Section[] {
         `Monthly sales, ${told}: ${money(a.stated.monthlySalesCents)}`,
         `Card sales in a typical month, ${told}: ${money(a.stated.cardSalesCents)}`,
         `Seasonal sales: ${yesNo(a.stated.seasonal)}`,
-        `Advances ${own ? "you have" : "the business has"} now, ${told}: ${advances(a.stated.existingAdvances)}`,
+        // EN918 (M6): with rows listed, their count (the stated count says only "2 or more")
+        `Advances ${own ? "you have" : "the business has"} now, ${told}: ${a.stated.advances.length > 0 ? a.stated.advances.length : advances(a.stated.existingAdvances)}`,
         ...a.stated.advances.map(advanceLine),
         ...(own ? [`Credit score range, as you told us: ${a.stated.creditRange ?? NOT_GIVEN}`] : []),
       ],

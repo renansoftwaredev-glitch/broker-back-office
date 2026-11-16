@@ -39,7 +39,7 @@ import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
 import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { formatPhone } from "@/lib/contacts/phone";
-import { answersJson, applicationAnswers, applicationPdf, applicationText } from "@/lib/funding/application-pdf";
+import { answersJson, applicationAnswers, applicationPdf, type ApplicationRows, applicationText } from "@/lib/funding/application-pdf";
 import { FUNDING_KINDS, homeSchema, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type FigureKey, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
@@ -795,7 +795,16 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
   const company = person.company_id === null ? null : must(await db.from("companies").select("name, domain, custom").eq("id", person.company_id).single(), "read the business");
   // F2-D: the loans or advances step 2 saved are the deal's rows, as the sign route reads them
   const advances = must(await db.from("funding_advances").select("lender_name, balance_cents, payment_cents, payment_every, source").eq("opportunity_id", dealId).order("id"), "read the advances");
-  const rows = { deal: { custom: deal.custom }, applicant: person, company, others: [], values: [], advances } as unknown as Parameters<typeof applicationAnswers>[0]; // custom is jsonb
+  // EN918 (M3): typed as the sign route's rows, so a field the answers need is never left out unseen; only the jsonb custom values are cast
+  const custom = (v: unknown) => v as Record<string, unknown> | null;
+  const rows: ApplicationRows = {
+    deal: { custom: custom(deal.custom) },
+    applicant: { ...person, custom: custom(person.custom) },
+    company: company && { ...company, custom: custom(company.custom) },
+    others: [],
+    values: [],
+    advances,
+  };
   const answers = applicationAnswers(rows);
   const { bytes, pages } = await applicationPdf(answers, plan.name);
   const dataKey = generateDataKey();

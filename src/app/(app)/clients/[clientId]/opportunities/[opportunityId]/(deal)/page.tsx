@@ -171,7 +171,7 @@ async function fundingData(
     // F2-D (F-2 spec §7): the deal's current advances and loans, oldest first
     supabase
       .from("funding_advances")
-      .select("id, lender_name, balance_cents, original_cents, payback_cents, payment_cents, payment_every, terms_text, source, as_of, status, paid_off_offer_id")
+      .select("id, lender_name, balance_cents, original_cents, payback_cents, payment_cents, payment_every, terms_text, source, as_of, status, paid_off_offer_id, created_by")
       .match({ ...mine, opportunity_id: dealId })
       .order("id"),
   ]);
