@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(13);
+select plan(17);
 
 -- Phase 3 Task 9 (spec §5.8, §7.2; rulings P3-12, P3-13, T9-a, T9-c): the knowledge seed list that 20261115000900 writes. Its rows are the
 -- shared items with no writer and no grant (grant_knowledge_item_add records its writer, grant_knowledge_item_auto its grant), 41 of them, as
@@ -18,6 +18,11 @@ create function pg_temp.cited(p_citation text) returns bigint language sql secur
   select id from public.grant_knowledge_items where owner_agency_id is null and created_by is null and version_label = p_citation;
 $$;
 grant execute on function pg_temp.cited(text) to authenticated, service_role;
+-- an item without an identifier (fix round 1, M2: version_label holds only real identifiers), by its title
+create function pg_temp.titled(p_title text) returns bigint language sql security definer as $$
+  select id from public.grant_knowledge_items where owner_agency_id is null and created_by is null and title = p_title;
+$$;
+grant execute on function pg_temp.titled(text) to authenticated, service_role;
 
 select is((select count(*)::int from pg_temp.seeded()), 41, 'the migration seeded the 41 items of KNOWLEDGE_SEED');
 select is((select count(*)::int from pg_temp.seeded() where data_origin = 'live' and reviewed_by is null and reviewed_at is null and next_check_at is null
@@ -33,6 +38,7 @@ select is((select f.funder_key from public.grant_knowledge_items i join public.g
 select is((select n.version_label from public.grant_knowledge_items i join public.grant_knowledge_items n on n.id = i.superseded_by where i.id = pg_temp.cited('PA-24-245')),
   'PA-27-100', 'PA-24-245 is superseded by its reissue, PA-27-100 (ruling T9-c)');
 select is((select count(*)::int from pg_temp.seeded() where superseded_by is not null), 1, '(no other item is superseded)');
+select is((select count(*)::int from pg_temp.seeded() where version_label is null), 14, 'fix round 1 (M2): the 14 items without a real identifier have no version_label');
 
 select is(private.grant_knowledge_seed(), 0, 'running the insert again adds no row');
 select is((select count(*)::int from pg_temp.seeded()), 41, '(still 41)');
@@ -64,7 +70,7 @@ do $$ begin
   if statement_timestamp() = transaction_timestamp() then
     raise exception 'run inside the test file''s transaction';
   end if;
-  delete from public.grant_knowledge_items where id = pg_temp.cited('NEH sample narratives');
+  delete from public.grant_knowledge_items where id = pg_temp.titled('NEH sample narrative: Summer Stipends (American history)');
 end $$;
 select is(private.grant_knowledge_seed(), 1, 'a missing seed row is added back');
 select results_eq($$select array_agg(n.user_id::text), count(*)::int, min(n.link), min(n.text) from notifications n where n.engine_key like 'grant_knowledge_seed:%'$$,
@@ -75,6 +81,17 @@ select results_eq($$select array_agg(n.user_id::text), count(*)::int, min(n.link
 -- the platform owner records the licence check of the cost principles (a shared item), as the Knowledge page does
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+-- fix round 1 (ruling T9-e, spec §5.8 "No text is copied"): a sample application stays link only, though NIAID's page is on nih.gov
+select throws_ok($$select public.grant_knowledge_item_review(pg_temp.titled('NIAID sample applications and summary statements'),
+  '{"licence_status": "public_domain_us_gov", "licence_basis": "17 U.S.C. 105; federal notice from www.niaid.nih.gov", "third_party_flags": [], "evidence_label": "verified"}')$$,
+  'GR032', 'This item has no recorded licence, so its text cannot be stored or used.', 'a sample application cannot be recorded as public domain');
+select throws_ok($$select public.grant_knowledge_item_review(pg_temp.titled('NIAID sample applications and summary statements'),
+  '{"licence_status": "open_licence", "licence_basis": "CC BY 4.0", "licence_reference": "https://creativecommons.org/licenses/by/4.0/", "attribution_text": "NIAID",
+    "licence_scope": ["store", "quote", "summarize", "model_processing"], "evidence_label": "verified"}')$$,
+  'GR032', null, '(nor under an open licence)');
+select public.grant_knowledge_item_review(pg_temp.titled('NIAID sample applications and summary statements'), '{"licence_status": "link_only", "evidence_label": "verified"}');
+select is((select licence_status || ' ' || (reviewed_by is not null)::text from public.grant_knowledge_items where id = pg_temp.titled('NIAID sample applications and summary statements')),
+  'link_only true', 'its licence check is recorded as link only');
 select public.grant_knowledge_item_review(pg_temp.cited('2 CFR 200.400–200.476'),
   '{"licence_status": "public_domain_us_gov", "licence_basis": "17 U.S.C. 105; federal regulation from www.ecfr.gov", "third_party_flags": []}');
 reset role;

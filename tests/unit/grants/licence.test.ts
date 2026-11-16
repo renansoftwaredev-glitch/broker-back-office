@@ -8,7 +8,9 @@ import {
   freshnessDays,
   LICENCE_USES,
   licenceAllows,
+  neverFetched,
   quoteWithinLimit,
+  reviewChoices,
   type LicenceFields,
 } from "@/lib/grants/knowledge/licence";
 
@@ -107,5 +109,32 @@ describe("quoteWithinLimit and freshnessDays", () => {
     expect(freshnessDays("regulation", false)).toBe(180);
     expect(freshnessDays("playbook", false)).toBeNull();
     expect(freshnessDays("sample_application", true)).toBeNull();
+  });
+});
+
+// Task 9 fix round 1 (ruling T9-e, spec §5.8, §7.3): a sample application is the applicant's copyrighted work, so the licence check offers
+// only Link only and Exclude for it and starts on Link only, even on a federal body's site; the fetch job never requests it.
+describe("reviewChoices and neverFetched", () => {
+  const ALL_STATUSES = ["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "link_only", "excluded"];
+  test("a sample application starts on Link only and offers only Link only and Exclude, on nih.gov too", () => {
+    expect(reviewChoices({ host: "www.niaid.nih.gov", docType: "sample_application", shared: true })).toEqual({ statuses: ["link_only", "excluded"], status: "link_only", basis: "" });
+    expect(reviewChoices({ host: "www.example.org", docType: "sample_application", shared: false })).toEqual({ statuses: ["link_only", "excluded"], status: "link_only", basis: "" });
+  });
+
+  test("any other document: a federal body's page starts on Public domain with its basis, another on Link only; licensed and permission are an agency's", () => {
+    expect(reviewChoices({ host: "www.nih.gov", docType: "notice", shared: true })).toEqual({
+      statuses: ["public_domain_us_gov", "open_licence", "link_only", "excluded"], status: "public_domain_us_gov", basis: "17 U.S.C. 105; federal notice from www.nih.gov",
+    });
+    expect(reviewChoices({ host: "www.energy.ca.gov", docType: "nofo", shared: false })).toEqual({ statuses: ALL_STATUSES, status: "link_only", basis: "" });
+    expect(reviewChoices({ host: "nsf.gov.", docType: "nofo", shared: false })).toEqual({ statuses: ALL_STATUSES, status: "link_only", basis: "" });
+    expect(reviewChoices({ host: null, docType: "playbook", shared: false })).toEqual({ statuses: ALL_STATUSES, status: "link_only", basis: "" });
+  });
+
+  test("a sample application is never fetched, whatever its licence; other documents only when their licence is not link only or excluded", () => {
+    expect(neverFetched("public_domain_us_gov", "sample_application")).toBe(true);
+    expect(neverFetched("link_only", "notice")).toBe(true);
+    expect(neverFetched("excluded")).toBe(true);
+    expect(neverFetched("public_domain_us_gov", "notice")).toBe(false);
+    expect(neverFetched("public_domain_us_gov")).toBe(false);
   });
 });

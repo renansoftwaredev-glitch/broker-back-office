@@ -72,8 +72,30 @@ export function freshnessDays(docType: string, pursued: boolean): number | null 
 
 // Task 8 fix round 1 (ruling T8-a: spec §7.2, §7.3 win over the plan): a link-only or excluded document is never fetched. We keep its title,
 // link and our note only, so the fetch job ends on it without a request, a licence check that leaves it link only queues none, and Check again
-// is neither offered nor taken for it.
-export const neverFetched = (licenceStatus: string): boolean => licenceStatus === "link_only" || licenceStatus === "excluded";
+// is neither offered nor taken for it. Task 9 fix round 1 (ruling T9-e, spec §7.3): nor is a sample application, whatever its licence says
+// (grant_knowledge_item_review keeps one link only; the job is given the document type as well).
+export const neverFetched = (licenceStatus: string, docType?: string): boolean =>
+  licenceStatus === "link_only" || licenceStatus === "excluded" || docType === "sample_application";
+
+export const REVIEW_STATUSES = ["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "link_only", "excluded"] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+
+/**
+ * The licence check's choices and where it starts (the review form). A sample application is its applicant's copyrighted work: Link only or
+ * Exclude, starting on Link only (ruling T9-e, spec §5.8). Otherwise licensed and permission_on_file are one agency's (refused on a shared
+ * item), and a federal body's page starts on Public domain with its 17 U.S.C. 105 basis, any other on Link only.
+ */
+export function reviewChoices(item: { host: string | null; docType: string; shared: boolean }): { statuses: ReviewStatus[]; status: ReviewStatus; basis: string } {
+  if (item.docType === "sample_application") return { statuses: ["link_only", "excluded"], status: "link_only", basis: "" };
+  const statuses = REVIEW_STATUSES.filter((s) => !(item.shared && (s === "licensed" || s === "permission_on_file")));
+  try {
+    const auto = item.host ? autoLicence(item.host) : null;
+    if (auto?.licence_status === "public_domain_us_gov") return { statuses, status: "public_domain_us_gov", basis: auto.licence_basis };
+  } catch {
+    // not a plain host name: the address check refused it already
+  }
+  return { statuses, status: "link_only", basis: "" };
+}
 
 /** "Check again" (review M-6): a document with an address whose licence check is recorded and in force, and that may be fetched at all. */
 export const mayFetchAgain = (d: { hasUrl: boolean; reviewed: boolean; licenceStatus: string; revoked: boolean; expired: boolean }): boolean =>

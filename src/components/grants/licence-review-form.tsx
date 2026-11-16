@@ -5,15 +5,15 @@ import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { excludeKnowledgeItem, recheckKnowledgeItem, reviewKnowledgeItem } from "@/lib/actions/grant-knowledge";
-import { autoLicence, LICENCE_USES } from "@/lib/grants/knowledge/licence";
-import { LICENCE_WORDS, SCOPE_USE_WORDS, THIRD_PARTY_WORDS } from "@/lib/grants/knowledge/words";
+import { LICENCE_USES, reviewChoices, type ReviewStatus } from "@/lib/grants/knowledge/licence";
+import { LICENCE_WORDS, SAMPLE_WORDS, SCOPE_USE_WORDS, THIRD_PARTY_WORDS } from "@/lib/grants/knowledge/words";
 
 // "Record the licence check" (spec §7.2, §15.6): an owner or admin (a shared item: the platform owner) records what the document's licence
 // allows, with what each status needs, and that they read it on the official page (or its mirror). A federal body's page starts on Public
-// domain with its 17 U.S.C. 105 basis written out; any other on Link only. Excluding it takes the reason instead. Once recorded, the
-// document is fetched and searchable; the refreshed page shows its licence and the focus goes to its row.
-type Status = "public_domain_us_gov" | "open_licence" | "licensed" | "permission_on_file" | "link_only" | "excluded";
-const BASIS_LABEL: Partial<Record<Status, string>> = {
+// domain with its 17 U.S.C. 105 basis written out; any other on Link only; a sample application offers only Link only and Exclude, and says
+// why (Task 9 ruling T9-e: reviewChoices). Excluding it takes the reason instead. Once recorded, the document is fetched and searchable;
+// the refreshed page shows its licence and the focus goes to its row.
+const BASIS_LABEL: Partial<Record<ReviewStatus, string>> = {
   public_domain_us_gov: "Basis",
   open_licence: "Licence name and version",
   licensed: "Agreement",
@@ -21,25 +21,15 @@ const BASIS_LABEL: Partial<Record<Status, string>> = {
   link_only: "Why link only (optional)",
 };
 
-const suggested = (host: string | null): { status: Status; basis: string } => {
-  try {
-    const auto = host ? autoLicence(host) : null;
-    return auto?.licence_status === "public_domain_us_gov" ? { status: "public_domain_us_gov", basis: auto.licence_basis } : { status: "link_only", basis: "" };
-  } catch {
-    return { status: "link_only", basis: "" }; // not a plain host name: the address check refused it already
-  }
-};
-
-export function LicenceReviewForm({ clientId, item }: { clientId: number; item: { id: number; title: string; host: string | null; mirror: boolean; shared: boolean } }) {
+export function LicenceReviewForm({ clientId, item }: {
+  clientId: number;
+  item: { id: number; title: string; host: string | null; docType: string; mirror: boolean; shared: boolean };
+}) {
   const uid = useId();
   const id = (name: string) => `${uid}${name}`;
-  const start = suggested(item.host);
+  const start = reviewChoices(item);
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const [status, setStatus] = useState<Status>(start.status);
-  // licensed and permission_on_file belong to one agency (grant_knowledge_item_review refuses them on a shared item)
-  const statuses = (["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "link_only", "excluded"] as const).filter(
-    (s) => !(item.shared && (s === "licensed" || s === "permission_on_file")),
-  );
+  const [status, setStatus] = useState<ReviewStatus>(start.status);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -72,9 +62,10 @@ export function LicenceReviewForm({ clientId, item }: { clientId: number; item: 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex max-w-2xl flex-col gap-4">
       <p className="text-sm text-muted-foreground">Open the document and read its terms. Record what its licence lets us do; nothing from it is searched or used until you do.</p>
+      {item.docType === "sample_application" && <p className="text-sm">{SAMPLE_WORDS}</p>}
       <fieldset className="flex min-w-0 flex-col gap-2">
         <legend className="mb-1 text-sm font-medium">Licence</legend>
-        {statuses.map((s) => (
+        {start.statuses.map((s) => (
           <label key={s} className="flex min-h-6 items-start gap-2 text-sm">
             <input type="radio" name={id("status")} value={s} checked={status === s} onChange={() => setStatus(s)} className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0">

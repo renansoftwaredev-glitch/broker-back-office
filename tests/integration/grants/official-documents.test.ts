@@ -8,6 +8,7 @@
 // manual_only lists is blocked_terms, a .gov one too. The official_documents source is approved for the run. Task 8 fix round 1 (ruling
 // T8-a, spec §7.2, §7.3): a link-only document (a state page, the Cornell mirror) is never requested and gets no version; a version whose
 // text was kept out by its licence is fetched in full once the licence lets us store it (I-2's twin, review I-1), so the search then quotes it.
+// Task 9 fix round 1 (ruling T9-e, spec §7.3): a sample application is never requested, whatever licence its row holds.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
@@ -317,6 +318,22 @@ it("a version whose text the licence kept out is fetched in full once the licenc
   // once text and licence agree, the next check asks with the ETag again
   await fetchAgain(licensed.id);
   expect(requested(`/${STAMP}/licensed.html`).at(-1)).toMatchObject({ ifNoneMatch: '"l1"' });
+});
+
+it("a sample application is never requested, even with a public-domain licence on a federal host: its job ends done with no check (T9-e)", async () => {
+  if (!agencyId) agencyId = ok(await admin.from("agencies").insert({ name: `T7 ${STAMP}` }).select("id").single(), "add an agency").id;
+  const url = `https://www.nih.gov/${STAMP}/sample.pdf`;
+  docs.pages.set(`/${STAMP}/sample.pdf`, { body: NOFO });
+  // a row the review writer would now refuse (it keeps a sample link only), written past it as an older row could be
+  superuserExec(`insert into public.grant_knowledge_items (owner_agency_id, scope, doc_type, title, source_url, licence_status, licence_basis, evidence_label,
+                   reviewed_by, reviewed_at, data_origin, retrieved_from)
+                 values (${agencyId}, 'global', 'sample_application', 'Sample application ${STAMP}', '${url}', 'public_domain_us_gov',
+                   '17 U.S.C. 105; federal notice from www.nih.gov', 'verified', gen_random_uuid(), now(), 'live', 'https://www.nih.gov')`);
+  const sample = await item(url);
+  await fetchAgain(sample.id);
+  expect(requested(`/${STAMP}/sample.pdf`)).toHaveLength(0);
+  expect(await item(url)).toMatchObject({ current_version_id: null, last_checked_at: null, last_check_code: null });
+  expect(await job(`fetch_doc:${sample.id}`)).toEqual({ status: "done", last_error_code: null });
 });
 
 it("before the platform owner approves the source, nothing is fetched and the check records source_not_approved", async () => {

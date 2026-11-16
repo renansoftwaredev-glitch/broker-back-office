@@ -12,7 +12,8 @@ import "server-only";
 //    the fetch's failure code. A failed fetch saves no version, so the last one stays.
 //    Only a transient failure (5xx, 408, 429, network, timeout, DNS) or a failed save throws, to be retried; its final failure tells owners
 //    and admins (grant_job_failed). A refusal or any other failure no retry can change ends the job done with its code on the item.
-//    A link-only or excluded item is never fetched (Task 8 ruling T8-a, spec §7.2, §7.3): its job ends done with no request and no check.
+//    A link-only or excluded item is never fetched (Task 8 ruling T8-a, spec §7.2, §7.3), nor is a sample application, whatever its licence
+//    (Task 9 ruling T9-e): its job ends done with no request and no check.
 // Fetched bytes are never executed or written to disk. Logs hold codes and ids only.
 import { createHash } from "node:crypto";
 import type { Json } from "@/lib/database.types";
@@ -34,12 +35,12 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
   if (!isId(job.payload.item_id)) throw new JobError("bad_payload", false);
   const { data: item, error } = await admin
     .from("grant_knowledge_items")
-    .select("id, source_url, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
+    .select("id, source_url, doc_type, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
     .eq("id", job.payload.item_id)
     .maybeSingle();
   if (error) throw dbError("read a knowledge item", error);
   if (!item?.source_url) return; // gone, or a playbook: nothing to fetch
-  if (neverFetched(item.licence_status)) return; // link only or excluded: its title, link and note only (ruling T8-a)
+  if (neverFetched(item.licence_status, item.doc_type)) return; // link only, excluded or a sample: its title, link and note only (T8-a, T9-e)
 
   const checked = async (code: string) => {
     const { error: e } = await admin.rpc("grant_knowledge_item_checked", { p_item_id: item.id, p_code: code });

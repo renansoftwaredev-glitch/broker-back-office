@@ -238,7 +238,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                     <Collapsible title="Record the licence check" label={`Record the licence check: ${i.title}`} flat>
                       <LicenceReviewForm
                         clientId={client.id}
-                        item={{ id: i.id, title: i.title, host: i.sourceUrl ? host(i.sourceUrl) : null, mirror: i.mirrorUrl !== null, shared: i.ownerAgencyId === null }}
+                        item={{ id: i.id, title: i.title, host: i.sourceUrl ? host(i.sourceUrl) : null, docType: i.docType, mirror: i.mirrorUrl !== null, shared: i.ownerAgencyId === null }}
                       />
                     </Collapsible>
                   )}

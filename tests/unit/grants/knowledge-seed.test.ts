@@ -20,13 +20,21 @@ const OFFICIAL = [
   "FTC consumer alert, 2026-03-05", "SBA grants page",
 ];
 const CFR = ["2 CFR 200.1", "2 CFR 200.202–200.211", "2 CFR 200.300–200.301", "2 CFR 200.400–200.476", "2 CFR 200 Appendix I", "34 CFR 75.210", "34 CFR 77.1"];
-// LIVE CHECK 18 (2026-11-16): every CFR item was read on the eCFR API, none is open
+// LIVE CHECK 18 (2026-11-16): every CFR item was read on the eCFR API, none is open. This list records that result, so the open branch of
+// the test below has nothing to run on today (fix round 1, M4).
 const READ_ON_OFFICIAL_PATH = CFR;
 const REPORTED = [
   "NSF 26-200", "NSF 26-202", "PA-27-100", "PA-27-102", "SBA SBIR/STTR Policy Directive", "P.L. 119-83", "DOE SBIR/STTR FOA Part V.A", "USDA NIFA SBIR",
   "7 CFR 3403", "EDA PWEAA NOFO", "13 CFR 301–307", "7 CFR 4280 subpart E", "Grants.gov Learning Center", "OMB 4040-0004", "EO 14332",
 ];
 const SAMPLES = ["NIAID sample applications", "NEH sample narratives"];
+// fix round 1 (M2): the citations that are real identifiers (CFR ranges, FR, NSF, NOT, PA, P.L., EO and OMB numbers), the only ones stored
+// as version_label; every other key stays in this file
+const IDENTIFIERS = [
+  ...CFR, "89 FR 30046", "NSF 24-1, Chapter I", "NSF 24-1, Chapter II", "NSF 24-1, Chapter III", "NSF 24-1, Chapter IV", "NSF 24-1, Chapter X", "NSF 26-510",
+  "NOT-OD-24-010", "NOT-OD-25-132", "PA-24-245", "NSF 26-200", "NSF 26-202", "PA-27-100", "PA-27-102", "P.L. 119-83", "7 CFR 3403", "13 CFR 301–307",
+  "7 CFR 4280 subpart E", "OMB 4040-0004", "EO 14332",
+];
 // LIVE CHECK 14: research named these non-federal programs; they go through the candidate queue, never the seed
 const NON_FEDERAL = /cambridge|boynton|santa monica|nebraska|ohio|techcred|state sbir match/i;
 // federal bodies whose sites the licence list leaves out (they stay link only until a person records the licence check)
@@ -69,8 +77,16 @@ describe("KNOWLEDGE_SEED", () => {
     expect(KNOWLEDGE_SEED.filter((s) => s.doc_type === "sample_application").map((s) => s.citation).sort()).toEqual([...SAMPLES].sort());
   });
 
+  test("version_label holds only a real identifier; the DOE item's Part V.A claim is our unverified note, not its title (fix round 1, M2)", () => {
+    for (const s of KNOWLEDGE_SEED) expect(s.version_label, s.citation).toBe(IDENTIFIERS.includes(s.citation) ? s.citation : null);
+    const doe = cited("DOE SBIR/STTR FOA Part V.A");
+    expect(doe.title).not.toMatch(/Part V\.A/);
+    expect(doe.summary_note).toMatch(/Part V\.A.*not yet (read|confirmed) on the official page/);
+  });
+
   test("NIH PA-24-245 is entered as superseded by PA-27-100 (LIVE CHECK 9: PA-27-100 is a reissue of PA-24-245)", () => {
     expect(cited("PA-24-245")).toMatchObject({ superseded: true, superseded_by: "PA-27-100" });
+    expect(cited("PA-24-245").source_url).toBe("https://grants.nih.gov/grants/guide/pa-files/PA-24-245.html"); // the path LIVE CHECK 9 read (M9)
     for (const s of KNOWLEDGE_SEED.filter((x) => x.citation !== "PA-24-245")) expect(s, s.citation).toMatchObject({ superseded: false, superseded_by: null });
   });
 

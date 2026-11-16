@@ -28,6 +28,10 @@ export const WAITING_WORDS = {
   tip: "Nobody has recorded what its licence allows yet. Until an owner or admin records the licence check, it is not searched and no text from it is used.",
 } as const;
 
+// Task 9 fix round 1 (ruling T9-e): why the licence check of a sample application offers only Link only and Exclude
+export const SAMPLE_WORDS =
+  "A sample application belongs to the applicant who wrote it. We keep its title, its link and our own note, and never store or show its text.";
+
 export const REVOKED_WORDS = {
   label: "Licence withdrawn",
   tip: "The licence or permission was withdrawn. Its stored text was deleted, and it is no longer searched or used.",
