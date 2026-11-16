@@ -1103,6 +1103,9 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(owners).toContainText("Owners with less than 20% are listed only.");
     const card = page.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Signature from each owner with 20% or more" });
     await expect(card).toContainText("Luis Ortiz and Bo Reyes have not signed the application");
+    // EN908 (M4): each owner's row says only who and where it stands, the card's sentence once
+    await expect(card.getByRole("list", { name: "Owners who have not signed" }).getByRole("listitem").first()).toContainText("Luis Ortiz · not asked yet");
+    await expect(card.getByText("has not signed the application")).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Ask Luis to add their details and sign" })).toBeVisible();
     expect(claimProblems(await owners.innerText())).toEqual([]);
     await noSideways(page);

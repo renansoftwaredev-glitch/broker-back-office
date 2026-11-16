@@ -28,5 +28,7 @@ test("C577: the six words F2-C1 moved to APPLY_COPY are gone from LINK_COPY", as
 test("F2-C2: the owner's page says who it is for and its three stops", async () => {
   const { LINK_COPY } = await import("@/lib/funding/link-copy");
   expect(LINK_COPY.ownerLead).toBe("You are listed as an owner on this application. Add your details, then read it and sign.");
+  // EN908 (M5): who listed them, on which business's application
+  expect(LINK_COPY.ownerLeadNamed).toBe("{applicant} listed you as an owner on {business}'s application. Add your details, then read it and sign.");
   expect([LINK_COPY.ownerStepDetails, LINK_COPY.ownerStepNumbers, LINK_COPY.ownerStepSign]).toEqual(["Your details", "Your identity numbers (secure)", "Review and sign"]);
 });

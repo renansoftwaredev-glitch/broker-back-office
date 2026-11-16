@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(55);
+select plan(62);
 
 -- Self-contained: every agency goes inside this transaction, and comes back at the rollback.
 do $$ begin
@@ -40,11 +40,13 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, v.k, v.k, v.pos, v.kind from pipelines p cross join (values ('new_application', 1, 'open'), ('lost', 2, 'lost')) v (k, pos, kind);
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, company_id, name, status, owner_user_id)
   select c.id, p.id, s.id, k.id, k.company_id, v.n, v.st, '11111111-1111-1111-1111-111111111111'
-  from (values ('biz', 'business_funding', 'open'), ('pers', 'personal_funding', 'open'), ('lost', 'business_funding', 'lost')) v (n, pipe, st)
+  from (values ('biz', 'business_funding', 'open'), ('pers', 'personal_funding', 'open'), ('lost', 'business_funding', 'lost'),
+               ('nocontact', 'business_funding', 'open')) v (n, pipe, st)
   cross join clients c
   join pipelines p on p.client_id = c.id and p.key = v.pipe
   join pipeline_stages s on s.pipeline_id = p.id and s.key = case when v.st = 'lost' then 'lost' else 'new_application' end
   join contacts k on k.client_id = c.id and k.first_name = 'Dana';
+update opportunities set contact_id = null where name = 'nocontact'; -- EN908 M3: the company is the same, the deal has no contact
 
 create temp table fx as
 select (select id from clients) as k, (select id from opportunities where name = 'biz') as biz,
@@ -123,6 +125,8 @@ select throws_ok($$select public.owner_link_ask(pg_temp.deal('biz'), pg_temp.k('
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('biz'), pg_temp.k('Bo'))$$, '22023', 'Add Bo''s email to ask them.', 'an owner with no email: add it first');
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('lost'), pg_temp.k('Luis'))$$, '22023', 'Owners are asked on an open business funding file.', 'never on a closed file');
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('pers'), pg_temp.k('Luis'))$$, '22023', 'Owners are asked on an open business funding file.', 'nor on personal funding');
+select throws_ok($$select public.owner_link_ask(pg_temp.deal('nocontact'), pg_temp.k('Luis'))$$, '22023', 'Add a contact to this deal first.',
+  'EN908 M3: a deal with no contact asks nobody');
 select pg_temp.s();
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('biz'), pg_temp.k('Luis'))$$, '42501', null, 'a member who does not reach the client is refused');
 reset role;
@@ -155,6 +159,13 @@ select throws_ok($$select public.link_application_answers(pg_temp.c(), pg_temp.h
 select throws_ok($$select public.link_application_answers(pg_temp.c(), pg_temp.h('owner-luis'), 3, '{"business_purpose": true}')$$, '22023', 'an owner gives their own details only',
   '... nor what the business needs');
 select throws_ok($$select pg_temp.four('owner-ana')$$, '22023', 'no open file', 'under 20%: Ana''s link takes nothing');
+-- EN908 M8: a link of Luis's on the deal that asks his signature but not his identity numbers takes no address either
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at)
+  values ((select k from fx), (select luis from fx), (select biz from fx), pg_temp.h('owner-bare'), now() + interval '14 days', now());
+create temp table bare_link as select id as link from document_links where token_hash = pg_temp.h('owner-bare');
+insert into document_requests (client_id, link_id, kind, position, title) select (select k from fx), link, 'application', 1, 'Sign' from bare_link;
+select throws_ok($$select pg_temp.four('owner-bare')$$, '22023', 'no open file', 'EN908 M8: step 4 needs a link that asks the owner''s identity numbers');
+update document_links set revoked_at = now() where id = (select link from bare_link); -- out of the way of what follows
 select is((select custom from contacts where id = (select ana from fx)), '{"ownership_percent": 15}'::jsonb, '... and writes nothing');
 
 -- the sealed details: never an EIN on an owner link; his SSN and date of birth are his and end the request
@@ -203,10 +214,16 @@ select throws_ok($$select public.link_application_sign((select k from fx), pg_te
   'a digest is 32 bytes');
 
 -- the portal's view: an owner link has its own stops only (no file view, the applicant's), and once he signs, his own copy
-select is((select v -> 'owner' from public.link_portal_view((select k from fx), pg_temp.h('owner-luis')) v), '{"open": true}'::jsonb, 'Luis''s link is an owner''s, on an open file');
+select is((select v -> 'owner' from public.link_portal_view((select k from fx), pg_temp.h('owner-luis')) v),
+  '{"open": true, "signs": true, "applicant": "Dana Ortiz", "business": "Brightline Plumbing LLC"}'::jsonb,
+  'Luis''s link is an owner''s, on an open file: who listed him, on which business''s application (EN908 M5)');
 select is((select v -> 'file' from public.link_portal_view((select k from fx), pg_temp.h('owner-luis')) v), 'null'::jsonb, '... with no file view');
 select is((select v -> 'owner' from public.link_portal_view((select k from fx), pg_temp.h('own-dana')) v), 'null'::jsonb, 'the applicant''s link is not an owner''s');
-select is((select v -> 'owner' from public.link_portal_view((select k from fx), pg_temp.h('owner-ana')) v), 'null'::jsonb, 'nor is Ana''s (15%)');
+select is((select v -> 'owner' ->> 'signs' from public.link_portal_view((select k from fx), pg_temp.h('owner-ana')) v), 'false',
+  'EN908 I2: Ana''s (15%) is another contact''s link that signs nothing: the page says so and shows no box');
+select is((select (v -> 'file') = 'null'::jsonb and jsonb_array_length(v -> 'offer_fees') = 0 and jsonb_array_length(v -> 'applications') = 0
+           from public.link_portal_view((select k from fx), pg_temp.h('owner-ana')) v), true,
+  '... and gives her nothing of the file');
 
 update signing_signers set status = 'signed', signed_at = now(), signed_name = 'Luis Ortiz', method = 'typed' where request_id = ((select out from s1) ->> 'request_id')::bigint;
 update signing_requests set status = 'signed', signed_at = now(), signed_document_id = original_document_id, signed_sha256 = pg_temp.h('signed') where id = ((select out from s1) ->> 'request_id')::bigint;
@@ -214,11 +231,20 @@ select is((select status from document_requests where link_id = (select link fro
 select is((select status from document_requests where link_id = (select link from dana_link) and kind = 'application'), 'needed', '... and the applicant''s still waits');
 select is((select string_agg(n.text || ' ' || n.link, ',') from notifications n where n.user_id = '11111111-1111-1111-1111-111111111111'),
   'Luis signed the application /clients/' || (select k from fx) || '/opportunities/' || (select biz from fx), 'the deal owner''s alert: "Luis signed the application"');
+select is((select count(*) from private.notification_keys k where k.engine_key = 'owner_signed:' || ((select out from s1) ->> 'request_id')), 1::bigint,
+  'the alert''s key is the copy''s own');
+update signing_requests set status = 'sent', signed_at = null, signed_document_id = null, signed_sha256 = null where id = ((select out from s1) ->> 'request_id')::bigint;
+update signing_requests set status = 'signed', signed_at = now(), signed_document_id = original_document_id, signed_sha256 = pg_temp.h('signed') where id = ((select out from s1) ->> 'request_id')::bigint;
+select is((select count(*)::text || ' alert, ' || coalesce(sum(n.repeats), 0) || ' time' from notifications n where n.user_id = '11111111-1111-1111-1111-111111111111'), '1 alert, 1 time',
+  '... so the same copy signed again alerts nobody twice');
 select is((select jsonb_array_length(v -> 'applications') from public.link_portal_view((select k from fx), pg_temp.h('owner-luis')) v), 1, 'his link shows his signed copy');
 select is((select jsonb_array_length(v -> 'applications') from public.link_portal_view((select k from fx), pg_temp.h('own-dana')) v), 0, '... and the applicant''s shows none of his');
 select pg_temp.m();
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('biz'), pg_temp.k('Luis'))$$, '22023', 'Luis already signed the application.', 'once he signed, nothing more is asked of him');
 reset role;
+update opportunities set status = 'lost' where id = (select biz from fx);
+select is((select v -> 'owner' ->> 'open' from public.link_portal_view((select k from fx), pg_temp.h('owner-luis')) v), 'false', 'EN908 I2: a closed file reads closed on his link');
+select is((select jsonb_array_length(v -> 'applications') from public.link_portal_view((select k from fx), pg_temp.h('owner-luis')) v), 1, '... with his signed copy still his');
 
 -- ---------------------------------------------------------------- the catalogue, C575's column, the privileges
 

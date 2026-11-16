@@ -596,8 +596,10 @@ describe("F2-C2: the owners who sign", () => {
   const copy = (id: number, contact: number, over: Partial<AppRequest> = {}): AppRequest => ({
     id, status: "signed", signed_at: "2026-10-30T15:00:00Z", sent_by: null, contact_id: contact, signing_signers: [{ contact_id: contact, status: "signed" }], ...over,
   });
-  const link = (contact: number, created: string, over: { state?: string; status?: string } = {}) => ({
-    contact_id: contact, created_at: created, state: over.state ?? "active", document_requests: [{ kind: "application", status: over.status ?? "needed" }],
+  // a link the server issued (its token sent or copied) unless a test says otherwise (EN908 M2: a link nobody holds asks nobody)
+  const link = (contact: number, created: string, over: { state?: string; status?: string; issued?: string | null } = {}) => ({
+    contact_id: contact, created_at: created, issued_at: over.issued === undefined ? created : over.issued, state: over.state ?? "active",
+    document_requests: [{ kind: "application", status: over.status ?? "needed" }],
   });
 
   test("ownerRows: the applicant first, then each other contact with a whole share of 20% to 100%, with when each signed or was asked", () => {
@@ -612,6 +614,16 @@ describe("F2-C2: the owners who sign", () => {
       { id: 8, name: "Luis Ortiz", first: "Luis", share: 40, email: "luis@example.test", applicant: false, signedAt: null, askedAt: "2026-10-31T15:00:00Z" },
       { id: 11, name: "Bo Ortiz", first: "Bo", share: 25, email: null, applicant: false, signedAt: null, askedAt: null },
     ]);
+  });
+
+  // EN908 (M2): asked only once the server issued the owner's link, or a person approved owner_sign_ready to them (when they approved it)
+  test("ownerRows: a link never issued asks nobody; an approved owner_sign_ready to the owner counts from its approval", () => {
+    const people = [person(7, "Dana", 60), person(8, "Luis", 40)];
+    const made = [link(8, "2026-10-31T15:00:00Z", { issued: null })];
+    expect(ownerRows(people, [], made, 7)[1]!.askedAt).toBeNull();
+    expect(ownerRows(people, [], made, 7, [{ contact_id: 8, approved_at: "2026-10-31T15:00:05Z" }])[1]!.askedAt).toBe("2026-10-31T15:00:05Z");
+    expect(ownerRows(people, [], made, 7, [{ contact_id: 9, approved_at: "2026-10-31T15:00:05Z" }])[1]!.askedAt).toBeNull(); // another contact's
+    expect(ownerRows(people, [], [link(8, "2026-10-31T15:00:00Z", { issued: "2026-11-01T15:00:00Z" })], 7)[1]!.askedAt).toBe("2026-11-01T15:00:00Z");
   });
 
   const row = (over: Partial<OwnerRow>): OwnerRow => ({ id: 8, name: "Luis Ortiz", first: "Luis", share: 40, email: "luis@example.test", applicant: false, signedAt: null, askedAt: null, ...over });
@@ -633,14 +645,14 @@ describe("F2-C2: the owners who sign", () => {
       line: "Luis Ortiz and Ana Ruiz have not signed the application",
       ask: null,
       owners: [
-        { id: 8, first: "Luis", name: "Luis Ortiz", line: "Luis Ortiz has not signed the application · not asked yet", canAsk: true },
-        { id: 9, first: "Ana", name: "Ana Ruiz", line: "Ana Ruiz has not signed the application · asked Nov 5, 2026", canAsk: true },
+        { id: 8, first: "Luis", name: "Luis Ortiz", line: "Luis Ortiz · not asked yet", canAsk: true },
+        { id: 9, first: "Ana", name: "Ana Ruiz", line: "Ana Ruiz · asked Nov 5, 2026", canAsk: true },
       ],
     });
     expect(band([item({ key: "owner_sign", title: "Signature from each owner with 20% or more" })], { owners: [row({})] })!.cards[0]!.line).toBe("Luis Ortiz has not signed the application");
     // no email: said, and nothing to press; nobody may ask on a closed file (canAskAgreement's rule)
     const noEmail = band([item({ key: "owner_sign" })], { owners: [row({ email: null })] })!.cards[0]!.owners![0]!;
-    expect(noEmail).toMatchObject({ line: "Luis Ortiz has not signed the application · Add Luis's email to ask them.", canAsk: false });
+    expect(noEmail).toMatchObject({ line: "Luis Ortiz · Add Luis's email to ask them.", canAsk: false });
     expect(band([item({ key: "owner_sign" })], { owners: [row({})], canAsk: false, canAskAgreement: false })!.cards[0]!.owners![0]!.canAsk).toBe(false);
     expect(band([item({ key: "owner_sign" })], { owners: [row({})], canAsk: false, canAskAgreement: true })!.cards[0]!.owners![0]!.canAsk).toBe(true);
     // signed owners and the applicant are never on it

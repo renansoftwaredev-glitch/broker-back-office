@@ -35,7 +35,7 @@ const reads = vi.hoisted(() => ({
   offerFees: [] as unknown[],
   offers: [] as unknown[],
   offerTerms: [] as unknown[],
-  owner: null as { open: boolean } | null,
+  owner: null as { open: boolean; signs: boolean; applicant: string | null; business: string | null } | null,
 }));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
@@ -94,7 +94,7 @@ vi.mock("@/lib/funding/application-server", () => ({
 import DocumentLinkPage from "@/app/(public)/d/[token]/page";
 import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
-import { OwnerSteps } from "@/components/funding/apply/owner-steps";
+import { OwnerDone, OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
 import { WhatYouSigned } from "@/components/funding/portal-file";
@@ -348,7 +348,7 @@ test("F2-2a: each offer's How often, monthly figure and call reach the cards by 
 // stops: their details, their identity numbers, and their own copy to sign with the two permissions (never a fee, never the file view)
 test("F2-C2: an owner's link gets the owner's steps with the owner's own copy, never the applicant's steps or the file view", async () => {
   reads.pack = "funding";
-  reads.owner = { open: true };
+  reads.owner = OWNER;
   reads.application = true;
   reads.details = true;
   reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull"), BOX(6, "fee_terms")];
@@ -359,10 +359,41 @@ test("F2-C2: an owner's link gets the owner's steps with the owner's own copy, n
   expect(steps).toMatchObject({ business: "Example Plumbing", details: { asked: true, done: false }, document: OWNER_DOCUMENT, certification: CERTIFICATION });
   expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
   expect(steps?.shown).toBe(`hash of ${JSON.stringify([OWNER_DOCUMENT, steps?.disclosure])}`);
-  // signed, or the file closed: the link's own page (what they signed), never steps that can no longer save
+  // EN908 (M5): the page leads with who listed them, on which business's application
+  expect(steps?.intro).toBe("Dana Whitfield listed you as an owner on Brightline Plumbing LLC's application. Add your details, then read it and sign.");
+  reads.owner = { ...OWNER, applicant: null };
+  expect(find(await render(), OwnerSteps)?.props.intro).toBe("You are listed as an owner on this application. Add your details, then read it and sign.");
+});
+
+// EN908 (I2): an owner's end states. Signed: the day they signed and what they signed. Closed, or no longer a 20%+ owner: one plain line
+// and no boxes, so nothing can be agreed on a file they can no longer sign. Never the applicant's steps, file view or link page.
+const OWNER = { open: true, signs: true, applicant: "Dana Whitfield", business: "Brightline Plumbing LLC" };
+test("EN908 I2: an owner who signed sees the day and what they signed; a closed file or a lost share is one plain line", async () => {
+  reads.pack = "funding";
+  reads.application = true;
   reads.signed = true;
-  expect(find(await render(), OwnerSteps)).toBeUndefined();
+  reads.owner = OWNER;
+  reads.authorizations = [{ ...BOX(4, "data_sharing"), title: "Share my application", done: true }, { ...BOX(5, "credit_pull"), title: "A soft check", done: true }];
+  reads.applications = [{ requestId: 9, signedAt: "2026-10-31T16:00:00Z", text: ["Business funding application"] }];
+  reads.signedRows = [{ requestId: 4, agreedAt: "2026-10-31T16:00:00Z", version: 1, stoppedAt: null }, { requestId: 5, agreedAt: "2026-10-31T16:00:00Z", version: 1, stoppedAt: null }];
+  let tree = await render();
+  for (const page of [OwnerSteps, ApplicationSteps, LinkPage]) expect(find(tree, page)).toBeUndefined();
+  let done = find(tree, OwnerDone)?.props;
+  expect(done?.line).toBe("You signed your copy on Oct 31, 2026. Nothing more is needed from you.");
+  const signed = find(done?.children as ReactNode, WhatYouSigned)?.props as { cards: { title: string }[] };
+  expect(signed.cards.map((c) => c.title)).toEqual(["Application", "Share my application", "A soft check"]);
+
   reads.signed = false;
-  reads.owner = { open: false };
-  expect(find(await render(), OwnerSteps)).toBeUndefined();
+  reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull")];
+  for (const [owner, line] of [
+    [{ ...OWNER, open: false }, "This file is closed. Nothing more is needed from you."],
+    [{ ...OWNER, signs: false }, "You are no longer listed as an owner who signs this application. Nothing more is needed from you."],
+  ] as const) {
+    reads.owner = owner;
+    tree = await render();
+    for (const page of [OwnerSteps, ApplicationSteps, LinkPage]) expect(find(tree, page)).toBeUndefined();
+    done = find(tree, OwnerDone)?.props;
+    expect(done?.line).toBe(line);
+    expect(find(done?.children as ReactNode, WhatYouSigned)).toBeUndefined(); // nothing to tick, nothing listed
+  }
 });

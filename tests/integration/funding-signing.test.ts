@@ -156,6 +156,7 @@ const eventsOf = async (requestId: number) =>
   ok(await admin.from("signing_events").select("kind, email, detail, signing_signers!inner(request_id)").eq("signing_signers.request_id", requestId).order("id"), "read the events");
 const contracts = async (deal: number) => ok(await admin.from("vault_documents").select("id, status, source").eq("opportunity_id", deal).eq("class", "contract").order("id"), "read the contracts");
 const granted = async (contact: number) => ok(await admin.from("authorizations").select("kind").eq("contact_id", contact).eq("status", "granted").order("kind"), "read the permissions").map((a) => a.kind);
+const digestOf = async (requestId: number) => ok(await admin.from("signing_requests").select("answers_sha256").eq("id", requestId).single(), "read the digest").answers_sha256;
 const application = async (linkId: number) => ok(await admin.from("document_requests").select("status").eq("link_id", linkId).eq("kind", "application").single(), "read the application").status;
 
 beforeAll(async () => {
@@ -217,6 +218,8 @@ test("link to signed: signing's request with no invite email, consent to the por
   expect(await response.json()).toEqual({ done: "signed" });
   const [request] = await requestsOf(f.deal);
   expect(request).toMatchObject({ status: "signed", purpose: "funding_application", remind_every_days: 0 });
+  // EN908 (M8): the applicant's portal sign keeps the answers' digest (C575), the applicant's own
+  expect(await digestOf(request!.id)).toBe(`\\x${(await composeApplication(scopedDb(admin, clientId), f.deal, `Trifecta Funding ${stamp}`)).answersSha256}`);
   const events = await eventsOf(request!.id);
   expect(events.map((e) => e.kind)).toEqual(["portal", "viewed", "consented", "signed", "email_sent"]);
   expect(events[0]!.email).toBeNull(); // m8: the first event names no address
@@ -322,6 +325,8 @@ test("staff send the application to sign by email; a portal sign of the same ans
   const sent = await sendApplicationToSign({ opportunity_id: f.deal });
   if (!sent.ok) throw new Error(sent.error);
   expect(sent.data.emailed).toBe(true);
+  // EN908 (M8): the staff send keeps the answers' digest too (C575)
+  expect(await digestOf(sent.data.request_id)).toBe(`\\x${(await composeApplication(scopedDb(admin, clientId), f.deal, `Trifecta Funding ${stamp}`)).answersSha256}`);
   const invite = mail.sent.at(-1)!;
   expect([invite.to, invite.subject]).toEqual([f.email, "Please sign: Business funding application"]);
   const emailed = TOKEN.exec(invite.body)![1]!;
@@ -563,4 +568,30 @@ test("F2-C2: the sign route signs as owner 2 on their own link, and never writes
   // owner 2's signed copy is on the deal and every package lists it (F2-2b)
   const signedRows = ok(await admin.from("signing_requests").select("status, signed_document_id, signing_signers(name)").eq("opportunity_id", f.deal), "read the copies");
   expect(signedCopies(signedRows).map((c) => c.name)).toEqual(["Luis Ortiz"]);
+  // EN908 (M8): the file's history has his signature, on the deal and his contact
+  const history = ok(await admin.from("activities").select("contact_id, body").eq("opportunity_id", f.deal).eq("type", "system"), "read the history");
+  expect(history.filter((a) => (a.body as { event?: string }).event === "signed").map((a) => a.contact_id)).toEqual([luis]);
+});
+
+// EN908 (I1): one company source, the deal's (as deal_owner, the deal page and client_message_approve read it): an owner of the deal's
+// company who is not in the applicant's own company signs a copy naming him, with only his own last 4
+test("EN908 I1: an owner of the deal's company, not the applicant's, signs a copy naming him with only his own last 4", async () => {
+  const f = await file("Mae");
+  const dealCompany = ok(await admin.from("companies").insert({ client_id: clientId, name: `Mae Holdings ${stamp}` }).select("id").single(), "make the deal's company").id;
+  ok(await admin.from("opportunities").update({ company_id: dealCompany }).eq("id", f.deal).select("id"), "the deal's own company");
+  const ray = ok(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: "Ray", last_name: "Stone", email: `ray.${stamp}@example.test`, company_id: dealCompany, custom: { ownership_percent: 30 } }).select("id").single(),
+    "add an owner of the deal's company",
+  ).id;
+  const values = [{ contact_id: f.contact, kind: "ssn", last4: "1234" }, { contact_id: ray, kind: "ssn", last4: "5678" }];
+  ok(await admin.from("vault_values").insert(values.map((v) => ({ client_id: clientId, ...v, received_on: "2026-11-01" }))).select("id"), "their numbers on file");
+  const db = scopedDb(admin, clientId);
+  const copy = await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, ray);
+  expect(copy.text).toContain("Signature of Ray Stone");
+  expect(copy.text).toContain(`Legal name: Mae Holdings ${stamp}`);
+  expect(copy.text).toContain("SSN: on file, ending 5678");
+  expect(copy.text.join("\n")).not.toContain("1234");
+  // the applicant's copy lists him as an owner, his number on file; a contact who is not on the application has no copy at all
+  expect((await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`)).text).toContain("Ray Stone: 30%");
+  await expect(composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, 999_999_999)).rejects.toMatchObject({ code: "NOT_FOUND" });
 });

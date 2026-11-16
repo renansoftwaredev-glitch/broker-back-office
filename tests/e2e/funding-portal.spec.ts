@@ -544,11 +544,20 @@ test.describe.serial("the client's funding file", () => {
       await publishAuthorizationTexts(clientId, { credit_pull: SUBMISSION_TEXTS.credit_pull });
     }
     const owner2 = await seedOwnerLink(owner, clientId, link.dealId, luis!.id);
+    // EN908 (I2): two more owners, each asked on a link of their own, for the end states below
+    const [kim, bo] = localQuery<{ id: number }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) values
+         (${clientId}, 'Kim', 'Ortiz', 'kim.ortiz.portal@example.com', ${company!.id}, '{"ownership_percent": 30}'),
+         (${clientId}, 'Bo', 'Ortiz', 'bo.ortiz.portal@example.com', ${company!.id}, '{"ownership_percent": 25}') returning id`,
+    );
+    const owner3 = await seedOwnerLink(owner, clientId, link.dealId, kim!.id);
+    const owner4 = await seedOwnerLink(owner, clientId, link.dealId, bo!.id);
 
     for (const width of [1440, 390]) {
       const page = await open(browser, owner2.token, width);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.ownerTitle);
-      await expect(page.getByText(LINK_COPY.ownerLead)).toBeVisible();
+      // EN908 (M5): who listed him, on which business's application
+      await expect(page.getByText("Robin Linkmore listed you as an owner on Linkmore Plumbing LLC's application. Add your details, then read it and sign.")).toBeVisible();
       await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepDetails })).toBeVisible();
       if (width === 1440) {
         const stops = page.getByRole("list", { name: LINK_COPY.applySteps }).getByRole("listitem");
@@ -586,6 +595,9 @@ test.describe.serial("the client's funding file", () => {
         await page.getByText(LINK_COPY.reviewAnswers).click();
         for (const line of ["Signature of Luis Ortiz", "Luis Ortiz: 40%", "SSN: on file, ending 6789", "Home address: 2 Oak Lane, Queens, NY 11375"]) await expect(sign).toContainText(line);
         await expect(sign).not.toContainText("EIN: on file, ending");
+        // EN908 (I3): Robin's answers are said to be Robin's, never his own
+        await expect(sign).toContainText("E2E Funding Portal prepared this application from Robin Linkmore's answers.");
+        await expect(sign).not.toContainText("as you told us");
         await expect(sign.getByRole("checkbox", { name: LINK_COPY.agreementTitle })).toHaveCount(0);
         for (const box of await sign.locator('input[name="requestIds"]').all()) await box.check();
         await sign.getByLabel(LINK_COPY.eRecords).check();
@@ -597,9 +609,32 @@ test.describe.serial("the client's funding file", () => {
           .poll(() => localQuery<{ status: string }>(`select status from public.signing_requests where opportunity_id = ${link.dealId} and contact_id = ${luis!.id} and purpose = 'funding_application'`), { timeout: 60_000 })
           .toEqual([{ status: "signed" }]);
         await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toHaveCount(0); // signed: no steps left to save
+        // EN908 (I2): signed: the day, and what he signed
+        await expect(page.getByText(`You signed your copy on ${today()}, ${new Date().getFullYear()}. Nothing more is needed from you.`)).toBeVisible();
+        await expect(page.getByRole("region", { name: LINK_COPY.signedTitle })).toContainText("Application");
+        await expect(page.getByRole("checkbox")).toHaveCount(0);
+        expect(await fits(page)).toBe(true);
         await axe(page);
+        await shot11(page, "f2-c2-owner-signed-390");
         await page.context().close();
       }
+    }
+
+    // EN908 (I2): no longer a 20%+ owner, then a closed file: one plain line and nothing to tick, at 390 px
+    localQuery(`update public.contacts set custom = '{"ownership_percent": 10}' where id = ${bo!.id} returning id`);
+    localQuery(`update public.opportunities set status = 'lost' where id = ${link.dealId} returning id`);
+    for (const [token, line, name] of [
+      [owner4.token, "You are no longer listed as an owner who signs this application. Nothing more is needed from you.", "share"],
+      [owner3.token, "This file is closed. Nothing more is needed from you.", "closed"],
+    ] as const) {
+      const page = await open(browser, token, 390);
+      await expect(page.getByText(line)).toBeVisible();
+      await expect(page.getByRole("checkbox")).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepDetails })).toHaveCount(0);
+      expect(await fits(page)).toBe(true);
+      await axe(page);
+      await shot11(page, `f2-c2-owner-${name}-390`);
+      await page.context().close();
     }
     expect(localQuery<{ custom: unknown }>(`select custom from public.contacts where id = ${luis!.id}`)[0]!.custom).toMatchObject({ home_street: "2 Oak Lane", home_zip: "11375" });
     expect(localQuery<{ kind: string }>(`select kind from public.vault_values where contact_id = ${luis!.id} order by kind`)).toEqual([{ kind: "dob" }, { kind: "ssn" }]);

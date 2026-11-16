@@ -25,10 +25,10 @@ const ANSWERS: ApplicationAnswers = {
   },
   owners: [
     {
-      contactId: 11, name: "Dana Reyes", email: "dana@example.test", phone: "+12125550142", percent: 60, applicant: true, ssn: "1234", itin: null,
+      contactId: 11, first: "Dana", name: "Dana Reyes", email: "dana@example.test", phone: "+12125550142", percent: 60, applicant: true, ssn: "1234", itin: null,
       home: { street: "8 Elm Place", city: "Brooklyn", state: "NY", zip: "11201" }, homePhone: "+17185550123",
     },
-    { contactId: 12, name: "Sam Reyes", email: "sam@example.test", phone: null, percent: 40, applicant: false, ssn: null, itin: null, home: NO_HOME, homePhone: null },
+    { contactId: 12, first: "Sam", name: "Sam Reyes", email: "sam@example.test", phone: null, percent: 40, applicant: false, ssn: null, itin: null, home: NO_HOME, homePhone: null },
   ],
   need: { amountCents: 6_000_000, product: "Term loan", useOfFunds: "A second oven", neededBy: "2026-12-01" },
   stated: {
@@ -282,7 +282,9 @@ test("F2-C2: an owner's copy is signed by that owner and shows only that owner's
   expect(pdf).not.toContain("ending 1234");
   // an owner with no number on file signs a copy that says so; a contact who is not on the application signs nothing of their own
   expect(applicationText(ANSWERS, BUSINESS, 12).join("\n")).toContain("SSN: not on file");
-  expect(applicationText(ANSWERS, BUSINESS, 99)).toEqual(applicationText(ANSWERS, BUSINESS));
+  // EN908 (I1): a signer who is not an owner on the application has no copy: never the applicant's in its place
+  expect(() => applicationText(ANSWERS, BUSINESS, 99)).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
+  await expect(applicationPdf(ANSWERS, BUSINESS, 99)).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
 
 // C575 (EN897's carry): "changed since signed" reads the answers, not the PDF's bytes: the digest is of the stable JSON of the answers, null
@@ -309,4 +311,53 @@ test("C575: a request with answers_sha256 compares the answers, one without it t
   // signed before C575: the bytes, as before
   expect(applicationState([{ ...signed, answers_sha256: null }], "aa", "ee")).toEqual({ state: "signed", requestId: 1 });
   expect(applicationState([{ ...signed, answers_sha256: null }], "cc", "dd")).toEqual({ state: "changed", requestId: 1 });
+});
+
+// EN908 (I3, the controller's ruling): an owner's copy never presents the applicant's personal answers as the owner's own, nor shows other
+// people's private details. The business facts and the owners' names and shares stay.
+const SAM_HOME = { street: "2 Oak Lane", city: "Queens", state: "NY", zip: "11375" };
+const BOTH = { ...ANSWERS, owners: [ANSWERS.owners[0]!, { ...ANSWERS.owners[1]!, ssn: "5678", home: SAM_HOME, homePhone: "+17185550188" }] };
+test("EN908 I3: an owner's copy says whose answers they are, leaves the applicant's credit range off, and reads others' homes on file", () => {
+  const text = applicationText(BOTH, BUSINESS, 12).join("\n");
+  expect(text).toContain(`${BUSINESS} prepared this application from Dana Reyes's answers.`);
+  expect(text).not.toContain("your answers");
+  expect(text).not.toContain("as you told us");
+  expect(text).toContain("Sales in the last 12 months, as Dana told us: $504,000.00");
+  expect(text).toContain("Monthly sales, as Dana told us: $42,000.00");
+  expect(text).toContain("What Dana told us");
+  expect(text).toContain("What the business needs");
+  expect(text).not.toContain("Credit score range");
+  expect(text).not.toContain("650-699");
+  // the applicant's home address and phone are hers: "on file" on Sam's copy, as her last 4; his own read in full
+  expect(text).toMatch(/Dana Reyes \(applicant\): 60%\n[^\n]*\nHome address: on file\nHome phone: on file\nSSN: on file\n/);
+  expect(text).not.toContain("8 Elm Place");
+  expect(text).not.toContain("(718) 555-0123");
+  expect(text).toContain("Home address: 2 Oak Lane, Queens, NY 11375");
+  expect(text).toContain("Home phone: (718) 555-0188");
+  // the business facts and the owners' names and shares stay
+  for (const line of ["Legal name: Dee Bakery LLC", "Business address: 40 Mott Street, New York, NY 10013", "Dana Reyes (applicant): 60%", "Sam Reyes: 40%", "Amount: $60,000.00"]) {
+    expect(text).toContain(line);
+  }
+});
+
+test("EN908 I3: the applicant's own copy reads another owner's home address and phone on file, as his last 4", () => {
+  const text = applicationText(BOTH, BUSINESS).join("\n");
+  expect(text).toContain(`${BUSINESS} prepared this application from your answers.`);
+  expect(text).toContain("Credit score range, as you told us: 650-699");
+  expect(text).toMatch(/Sam Reyes: 40%\nsam@example.test\nHome address: on file\nHome phone: on file\nSSN: on file\n/);
+  expect(text).not.toContain("2 Oak Lane");
+  expect(text).toContain("Home address: 8 Elm Place, Brooklyn, NY 11201");
+});
+
+// EN908 (Minor 1): each copy's digest covers what that copy reads: the applicant's leaves out the other owners' own fields (their home
+// address, phone and last 4), so an owner's own step never flags the applicant's copy as changed; an owner's covers that owner's own
+test("EN908 M1: an owner's own step changes the owner's digest only, never the applicant's", () => {
+  const applicant = answersJson(ANSWERS);
+  expect(answersJson(BOTH)).toBe(applicant);
+  expect(answersJson(ANSWERS, 12)).not.toBe(answersJson(BOTH, 12));
+  // the applicant's own change is everyone's change
+  const moved = { ...BOTH, owners: [{ ...BOTH.owners[0]!, home: SAM_HOME }, BOTH.owners[1]!] };
+  expect(answersJson(moved)).not.toBe(applicant);
+  expect(answersJson(moved, 12)).toBe(answersJson(BOTH, 12)); // Sam's copy reads her home as on file either way
+  expect(() => answersJson(ANSWERS, 99)).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
 });
