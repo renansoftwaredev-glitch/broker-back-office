@@ -83,6 +83,7 @@ test.describe.serial("signing for staff", () => {
     const signer = await browser.newContext();
     const sign = await signer.newPage();
     await sign.goto(`/s/${token}`);
+    await hydrated(sign);
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Casey Signer");
     await sign.getByRole("button", { name: "Sign and agree" }).click();
