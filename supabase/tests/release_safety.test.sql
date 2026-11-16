@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(76);
+select plan(77);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -212,6 +212,11 @@ select private.health_check();
 select ok(exists (select 1 from health_problems where key = 'cron_failed:stale-deal-sweep' and resolved_at is null), 'the problem is open again');
 select is((select sum(repeats) from notifications where user_id = (select m from fx) and engine_key like 'health:%'), 2::bigint,
   'no alert again within 6 hours of the same problem clearing');
+-- Task P-1: only a finished run sets the last status, so a run still going after the failure leaves the job failed
+select pg_temp.ran('stale-deal-sweep', 'running', interval '8 seconds');
+select private.health_check();
+select ok(exists (select 1 from health_problems where key = 'cron_failed:stale-deal-sweep' and resolved_at is null),
+  'a run still going after a failure leaves the job failed');
 select pg_temp.ran('stale-deal-sweep', 'succeeded', interval '5 seconds');
 select private.health_check();
 -- re-review N2: the cooldown runs from the key's last alert. Flapping: the alert went out 7 hours ago and the problem cleared a moment ago:

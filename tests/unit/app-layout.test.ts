@@ -13,6 +13,7 @@ const read = vi.hoisted(() => ({
   prospects: [] as number[] | Error, // Task DS-4: getDemoProspectClientIds' answer (an Error: the read failed)
   prospectAsks: 0,
   navCookie: undefined as string | undefined, // UI-1: the nav-groups cookie's value
+  log: [] as string[], // Task P-1: when each of the two asks above starts and ends
 }));
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => (name === "nav-groups" && read.navCookie !== undefined ? { name, value: read.navCookie } : undefined) }) }));
@@ -28,11 +29,17 @@ vi.mock("@/lib/data/load", () => ({
   },
   getTrifectaClientIds: async () => {
     read.ownAsks++;
+    read.log.push("own asked");
+    await null;
+    read.log.push("own answered");
     if (read.own instanceof Error) throw read.own;
     return new Set(read.own);
   },
   getDemoProspectClientIds: async () => {
     read.prospectAsks++;
+    read.log.push("prospects asked");
+    await null;
+    read.log.push("prospects answered");
     if (read.prospects instanceof Error) throw read.prospects;
     return new Set(read.prospects);
   },
@@ -73,6 +80,7 @@ beforeEach(() => {
   read.ownAsks = 0;
   read.prospects = [];
   read.prospectAsks = 0;
+  read.log = [];
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -148,6 +156,16 @@ test("an owner's demo prospects' clients are marked for the switcher, from one r
   read.prospectAsks = 0;
   await AppLayout({ children: "page" });
   expect(read.prospectAsks).toBe(0);
+});
+
+// Task P-1 (EN867): the two asks go out together, so the layout waits for one round trip, not two
+test("an owner's demo line and Trifecta's own account are asked together", async () => {
+  read.shell = shell({ clients: [{ ...acme, id: 5, name: "Trifecta", pack_key: "ai-agency" }, { ...acme, id: 7, name: "Valley Heating (Demo)" }] });
+  read.own = [5];
+  read.prospects = [7];
+  const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
+  expect(read.log.slice(0, 2)).toEqual(["prospects asked", "own asked"]);
+  expect(clients.map((c) => [c.id, c.trifecta, c.prospect === true])).toEqual([[5, true, false], [7, false, true]]);
 });
 
 // Task 32: the sidebar's "Approvals" count, per client
