@@ -95,6 +95,7 @@ export async function sendApplicationToSign(input: { opportunity_id: number }): 
         p_sha256: bytea(doc.sha256),
         p_page_count: doc.pages,
         p_expires_at: expiresAt,
+        p_answers_sha256: bytea(doc.answersSha256), // C575
       });
     const refused = (error: { code?: string; message?: string }) =>
       error.code === "22023" ? fail(NOT_OPEN) : error.code === "CR007" ? fail(OTHER_SENDER) : dbFailure(error, "send the application");
@@ -121,8 +122,9 @@ export async function sendApplicationToSign(input: { opportunity_id: number }): 
 }
 
 /**
- * The deal page's read (bar f): none, sent and unsigned, signed, or changed since signed (the current answers no longer make the signed
- * document's SHA-256), with the request it is about. Sign again is sendApplicationToSign again.
+ * The deal page's read (bar f): none, sent and unsigned, signed, or changed since signed (C575: the current answers' digest differs from
+ * the one kept at signing; a request from before it, its document's SHA-256), with the request it is about. Sign again is
+ * sendApplicationToSign again. F2-C2: the deal's own contact's requests only; an owner's copy is theirs.
  */
 export async function getApplicationState(input: { opportunity_id: number }): Promise<ActionResult<{ state: ApplicationState; request_id: number | null }>> {
   return attempt(async () => {
@@ -130,14 +132,15 @@ export async function getApplicationState(input: { opportunity_id: number }): Pr
     const deal = await memberDeal(supabase, data.opportunity_id);
     const { data: rows, error } = await supabase
       .from("signing_requests")
-      .select("id, status, original_sha256, signed_at, sent_by")
+      .select("id, status, original_sha256, answers_sha256, signed_at, sent_by")
       .eq("opportunity_id", deal.id)
-      .eq("purpose", "funding_application");
+      .eq("purpose", "funding_application")
+      .eq("contact_id", deal.contact_id ?? 0);
     if (error) throw dbFailure(error, "read the application");
     const requests = (rows ?? []) as ApplicationRequestRow[];
     // the answers are composed only when a signed copy is there to compare
-    const current = requests.some((r) => r.status === "signed") ? (await composeApplication(scopedDb(createAdminSupabase(), deal.clients.id), deal.id, deal.clients.name)).sha256 : "";
-    const { state, requestId } = applicationState(requests, current);
+    const current = requests.some((r) => r.status === "signed") ? await composeApplication(scopedDb(createAdminSupabase(), deal.clients.id), deal.id, deal.clients.name) : null;
+    const { state, requestId } = applicationState(requests, current?.sha256 ?? "", current?.answersSha256 ?? "");
     return { ok: true, data: { state, request_id: requestId } };
   });
 }

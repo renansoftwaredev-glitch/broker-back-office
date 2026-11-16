@@ -269,15 +269,23 @@ export function packageDocuments(stored: { id: number; class: string; file_name:
   };
 }
 
+/**
+ * F2-C2 (F-2 spec §6.3): the share of an owner who signs their own copy: a whole number from 20 to 100 (pack v18's ownership_percent), else
+ * null. Its SQL twin is private.owner_signs (tests/fixtures/funding/owner-sign-shares.json pins both).
+ */
+export const ownerShare = (custom: unknown): number | null => {
+  const share = isRecord(custom) ? custom.ownership_percent : null;
+  return Number.isInteger(share) && (share as number) >= 20 && (share as number) <= 100 ? (share as number) : null;
+};
+
 // F2-2b (F-2 spec §9.3, §6.3): the owners with 20% or more (pack v18's ownership_percent) who have no signed application copy on the
 // deal, in words, or null. Information only: package_check does not require it.
 export function unsignedOwners(
   owners: { id: number; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: unknown }[],
   requests: { status: string; signing_signers: { contact_id: number | null }[] }[],
 ): string | null {
-  const share = (custom: unknown) => (isRecord(custom) && Number.isSafeInteger(custom.ownership_percent) ? (custom.ownership_percent as number) : 0);
   const signed = (id: number) => requests.some((r) => r.status === "signed" && r.signing_signers.some((s) => s.contact_id === id));
-  const left = owners.filter((o) => share(o.custom) >= 20 && !signed(o.id)).map((o) => `${contactName(o)} (${share(o.custom)}%)`);
+  const left = owners.filter((o) => ownerShare(o.custom) !== null && !signed(o.id)).map((o) => `${contactName(o)} (${ownerShare(o.custom)}%)`);
   return left.length === 0 ? null : `${AND.format(left)} ${left.length === 1 ? "has" : "have"} not signed. ${PACKAGE_WORDS.everyOwner}`;
 }
 

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+import { OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups, startStep } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
 import type { OnRecordChoices } from "@/components/funding/portal-footer";
@@ -18,6 +19,7 @@ import { feeLine, fileSummary, hoursLine, neededGroups, nothingAsked, portalDate
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalDisclosure } from "@/lib/signing/steps";
+import { formatMoneyShort } from "@/lib/money";
 import { localDate } from "@/lib/time";
 import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 
@@ -42,6 +44,8 @@ export async function generateMetadata({ params }: PageProps<"/d/[token]">): Pro
 
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
 const SIGN_BOXES: string[] = ["data_sharing", "credit_pull", "fee_terms"]; // the boxes ticked with the signature (§12; the sign route's)
+const OWNER_BOXES: string[] = ["data_sharing", "credit_pull"]; // F2-C2: an owner's, never a fee
+const HOME = ["home_street", "home_city", "home_state", "home_zip", "home_phone"] as const;
 
 // §11.3's summary for the notes, by the client's booking slug (funding_intake_view, as the public page reads it); null without one.
 async function noteSummary(clientId: number) {
@@ -84,6 +88,36 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     const now = new Date();
     return agreementBox ? { requestId: agreementBox.requestId, disclosure: lines, today: portalDate(now.toISOString(), link.timeZone, true), shown: shownHash([...CLAUSES], lines) } : null;
   };
+  // F2-C2 (funding F-2 spec §6.3, §6.4): an owner's own link, while their copy is unsigned on an open file: their three stops, with their own
+  // copy as the sign route composes it for them (only their own last 4) and their two permissions, never a fee
+  if (funding && portal.owner?.open && stillApplying(portal.application) && link.opportunityId !== null) {
+    const now = new Date();
+    const a = portal.application.answers;
+    const copy = await composeApplication(db, link.opportunityId, link.business, link.contactId).catch((caught: unknown) =>
+      (caught as { code?: unknown })?.code === "NOT_FOUND" ? null : Promise.reject(caught),
+    );
+    const document = copy?.text ?? [];
+    const disclosure = (await portalDisclosure(db, link.business)).lines;
+    const home = Object.fromEntries(HOME.map((k) => [k, text(a[k]) ?? ""]));
+    const startAt = HOME.slice(0, 4).some((k) => !text(a[k])) ? 1 : portal.details.asked && !portal.details.done ? 2 : 3;
+    return (
+      <OwnerSteps
+        business={link.business}
+        logoUrl={portal.logoUrl}
+        startAt={startAt}
+        home={home}
+        details={portal.details}
+        boxes={view.authorizations.filter((box) => OWNER_BOXES.includes(box.kind))}
+        disclosure={disclosure}
+        document={document}
+        heading={[text(a.dba) ?? text(a.legal_name), typeof a.amount_cents === "number" ? formatMoneyShort(a.amount_cents) : null].filter(Boolean).join(" · ")}
+        certification={CERTIFICATION}
+        today={portalDate(now.toISOString(), link.timeZone, true)}
+        shown={shownHash(document, disclosure)}
+        footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices }}
+      />
+    );
+  }
   const applying = funding && stillApplying(portal.application) && portal.file?.status === "open";
   if (applying) {
     const now = new Date();

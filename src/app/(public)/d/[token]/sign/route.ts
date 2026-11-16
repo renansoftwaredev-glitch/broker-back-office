@@ -70,7 +70,8 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 // (the database's trigger). Answers { done: "signed" } or { error, message }. Task F2-B (funding F-2 spec §5.2 (c)): a link's fee agreement
 // takes `initials` (one for each of its 7 points, INITIALS before any write) and is signed in the same press, as its own written document
 // (purpose fee_agreement) before the application's signature; on a link that asks no application to sign, the press is the agreement's
-// alone, its `shown` the hash of its points and the disclosure.
+// alone, its `shown` the hash of its points and the disclosure. Task F2-C2 (§6.3, §6.6): on an owner's own link the owner signs their own
+// copy as its one signer, with their two permissions (the database never asks a fee there); C575: each new request keeps the answers' digest.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/sign">) {
   if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
   const origin = request.headers.get("origin");
@@ -119,7 +120,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (agreement && !initialled) return refuse("INITIALS", 400);
 
     // EN674 M7: a deal or applicant no longer there is the same plain answer as the definer's own refusals, not a retry message
-    const doc = await composeApplication(db, link.opportunityId, link.business).catch((caught: unknown) => {
+    // F2-C2: the link's own contact signs: the applicant's copy, or an owner's own on their link (link_application_check takes either)
+    const doc = await composeApplication(db, link.opportunityId, link.business, link.contactId).catch((caught: unknown) => {
       if ((caught as { code?: unknown })?.code === "NOT_FOUND") return null;
       throw caught;
     });
@@ -128,7 +130,13 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     const disclosure = await portalDisclosure(db, link.business);
     if (parsed.data.shown !== shownHash(doc.text, disclosure.lines)) return refuse("CHANGED", 409);
     const sign = (documentId: number | null) =>
-      db.rpc("link_application_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(doc.sha256), p_page_count: doc.pages });
+      db.rpc("link_application_sign", {
+        p_token_hash: tokenHash(token),
+        p_document_id: documentId as number,
+        p_sha256: bytea(doc.sha256),
+        p_page_count: doc.pages,
+        p_answers_sha256: bytea(doc.answersSha256), // C575: "changed since signed" reads the answers, not the words
+      });
     let answer = await sign(null);
     if (answer.error) return refused(answer.error);
     let made = answer.data as Signed;

@@ -1,8 +1,10 @@
 // The funding deal page's Missing band (F1-6b, spec §14.3, §15.2, §17.1 item 3), the approvals Cancel reminders stops, and the application's
 // one record (C433, C428). Pure: the page loads the rows; this reads them. Dates leave as the client's own calendar days.
+import { contactName } from "@/lib/contacts/phone";
 import { dayIn, dayWords } from "@/lib/format";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import type { WantedItem } from "@/lib/funding/missing";
+import { ownerShare } from "@/lib/funding/submissions";
 import { localDate } from "@/lib/time";
 import type { VaultClass } from "@/lib/vault/files";
 
@@ -31,8 +33,10 @@ export type Ask =
   | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string; values: Record<string, string> }
   // F2-B: the fee agreement's one button, Ask Dana, asked or not (fee_agreement_ask, then fee_agreement_ready)
   | { kind: "fee_agreement" };
-// `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link)
-export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null };
+// `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link). F2-C2: `owners`, on
+// the owners' signature card, each owner who has not signed, with their state and whether they can be asked now (Ask Luis)
+export type BandOwner = { id: number; first: string; name: string; email: string | null; asked: boolean; line: string; canAsk: boolean };
+export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null; owners?: BandOwner[] };
 // Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
 // email that counts them ("5 of 5"); never one link and one email chain per item. Task F1-10 (C464): the same for the lenders' conditions
 // not asked yet, in a press of their own (askClientForStips: one link, one approval, one chain that counts them). Fix round 1 (EN745, M2):
@@ -79,6 +83,7 @@ export function missingBand(i: {
   timeZone: string;
   canAsk: boolean;
   canAskAgreement?: boolean;
+  owners?: OwnerRow[]; // F2-C2: the 20%+ owners (ownerRows), for the owners' signature card
 }): {
   heading: string;
   cards: BandCard[];
@@ -90,6 +95,14 @@ export function missingBand(i: {
   const n = i.missing.length;
   const heading = `Missing · ${n} ${n === 1 ? "item" : "items"}, ${parts.length === 1 && n > 1 ? "all " : ""}for ${list(parts)}`;
   const rows = i.missing.map((item): { card: BandCard; behind: AskStip | null } => {
+    // F2-C2 (§6.4): one row per owner who has not signed, each with its own Ask (any member, as the fee agreement's), never the applicant
+    if (item.key === "owner_sign") {
+      const left = (i.owners ?? []).filter((o) => !o.applicant && o.signedAt === null);
+      const can = i.canAskAgreement ?? i.canAsk;
+      const line = `${list(left.map((o) => o.name))} ${left.length === 1 ? "has" : "have"} not signed the application`;
+      const owners = left.map((o) => ({ id: o.id, first: o.first, name: o.name, email: o.email, asked: o.askedAt !== null, line: `${o.name} has not signed the application · ${askState(o, day)}`, canAsk: can && o.email !== null }));
+      return { card: { id: item.key, title: item.title, line, ask: null, note: null, owners }, behind: null };
+    }
     const stips = i.stips.filter((s) => (item.stipId !== null ? s.id === item.stipId : s.itemKey === item.key));
     // the requests that are this item's, as missing.ts matches them: a title-only stip by its own id, else by key or by its stips
     const mine = i.requests.filter((r) => (item.stipId !== null ? r.stipId === item.stipId : r.itemKey === item.key || (r.stipId !== null && stips.some((s) => s.id === r.stipId))));
@@ -300,6 +313,49 @@ export function signedLine(who: string, applicationAt: string, agreementAt: stri
   return fee === app ? `${who} signed the application and the fee agreement on ${app}.` : `${who} signed the application on ${app} and the fee agreement on ${fee}.`;
 }
 
-/** A staff-emailed application still waiting (it reminds every 3 days) though a newer request was signed since (C428): staff void it. */
+/**
+ * A staff-emailed application still waiting (it reminds every 3 days) though a newer request of the same contact was signed since (C428):
+ * staff void it. F2-C2: an owner's own signed copy is another contact's, so it never leaves the applicant's request "live".
+ */
 export const leftLive = <T extends AppRequest>(rows: T[]): T[] =>
-  rows.filter((r) => r.sent_by !== null && WAITING.includes(r.status) && rows.some((s) => s.status === "signed" && s.id > r.id));
+  rows.filter((r) => r.sent_by !== null && WAITING.includes(r.status) && rows.some((s) => s.status === "signed" && s.id > r.id && s.contact_id === r.contact_id));
+
+// ---------------------------------------------------------------- F2-C2: every owner with 20% or more (§6.3, §6.4)
+
+// `askedAt`: when their own link that still asks their signature was made (an open one); null for the applicant, whose link is the file's
+export type OwnerRow = { id: number; name: string; first: string; share: number; email: string | null; applicant: boolean; signedAt: string | null; askedAt: string | null };
+type Person = { id: number; first_name: string | null; last_name: string | null; email: string | null; phone?: string | null; custom: unknown };
+type OwnerLink = { contact_id: number; created_at: string; state: string; document_requests: { kind: string; status: string }[] };
+
+/** The deal's owners who sign (ownerShare's 20% to 100%): the applicant first, then the others by id, each with when they signed or were asked. */
+export function ownerRows(people: Person[], applications: AppRequest[], links: OwnerLink[], applicantId: number | null): OwnerRow[] {
+  const first = (dates: string[], newest = false) => dates.sort((a, b) => (newest ? Date.parse(b) - Date.parse(a) : Date.parse(a) - Date.parse(b)))[0] ?? null;
+  const signedAt = (id: number) =>
+    first(applications.filter((r) => r.status === "signed" && r.signed_at !== null && r.signing_signers.some((g) => g.contact_id === id && g.status === "signed")).map((r) => r.signed_at!));
+  const askedAt = (id: number) =>
+    first(links.filter((l) => l.contact_id === id && l.state === "active" && l.document_requests.some((q) => q.kind === "application" && q.status !== "done")).map((l) => l.created_at), true);
+  return people
+    .filter((p) => ownerShare(p.custom) !== null)
+    .sort((a, b) => Number(b.id === applicantId) - Number(a.id === applicantId) || a.id - b.id)
+    .map((p) => ({
+      id: p.id,
+      name: contactName({ ...p, phone: p.phone ?? null }),
+      first: p.first_name?.trim() ?? "",
+      share: ownerShare(p.custom)!,
+      email: p.email?.trim() || null,
+      applicant: p.id === applicantId,
+      signedAt: signedAt(p.id),
+      askedAt: p.id === applicantId ? null : askedAt(p.id),
+    }));
+}
+
+// an owner not signed yet: asked on their link, or the email to add first, or not asked yet
+const askState = (o: OwnerRow, day: (iso: string) => string) =>
+  o.askedAt ? `asked ${day(o.askedAt)}` : o.email === null ? `Add ${o.first || "the owner"}'s email to ask them.` : "not asked yet";
+
+/** The Apply phase's line for one owner (§6.4): "Luis Ortiz · 40% · signed Oct 31, 2026", "· asked Oct 30, 2026", "· not asked yet". */
+export function ownerLine(o: OwnerRow, timeZone: string): string {
+  const day = (iso: string) => dayWords(localDate(new Date(iso), timeZone));
+  const state = o.signedAt ? `signed ${day(o.signedAt)}` : o.applicant ? "not signed yet" : askState(o, day);
+  return `${o.name} · ${o.share}% · ${state}`;
+}

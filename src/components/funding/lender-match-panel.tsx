@@ -46,7 +46,7 @@ function openPackage(submissionId: number) {
 export type LenderAnswer = { status: string; channel: string; clock: string | null; decline: string | null; openStips: number };
 export type LenderSubmissions = { node: ReactNode; packaged: boolean };
 
-export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null }: {
+export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null, unsigned = null }: {
   opportunityId: number;
   product: string | null;
   card: boolean;
@@ -56,6 +56,7 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
   programsHref?: string | null; // the program hub, where the lenders not joined yet are joined
   submissions?: Record<number, LenderSubmissions>; // each joined lender's submissions on this deal (the deal page's)
   otherSubmissions?: ReactNode; // the submissions of lenders no longer in the list
+  unsigned?: string | null; // F2-C2 (§9.3): the 20%+ owners who have not signed, in words, for the several-lenders dialog
 }) {
   const router = useRouter();
   const joined = rows.filter((r) => r.canSubmit);
@@ -151,6 +152,7 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
           product={product}
           card={card}
           rows={press.rows}
+          unsigned={unsigned}
           refreshing={refreshing}
           onPackaged={packaged}
           onOpen={opened}

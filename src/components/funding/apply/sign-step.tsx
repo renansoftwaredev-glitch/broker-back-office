@@ -62,6 +62,8 @@ export function SignStep({
   today,
   shown,
   waiting = false,
+  step = 5,
+  total = 5,
   onBack,
   onChanged,
 }: {
@@ -74,6 +76,8 @@ export function SignStep({
   today: string;
   shown: string; // shownHash(document, disclosure), made on the server (C472)
   waiting?: boolean; // the page is loading the application's words again
+  step?: number; // F2-C2: on an owner's link, step 3 of 3
+  total?: number;
   onBack: () => void;
   onChanged: () => void; // the route said the page's lines or boxes changed: load them again
 }) {
@@ -142,7 +146,7 @@ export function SignStep({
       aria-labelledby="apply-step-title"
       className="flex min-w-0 flex-col gap-5 rounded-sm bg-white p-8 text-[oklch(0.205_0.032_262)] shadow-[0_2px_4px_oklch(0.205_0.032_262/0.06),0_18px_36px_-14px_oklch(0.205_0.032_262/0.22)] max-md:p-5"
     >
-      <StepDots current={5} />
+      <StepDots current={step} total={total} />
       <input type="hidden" name="shown" value={shown} />
       <div className="flex flex-col gap-2 border-b border-current pb-3">
         <h2 id="apply-step-title" ref={titleRef} tabIndex={-1} className="font-heading text-[1.625rem] leading-8 font-medium">

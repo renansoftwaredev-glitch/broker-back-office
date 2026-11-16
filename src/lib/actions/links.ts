@@ -176,7 +176,10 @@ const createSchema = z
           // Task F1-2b (§14.2, §14.3): the catalogue's item it asks for, so an upload meets what the file is missing; never the identity
           // numbers, which are given on their secure step, not uploaded
           // F2-B (EN901, M12): nor the fee agreement, which is signed on its own request, never uploaded
-          item_key: z.string().refine((key) => key !== "details" && key !== "fee_agreement" && isItemKey(key), "Choose an item from the list, or none").optional(),
+          item_key: z
+            .string()
+            .refine((key) => key !== "details" && key !== "fee_agreement" && key !== "owner_sign" && isItemKey(key), "Choose an item from the list, or none")
+            .optional(),
         }),
       )
       .max(LINK_MAX_ITEMS),
@@ -373,6 +376,33 @@ export async function askFeeAgreement(input: { opportunity_id: number; copy?: bo
     if (error?.code === "22023") throw fail(error.message);
     if (error?.code === "42501") throw fail("Deal not found.");
     if (error) throw dbFailure(error, "ask for the fee agreement");
+    return { ok: true, data: { link: clientId === null ? null : await copyPath(clientId, linkId) } };
+  });
+}
+
+const ownerOnly = z.object({ opportunity_id: recordId(), contact_id: recordId("Choose the owner"), copy: z.boolean().optional() });
+
+/**
+ * Ask Luis (funding F-2 spec §6.3, §6.4): any member asks an owner with 20% or more to add their details and sign their own copy
+ * (owner_link_ask: their open link of the deal, or a link of its own); the Send dialog then approves owner_sign_ready to that owner. With
+ * `copy` (a demo client, or one without the lender hub), the link's path instead, shown once.
+ */
+export async function askOwnerToSign(input: { opportunity_id: number; contact_id: number; copy?: boolean }): Promise<ActionResult<{ link: string | null }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(ownerOnly, input);
+    let clientId: number | null = null;
+    if (data.copy) {
+      const { data: deal, error: readError } = await supabase.from("opportunities").select("client_id").eq("id", data.opportunity_id).maybeSingle();
+      if (readError) throw dbFailure(readError, "read the deal");
+      if (!deal) throw fail("Deal not found.");
+      if (!(await copyAllowed(deal.client_id))) throw fail(COPY_REFUSED);
+      clientId = deal.client_id;
+    }
+    const { data: linkId, error } = await supabase.rpc("owner_link_ask", { p_opportunity_id: data.opportunity_id, p_contact_id: data.contact_id });
+    // its refusals are plain words: not an owner with 20% or more, no email, already signed, not an open business funding file
+    if (error?.code === "22023") throw fail(error.message);
+    if (error?.code === "42501") throw fail("Deal not found.");
+    if (error) throw dbFailure(error, "ask the owner");
     return { ok: true, data: { link: clientId === null ? null : await copyPath(clientId, linkId) } };
   });
 }

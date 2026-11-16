@@ -22,12 +22,13 @@ export type PressLine = { lenderId: number; name: string; channel: PackageChanne
 // own (packageSubmissions), and the dialog turns into the result: how many were packaged, each one's channel with Open the package, each
 // refusal in words, and the next step. `rows`: the lenders ticked at the press. `refreshing`: the page is still reading the new packages
 // in, so Open the package waits. `onPackaged`: the lenders packaged. `onOpen`: a package's submission, to open in its row.
-export function PackageLendersDialog({ dialog, opportunityId, product, card, rows, refreshing, onPackaged, onOpen, onClose }: {
+export function PackageLendersDialog({ dialog, opportunityId, product, card, rows, unsigned = null, refreshing, onPackaged, onOpen, onClose }: {
   dialog: RefObject<HTMLDialogElement | null>;
   opportunityId: number;
   product: string;
   card: boolean;
   rows: MatchRow[];
+  unsigned?: string | null; // F2-C2 (F-2 spec §9.3): the 20%+ owners who have not signed, said before Package (information only, no gate)
   refreshing: boolean;
   onPackaged: (lenderIds: number[]) => void;
   onOpen: (submissionId: number) => void;
@@ -74,6 +75,7 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
       ) : (
         <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
           <p className="meta">{SEND_WORDS.lead}</p>
+          {unsigned && <p className="text-sm">{unsigned}</p>}
           <ul className="flex flex-col rounded-md border">
             {ordered.map((r, i) => (
               <li key={r.lenderId} className="border-t px-4 py-3 first:border-t-0">

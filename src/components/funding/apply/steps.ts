@@ -13,17 +13,24 @@ export { type HeldGroup, preferencesToSave } from "./held";
 export type StepNumber = 1 | 2 | 3 | 4 | 5;
 export type RouteStop = { name: string; line: string; state: "done" | "current" | "later" };
 
-const STOPS: readonly [name: string, hint: string][] = [
+export type Stops = readonly (readonly [name: string, hint: string])[];
+export const STOPS: Stops = [
   [LINK_COPY.applyStepAbout, LINK_COPY.applyHintAbout],
   [LINK_COPY.applyStepBusiness, APPLY_COPY.hintBusiness],
   [LINK_COPY.applyStepNeed, LINK_COPY.applyHintNeed],
   [APPLY_COPY.stepStatements, APPLY_COPY.hintStatements], // F2-C1: the home address is on step 4 too
   [LINK_COPY.applyStepSign, LINK_COPY.applyHintSign],
 ];
+// F2-C2 (funding F-2 spec §6.4): an owner's own link: their details, their identity numbers, their own copy to sign
+export const OWNER_STOPS: Stops = [
+  [LINK_COPY.ownerStepDetails, LINK_COPY.ownerHintDetails],
+  [LINK_COPY.ownerStepNumbers, LINK_COPY.ownerHintNumbers],
+  [LINK_COPY.ownerStepSign, LINK_COPY.ownerHintSign],
+];
 
-/** The five steps down the side (§17.4): behind the current one done, ahead of it with its hint. */
-export function routeStops(current: StepNumber): RouteStop[] {
-  return STOPS.map(([name, hint], i) => (i + 1 < current ? { name, line: LINK_COPY.stopDone, state: "done" } : { name, line: hint, state: i + 1 === current ? "current" : "later" }));
+/** The steps down the side (§17.4; the application's five, or an owner's three): behind the current one done, ahead of it with its hint. */
+export function routeStops(current: number, stops: Stops = STOPS): RouteStop[] {
+  return stops.map(([name, hint], i) => (i + 1 < current ? { name, line: LINK_COPY.stopDone, state: "done" } : { name, line: hint, state: i + 1 === current ? "current" : "later" }));
 }
 
 const has = (answers: Record<string, unknown>, keys: string[]) => keys.every((k) => answers[k] !== null && answers[k] !== undefined && answers[k] !== "");

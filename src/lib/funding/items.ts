@@ -14,6 +14,8 @@ export const ITEMS = [
   { key: "details", title: "Your identity numbers (secure)", helper: "Entered on a secure step, never by email.", class: null, phase: "application" },
   // F2-B: signed on the link (seven initials and a signature), never uploaded; a business funding file's only (missing.ts)
   { key: "fee_agreement", title: "Fee agreement", helper: "Read each point, type your initials next to it, then sign.", class: null, phase: "application" },
+  // F2-C2: each owner with 20% or more signs their own copy on their own link; wanted while one has not (missing.ts), never a lender's
+  { key: "owner_sign", title: "Signature from each owner with 20% or more", helper: "Each owner adds their details and signs on their own link.", class: null, phase: "application" },
   { key: "articles", title: "Articles of organization or incorporation", helper: "The filing that formed your business with the state.", class: "business_document", phase: "application" },
   { key: "ein_letter", title: "The IRS letter with your EIN", helper: "The letter the IRS sent when it gave you the EIN.", class: "business_document", phase: "application" },
   { key: "operating_agreement", title: "Operating agreement", helper: "The signed agreement between the owners.", class: "business_document", phase: "application" },

@@ -279,6 +279,9 @@ export type PortalView = {
   // F2-2a (funding F-2 spec §9.5): for each published offer the page shows (by id), how often it is paid (one of the offer form's four, or
   // null) and whether staff recorded the client's choice after a call, with when; never who recorded it or what they wrote
   offerTerms: OfferTerms[];
+  // F2-C2 (funding F-2 spec §6.6): an owner's own link (another contact of the deal's company with 20% or more), with whether the file is
+  // still open; null on any other link. Optional only so a view built before it still types; portalView always sets it.
+  owner?: { open: boolean } | null;
 };
 export type OfferTerms = { offerId: number; every: string | null; chosenOnCall: boolean; chosenAt: string | null };
 export type AnswerAdvance = { lender: string; balance_cents: number; payment_cents: number | null; payment_every: string | null };
@@ -328,6 +331,7 @@ type RawPortal = {
   fee_terms?: { cents: number | null; bp: number | null; basis: FeeTerms["basis"]; agreed_at: string } | null;
   // F2-2a (20261116053546_funding_f2_2a_offer_choice.sql): each offer's How often and a choice recorded on a call
   offer_terms?: { offer_id: number; payment_every: string | null; chosen_on_call: boolean; chosen_at: string | null }[];
+  owner?: { open: boolean } | null; // F2-C2 (20261117060000_funding_f2_c2_owners.sql)
 };
 
 type PortalDeal = {
@@ -339,7 +343,7 @@ type PortalDeal = {
 // The portal's reads for one resolved link, through the client's scopedDb; the held boxes and the file view by the token's hash.
 export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "contactId" | "opportunityId" | "business">, token: string): Promise<PortalView> {
   const hash = tokenHash(token);
-  const [row, requests, values, reviews, location, held, facts] = await Promise.all([
+  const [row, requests, values, reviews, location, held, facts, me] = await Promise.all([
     db.select("document_links", "source").eq("id", link.linkId).maybeSingle(),
     db.select("document_requests", "kind, status").eq("link_id", link.linkId).in("kind", ["application", "details"]),
     db.select("vault_values", "kind").eq("contact_id", link.contactId).is("disposed_at", null),
@@ -347,8 +351,9 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     db.select("locations", "phone").order("id").limit(1).maybeSingle(),
     db.rpc("link_held_boxes", { p_token_hash: hash }),
     db.rpc("link_portal_view", { p_token_hash: hash }),
+    db.select("contacts", "custom").eq("id", link.contactId).maybeSingle(), // F2-C2: step 4's answers are the link's own contact's
   ]);
-  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location], ["held boxes", held], ["file", facts]] as const) {
+  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location], ["held boxes", held], ["file", facts], ["contact", me]] as const) {
     if (result.error) throw failure(`read a portal's ${what}`, result.error.code);
   }
   const raw = facts.data as unknown as RawPortal | null; // null: the link died after it was resolved
@@ -367,7 +372,8 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     const v = from?.[key];
     return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : null;
   };
-  const person = deal?.contacts?.custom ?? null;
+  // F2-C2: the link's own contact (the applicant, or the owner an owner's link is for), whose home address step 4 saves
+  const person = (me.data as { custom: Record<string, unknown> | null } | null)?.custom ?? null;
   // F2-C1: the rows step 2 keeps on the deal (advances_stated) as step 2 posts them; only the named fields
   const advances: AnswerAdvance[] = (Array.isArray(custom.advances_stated) ? custom.advances_stated : []).filter(isRecord).flatMap((r) =>
     typeof r.lender === "string" && typeof r.balance_cents === "number"
@@ -454,6 +460,7 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     offerFees: offerFees(raw),
     // only the named fields reach the page
     offerTerms: (raw?.offer_terms ?? []).map((t) => ({ offerId: t.offer_id, every: t.payment_every, chosenOnCall: t.chosen_on_call === true, chosenAt: t.chosen_at })),
+    owner: raw?.owner ? { open: raw.owner.open === true } : null,
   };
 }
 

@@ -20,6 +20,7 @@ const NOT_GIVEN = "Not given";
 export type Address = { street: string | null; city: string | null; state: string | null; zip: string | null };
 export type ApplicationAdvance = { lender: string; balanceCents: number | null; paymentCents: number | null; every: string | null };
 export type ApplicationOwner = {
+  contactId?: number; // F2-C2: the contact, so an owner's own copy is theirs (applicationText's signer)
   name: string;
   email: string | null;
   phone: string | null;
@@ -91,6 +92,7 @@ export function applicationAnswers({ deal, applicant, company, others, values }:
   const c = isRecord(deal.custom) ? deal.custom : {};
   const last4 = (contactId: number, kind: string) => values.find((v) => v.contact_id === contactId && v.kind === kind)?.last4 ?? null;
   const owner = (k: ApplicationContact, isApplicant: boolean): ApplicationOwner => ({
+    contactId: k.id,
     name: fullName(k),
     email: text(k.email),
     phone: text(k.phone),
@@ -149,8 +151,10 @@ const day = (iso: string | null, withDay: boolean) => {
   return withDay ? `${month} ${Number(m[3])}, ${m[1]}` : `${month} ${m[1]}`;
 };
 const money = (cents: number | null) => (cents === null ? NOT_GIVEN : formatMoney(cents));
-// only a last 4 is ever printed: anything else reads as not on file (F12)
-const onFile = (label: string, last4: string | null) => `${label}: ${last4 !== null && /^\d{4}$/.test(last4) ? `on file, ending ${last4}` : "not on file"}`;
+// only a last 4 is ever printed: anything else reads as not on file (F12). F2-C2: a copy shows only its own signer's last 4; anyone else's
+// number (and on an owner's copy the business's EIN) reads only "on file"
+const onFile = (label: string, last4: string | null, own = true) =>
+  `${label}: ${last4 !== null && /^\d{4}$/.test(last4) ? (own ? `on file, ending ${last4}` : "on file") : "not on file"}`;
 const advances = (n: number | null) => (n === null ? NOT_GIVEN : n === 0 ? "None" : n === 1 ? "1" : "2 or more");
 // F2-C1: the words for the new answers
 const yesNo = (v: boolean | null) => (v === null ? NOT_GIVEN : v ? "Yes" : "No");
@@ -171,7 +175,7 @@ const landlordLine = (p: ApplicationAnswers["place"]) => {
 
 type Section = { heading: string; lines: string[] };
 
-function sections(a: ApplicationAnswers): Section[] {
+function sections(a: ApplicationAnswers, signer: ApplicationOwner | undefined): Section[] {
   const b = a.business;
   return [
     {
@@ -188,7 +192,7 @@ function sections(a: ApplicationAnswers): Section[] {
         `Website: ${b.website ?? NOT_GIVEN}`,
         `State where the business was formed: ${b.formedIn ?? NOT_GIVEN}`,
         `In business since: ${b.startedOn ? day(b.startedOn, false) : NOT_GIVEN}`,
-        onFile("EIN", b.ein),
+        onFile("EIN", b.ein, signer?.applicant !== false),
       ],
     },
     {
@@ -198,7 +202,7 @@ function sections(a: ApplicationAnswers): Section[] {
         ...([o.email, o.phone ? formatPhone(o.phone) : null].some(Boolean) ? [[o.email, o.phone ? formatPhone(o.phone) : null].filter(Boolean).join(", ")] : []),
         ...(o.applicant || given(o.home) ? [`Home address: ${addressText(o.home)}`] : []), // another owner's only once given (F2-C2 asks them)
         ...(o.homePhone ? [`Home phone: ${formatPhone(o.homePhone)}`] : []),
-        ...(o.applicant || o.ssn || o.itin ? [o.itin && !o.ssn ? onFile("ITIN", o.itin) : onFile("SSN", o.ssn)] : []),
+        ...(o.applicant || o === signer || o.ssn || o.itin ? [o.itin && !o.ssn ? onFile("ITIN", o.itin, o === signer) : onFile("SSN", o.ssn, o === signer)] : []),
       ]),
     },
     {
@@ -234,57 +238,88 @@ function sections(a: ApplicationAnswers): Section[] {
   ];
 }
 
-const applicant = (a: ApplicationAnswers) => a.owners.find((o) => o.applicant)?.name || "the applicant";
+// F2-C2: who signs this copy: the owner with this contact id, else the applicant
+const signerOf = (a: ApplicationAnswers, contactId?: number) => a.owners.find((o) => contactId !== undefined && o.contactId === contactId) ?? a.owners.find((o) => o.applicant);
+const signature = (signer: ApplicationOwner | undefined) => `Signature of ${signer?.name || "the applicant"}`;
 
-/** The application's words, line by line, as the PDF prints them. */
-export function applicationText(a: ApplicationAnswers, business: string): string[] {
+/** The application's words, line by line, as the PDF prints them; F2-C2: `signer`, an owner's contact id, for that owner's own copy. */
+export function applicationText(a: ApplicationAnswers, business: string, signer?: number): string[] {
+  const who = signerOf(a, signer);
   return [
     APPLICATION_TITLE,
     `${business} prepared this application from your answers.`,
-    ...sections(a).flatMap((s) => [s.heading, ...s.lines]),
+    ...sections(a, who).flatMap((s) => [s.heading, ...s.lines]),
     "Certification",
     CERTIFICATION,
     NOT_AN_APPROVAL,
-    `Signature of ${applicant(a)}`,
+    signature(who),
     SIGNED_NOTE,
   ];
 }
 
-/** The application as a Letter PDF: one signature box for the applicant; the business as producer and creator. */
-export async function applicationPdf(a: ApplicationAnswers, business: string): Promise<{ bytes: Uint8Array; pages: number }> {
+/** The application as a Letter PDF: one signature box for its signer (the applicant, or an owner on their own copy); the business as producer and creator. */
+export async function applicationPdf(a: ApplicationAnswers, business: string, signer?: number): Promise<{ bytes: Uint8Array; pages: number }> {
+  const who = signerOf(a, signer);
   const para = (line: string) => ({ type: "paragraph" as const, lines: [[{ text: line }]] });
   const written: WrittenDocument = {
     blocks: [
       { type: "heading", lines: [[{ text: APPLICATION_TITLE }]] },
       para(`${business} prepared this application from your answers.`),
-      ...sections(a).flatMap((s) => [{ type: "subheading" as const, lines: [[{ text: s.heading }]] }, { type: "paragraph" as const, lines: s.lines.map((l) => [{ text: l }]) }]),
+      ...sections(a, who).flatMap((s) => [{ type: "subheading" as const, lines: [[{ text: s.heading }]] }, { type: "paragraph" as const, lines: s.lines.map((l) => [{ text: l }]) }]),
       { type: "subheading", lines: [[{ text: "Certification" }]] },
       para(CERTIFICATION),
       para(NOT_AN_APPROVAL),
-      { type: "field", kind: "signature", signer: 1, label: `Signature of ${applicant(a)}`, required: true },
+      { type: "field", kind: "signature", signer: 1, label: signature(who), required: true },
       para(SIGNED_NOTE),
     ],
   };
-  const { bytes, pages } = await composePdf(written, { title: APPLICATION_TITLE, business, roles: ["Applicant"] });
+  const { bytes, pages } = await composePdf(written, { title: APPLICATION_TITLE, business, roles: [who?.applicant === false ? "Owner" : "Applicant"] });
   return { bytes, pages };
 }
 
 // ---------------------------------------------------------------- the deal page's read (bar f)
 
 export type ApplicationState = "none" | "sent" | "signed" | "changed";
-export type ApplicationRequestRow = { id: number; status: string; original_sha256: string; signed_at: string | null; sent_by: string | null };
+// C575: `answers_sha256`, the answers' digest kept at signing (null for one signed before)
+export type ApplicationRequestRow = { id: number; status: string; original_sha256: string; answers_sha256?: string | null; signed_at: string | null; sent_by: string | null };
 const OPEN = ["sent", "viewed", "partly_signed"];
 
 /**
  * The application's state for a deal from its funding_application requests and the hex SHA-256 of what its answers make now: a request
  * staff sent, newer than the newest signed one and still waiting for its signature, is "sent" (EN674 M3: one the portal made and never
  * signed was emailed to nobody, so it is not); else the newest signed one is "signed", or "changed" once the answers no longer make its
- * document; else "none" (stopped and expired requests count for nothing).
+ * document; else "none" (stopped and expired requests count for nothing). C575: a request that kept its answers' digest is "changed" only
+ * once the answers' digest differs (`currentAnswers`), so a wording change never flags it; one signed before compares the PDF's bytes.
  */
-export function applicationState(rows: ApplicationRequestRow[], currentSha256: string): { state: ApplicationState; requestId: number | null } {
+export function applicationState(rows: ApplicationRequestRow[], currentSha256: string, currentAnswers = ""): { state: ApplicationState; requestId: number | null } {
   const signed = rows.filter((r) => r.status === "signed").sort((x, y) => y.id - x.id)[0];
   const open = rows.filter((r) => OPEN.includes(r.status) && r.sent_by !== null && (!signed || r.id > signed.id)).sort((x, y) => y.id - x.id)[0];
   if (open) return { state: "sent", requestId: open.id };
   if (!signed) return { state: "none", requestId: null };
-  return { state: signed.original_sha256.replace(/^\\x/, "") === currentSha256 ? "signed" : "changed", requestId: signed.id };
+  const same = signed.answers_sha256 ? signed.answers_sha256.replace(/^\\x/, "") === currentAnswers : signed.original_sha256.replace(/^\\x/, "") === currentSha256;
+  return { state: same ? "signed" : "changed", requestId: signed.id };
+}
+
+/**
+ * C575: the answers as stable JSON, the digest's input: keys in order at every level, and null, "" and empty lists and objects dropped, so a
+ * field added with no value is the same answers and counts as changed only once it holds one. false and 0 are answers.
+ */
+export function answersJson(a: ApplicationAnswers): string {
+  const kept = (v: unknown): unknown => {
+    if (Array.isArray(v)) {
+      const items = v.map(kept).filter((x) => x !== undefined);
+      return items.length > 0 ? items : undefined;
+    }
+    if (isRecord(v)) {
+      const entries = Object.keys(v)
+        .sort()
+        .flatMap((k) => {
+          const x = kept(v[k]);
+          return x === undefined ? [] : [[k, x] as const];
+        });
+      return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+    }
+    return v === null || v === undefined || v === "" ? undefined : v;
+  };
+  return JSON.stringify(kept(a) ?? {});
 }

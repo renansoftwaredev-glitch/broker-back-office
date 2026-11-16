@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { type ApplicationContact, applicationAnswers, applicationPdf, applicationText } from "./application-pdf";
+import { answersJson, type ApplicationContact, applicationAnswers, applicationPdf, applicationText } from "./application-pdf";
 
 // The application's answers as the deal holds them now, read through the client's scopedDb (Task F1-2d): the portal's sign route, the
 // staff send and the deal page's read all read them the same way, so the same answers make the same document whoever asks (the last 4 of
@@ -11,12 +11,17 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 const CONTACT = "id, first_name, last_name, email, phone, custom, company_id";
 type ContactRow = ApplicationContact & { company_id: number | null };
 
-/** The deal's application as a PDF, with the hex SHA-256 of its bytes, its page count and its words line by line (C441: the text kept at sign). */
+/**
+ * The deal's application as a PDF, with the hex SHA-256 of its bytes, its page count and its words line by line (C441: the text kept at
+ * sign). F2-C2: `signer`, an owner's contact id, composes that owner's own copy (their signature, only their own last 4). C575:
+ * `answersSha256`, the hex SHA-256 of the answers' stable JSON (answersJson), the same for every copy, kept at signing.
+ */
 export async function composeApplication(
   db: ScopedDb,
   opportunityId: number,
   business: string,
-): Promise<{ bytes: Uint8Array; sha256: string; pages: number; text: string[] }> {
+  signer?: number,
+): Promise<{ bytes: Uint8Array; sha256: string; answersSha256: string; pages: number; text: string[] }> {
   const deal = await db.select("opportunities", "contact_id, custom").eq("id", opportunityId).maybeSingle();
   if (deal.error || !deal.data) throw failure("read the application's deal", deal.error?.code ?? "NOT_FOUND");
   const { contact_id: contactId, custom } = deal.data as { contact_id: number | null; custom: Record<string, unknown> | null };
@@ -41,8 +46,14 @@ export async function composeApplication(
     .is("disposed_at", null);
   if (values.error) throw failure("read the numbers on file", values.error.code);
   const answers = applicationAnswers({ deal: { custom }, applicant: person, company, others, values: (values.data ?? []) as { contact_id: number; kind: string; last4: string }[] });
-  const { bytes, pages } = await applicationPdf(answers, business);
-  return { bytes, sha256: createHash("sha256").update(bytes).digest("hex"), pages, text: applicationText(answers, business) };
+  const { bytes, pages } = await applicationPdf(answers, business, signer);
+  return {
+    bytes,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    answersSha256: createHash("sha256").update(answersJson(answers)).digest("hex"),
+    pages,
+    text: applicationText(answers, business, signer),
+  };
 }
 
 /**

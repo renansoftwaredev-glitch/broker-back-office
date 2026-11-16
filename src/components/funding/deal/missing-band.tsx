@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Modal, openModal } from "@/components/calendars/shared";
 import { type AskAll, askAllLabel, type AskStip, askStipsLabel, type BandCard, type BandRequest, type BandStip, stipsBatch, stipsEmail } from "@/components/funding/deal/band";
+import { AppLink } from "@/components/app-link";
+import { OwnerAsk } from "@/components/funding/deal/owner-ask";
 import { LinkShownOnce } from "@/components/funding/link-panel";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -204,6 +206,25 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
           <li key={c.id} className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3.5 shadow-xs">
             <h3 className="font-semibold break-words">{c.title}</h3>
             <p className="meta">{c.line}</p>
+            {c.owners && (
+              // F2-C2 (§6.4): each owner who has not signed, one row and one button each
+              <ul aria-label="Owners who have not signed" className="flex flex-col gap-3 border-t pt-3">
+                {c.owners.map((o) => (
+                  <li key={o.id} className="flex flex-col gap-2">
+                    <p className="text-sm break-words">{o.line}</p>
+                    {o.canAsk ? (
+                      <OwnerAsk opportunityId={ids.opportunity} owner={o} business={business} footer={footer} copyLink={copyLink} again={o.asked} />
+                    ) : (
+                      o.email === null && (
+                        <AppLink href={`/clients/${ids.client}/contacts/${o.id}`} className="self-start text-sm">
+                          Edit contact
+                        </AppLink>
+                      )
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             {c.ask?.kind === "fee_agreement" && to && (
               <Button
                 type="button"

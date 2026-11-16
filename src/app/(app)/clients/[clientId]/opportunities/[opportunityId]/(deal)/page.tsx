@@ -75,7 +75,7 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
   const [links, texts, targets, all] = await Promise.all([
     supabase
       .from("document_links")
-      .select("id, created_at, expires_at, revoked_at, source, document_requests(id, kind, position, title, status, reason, item_key, stip_id, created_at, received_at)")
+      .select("id, contact_id, created_at, expires_at, revoked_at, source, document_requests(id, kind, position, title, status, reason, item_key, stip_id, created_at, received_at)")
       .match({ ...mine, opportunity_id: dealId })
       .order("created_at", { ascending: false })
       .order("position", { referencedTable: "document_requests" }),
@@ -177,6 +177,7 @@ async function fundingData(
     applications: signing,
     signedCopies: signedCopies(signing),
     unsigned: people ? unsignedOwners(rows(people, "load the owners"), signing) : null,
+    people: people ? rows(people, "load the owners") : [], // F2-C2: each owner's line and Ask in the Apply phase and Missing
     consents,
     dnd: consents?.dnd ?? false,
     held: rows(held, "load what the deal's vault holds"),

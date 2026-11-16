@@ -3,7 +3,10 @@ import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { type Activity, Details } from "@/components/contact-sections";
 import { ApplicantLinkCopy } from "@/components/funding/deal/applicant-link-copy";
-import { type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, signedLine, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
+import {
+  type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, ownerLine, ownerRows, signedLine, type WaitingRow, waitingApprovals,
+} from "@/components/funding/deal/band";
+import { OwnerAsk } from "@/components/funding/deal/owner-ask";
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
 import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
 import { MissingBand } from "@/components/funding/deal/missing-band";
@@ -41,6 +44,7 @@ import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWo
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import type { MatchRow, PackageAnswer } from "@/lib/funding/submissions";
+import { isRecord } from "@/lib/record";
 import { localDate } from "@/lib/time";
 
 type Contact = { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
@@ -80,6 +84,10 @@ export type FundingExtra = {
   emails: Map<string, string>;
   owner: boolean; // the contact owns part of the business
   online: boolean; // the deal came from the online application
+  // F2-2b, F2-C2 (§6.3, §9.3): the 20%+ owners with no signed copy, in words (the package and the several-lenders dialog say it), and the
+  // deal's contact and its company's other contacts, for each owner's line and Ask
+  unsigned: string | null;
+  people: { id: number; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: unknown }[];
 };
 
 // The funding deal page in look C (F1-6a, spec §17.1): the page loads the rows and builds the parts both layouts share; this reads the
@@ -101,7 +109,7 @@ export function FundingDealView(p: {
   next: { id: number; name: string; key: string; kind: string } | null;
   custom: Record<string, unknown>;
   fields: Field[];
-  links: { id: number; created_at: string; state: string; document_requests: LinkRequest[] }[];
+  links: { id: number; contact_id: number; created_at: string; state: string; document_requests: LinkRequest[] }[];
   grants: (GrantRow & { captured_at: string })[] | null; // null: no vault (never on a funding deal)
   hub: boolean;
   lenders: LenderForMatch[]; // the client's lenders with their criteria rows (the page's loadDealLenders)
@@ -151,7 +159,11 @@ export function FundingDealView(p: {
   // F1-6b (§14.3): what the file needs, as the portal reads it: the product's items, each live lender's required items and every open stip.
   // Fix round 1 (EN729, I2): from every link of the deal, a request still waiting only on an open link (bandRequests). Task F1-10 (C463):
   // what the deal's vault holds (a statement or ID staff stored, numbers typed into the vault) counts as given, as on the portal and at send.
-  const asked = bandRequests(p.links);
+  // F2-C2: an owner's own link (another contact's, asking their signature) is theirs: its requests are never the file's items
+  const fileLinks = p.links.filter((l) => l.contact_id === p.deal.contactId || !l.document_requests.some((q) => q.kind === "application"));
+  const asked = bandRequests(fileLinks);
+  const owners = ownerRows(x?.people ?? [], x?.applications ?? [], p.links, p.deal.contactId);
+  const unsignedOthers = owners.filter((o) => !o.applicant && o.signedAt === null);
   const wanted = missingItems({
     product: typeof custom.product === "string" ? custom.product : null,
     submissions: p.submissions.map((s) => ({
@@ -165,6 +177,7 @@ export function FundingDealView(p: {
     // F2-B: the fee agreement in force (on this deal or another) counts as given, as an item the vault holds does
     held: [...(x?.held ?? []), ...(x?.agreementSignedAt ? ["fee_agreement"] : [])],
     business: p.pipeline.key === "business_funding",
+    owners: p.pipeline.key === "business_funding" ? unsignedOthers.map((o) => ({ asked: o.askedAt !== null })) : [], // F2-C2
   });
   // fix round 2 (EN747, N1, N3): a condition of an ended submission is never asked, and the email leaves it out
   const ended = new Set(p.submissions.filter((s) => submissionEnded(s, p.submissions)).map((s) => s.id));
@@ -179,6 +192,7 @@ export function FundingDealView(p: {
     timeZone,
     canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
     canAskAgreement: p.deal.contactId !== null && p.deal.status === "open", // EN901 (M7)
+    owners, // F2-C2: Ask Luis is any member's too
   });
   // the application's one record (C433): the signing request the deal's contact signed; a staff-emailed one a later signature left live (C428)
   const applications = x?.applications ?? [];
@@ -214,12 +228,13 @@ export function FundingDealView(p: {
     hasEmail: !!contact?.email && p.deal.contactId !== null,
     custom,
     grants: (p.grants ?? []).map((g) => ({ kind: g.kind, label: AUTH_KIND_LABELS[g.kind] ?? g.kind, captured_at: g.captured_at, inForce: g.inForce })),
-    requests: p.links.filter((l) => l.state !== "off").flatMap((l) => l.document_requests),
+    requests: fileLinks.filter((l) => l.state !== "off").flatMap((l) => l.document_requests),
     numbers: p.pipeline.key === "business_funding" && numberKeys.length > 0 ? { typed: numberKeys.filter((key) => words(key) !== "").length, total: numberKeys.length } : null,
     checklistReady: p.checklistReady,
     hub: p.hub,
     application: { signedAt },
-    wanted: wanted.items.filter((w) => w.key !== "fee_agreement"), // F2-B: the fee agreement is signed with the application, not a document
+    // F2-B: the fee agreement is signed with the application, not a document; F2-C2: so is each owner's own copy (never a gate)
+    wanted: wanted.items.filter((w) => w.key !== "fee_agreement" && w.key !== "owner_sign"),
     statements,
     lenders: joined.map((m) => ({ name: m.name, fits: m.result.kind === "fits", declined: m.declined, open: m.openStatus !== null })),
     submissions: p.submissions,
@@ -283,6 +298,12 @@ export function FundingDealView(p: {
       ? `Sent ${dayIn(waitingSign.sent_at ?? waitingSign.created_at, timeZone)}, waiting for ${who} to sign.`
       : "Not sent to sign yet.";
   const canSend = p.deal.status === "open" && p.deal.contactId !== null;
+  // F2-C2: any member asks an owner on an open business funding file; a share under 20% is printed on the application only
+  const askOwners = canSend && p.pipeline.key === "business_funding";
+  const listedOnly = (x?.people ?? []).some((k) => {
+    const share = isRecord(k.custom) ? k.custom.ownership_percent : null;
+    return k.id !== p.deal.contactId && Number.isInteger(share) && (share as number) < 20;
+  });
 
   const cards: CardSubmission[] = p.submissionRows
     .filter((r) => r.sent !== null)
@@ -359,6 +380,28 @@ export function FundingDealView(p: {
               </a>
             )}
           </Panel>
+          {owners.length > 0 && (
+            // F2-C2 (§6.3, §6.4): each owner with 20% or more and where their signature stands, one button each; never a gate
+            <Panel id="owners" title="Owners who sign">
+              <p className="meta">Each owner with 20% or more signs their own copy. Some lenders ask for every owner&rsquo;s signature.</p>
+              <ul aria-label="Owners who sign" className="flex flex-col">
+                {owners.map((o) => (
+                  <li key={o.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t py-2.5 first:border-t-0">
+                    <span className="min-w-0 text-sm break-words">{ownerLine(o, timeZone)}</span>
+                    {!o.applicant && o.signedAt === null && askOwners &&
+                      (o.email ? (
+                        <OwnerAsk opportunityId={p.dealId} owner={o} business={p.clientName} footer={x?.footer ?? null} copyLink={p.growth.demo || !p.hub} again={o.askedAt !== null} />
+                      ) : (
+                        <AppLink href={`/clients/${clientId}/contacts/${o.id}`} className="text-sm">
+                          Edit contact
+                        </AppLink>
+                      ))}
+                  </li>
+                ))}
+              </ul>
+              {listedOnly && <p className="meta">Owners with less than 20% are listed only.</p>}
+            </Panel>
+          )}
           <Panel id="signing" title="Documents for signature">
             {p.parts.signing}
           </Panel>
@@ -487,6 +530,7 @@ export function FundingDealView(p: {
           submissions={perLender}
           // keyed: React's dev check took this server-made panel for an unkeyed list child in LenderMatchPanel (F1-6b concern 8, EN729)
           otherSubmissions={otherRows.length > 0 ? <SubmissionsPanel key="other" {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" press={press} /> : null}
+          unsigned={x?.unsigned ?? null} // F2-C2 (§9.3): the several-lenders dialog names them too
         />
       ) : (
         <p className="rounded-lg border bg-card px-4 py-3 text-sm">The lender hub is not on this client&rsquo;s plan, so lenders are not matched or sent from here.</p>
