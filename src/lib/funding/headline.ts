@@ -56,14 +56,14 @@ export type HeadlineFacts = {
   // growth card's next step ("email": steps to email the contact; "see": the card only; null: no card). Absent: none of them.
   lost?: { byClient: boolean; watch: WatchRow | null; growth: "email" | "see" | null };
   // F2-F (§10.3): a funded file's renewal step (renewals.ts renewalStep), said once no fee step waits; a renewal deal's funding it renews
-  renewal?: { next: string; action: string } | null;
+  renewal?: { next: string; action: HeadlineAction | null } | null; // fix round 1 (M8): no action outside HQ's 30 days
   renewalOf?: { fundedOn: string | null; lender: string | null } | null;
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
 export type ActionKey =
   | "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "record_bill" | "add_late_fee" | "mark_paid" | "call" | "email" | "programs" | "missing"
-  | "application" | "watch" | "growth" | "renewal";
+  | "application" | "watch" | "growth" | "renewal" | "renewal_deal";
 export type HeadlineAction = { key: ActionKey; label: string };
 // `href`: the part is a link there (Funding HQ's open files, UI-1)
 export type Part = { text: string; strong?: true; href?: string };
@@ -119,7 +119,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     const renewal = fee.actions.length === 0 && f.renewal ? f.renewal : null;
     return [
       [...(fee.funded ? [funded(f.fundedOn)] : []), ...fee.lines, ...(renewal ? [renewal.next] : [])],
-      renewal ? [{ key: "renewal", label: renewal.action }] : fee.actions,
+      renewal ? (renewal.action ? [renewal.action] : []) : fee.actions,
     ];
   }
 

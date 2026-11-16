@@ -17,7 +17,8 @@ import { addDays } from "@/lib/time";
 // The Funded phase's "Paid down" block (funding F-2 spec §10.4, F2-F): how far our funding is paid down (the estimate, labelled as one, or
 // the lender's figure with its day), the renewal check, and the next step as the one primary button (G1): Confirm the balance (the
 // lender's figure, as of a day after the funding), Email {first} about a renewal (once it is due: the Send dialog with renewal_ready,
-// shown as it goes), Start the renewal (a new business funding deal, opened at once). Once a renewal deal names the file, its link.
+// shown as it goes), Start the renewal (a new business funding deal, opened at once). Once a renewal deal names the file, its link. Fix
+// round 1 (EN928, I1, M9): without the lender hub, or with no row of ours, the line and Start the renewal only.
 export function RenewalBlock(p: {
   clientId: number;
   opportunityId: number;
@@ -27,6 +28,7 @@ export function RenewalBlock(p: {
   fundedOn: string | null;
   step: ReturnType<typeof renewalStep>;
   renewal: { id: number; name: string } | null;
+  hub: boolean; // the lender hub: the renewal check, the balance and the email are its (I1)
   lender: string;
   first: string; // the contact's first name; "" when there is none
   business: boolean; // business funding: the email and Start the renewal (G5)
@@ -126,7 +128,7 @@ export function RenewalBlock(p: {
   return (
     <div className="flex flex-col gap-3">
       <p className="max-w-[62ch] text-sm font-medium">{paidDownLine(p.paid, p.lender)}</p>
-      <p className="meta max-w-[62ch]">{pointLine(p.checkOn)}</p>
+      {p.hub && p.paid !== null && <p className="meta max-w-[62ch]">{pointLine(p.checkOn)}</p>}
       {p.renewal ? (
         <p className="text-sm">
           {"Renewal started: "}

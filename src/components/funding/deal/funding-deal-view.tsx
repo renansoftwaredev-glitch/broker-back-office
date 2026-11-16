@@ -46,7 +46,7 @@ import { missingItems, submissionEnded } from "@/lib/funding/missing";
 import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
 import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
-import { type DealRenewal, type EmailState, RENEWAL_WORDS, renewalStep } from "@/lib/funding/renewals";
+import { type DealRenewal, type EmailState, RENEWAL_WORDS, renewalHeadline, renewalStep } from "@/lib/funding/renewals";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import type { MatchRow, PackageAnswer } from "@/lib/funding/submissions";
 import { fundedWith, recordable, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
@@ -299,9 +299,11 @@ export function FundingDealView(p: {
     p.deal.contactId === null || !contact ? "no_contact" : p.growth.demo ? "demo" : !contact.email?.trim() ? "no_address" : p.renewal?.marketing ? "ok" : "no_consent";
   const funded = p.deal.status === "won" && p.renewal !== null;
   const step = funded
-    ? renewalStep({ paid: p.renewal!.paid, due: p.renewal!.due, renewal: p.renewal!.renewal, checkOn, first, lender: renewalLender, business: p.pipeline.key === "business_funding", email: emailState, today })
+    ? renewalStep({
+        paid: p.renewal!.paid, due: p.renewal!.due, renewal: p.renewal!.renewal, checkOn, first, lender: renewalLender, business: p.pipeline.key === "business_funding",
+        hub: p.hub, email: emailState, today,
+      })
     : null;
-  const stepAction = step && { email: RENEWAL_WORDS.email(who), confirm: RENEWAL_WORDS.confirm, start: RENEWAL_WORDS.start, open: RENEWAL_WORDS.open }[step.primary];
   const of = p.renewal?.of ?? null;
   const current = dealPhase(records, fromStage);
   const hf = {
@@ -309,7 +311,7 @@ export function FundingDealView(p: {
     phase: current,
     status: clientPhase(records, fromStage).status,
     lost,
-    renewal: step?.next && stepAction ? { next: step.next, action: stepAction } : null,
+    renewal: step && renewalHeadline(step, who, contact?.phone && p.deal.contactId ? formatPhone(contact.phone) : null),
     renewalOf: of ? { fundedOn: of.funded_on, lender: of.lender } : null,
   };
   const stops = routeStops(current, needs, proved);
@@ -687,12 +689,13 @@ export function FundingDealView(p: {
               <RenewalBlock
                 clientId={clientId}
                 opportunityId={p.dealId}
-                advanceId={p.renewal!.paid && p.renewal!.paid.basis !== "paid_off" ? p.renewal!.paid.advance_id : null}
+                advanceId={p.hub && p.renewal!.paid && p.renewal!.paid.basis !== "paid_off" ? p.renewal!.paid.advance_id : null}
                 paid={p.renewal!.paid}
                 checkOn={checkOn}
                 fundedOn={f.fundedOn}
                 step={step}
                 renewal={p.renewal!.renewal}
+                hub={p.hub}
                 lender={renewalLender}
                 first={first}
                 business={p.pipeline.key === "business_funding"}
@@ -801,6 +804,7 @@ export function FundingDealView(p: {
         // Send a message on the contact's page, started on email (EN654 (c))
         email: contact?.email && p.deal.contactId ? `/clients/${clientId}/contacts/${p.deal.contactId}?channel=email#panel-message` : null,
         programs: `/clients/${clientId}/funding/programs`,
+        renewal: p.renewal?.renewal ? `/clients/${clientId}/opportunities/${p.renewal.renewal.id}` : null, // F2-F fix round 1 (M7)
       }}
       missing={
         // while the deal is open: a funded or lost file asks nothing more (fix round 1, M6); a lost or funded business funding file shows

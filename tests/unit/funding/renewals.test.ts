@@ -79,7 +79,7 @@ test("F2-F: the next step (G1): email once due, else confirm the balance; the re
 });
 
 test("F2-F: the headline's action (M6, M7): call when the email cannot go and there is a phone; the renewal deal itself once started; none outside the 30 days", () => {
-  const head = (over: Partial<typeof STEP>, phone: string | null = "(407) 555-0186") => renewalHeadline(renewalStep({ ...STEP, ...over }), "Dana", phone);
+  const head = (over: Partial<Parameters<typeof renewalStep>[0]>, phone: string | null = "(407) 555-0186") => renewalHeadline(renewalStep({ ...STEP, ...over }), "Dana", phone);
   expect(head({})).toEqual({ next: "Email Dana about a renewal next.", action: { key: "renewal", label: "Email Dana about a renewal" } });
   expect(head({ email: "no_consent" })).toEqual({ next: "Call Dana about a renewal next.", action: { key: "call", label: "Call Dana · (407) 555-0186" } });
   expect(head({ email: "no_consent" }, null)).toEqual({ next: "Call Dana about a renewal next.", action: { key: "renewal", label: "Start the renewal" } });

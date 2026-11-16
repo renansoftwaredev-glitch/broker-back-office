@@ -11,7 +11,7 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
   sentence: string[];
   facts: Part[][];
   actions: HeadlineAction[];
-  hrefs: { call: string | null; email: string | null; programs: string };
+  hrefs: { call: string | null; email: string | null; programs: string; renewal: string | null };
   route: ReactNode;
 }) {
   const href = (key: ActionKey): string | null =>
@@ -21,6 +21,8 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
       ? hrefs.call
       : key === "email"
         ? hrefs.email
+        : key === "renewal_deal"
+        ? hrefs.renewal // F2-F fix round 1 (M7): the renewal deal itself
         : ({
               documents: "#phase-documents",
               review: "#phase-review",

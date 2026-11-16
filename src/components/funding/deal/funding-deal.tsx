@@ -13,7 +13,7 @@ export type PhaseView = { title: string; status?: ReactNode; figure?: ReactNode;
 export function FundingDeal({ header, headline, hrefs, missing, current, stops, lines, phases, fileSoFar, more }: {
   header: ReactNode;
   headline: { sentence: string[]; facts: Part[][]; actions: HeadlineAction[] };
-  hrefs: { call: string | null; email: string | null; programs: string };
+  hrefs: { call: string | null; email: string | null; programs: string; renewal: string | null };
   missing: ReactNode; // F1-6b: the Missing band, while the file still needs items (§17.1 item 3)
   current: Phase | null;
   stops: { phase: Phase; state: StopState; open: boolean }[];

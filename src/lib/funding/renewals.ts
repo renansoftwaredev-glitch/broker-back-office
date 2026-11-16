@@ -1,6 +1,6 @@
 import { DEMO_WORDS } from "@/lib/demo/words";
 import { dayWords } from "@/lib/format";
-import { cap, money } from "@/lib/funding/headline";
+import { cap, type HeadlineAction, money } from "@/lib/funding/headline";
 import { addDays } from "@/lib/time";
 
 // Task F2-F (funding F-2 spec §10, D7): renewals at a fixed 50% paid down. The counting of payments lives in SQL (private.funded_paid_down,
@@ -17,13 +17,15 @@ export function paidDownBp(paid: number | null, payback: number | null): number 
   return Math.floor((2 * paid * 10_000 + payback) / (2 * payback));
 }
 
-// shown as a whole percent rounded down, so the words never say 50% before the point is reached (G3 tests the point on integers)
-const pct = (bp: number) => Math.floor(bp / 100);
-
-/** Our funding's row as the deal page reads it (public.deal_renewal's paid). basis null: no estimate (no payment, payback or How often). */
+/**
+ * Our funding's row as the deal page reads it (public.deal_renewal's paid). basis null: no estimate (no payment, payback or How often).
+ * paid_pct: the whole percent shown, paid × 100 over the payback rounded down, worked out from the integers in SQL (fix round 1, M3), so
+ * the words never say 50% before the point is reached.
+ */
 export type PaidDown = {
   basis: "estimate" | "confirmed" | "paid_off" | null;
   paid_bp: number | null;
+  paid_pct: number | null;
   paid_cents: number | null;
   payback_cents: number | null;
   balance_cents: number | null;
@@ -54,16 +56,22 @@ export const RENEWAL_WORDS = {
   open: "Open the renewal",
   confirmFirst: (lender: string) => `Confirm the balance with ${lender} first.`,
   under: (lender: string) => `${lender}'s confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.`,
+  addPayback: "Add the payback to our funding's row under Current advances to see how far it is paid down.", // fix round 1 (I1)
 } as const;
 
-/** The block's first line (§10.4): the estimate labelled as one, the lender's figure with its day, paid off, or why there is none. */
+/**
+ * The block's first line (§10.4): the estimate labelled as one, the lender's figure with its day, paid off, or why there is none: no row of
+ * ours on the file (fix round 1, M9), no payback on it (no offer, or no lender hub, I1), or no payment and How often on the offer.
+ */
 export function paidDownLine(p: PaidDown | null, lender: string): string {
-  if (p?.basis === "estimate" && p.paid_bp !== null) return `About ${pct(p.paid_bp)}% paid down · an estimate from the offer's payments, not the lender's figure.`;
-  if (p?.basis === "confirmed" && p.balance_cents !== null) {
+  if (p === null) return "There is no record of our funding's payments on this file.";
+  if (p.basis === "estimate" && p.paid_pct !== null) return `About ${p.paid_pct}% paid down · an estimate from the offer's payments, not the lender's figure.`;
+  if (p.basis === "confirmed" && p.balance_cents !== null) {
     const said = `${lender} confirmed a ${money(p.balance_cents)} balance on ${dayWords(p.as_of)}.`;
-    return p.paid_bp === null ? said : `${pct(p.paid_bp)}% paid down · ${said}`;
+    return p.paid_pct === null ? said : `${p.paid_pct}% paid down · ${said}`;
   }
-  if (p?.basis === "paid_off") return `Paid off, ${dayWords(p.as_of)}.`;
+  if (p.basis === "paid_off") return `Paid off, ${dayWords(p.as_of)}.`;
+  if (!((p.payback_cents ?? 0) > 0)) return "Cannot estimate: our funding's row has no payback.";
   return `Cannot estimate: the offer has no payment and how often. Ask ${lender} for the balance.`;
 }
 
@@ -71,10 +79,10 @@ export const pointLine = (checkOn: string | null) =>
   `Lenders often look at a renewal at 50% paid down.${checkOn ? ` Renewal check: ${dayWords(checkOn)}.` : ""}`;
 
 /** Funding HQ's row (§10.2): "about 34% paid down (estimate)", "61% paid down (Harbor confirmed Mar 2, 2027)", or nothing to say. */
-export function hqPaidDown(r: { paid_bp: number | null; basis: "estimate" | "confirmed" | null; confirmed_on: string | null; lender: string | null }): string | null {
-  if (r.paid_bp === null) return null;
-  if (r.basis === "estimate") return `about ${pct(r.paid_bp)}% paid down (estimate)`;
-  if (r.basis === "confirmed" && r.confirmed_on) return `${pct(r.paid_bp)}% paid down (${r.lender ?? "the lender"} confirmed ${dayWords(r.confirmed_on)})`;
+export function hqPaidDown(r: { paid_pct: number | null; basis: "estimate" | "confirmed" | null; confirmed_on: string | null; lender: string | null }): string | null {
+  if (r.paid_pct === null) return null;
+  if (r.basis === "estimate") return `about ${r.paid_pct}% paid down (estimate)`;
+  if (r.basis === "confirmed" && r.confirmed_on) return `${r.paid_pct}% paid down (${r.lender ?? "the lender"} confirmed ${dayWords(r.confirmed_on)})`;
   return null;
 }
 
@@ -85,12 +93,15 @@ const EMAIL_WHY: Record<Exclude<EmailState, "ok">, (who: string) => string> = {
   demo: () => DEMO_WORDS.noLive,
 };
 
+export type RenewalStep = { primary: "email" | "confirm" | "start" | "open"; next: string | null; act: boolean; why: string | null };
+
 /**
- * The renewal's next step (G1), for the block's primary button and the funded headline: once a renewal deal names the file, open it; once
- * the renewal is due (C569), email the contact (or call, with why the email cannot go); else confirm the balance with the lender, with
- * why the email waits (a balance confirmed in the last 30 days under 50%: ask again later); the headline says that step only once the
- * renewal check is within HQ's 30 days, so a file just funded is not told to call the lender. Personal funding gets neither email nor a
- * renewal deal (G5): only the balance. Our funding's row missing (a file funded before F2-D): Start the renewal only.
+ * The renewal's next step (G1), for the block's primary button and the funded headline (`next`, with an action only when `act`). Once a
+ * renewal deal names the file, open it; once the renewal is due (C569), email the contact (or call, with why the email cannot go); else
+ * confirm the balance with the lender, with why the email waits (a balance confirmed in the last 30 days, not after today, under 50%: ask
+ * again later). The headline names that step only once the renewal check is within HQ's 30 days; before then it says the check day, with no
+ * action (fix round 1, M8). Without the lender hub, or with no row of ours, only Start the renewal and no email words (I1, M9); with the hub
+ * and no payback on our row, where to add it (I1). Personal funding gets neither email nor a renewal deal (G5): only the balance.
  */
 export function renewalStep(s: {
   paid: PaidDown | null;
@@ -100,20 +111,49 @@ export function renewalStep(s: {
   first: string;
   lender: string;
   business: boolean;
+  hub: boolean;
   email: EmailState;
   today: string;
-}): { primary: "email" | "confirm" | "start" | "open"; next: string | null; why: string | null } {
-  if (s.renewal) return { primary: "open", next: "Renewal started as a new deal.", why: null };
-  if (!s.business) return { primary: "confirm", next: null, why: null };
-  if (s.paid === null) return { primary: "start", next: null, why: null };
+}): RenewalStep {
+  if (s.renewal) return { primary: "open", next: "Renewal started as a new deal.", act: true, why: null };
+  const day = s.checkOn ? dayWords(s.checkOn) : null;
+  const quiet = { next: day && `Renewal check ${day}.`, act: false };
+  if (!s.hub || s.paid === null) return { primary: "start", ...quiet, why: null };
+  if (!s.business) return { primary: "confirm", ...quiet, why: null };
   const who = s.first || "the client";
   if (s.due) {
     return s.email === "ok"
-      ? { primary: "email", next: `Email ${who} about a renewal next.`, why: null }
-      : { primary: "start", next: `Call ${who} about a renewal next.`, why: EMAIL_WHY[s.email](who) };
+      ? { primary: "email", next: `Email ${who} about a renewal next.`, act: true, why: null }
+      : { primary: "start", next: `Call ${who} about a renewal next.`, act: true, why: EMAIL_WHY[s.email](who) };
   }
-  const recent = s.paid.basis === "confirmed" && s.paid.as_of >= addDays(s.today, -CONFIRMED_DAYS);
-  const day = s.checkOn !== null && s.checkOn <= addDays(s.today, HQ_DAYS_AHEAD) ? dayWords(s.checkOn) : null;
-  if (recent) return { primary: "confirm", next: day && `Renewal check ${day}: ask ${s.lender} for the balance again then.`, why: RENEWAL_WORDS.under(s.lender) };
-  return { primary: "confirm", next: day && `Renewal check ${day}: confirm the balance with ${s.lender} first.`, why: RENEWAL_WORDS.confirmFirst(s.lender) };
+  if (!((s.paid.payback_cents ?? 0) > 0)) return { primary: "confirm", ...quiet, why: RENEWAL_WORDS.addPayback };
+  const recent = s.paid.basis === "confirmed" && s.paid.as_of >= addDays(s.today, -CONFIRMED_DAYS) && s.paid.as_of <= s.today;
+  const why = recent ? RENEWAL_WORDS.under(s.lender) : RENEWAL_WORDS.confirmFirst(s.lender);
+  if (!day || s.checkOn! > addDays(s.today, HQ_DAYS_AHEAD)) return { primary: "confirm", ...quiet, why };
+  return {
+    primary: "confirm",
+    next: recent ? `Renewal check ${day}: ask ${s.lender} for the balance again then.` : `Renewal check ${day}: confirm the balance with ${s.lender} first.`,
+    act: true,
+    why,
+  };
+}
+
+/**
+ * The funded headline's renewal sentence and its action (null: nothing to say): the block for the step (#renewal); a call when the email
+ * cannot go and the contact has a phone (fix round 1, M6: the action matches "Call Dana"); the renewal deal itself once started (M7).
+ */
+export function renewalHeadline(step: RenewalStep, who: string, phone: string | null): { next: string; action: HeadlineAction | null } | null {
+  if (step.next === null) return null;
+  if (!step.act) return { next: step.next, action: null };
+  const action: HeadlineAction =
+    step.primary === "open"
+      ? { key: "renewal_deal", label: RENEWAL_WORDS.open }
+      : step.primary === "email"
+        ? { key: "renewal", label: RENEWAL_WORDS.email(who) }
+        : step.primary === "start"
+          ? phone
+            ? { key: "call", label: `Call ${who} · ${phone}` }
+            : { key: "renewal", label: RENEWAL_WORDS.start }
+          : { key: "renewal", label: RENEWAL_WORDS.confirm };
+  return { next: step.next, action };
 }

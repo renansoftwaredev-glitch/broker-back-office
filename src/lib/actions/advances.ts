@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { ADVANCE_SOURCES, ADVANCE_WORDS } from "@/lib/funding/advances";
 import { PAYMENT_EVERY } from "@/lib/funding/offers";
+import { isRecord } from "@/lib/record";
 import { localDate } from "@/lib/time";
 import { attempt, begin, blankText, dbFailure, fail, invalid, isDay, optionalDollars, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
@@ -81,13 +82,25 @@ async function advanceOf(supabase: Supabase, id: number) {
 }
 
 // EN918 (I1): Still open takes back a Mark paid off done by hand (as F2-2a's Undo); one Mark funded made (it names its offer) stays.
+// F2-F fix round 1 (EN928, M2): our own funding's row goes back to the funded day too, so the balance it holds is not read as one the lender
+// confirmed since (renewals read a balance dated after the funded day as the lender's figure).
 export async function markAdvanceOpen(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ id: recordId() }), input);
-    await advanceOf(supabase, data.id);
+    const { data: row, error: readError } = await supabase.from("funding_advances").select("client_id, source, opportunity_id").eq("id", data.id).maybeSingle();
+    if (readError) throw dbFailure(readError, "check the advance");
+    if (!row) throw fail("Advance not found.");
+    await requireFundingClient(supabase, row.client_id, PACK_ONLY);
+    let fundedOn: string | null = null;
+    if (row.source === "funded_here") {
+      const { data: deal, error: dealError } = await supabase.from("opportunities").select("custom").eq("id", row.opportunity_id).maybeSingle();
+      if (dealError) throw dbFailure(dealError, "check the deal");
+      const day = isRecord(deal?.custom) ? deal.custom.funded_on : null;
+      fundedOn = isDay(day) ? day : null;
+    }
     const { data: rows, error } = await supabase
       .from("funding_advances")
-      .update({ status: "open" })
+      .update({ status: "open", ...(fundedOn && { as_of: fundedOn }) })
       .eq("id", data.id)
       .eq("status", "paid_off")
       .is("paid_off_offer_id", null)

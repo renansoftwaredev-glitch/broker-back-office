@@ -285,7 +285,7 @@ export type HqRoute = {
     broker_address_missing: boolean;
     // from 90 days back to 30 days ahead [A]; F2-F: none a renewal deal names or whose own funding is paid off, each with how far it is paid
     // down (renewals.ts hqPaidDown words it)
-    renewals: { opportunity_id: number; name: string; check_on: string; lender: string | null; paid_bp: number | null; basis: "estimate" | "confirmed" | null; confirmed_on: string | null }[];
+    renewals: { opportunity_id: number; name: string; check_on: string; lender: string | null; paid_bp: number | null; paid_pct: number | null; basis: "estimate" | "confirmed" | null; confirmed_on: string | null }[];
     renewals_older: number; // checks more than 90 days back
   };
 };

@@ -6,7 +6,7 @@ import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { RENEWAL_WORDS } from "../../src/lib/funding/renewals";
 import { addDays, localDate } from "../../src/lib/time";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMarkFunded } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedClosingDeal, seedFundingLenders, signedUp, storeFundingConfirmation } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, putOnPlan, seedClosingDeal, seedDeal, seedFundedDeal, seedFundingLenders, signedUp, storeFundingConfirmation } from "./users";
 
 // Renewals (funding F-2 spec §10.3, F2-F, C569): Mark funded with Example Capital's offer ($81,000 payback at $600 a business day, funded
 // 100 days ago) sets the renewal check at the payment that reaches 50% paid down and one balance task; the Funded phase's Paid down block
@@ -17,6 +17,7 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedClosingDea
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f2-f";
 const CLIENT = "E2E Funding Renewals";
 const DEMO = "E2E Funding Renewals Demo";
+const CORE = "E2E Funding Renewals Core"; // fix round 1 (EN928, I1): a client without the lender hub
 const OWNER = "e2e-renewals-owner@example.com";
 const EXAMPLE = "Example Capital (Demo)";
 const BUSINESS = "Acme Bakery Seven LLC";
@@ -25,7 +26,8 @@ let owner: Credentials;
 let page: Page;
 let clientId = 0;
 let demoClient = 0;
-const deals = { file: 0, demo: 0 };
+let coreClient = 0;
+const deals = { file: 0, demo: 0, core: 0, noPayback: 0, noRow: 0 };
 let today = "";
 let fundedOn = "";
 let dates = { eligible_on: "", ask_on: "" };
@@ -73,6 +75,7 @@ test.describe.serial("renewals at 50% paid down", () => {
     test.setTimeout(180_000);
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(DEMO);
+    await deleteClientsNamed(CORE);
     owner = await signedUp(OWNER, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     today = localDate(new Date(), "America/Chicago");
@@ -88,6 +91,17 @@ test.describe.serial("renewals at 50% paid down", () => {
     const demoLenders = await seedFundingLenders(demoClient);
     localQuery(`insert into public.demo_prospects (agency_id, client_id, business_name, trade, area) select agency_id, id, '${DEMO}', 'plumbing', 'Tampa' from public.clients where id = ${demoClient} returning id`);
     deals.demo = await closingFile(demoClient, demoLenders.active, "Demo Bakery LLC");
+    // fix round 1 (EN928): a funding with no offer (our row has no payback), one with no row of ours, and a client without the lender hub
+    deals.noPayback = await seedFundedDeal(owner, clientId, active, 5_000_000);
+    deals.noRow = await seedFundedDeal(owner, clientId, active, 5_000_000);
+    localQuery(`delete from public.funding_advances where opportunity_id = ${deals.noRow} and source = 'funded_here' returning id`);
+    coreClient = await createPackClient(owner, CORE, "funding");
+    await putOnPlan(coreClient, { plan_key: "starter" });
+    deals.core = await seedDeal(coreClient, {
+      name: "Core funded file", stageKey: "closing", pipelineKey: "business_funding", custom: { product: "Term loan" }, company: "Core Bakery LLC", contactFirst: "Robin",
+      contactLast: "Core", ownerEmail: OWNER,
+    });
+    await storeFundingConfirmation(coreClient, deals.core);
     page = await (await browser.newContext()).newPage();
     await loginWithMfa(page, owner);
   });
@@ -95,6 +109,7 @@ test.describe.serial("renewals at 50% paid down", () => {
     await page?.context().close();
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(DEMO);
+    await deleteClientsNamed(CORE);
     await deleteUserByEmail(OWNER);
   });
 
@@ -194,6 +209,37 @@ test.describe.serial("renewals at 50% paid down", () => {
     await expect(block().getByRole("button", { name: /^Email / })).toHaveCount(0);
   });
 
+  // fix round 1 (EN928, I1, M9): the block's other states, each with axe at 390 px
+  test("the block without the lender hub, with no payback on our row, and with no row of ours: the right words, Start the renewal", async () => {
+    test.setTimeout(150_000);
+    const buttons = () => block().getByRole("button");
+    // with the hub, our row has no payback (funded with no offer): where to add it
+    await open(`/clients/${clientId}/opportunities/${deals.noPayback}`, 390);
+    await expect(block()).toContainText("Cannot estimate: our funding's row has no payback.");
+    await expect(block()).toContainText(RENEWAL_WORDS.addPayback);
+    await expect(buttons()).toHaveText([RENEWAL_WORDS.confirm, RENEWAL_WORDS.start]);
+    await noSideways();
+    await axe(page);
+    await block().screenshot({ path: `${SHOTS}/no-payback-390.png`, animations: "disabled" });
+    // no row of ours: Start the renewal only
+    await open(`/clients/${clientId}/opportunities/${deals.noRow}`, 390);
+    await expect(block()).toContainText("There is no record of our funding's payments on this file.");
+    await expect(block()).not.toContainText("Lenders often look"); // no renewal check to speak of, and no email words
+    await expect(buttons()).toHaveText([RENEWAL_WORDS.start]);
+    await noSideways();
+    await axe(page);
+    await block().screenshot({ path: `${SHOTS}/no-row-390.png`, animations: "disabled" });
+    // without the lender hub: the line and Start the renewal, no email words
+    await markFunded(coreClient, deals.core);
+    await open(`/clients/${coreClient}/opportunities/${deals.core}`, 390);
+    await expect(block()).toContainText("Cannot estimate: our funding's row has no payback.");
+    for (const words of ["Lenders often look", "Confirm the balance with", "has not agreed", RENEWAL_WORDS.addPayback]) await expect(block()).not.toContainText(words);
+    await expect(buttons()).toHaveText([RENEWAL_WORDS.start]);
+    await noSideways();
+    await axe(page);
+    await block().screenshot({ path: `${SHOTS}/no-hub-390.png`, animations: "disabled" });
+  });
+
   test("Start the renewal: a new deal at Apply with the file's facts and advances; the file leaves HQ's list", async () => {
     test.setTimeout(120_000);
     await open(`/clients/${clientId}/opportunities/${deals.file}`);
@@ -215,6 +261,8 @@ test.describe.serial("renewals at 50% paid down", () => {
     await expect(block().getByRole("link", { name: `Renewal: ${BUSINESS}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${renewal}`);
     await expect(block().getByRole("button", { name: RENEWAL_WORDS.start })).toHaveCount(0);
     await expect(headline()).toHaveText(`Funded ${day(fundedOn)}. Renewal started as a new deal.`);
+    // fix round 1 (M7): Open the renewal goes to the renewal deal itself
+    await expect(page.getByRole("link", { name: RENEWAL_WORDS.open, exact: true })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${renewal}`);
     await open(`/clients/${clientId}/funding`);
     await expect(page.getByRole("region", { name: "Renewals coming due" })).toContainText("No renewal check is due in the next 30 days.");
   });
