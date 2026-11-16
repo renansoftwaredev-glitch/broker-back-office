@@ -35,7 +35,7 @@ const numbersIn = (quote: string): number[] => [...unsep(quote).matchAll(/\d+(?:
 // a dollar key's numbers also as read with a multiplier word right after (thousand/K, million/M); other keys never use it
 const MULTIPLIER: Record<string, number> = { thousand: 1_000, k: 1_000, million: 1_000_000, m: 1_000_000 };
 const moneyIn = (quote: string): number[] =>
-  [...unsep(quote).matchAll(/(\d+(?:\.\d+)?)(?: ?(thousand|million|k|m)\b)?/gi)].flatMap((m) => {
+  [...unsep(quote).matchAll(/(\d+(?:\.\d+)?)(?: ?(thousand|million|[km](?!-))\b)?/gi)].flatMap((m) => {
     const n = Number(m[1]);
     return m[2] ? [n, n * MULTIPLIER[m[2].toLowerCase()]!] : [n];
   });

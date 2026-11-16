@@ -195,6 +195,13 @@ describe("L4 follow-up", () => {
     expect(lit("employees", { count: 450_000 }, "450K employees")).toBe(false);
     expect(lit("employees", { count: 5 }, "5 members")).toBe(true);
   });
+  it("reads no multiplier before a hyphen (K-12) or inside a longer word", () => {
+    expect(lit("desired_amount", 200_000, "serves 2 K-12 districts")).toBe(false);
+    expect(lit("desired_amount", 200, "serves 2 K-12 districts")).toBe(true);
+    expect(lit("desired_amount", 500_000_000, "5 months of work")).toBe(false);
+    expect(lit("desired_amount", 1_000_000, "10 km of road")).toBe(false);
+    expect(lit("desired_amount", 120_000_000, "a $1.2 million-dollar request")).toBe(true);
+  });
   it("reads a year range for fiscal_year", () => {
     const v = (fiscal_year: number) => ({ cents: 120_000_000, fiscal_year });
     expect(lit("annual_revenue", v(2023), "revenue of $1.2 million across 2022-2024")).toBe(true);
