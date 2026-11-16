@@ -1,6 +1,7 @@
 // The online application's pure pieces (Task F1-4, funding spec §11.3, §11.4, §17.4; C419, EN673 (4)): the side route's stops, the step a
 // portal link opens on, §11.3's notes each under the answer it concerns, the boxes held from step 1 and what a preferences save sends while
 // they are held, and money typed in dollars. Client-safe: imports only pure modules (types from link.ts).
+import { APPLY_COPY } from "@/lib/funding/apply-copy";
 import { INTAKE_WORDS, type IntakeFacts, type IntakeSummary, intakeWarnings } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { toCents } from "@/lib/money";
@@ -14,9 +15,9 @@ export type RouteStop = { name: string; line: string; state: "done" | "current" 
 
 const STOPS: readonly [name: string, hint: string][] = [
   [LINK_COPY.applyStepAbout, LINK_COPY.applyHintAbout],
-  [LINK_COPY.applyStepBusiness, LINK_COPY.applyHintBusiness],
+  [LINK_COPY.applyStepBusiness, APPLY_COPY.hintBusiness],
   [LINK_COPY.applyStepNeed, LINK_COPY.applyHintNeed],
-  [LINK_COPY.applyStepStatements, LINK_COPY.applyHintStatements],
+  [APPLY_COPY.stepStatements, APPLY_COPY.hintStatements], // F2-C1: the home address is on step 4 too
   [LINK_COPY.applyStepSign, LINK_COPY.applyHintSign],
 ];
 
@@ -26,14 +27,22 @@ export function routeStops(current: StepNumber): RouteStop[] {
 }
 
 const has = (answers: Record<string, unknown>, keys: string[]) => keys.every((k) => answers[k] !== null && answers[k] !== undefined && answers[k] !== "");
-const STEP_2 = ["legal_name", "entity_type", "industry", "state", "started", "monthly_sales_cents", "existing_advances", "credit_range"];
+const STEP_2 = [
+  "legal_name", "entity_type", "industry", "state", "started", "monthly_sales_cents", "existing_advances", "credit_range",
+  // F2-C1: what step 2 now requires, so a file from before it opens there
+  "business_street", "business_city", "business_zip", "incorporation_state", "annual_sales_cents", "property_type", "seasonal",
+];
+const HOME = ["home_street", "home_city", "home_state", "home_zip"];
 const STEP_3 = ["amount_cents", "use_of_funds"];
 
-/** The first step still to do: Your business, What you need, then Bank statements until the numbers are in and every document reached us. */
+/**
+ * The first step still to do: Your business, What you need, then Statements and your details until the home address and the numbers are
+ * in and every document reached us.
+ */
 export function startStep(input: { answers: Record<string, unknown>; detailsDone: boolean; documents: readonly { status: string }[] }): 2 | 3 | 4 | 5 {
   if (!has(input.answers, STEP_2)) return 2;
   if (!has(input.answers, STEP_3)) return 3;
-  if (!input.detailsDone || input.documents.some((d) => d.status === "needed" || d.status === "replace")) return 4;
+  if (!has(input.answers, HOME) || !input.detailsDone || input.documents.some((d) => d.status === "needed" || d.status === "replace")) return 4;
   return 5;
 }
 

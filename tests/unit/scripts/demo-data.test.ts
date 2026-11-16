@@ -18,7 +18,7 @@ import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { claimProblems } from "@/lib/funding/claims";
 import { dealFacts } from "@/lib/funding/deal-facts";
 import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
-import { step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { homeSchema, step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type Criteria, matchLenders } from "@/lib/funding/match";
 import { FLAG_WORDS, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { feeCents, noFeeReason } from "@/lib/funding/money";
@@ -430,6 +430,8 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
         expect(one.success, a.email).toBe(true);
         expect(step2Schema(day).safeParse(a.step2).success, `${a.email} step 2`).toBe(true);
         if (a.step3) expect(step3Schema(day).safeParse(a.step3).success, `${a.email} step 3`).toBe(true);
+        if (a.home) expect(homeSchema.safeParse(a.home).success, `${a.email} step 4`).toBe(true); // Task F2-C1
+        expect(Boolean(a.home), "the signed one gave the home address step 4 asks").toBe(a.sign);
         expect(a.email).toMatch(/@example\.com$/);
         expect(funding.contacts.some((c) => c.email === a.email), "a new person: no contact of the plan has the email").toBe(false);
         expect(String(a.step2.legal_name)).toContain("(Demo)");

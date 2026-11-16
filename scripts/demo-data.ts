@@ -194,6 +194,7 @@ export type DemoApplicant = {
   texts: boolean;
   step2: Record<string, unknown>;
   step3: Record<string, unknown> | null;
+  home: Record<string, unknown> | null; // Task F2-C1: step 4's home address, before signing
   sign: boolean; // signs the application on the portal (its text kept, so View shows it)
 };
 export type DemoDesk = {
@@ -1057,9 +1058,13 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
         texts: false,
         step2: {
           legal_name: "Raman Floral Studio LLC (Demo)", dba: "", entity_type: "LLC", industry: "Florist", state: "NY", started: "2021-04",
-          monthly_sales_cents: 4_200_000, existing_advances: 0, credit_range: "700-749", owners: [],
+          monthly_sales_cents: 4_200_000, credit_range: "700-749", owners: [],
+          // Task F2-C1 (funding F-2 spec §6.2): made-up address, sales and place of business
+          business_street: "210 Demo Avenue", business_city: "Brooklyn", business_zip: "11201", incorporation_state: "NY", annual_sales_cents: 50_400_000,
+          property_type: "Rent", property_current: true, landlord_name: "Demo Street Realty", seasonal: true, has_advances: false,
         },
         step3: null, // stopped after step 2: the portal opens on step 3
+        home: null,
         sign: false,
       },
       {
@@ -1071,9 +1076,12 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
         texts: true,
         step2: {
           legal_name: "Bell & Daughters Bakery LLC (Demo)", dba: "", entity_type: "LLC", industry: "Bakery", state: "NY", started: "2019-06",
-          monthly_sales_cents: 6_800_000, existing_advances: 0, credit_range: "650-699", owners: [],
+          monthly_sales_cents: 6_800_000, credit_range: "650-699", owners: [],
+          business_street: "48 Sample Street", business_city: "Queens", business_zip: "11101", incorporation_state: "NY", annual_sales_cents: 81_600_000,
+          card_sales_cents: 2_500_000, property_type: "Mortgage", property_current: true, seasonal: false, has_advances: false, // its matching as before
         },
         step3: { amount_cents: 4_000_000, use_of_funds: "A second oven and a walk-in cooler", needed_by: null, kind: "Term loan", business_purpose: true },
+        home: { home_street: "12 Example Lane", home_city: "Queens", home_state: "NY", home_zip: "11102" },
         sign: true,
       },
     ],

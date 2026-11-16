@@ -75,6 +75,7 @@ const IMPORTS: Record<string, "read" | "data" | "sign-in"> = {
   PAGE_LOAD_MS: "read",
   PDF: "read",
   LINK_COPY: "read",
+  APPLY_COPY: "read", // Task F2-C1: the application's new words (src/lib/funding/apply-copy.ts)
   loginWithMfa: "sign-in",
   // QF-6's editor specs
   ...Object.fromEntries(

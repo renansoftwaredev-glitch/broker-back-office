@@ -40,7 +40,7 @@ import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { formatPhone } from "@/lib/contacts/phone";
 import { applicationAnswers, applicationPdf, applicationText } from "@/lib/funding/application-pdf";
-import { FUNDING_KINDS, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { FUNDING_KINDS, homeSchema, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type FigureKey, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
 import { describeScope, signedApplicationText } from "@/lib/vault/link-text";
@@ -780,6 +780,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     const { kind, ...rest } = step3Schema(day).parse(a.step3);
     done(await db.rpc("link_application_answers", { ...on, p_step: 3, p_answers: { ...rest, product: FUNDING_KINDS[kind] } as Json }), "save step 3");
   }
+  if (a.home) done(await db.rpc("link_application_answers", { ...on, p_step: 4, p_answers: homeSchema.parse(a.home) as Json }), "save step 4"); // F2-C1
   if (!a.sign) return { dealId, token };
 
   // the permissions signed with the application, each ticked
@@ -791,7 +792,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
   // the application as the sign route composes it: the deal's answers, its applicant and business, nothing on file in the vault
   const deal = must(await db.from("opportunities").select("custom, contacts(id, first_name, last_name, email, phone, custom, company_id)").eq("id", dealId).single(), "read the application");
   const person = deal.contacts!;
-  const company = person.company_id === null ? null : must(await db.from("companies").select("name, custom").eq("id", person.company_id).single(), "read the business");
+  const company = person.company_id === null ? null : must(await db.from("companies").select("name, domain, custom").eq("id", person.company_id).single(), "read the business");
   const rows = { deal: { custom: deal.custom }, applicant: person, company, others: [], values: [] } as unknown as Parameters<typeof applicationAnswers>[0]; // custom is jsonb
   const answers = applicationAnswers(rows);
   const { bytes, pages } = await applicationPdf(answers, plan.name);

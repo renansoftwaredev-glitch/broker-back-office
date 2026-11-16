@@ -655,7 +655,7 @@ test.describe.serial("the online application", () => {
       await page.getByLabel("Month", { exact: true }).selectOption("01");
       await page.getByLabel("Year", { exact: true }).fill("2020");
       await page.getByLabel("Average monthly sales").fill("15,000");
-      await page.getByRole("radio", { name: "No", exact: true }).first().check();
+      await page.getByRole("radiogroup", { name: "An open advance or business loan right now?" }).getByRole("radio", { name: "No" }).check();
       await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
       // Task F2-C1: the new questions, all optional for staff; three typed here
       await page.getByLabel("Business street address").fill("9 Lake Street");

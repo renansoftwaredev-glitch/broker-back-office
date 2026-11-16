@@ -234,7 +234,7 @@ test("F2-C1 step 2: loans or advances now, up to 4 rows, only the lender and the
 
 test("F2-C1: no identity or card number in the address, the landlord or a lender's name (CR020)", () => {
   for (const change of [
-    { business_street: "SSN 123-45-6789" }, { business_city: "4111 1111 1111 1111" }, { landlord_name: "123-45-6789 Realty" }, { landlord_contact: "Ann 123456789" },
+    { business_street: "SSN 123-45-6789" }, { business_city: "4111 1111 1111 1111" }, { landlord_name: "123-45-6789 Realty" }, { landlord_contact: "Ann, SSN 123456789" },
     { has_advances: true, advances: [{ lender: "Card 4111 1111 1111 1111", balance_cents: 1 }] },
   ]) {
     expect(Object.values(errorsOf(two(change))), JSON.stringify(change)).toContain("Keep identity and card numbers out of this field");

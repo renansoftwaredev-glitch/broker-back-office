@@ -23,11 +23,11 @@ export async function composeApplication(
   const applicant = await db.select("contacts", CONTACT).eq("id", contactId as number).maybeSingle();
   if (applicant.error || !applicant.data) throw failure("read the applicant", applicant.error?.code ?? "NOT_FOUND");
   const person = applicant.data as ContactRow;
-  let company: { name: string; custom: Record<string, unknown> | null } | null = null;
+  let company: { name: string; domain: string | null; custom: Record<string, unknown> | null } | null = null; // F2-C1: the website is the domain
   let others: ContactRow[] = [];
   if (person.company_id !== null) {
     const [firm, people] = await Promise.all([
-      db.select("companies", "name, custom").eq("id", person.company_id).maybeSingle(),
+      db.select("companies", "name, domain, custom").eq("id", person.company_id).maybeSingle(),
       db.select("contacts", CONTACT).eq("company_id", person.company_id).neq("id", person.id).order("id"),
     ]);
     if (firm.error || people.error) throw failure("read the application's business", (firm.error ?? people.error)?.code);

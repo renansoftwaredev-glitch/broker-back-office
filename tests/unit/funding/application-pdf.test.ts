@@ -54,7 +54,8 @@ async function drawnText(bytes: Uint8Array): Promise<string> {
     })
     .join("\n");
 }
-const GOLDEN_SHA256 = "db016045bb309daf6da3b4bb91927f5319fc6967c8769ac5c430b9b8dbd3557d";
+// F2-C1 changed the words on purpose (the new questions, §6.2): every application signed before it reads "changed since signed"
+const GOLDEN_SHA256 = "29e57efc88469e02d5691fa4088794fc85a2fdc453902cf7860b915d0301207d";
 const lines = (answers = ANSWERS) => applicationText(answers, BUSINESS).join("\n");
 
 test("each part of §12, in order: the business, owners and shares, what you need, the stated figures, the certification, one box", () => {
@@ -118,10 +119,12 @@ test("identity numbers read on file, ending 1234, and never a full number", asyn
   expect(text).toContain("EIN: on file, ending 4321");
   const pdf = await drawnText((await applicationPdf(ANSWERS, BUSINESS)).bytes);
   expect(pdf).toContain("ending 1234");
-  expect(pdf).not.toMatch(/\d{5,}/); // no run of five digits or more anywhere on the pages
+  // no run of five digits or more anywhere on the pages, but a ZIP code after its state (F2-C1 prints the addresses)
+  const noZip = (t: string) => t.replace(/\b[A-Z]{2}\s+\d{5}(-\d{4})?\b/g, "");
+  expect(noZip(pdf)).not.toMatch(/\d{5,}/);
   // only a last 4 is ever taken in: anything else reads as not given
   const leaked = { ...ANSWERS, owners: [{ ...ANSWERS.owners[0]!, ssn: "123456789" }], business: { ...ANSWERS.business, ein: "12-3456789" } };
-  expect(lines(leaked)).not.toMatch(/\d{5,}|3456789/);
+  expect(noZip(lines(leaked))).not.toMatch(/\d{5,}|3456789/);
   expect(lines(leaked)).toContain("SSN: not on file");
   const none = { ...ANSWERS, owners: [{ ...ANSWERS.owners[0]!, ssn: null, itin: "9876" }] };
   expect(lines(none)).toContain("ITIN: on file, ending 9876");

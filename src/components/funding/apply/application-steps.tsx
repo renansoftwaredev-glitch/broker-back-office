@@ -5,14 +5,17 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { formatMoneyShort } from "@/lib/money";
-import { FUNDING_KINDS, type IntakeFacts, type IntakeSummary, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { APPLY_COPY } from "@/lib/funding/apply-copy";
+import { FUNDING_KINDS, homeSchema, type IntakeFacts, type IntakeSummary, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { LinkAuthorization, LinkDocument, PortalView } from "@/lib/vault/link";
 import { Closed, DocumentItem } from "../link-page";
 import { post } from "../link-post";
 import { type OnRecordChoices, PortalFooter } from "../portal-footer";
 import { ApplyFrame, CARD, StepCard } from "./apply-frame";
-import { BusinessFields, focusFirstInvalid, issuesToErrors, type NeedDefaults, NeedFields, OwnerFields } from "./fields";
+import {
+  advanceRows, BusinessFields, focusFirstInvalid, type HomeDefaults, HomeFields, issuesToErrors, type NeedDefaults, NeedFields, OwnerFields, yesNoValue,
+} from "./fields";
 import { HeldBoxes } from "./held-boxes";
 import { SecureDetails } from "./secure-details";
 import { SignStep } from "./sign-step";
@@ -20,11 +23,24 @@ import { heldAfterSave, recordAfterConfirm, recordAfterSave, step2Preferences } 
 import { answerNotes, dollarsText, type HeldGroup, moneyCents } from "./steps";
 
 type Answers = PortalView["application"]["answers"];
+// F2-C1: the loans or advances on record as step 2 shows them again: Yes with each row, No when none are open, else unanswered
+function advancesShown(answers: Answers): { has_advances: string; advances: { lender: string; balance: string; payment: string; every: string }[] } {
+  const rows = Array.isArray(answers.advances) ? answers.advances : [];
+  const count = answers.existing_advances;
+  return {
+    has_advances: rows.length > 0 || (typeof count === "number" && count > 0) ? "yes" : count === 0 ? "no" : "",
+    advances: rows.map((r) => ({ lender: r.lender, balance: dollarsText(r.balance_cents), payment: r.payment_cents === null ? "" : dollarsText(r.payment_cents), every: r.payment_every ?? "" })),
+  };
+}
 type Step = 2 | 3 | 4 | 5;
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const cents = (value: unknown) => (typeof value === "number" ? dollarsText(value) : "");
 const kindOf = (answers: Answers) =>
   Object.entries(FUNDING_KINDS).find(([, product]) => product !== null && product === answers.product)?.[0] ?? (answers.amount_cents !== null ? "Not sure" : "");
+
+// a sum typed in dollars, as the schema takes it: undefined when left blank, NaN when it is not an amount (marked by the page)
+const typedCents = (text: string) => (text === "" ? undefined : (moneyCents(text) ?? Number.NaN));
+const HOME_KEYS = ["home_street", "home_city", "home_state", "home_zip", "home_phone"] as const;
 
 // Step 2's answers as the form holds them, for the schema, the notes and the route
 function business(data: FormData, owners: number[]) {
@@ -32,7 +48,9 @@ function business(data: FormData, owners: number[]) {
   const month = t("started_month");
   const year = t("started_year");
   const sales = t("monthly_sales");
-  const advances = t("existing_advances");
+  const owing = t("has_advances");
+  // F2-C1: the rows only once the answer is Yes (a row typed before choosing No is not sent)
+  const rows = owing === "yes" ? advanceRows(data) : [];
   return {
     legal_name: t("legal_name"),
     dba: t("dba"),
@@ -41,15 +59,48 @@ function business(data: FormData, owners: number[]) {
     state: t("state"),
     started: month && /^\d{4}$/.test(year) ? `${year}-${month}` : "",
     monthly_sales_cents: sales === "" ? undefined : (moneyCents(sales) ?? Number.NaN),
-    existing_advances: advances === "" ? undefined : Number(advances),
     credit_range: t("credit_range"),
     owners: owners.map((key) => ({ name: t(`owner-${key}-name`), email: t(`owner-${key}-email`), ownership_percent: t(`owner-${key}-share`) })),
+    // F2-C1 (funding F-2 spec §6.2): the new questions
+    business_street: t("business_street"),
+    business_city: t("business_city"),
+    business_zip: t("business_zip"),
+    location_phone: t("location_phone"),
+    website: t("website"),
+    incorporation_state: t("incorporation_state"),
+    annual_sales_cents: typedCents(t("annual_sales")),
+    card_sales_cents: typedCents(t("card_sales")) ?? null,
+    property_type: t("property_type"),
+    property_current: t("property_current"),
+    property_payment_cents: typedCents(t("property_payment")) ?? null,
+    landlord_name: t("landlord_name"),
+    landlord_contact: t("landlord_contact"),
+    landlord_phone: t("landlord_phone"),
+    seasonal: t("seasonal") || undefined,
+    has_advances: owing || undefined,
+    advances: rows.map((r) => ({ lender: r.lender, balance_cents: typedCents(r.balance), payment_cents: typedCents(r.payment) ?? null, payment_every: r.every || null })),
   };
+}
+// F2-C1: the money answers the schema cannot read as dollars, each marked in the page's words (the advances' too)
+function moneyErrors(b: ReturnType<typeof business>): Record<string, string> {
+  const found: Record<string, string> = {};
+  const check = (key: string, value: number | null | undefined, required = false) => {
+    if (value === undefined ? required : value !== null && !Number.isFinite(value)) found[key] = LINK_COPY.enterAmount;
+  };
+  check("monthly_sales_cents", b.monthly_sales_cents, true);
+  check("annual_sales_cents", b.annual_sales_cents, true);
+  check("card_sales_cents", b.card_sales_cents);
+  check("property_payment_cents", b.property_payment_cents);
+  b.advances.forEach((r, i) => {
+    check(`advances.${i}.balance_cents`, r.balance_cents, true);
+    check(`advances.${i}.payment_cents`, r.payment_cents);
+  });
+  return found;
 }
 const facts = (b: ReturnType<typeof business>): IntakeFacts => ({
   started: b.started || undefined,
   monthly_sales_cents: Number.isFinite(b.monthly_sales_cents) ? b.monthly_sales_cents : undefined,
-  existing_advances: b.existing_advances,
+  existing_advances: b.has_advances === "yes" ? Math.min(b.advances.length, 2) : b.has_advances === "no" ? 0 : undefined,
   credit_range: b.credit_range || undefined,
   state: b.state || undefined,
   industry: b.industry || undefined,
@@ -116,6 +167,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
   // QF-6 (QA-3 row 8, PUBLIC-F03): step 3 as typed when Back left it (its form goes with the step), shown again when the client comes back
   // to it; null once step 3 is saved, so it shows what was saved
   const [needTyped, setNeedTyped] = useState<NeedDefaults | null>(null);
+  const [homeTyped, setHomeTyped] = useState<HomeDefaults | null>(null); // F2-C1: step 4's address as typed when Back left it, as step 3's
   const [closed, setClosed] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -133,11 +185,12 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     setStep(to);
   };
   const back = (to: Step) => {
-    const form = step === 3 ? formRef.current : null;
+    const form = step === 3 || step === 4 ? formRef.current : null;
     if (form) {
       const data = new FormData(form);
       const t = (name: string) => String(data.get(name) ?? "");
-      setNeedTyped({ amount: t("amount"), use_of_funds: t("use_of_funds"), needed_by: t("needed_by"), kind: t("kind"), business_purpose: data.has("business_purpose") });
+      if (step === 3) setNeedTyped({ amount: t("amount"), use_of_funds: t("use_of_funds"), needed_by: t("needed_by"), kind: t("kind"), business_purpose: data.has("business_purpose") });
+      else setHomeTyped(Object.fromEntries(HOME_KEYS.map((k) => [k, t(k)])));
     }
     go(to);
   };
@@ -159,10 +212,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     const data = new FormData(event.currentTarget);
     const typed = business(data, owners);
     const checked = step2Schema(today).safeParse(typed);
-    const found = checked.success ? {} : issuesToErrors(checked.error.issues);
-    if (typed.monthly_sales_cents !== undefined && !Number.isFinite(typed.monthly_sales_cents)) found.monthly_sales_cents = LINK_COPY.enterAmount;
-    if (typed.monthly_sales_cents === undefined) found.monthly_sales_cents = LINK_COPY.enterAmount;
-    if (typed.existing_advances === undefined) found.existing_advances = LINK_COPY.chooseAdvances;
+    const found = { ...(checked.success ? {} : issuesToErrors(checked.error.issues)), ...moneyErrors(typed) };
     if (!checked.success || Object.keys(found).length > 0) return invalidNow(found);
     setBusy(true);
     setErrors({});
@@ -202,8 +252,42 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
       monthly_sales_cents: d.monthly_sales_cents,
       existing_advances: d.existing_advances,
       credit_range: d.credit_range,
+      business_street: d.business_street,
+      business_city: d.business_city,
+      business_zip: d.business_zip,
+      location_phone: d.location_phone,
+      website: d.website,
+      incorporation_state: d.incorporation_state,
+      annual_sales_cents: d.annual_sales_cents,
+      card_sales_cents: d.card_sales_cents,
+      property_type: d.property_type,
+      property_current: d.property_current,
+      property_payment_cents: d.property_payment_cents,
+      landlord_name: d.landlord_name || null,
+      landlord_contact: d.landlord_contact || null,
+      landlord_phone: d.landlord_phone,
+      seasonal: d.seasonal,
+      advances: d.advances,
     }));
     go(3);
+  }
+
+  // F2-C1 (§6.2): step 4's home address, saved on Continue before the page to sign
+  async function onHome(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const checked = homeSchema.safeParse(Object.fromEntries(HOME_KEYS.map((k) => [k, String(data.get(k) ?? "").trim()])));
+    if (!checked.success) return invalidNow(issuesToErrors(checked.error.issues));
+    setBusy(true);
+    setErrors({});
+    setFailed(null);
+    const answer = await post("/answers", { step: 4, answers: checked.data }, LINK_COPY.answersFailed).catch(() => ({ ok: false as const, message: LINK_COPY.answersFailed }));
+    setBusy(false);
+    if (!answer.ok) return refused(answer.message, "status" in answer ? answer.status : undefined);
+    setAnswers((was) => ({ ...was, ...checked.data }));
+    setHomeTyped(null);
+    reload(() => router.refresh()); // C460: the application's words as they are now, the answers saved on steps 2 to 4 included
+    go(5);
   }
 
   async function onNeed(event: FormEvent<HTMLFormElement>) {
@@ -229,7 +313,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     go(4);
   }
 
-  const nav = (to: Step | null) => (
+  const nav = (to: Step | null, form?: string) => (
     <>
       <p role="status" className="text-sm font-medium text-destructive empty:hidden">
         {failed}
@@ -243,7 +327,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
         ) : (
           <span className="meta">{LINK_COPY.saveLaterHint}</span>
         )}
-        <Button type="submit" size="lg" disabled={busy} className="max-sm:h-11">
+        <Button type="submit" form={form} size="lg" disabled={busy} className="max-sm:h-11">
           {busy ? LINK_COPY.sending : LINK_COPY.continue}
           <ArrowRight aria-hidden="true" />
         </Button>
@@ -285,7 +369,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
           aria-labelledby="apply-step-title"
           className={CARD}
         >
-          <StepCard current={2} title={LINK_COPY.applyStepBusiness} lead={LINK_COPY.businessLead} titleRef={titleRef}>
+          <StepCard current={2} title={LINK_COPY.applyStepBusiness} lead={APPLY_COPY.businessLead} titleRef={titleRef}>
             <HeldBoxes idPrefix="step" held={held} />
             <BusinessFields
               prefix="b"
@@ -299,6 +383,22 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
                 monthly_sales: cents(answers.monthly_sales_cents),
                 existing_advances: typeof answers.existing_advances === "number" ? String(answers.existing_advances) : "",
                 credit_range: text(answers.credit_range),
+                business_street: text(answers.business_street),
+                business_city: text(answers.business_city),
+                business_zip: text(answers.business_zip),
+                location_phone: text(answers.location_phone),
+                website: text(answers.website),
+                incorporation_state: text(answers.incorporation_state),
+                annual_sales: cents(answers.annual_sales_cents),
+                card_sales: cents(answers.card_sales_cents),
+                property_type: text(answers.property_type),
+                property_current: yesNoValue(answers.property_current),
+                property_payment: cents(answers.property_payment_cents),
+                landlord_name: text(answers.landlord_name),
+                landlord_contact: text(answers.landlord_contact),
+                landlord_phone: text(answers.landlord_phone),
+                seasonal: yesNoValue(answers.seasonal),
+                ...advancesShown(answers),
               }}
               errors={errors}
               notes={notes}
@@ -335,7 +435,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
         </form>
       ) : step === 4 ? (
         <section aria-labelledby="apply-step-title" className={CARD}>
-          <StepCard current={4} title={LINK_COPY.applyStepStatements} lead={LINK_COPY.statementsLead} titleRef={titleRef}>
+          <StepCard current={4} title={APPLY_COPY.stepStatements} lead={LINK_COPY.statementsLead} titleRef={titleRef}>
             {p.documents.length > 0 && (
               <ul className="flex flex-col gap-3">
                 {p.documents.map((item) => (
@@ -343,18 +443,17 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
                 ))}
               </ul>
             )}
-            {p.details.asked && <SecureDetails details={p.details} />}
-            <form
-              method="post"
-              noValidate
-              onSubmit={(event) => {
-                event.preventDefault();
-                reload(() => router.refresh()); // C460: the application's words as they are now, the answers saved on steps 2 to 4 included
-                go(5);
-              }}
-            >
-              {nav(3)}
+            <form ref={formRef} id="apply-home" key="home" method="post" onSubmit={onHome} noValidate>
+              <HomeFields
+                prefix="h"
+                legend={APPLY_COPY.homeTitle}
+                lead={APPLY_COPY.homeLead}
+                values={homeTyped ?? Object.fromEntries(HOME_KEYS.map((k) => [k, text(answers[k])]))}
+                errors={errors}
+              />
             </form>
+            {p.details.asked && <SecureDetails details={p.details} />}
+            <div className="flex flex-col gap-5">{nav(3, "apply-home")}</div>
           </StepCard>
         </section>
       ) : (

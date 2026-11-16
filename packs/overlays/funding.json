@@ -1,6 +1,6 @@
 {
   "key": "funding",
-  "version": 18,
+  "version": 19,
   "services": [
     { "name": "Funding consultation", "duration_min": 30 }
   ],
@@ -142,7 +142,28 @@
     { "object": "opportunity", "key": "equifax_business_score", "label": "Equifax business score", "type": "number", "required": false },
     { "object": "opportunity", "key": "dnb_report_on", "label": "D&B report date", "type": "date", "required": false },
     { "object": "opportunity", "key": "experian_report_on", "label": "Experian report date", "type": "date", "required": false },
-    { "object": "opportunity", "key": "equifax_report_on", "label": "Equifax report date", "type": "date", "required": false }
+    { "object": "opportunity", "key": "equifax_report_on", "label": "Equifax report date", "type": "date", "required": false },
+    { "object": "company", "key": "business_street", "label": "Business street address", "type": "text", "required": false },
+    { "object": "company", "key": "business_city", "label": "Business city", "type": "text", "required": false },
+    { "object": "company", "key": "business_state", "label": "Business state", "type": "dropdown", "options": ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"], "required": false },
+    { "object": "company", "key": "business_zip", "label": "Business ZIP code", "type": "text", "required": false },
+    { "object": "company", "key": "location_phone", "label": "Business phone", "type": "phone", "required": false },
+    { "object": "company", "key": "incorporation_state", "label": "State where the business was formed", "type": "dropdown", "options": ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"], "required": false },
+    { "object": "opportunity", "key": "annual_revenue_stated", "label": "Sales in the last 12 months (client-stated)", "type": "money", "required": false },
+    { "object": "opportunity", "key": "monthly_card_sales_stated", "label": "Card sales in a typical month (client-stated)", "type": "money", "required": false },
+    { "object": "opportunity", "key": "property_type", "label": "Place of business", "type": "dropdown", "options": ["Rent", "Mortgage", "Neither"], "required": false },
+    { "object": "opportunity", "key": "property_current", "label": "Rent or mortgage payments up to date", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "property_payment", "label": "Monthly rent or mortgage payment", "type": "money", "required": false },
+    { "object": "opportunity", "key": "landlord_name", "label": "Landlord or mortgage company", "type": "text", "required": false },
+    { "object": "opportunity", "key": "landlord_contact", "label": "Landlord contact person", "type": "text", "required": false },
+    { "object": "opportunity", "key": "landlord_phone", "label": "Landlord phone", "type": "phone", "required": false },
+    { "object": "opportunity", "key": "seasonal_business", "label": "Seasonal sales", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "renewal_of_deal", "label": "Renewal of deal (number)", "type": "number", "required": false },
+    { "object": "contact", "key": "home_street", "label": "Home street address", "type": "text", "required": false },
+    { "object": "contact", "key": "home_city", "label": "Home city", "type": "text", "required": false },
+    { "object": "contact", "key": "home_state", "label": "Home state", "type": "dropdown", "options": ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"], "required": false },
+    { "object": "contact", "key": "home_zip", "label": "Home ZIP code", "type": "text", "required": false },
+    { "object": "contact", "key": "home_phone", "label": "Home phone", "type": "phone", "required": false }
   ],
   "tags": ["lender_contact", "credit_repair_graduate", "renewal"],
   "compliance_flags": ["glba_safeguards", "fcra_permissible_purpose", "commercial_financing_disclosures", "broker_registration", "no_card_stacking_bulk_apply", "sba_form_159"],

@@ -180,7 +180,7 @@ describe("step 2, Your business", () => {
   });
   test("F2-C1: the answers so far are shown again, the advances listed one row each", () => {
     for (const value of ["12 Harbor Way", "Tampa", "33602", "brightline.com", "1,080,000", "4,500", "Bay Realty", "Summit Ridge Capital", "14,200"]) expect(html, value).toContain(`value="${value}"`);
-    expect(html).toMatch(/<input[^>]*name="has_advances"[^>]*value="yes"[^>]*checked|<input[^>]*checked[^>]*name="has_advances"[^>]*value="yes"/);
+    expect(html.match(/<input[^>]*name="has_advances"[^>]*>/g)?.find((tag) => tag.includes('value="yes"'))).toContain('checked=""');
     expect(html).toMatch(/<legend[^>]*>Loan or advance 1<\/legend>/);
     expect(html).toMatch(/name="advance-\d+-lender"/);
   });

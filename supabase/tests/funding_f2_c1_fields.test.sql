@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(52);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -135,6 +135,20 @@ select ok(not ((select custom from contacts where first_name = 'Nina') ? 'home_p
 select throws_ok($$select pg_temp.four('Nina', '{"home_zip": "ABCDE"}')$$, '22023', 'an answer out of bounds: home_zip', 'a ZIP is five digits');
 select throws_ok($$select pg_temp.four('Nina', '{"home_state": "PR"}')$$, '22023', 'an answer out of bounds: home_state', 'the state is one of the pack''s');
 select throws_ok($$select pg_temp.four('Sig')$$, '22023', 'no application to answer', 'nothing is taken once the application is signed');
+
+-- ---------------------------------------------------------------- grants: the definer stays the service role's; the new checks are no API role's
+
+select ok(has_function_privilege('service_role', 'public.link_application_answers(bigint, bytea, integer, jsonb)', 'execute')
+          and not has_function_privilege('anon', 'public.link_application_answers(bigint, bytea, integer, jsonb)', 'execute')
+          and not has_function_privilege('authenticated', 'public.link_application_answers(bigint, bytea, integer, jsonb)', 'execute')
+          and (select p.proconfig from pg_proc p where p.oid = 'public.link_application_answers(bigint, bytea, integer, jsonb)'::regprocedure) = array['search_path=""'],
+  'link_application_answers: the service role only, an empty search path');
+select ok(not exists (
+  select 1 from unnest(array['private.intake_opt_int(jsonb, text, bigint, bigint)', 'private.intake_phone(jsonb, text)', 'private.intake_bool(jsonb, text, boolean)',
+                             'private.intake_zip(jsonb, text)']) f, unnest(array['anon', 'authenticated', 'service_role']) r
+  where has_function_privilege(r, f, 'execute')
+     or (select p.proconfig from pg_proc p where p.oid = f::regprocedure) is distinct from array['search_path=""']),
+  'the four new checks: no API role''s, each with an empty search path');
 
 select * from finish();
 rollback;

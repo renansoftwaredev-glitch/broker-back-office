@@ -10,7 +10,8 @@ import { createOpportunity } from "@/lib/actions/opportunities";
 import type { IntakeSummary } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { type LenderForMatch, matchLenders } from "@/lib/funding/match";
-import { AboutFields, BusinessFields, focusFirstInvalid, NeedFields } from "./fields";
+import { APPLY_COPY } from "@/lib/funding/apply-copy";
+import { AboutFields, BusinessFields, focusFirstInvalid, HomeFields, NeedFields } from "./fields";
 import { askedFields, askedName, customErrorKey, type StaffFields, type StaffRecord, type StaffSaved, type StaffValues, staffCustom, staffFacts, staffPlan, staffRecords } from "./staff";
 import { answerNotes, moneyCents } from "./steps";
 
@@ -18,7 +19,16 @@ import { answerNotes, moneyCents } from "./steps";
 const EMPTY: StaffValues = {
   first_name: "", last_name: "", email: "", phone: "", ownership_percent: "", legal_name: "", entity_type: "", industry: "", state: "", started: "",
   monthly_sales: "", existing_advances: "", credit_range: "", amount: "", use_of_funds: "", needed_by: "", kind: "", business_purpose: false,
+  business_street: "", business_city: "", business_zip: "", location_phone: "", website: "", incorporation_state: "", annual_sales: "", card_sales: "",
+  property_type: "", property_current: "", property_payment: "", landlord_name: "", landlord_contact: "", landlord_phone: "", seasonal: "",
+  home_street: "", home_city: "", home_state: "", home_zip: "", home_phone: "",
 };
+// Task F2-C1: the new questions the form reads as typed (the same names as the application's)
+const MORE = [
+  "business_street", "business_city", "business_zip", "location_phone", "website", "incorporation_state", "annual_sales", "card_sales", "property_type",
+  "property_current", "property_payment", "landlord_name", "landlord_contact", "landlord_phone", "seasonal", "home_street", "home_city", "home_state", "home_zip",
+  "home_phone",
+] as const;
 const CARD = "flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-6 shadow-xs max-md:p-4";
 
 function read(form: HTMLFormElement): StaffValues {
@@ -45,6 +55,7 @@ function read(form: HTMLFormElement): StaffValues {
     needed_by: t("needed_by"),
     kind: t("kind"),
     business_purpose: data.has("business_purpose"),
+    ...(Object.fromEntries(MORE.map((name) => [name, t(name)])) as Record<(typeof MORE)[number], string>),
   };
 }
 
@@ -173,7 +184,12 @@ export function StaffApplyForm({
   }
 
   // the shared fields' own keys for the two amounts
-  const shown: Record<string, string> = { ...errors, ...(errors.monthly_sales && { monthly_sales_cents: errors.monthly_sales }), ...(errors.amount && { amount_cents: errors.amount }) };
+  const shown: Record<string, string> = {
+    ...errors,
+    ...Object.fromEntries(
+      (["monthly_sales", "amount", "annual_sales", "card_sales", "property_payment"] as const).flatMap((k) => (errors[k] ? [[`${k}_cents`, errors[k]]] : [])),
+    ),
+  };
   return (
     <form
       ref={formRef}
@@ -189,13 +205,14 @@ export function StaffApplyForm({
             {LINK_COPY.staffAbout}
           </h2>
           <AboutFields prefix="s" errors={errors} shareLabel={LINK_COPY.staffShare} shareHint={LINK_COPY.staffShareHint} callLine={false} />
+          <HomeFields prefix="s" legend={APPLY_COPY.staffHome} values={{}} errors={errors} boxed={false} />
           {askedInputs("contact")}
         </section>
         <section aria-labelledby="staff-business" className={CARD}>
           <h2 id="staff-business" className="section-title">
             {LINK_COPY.staffBusiness}
           </h2>
-          <BusinessFields prefix="s" values={{}} errors={shown} notes={notes} dba={false} />
+          <BusinessFields prefix="s" values={{}} errors={shown} notes={notes} staff />
           {askedInputs("company")}
         </section>
         <section aria-labelledby="staff-need" className={CARD}>
