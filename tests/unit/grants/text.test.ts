@@ -8,7 +8,7 @@ import sax from "sax";
 import { describe, expect, it, vi } from "vitest";
 import { pdfPageTexts } from "@/lib/funding/statement-scan";
 import { DOCX_MAX_ENTRIES, DOCX_MAX_UNPACKED, docxText } from "@/lib/grants/extract/docx-text";
-import { documentPages, EXTRACT_MAX_CHARS, EXTRACT_MAX_PAGES } from "@/lib/grants/extract/text";
+import { documentPages, EXTRACT_MAX_CHARS, EXTRACT_MAX_PAGES, OFFICIAL_LIMITS } from "@/lib/grants/extract/text";
 
 // The real Worker, watched. Only the parse worker (started from a file URL) is touched; the PDF scan's worker is code text and runs as is.
 // `flag` passes the test-only workerData flag, `hang` posts "__test_hang" before the job, `replace` starts other code in its place,
@@ -152,6 +152,15 @@ describe("documentPages", { timeout: LOADED_MS }, () => {
   it("a 151-page PDF returns too_large", async () => {
     const bytes = await pdfOf(Array.from({ length: EXTRACT_MAX_PAGES + 1 }, () => []));
     expect(await documentPages(bytes, PDF)).toEqual({ status: "too_large", code: "too_many_pages" });
+  });
+
+  it("a 300-page PDF is too_large at the customer limits and read at the official ones", async () => {
+    const bytes = await pdfOf(Array.from({ length: 300 }, (_, i) => [`Page ${i + 1} of the announcement`]));
+    expect(OFFICIAL_LIMITS).toEqual({ maxPages: 400, maxChars: 1_500_000 });
+    expect(await documentPages(bytes, PDF)).toEqual({ status: "too_large", code: "too_many_pages" });
+    const read = await documentPages(bytes, PDF, OFFICIAL_LIMITS);
+    expect(read.status).toBe("read");
+    if (read.status === "read") expect(read.pages).toHaveLength(300);
   });
 
   it("bytes that are not a PDF, sent as a PDF, return failed", async () => {

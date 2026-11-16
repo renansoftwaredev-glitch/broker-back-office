@@ -7,6 +7,7 @@
 // makes the fact a free claim with no value. Pure.
 import { findSensitive } from "@/lib/funding/sensitive";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { fold } from "@/lib/grants/research/split"; // the one fold, shared with the section split
 import type { PageText } from "./text";
 
 type Proposed = { field_key: FactKey | null; claim: string; value: unknown; quote: string; confidence: number };
@@ -16,7 +17,6 @@ const CLAIM_MAX = 1_000; // grant_facts.claim
 const QUOTE_MAX = 2_000; // grant_facts.quote
 const QUOTE_MIN = 12; // [A] T7-k: characters, after folding, and at least 2 words
 const VALUE_MAX = 16_000; // grant_facts.value is at most 16,384 bytes; well under it in characters too
-const fold = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
 // T7-l: an SSN (ddd-dd-dddd or 9 digits in a row), an EIN (dd-ddddddd, or with a space: fix wave C), a UEI-like token (12 capital letters
 // or digits, both kinds), or any 8 or more digits in a row. Fix wave C (F-C1): also the house detector's spaced or dashed SSNs and card
