@@ -4,10 +4,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { Database } from "@/lib/database.types";
+import { AWARD_LIST_MAX } from "./normalized";
 
 export const PATTERN_KINDS = ["recipient_class_share", "amount_range", "state_share", "awards_per_fiscal_year", "repeat_recipients"] as const;
 export const PATTERN_MIN_AWARDS = 3;
-const CAPPED_RECORDS = 500; // sync-awards' AWARD_LIST_MAX (that file is server-only, so the value is repeated here)
 const STATES_MAX = 5; // one pattern per state, for the five with the most records
 
 export type PatternValue = {
@@ -64,6 +64,11 @@ export function formatDollars(cents: number): string {
 const records = (n: number) => `${n} ${n === 1 ? "record" : "records"}`;
 const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
+// T14-f: "the 500 most recent" is true only for one capped listing whose 500 records are all in the set. A set of any other size says its own count,
+// and patternSentence closes it with CAPPED_NOTE (several capped listings can hold more than 500 records; a funder filter can leave fewer).
+const mostRecent = (v: PatternValue) => v.capped && v.query.listings.length === 1 && v.m === AWARD_LIST_MAX;
+const CAPPED_NOTE = `For an Assistance Listing with more than ${AWARD_LIST_MAX} awards, only the ${AWARD_LIST_MAX} most recent were retrieved.`;
+
 /** "In the 212 award records retrieved (Assistance Listing 47.084, fiscal years 2022 to 2026)" (T14-e); a capped set is "the 500 most recent". */
 function opening(v: PatternValue): string {
   const { listings, fiscal_years: years } = v.query;
@@ -73,7 +78,7 @@ function opening(v: PatternValue): string {
     const [lo, hi] = [Math.min(...years), Math.max(...years)];
     parts.push(lo === hi ? `fiscal year ${lo}` : `fiscal years ${lo} to ${hi}`);
   }
-  const set = v.capped ? `the ${CAPPED_RECORDS} most recent award records retrieved` : `the ${v.m} award records retrieved`;
+  const set = mostRecent(v) ? `the ${AWARD_LIST_MAX} most recent award records retrieved` : `the ${v.m} award records retrieved`;
   return `In ${set}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
 }
 
@@ -97,7 +102,8 @@ export const PATTERN_TEMPLATES: Record<PatternValue["pattern_kind"], (v: Pattern
 };
 
 export function patternSentence(value: PatternValue): string {
-  return PATTERN_TEMPLATES[value.pattern_kind](value);
+  const text = PATTERN_TEMPLATES[value.pattern_kind](value);
+  return value.capped && !mostRecent(value) ? `${text} ${CAPPED_NOTE}` : text;
 }
 
 /** The patterns of one grant, from the numbers SQL computed over every award linked to it. Empty when fewer than PATTERN_MIN_AWARDS are linked. */

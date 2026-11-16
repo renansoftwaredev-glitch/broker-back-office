@@ -2,6 +2,9 @@
 // upsert ignores the detail keys, so a list page never blanks what the detail call wrote); the sync adds data_origin and retrieved_from, and
 // the database computes content_hash. Organisations only: no person's name, email or phone, and no description or abstract text. Pure: no I/O.
 
+/** The newest awards read per Assistance Listing (spec §5.1); more than this and the listing is capped. */
+export const AWARD_LIST_MAX = 500;
+
 export type RecipientClass = "small_business" | "for_profit" | "nonprofit" | "higher_education" | "government" | "tribal" | "individual";
 
 export type NormalizedAward = {

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(26);
+select plan(27);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -104,6 +104,19 @@ select is(pg_temp.pn('p14-3'), jsonb_build_object('award_ids', '[]'::jsonb, 'm',
     'recipient_class_share', '{"n": 0, "numbers": {"no_class": 0}}'::jsonb, 'amount_range', '{"n": 0, "numbers": {}}'::jsonb,
     'state_share', '{"n": 0, "numbers": {"no_state": 0}}'::jsonb, 'awards_per_fiscal_year', '{"n": 0, "numbers": {"no_year": 0}}'::jsonb,
     'repeat_recipients', '{"n": 0, "numbers": {"recipients": 0, "repeat_recipients": 0, "no_recipient": 0}}'::jsonb)), 'a grant with no awards has m = 0 and empty numbers');
+
+-- ---------------------------------------------------------------- T14-f: a masked individual is no recipient (LIVE CHECK 1g: "INDIVIDUAL RECIPIENT", no UEI)
+select public.grant_opportunity_upsert('{"source_key": "grants_gov", "source_id": "p14-4", "data_origin": "live", "retrieved_from": "https://api.grants.gov",
+  "title": "Masked grant", "funder_code": "NSF", "opportunity_number": "NSF 26-002", "assistance_listings": ["47.555"],
+  "official_url": "https://grants.gov/search-results-detail/4", "source_status": "posted"}'::jsonb);
+insert into grant_awards (source_id, recipient_uei, recipient_name, assistance_listings, official_url, retrieved_from, data_origin, content_hash)
+  select 'MASK-' || v.i, v.uei, v.nm, '{47.555}', 'https://www.usaspending.gov/award/MASK-' || v.i, 'https://api.usaspending.gov', 'live', ''
+  from (values (1, null, 'INDIVIDUAL RECIPIENT'), (2, null, 'INDIVIDUAL RECIPIENT'), (3, null, 'Individual Recipient '),
+               (4, 'UEIORGANIZ001', 'Org One'), (5, 'UEIORGANIZ002', 'Org Two')) v (i, uei, nm);
+insert into grant_award_links (award_id, opportunity_id, match_level)
+  select id, pg_temp.g('p14-4'), 'program' from grant_awards where source_id like 'MASK-%';
+select is(pg_temp.pn('p14-4') -> 'kinds' -> 'repeat_recipients', '{"n": 0, "numbers": {"recipients": 2, "repeat_recipients": 0, "no_recipient": 3}}'::jsonb,
+  'three masked individuals make no false repeat, are no recipient, and leave the recipient total at the two organisations');
 
 -- ---------------------------------------------------------------- who sees which links (security invoker)
 set local role authenticated;

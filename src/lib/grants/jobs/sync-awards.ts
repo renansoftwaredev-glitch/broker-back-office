@@ -24,7 +24,7 @@ import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import { nihReporter } from "../awards/nih-reporter";
-import type { NormalizedAward } from "../awards/normalized";
+import { AWARD_LIST_MAX, type NormalizedAward } from "../awards/normalized";
 import { nsfAwards, nsfDown } from "../awards/nsf-awards";
 import { type AwardDetail, usaspending } from "../awards/usaspending";
 import { type Origin, originFor, setSourceState, sourceFailed } from "../sources";
@@ -32,7 +32,6 @@ import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { type Admin, enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 
 /** Spec §5.1 [A]: the newest 500 awards of the last five fiscal years per listing. */
-export const AWARD_LIST_MAX = 500;
 export const AWARD_FISCAL_YEARS = 5;
 const PAGE_SIZE = 100; // usaspending.ts's page
 const BATCH = 25; // details or additions a job

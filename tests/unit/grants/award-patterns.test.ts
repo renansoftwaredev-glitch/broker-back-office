@@ -19,6 +19,13 @@ function stub(over: Record<string, unknown> = {}, kinds: Partial<Kinds> = {}): S
   const body = { award_ids: Array.from({ length: expected.m }, (_, i) => i + 1), as_of: "2026-01-02T00:00:00+00:00", ...expected, ...over, kinds: { ...expected.kinds, ...kinds } };
   return { rpc: async () => ({ data: body, error: null }) } as unknown as SupabaseClient<Database>;
 }
+/** The fixture's counts scaled so they fit a set of m records (every count at most m). */
+const bigKinds = (m: number): Partial<Kinds> => ({
+  recipient_class_share: { n: m, numbers: { small_business: m, no_class: 0 } },
+  state_share: { n: m, numbers: { TX: m, no_state: 0 } },
+  awards_per_fiscal_year: { n: m, numbers: { "2025": m, no_year: 0 } },
+  repeat_recipients: { n: 0, numbers: { recipients: m, repeat_recipients: 0, no_recipient: 0 } },
+});
 const sentenceOf = async (db: SupabaseClient<Database>, pick: (v: PatternValue) => boolean) =>
   (await computePatterns(db, 1)).filter((p) => pick(p.value)).map((p) => p.text);
 
@@ -104,12 +111,38 @@ describe("patternSentence and computePatterns on the fixture", () => {
     for (const t of texts) expect(t.startsWith("In the 500 most recent award records retrieved (Assistance Listing 47.084")).toBe(true);
   });
 
+  // T14-f: "500 most recent" only for one capped listing holding exactly 500 records; any other capped set gives m and a closing note
+  const NOTE = "For an Assistance Listing with more than 500 awards, only the 500 most recent were retrieved.";
+  it("T14-f: a capped set of other than 500 records gives its own count and the closing note", async () => {
+    const two = await computePatterns(stub({ m: 873, capped: true, listings: ["47.084", "47.041"] }, bigKinds(873)), 1);
+    const few = await computePatterns(stub({ m: 430, capped: true, listings: ["47.084"] }, bigKinds(430)), 1);
+    const exact = await computePatterns(stub({ m: 500, capped: true, listings: ["47.084"] }, bigKinds(500)), 1);
+    expect(two.length).toBeGreaterThan(0);
+    for (const p of two) {
+      expect(p.text.startsWith("In the 873 award records retrieved (Assistance Listings 47.084 and 47.041, fiscal years 2022 to 2026), ")).toBe(true);
+      expect(p.text.endsWith(` ${NOTE}`)).toBe(true);
+      expect(p.text.split(NOTE)).toHaveLength(2);
+    }
+    for (const p of few) {
+      expect(p.text.startsWith("In the 430 award records retrieved (Assistance Listing 47.084, ")).toBe(true);
+      expect(p.text.endsWith(` ${NOTE}`)).toBe(true);
+    }
+    for (const p of exact) {
+      expect(p.text.startsWith("In the 500 most recent award records retrieved (")).toBe(true);
+      expect(p.text).not.toContain(NOTE);
+    }
+    // not capped: no note, whatever m is
+    for (const p of await computePatterns(stub(), 1)) expect(p.text).not.toContain(NOTE);
+  });
+
   it("no sentence holds a word that speaks for all awards or promises a result", async () => {
     const banned = /all awards|%|percent\b|winners|winning|successful|chance|likely/i;
     const texts = [
       ...(await computePatterns(stub(), 1)),
       ...(await computePatterns(stub({ m: 500, capped: true }), 1)),
       ...(await computePatterns(stub({ listings: ["47.084", "47.041"], fiscal_years: [2026] }), 1)),
+      ...(await computePatterns(stub({ m: 873, capped: true, listings: ["47.084", "47.041"] }, bigKinds(873)), 1)),
+      ...(await computePatterns(stub({ m: 430, capped: true }, bigKinds(430)), 1)),
     ].map((p) => p.text);
     expect(texts.length).toBeGreaterThan(30);
     for (const t of texts) expect(t).not.toMatch(banned);
