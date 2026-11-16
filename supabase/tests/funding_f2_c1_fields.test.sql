@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(65);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -126,6 +126,15 @@ select lives_ok($$select pg_temp.two('Nina', '{"business_zip": "10015", "state":
 select is((select f.custom ->> 'business_zip' from pg_temp.firm('Nina') f), '10099', 'the ZIP staff set is kept');
 select is((select title from tasks where engine_key = 'business_details:' || (select id from opportunities where contact_id = pg_temp.k('Nina'))),
   'Check the business details: ZIP code typed 10015, on file 10099', 'and the typed one is a task');
+-- EN898: what the file wrote belongs to the company it wrote it to. Staff relink Nina to another company that happens to hold the same
+-- business phone; a blank phone posted then takes nothing from it
+insert into companies (client_id, name, custom) select id, 'Other Holdings LLC', '{"location_phone": "+12125550110", "business_zip": "99999"}' from clients;
+update contacts set company_id = (select id from companies where name = 'Other Holdings LLC') where first_name = 'Nina';
+select lives_ok($$select pg_temp.two('Nina', '{"business_zip": "10015", "state": "NJ", "location_phone": null}')$$, 'posted with a blank phone after the relink');
+select is((select jsonb_build_object('phone', f.custom ->> 'location_phone', 'zip', f.custom ->> 'business_zip') from pg_temp.firm('Nina') f),
+  '{"phone": "+12125550110", "zip": "99999"}'::jsonb, 'EN898: the other company keeps its phone and its ZIP; nothing is removed');
+select is((pg_temp.deal('Nina') #>> '{application_company,company_id}')::bigint, (select id from companies where name = 'Other Holdings LLC'),
+  'what the file writes from now on is remembered for that company');
 
 -- ---------------------------------------------------------------- the bounds, checked again in the database
 
