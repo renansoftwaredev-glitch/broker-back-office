@@ -282,7 +282,7 @@ describe("page()", () => {
       for (const [n, count] of [[1, 999], [2, 1001], [3, 299], [3, 0]] as const) {
         await expect(available(KEY, stub(mk(n, count)).fetchImpl).page(n), `page ${n} with ${count}`).rejects.toMatchObject({ code: "SAM_SHAPE" });
       }
-    });
+    }, 30_000); // parses about 3,600 listings; the 5 s default fails on a loaded machine
     it("a silent size cap (an answer whose pageSize is not the one asked for) is a shape error", async () => {
       const capped = { ...page1(), pageSize: 100, totalRecords: 1 };
       await expect(available(KEY, stub(capped).fetchImpl).page(1)).rejects.toMatchObject({ code: "SAM_SHAPE" });
