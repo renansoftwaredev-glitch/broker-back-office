@@ -14,6 +14,7 @@ import { MissingBand } from "@/components/funding/deal/missing-band";
 import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor } from "@/components/funding/deal/offer-rows";
 import { advanceSuggestions, type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
 import { ReviewPanel } from "@/components/funding/deal/review-panel";
+import { RenewalBlock } from "@/components/funding/deal/renewal-block";
 import { FileSoFar } from "@/components/funding/deal/file-so-far";
 import { FundingDeal, type PhaseView } from "@/components/funding/deal/funding-deal";
 import { GrowthCard } from "@/components/funding/deal/growth-card";
@@ -45,6 +46,7 @@ import { missingItems, submissionEnded } from "@/lib/funding/missing";
 import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
 import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
+import { type DealRenewal, type EmailState, RENEWAL_WORDS, renewalStep } from "@/lib/funding/renewals";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import type { MatchRow, PackageAnswer } from "@/lib/funding/submissions";
 import { fundedWith, recordable, WATCH_WORDS, type WatchRow } from "@/lib/funding/watch";
@@ -138,6 +140,7 @@ export function FundingDealView(p: {
   growth: { blockedBy: string[] | null; owner: string; demo: boolean; creditDeal: number | null; recheckDays: string[] }; // the growth card's data (F2-G, M4)
   watch: WatchRow | null; // F2-E: a lost deal's 120-day watch (the open one, else the newest); null: none
   closedByClient: boolean; // F2-E (§8.4): the client closed the file (Close my file) since it last closed
+  renewal: (DealRenewal & { marketing: boolean }) | null; // F2-F: a funded or renewal deal's read, with the contact's email marketing consent
 }) {
   const { clientId, contact, custom, timeZone } = p;
   const first = contact?.first_name?.trim() ?? "";
@@ -288,8 +291,27 @@ export function FundingDealView(p: {
             growthResult === null ? null : (growthResult.steps.length > 0 || businessCreditLine(p.growth.blockedBy ?? []) !== null) && emailable ? "email" : "see",
         }
       : undefined;
+  // F2-F (§10.2, §10.4): a funded file's Paid down block and its next step (the headline says it once no fee step waits); a renewal deal's
+  // first sentence names the funding it renews
+  const renewalLender = p.submissions.find((s) => s.status === "funded")?.lender ?? "the lender";
+  const checkOn = typeof custom.renewal_check_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(custom.renewal_check_on) ? custom.renewal_check_on : null;
+  const emailState: EmailState =
+    p.deal.contactId === null || !contact ? "no_contact" : p.growth.demo ? "demo" : !contact.email?.trim() ? "no_address" : p.renewal?.marketing ? "ok" : "no_consent";
+  const funded = p.deal.status === "won" && p.renewal !== null;
+  const step = funded
+    ? renewalStep({ paid: p.renewal!.paid, due: p.renewal!.due, renewal: p.renewal!.renewal, checkOn, first, lender: renewalLender, business: p.pipeline.key === "business_funding", email: emailState, today })
+    : null;
+  const stepAction = step && { email: RENEWAL_WORDS.email(who), confirm: RENEWAL_WORDS.confirm, start: RENEWAL_WORDS.start, open: RENEWAL_WORDS.open }[step.primary];
+  const of = p.renewal?.of ?? null;
   const current = dealPhase(records, fromStage);
-  const hf = { ...f, phase: current, status: clientPhase(records, fromStage).status, lost };
+  const hf = {
+    ...f,
+    phase: current,
+    status: clientPhase(records, fromStage).status,
+    lost,
+    renewal: step?.next && stepAction ? { next: step.next, action: stepAction } : null,
+    renewalOf: of ? { fundedOn: of.funded_on, lender: of.lender } : null,
+  };
   const stops = routeStops(current, needs, proved);
   const lines = phaseLines(hf);
   const top = headline(hf);
@@ -658,6 +680,27 @@ export function FundingDealView(p: {
           {fundedFacts.length > 0 && (
             <Panel id="funding" title="Funding">
               <Details items={fundedFacts} />
+            </Panel>
+          )}
+          {step && (
+            <Panel id="renewal" title={RENEWAL_WORDS.title}>
+              <RenewalBlock
+                clientId={clientId}
+                opportunityId={p.dealId}
+                advanceId={p.renewal!.paid && p.renewal!.paid.basis !== "paid_off" ? p.renewal!.paid.advance_id : null}
+                paid={p.renewal!.paid}
+                checkOn={checkOn}
+                fundedOn={f.fundedOn}
+                step={step}
+                renewal={p.renewal!.renewal}
+                lender={renewalLender}
+                first={first}
+                business={p.pipeline.key === "business_funding"}
+                today={today}
+                to={contact?.email?.trim() && p.deal.contactId ? { name: contactName(contact), email: contact.email.trim() } : null}
+                clientName={p.clientName}
+                footer={x?.footer ?? null}
+              />
             </Panel>
           )}
           {p.parts.money && (

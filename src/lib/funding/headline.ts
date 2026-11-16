@@ -55,12 +55,15 @@ export type HeadlineFacts = {
   // F2-E (§8.4), C570: a lost file's extras: closed by the client (Close my file), its 120-day watch (the open one, else the newest), and the
   // growth card's next step ("email": steps to email the contact; "see": the card only; null: no card). Absent: none of them.
   lost?: { byClient: boolean; watch: WatchRow | null; growth: "email" | "see" | null };
+  // F2-F (§10.3): a funded file's renewal step (renewals.ts renewalStep), said once no fee step waits; a renewal deal's funding it renews
+  renewal?: { next: string; action: string } | null;
+  renewalOf?: { fundedOn: string | null; lender: string | null } | null;
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
 export type ActionKey =
   | "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "record_bill" | "add_late_fee" | "mark_paid" | "call" | "email" | "programs" | "missing"
-  | "application" | "watch" | "growth";
+  | "application" | "watch" | "growth" | "renewal";
 export type HeadlineAction = { key: ActionKey; label: string };
 // `href`: the part is a link there (Funding HQ's open files, UI-1)
 export type Part = { text: string; strong?: true; href?: string };
@@ -112,7 +115,12 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   if (f.phase === null) return lostRow(f);
   if (f.status === "funded") {
     const fee = feeRow(f);
-    return [[...(fee.funded ? [funded(f.fundedOn)] : []), ...fee.lines], fee.actions];
+    // F2-F: the renewal's next step once the fee asks for nothing more
+    const renewal = fee.actions.length === 0 && f.renewal ? f.renewal : null;
+    return [
+      [...(fee.funded ? [funded(f.fundedOn)] : []), ...fee.lines, ...(renewal ? [renewal.next] : [])],
+      renewal ? [{ key: "renewal", label: renewal.action }] : fee.actions,
+    ];
   }
 
   const mark: HeadlineAction[] = [{ key: "mark_funded", label: "Mark funded" }];
@@ -181,6 +189,14 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     return [["The documents are in.", "Review the file next."], [{ key: "review", label: "Open the review" }]];
   }
 
+  // F2-F (§10.3): a renewal deal says which funding it renews
+  if (f.renewalOf) {
+    const { fundedOn, lender } = f.renewalOf;
+    return [
+      [`Renewal of ${fundedOn ? `the ${dayWords(fundedOn)} funding` : "an earlier funding"}${lender ? ` with ${lender}` : ""}.`, "Send the application next."],
+      [{ key: "application", label: "Send the application" }],
+    ];
+  }
   return [["Application started.", `${Who} signs next.`], [{ key: "application", label: "Send the application" }]];
 }
 

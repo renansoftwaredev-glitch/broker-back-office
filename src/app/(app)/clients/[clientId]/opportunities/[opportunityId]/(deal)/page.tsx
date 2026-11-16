@@ -46,6 +46,7 @@ import { choiceAction, clocks, declineWords, NO_DISCLOSURE_WORDS, OFFER_WORDS, s
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments, signedCopies, unsignedOwners } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
+import type { DealRenewal } from "@/lib/funding/renewals";
 import { watchRowsOf } from "@/lib/funding/watch";
 import { isRecord } from "@/lib/record";
 import { loadDealLenders } from "@/lib/data/lenders";
@@ -290,7 +291,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // surfaces there
   const applicationsP = lenderDeal ? applicationRequests(supabase, clientId, id) : null;
   applicationsP?.catch(() => {});
-  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding, watchRead] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding, watchRead, renewalRead] = await Promise.all([
     // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
@@ -364,6 +365,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       : null,
     // F2-E (§8.4): a lost funding deal's 120-day watches not cancelled (no money in them; every member reads them)
     lenderDeal && deal.status === "lost" ? supabase.rpc("funding_watches_list", { p_client_id: clientId, p_opportunity_id: id }) : null,
+    // F2-F (§10.2): a funded deal's paid down and renewal, and a renewal deal's funding it renews (every member reads them)
+    lenderDeal && (deal.status === "won" || (isRecord(deal.custom) && deal.custom.renewal_of_deal != null)) ? supabase.rpc("deal_renewal", { p_opportunity_id: id }) : null,
   ]);
   const dealWatches = watchRead ? watchRowsOf(rows(watchRead, "load the watch")) : [];
   // the open watch, else the newest (the read's order is by end day)
@@ -777,6 +780,15 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         // contact's business credit deal; fix round 2 (EN888 3): the days of its open recheck tasks, from the tasks already loaded, so Recheck
         // and the email add none twice across visits
         watch={watch}
+        // F2-F (§10.4): the renewal read, with the contact's email marketing consent in force (the renewal email needs it, G5)
+        renewal={
+          renewalRead
+            ? {
+                ...(row(renewalRead, "load the renewal") as DealRenewal), // the function's own jsonb, in DealRenewal's shape
+                marketing: funding?.consents?.consents.some((c) => c.channel === "email" && c.purpose === "marketing" && c.status === "granted") ?? false,
+              }
+            : null
+        }
         // F2-E (§8.4): Close my file's note, written with the move that closed the deal (the same transaction's time)
         closedByClient={
           deal.closed_at !== null &&

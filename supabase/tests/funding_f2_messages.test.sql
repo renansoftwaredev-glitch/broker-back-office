@@ -226,7 +226,7 @@ select throws_ok(format($$select public.client_message_queue(%s, %s, %s, 'growth
                         pg_temp.a(), pg_temp.k('Dana'), pg_temp.deal_id('Lost')),
   '23514', null, '... so no member queues one past the Send dialog');
 reset role;
-select is((select count(*)::int from client_messages where content_class = 'offer'), 4, 'the class offer is allowed (the four approved above)');
+select is((select count(*)::int from client_messages where content_class = 'offer'), 3, 'the class offer is allowed (the three approved above; F2-F: no renewal email on the lost file)');
 
 -- ---------------------------------------------------------------- the send gate: never a text, and the demo guard
 

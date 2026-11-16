@@ -4773,6 +4773,9 @@ isOneToOne: false
 "add_agency_member":
 { Args: { "p_actor": string,"p_agency_id": number,"p_client_ids": (number)[],"p_role": string,"p_user_id": string }; Returns: number
                            },
+"advance_balance_confirm":
+{ Args: { "p_advance_id": number,"p_balance_cents": number,"p_on": string }; Returns: number
+                           },
 "agency_hq_summary":
 { Args: Record<PropertyKey, never>; Returns: {
               "billing_status": string,"client_id": number,"client_since": string,"collected_month_cents": number,"connections": Json,"email_provider": string,"has_contact": boolean,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"location_address": string,"location_phone": string,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"sms_provider": string,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_on": boolean,"workflow_problems": number
@@ -5374,6 +5377,9 @@ isOneToOne: false
                            },
 "deal_mark_funded":
 { Args: { "p_fee_bp"?: number,"p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
+                           },
+"deal_renewal":
+{ Args: { "p_opportunity_id": number }; Returns: Json
                            },
 "deleted_clients":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -6551,6 +6557,9 @@ isOneToOne: false
                            },
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined
+                           },
+"renewal_start":
+{ Args: { "p_opportunity_id": number }; Returns: number
                            },
 "reply_suggest_take":
 { Args: { "p_client_id": number }; Returns: boolean

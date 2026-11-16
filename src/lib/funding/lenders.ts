@@ -113,9 +113,9 @@ export const AGREEMENT_TERMS = [
 export type TermKey = (typeof AGREEMENT_TERMS)[number]["key"];
 export type AgreementTerms = Record<TermKey, string | number | boolean | null>;
 
-// F2-3: Mark funded counts these days from funding to the client's renewal check; the agreement's own renewal is the terms above. What
-// Mark funded does today (EN877); F2-F moves it to spec §13's words once a payment schedule can set the check instead.
-export const RENEWAL_CHECK_HINT = "Mark funded sets the client's renewal check this many days after the funding day. It is not this agreement's own renewal.";
+// F2-3: Mark funded counts these days from funding to the client's renewal check; the agreement's own renewal is the terms above. F2-F
+// (spec §13): the funded offer's payment schedule sets the check when it has one, so these days are used only without one.
+export const RENEWAL_CHECK_HINT = "Used only when the funded offer has no payment schedule. It is not this agreement's own renewal.";
 export const ENDS_ON_HINT = "The agreement file is kept 5 years after this date. Moving the date earlier later does not shorten that.";
 export const AGREEMENT_FILE = "Attach the signed agreement file (a lender agreement), not another document.";
 

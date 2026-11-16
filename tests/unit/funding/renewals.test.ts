@@ -14,7 +14,7 @@ test("F2-F: paidDownBp is paid × 10000 over the payback, half up, as paid-down.
 });
 
 test("F2-F: the pgTAP file's paid-down literal is the fixture", () => {
-  const sql = readFileSync("supabase/tests/funding_f2_renewals.test.sql", "utf8");
+  const sql = readFileSync("supabase/tests/funding_f2_renewals.test.sql", "utf8").replace(/\r\n/g, "\n");
   const block = sql.match(/-- the paid-down bp\n([\s\S]*?)\) v \(paid, payback, bp\)/);
   expect(block).not.toBeNull();
   const value = (t: string) => (t === "null" ? null : Number(t));
@@ -51,12 +51,12 @@ test("F2-F: the next step (G1): email once due, else confirm the balance; the re
   expect(renewalStep(STEP)).toEqual({ primary: "email", next: "Email Dana about a renewal next.", why: null });
   expect(renewalStep({ ...STEP, email: "no_consent" })).toEqual({ primary: "start", next: "Call Dana about a renewal next.", why: "Dana has not agreed to emails about other funding. Call instead." });
   expect(renewalStep({ ...STEP, email: "no_address" })).toEqual({ primary: "start", next: "Call Dana about a renewal next.", why: "Dana has no email address. Call instead." });
-  expect(renewalStep({ ...STEP, email: "demo" }).why).toBe("Typed demo: nothing on this page calls or texts anyone.");
+  expect(renewalStep({ ...STEP, email: "demo" }).why).toBe("Typed demo: no calls or messages");
   expect(renewalStep({ ...STEP, due: false, paid: BASE })).toEqual({ primary: "confirm", next: "Renewal check Mar 4, 2027: confirm the balance with Harbor first.", why: "Confirm the balance with Harbor first." });
   // a balance confirmed in the last 30 days under 50%: wait; one older than 30 days: confirm again
   expect(renewalStep({ ...STEP, due: false, paid: { ...CONFIRMED, paid_bp: 4000 } }).why).toBe("Harbor's confirmed balance is under 50% paid down. Email about a renewal once it reaches 50%.");
   expect(renewalStep({ ...STEP, due: false, paid: { ...CONFIRMED, paid_bp: 4000 }, today: "2027-04-02" }).why).toBe("Confirm the balance with Harbor first.");
-  expect(renewalStep({ ...STEP, renewal: { id: 9, name: "Renewal: Acme" } })).toEqual({ primary: "open", next: "Renewal started: Renewal: Acme.", why: null });
+  expect(renewalStep({ ...STEP, renewal: { id: 9, name: "Renewal: Acme" } })).toEqual({ primary: "open", next: "Renewal started as a new deal.", why: null });
   // personal funding: no renewal email and no renewal deal (G5), only the balance
   expect(renewalStep({ ...STEP, business: false })).toEqual({ primary: "confirm", next: null, why: null });
   expect(renewalStep({ ...STEP, due: false, checkOn: null, paid: BASE }).next).toBe("Confirm the balance with Harbor next.");
@@ -72,10 +72,14 @@ test("F2-F: every word passes the claims check (G6), and F2-3's hint now says wh
   });
   expect(RENEWAL_WORDS.balance("Harbor")).toBe("Balance Harbor gave you");
   expect(RENEWAL_WORDS.email("Dana")).toBe("Email Dana about a renewal");
-  for (const words of [RENEWAL_WORDS.hint, RENEWAL_WORDS.confirm, RENEWAL_WORDS.start, paidDownLine(BASE, "Harbor"), paidDownLine(CONFIRMED, "Harbor"), pointLine("2027-03-04"),
-    RENEWAL_WORDS.task("Harbor", "Acme Bakery LLC")]) {
+  // the balance task Mark funded writes (the newest deal_mark_funded's format string)
+  const sql = readFileSync("supabase/migrations/20261118060000_funding_f2_f_renewals.sql", "utf8");
+  expect(sql).toContain("format('Ask %s for %s''s balance', v_lender_name, private.funding_deal_business(v_client_id, p_opportunity_id))");
+  const task = "Ask Harbor for Acme Bakery LLC's balance";
+  const steps = [renewalStep(STEP), renewalStep({ ...STEP, due: false, paid: BASE }), renewalStep({ ...STEP, due: false, paid: { ...CONFIRMED, paid_bp: 4000 } }), renewalStep({ ...STEP, email: "no_consent" })];
+  for (const words of [RENEWAL_WORDS.hint, RENEWAL_WORDS.confirm, RENEWAL_WORDS.start, paidDownLine(BASE, "Harbor"), paidDownLine(CONFIRMED, "Harbor"), pointLine("2027-03-04"), task,
+    ...steps.flatMap((s) => [s.next ?? "", s.why ?? ""])]) {
     expect(claimProblems(words), words).toEqual([]);
   }
-  expect(RENEWAL_WORDS.task("Harbor", "Acme Bakery LLC")).toBe("Ask Harbor for Acme Bakery LLC's balance");
   expect(RENEWAL_CHECK_HINT).toBe("Used only when the funded offer has no payment schedule. It is not this agreement's own renewal.");
 });

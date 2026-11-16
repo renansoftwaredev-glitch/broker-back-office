@@ -165,9 +165,9 @@ select is((select array_agg(row(r.eligible_on, r.ask_on)::text order by v.n) fro
 select is(array[private.funding_payments_made('daily', date '2026-11-23', date '2027-02-01'), private.funding_payments_made('weekly', date '2026-11-23', date '2026-12-07'),
                 private.funding_payments_made('weekly', date '2026-11-23', date '2026-12-06'), private.funding_payments_made('every_2_weeks', date '2026-11-23', date '2026-12-07'),
                 private.funding_payments_made('monthly', date '2027-01-31', date '2027-02-27'), private.funding_payments_made('monthly', date '2027-01-31', date '2027-02-28'),
-                private.funding_payments_made('monthly', date '2027-01-31', date '2027-03-30'), private.funding_payments_made('daily', date '2026-11-23', date '2026-11-20')],
-  array[46, 2, 1, 1, 0, 1, 2, 0],
-  'payments made: business days (46 by Feb 1); whole weeks (2 by Dec 7, 1 by Dec 6); whole two-week spans; month k once the funded day plus k months is reached (none by Feb 27, one on Feb 28, two by Mar 30); none before funding');
+                private.funding_payments_made('monthly', date '2027-01-31', date '2027-03-30'), private.funding_payments_made('monthly', date '2027-01-31', date '2027-03-31'), private.funding_payments_made('daily', date '2026-11-23', date '2026-11-20')],
+  array[46, 2, 1, 1, 0, 1, 1, 2, 0],
+  'payments made: business days (46 by Feb 1); whole weeks (2 by Dec 7, 1 by Dec 6); whole two-week spans; month k once the funded day plus k months is reached (none by Feb 27, one on Feb 28, still one on Mar 30, two on Mar 31); none before funding');
 select is(pg_temp.paid('est', date '2027-02-01'),
   '{"basis": "estimate", "as_of": "2026-11-23", "lender": "Harbor Capital", "paid_bp": 3407, "paid_cents": 2760000, "balance_cents": 8100000, "payback_cents": 8100000}',
   'the estimate on Feb 1, 2027: 46 payments, $27,600 of $81,000, 3407 bp');
@@ -257,12 +257,14 @@ reset role;
 
 -- ---------------------------------------------------------------- Funding HQ's Renewals (§10.2)
 
+create temp table est as select (pg_temp.paid('h_est', (select today from fx)) -> 'paid_bp') as bp;
+grant select on est to authenticated;
 select pg_temp.as('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.hq(), '["h_back", "h_conf", "h_est"]',
   'today''s list keeps the files due; one whose renewal deal is open, and one whose funding is paid off, have left it; one whose renewal deal was lost is back');
 select is((select jsonb_object_agg(r ->> 'name', jsonb_build_array(r -> 'basis', r -> 'paid_bp', r -> 'confirmed_on'))
            from jsonb_array_elements(public.funding_hq_route((select k from fx)) #> '{needs,renewals}') r where r ->> 'name' in ('h_est', 'h_conf')),
-  jsonb_build_object('h_est', jsonb_build_array('estimate', (pg_temp.paid('h_est', (select today from fx)) -> 'paid_bp'), null),
+  jsonb_build_object('h_est', jsonb_build_array('estimate', (select bp from est), null),
                      'h_conf', jsonb_build_array('confirmed', 6100, (select today - 2 from fx))),
   'each row says how far it is paid down and whether that is the estimate or the lender''s figure (and since when)');
 
