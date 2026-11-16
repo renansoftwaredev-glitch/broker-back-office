@@ -5,11 +5,12 @@
 // at its next tick (within the minute); when neither can go, the assigned member (the sender) gets F's task "Send the client: An update on
 // your file". The deal's timeline shows the message once sent. Any member who reaches the client may send it.
 import { z } from "zod";
+import { contentCheck } from "@/lib/automation/content";
 import type { Json } from "@/lib/database.types";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { dayWords } from "@/lib/format";
 import { isItemKey } from "@/lib/funding/items";
-import { CLIENT_TEMPLATES, queueClientMessage } from "@/lib/funding/templates";
+import { CLIENT_TEMPLATES, messageProblems, queueClientMessage } from "@/lib/funding/templates";
 import { attempt, begin, dbFailure, fail, isDay, recordId, requiredText } from "./common";
 import type { ActionResult } from "./result";
 
@@ -44,12 +45,33 @@ const APPROVED_TEMPLATES = ["documents_missing", "stip_requested", "offer_ready"
   "fee_agreement_ready", "owner_sign_ready", "renewal_ready", "growth_steps"] as const;
 type Approved = (typeof APPROVED_TEMPLATES)[number];
 
+// Task F2-G (C568): the send's own checks on the typed growth steps, said before anything is queued; at send a refused one became the
+// staff task in silence. The claims check (messageProblems, as the send runs it), then the content gate of a marketing email (contentCheck
+// on the steps: the template's own words pass it).
+const CONTENT_WORDS = {
+  REG_Z_TERM: "Take out the payment terms, such as an amount a month or a number of payments: an email about other funding cannot carry them.",
+  REVENUE_PROMISE: "Take out the promise of results: an email about other funding cannot carry it.",
+  CARD_NUMBER: "Take out the card or Social Security number: no email may carry one.",
+} as const;
+function stepsProblem(steps: string): string | null {
+  const claim = messageProblems("growth_steps", { steps })[0];
+  if (claim) return claim;
+  const checked = contentCheck(steps, { channel: "email", purpose: "marketing", firstSms: false, businessName: "" });
+  return checked.ok ? null : CONTENT_WORDS[checked.code];
+}
+
 // The values a template takes, typed by a person or a screen and checked here (the database checks the owner again); every other template
 // takes none. growth_steps: the steps as the card words them, and the recheck day, which the email says in words ("Mar 1, 2027").
 const TEMPLATE_VALUES: Partial<Record<Approved, z.ZodType>> = {
   owner_sign_ready: z.strictObject({ contact_id: recordId("Choose the owner") }),
   growth_steps: z.strictObject({
-    steps: requiredText("Add the steps", 800),
+    steps: requiredText("Add the steps", 800)
+      // F2-G: the stored values hold at most 2,000 bytes (client_messages_values check), so the steps at most 1,500 of them
+      .refine((steps) => new TextEncoder().encode(steps).length <= 1500, "These steps are too long for one email. Shorten them or take one out.")
+      .superRefine((steps, ctx) => {
+        const problem = stepsProblem(steps);
+        if (problem) ctx.addIssue({ code: "custom", message: problem });
+      }),
     when: z.string({ error: "Use a date" }).refine(isDay, "Use a date").transform(dayWords),
   }),
 };

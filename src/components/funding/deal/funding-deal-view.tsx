@@ -11,6 +11,7 @@ import { type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, revie
 import { ReviewPanel } from "@/components/funding/deal/review-panel";
 import { FileSoFar } from "@/components/funding/deal/file-so-far";
 import { FundingDeal, type PhaseView } from "@/components/funding/deal/funding-deal";
+import { GrowthCard } from "@/components/funding/deal/growth-card";
 import { Panel, Status } from "@/components/funding/deal/node";
 import { type CardSubmission, OfferCards } from "@/components/funding/deal/offer-cards";
 import { Figure, More } from "@/components/funding/deal/phase";
@@ -27,8 +28,10 @@ import { buttonVariants } from "@/components/ui/button";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
 import { dayIn, dayWords } from "@/lib/format";
 import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
-import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
+import { CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
+import { growthSteps } from "@/lib/funding/gaps";
 import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
+import type { LenderForMatch } from "@/lib/funding/match";
 import { MONEY_WORDS } from "@/lib/funding/money";
 import { missingItems, submissionEnded } from "@/lib/funding/missing";
 import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
@@ -98,7 +101,7 @@ export function FundingDealView(p: {
   links: { id: number; created_at: string; state: string; document_requests: LinkRequest[] }[];
   grants: (GrantRow & { captured_at: string })[] | null; // null: no vault (never on a funding deal)
   hub: boolean;
-  lenders: { id: number; name: string; criteria?: { product: string; required_items: string[] }[] }[];
+  lenders: LenderForMatch[]; // the client's lenders with their criteria rows (the page's loadDealLenders)
   submissions: LoadedSubmission[]; // newest first
   funding: FundingExtra | null;
   submissionRows: SubmissionRow[]; // the same, as the submissions panel shows them
@@ -569,6 +572,26 @@ export function FundingDealView(p: {
     },
   };
 
+  // F2-G (spec §11): the growth card, on a lost or funded business funding file with the lender hub. The gaps are worked out here from the
+  // rows the page loaded; the card loads the rest itself
+  const today = localDate(p.now, timeZone);
+  const { open: openIds, declined: declinedIds } = submissionLenderIds(p.submissions);
+  const growthFacts = dealFacts(custom, openIds, declinedIds);
+  const growth = p.pipeline.key === "business_funding" && (p.deal.status === "lost" || p.deal.status === "won") && p.match && (
+    <GrowthCard
+      ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
+      business={p.business}
+      funded={p.deal.status === "won"}
+      result={growthSteps(growthFacts, p.lenders, today)}
+      noProduct={growthFacts.product === null}
+      today={today}
+      timeZone={timeZone}
+      canVault={!!x?.canVault}
+      to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email } : null}
+      footer={x?.footer ?? null}
+    />
+  );
+
   const metaLine = [
     p.pipeline.name,
     ...(p.deal.name !== title ? [p.deal.name] : []),
@@ -635,9 +658,9 @@ export function FundingDealView(p: {
         programs: `/clients/${clientId}/funding/programs`,
       }}
       missing={
-        // while the deal is open: a funded or lost file asks nothing more (fix round 1, M6)
-        band &&
-        p.deal.status === "open" && (
+        // while the deal is open: a funded or lost file asks nothing more (fix round 1, M6); a lost or funded business funding file shows
+        // what would get it funded, or more, instead (F2-G)
+        band && p.deal.status === "open" ? (
           <MissingBand
             heading={band.heading}
             cards={band.cards}
@@ -649,6 +672,8 @@ export function FundingDealView(p: {
             footer={x?.footer ?? null}
             ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
           />
+        ) : (
+          growth
         )
       }
       current={current}
