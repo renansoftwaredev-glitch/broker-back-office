@@ -207,7 +207,8 @@ test.describe.serial("the typed demo chat", () => {
     await say(page, "how much to fix a furnace?", FEE);
     await expect(log(page)).not.toContainText(LINES.urgentOffer);
     await say(page, "are you a robot?", LINES.ai(BUSINESS));
-    await say(page, "Can someone come look at my water heater next week?", /I have \w+day at \d/); // DS-8: code reads the times for a visit line
+    // DS-8: code reads the times for a visit line; spokenTime adds the date once a slot is 6 or more days away ("Monday, November 23 at 8 AM")
+    await say(page, "Can someone come look at my water heater next week?", /I have \w+day(, \w+ \d{1,2})? at \d/);
     await say(page, "I'd like a tune-up on my AC", "Sure, I can help with that.");
     await expect(log(page)).not.toContainText(LINES.urgentOffer); // the sales script's booking lines (C514)
 
