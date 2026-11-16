@@ -132,6 +132,7 @@ export const MONEY_WORDS = {
   returned: "Returned after repayment",
   recordPayout: "Record the payout",
   amountReceived: "Total received so far",
+  amountReceivedHint: "The whole amount the lender has paid on this commission, not only this payment.",
   receivedOn: "Received on",
   savePayout: "Save the payout",
   payoutSaved: "Payout recorded.",

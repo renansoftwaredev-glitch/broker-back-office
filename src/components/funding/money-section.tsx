@@ -290,7 +290,14 @@ function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label={MONEY_WORDS.amountReceived} id={`${p}amount`} inputMode="decimal" autoComplete="off" error={fieldErrors.received ?? null} />
+        <TextField
+          label={MONEY_WORDS.amountReceived}
+          id={`${p}amount`}
+          inputMode="decimal"
+          autoComplete="off"
+          hint={MONEY_WORDS.amountReceivedHint}
+          error={fieldErrors.received ?? null}
+        />
         <TextField label={MONEY_WORDS.receivedOn} id={`${p}on`} type="date" defaultValue={today} error={fieldErrors.received_on ?? null} />
       </div>
       <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
