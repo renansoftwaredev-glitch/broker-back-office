@@ -3,8 +3,10 @@
 --  * public.submission_package is re-created from its newest body (20261010061300_submissions_fixes.sql), keeping its signature,
 --    security definer, search_path '' and every guard, with its revoke and grant restated. After package_check, which locks the deal row
 --    (for update, the lock order of its other callers), a lender that already has a submission on the deal whose status is not closed
---    (declined, funded, withdrawn: the stacking rule's list, CLOSED_STATUSES in src/lib/funding/deal-facts.ts) is refused with CR042. The
---    second press waits on the lock and then sees the first one's package.
+--    (declined, funded, withdrawn: the stacking rule's list, CLOSED_STATUSES in src/lib/funding/deal-facts.ts) is refused with CR042. A
+--    card package (as package_check decides it: a card product, or a deal marked card_product) is keyed on the lender and its issuer
+--    (submissions.issuer), since a card lender gets one package per issuer and card (fix round 1, EN892); every other product on the
+--    lender alone. The second press waits on the lock and then sees the first one's package.
 
 create or replace function public.submission_package(p_opportunity_id bigint, p_lender_id bigint, p_product text, p_issuer text, p_channel text,
   p_stacking_ack boolean) returns bigint
@@ -14,6 +16,7 @@ declare
   v_client_id bigint;
   v_check jsonb;
   v_stacking boolean;
+  v_card boolean;
   v_id bigint;
 begin
   select o.client_id into v_client_id from public.opportunities o where o.id = p_opportunity_id;
@@ -25,10 +28,14 @@ begin
   if not (v_check -> 'ok')::boolean then
     raise exception 'The package check did not pass. Open the deal to see what is missing.' using errcode = 'CR022';
   end if;
-  -- C572: under the deal lock, so a press at the same moment sees this one's package
+  -- C572: under the deal lock, so a press at the same moment sees this one's package; a card package per issuer, as package_check's v_card
+  select p_product in ('Business credit card', '0% card') or coalesce(o.custom -> 'card_product' = 'true'::jsonb, false)
+    into v_card
+  from public.opportunities o where o.id = p_opportunity_id;
   if exists (select 1 from public.submissions s
              where s.client_id = v_client_id and s.opportunity_id = p_opportunity_id and s.lender_id = p_lender_id
-               and s.status not in ('declined', 'funded', 'withdrawn')) then
+               and s.status not in ('declined', 'funded', 'withdrawn')
+               and (not v_card or s.issuer is not distinct from nullif(btrim(p_issuer), ''))) then
     raise exception 'This lender already has a package open on this deal. Find it in its row.' using errcode = 'CR042';
   end if;
 

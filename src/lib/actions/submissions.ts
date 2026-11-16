@@ -11,7 +11,8 @@ import type { ActionResult } from "./result";
 
 // Packaging a funding deal for a lender and recording it as sent (Funding Task 24, spec §5.4, §5.5). The database decides: package_check
 // names what is missing (each also a task on the deal), submission_package refuses a package the check does not pass, or a stacking
-// situation without the acknowledgement (CR022), and submission_mark_sent runs the check again at the send. Nothing here sends anything
+// situation without the acknowledgement (CR022), and a lender whose package is already open on the deal, for a card the same issuer's
+// (CR042, C572), and submission_mark_sent runs the check again at the send. Nothing here sends anything
 // to a lender: the person submits on the lender's portal or from their own mailbox, then marks it submitted. Each needs the lender hub on
 // the client's plan (plans spec §9.4: requireModule, PL001).
 
@@ -112,13 +113,15 @@ export async function packageSubmissions(input: {
     const clientId = await fundingOnly(supabase, data);
     if (clientId !== null) await requireModule(clientId, "lender_hub");
     // fix round 1 (EN890, I1): a lender with a submission open on this deal gets no second package; read once before the press, and
-    // submission_package refuses one under its deal lock too (C572, CR042), for two presses at the same moment
-    const { data: existing, error } = await supabase.from("submissions").select("lender_id, status").eq("opportunity_id", data.opportunity_id);
+    // submission_package refuses one under its deal lock too (C572, CR042), for two presses at the same moment. A card package is one per
+    // issuer and card (Q-1 fix round 1, EN892), so for a card a lender's open package counts only for its own issuer.
+    const { data: existing, error } = await supabase.from("submissions").select("lender_id, issuer, status").eq("opportunity_id", data.opportunity_id);
     if (error) throw dbFailure(error, "read the deal's submissions");
-    const open = new Set((existing ?? []).filter((s) => !CLOSED_STATUSES.includes(s.status)).map((s) => s.lender_id));
+    const card = CARD_PRODUCTS.includes(data.product) || data.card === true;
+    const open = (existing ?? []).filter((s) => !CLOSED_STATUSES.includes(s.status));
     const results: PressResult[] = [];
     for (const l of data.lenders) {
-      if (open.has(l.lender_id)) {
+      if (open.some((s) => s.lender_id === l.lender_id && (!card || s.issuer === l.issuer))) {
         results.push({ lender_id: l.lender_id, id: null, problems: [SEND_WORDS.alreadyOpen], why: "open" });
         continue;
       }
