@@ -11,6 +11,10 @@ import { readiness } from "@/lib/funding/readiness";
 import { messageProblems, renderTemplate } from "@/lib/funding/templates";
 
 const TODAY = "2026-11-15";
+// every figure a rule can find missing, as the card names it (EN888 2)
+const MISSING_ALL = ["months in business", "monthly revenue", "monthly deposits", "average daily balance", "bounced payments in the last 90 days",
+  "days with the bank balance below zero in the last 90 days", "current advances", "business type", "state", "industry", "whether a bankruptcy is open",
+  "amount asked for", "credit range"];
 const criteria = (o: Partial<Criteria> = {}): Criteria => ({
   bankruptcy_rule: null, client_id: 1, created_at: "2026-10-09T00:00:00Z", required_items: [], entity_types: null, excluded_industries: null, excluded_states: null,
   hard_pull_when: null, id: 1, lender_id: 1, max_amount_cents: null, max_dti_bp: null, max_negative_days_90d: null, max_nsfs_90d: null,
@@ -119,21 +123,50 @@ test("I2: an old file's months come from the day the business started (the deal 
 });
 
 test("I1: met only when every lender's every rule holds; a figure not on the deal, or a state or industry excluded, is not met", () => {
-  expect(growthSteps(deal({ open_bankruptcy: false }), [lender(1, { min_months: 6 })], TODAY)).toEqual({ entered: true, of: 1, steps: [], met: true, missing: false, excluded: false });
-  // a rule the file has no value for is no gap, but the file does not meet it either
+  const nothing = { missing: [], excluded: 0, scoreInRange: false };
+  expect(growthSteps(deal({ open_bankruptcy: false }), [lender(1, { min_months: 6 })], TODAY)).toEqual({ entered: true, of: 1, steps: [], met: true, ...nothing });
+  // a rule the file has no value for is no gap, but the file does not meet it either: named in plain words, in the rules' order
   const missing = growthSteps(deal({ credit_range: null, months_in_business: null }), [lender(1, { min_score: 650, min_months: 12 })], TODAY);
-  expect(missing).toEqual({ entered: true, of: 1, steps: [], met: false, missing: true, excluded: false });
-  // every lender excludes the business's state or industry: no step, not met
+  expect(missing).toEqual({ entered: true, of: 1, steps: [], met: false, ...nothing, missing: ["months in business", "credit range"] });
+  // every lender excludes the business's state or industry: no step, not met, counted
   const excluded = growthSteps(deal(), [lender(1, { excluded_states: ["FL"] }), lender(2, { excluded_industries: ["plumbing"] })], TODAY);
-  expect(excluded).toEqual({ entered: true, of: 2, steps: [], met: false, missing: false, excluded: true });
+  expect(excluded).toEqual({ entered: true, of: 2, steps: [], met: false, ...nothing, excluded: 2 });
   // a step also leaves it unmet
-  expect(growthSteps(deal(), [lender(1, { min_months: 12 })], TODAY)).toMatchObject({ met: false, missing: false, excluded: false });
-  expect(GROWTH_WORDS.missing).toBe("Some figures lenders ask about are not on this deal yet. Add them in Edit deal.");
-  expect(GROWTH_WORDS.excluded).toBe("The lenders you work with do not fund this business's state or industry.");
+  expect(growthSteps(deal(), [lender(1, { min_months: 12 })], TODAY)).toMatchObject({ met: false, ...nothing });
+});
+
+test("EN888 1: some lenders exclude the state or industry: they are counted, and met is worked out over the others", () => {
+  const ls = [lender(1, { excluded_states: ["FL"] }), lender(2, { min_months: 6 }), lender(3, { min_avg_deposits_cents: 1_000_000 })];
+  expect(growthSteps(deal({ open_bankruptcy: false }), ls, TODAY)).toEqual({ entered: true, of: 3, steps: [], met: true, missing: [], excluded: 1, scoreInRange: false });
+  // one of the others still has a gap: not met
+  expect(growthSteps(deal(), [...ls, lender(4, { min_months: 12 })], TODAY)).toMatchObject({ met: false, excluded: 1 });
+  expect(GROWTH_WORDS.excluded(1, 3)).toBe("1 of 3 lenders you work with do not fund this business's state or industry.");
+  expect(GROWTH_WORDS.metOthers).toBe("This business meets every requirement the other lenders you work with have entered.");
+});
+
+test("EN888 2: the missing note names what is missing, each once; a score inside the stated range is its own line", () => {
+  const ls = [lender(1, { min_avg_deposits_cents: 1_000_000, min_score: 650, min_monthly_revenue_cents: 1_000_000, min_annual_revenue_cents: 9_000_000 })];
+  const result = growthSteps(deal({ avg_monthly_deposits_cents: null, credit_range: null, monthly_revenue_cents: null }), ls, TODAY);
+  expect(result.missing).toEqual(["monthly revenue", "monthly deposits", "credit range"]); // the yearly figure is read from the monthly one
+  expect(GROWTH_WORDS.missing(["monthly deposits", "credit range"])).toBe("Not on this deal yet: monthly deposits, credit range. Add them in Edit deal.");
+  // a credit range the pack does not know counts as missing too
+  expect(growthSteps(deal({ credit_range: "about 640" }), [lender(1, { min_score: 650 })], TODAY).missing).toEqual(["credit range"]);
+  // a lender's minimum inside the stated range (600-649 for a 620 minimum): not missing, its own line, not met
+  const inRange = growthSteps(deal({ open_bankruptcy: false }), [lender(1, { min_score: 620 })], TODAY);
+  expect(inRange).toEqual({ entered: true, of: 1, steps: [], met: false, missing: [], excluded: 0, scoreInRange: true });
+  expect(GROWTH_WORDS.scoreInRange).toBe("A lender's minimum credit score falls inside the range the client gave, so only the exact score can tell.");
+  // every rule's missing figure in plain words
+  const every = lender(1, {
+    min_months: 12, min_monthly_revenue_cents: 1, min_avg_deposits_cents: 1, min_avg_daily_balance_cents: 1, max_nsfs_90d: 1, max_negative_days_90d: 1, max_positions: 1,
+    entity_types: ["LLC"], excluded_states: ["CA"], excluded_industries: ["Cannabis"], bankruptcy_rule: "no_open", max_amount_cents: 1, min_score: 650,
+  });
+  const blank = deal({ months_in_business: null, monthly_revenue_cents: null, avg_monthly_deposits_cents: null, avg_daily_balance_cents: null, nsfs_90d: null, negative_days_90d: null,
+    positions: null, entity_type: null, state: null, industry: null, open_bankruptcy: null, amount_cents: null, credit_range: null });
+  expect(growthSteps(blank, [every], TODAY).missing).toEqual(MISSING_ALL);
 });
 
 test("the empty line: no lender you work with has entered requirements for the deal's product", () => {
-  expect(growthSteps(deal(), [], TODAY)).toEqual({ entered: false, of: 0, steps: [], met: false, missing: false, excluded: false });
+  expect(growthSteps(deal(), [], TODAY)).toEqual({ entered: false, of: 0, steps: [], met: false, missing: [], excluded: 0, scoreInRange: false });
   expect(growthSteps(deal(), [lender(1, { min_score: 700, product: "Term loan" })], TODAY).entered).toBe(false);
   expect(growthSteps(deal({ product: null }), [lender(1, { min_score: 700 })], TODAY).entered).toBe(false);
   expect(GROWTH_WORDS.none).toBe("No lender you work with has entered its requirements yet, so there is nothing to compare. Add them on each lender's page.");
@@ -177,7 +210,7 @@ const EVERY_LINE = [
   businessCreditLine(BLOCKED_ALL)!,
 ];
 const CARD_WORDS = [GROWTH_WORDS.title("Brightline Plumbing", false), GROWTH_WORDS.title("Brightline Plumbing", true), GROWTH_WORDS.lead, GROWTH_WORDS.none,
-  GROWTH_WORDS.met, GROWTH_WORDS.missing, GROWTH_WORDS.excluded, GROWTH_WORDS.noProduct, GROWTH_WORDS.noProductFunded, GROWTH_WORDS.openCredit,
+  GROWTH_WORDS.met, GROWTH_WORDS.metOthers, GROWTH_WORDS.missing(MISSING_ALL), GROWTH_WORDS.excluded(1, 3), GROWTH_WORDS.scoreInRange, GROWTH_WORDS.noProduct, GROWTH_WORDS.noProductFunded, GROWTH_WORDS.openCredit,
   GROWTH_WORDS.openChecklist, GROWTH_WORDS.noEmail("Dana"), GROWTH_WORDS.email("Dana"), GROWTH_WORDS.recheck("2027-03-01"), GROWTH_WORDS.task("Brightline Plumbing")];
 
 test("plain words only: no industry jargon in any line or in the card", () => {

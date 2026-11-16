@@ -159,6 +159,8 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
 
   test("Recheck on a day: the deal owner's task, due that day at 9:00 in the client's zone", async () => {
     const card = await open(deals.lost);
+    // EN888 3: the email's task for its day is on the deal, so a new visit does not offer it again
+    await expect(card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` })).toBeDisabled();
     const day = addMonths(today, 4);
     await card.getByLabel("Check again on").fill(day);
     await card.getByRole("button", { name: `Recheck on ${dayWords(day)}` }).click();
@@ -185,6 +187,7 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     await expect(dialog).toBeHidden();
     await expect(card.getByRole("status")).toHaveText(`Sent the steps to Dana. The task "Recheck Brightline Plumbing LLC (Demo) for funding", due ${dayWords(sixMonths)}, is already added.`);
     expect(localQuery(`select id from public.tasks where opportunity_id = ${deals.again}`)).toHaveLength(1);
+    await expect((await open(deals.again)).getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` })).toBeDisabled(); // a new visit too
     expect(localQuery(`select id from public.client_messages where opportunity_id = ${deals.again} and template = 'growth_steps'`)).toHaveLength(1);
   });
 
