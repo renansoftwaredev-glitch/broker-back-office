@@ -681,7 +681,7 @@ export function FundingDealView(p: {
             business={p.clientName}
             footer={x?.footer ?? null}
             ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
-            demo={p.growth.demo}
+            copyLink={p.growth.demo || !p.hub} // EN904: no client email goes on a demo client or without the lender hub
           />
         ) : (
           growth

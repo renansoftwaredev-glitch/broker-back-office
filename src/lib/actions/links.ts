@@ -15,6 +15,7 @@ import { LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
 import { documentLinkPath, issueDocumentLink } from "@/lib/vault/link";
 import { newLinkToken } from "@/lib/proposals/token";
 import { getDemoClient } from "@/lib/data/load";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -337,11 +338,13 @@ export async function revokeAuthorization(input: { id: number; note: string }): 
 
 const dealOnly = z.object({ opportunity_id: recordId(), copy: z.boolean().optional() });
 
-// A token of its own for an open link of the deal, shown once (a token row, so any link sent before keeps working); on a demo client only,
-// which sends nothing (G5): the person opens the client's page themselves (spec §16).
-const DEMO_ONLY = "Copy link is for demo clients. Send the email instead.";
+// A token of its own for an open link of the deal, shown once (a token row, so any link sent before keeps working); only where no client
+// email can go: a demo client, which sends nothing (G5, spec §16), or (EN904) a client without the lender hub, whose emails to clients the
+// approval refuses (client_message_approve). The person sends the link from their own email or phone, or opens it themselves.
+const COPY_REFUSED = "Copy link is for demo clients and clients without the lender hub. Send the email instead.";
+const copyAllowed = async (clientId: number) => (await getDemoClient(clientId)) || !(await moduleOn(clientId, "lender_hub"));
 async function copyPath(clientId: number, linkId: number): Promise<string> {
-  if (!(await getDemoClient(clientId))) throw fail(DEMO_ONLY);
+  if (!(await copyAllowed(clientId))) throw fail(COPY_REFUSED);
   const { token, hash } = newLinkToken();
   const { error } = await scopedDb(createAdminSupabase(), clientId).rpc("link_token_add", { p_link_id: linkId, p_token_hash: hash, p_reason: "staff" });
   if (error) throw dbFailure(error, "make a link to copy");
@@ -351,18 +354,18 @@ async function copyPath(clientId: number, linkId: number): Promise<string> {
 /**
  * The Missing band's Ask (funding F-2 spec §5.2 (b)): any member asks the deal's own contact to sign the fee agreement (fee_agreement_ask:
  * exactly its request on the deal's newest open link, or a link of its own); the Send dialog then approves fee_agreement_ready. With
- * `copy` (a demo client), the link's path instead, shown once.
+ * `copy` (a demo client, or EN904 one without the lender hub), the link's path instead, shown once.
  */
 export async function askFeeAgreement(input: { opportunity_id: number; copy?: boolean }): Promise<ActionResult<{ link: string | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(dealOnly, input);
-    // EN901 (M11): Copy link is a demo client's only, checked before anything is asked
+    // EN901 (M11): Copy link's rule (a demo client, or EN904 no lender hub), checked before anything is asked
     let clientId: number | null = null;
     if (data.copy) {
       const { data: deal, error: readError } = await supabase.from("opportunities").select("client_id").eq("id", data.opportunity_id).maybeSingle();
       if (readError) throw dbFailure(readError, "read the deal");
       if (!deal) throw fail("Deal not found.");
-      if (!(await getDemoClient(deal.client_id))) throw fail(DEMO_ONLY);
+      if (!(await copyAllowed(deal.client_id))) throw fail(COPY_REFUSED);
       clientId = deal.client_id;
     }
     const { data: linkId, error } = await supabase.rpc("fee_agreement_ask", { p_opportunity_id: data.opportunity_id });

@@ -34,9 +34,10 @@ type Sending =
 // the reminders on day 1, 3 and 7, on by default. Send is the person's approval: the database queues the email (client_message_approve)
 // and the engine sends it with the link's own token. A refusal (FN003, FN010, "already sent") shows in the dialog in its own words.
 // F2-B (§5.2 (b), §5.4): the fee agreement's card has the one button Ask Dana, for any member: the Send dialog shows fee_agreement_ready
-// (no reminders: the approval takes them with documents only), and Send asks the agreement on the deal's link, then approves the email. On a
-// demo client, which sends nothing, Ask Dana makes the link and shows its one-time Copy link instead (§16).
-export function MissingBand({ heading, cards, askAll, requests, stips, to, business, footer, ids, demo = false }: {
+// (no reminders: the approval takes them with documents only), and Send asks the agreement on the deal's link, then approves the email.
+// Where no client email can go (`copyLink`: a demo client, §16, or EN904 one without the lender hub), Ask Dana asks the agreement and shows
+// its link once with Copy link and the message to send from your own email or phone, filled from fee_agreement_ready.
+export function MissingBand({ heading, cards, askAll, requests, stips, to, business, footer, ids, copyLink = false }: {
   heading: string;
   cards: BandCard[];
   askAll: AskAll | null; // the catalogue items not asked yet
@@ -46,7 +47,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
   business: string; // the client's name, as the email says it
   footer: string | null; // the funding footer the email ends with; null: no business address yet
   ids: { client: number; contact: number | null; opportunity: number };
-  demo?: boolean; // a demo client: no email goes, so the agreement's Ask shows its link to copy
+  copyLink?: boolean; // no client email can go here (a demo client, or no lender hub): the agreement's Ask shows its link to copy
 }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -55,7 +56,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
-  const [copy, setCopy] = useState<string | null>(null); // F2-B: the agreement's link on a demo client, shown once
+  const [copy, setCopy] = useState<string | null>(null); // F2-B: the agreement's link where no email can go, shown once
   const who = to?.first || "the client";
 
   const card = sending?.kind === "card" ? sending.card : null;
@@ -151,7 +152,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
     }
   }
 
-  // F2-B: on a demo client the agreement's Ask makes its link and shows it to copy, once, in place of the email (G5)
+  // F2-B: where no email can go, the agreement's Ask makes its link and shows it to copy, once, in place of the email (G5; EN904)
   async function copyAgreement() {
     setBusy(true);
     setStatus("");
@@ -195,7 +196,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
       </p>
       {copy && (
         <div className="mt-3">
-          <LinkShownOnce path={copy} message={null} />
+          <LinkShownOnce path={copy} message={(url) => renderTemplate("fee_agreement_ready", { first_name: to?.first || "there", business, link: url }).body} />
         </div>
       )}
       <ul aria-label="Missing items" className="mt-3 grid grid-cols-3 gap-3 max-xl:grid-cols-2 max-md:grid-cols-1">
@@ -209,7 +210,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
                 aria-label={`Ask ${who} to sign the fee agreement`}
                 disabled={busy}
                 className="mt-auto self-start max-md:h-11 max-md:w-full"
-                onClick={() => (demo ? void copyAgreement() : open({ kind: "agreement" }))}
+                onClick={() => (copyLink ? void copyAgreement() : open({ kind: "agreement" }))}
               >
                 <Send aria-hidden="true" />
                 {`Ask ${who}`}
