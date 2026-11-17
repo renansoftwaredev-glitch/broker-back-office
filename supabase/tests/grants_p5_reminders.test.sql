@@ -184,7 +184,7 @@ select is((select schedule || ' ' || command from cron.job where jobname = 'gran
 select set_config('request.jwt.claims', '', true); -- the runs below carry no JWT, as cron's do
 set local role service_role;
 select is(grant_ops_daily(pg_temp.t0()),
-  '{"deadline": 4, "deadline_changed": 1, "milestone_due": 1, "milestone_overdue": 2, "checklist_missing": 1, "document_expires": 1, "version_waiting": 2}'::jsonb,
+  '{"deadline": 4, "deadline_changed": 1, "milestone_due": 1, "milestone_overdue": 2, "checklist_missing": 1, "document_expires": 1, "version_waiting": 2, "client_approval_waiting": 0}'::jsonb,
   'T0: the counts per notice kind');
 reset role;
 
@@ -255,14 +255,14 @@ insert into ids select 'n_t0', count(*) from pg_temp.reminders();
 insert into ids select 'r_t0', sum(repeats) from pg_temp.reminders();
 set local role service_role;
 select is(grant_ops_daily(pg_temp.t0('1 hour')),
-  '{"deadline": 0, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 0, "checklist_missing": 0, "document_expires": 0, "version_waiting": 0}'::jsonb,
+  '{"deadline": 0, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 0, "checklist_missing": 0, "document_expires": 0, "version_waiting": 0, "client_approval_waiting": 0}'::jsonb,
   'a second run the same day sends nothing');
 reset role;
 select is(array[(select count(*) from pg_temp.reminders()), (select sum(repeats) from pg_temp.reminders())],
   array[pg_temp.id('n_t0'), pg_temp.id('r_t0')], 'no new row and no repeat counted: a notice already sent is left as it is');
 set local role service_role;
 select is(grant_ops_daily(pg_temp.t0('1 day')),
-  '{"deadline": 0, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 0, "checklist_missing": 0, "document_expires": 0, "version_waiting": 0}'::jsonb,
+  '{"deadline": 0, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 0, "checklist_missing": 0, "document_expires": 0, "version_waiting": 0, "client_approval_waiting": 0}'::jsonb,
   'the next day adds nothing: 13 days out is still the 14-day notice, the overdue task''s week is the same, the checklist''s week too, and '
   || 'the expiring document and the waiting version are told once');
 reset role;
@@ -275,7 +275,7 @@ select is((select array[count(*), sum(repeats)] from pg_temp.reminders()), array
 update grant_applications set lead_user_id = '88888888-8888-8888-8888-888888888888' where id = pg_temp.id('app_fx');
 set local role service_role;
 select is(grant_ops_daily(pg_temp.t0('7 days')),
-  '{"deadline": 4, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 5, "checklist_missing": 1, "document_expires": 0, "version_waiting": 0}'::jsonb,
+  '{"deadline": 4, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 5, "checklist_missing": 1, "document_expires": 0, "version_waiting": 0, "client_approval_waiting": 0}'::jsonb,
   'T0 + 7 days: the counts per notice kind');
 reset role;
 select is(pg_temp.told('gops:task_overdue:' || pg_temp.task('m_over') || ':%:1:%'),

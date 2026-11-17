@@ -364,6 +364,13 @@ insert into grant_package_items (client_id, workspace_id, application_id, title,
 insert into grant_application_versions (client_id, workspace_id, application_id, version_no, source, grant_document_id, file_name, test_data)
   select distinct on (a.client_id) a.client_id, a.workspace_id, a.id, 1, 'outside_upload', g.vault_document_id, 'business-document-1.pdf', false
   from grant_applications a join grant_documents g on g.workspace_id = a.workspace_id order by a.client_id, a.id, g.id;
+-- Task 7: a client's decision on each of those versions (written by grant_client_approval_record and grant_client_approval_revoke only)
+insert into grant_client_approvals (client_id, workspace_id, application_id, version_id, decision, approver_contact_id, approver_name,
+                                    authority_confirmed, method, fingerprint_approved, statement_version, client_decided_at, client_decided_tz,
+                                    test_data)
+  select v.client_id, v.workspace_id, v.application_id, v.id, 'changes_requested', coalesce(w.primary_contact_id, 1), 'Approver', false, 'phone',
+         repeat('a', 64), 'p5-approval-1', now(), 'UTC', false
+  from grant_application_versions v join grant_workspaces w on w.id = v.workspace_id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
