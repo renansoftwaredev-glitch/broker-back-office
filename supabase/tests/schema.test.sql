@@ -166,6 +166,7 @@ select is(
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only, the service role included
                                  'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only, the service role included
                                  'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only, the service role included
+                                 'grant_research_runs', -- grants P3 Task 21: written by grant_research_run_add only, the service role included
                                  'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements', 'grant_requirement_reviews', -- grants Task 13: written by grant_opportunity_upsert and the agency's grant_opportunity_* and grant_requirement_* functions only, the service role included
                                  'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
                                  'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
@@ -205,6 +206,7 @@ select is(
                                  'appointment_statuses', -- R5d-4: a client's own statuses and names, written by its definers only
                                  'appointments') -- R5a-3 (C181, fix round 1 I1): members change appointments only through the calendar functions
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+              when c.relname = 'grant_research_cache' then '' -- grants P3 Task 21: no privilege for any role; grant_research_cache_get and _put reach it
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries',
                                  'grant_jobs') -- grants Task 5: the job queue, the service role's only (members read codes through grant_job_status)
                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'

@@ -2533,6 +2533,64 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_research_cache": {
+                  Row: {
+                    "cache_key": string,"created_at": string,"hits": number,"id": number,"output": NonNullable<Json>,"research_run_id": number | null,"step": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cache_key": string,"created_at"?: string,"hits"?: number,"id"?: never,"output": NonNullable<Json>,"research_run_id"?: number | null,"step": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "cache_key"?: string,"created_at"?: string,"hits"?: number,"id"?: never,"output"?: NonNullable<Json>,"research_run_id"?: number | null,"step"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_research_cache_research_run_id_fkey"
+      columns: ["research_run_id"]
+isOneToOne: false
+      referencedRelation: "grant_research_runs"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_research_runs": {
+                  Row: {
+                    "application_id": number | null,"brief_id": number | null,"client_id": number,"cost_microcents": number,"created_at": string,"dropped_unclear": number,"dropped_unsupported": number,"error_code": string | null,"id": number,"input_tokens": number,"model": string | null,"opportunity_id": number | null,"outcome": string,"output_tokens": number,"prompt_version": string,"source_hash": string | null,"step": string,"updated_at": string,"workflow": string,"workspace_id": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id"?: number | null,"brief_id"?: number | null,"client_id": number,"cost_microcents"?: number,"created_at"?: string,"dropped_unclear"?: number,"dropped_unsupported"?: number,"error_code"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"opportunity_id"?: number | null,"outcome": string,"output_tokens"?: number,"prompt_version": string,"source_hash"?: string | null,"step": string,"updated_at"?: string,"workflow": string,"workspace_id"?: number | null
+                  }
+                  Update: {
+                    "application_id"?: number | null,"brief_id"?: number | null,"client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"dropped_unclear"?: number,"dropped_unsupported"?: number,"error_code"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"opportunity_id"?: number | null,"outcome"?: string,"output_tokens"?: number,"prompt_version"?: string,"source_hash"?: string | null,"step"?: string,"updated_at"?: string,"workflow"?: string,"workspace_id"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_research_runs_application_id_fkey"
+      columns: ["application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_research_runs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_research_runs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_research_runs_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_retention_assignments": {
                   Row: {
                     "application_id": number | null,"client_id": number,"created_at": string,"event_date": string | null,"id": number,"policy_id": number,"set_by": string | null,"updated_at": string,"vault_document_id": number | null,"workspace_id": number
@@ -6623,6 +6681,15 @@ isOneToOne: false
 { Args: { "p_id": number }; Returns: undefined
                            },
 "grant_requirement_review_save":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_research_cache_get":
+{ Args: { "p_key": string }; Returns: Json
+                           },
+"grant_research_cache_put":
+{ Args: { "p_key": string,"p_output": Json,"p_run_id": number,"p_step": string }; Returns: undefined
+                           },
+"grant_research_run_add":
 { Args: { "p": Json }; Returns: number
                            },
 "grant_retention_assign":

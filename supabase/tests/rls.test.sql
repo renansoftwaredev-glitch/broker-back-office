@@ -357,6 +357,8 @@ insert into grant_settings (agency_id) select id from agencies;
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
 -- grants Task 7: a run on each linked document (written by grant_ai_run_add only)
 insert into grant_ai_runs (client_id, workspace_id, document_id, outcome) select client_id, workspace_id, vault_document_id, 'ok' from grant_documents;
+-- grants P3 Task 21: a research run for each client (written by grant_research_run_add only; the cache has no privilege and no policy)
+insert into grant_research_runs (client_id, workflow, step, prompt_version, outcome) select id, 'source_extract', 'extract', 'v1', 'ok' from clients;
 -- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
 insert into grant_retention_assignments (client_id, workspace_id, policy_id)
   select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
@@ -472,7 +474,7 @@ set local role authenticated;
 select is(
   pg_temp.visible_tables(),
   (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public'
-     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs')), -- grants Task 5: the service role's queue
+     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue; grants P3 Task 21: the research cache
   'member with MFA sees rows in every public table (but the partner portal''s service-only tables, Task 94a, and grant_jobs)');
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
@@ -499,7 +501,7 @@ select is(
                                                      'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: public awards (a link by its grant's rule), no client_id
                                                      'grant_ai_use_rules', -- grants P3 Task 15: a funder's (shared) or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
-                                                     'grant_jobs')), -- grants Task 5: the service role's queue (members read codes through grant_job_status)
+                                                     'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -694,7 +696,7 @@ select is(
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and not exists (select 1 from pg_policies p
                      where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')
-     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs')),
+     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache')),
   0::bigint, 'every public table has a select policy (but the partner portal''s links, sessions and tries, Task 94a, and grant_jobs, grants Task 5: no privilege, no policy)');
 select is(
   (select count(*) from pg_class c
@@ -738,6 +740,7 @@ select is(
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only
                                  'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only
                                  'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only
+                                 'grant_research_runs', -- grants P3 Task 21: written by grant_research_run_add only
                                  'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
                                  'grant_requirement_reviews', -- grants Task 13: written by the service role and the grant_opportunity_* and grant_requirement_* functions only
                                  'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
@@ -747,7 +750,7 @@ select is(
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
-              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
+              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')

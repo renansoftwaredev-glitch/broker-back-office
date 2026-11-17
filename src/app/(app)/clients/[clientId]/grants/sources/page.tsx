@@ -14,7 +14,7 @@ import { Chip } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { formatCount, formatDateTime, plural } from "@/lib/format";
-import { costWords } from "@/lib/grants/costs";
+import { costWords, workflowWords } from "@/lib/grants/costs";
 import { loadFunderAiRules, loadSourcesView, type SourceView } from "@/lib/grants/data";
 import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
 import { attentionCount, errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
@@ -147,14 +147,15 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const supabase = await createServerSupabase();
-  const [{ sources, failedJobs, costs, policy, operator }, aiRules] = await Promise.all([
-    loadSourcesView(supabase, client.id, client.agency_id),
+  const [{ sources, failedJobs, costs, workflowCosts, policy, operator }, aiRules] = await Promise.all([
+    loadSourcesView(supabase, client.id, client.agency_id, admin),
     loadFunderAiRules(supabase),
   ]);
   const ruleTarget = { funders: aiRules.funders };
   const mayChange = () => operator;
   const attention = attentionCount(sources);
   const total = costs.reduce((sum, c) => sum + c.microcents, 0);
+  const workflowTotal = workflowCosts.reduce((sum, c) => sum + c.costMicrocents, 0);
   const failures = groupFailures(failedJobs);
 
   return (
@@ -230,6 +231,29 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
               ]}
             />
             <p className="meta tabular-nums">Total {costWords(total)}</p>
+          </>
+        )}
+      </Section>
+
+      <Section id="ai-cost-workflow" title="AI cost by workflow">
+        <p className="text-sm text-muted-foreground">Research, strategy and document reading for this client account since the 1st of the month (UTC), by kind of work. This counts against the account&apos;s monthly AI limit.</p>
+        {workflowCosts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No AI work was done this month.</p>
+        ) : (
+          <>
+            <DataList
+              bare
+              className="rounded-lg border"
+              caption="AI cost this month by workflow"
+              rows={workflowCosts}
+              rowKey={(c) => c.workflow}
+              columns={[
+                { header: "Workflow", phone: "title", className: "[overflow-wrap:anywhere]", cell: (c) => <span className="font-medium">{workflowWords(c.workflow)}</span> },
+                { header: "Runs", phone: "meta", num: true, unit: (c) => (c.runs === 1 ? "run" : "runs"), cell: (c) => formatCount(c.runs) },
+                { header: "Cost", phone: "aside", num: true, cell: (c) => costWords(c.costMicrocents) },
+              ]}
+            />
+            <p className="meta tabular-nums">Total {costWords(workflowTotal)}</p>
           </>
         )}
       </Section>

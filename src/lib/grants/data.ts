@@ -7,7 +7,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
 import { computePatterns } from "./awards/patterns";
 import { chunked } from "./bulk";
-import { loadMonthCosts } from "./costs";
+import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
@@ -552,13 +552,15 @@ const keySet = (value: string | undefined) => (value?.trim() ?? "") !== "";
 // admins only: the page checks the role before calling this, and grant_sources and grant_failed_jobs refuse anyone else. `operator`: the
 // caller owns the platform's own agency (public.is_platform_owner(), as Agency HQ's System health), the one person who can take the setup
 // steps (ruling T24-d); every other owner or admin sees no setup.
-export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number) {
+// `isAdmin`: whether the caller is an owner or admin of the client's agency; with false no cost row is read or returned (Phase 3 Task 21, spec §14).
+export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number, isAdmin: boolean) {
   const keys: Readonly<Record<string, boolean>> = {
     grants_gov: keySet(process.env.SIMPLER_GRANTS_API_KEY),
     sam_listings: keySet(process.env.SAM_API_KEY),
     // shortcut: FAC_API_KEY is not read (always "Not set") while no connector uses it (spec §20 item 4); read it here with its connector
   };
-  const [sources, counts, failedJobs, costs, workspaces, policy, operator] = await Promise.all([
+  const onlyAdmin = <T,>(load: () => Promise<T[]>): Promise<T[]> => (isAdmin ? load() : Promise.resolve([]));
+  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator] = await Promise.all([
     supabase
       .from("grant_sources")
       .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note")
@@ -566,7 +568,8 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
       .then((r) => rows(r, "load the grant sources")),
     supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
     supabase.rpc("grant_failed_jobs", { p_client_id: clientId }).then((r) => rows(r, "load the failed grant jobs")),
-    loadMonthCosts(supabase, clientId),
+    onlyAdmin(() => loadMonthCosts(supabase, clientId)),
+    onlyAdmin(() => loadResearchCosts(supabase, clientId, monthKey(new Date()))),
     loadWorkspaceNames(supabase, clientId),
     loadUnscannedPolicy(supabase, agencyId),
     supabase.rpc("is_platform_owner").then(({ data, error }) => {
@@ -587,6 +590,7 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     })),
     failedJobs: failedJobs as FailedJobRow[], // finished_at and last_error_code: null for a job that never ran (the generated types say string)
     costs: costs.map((c) => ({ ...c, company: company.get(c.workspaceId) ?? "" })),
+    workflowCosts,
     policy,
     operator,
   };

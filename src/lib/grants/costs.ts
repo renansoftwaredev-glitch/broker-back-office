@@ -32,3 +32,44 @@ export async function loadMonthCosts(supabase: Supabase, clientId: number, now =
   );
   return costByWorkspace(runs);
 }
+
+export type WorkflowCost = { workflow: string; runs: number; costMicrocents: number };
+
+/** "2026-11": the calendar month in UTC. */
+export const monthKey = (now: Date) => now.toISOString().slice(0, 7);
+
+const WORKFLOW_WORDS: Readonly<Record<string, string>> = {
+  document_facts: "Reading customer documents",
+  source_extract: "Reading official documents",
+  support_check: "Checking statements against sources",
+  profile_infer: "Drafting a funder profile",
+  strategy_brief: "Strategy briefs",
+};
+export const workflowWords = (workflow: string) => WORKFLOW_WORDS[workflow] ?? workflow;
+
+/**
+ * This month's runs of the client's research (grant_research_runs) and document reading (grant_ai_runs) by workflow, the costliest first,
+ * through row-level security (owners and admins only: any other role reads no row). `month` is "YYYY-MM", UTC.
+ */
+export async function loadResearchCosts(supabase: Supabase, clientId: number, month: string): Promise<WorkflowCost[]> {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+  if (!m) throw new Error(`The month must be YYYY-MM, not ${month}`);
+  const from = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
+  const to = new Date(Date.UTC(Number(m[1]), Number(m[2]), 1));
+  const [research, documents] = await Promise.all(
+    (["grant_research_runs", "grant_ai_runs"] as const).map((table) =>
+      allRows(
+        (a, b) => supabase.from(table).select("workflow, cost_microcents").eq("client_id", clientId).gte("created_at", from.toISOString()).lt("created_at", to.toISOString()).order("id").range(a, b),
+        "load this month's AI runs by workflow",
+      ),
+    ),
+  );
+  const by = new Map<string, WorkflowCost>();
+  for (const r of [...(research ?? []), ...(documents ?? [])]) {
+    const w = by.get(r.workflow) ?? { workflow: r.workflow, runs: 0, costMicrocents: 0 };
+    w.runs += 1;
+    w.costMicrocents += Number(r.cost_microcents);
+    by.set(r.workflow, w);
+  }
+  return [...by.values()].sort((a, b) => b.costMicrocents - a.costMicrocents || a.workflow.localeCompare(b.workflow, "en"));
+}
