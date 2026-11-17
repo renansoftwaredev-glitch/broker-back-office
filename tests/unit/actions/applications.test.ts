@@ -72,3 +72,11 @@ test("a send refused because an older request may not be voided says so and remo
   expect(storage.removed).toEqual([[PATH]]);
   expect(fake.all("rpc.signing_issue_token")).toEqual([]); // nothing emailed
 });
+
+// F2-H (Should fix 3): a demo client sends nothing, so the press says the demo words and makes nothing ("tried again within the hour" never)
+test("F2-H: a demo client's Send the application to sign is refused in the demo words before anything is made", async () => {
+  fake.ok("rpc.client_is_demo", true);
+  expect(await sendApplicationToSign({ opportunity_id: 21 })).toEqual({ ok: false, error: "This is a typed demo client, so no calls or messages go out." });
+  expect(fake.all("rpc.funding_application_send")).toEqual([]);
+  expect(storage.uploaded).toEqual([]);
+});

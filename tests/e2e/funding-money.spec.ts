@@ -28,7 +28,7 @@ const emails = { owner: "e2e-money-owner@example.com", staff: "e2e-money-staff@e
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
 let clientId = 0;
-const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, none: 0, other: 0, late: 0, advances: 0 };
+const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, none: 0, other: 0, late: 0, advances: 0, chosen: 0 };
 const SHOTS_D = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f2-d"; // Task F2-D's: never staged
 let otherId = 0;
 let today = "";
@@ -563,6 +563,38 @@ test.describe.serial("money on the deal", () => {
     await expect(rows).toHaveCount(2);
     await expect(card.getByRole("list", { name: ADVANCE_WORDS.title })).not.toContainText("Cedar Funding");
     await expect(card.getByRole("status")).toHaveText("Cedar Funding is removed.");
+  });
+
+  // F2-H (Must fix 3): the client's choice is the one record: before Closing the headline says to move the file there, and Move works; at
+  // Closing, Mark funded opens with the chosen lender and its amounts, and sets that submission to funded; nobody marks it accepted
+  test("F2-H: the client's choice opens Mark funded; the headline never says Move at Closing", async () => {
+    const lender = await lenderId();
+    deals.chosen = await seedClosingDeal(clientId, { name: "Bakery chosen", product: "Merchant cash advance", ownerEmail: emails.owner, company: "Acme Bakery Seven LLC", lenderId: lender, status: "offer" });
+    await storeFundingConfirmation(clientId, deals.chosen);
+    localQuery(
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_every, lender_fees_cents, no_disclosure_reason, published_at, client_choice, chosen_at)
+       select s.client_id, s.opportunity_id, s.id, 5000000, 4850000, 6500000, 50000, 'daily', 0, 'no_state_rule', now(), 'accepted', now() from public.submissions s where s.opportunity_id = ${deals.chosen} returning id`,
+    );
+    localQuery(`update public.opportunities o set stage_id = s.id from public.pipeline_stages s where o.id = ${deals.chosen} and s.pipeline_id = o.pipeline_id and s.key = 'decisions_in' returning o.id`);
+    const page = await dealPage("owner", deals.chosen);
+    const headline = page.getByRole("heading", { level: 2, name: `Robin chose ${EXAMPLE}. Move the file to Closing next.` });
+    await expect(headline).toBeVisible();
+    await (await openMoveForm(page)).getByLabel("Move to stage").selectOption({ label: "Closing" });
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Move to another stage" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Closing.");
+    await dealPage("owner", deals.chosen);
+    await expect(page.getByRole("heading", { level: 2, name: `Robin chose ${EXAMPLE}. Mark funded when the money lands.` })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Mark funded", exact: true })).toHaveAttribute("href", "#panel-funded");
+    await expect(page.getByText(MONEY_WORDS.waitAccepted)).toHaveCount(0);
+    const form = await openMarkFunded(page);
+    await expect(form.getByLabel(MONEY_WORDS.funded, { exact: true })).toHaveValue("50000.00"); // the chosen offer's amounts
+    await expect(form.getByLabel(MONEY_WORDS.net, { exact: true })).toHaveValue("48500.00");
+    await axe(page);
+    await form.getByRole("button", { name: MONEY_WORDS.mark }).click();
+    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toBeFocused();
+    expect(localQuery(`select s.status, o.status as deal from public.submissions s join public.opportunities o on o.id = s.opportunity_id where s.opportunity_id = ${deals.chosen}`)).toEqual([
+      { status: "funded", deal: "won" },
+    ]);
   });
 
   // Task 36 (FR60, concern 3): the deal page's won stage and Mark funded follow the client's pack, not the pipeline's key

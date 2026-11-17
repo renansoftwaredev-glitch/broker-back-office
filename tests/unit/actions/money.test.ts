@@ -79,7 +79,7 @@ describe("markFunded", () => {
 
   test("the database's 22023 sentences are shown exactly as they come back", async () => {
     for (const message of [
-      "Record the lender's acceptance first: the client chose the offer, and the submission is marked accepted.",
+      "Record the client's choice first: Mark funded opens once the client has chosen this lender's offer.",
       "This deal is already marked funded with other figures.",
       "Mark funded is for deals in a funding pipeline.",
     ]) {
@@ -435,6 +435,15 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
     expect(markFundedState({ ...at, submissions: [{ lender_id: 5, status: "offer" }] })).toMatchObject({ state: "waiting" });
   });
 
+  // F2-H (Must fix 3): the client's choice is the one record; nobody has to mark the submission accepted too
+  test("the client's choice opens Mark funded, with the chosen lender preselected and its amounts", () => {
+    const chosen = { amount_cents: 5_000_000, net_disbursed_cents: 4_850_000, client_choice: "accepted" };
+    const state = markFundedState({ ...at, submissions: [{ lender_id: 6, status: "offer", offers: [chosen] }, { lender_id: 5, status: "offer", offers: [{ ...chosen, client_choice: null }] }] });
+    expect(state).toEqual({ state: "form", lenders: [{ id: 6, name: "Sample Funding (Demo)" }], preselected: 6, prefill: { funded: "50000.00", net: "48500.00" } });
+    // undone, the choice is gone and Mark funded waits again: nothing else to undo
+    expect(markFundedState({ ...at, submissions: [{ lender_id: 6, status: "offer", offers: [{ ...chosen, client_choice: null }] }] }).state).toBe("waiting");
+  });
+
   test("a deal never submitted picks from every lender that is not offboarded", () => {
     const state = markFundedState({ ...at, submissions: [] });
     expect(state).toMatchObject({ state: "form", preselected: null });
@@ -525,7 +534,7 @@ describe("MarkFundedForm", () => {
   // Task 98-3e: the form is the deal header's Mark funded panel; while it waits, the deal's Details say why (the page renders the sentence)
   test("submissions with none accepted: the form is not offered, and the sentence the page shows says why", () => {
     const text = textOf(form({ state: "waiting" }));
-    expect(MONEY_WORDS.waitAccepted).toBe("Mark funded opens once the client has chosen an offer and the submission is marked accepted.");
+    expect(MONEY_WORDS.waitAccepted).toBe("Mark funded opens once the client has chosen an offer.");
     expect(claimProblems(MONEY_WORDS.waitAccepted)).toEqual([]);
     expect(text).not.toContain(MONEY_WORDS.fundedOn);
     expect(claimProblems(textOf(form({})))).toEqual([]);

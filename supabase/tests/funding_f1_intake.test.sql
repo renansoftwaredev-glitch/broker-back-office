@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(197);
+select plan(200);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -54,6 +54,8 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
   where k.first_name in ('Dee', 'tw1', 'tw2');
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
   select o.client_id, o.contact_id, o.id, sha256(convert_to('own-' || o.name, 'UTF8')), now() + interval '14 days' from opportunities o;
+-- F2-H (Should fix 4): each is the applicant's link, which asks for the application (the one the submit continues)
+insert into document_requests (client_id, link_id, kind, position, title) select client_id, id, 'application', 32, 'Review and sign' from document_links;
 -- kim's stored SSN (sealed bytes stand-ins)
 insert into vault_values (client_id, contact_id, kind, last4, received_on) select client_id, id, 'ssn', '1111', current_date - 30 from contacts where first_name = 'Kim';
 insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version) select client_id, id, '\x01', '\x0a', 'v1' from vault_values;
@@ -345,6 +347,8 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   join pipeline_stages s on s.pipeline_id = p.id and s.key = 'docs_needed' where k.first_name in ('Tia', 'Uma');
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, revoked_at)
   select o.client_id, o.contact_id, o.id, pg_temp.h('own-Tia-file'), now() + interval '14 days', now() from opportunities o where o.name = 'Tia-file';
+insert into document_requests (client_id, link_id, kind, position, title)
+  select l.client_id, l.id, 'application', 1, 'Review and sign' from document_links l where l.token_hash = pg_temp.h('own-Tia-file'); -- the applicant's link
 set local role service_role;
 select is(pg_temp.submit('tia@example.test', 'tok-tia'), 'email', 'I-2: a file whose only link is turned off: Check your email, as always');
 select is(pg_temp.submit('uma@example.test', 'tok-uma'), 'email', 'I-2: a file that never had a link: Check your email');
@@ -378,6 +382,30 @@ select is((select count(*)::int from tasks t join opportunities o on o.id = t.op
   'R-m1: and no "its link is turned off" task, since none of his links is');
 select is((select concat_ws(':', l.source, l.revoked_at is null, pg_temp.queued(l.id)) from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Uma-file'),
   'staff:t:application_continue:system:' || (select id from contacts where first_name = 'Uma'), 'a file that never had a link gets one (a staff file stays one), and the continue email');
+-- F2-H (Should fix 4): Fay's file has only a link that asks the fee agreement (fee_agreement_ask's own): the submit makes the application's link
+-- and continues there, so the fee-only link never takes the application's place; a turned-off fee-only link is not the application's either
+insert into contacts (client_id, first_name, last_name, email) select fx.f, v.fn, 'Fee', v.em from fx, (values ('Fay', 'fay@example.test'), ('Gus', 'gus@example.test')) v (fn, em);
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select k.client_id, p.id, s.id, k.id, k.first_name || '-file' from contacts k join pipelines p on p.client_id = k.client_id and p.key = 'business_funding'
+  join pipeline_stages s on s.pipeline_id = p.id and s.key = 'docs_needed' where k.first_name in ('Fay', 'Gus');
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, revoked_at)
+  select o.client_id, o.contact_id, o.id, pg_temp.h('fee-' || o.name), now() + interval '14 days', case o.name when 'Gus-file' then now() end
+  from opportunities o where o.name in ('Fay-file', 'Gus-file');
+insert into document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
+  select l.client_id, l.id, 'authorization', 1, 'Fee agreement', 'fee_terms', private.fee_agreement_text_id(l.client_id), private.fee_agreement_terms()
+  from document_links l where l.token_hash in (pg_temp.h('fee-Fay-file'), pg_temp.h('fee-Gus-file'));
+set local role service_role;
+select is(pg_temp.submit('fay@example.test', 'tok-fay') || pg_temp.submit('gus@example.test', 'tok-gus'), 'emailemail', 'F2-H: Fay and Gus apply on files with a fee-only link');
+reset role;
+select is((select string_agg(concat_ws(':', l.source, l.token_hash = pg_temp.h('fee-Fay-file'), coalesce(pg_temp.queued(l.id), '-'),
+                                       (select string_agg(r.kind, ',' order by r.position) from document_requests r where r.link_id = l.id)), ' | ' order by l.id)
+           from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Fay-file'),
+  'staff:t:-:authorization | staff:f:application_continue:system:' || (select id from contacts where first_name = 'Fay') || ':details,document,document,authorization,authorization,authorization,application',
+  'F2-H: Fay''s fee-only link is left as it is; a link of the application''s own gets the continue email');
+select is((select count(*)::int from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Gus-file' and l.revoked_at is null
+             and exists (select 1 from document_requests r where r.link_id = l.id and r.kind = 'application'))
+          || ':' || (select count(*)::int from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Gus-file' and t.engine_key like 'intake_link_off:%'),
+  '1:0', 'F2-H: a turned-off fee-only link is not the application''s turned off: Gus gets the application''s link, no "turned off" task');
 
 -- ---------------------------------------------------------------- tokens (I2, R3)
 
@@ -648,8 +676,6 @@ select is(coalesce((select string_agg(concat_ws(':', c.channel, c.purpose, c.sta
            where k.email = 'yon@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), ''), '', 'R2-m1: neither Max''s nor Yon''s boxes are confirmed');
 select is((select count(*)::int from private.funding_intake_held_consents h join contacts k on k.id = h.contact_id where k.email = 'moved@example.test'), 3, 'R2-m1: Max''s boxes stay held');
 
-reset role;
-insert into document_requests (client_id, link_id, kind, position, title) select f, dee_link, 'application', 32, 'Review and sign' from fx;
 set local role service_role;
 select lives_ok($$select public.link_application_answers(f, pg_temp.h('tok-pushed'), 2, '{"legal_name": "Typed Other Name LLC", "entity_type": "LLC", "industry": "Bakery",
   "state": "FL", "started": "2020-01", "monthly_sales_cents": 1, "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "750 and up", "owners": []}') from fx$$, 'step 2 on a contact with a company');

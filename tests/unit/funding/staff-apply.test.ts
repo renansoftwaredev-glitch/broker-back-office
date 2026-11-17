@@ -22,7 +22,6 @@ const VALUES: StaffValues = {
   state: "FL",
   started: "2023-08",
   monthly_sales: "$90,000",
-  existing_advances: "1",
   credit_range: "700-749",
   amount: "60,000",
   use_of_funds: "A second van",
@@ -52,7 +51,6 @@ describe("what the staff form saves", () => {
           business_started_on: "2023-08-01",
           months_in_business: 39,
           monthly_revenue_stated: "90000.00",
-          existing_advances: 1,
           credit_range_stated: "700-749",
           amount_requested: "60000.00",
           use_of_funds: "A second van",
@@ -86,13 +84,13 @@ describe("each lender in or out, from the answers so far", () => {
       amount_cents: 6_000_000,
       months_in_business: 39,
       monthly_revenue_cents: 9_000_000,
-      positions: 1,
+      positions: null, // F2-H: staff are not asked the count; the deal's advances card holds the rows
       entity_type: "LLC",
       state: "FL",
       industry: "Plumbing",
       credit_range: "700-749",
     });
-    expect(staffFacts({ ...VALUES, monthly_sales: "", started: "", existing_advances: "" }, TODAY)).toMatchObject({ monthly_revenue_cents: null, months_in_business: null, positions: null });
+    expect(staffFacts({ ...VALUES, monthly_sales: "", started: "" }, TODAY)).toMatchObject({ monthly_revenue_cents: null, months_in_business: null, positions: null });
   });
 
   test("a lender whose minimum sales the answer misses is out, with that rule in the matcher's words", () => {

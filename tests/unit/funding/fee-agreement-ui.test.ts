@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 // F2-B fix round 1 (EN901): the staff and portal parts of the fee agreement, in a DOM, pressed as a person presses them: the Apply phase's Copy
 // link on a demo client (M13), Mark funded's warning (M6), and the Sign stop's "Full name" (M9) and its focus once signed (M10).
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock("@/lib/actions/links", () => ({ askFeeAgreement: vi.fn(), copyApplicantLink: vi.fn(), createDocumentLink: vi.fn() }));
+vi.mock("@/lib/actions/links", () => ({ askFeeAgreement: vi.fn(), askApplication: vi.fn(), createDocumentLink: vi.fn() }));
 vi.mock("@/lib/actions/client-messages", () => ({ approveClientMessage: vi.fn() }));
 vi.mock("@/lib/actions/offers", () => ({ askClientForStips: vi.fn() }));
 vi.mock("@/lib/actions/money", () => ({ markFunded: vi.fn() }));
@@ -17,7 +17,7 @@ import { ApplicantLinkCopy } from "@/components/funding/deal/applicant-link-copy
 import { MissingBand } from "@/components/funding/deal/missing-band";
 import { FeeAgreementSign } from "@/components/funding/fee-agreement-sign";
 import { MarkFundedForm } from "@/components/funding/mark-funded-form";
-import { askFeeAgreement, copyApplicantLink } from "@/lib/actions/links";
+import { askApplication, askFeeAgreement } from "@/lib/actions/links";
 import { stillApplying } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { noFeeWarning } from "@/lib/funding/money";
@@ -25,7 +25,7 @@ import { noFeeWarning } from "@/lib/funding/money";
 let root: Root | null = null;
 let host: HTMLElement;
 beforeEach(() => {
-  vi.mocked(copyApplicantLink).mockReset();
+  vi.mocked(askApplication).mockReset();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
@@ -45,20 +45,20 @@ async function type(field: HTMLInputElement, value: string) {
 }
 
 test("M13: the Apply phase's Copy link on a demo client: Get the link, then the applicant's link shown once with Copy link", async () => {
-  vi.mocked(copyApplicantLink).mockResolvedValueOnce({ ok: true, data: { link: `/d/${"t".repeat(43)}` } });
-  await draw(createElement(ApplicantLinkCopy, { opportunityId: 21, first: "Dana" }));
+  vi.mocked(askApplication).mockResolvedValueOnce({ ok: true, data: { link: `/d/${"t".repeat(43)}` } });
+  await draw(createElement(ApplicantLinkCopy, { opportunityId: 21, first: "Dana", business: "Trifecta Funding" }));
   expect(host.textContent).toContain("This is a demo client, so no email goes. Open Dana's application with its link.");
   await act(async () => button("Get the link").click());
-  expect(copyApplicantLink).toHaveBeenCalledWith({ opportunity_id: 21 });
+  expect(askApplication).toHaveBeenCalledWith({ opportunity_id: 21, copy: true }); // F2-H: made now when the file has none
   expect(host.querySelector<HTMLInputElement>("input[readonly]")!.value).toBe(`${window.location.origin}/d/${"t".repeat(43)}`);
   expect(button("Copy link")).toBeTruthy();
 });
 
 test("M13: a refusal of Get the link is said in its own words", async () => {
-  vi.mocked(copyApplicantLink).mockResolvedValueOnce({ ok: false, error: "No open link of this file asks for the application." });
-  await draw(createElement(ApplicantLinkCopy, { opportunityId: 21, first: "Dana" }));
+  vi.mocked(askApplication).mockResolvedValueOnce({ ok: false, error: "The application is sent on an open business funding file." });
+  await draw(createElement(ApplicantLinkCopy, { opportunityId: 21, first: "Dana", business: "Trifecta Funding" }));
   await act(async () => button("Get the link").click());
-  expect(host.querySelector('[role="status"]')!.textContent).toBe("No open link of this file asks for the application.");
+  expect(host.querySelector('[role="status"]')!.textContent).toBe("The application is sent on an open business funding file.");
 });
 
 test("M6: Mark funded warns, in the form, when no fee consent is in force", async () => {

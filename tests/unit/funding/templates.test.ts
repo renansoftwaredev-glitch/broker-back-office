@@ -137,7 +137,7 @@ const queued = { client_id: 1, contact_id: 2, opportunity_id: 3, due_at: "2026-1
 
 test("FN003: queueClientMessage refuses every template that needs the link, writing nothing (no task, no queue)", async () => {
   const linked = (Object.keys(CLIENT_TEMPLATES) as TemplateKey[]).filter((key) => CLIENT_TEMPLATES[key].body.includes("{link}") && !SYSTEM_TEMPLATES.includes(key as never));
-  expect(linked).toEqual(["documents_missing", "stip_requested", "offer_ready", "application_ready", "fee_agreement_ready", "owner_sign_ready"]);
+  expect(linked).toEqual(["documents_missing", "stip_requested", "offer_ready", "application_ready", "fee_agreement_ready", "owner_sign_ready", "lenders_consent_ready"]);
   for (const template of linked) {
     for (const contact_id of [2, null]) {
       const fake = new FakeSupabase();
@@ -171,6 +171,15 @@ test("the {link} check's template list is the templates whose body holds the lin
   const check = (sql ?? "").match(/add constraint client_messages_link_check check \(\s*template not in \(([^)]*)\)/)?.[1];
   const listed = [...(check ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
   expect(listed).toEqual((Object.keys(CLIENT_TEMPLATES) as TemplateKey[]).filter((key) => CLIENT_TEMPLATES[key].body.includes("{link}")).sort());
+});
+
+// Task F2-H (Must fix 2): the lenders' application consent, a document email with the link, no lender named in it (the page names them)
+test("lenders_consent_ready asks the client to read who the lenders are and agree, on the link", () => {
+  expect(CLIENT_TEMPLATES.lenders_consent_ready).toEqual({
+    content_class: "document",
+    subject: "Please allow us to send your application",
+    body: "Hi {first_name}, {business} would like to send your application to the lenders named on this page. Please read who they are and agree here: {link}",
+  });
 });
 
 // Task F1-2b (funding spec §15.1): the application to sign, approved by a person, in the spec's words

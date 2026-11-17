@@ -573,6 +573,10 @@ test.describe.serial("Funding HQ", () => {
        values (${clientId}, 'opportunity', 'lead_source', 'Lead source', 'dropdown', '["Phone", "Partner"]', true, 999) returning id`,
     );
     const page = await open("owner", hqPath());
+    // F2-H (Nice to have 1): the public online application's link, with Copy, for every member who reaches the client
+    const online = page.getByRole("region", { name: "Your online application" });
+    await expect(online).toContainText(/\/apply\/[a-z0-9-]+/);
+    await expect(online.getByRole("button", { name: "Copy the online application link" })).toBeVisible();
     await page.getByRole("link", { name: "New deal" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/funding/apply$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("New application");
@@ -590,8 +594,8 @@ test.describe.serial("Funding HQ", () => {
     await page.getByLabel("Month", { exact: true }).selectOption("01");
     await page.getByLabel("Year", { exact: true }).fill("2020");
     await page.getByLabel("Average monthly sales").fill("15,000");
-    // F2-C1: "Are your sales seasonal?" has a No too; this one is the open advance's
-    await page.getByRole("radiogroup", { name: LINK_COPY.advances }).getByLabel(LINK_COPY.advancesNone, { exact: true }).check();
+    // F2-H (Nice to have 2): no count of advances is asked; the deal's advances card holds the rows
+    await expect(page.getByRole("radiogroup", { name: "An open advance or business loan right now?" })).toHaveCount(0);
     await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
     await page.getByLabel("Amount", { exact: true }).fill("40,000");
     await page.getByLabel("What the money is for").fill("A new oven");
@@ -614,6 +618,14 @@ test.describe.serial("Funding HQ", () => {
         `select o.custom ->> 'lead_source' as source, (select count(*)::int from public.companies where client_id = ${clientId} and name = '${FIELD_CO}') as companies from public.opportunities o where o.id = ${made}`,
       ),
     ).toEqual([{ source: "Phone", companies: 1 }]);
+    // F2-H (Must fix 1): the phone file has the applicant's link, as the online application makes one, issued, and no advances count
+    const links = localQuery<{ source: string; issued: boolean; asks: string; count: unknown }>(
+      `select l.source, l.issued_at is not null as issued, (select string_agg(coalesce(r.authorization_kind, r.item_key, r.kind), ',' order by r.position) from public.document_requests r where r.link_id = l.id) as asks,
+              o.custom -> 'existing_advances' as count
+       from public.document_links l join public.opportunities o on o.id = l.opportunity_id where l.opportunity_id = ${made}`,
+    );
+    expect(links).toMatchObject([{ source: "staff", issued: true, count: null }]);
+    expect(links[0]!.asks).toMatch(/^details,bank_statements,owner_id,.*fee_terms,application$/); // the sharing and credit boxes ride when their texts are published
     localQuery(`delete from public.field_definitions where client_id = ${clientId} and key = 'lead_source' returning id`);
   });
 

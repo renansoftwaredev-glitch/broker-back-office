@@ -948,6 +948,14 @@ export async function seedOwnerLink(member: Member, clientId: number, dealId: nu
   return { token, linkId };
 }
 
+// F2-H: a token of the client's own for a link a staff Ask made, as the send's email adds one, so a test can act as the client on it.
+export async function linkToken(clientId: number, linkId: number): Promise<string> {
+  const { token, hash } = newLinkToken();
+  const added = await adminClient().rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: hash, p_reason: "email" });
+  if (added.error) throw added.error;
+  return token;
+}
+
 // The lender's funding confirmation on the deal, stored (service role: a row only, as the vault upload would leave it), which Mark funded
 // needs (CR025).
 export async function storeFundingConfirmation(clientId: number, dealId: number): Promise<void> {

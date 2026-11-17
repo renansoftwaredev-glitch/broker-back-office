@@ -502,7 +502,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(cards).toHaveCount(6); // F2-B: the fee agreement too
     await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
     await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
-    await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · given on the online application");
+    await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · the application's link in Apply asks for them"); // F2-H
     await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
     await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
     await band.getByRole("button", { name: "Ask Dana for these 2 items" }).click();
@@ -962,8 +962,9 @@ test.describe.serial("the funding deal page as a route", () => {
     ).toEqual([{ n: 4, link: newer }]);
   });
 
-  // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header
-  test("Apply: Send the application, from the headline to the header's panel", async () => {
+  // F1-6b (C412): Apply, not signed: the headline's action opens the Apply phase. F2-H (Must fix 1): Send the application there sends the
+  // applicant's link (application_ready, the Send dialog); the e-sign stays in the header's panel
+  test("Apply: Send the application, from the headline to the Apply phase's Send dialog", async () => {
     const page = await open("owner", deals.apply);
     await expect(page.getByRole("heading", { level: 2, name: "Application started. Dana signs next." })).toBeVisible();
     // UI-1 (EN858): one vocabulary: the header says the phase first and the stage as its detail, the move names where the deal goes in
@@ -972,8 +973,27 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByRole("button", { name: "Move to Pre-qualified", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Where this deal is" })).toHaveCount(0);
     const send = page.getByRole("region", { name: "Application started. Dana signs next." }).getByRole("link", { name: "Send the application", exact: true });
-    await expect(send).toHaveAttribute("href", "#panel-application");
+    await expect(send).toHaveAttribute("href", "#phase-apply");
     await send.click();
+    const application = page.locator("#phase-apply").getByRole("region", { name: "The application" });
+    await expect(application).toContainText("Not sent to sign yet.");
+    await application.getByRole("button", { name: "Send the application", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Send Dana the application" });
+    await expect(dialog).toContainText("Dana Whitfield · dana.whitfield@example.com");
+    await expect(dialog).toContainText(`Your application with ${CLIENT} is ready to sign`);
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(page);
+    await shot(page, "apply-send-1440");
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(application.getByRole("status").filter({ hasText: "Sent to Dana. The email goes within the minute." })).toBeVisible({ timeout: 30_000 });
+    // the applicant's link, as the online application makes one, and the email queued on it
+    expect(
+      localQuery<{ template: string; asks: boolean; issued: boolean }>(
+        `select m.template, exists (select 1 from public.document_requests r where r.link_id = l.id and r.kind = 'application') as asks, l.issued_at is not null as issued
+         from public.client_messages m join public.document_links l on l.id = m.link_id where m.opportunity_id = ${deals.apply}`,
+      ),
+    ).toEqual([{ template: "application_ready", asks: true, issued: true }]);
+    // the e-sign stays in the header's panel
     const panel = await headerPanel(page, "Send the application to sign");
     await expect(panel).toContainText("Not sent to sign yet.");
     await expect(panel.getByRole("button", { name: "Send the application to sign" })).toBeVisible();
@@ -981,6 +1001,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await axe(page);
     await shot(page, "apply-1440");
     await open("owner", deals.apply, 390);
+    await openPhase(page, "Apply");
     await noSideways(page);
     await axe(page);
     await shot(page, "apply-390");
@@ -1129,8 +1150,24 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(localQuery(`select 1 from public.document_requests r join public.document_links l on l.id = r.link_id where l.contact_id = ${luis} and r.authorization_kind = 'fee_terms'`)).toEqual([]);
     await expect(owners.getByRole("listitem").nth(1)).toContainText(`Luis Ortiz · 40% · asked ${dayWords(localDate(new Date(), "America/Chicago"))}`);
 
+    // F2-H (Should fix 2): Add an owner, as a phone file needs: a contact of the deal's company with the share, then Ask Mia works on it
+    await owners.getByText("Add an owner", { exact: true }).click();
+    await owners.getByRole("button", { name: "Add the owner" }).click();
+    await expect(owners.getByLabel("First name")).toHaveAccessibleDescription("Enter the owner's first name");
+    await owners.getByLabel("First name").fill("Mia");
+    await owners.getByLabel("Last name").fill("Lane");
+    await owners.getByLabel("Email").fill("mia.lane.owners@example.com");
+    await owners.getByLabel("Ownership (%)").fill("30");
+    await axe(page);
+    await owners.getByRole("button", { name: "Add the owner" }).click();
+    await expect(owners.getByRole("status").filter({ hasText: "Added Mia. Ask Mia from the list above." })).toBeVisible({ timeout: 30_000 });
+    await expect(owners.getByRole("listitem").filter({ hasText: "Mia Lane · 30% · not asked yet" })).toBeVisible();
+    await expect(owners.getByRole("button", { name: "Ask Mia to add their details and sign" })).toBeVisible();
+    expect(localQuery(`select custom -> 'ownership_percent' as share from public.contacts where email = 'mia.lane.owners@example.com' and company_id = ${dana!.company_id}`)).toEqual([{ share: 30 }]);
+
     await open("owner", deal, 390);
     await openPhase(page, "Apply");
+    await page.getByRole("region", { name: "Owners who sign" }).getByText("Add an owner", { exact: true }).click();
     await noSideways(page);
     await axe(page);
     await shot11(page, "f2-c2-apply-owners-390");

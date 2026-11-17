@@ -112,6 +112,7 @@ test("FN010 keeps its own words for the fee agreement and an owner's signature; 
   const own: [string, string][] = [
     ["fee_agreement_ready", "No open link of this deal asks for the fee agreement. Press Ask Dana again."],
     ["owner_sign_ready", "No open link of this deal asks Luis to sign the application. Press Ask Luis again."],
+    ["lenders_consent_ready", "No open link of this deal asks Dana to allow the lenders. Press Ask Dana again."], // F2-H
   ];
   for (const [template, words] of own) {
     fake.fail("rpc.client_message_approve", failure("FN010", words));

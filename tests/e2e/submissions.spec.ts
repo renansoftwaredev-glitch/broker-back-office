@@ -9,8 +9,8 @@ import { JOINED_WORDS, MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS, SUBMISSION_STATUS
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, openMore, openPhase, PDF, phase } from "./helpers";
 import {
-  createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal, seedFeeConsent, seedFundingLenders, seedSubmissionLenders, signedUp,
-  SUBMISSION_TEXTS,
+  createPackClient, deleteClientsNamed, deleteUserByEmail, linkToken, publishAuthorizationTexts, seedDeal, seedFeeConsent, seedFundingLenders, seedSubmissionLenders,
+  signedUp, SUBMISSION_TEXTS,
 } from "./users";
 
 // The matching panel, packaging and submit on a funding deal (Funding Task 24, spec §5.4, §5.5). This spec's own owner (with a TOTP factor
@@ -742,7 +742,7 @@ test.describe.serial("matching, packaging and submit", () => {
     });
     // Dana owns 60% and Luis Ortiz 40%; Dana signed the application, Luis has not
     const [dana] = localQuery<{ id: number; company_id: number }>(
-      `update public.contacts c set custom = '{"ownership_percent": 60}' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id, c.company_id`,
+      `update public.contacts c set custom = '{"ownership_percent": 60}', email = 'dana.whitfield@example.com' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id, c.company_id`,
     );
     localQuery(`insert into public.contacts (client_id, first_name, last_name, company_id, custom) values (${clientId}, 'Luis', 'Ortiz', ${dana!.company_id}, '{"ownership_percent": 40}') returning id`);
     const file = (name: string) =>
@@ -757,14 +757,14 @@ test.describe.serial("matching, packaging and submit", () => {
     localQuery(
       `insert into public.signing_signers (client_id, request_id, contact_id, name, email, token_hash, expires_at, status, signed_at, signed_name, method) values (${clientId}, ${request!.id}, ${dana!.id}, 'Dana Whitfield', 'dana.whitfield@example.com', sha256(convert_to('${randomUUID()}', 'UTF8')), now() + interval '20 days', 'signed', now() - interval '1 day', 'Dana Whitfield', 'typed') returning id`,
     );
-    // Dana's consents name Example Capital and Harbor, not Pinecrest (as the superuser, captured long ago: FR26 holds no delete)
+    // Dana's sharing and credit consents name Example Capital and Harbor, not Pinecrest (setup, as the superuser, captured long ago: FR26 holds
+    // no delete); F2-H: the application consent is asked with the press's own button below
     const named = `${lenders.active}, ${harbor}`;
     localQuery(
       `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
        select o.client_id, o.contact_id, o.id, k.kind, t.id, t.body_sha256, 'granted', k.scope, now() - interval '6 years'
        from public.opportunities o
-       cross join (values ('data_sharing', '{"lender_ids": [${named}]}'::jsonb), ('credit_pull', '{"pull_type": "soft", "lender_ids": [${named}]}'::jsonb),
-                          ('application', '{"opportunity_id": ${deal}, "product": "Merchant cash advance", "lender_ids": [${named}]}'::jsonb)) k (kind, scope)
+       cross join (values ('data_sharing', '{"lender_ids": [${named}]}'::jsonb), ('credit_pull', '{"pull_type": "soft", "lender_ids": [${named}]}'::jsonb)) k (kind, scope)
        join lateral (select t.id, t.body_sha256 from public.authorization_texts t where t.client_id = o.client_id and t.kind = k.kind order by t.version desc limit 1) t on true
        where o.id = ${deal} returning id`,
     );
@@ -788,7 +788,37 @@ test.describe.serial("matching, packaging and submit", () => {
     await dialog.screenshot({ path: `${PRESS_SHOTS}/press-dialog-1280.png`, animations: "disabled" });
     await packageButton(dialog).click();
 
-    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(2, 3) })).toBeFocused();
+    // F2-H (Must fix 2): no lender is packaged without Dana's application consent; one button asks for all three at once, in the Send dialog
+    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(0, 3) })).toBeFocused();
+    await expect(dialog).toContainText(`Dana has not allowed us to send the application to ${EXAMPLE}, Harbor Capital (Demo), Pinecrest Funding (Demo) yet.`);
+    await axe(staff!);
+    await dialog.getByRole("button", { name: "Ask Dana to allow these lenders" }).click();
+    const consent = staff!.getByRole("dialog", { name: "Ask Dana to allow these lenders" });
+    await expect(consent).toContainText("Dana Whitfield · dana.whitfield@example.com");
+    await expect(consent).toContainText("Please allow us to send your application");
+    expect(claimProblems(await consent.innerText())).toEqual([]);
+    await axe(staff!);
+    await consent.screenshot({ path: `${PRESS_SHOTS}/consent-ask-1280.png`, animations: "disabled" });
+    await consent.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog.getByRole("status").filter({ hasText: "Sent to Dana. The email goes within the minute. Package again once Dana agrees." })).toBeVisible({ timeout: 30_000 });
+    const [asked] = localQuery<{ id: number; link: number; names: string[]; queued: number }>(
+      `select r.id, r.link_id as link, array(select jsonb_array_elements_text(r.scope -> 'lender_names')) as names,
+              (select count(*)::int from public.client_messages m where m.link_id = r.link_id and m.template = 'lenders_consent_ready') as queued
+       from public.document_requests r join public.document_links l on l.id = r.link_id where l.opportunity_id = ${deal} and r.authorization_kind = 'application'`,
+    );
+    expect([...asked!.names].sort()).toEqual([...three].sort()); // one request names every lender; the client's page names them
+    expect(asked!.queued).toBe(1);
+    // Dana agrees on her link, in one step (the link page's Confirm my choices), then the press goes again
+    const token = await linkToken(clientId, asked!.link);
+    const agreed = await staff!.context().request.post(`/d/${token}/authorizations`, { data: { requestIds: [asked!.id], accepted: true } });
+    expect(await agreed.json()).toEqual({ agreed: [asked!.id], failed: [] });
+    await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
+    await expect(dialog).toBeHidden();
+    const repress = await press(section, three);
+    await repress.getByRole("checkbox", { name: MATCH_WORDS.acknowledge }).check();
+    await packageButton(repress).click();
+
+    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(2, 3) })).toBeFocused(); // the same dialog's name: the press's new one
     const line = (name: string) => dialog.getByRole("listitem").filter({ hasText: `${name} ·` }); // the lender's line, not a missing item that names it
     await expect(line("Harbor Capital (Demo)")).toContainText("Harbor Capital (Demo) · Lender portal");
     await expect(line(EXAMPLE)).toContainText(`${EXAMPLE} · Lender portal`);

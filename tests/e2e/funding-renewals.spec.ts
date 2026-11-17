@@ -255,6 +255,12 @@ test.describe.serial("renewals at 50% paid down", () => {
         `select o.name, s.key as stage, (o.custom ->> 'renewal_of_deal')::bigint as of, a.lender_name as lender, a.source, a.balance_cents as balance from public.opportunities o join public.pipeline_stages s on s.id = o.stage_id join public.funding_advances a on a.opportunity_id = o.id where o.id = ${renewal}`,
       ),
     ).toEqual([{ name: `Renewal: ${BUSINESS}`, stage: "new_application", of: deals.file, lender: EXAMPLE, source: "lender", balance: 3_159_000 }]);
+    // F2-H (Must fix 1): the renewal is a new application with the applicant's own link, issued, so Send the application or Copy link works
+    expect(
+      localQuery<{ asks: boolean; issued: boolean }>(
+        `select exists (select 1 from public.document_requests r where r.link_id = l.id and r.kind = 'application') as asks, l.issued_at is not null as issued from public.document_links l where l.opportunity_id = ${renewal}`,
+      ),
+    ).toEqual([{ asks: true, issued: true }]);
     await axe(page);
     await shot("renewal-deal-1440");
 

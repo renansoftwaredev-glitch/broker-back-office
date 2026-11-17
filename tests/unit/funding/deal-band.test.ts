@@ -49,7 +49,7 @@ describe("each card's line", () => {
     expect(other).toMatchObject({ id: "other:9", title: "Letter from the landlord", line: "Asked on Dana's link Nov 4, 2026 · for Bayview" });
   });
   test("the identity numbers are never asked on a staff link: no Ask, and the line says where they are given", () =>
-    expect(band([item({ key: "details", title: "Your identity numbers (secure)" })])!.cards[0]).toMatchObject({ line: "Not asked yet · given on the online application", ask: null }));
+    expect(band([item({ key: "details", title: "Your identity numbers (secure)" })])!.cards[0]).toMatchObject({ line: "Not asked yet · the application's link in Apply asks for them", ask: null }));
 });
 
 describe("what Ask and Remind send (§15.2)", () => {

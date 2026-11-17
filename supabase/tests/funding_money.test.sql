@@ -313,10 +313,10 @@ delete from clients where id = (select b from fb);
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 
 select throws_ok($$select deal_mark_funded((select offer_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000)$$, '22023',
-  'Record the lender''s acceptance first: the client chose the offer, and the submission is marked accepted.',
-  'a submission at Offer is not enough: the client''s choice and the acceptance come first');
+  'Record the client''s choice first: Mark funded opens once the client has chosen this lender''s offer.',
+  'a submission at Offer with no choice is not enough: the client''s choice comes first (F2-H: the choice alone opens it)');
 select throws_ok($$select deal_mark_funded((select deal from fx), (select l2 from fx), '2026-10-09', 5000000, 5000000)$$, '22023',
-  'Record the lender''s acceptance first: the client chose the offer, and the submission is marked accepted.',
+  'Record the client''s choice first: Mark funded opens once the client has chosen this lender''s offer.',
   'a submitted deal is funded only by the lender that accepted it');
 select throws_ok($$select deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 4850000)$$, 'CR025', null,
   'Mark funded needs the funding confirmation in the vault');
