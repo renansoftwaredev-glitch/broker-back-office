@@ -659,6 +659,25 @@ test("F2-H: askApplication's Copy link, only where no client email can go, check
   expect(fake.all("rpc.document_link_issue_token")).toEqual([]);
 });
 
+// Ruling EN938: Copy link wherever a client email can never really go: a typed demo client, a client without the lender hub, and a demo
+// agency's client (agencies.is_demo: its sends are recorded "Demo: not sent", EN283), read as EN283 reads it
+test("EN938: a demo agency's client gets the applicant's link to copy, with the lender hub on and no demo prospect", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7 });
+  fake.ok("rpc.client_is_demo", false);
+  fake.allModulesOn(7);
+  fake.ok("clients.select", { agencies: { is_demo: true } });
+  fake.ok("rpc.application_ask", 33);
+  fake.ok("rpc.link_token_add", null);
+  expect(await askApplication({ opportunity_id: 21, copy: true })).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\/[A-Za-z0-9_-]{43}$/) } });
+  expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 33, p_reason: "staff" });
+  // the agency is not the demo workspace: the email is the way, and nothing is asked
+  fake.calls.length = 0;
+  fake.ok("clients.select", { agencies: { is_demo: false } });
+  expect(await askApplication({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: COPY_REFUSED });
+  expect(fake.all("rpc.application_ask")).toEqual([]);
+});
+
 // F2-H (Must fix 2): Ask Dana to allow these lenders: one lenders_consent_ask for every lender named (a card's, one per issuer); its refusals
 // are its own plain words; Copy link as the other asks
 test("F2-H: askLenderConsent asks once for every lender, a card once per issuer", async () => {
