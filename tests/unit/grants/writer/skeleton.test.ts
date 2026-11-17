@@ -14,11 +14,10 @@ describe("buildSkeleton", () => {
     expect(s.sections.every((x) => x.required && x.sourceRefKeys.length === 1)).toBe(true);
     expect(s.sections[1]!.limit).toEqual({ kind: "words", value: 2500, refKey: "item:-1401" });
     expect(s.sections[0]!.limit).toEqual({ kind: "characters", value: 4600, refKey: "item:-1402" });
-    expect(s.sections.flatMap((x) => x.criterionRefKeys).length + s.unplacedCriteria.length).toBeGreaterThanOrEqual(3);
-    for (const x of s.sections.filter((y) => y.wordBudget)) {
-      const lim = x.limit!;
-      expect(Object.values(x.wordBudget!).reduce((a, b) => a + b, 0)).toBe(lim.kind === "words" ? lim.value : Math.floor(lim.value / 6));
-    }
+    expect(s.sections.map((x) => x.criterionRefKeys)).toEqual([[], ["item:-1408", "item:-1409"], ["item:-1410"]]);
+    expect(s.unplacedCriteria).toEqual([]);
+    expect(s.sections[1]!.wordBudget).toEqual({ "item:-1408": 1563, "item:-1409": 937 });
+    expect(s.sections.map((x) => x.wordBudget === null)).toEqual([true, false, true]);
     expect(s.attachments).toEqual(["Letter of support"]);
     expect(s.sections.map((x) => x.title)).not.toContain("Letter of support");
   });
@@ -42,7 +41,49 @@ describe("buildSkeleton", () => {
     const s = buildSkeleton(i);
     expect(s.sections.map((x) => x.title)).toEqual(["Need", "Solution"]);
     expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408", "item:-5410"]);
-    expect(s.sections[0]!.wordBudget).not.toBeNull();
+    // the parent is not a leaf: only its child counts, so one leaf means no split
+    expect(s.sections[0]!.wordBudget).toBeNull();
+  });
+  it("a parent with two children splits across the children only", () => {
+    const i = load("no-parts");
+    if (!i.packet.rubric.published) throw new Error("fixture");
+    const c = i.packet.rubric.criteria as [CriterionView, CriterionView, CriterionView];
+    c[1] = { ...c[1], value: { ...c[1].value, parent_item_id: c[0].id } };
+    c[2] = { ...c[2], value: { ...c[2].value, parent_item_id: c[0].id } };
+    const s = buildSkeleton(i);
+    expect(s.sections.map((x) => x.title)).toEqual(["Need"]);
+    expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408", "item:-5409", "item:-5410"]);
+    expect(s.sections[0]!.wordBudget).toEqual({ "item:-5409": 267, "item:-5410": 133 });
+  });
+  function withParts(names: [string, string][], criterion: string): WriterInputV1 {
+    const i = load("state-no-rubric");
+    const tpl = i.packet.requirements.instructions[0]!;
+    i.packet.requirements.instructions = names.map(([name, text], n) => ({ ...tpl, id: -9000 - n, text, value: { name } }));
+    const crit = (load("no-parts").packet.rubric as { criteria: CriterionView[] }).criteria[0]!;
+    i.packet.rubric = { published: true, criteria: [{ ...crit, id: -9100, text: criterion }] };
+    return i;
+  }
+  it("a short criterion name does not match inside a longer word", () => {
+    const s = buildSkeleton(withParts([["Plan", "Describe the plan. Funds are needed for it."], ["Team", "Describe the team."]], "Need: why it matters"));
+    expect(s.sections.flatMap((x) => x.criterionRefKeys)).toEqual([]);
+    expect(s.unplacedCriteria).toEqual(["item:-9100"]);
+  });
+  it("a whole-word match in one instruction places the criterion", () => {
+    const s = buildSkeleton(withParts([["Plan", "Describe the need and the plan."], ["Team", "Describe the team."]], "Need: why it matters"));
+    expect(s.sections.map((x) => x.criterionRefKeys)).toEqual([["item:-9100"], []]);
+  });
+  it("a criterion named by two instructions is unplaced, never in both", () => {
+    const s = buildSkeleton(withParts([["Plan", "Show the need."], ["Team", "Say why the need is real."]], "Need: why it matters"));
+    expect(s.sections.flatMap((x) => x.criterionRefKeys)).toEqual([]);
+    expect(s.unplacedCriteria).toEqual(["item:-9100"]);
+  });
+  it("an exact title wins over instruction mentions", () => {
+    const s = buildSkeleton(withParts([["Plan", "Show the need."], ["Need", "Say it."]], "Need: why it matters"));
+    expect(s.sections.map((x) => x.criterionRefKeys)).toEqual([[], ["item:-9100"]]);
+  });
+  it("duplicate titles get -2 and -3 section keys", () => {
+    const s = buildSkeleton(withParts([["Plan", "a"], ["Plan", "b"], ["Plan", "c"]], "Other: x"));
+    expect(s.sections.map((x) => x.sectionKey)).toEqual(["plan", "plan-2", "plan-3"]);
   });
   it("neither parts nor criteria: empty sections, never throws", () => {
     const i = load("no-parts");

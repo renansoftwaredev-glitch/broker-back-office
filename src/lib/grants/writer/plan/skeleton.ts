@@ -27,7 +27,10 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 // a criterion's name is the text before its colon ("Intellectual Merit: the potential ..."), else all of it
 const nameOf = (c: CriterionView) => (c.text.includes(":") ? c.text.slice(0, c.text.indexOf(":")) : c.text).trim();
 
-type Work = SkeletonSection & { text: string };
+const wordIn = (needle: string, hay: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(hay);
+
+type Work =SkeletonSection & { text: string };
 const blank = (title: string, sourceRefKeys: string[], text: string): Work => ({
   sectionKey: "", title, required: true, sourceRefKeys, criterionRefKeys: [], limit: null, wordBudget: null, text,
 });
@@ -46,9 +49,12 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
     // a top-level criterion maps to a section whose instruction names it or whose title matches its name; children follow their parent
     for (const c of top) {
       const n = fold(nameOf(c));
-      const hit = sections.filter((s) => fold(s.title) === n || (n !== "" && fold(s.text).includes(n)));
-      if (hit.length === 0) unplacedCriteria.push(key(c.id));
-      for (const s of hit) s.criterionRefKeys.push(key(c.id), ...kids(c));
+      // an exact title wins; else exactly one instruction naming it (whole words); two or more is ambiguous and a person places it
+      const exact = sections.find((s) => fold(s.title) === n);
+      const named = n === "" ? [] : sections.filter((s) => wordIn(n, fold(s.text)));
+      const hit = exact ?? (named.length === 1 ? named[0] : undefined);
+      if (hit) hit.criterionRefKeys.push(key(c.id), ...kids(c));
+      else unplacedCriteria.push(key(c.id));
     }
   } else {
     for (const c of top) {
@@ -90,10 +96,12 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
   }
 
   const points = new Map(all.map((c) => [key(c.id), c.value.points]));
+  const parents = new Set(all.map((c) => c.value.parent_item_id).filter((p) => p !== null).map((p) => key(p)));
   for (const s of sections) {
-    if (s.limit && s.limit.kind !== "pages" && s.criterionRefKeys.length >= 2) {
+    const leaves = s.criterionRefKeys.filter((k) => !parents.has(k)); // a parent's points are its children's: count the leaves only
+    if (s.limit && s.limit.kind !== "pages" && leaves.length >= 2) {
       const words = s.limit.kind === "words" ? s.limit.value : Math.floor(s.limit.value / CHARS_PER_WORD_GUIDE);
-      s.wordBudget = splitWordBudget(words, s.criterionRefKeys.map((refKey) => ({ refKey, points: points.get(refKey) ?? null })));
+      s.wordBudget = splitWordBudget(words, leaves.map((refKey) => ({ refKey, points: points.get(refKey) ?? null })));
     }
   }
 
