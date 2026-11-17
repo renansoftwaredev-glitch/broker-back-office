@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(44);
+select plan(47);
 
 -- Self-contained: every agency goes inside this transaction, and comes back at the rollback.
 do $$ begin
@@ -185,6 +185,20 @@ select pg_temp.s();
 select is(public.deal_links_handed_out(pg_temp.deal('phone')), array[(select link from phone)], 'once a token was handed out (the email, Copy link), it is');
 select pg_temp.as('22222222-2222-2222-2222-222222222222');
 select throws_ok($$select public.deal_links_handed_out(pg_temp.deal('phone'))$$, '42501', null, 'someone who does not reach the client reads none');
+reset role;
+-- fix round 2 (EN935, 2): funding_files (Funding HQ without the lender hub) counts an applicant's link only once a token of it was handed
+-- out; a staff link of documents counts from the day it was made, as before
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, created_at, source)
+  select o.client_id, o.contact_id, o.id, sha256('staff-docs'), now() + interval '14 days', now() - interval '9 days', 'staff' from opportunities o where o.name = 'pers';
+insert into document_requests (client_id, link_id, kind, position, title, class, item_key)
+  select client_id, id, 'document', 1, 'Business bank statements', 'bank_statement', 'bank_statements' from document_links where token_hash = sha256('staff-docs');
+select pg_temp.s();
+select is((select row(f.link_created_at is null, f.docs_requested)::text from funding_files() f where f.opportunity_id = pg_temp.deal('old')), '(t,0)',
+  'the applicant''s link made at the save, never handed out, is no link of the file yet');
+select is((select row(f.link_created_at = (select created_at from document_links where id = (select link from phone)), f.docs_requested)::text
+           from funding_files() f where f.opportunity_id = pg_temp.deal('phone')), '(t,2)', 'once its token was handed out, it counts from the day it was made');
+select is((select row(f.link_created_at = now() - interval '9 days', f.docs_requested)::text from funding_files() f where f.opportunity_id = pg_temp.deal('pers')),
+  '(t,1)', 'a staff link of documents counts as before');
 reset role;
 -- fix round 1 (EN933, 5): each locks the deal only after its access check
 select is((select string_agg(p.proname || ':' || (position('require_client_access' in p.prosrc) < position('for update' in p.prosrc))::text, ' | ' order by p.proname)

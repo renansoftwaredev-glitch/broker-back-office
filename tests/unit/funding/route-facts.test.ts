@@ -56,6 +56,12 @@ describe("the records (§13.3)", () => {
     expect(r({ submissions: [sub("Harbor", { status: "funded" })] }).records.accepted).toBe(true);
     expect(r({ submissions: [sub("Harbor", { status: "offer", offers: [offer({ client_choice: "accepted" })] })] }).records.accepted).toBe(true);
     expect(r({ submissions: [sub("Harbor", { status: "offer", offers: [offer({ client_choice: "declined" })] })] }).records.accepted).toBe(false);
+    // F2-H fix round 2 (EN935, 1): a choice counts only while the lender has not declined it (nor the file withdrawn from it), as Mark funded
+    for (const status of ["declined", "withdrawn"]) {
+      const declined = r({ submissions: [sub("Harbor", { status, offers: [offer({ client_choice: "accepted" })] })] });
+      expect(declined.records.accepted, status).toBe(false);
+      expect(declined.facts.chosen, status).toBeNull();
+    }
   });
 
   test("an offer published counts only while it is on the client's link", () => {
