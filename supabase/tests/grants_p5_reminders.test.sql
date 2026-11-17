@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(41);
+select plan(47);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -21,10 +21,11 @@ do $$ begin
   delete from public.grant_jobs;
 end $$;
 
--- Grant platform Phase 5 Task 5 (spec §6; rulings T1-a, T2-b, T3-b, PF-4): the daily reminders, every run with a fixed p_now. T0 is
--- 2027-02-01 12:00 UTC (07:00 in New York), the cron's hour. Fixtures (superuser; rolled back): agency 1: O owner, A admin, S1 staff and S3
+-- Grant platform Phase 5 Task 5 (spec §6; rulings T1-a, T2-b, T3-b, T5-a, T5-b, PF-4): the daily reminders, every run with a given p_now.
+-- T0 is 12:00 UTC (07:00 or 08:00 in New York, the cron's hour) 40 days from today, and every fixture date counts from it (ruling T5-b: the
+-- writers check the real clock, so no fixed date can pass). Fixtures (superuser; rolled back): agency 1: O owner, A admin, S1 staff and S3
 -- staff, both assigned to client F (funding), both on workspace Wx (Xylo Farms) until S3 is taken off it. Agency 2: O2 owner of client G
--- (Zinnia Foods, workspace Wg), which is Deleted. Every grant's deadline is stated at 17:00 New York time.
+-- (Zinnia Foods, workspace Wg), which is Deleted. Every grant's deadline is stated at 17:00 New York time unless it says otherwise.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
   ('33333333-3333-3333-3333-333333333333'), ('44444444-4444-4444-4444-444444444444'), ('88888888-8888-8888-8888-888888888888');
 insert into agencies (name) values ('agency-1'), ('agency-2');
@@ -55,6 +56,18 @@ create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns vo
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', p_aal)::text, true);
 $$;
 grant execute on function pg_temp.as_user(text, text) to authenticated;
+-- T0 and its New York date d0; ny(n, time) is that wall time in New York n days after d0; t0(i) is T0 + i; utc(at) is a key's instant
+create temp table t as
+select (date_trunc('day', now() at time zone 'UTC') + interval '40 days 12 hours') at time zone 'UTC' as t0,
+       ((date_trunc('day', now() at time zone 'UTC') + interval '40 days 12 hours') at time zone 'America/New_York')::date as d0;
+grant select on t to authenticated, service_role;
+create function pg_temp.ny(p_days int, p_time time default '17:00') returns timestamptz language sql stable as $$
+  select ((t.d0 + p_days) + p_time) at time zone 'America/New_York' from t $$;
+create function pg_temp.d(p_days int) returns date language sql stable as $$ select t.d0 + p_days from t $$;
+create function pg_temp.t0(p_after interval default '0') returns timestamptz language sql stable as $$ select t.t0 + p_after from t $$;
+create function pg_temp.utc(p_at timestamptz) returns text language sql stable as $$
+  select to_char(p_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') $$;
+grant execute on function pg_temp.ny(int, time), pg_temp.d(int), pg_temp.t0(interval), pg_temp.utc(timestamptz) to authenticated, service_role;
 -- a record with a stated deadline at p_at in New York
 create function pg_temp.rec(p_id text, p_at timestamptz, p jsonb default '{}') returns jsonb language sql stable as $$
   select jsonb_build_object('source_key', 'grants_gov', 'source_id', p_id, 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov',
@@ -81,14 +94,14 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 insert into ids select 'Wg', grant_workspace_create(g, z, cz, '{}'::uuid[]) from fx;
 reset role;
 set local role service_role;
-insert into ids select 'd14', id from grant_opportunity_upsert(pg_temp.rec('d14', '2027-02-15 22:00Z'));     -- 14 days after T0
-insert into ids select 'moved', id from grant_opportunity_upsert(pg_temp.rec('moved', '2027-03-01 22:00Z'));
-insert into ids select 'sub', id from grant_opportunity_upsert(pg_temp.rec('sub', '2027-02-04 22:00Z'));
-insert into ids select 'ms', id from grant_opportunity_upsert(pg_temp.rec('ms', '2027-04-30 21:00Z'));
-insert into ids select 'ck', id from grant_opportunity_upsert(pg_temp.rec('ck', '2027-02-11 22:00Z'));      -- 10 days after T0
+insert into ids select 'd14', id from grant_opportunity_upsert(pg_temp.rec('d14', pg_temp.ny(14)));
+insert into ids select 'moved', id from grant_opportunity_upsert(pg_temp.rec('moved', pg_temp.ny(28)));
+insert into ids select 'sub', id from grant_opportunity_upsert(pg_temp.rec('sub', pg_temp.ny(3)));
+insert into ids select 'ms', id from grant_opportunity_upsert(pg_temp.rec('ms', pg_temp.ny(88)));
+insert into ids select 'ck', id from grant_opportunity_upsert(pg_temp.rec('ck', pg_temp.ny(10)));
 reset role;
 select set_config('app.grants_seed', 'on', true); -- the seed scripts write test data
-insert into ids select 'fx', id from grant_opportunity_upsert(pg_temp.rec('fx', '2027-02-08 22:00Z',
+insert into ids select 'fx', id from grant_opportunity_upsert(pg_temp.rec('fx', pg_temp.ny(7),
   '{"data_origin": "fixture", "title": "TEST DATA: Rural business grant fx"}'));
 select set_config('app.grants_seed', '', true);
 
@@ -107,11 +120,11 @@ select grant_application_lead_set(pg_temp.id(a), u::uuid)
 
 -- milestones: one due in 2 days, one 4 days overdue (both S1's), one due on T0's day for S3; a plan counted back from the first deadline
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-insert into ids select 'm_due2', grant_milestone_add(pg_temp.id('app_ms'), 'internal', '2027-02-03 22:00Z', 'America/New_York',
+insert into ids select 'm_due2', grant_milestone_add(pg_temp.id('app_ms'), 'internal', pg_temp.ny(2), 'America/New_York',
   '44444444-4444-4444-4444-444444444444');
-insert into ids select 'm_over', grant_milestone_add(pg_temp.id('app_ms'), 'client_documents', '2027-01-28 22:00Z', 'America/New_York',
+insert into ids select 'm_over', grant_milestone_add(pg_temp.id('app_ms'), 'client_documents', pg_temp.ny(-4), 'America/New_York',
   '44444444-4444-4444-4444-444444444444');
-insert into ids select 'm_gone', grant_milestone_add(pg_temp.id('app_ms'), 'submit_by', '2027-02-01 22:00Z', 'America/New_York',
+insert into ids select 'm_gone', grant_milestone_add(pg_temp.id('app_ms'), 'submit_by', pg_temp.ny(0), 'America/New_York',
   '88888888-8888-8888-8888-888888888888');
 select grant_milestone_plan(pg_temp.id('app_moved'));
 -- S3 is taken off the workspace and still reaches the client account (Review Focus 5)
@@ -120,20 +133,20 @@ select grant_workspace_staff_set(pg_temp.id('Wx'), array['44444444-4444-4444-444
 reset role;
 -- the funder moves the deadline a week later after the dates were planned
 set local role service_role;
-select grant_opportunity_upsert(pg_temp.rec('moved', '2027-03-08 22:00Z'));
+select grant_opportunity_upsert(pg_temp.rec('moved', pg_temp.ny(35)));
 reset role;
 -- the submission is Task 9's; the stage is set past every trigger, as a fixture
 set local session_replication_role = replica;
 update grant_applications set stage = 'submitted' where id = pg_temp.id('app_sub');
 set local session_replication_role = origin;
 
--- the checklist of app_ck: a required budget still missing, and an accepted licence valid until 2027-02-05, before the deadline
+-- the checklist of app_ck: a required budget still missing, and an accepted licence valid until d0 + 4, before the deadline
 insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select f, x, 'business_document', v.name, 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid()
   from fx, (values ('x-license-1.pdf'), ('x-final-1.pdf')) v (name);
 insert into ids select 'd_' || regexp_replace(file_name, '-1.pdf$', ''), id from vault_documents;
 insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind, valid_until)
-  select f, x, pg_temp.id('Wx'), d.id, 'other', case when d.file_name = 'x-license-1.pdf' then date '2027-02-05' end
+  select f, x, pg_temp.id('Wx'), d.id, 'other', case when d.file_name = 'x-license-1.pdf' then pg_temp.d(4) end
   from fx, vault_documents d;
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -147,7 +160,7 @@ reset role;
 set local role service_role;
 select grant_version_fingerprint_set(pg_temp.id('v_ck'), repeat('a', 64), 100);
 reset role;
-update grant_application_versions set created_at = '2027-01-29 12:00Z' where id = pg_temp.id('v_ck');
+update grant_application_versions set created_at = pg_temp.t0('-3 days') where id = pg_temp.id('v_ck');
 -- client G is Deleted
 update clients set deleted_at = now() where id = (select g from fx);
 
@@ -155,7 +168,7 @@ update clients set deleted_at = now() where id = (select g from fx);
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select throws_ok($$select grant_ops_daily('2027-02-01 12:00Z')$$, '42501', null, 'a member cannot run the daily reminders, not even an owner');
+select throws_ok($$select grant_ops_daily(now())$$, '42501', null, 'a member cannot run the daily reminders, not even an owner');
 reset role;
 select is(array[has_function_privilege('anon', 'public.grant_ops_daily(timestamptz)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_ops_daily(timestamptz)', 'execute'),
@@ -168,14 +181,15 @@ select is((select schedule || ' ' || command from cron.job where jobname = 'gran
 
 -- ---------------------------------------------------------------- T0
 
+select set_config('request.jwt.claims', '', true); -- the runs below carry no JWT, as cron's do
 set local role service_role;
-select is(grant_ops_daily('2027-02-01 12:00Z'),
+select is(grant_ops_daily(pg_temp.t0()),
   '{"deadline": 4, "deadline_changed": 1, "milestone_due": 1, "milestone_overdue": 2, "checklist_missing": 1, "document_expires": 1, "version_waiting": 2}'::jsonb,
   'T0: the counts per notice kind');
 reset role;
 
 -- the funder's deadline 14 days out: the lead and the workspace's assigned staff, once each
-select is(pg_temp.told('gops:deadline:' || pg_temp.id('app_d14') || ':2027-02-15T22:00:00Z:14:%'),
+select is(pg_temp.told('gops:deadline:' || pg_temp.id('app_d14') || ':' || pg_temp.utc(pg_temp.ny(14)) || ':14:%'),
   array['33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444'],
   '14 days before the deadline: one notice each to the lead (an admin) and the assigned staff, keyed by the deadline and the threshold');
 select is((select row(text, link)::text from pg_temp.reminders()
@@ -187,7 +201,7 @@ select is(pg_temp.told('gops:deadline:' || pg_temp.id('app_sub') || ':%'), null,
 select is(pg_temp.told('gops:deadline:' || pg_temp.id('app_moved') || ':%'), null, 'nor one whose deadline is 35 days away');
 
 -- the deadline moved after the dates were planned
-select is(pg_temp.told('gops:dates_check:' || pg_temp.id('app_moved') || ':2027-03-08T22:00:00Z:%'), array['44444444-4444-4444-4444-444444444444'],
+select is(pg_temp.told('gops:dates_check:' || pg_temp.id('app_moved') || ':' || pg_temp.utc(pg_temp.ny(35)) || ':%'), array['44444444-4444-4444-4444-444444444444'],
   'a deadline moved after the dates were planned: one notice to the lead, keyed by the new deadline');
 select is((select text from pg_temp.reminders() where engine_key like 'gops:dates_check:%'),
   'The funder''s deadline for the Xylo Farms application for Rural business grant moved changed after its dates were planned. Check your dates.',
@@ -240,14 +254,14 @@ select is((select count(*) from pg_temp.reminders() n where n.user_id = '8888888
 insert into ids select 'n_t0', count(*) from pg_temp.reminders();
 insert into ids select 'r_t0', sum(repeats) from pg_temp.reminders();
 set local role service_role;
-select is(grant_ops_daily('2027-02-01 13:00Z'),
+select is(grant_ops_daily(pg_temp.t0('1 hour')),
   '{"deadline": 0, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 0, "checklist_missing": 0, "document_expires": 0, "version_waiting": 0}'::jsonb,
   'a second run the same day sends nothing');
 reset role;
 select is(array[(select count(*) from pg_temp.reminders()), (select sum(repeats) from pg_temp.reminders())],
   array[pg_temp.id('n_t0'), pg_temp.id('r_t0')], 'no new row and no repeat counted: a notice already sent is left as it is');
 set local role service_role;
-select is(grant_ops_daily('2027-02-02 12:00Z'),
+select is(grant_ops_daily(pg_temp.t0('1 day')),
   '{"deadline": 0, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 0, "checklist_missing": 0, "document_expires": 0, "version_waiting": 0}'::jsonb,
   'the next day adds nothing: 13 days out is still the 14-day notice, the overdue task''s week is the same, the checklist''s week too, and '
   || 'the expiring document and the waiting version are told once');
@@ -260,7 +274,7 @@ select is((select array[count(*), sum(repeats)] from pg_temp.reminders()), array
 -- a lead who no longer works on this customer's grants (still in the client account) counts as no lead (ruling T1-a)
 update grant_applications set lead_user_id = '88888888-8888-8888-8888-888888888888' where id = pg_temp.id('app_fx');
 set local role service_role;
-select is(grant_ops_daily('2027-02-08 12:00Z'),
+select is(grant_ops_daily(pg_temp.t0('7 days')),
   '{"deadline": 4, "deadline_changed": 0, "milestone_due": 0, "milestone_overdue": 5, "checklist_missing": 1, "document_expires": 0, "version_waiting": 0}'::jsonb,
   'T0 + 7 days: the counts per notice kind');
 reset role;
@@ -286,6 +300,46 @@ select ok((select bool_and(text not like 'Test data:%') and count(*) > 0 from pg
            where link <> (select '/clients/' || f || '/grants/applications/' || pg_temp.id('app_fx') from fx)), 'and no notice of live data does');
 select is((select count(*) from pg_temp.reminders() n where n.user_id = '88888888-8888-8888-8888-888888888888' or n.client_id = (select g from fx)),
   0::bigint, 'still nothing for the person who lost access, nor for the Deleted client');
+
+-- ---------------------------------------------------------------- a deadline with no stated time, and one late in the evening (T0 + 8 days)
+
+-- made now, so the counts above stay as they were: nt closes on d0 + 11 with no time (planned, then left alone); ntm on d0 + 30 with no time
+-- (planned, then moved a week by date); late at 23:59 New York on d0 + 8, which is already the next day in UTC (ruling T5-a)
+set local role service_role;
+insert into ids select v.g, u.id from (values ('nt', 11), ('ntm', 30)) v (g, n),
+  lateral grant_opportunity_upsert(pg_temp.rec(v.g, pg_temp.ny(v.n), '{"close_at": null, "close_tz": null, "close_time_basis": "unknown"}')) u;
+insert into ids select 'late', id from grant_opportunity_upsert(pg_temp.rec('late', pg_temp.ny(8, '23:59')));
+reset role;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into ids select 'app_' || g, grant_application_start(pg_temp.id('Wx'), pg_temp.id(g)) from unnest(array['nt', 'ntm', 'late']) g;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_application_lead_set(pg_temp.id('app_' || g), '44444444-4444-4444-4444-444444444444') from unnest(array['nt', 'ntm', 'late']) g;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select grant_milestone_plan(pg_temp.id('app_nt')), grant_milestone_plan(pg_temp.id('app_ntm'));
+reset role;
+set local role service_role;
+select grant_opportunity_upsert(pg_temp.rec('ntm', pg_temp.ny(37), '{"close_at": null, "close_tz": null, "close_time_basis": "unknown"}'));
+reset role;
+select set_config('request.jwt.claims', '', true);
+set local role service_role;
+select grant_ops_daily(pg_temp.t0('8 days'));
+reset role;
+select is(pg_temp.told('gops:deadline:' || pg_temp.id('app_nt') || ':' || pg_temp.d(11) || ':3:%'), array['44444444-4444-4444-4444-444444444444'],
+  'a deadline with no stated time counts from its close date: 3 days out, keyed by that date');
+select is((select text from pg_temp.reminders() where engine_key like 'gops:deadline:' || pg_temp.id('app_nt') || ':%'),
+  'The funder''s deadline for the Xylo Farms application for Rural business grant nt is in 3 days.', 'in plain words');
+select is(pg_temp.told('gops:dates_check:' || pg_temp.id('app_nt') || ':%'), null,
+  'dates planned from a close date with no time, and that date unchanged: no "check your dates"');
+select is(pg_temp.told('gops:dates_check:' || pg_temp.id('app_ntm') || ':' || pg_temp.d(37) || ':%'), array['44444444-4444-4444-4444-444444444444'],
+  'the same close date moved a week: one "check your dates" to the lead, keyed by the new date');
+select is(pg_temp.told('gops:deadline:' || pg_temp.id('app_late') || ':%'), array['44444444-4444-4444-4444-444444444444'],
+  'a deadline at 23:59 New York gets one notice the morning of its day');
+select is((select substr(engine_key, 1, length(engine_key) - 37) || ' ' || text from pg_temp.reminders()
+           where engine_key like 'gops:deadline:' || pg_temp.id('app_late') || ':%'),
+  'gops:deadline:' || pg_temp.id('app_late') || ':' || pg_temp.utc(pg_temp.ny(8, '23:59')) || ':0 '
+    || 'The funder''s deadline for the Xylo Farms application for Rural business grant late is today.',
+  'the day notice, saying it is today: days count in the deadline''s zone, not in UTC (ruling T5-a)');
 
 select * from finish();
 rollback;

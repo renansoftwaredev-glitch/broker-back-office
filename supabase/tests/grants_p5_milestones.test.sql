@@ -58,10 +58,10 @@ create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns vo
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', p_aal)::text, true);
 $$;
 grant execute on function pg_temp.as_user(text, text) to authenticated;
-create function pg_temp.rec(p_id text, p jsonb default '{}') returns jsonb language sql immutable as $$
+create function pg_temp.rec(p_id text, p jsonb default '{}') returns jsonb language sql stable as $$
   select jsonb_build_object('source_key', 'grants_gov', 'source_id', p_id, 'data_origin', 'live', 'retrieved_from', 'https://api.grants.gov',
            'record_type', 'opportunity', 'title', 'Rural business grant ' || p_id, 'official_url', 'https://grants.gov/search-results-detail/' || p_id,
-           'instruments', array['grant'], 'source_status', 'posted', 'close_date', '2027-06-01', 'close_time_basis', 'unknown',
+           'instruments', array['grant'], 'source_status', 'posted', 'close_date', (current_date + 200)::text, 'close_time_basis', 'unknown',
            'applicant_codes', array['22', '23'], 'eligibility_text', 'For-profit businesses.', 'attachments', '[]'::jsonb) || p
 $$;
 -- a record with a stated deadline at p_at (to the minute) in New York
