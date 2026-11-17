@@ -19,11 +19,11 @@ import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { plainText } from "@/lib/grants/search";
 import { getWriting, loadPacket } from "@/lib/grants/writer/data";
 import type { PlanGap, PlanNotes } from "@/lib/grants/writer/plan/notes";
-import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
+import { buildSkeleton, limitOf } from "@/lib/grants/writer/plan/skeleton";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { BuildPlanButton, ConfirmPlanButton, NotesForm, type SectionEdit, UnplacedForm, WriteNotesButton } from "./plan-form";
+import { BuildPlanButton, ConfirmPlanButton, type LimitOption, MoveButtons, NotesForm, type PlanSection, SectionForm, UnplacedForm, WriteNotesButton } from "./plan-form";
 
 type Props = PageProps<"/clients/[clientId]/grants/applications/[applicationId]/writing/plan">;
 
@@ -40,7 +40,11 @@ const HAND_CHECK: Readonly<Record<string, string>> = {
   unknown_unit: "Its unit is not words, characters or pages, so it is not counted here.",
   no_matching_section: "It names no section of this plan.",
   second_limit: "Its section already has a limit. Check both.",
+  not_applied: "No section applies it now.",
 };
+// Task 7 fix round 1 (I2): a section without a limit never says none exists while one of the funder's limits waits under Check by hand
+const NOT_APPLIED = "No limit applied. Check the funder's instructions, or apply one of the limits listed under Check by hand.";
+const NONE_FOUND = "No word limit found in the funder's documents we read.";
 const CHANGED = "The research changed. Take the new research to go on."; // global constraints, fixed words
 const NOT_DRAFTING = "The plan can be changed only while the application is at drafting.";
 const TIPS = {
@@ -105,11 +109,18 @@ export default async function PlanPage({ params }: Props) {
                                  ...(notesOf(s) ? [...notesOf(s)!.answers, ...notesOf(s)!.evidence, ...notesOf(s)!.carry] : [])]),
     ...unplaced.map((u) => u.refKey), ...handChecks.map((h) => h.refKey),
   ]);
-  const edits: SectionEdit[] = sections.map((s) => ({
-    id: s.id, position: s.position, title: s.title, required: s.required, sourceRefKeys: s.source_ref_keys, criterionRefKeys: s.criterion_ref_keys,
-    limit: s.limit_kind && s.limit_value && s.limit_ref_key ? { kind: s.limit_kind as "words" | "characters" | "pages", value: s.limit_value, refKey: s.limit_ref_key } : null,
-    planNotes: notesOf(s) as SectionEdit["planNotes"], // as saved: each gap names exactly one need (private.grant_plan_notes_check)
+  const edits: PlanSection[] = sections.map((s) => ({
+    id: s.id, position: s.position, title: s.title, criterionRefKeys: s.criterion_ref_keys, limitRefKey: s.limit_ref_key, updatedAt: s.updated_at,
+    planNotes: notesOf(s) as PlanSection["planNotes"], // as saved: each gap names exactly one need (private.grant_plan_notes_check)
   }));
+  // I2: every limit the funder's submission items state in words, characters or pages, matched to a section by the skeleton or not
+  const limits: LimitOption[] = packet.packet.requirements.submission.flatMap((r) => {
+    const l = limitOf(r);
+    return l ? [{ refKey: l.refKey, words: `${formatCount(l.value)} ${UNIT[l.kind]}${r.value.name ? ` (${r.value.name})` : ""}` }] : [];
+  });
+  const capWords = canManageBilling(roles, client.agency_id)
+    ? <>This month&apos;s AI limit is reached, so these notes were not written. <AppLink href={`/clients/${client.id}/settings/connections`}>Raise the limit</AppLink></>
+    : "This month's AI limit is reached. Ask an owner or admin.";
   const confirmed = proposal.plan_confirmed_at;
   let who = "";
   if (proposal.plan_confirmed_by) who = (await getClientTeam(client.id)).find((m) => m.userId === proposal.plan_confirmed_by)?.email ?? "a former team member";
@@ -140,8 +151,8 @@ export default async function PlanPage({ params }: Props) {
       <Section id="plan-state" title="Where the plan stands">
         <p className="text-sm">
           {confirmed ? `Confirmed on ${formatDateTime(confirmed, client.timezone)} by ${who}.` : "Not confirmed yet."}{" "}
-          {/* the plan's hash (grant_plan_save) covers sections, sources, criteria, limits and the notes on criteria not yet placed */}
-          {editable ? "Changing a section's sources, criteria or limit, or where a criterion is answered, means confirming the plan again." : NOT_DRAFTING}
+          {/* the plan's hash (grant_plan_save) covers the sections' order, titles, sources, criteria and limits and the unplaced notes */}
+          {editable ? "Changing a section's title, order, criteria or limit, or where a criterion is answered, means confirming the plan again." : NOT_DRAFTING}
         </p>
         {editable && (
           <div className="flex flex-col gap-2 border-t pt-3">
@@ -158,14 +169,20 @@ export default async function PlanPage({ params }: Props) {
         const notes = notesOf(s);
         const budget = Object.entries((s.word_budget ?? {}) as Record<string, number>);
         return (
-          <Section key={s.id} id={`plan-section-${s.id}`} title={s.title}>
+          <Section key={s.id} id={`plan-section-${s.id}`} title={s.title}
+            action={editable ? <MoveButtons {...ids} section={edits[i]!} above={edits[i - 1] ?? null} below={edits[i + 1] ?? null} /> : undefined}>
             <p className="meta">Section {i + 1} of {sections.length} · {s.required ? "Required" : "Optional"}</p>
             <div className="flex flex-col gap-1.5">
               <p className="text-sm">
                 <TermTip term="Word limit" tip={TIPS.limit} />:{" "}
-                {s.limit_kind && s.limit_value ? `${formatCount(s.limit_value)} ${UNIT[s.limit_kind]}` : "No word limit found in the funder's documents."}
+                {s.limit_kind && s.limit_value ? `${formatCount(s.limit_value)} ${UNIT[s.limit_kind]}` : handChecks.length > 0 ? NOT_APPLIED : NONE_FOUND}
               </p>
               {s.limit_ref_key && <SourceChips keys={[s.limit_ref_key]} refs={refs} label={`Where the limit of ${s.title} is stated`} />}
+              {editable && (
+                <Collapsible flat title="Edit the section" label={`Edit the section: ${s.title}`}>
+                  <SectionForm {...ids} section={edits[i]!} limits={limits} />
+                </Collapsible>
+              )}
             </div>
             <div className="flex flex-col gap-1.5">
               <p className="text-sm font-medium">From the funder&apos;s instructions</p>
@@ -185,14 +202,11 @@ export default async function PlanPage({ params }: Props) {
             <div className="flex flex-col gap-2 border-t pt-3">
               <h3 className="font-medium">Notes</h3>
               {s.notes_requested_at ? <p className="text-sm">Writing these notes. They appear here when they are ready, and you are told.</p>
-                : s.notes_error === "cap_reached" ? (
-                  <p className="text-sm">
-                    This month&apos;s AI allowance is used up, so these notes were not written.
-                    {canManageBilling(roles, client.agency_id) && <> <AppLink href={`/clients/${client.id}/settings/plan`}>Raise the limit</AppLink></>}
-                  </p>
-                ) : s.notes_error ? <p className="text-sm">Could not write these notes. Try again, or write them by hand.</p> : null}
+                : s.notes_error === "cap_reached" ? <p className="text-sm">{capWords}</p>
+                : s.notes_error ? <p className="text-sm">Could not write these notes. Try again, or write them by hand.</p> : null}
               {notes ? <NotesView notes={notes} refs={refs} title={s.title} /> : !s.notes_requested_at && <p className="meta">No notes yet.</p>}
-              {editable && (
+              {/* no hand notes while the job is asked for: its end would write over them (T7-a) */}
+              {editable && !s.notes_requested_at && (
                 <Collapsible flat title={notes ? "Edit the notes" : "Write notes by hand"} label={`${notes ? "Edit the notes" : "Write notes by hand"}: ${s.title}`}>
                   <NotesForm {...ids} section={edits[i]!} />
                 </Collapsible>
@@ -233,6 +247,7 @@ export default async function PlanPage({ params }: Props) {
         <Section id="hand-checks" title={`Check by hand (${handChecks.length})`}>
           <p className="max-w-[70ch] text-sm text-muted-foreground">
             Each of these is a <TermTip term="hand check" tip={TIPS.hand} />: a limit the plan could not apply to a section by itself.
+            {editable && " To apply one to a section, choose it under Edit the section."}
           </p>
           <ul className="flex flex-col gap-3">
             {handChecks.map((h) => (

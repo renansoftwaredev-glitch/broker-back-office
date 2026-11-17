@@ -1,6 +1,6 @@
 ﻿import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
+import { buildSkeleton, limitOf } from "@/lib/grants/writer/plan/skeleton";
 import { splitWordBudget } from "@/lib/grants/writer/plan/budget-words";
 import type { CriterionView, WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 
@@ -148,6 +148,19 @@ describe("splitWordBudget", () => {
   it("always sums to the limit", () => {
     for (const lim of [1, 7, 333, 2500])
       expect(Object.values(splitWordBudget(lim, [{ refKey: "a", points: 33 }, { refKey: "b", points: 33 }, { refKey: "c", points: 34 }])).reduce((x, y) => x + y, 0)).toBe(lim);
+  });
+});
+
+// Task 7 fix round 1 (I2): the limits the Plan page lets staff apply are the skeleton's own
+describe("limitOf", () => {
+  const [words] = load("nsf-rubric-full").packet.requirements.submission;
+  const item = (value: Partial<SubmissionItem["value"]>): SubmissionItem => ({ ...words!, id: -9, value: { ...words!.value, ...value } });
+  it("reads words, characters and pages; anything else is checked by hand", () => {
+    expect(limitOf(words!)).toEqual({ kind: "words", value: 2500, refKey: "item:-1401" });
+    expect(limitOf(item({ unit: "Characters" }))).toEqual({ kind: "characters", value: 2500, refKey: "item:-9" });
+    expect(limitOf(item({ kind: "page_limit", number: 15, unit: null }))).toEqual({ kind: "pages", value: 15, refKey: "item:-9" });
+    for (const value of [{ unit: "lines" }, { number: null }, { number: 2.5 }, { number: 0 }, { kind: "attachment" as const }])
+      expect(limitOf(item(value)), JSON.stringify(value)).toBeNull();
   });
 });
 

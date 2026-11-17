@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
-import { buildSkeleton, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
+import { buildSkeleton, type Limit, limitOf, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
@@ -126,45 +126,71 @@ const notesSchema = z.object({
                          z.strictObject({ other: staffText(500) })])).max(50),
   questions: z.array(staffText(500)).max(50),
 });
+// Fix round 1 (ruling T7-a): a section edit names only what it changes. Notes come with the section's updated_at as the page read it, so
+// grant_plan_save refuses them (40001) when the row changed since. A limit is named by its submission item only: its kind and number are
+// read from the funder's item here (I2).
 const sectionSchema = z.object({
   id: recordId(),
-  position: z.int().min(1).max(1000),
-  title: requiredText("Give the section a title", 600),
-  required: z.boolean(),
-  sourceRefKeys: z.array(refKey).min(1, "Each section needs at least one source").max(50),
-  criterionRefKeys: z.array(refKey).max(50),
-  limit: z.object({ kind: z.enum(["words", "characters", "pages"]), value: z.int().min(1).max(999_999_999), refKey }).nullable(),
-  planNotes: notesSchema.nullable(),
-});
+  position: z.int().min(1).max(1000).optional(),
+  title: requiredText("Give the section a title", 600).optional(),
+  required: z.boolean().optional(),
+  sourceRefKeys: z.array(refKey).min(1, "Each section needs at least one source").max(50).optional(),
+  criterionRefKeys: z.array(refKey).max(50).optional(),
+  limit: z.object({ refKey }).nullable().optional(),
+  planNotes: notesSchema.nullable().optional(),
+  updatedAt: z.string().min(1).max(64).optional(),
+}).refine((s) => s.planNotes === undefined || s.updatedAt !== undefined, { message: "Open the plan again before saving notes", path: ["updatedAt"] });
 const saveSchema = z.object({
   client_id: recordId(),
   application_id: recordId(),
-  sections: z.array(sectionSchema).min(1, "Nothing to save").max(50),
+  sections: z.array(sectionSchema).max(50),
   unplaced: z.array(z.object({ refKey, note: z.string().trim().min(10, "Say how the sections answer it, in 10 characters or more").max(1000).nullable() }))
     .max(200).optional(),
-});
+}).refine((p) => p.sections.length > 0 || p.unplaced !== undefined, { message: "Nothing to save", path: ["sections"] });
 export type PlanEdit = { sections: z.input<typeof sectionSchema>[]; unplaced?: z.input<typeof saveSchema>["unplaced"] };
 
-// Saves staff's edits to the plan: titles, order, sources, criteria, limits, notes, and the notes on criteria not yet placed. Word
-// budgets are worked out again here (spec §9.3). Staff text with a promise or odds word is refused (GR044). Editing sections, sources,
-// limits or those notes clears a confirmation (grant_plan_save compares the plan's hash).
+const NOT_A_LIMIT = "Choose a limit the funder's documents state.";
+const NOTES_CHANGED = "These notes changed while you were editing. Open the plan again.";
+
+// Saves staff's edits to the plan: titles, order, sources, criteria, limits from the funder's items, notes, and the notes on criteria not
+// yet placed; each section only in the fields it names. Word budgets are worked out again here for a section whose criteria or limit
+// change (spec §9.3). Staff text with a promise or odds word is refused (GR044). Editing sections, sources, limits or the unplaced notes
+// clears a confirmation (grant_plan_save compares the plan's hash).
 export async function savePlan(clientId: number, applicationId: number, plan: PlanEdit): Promise<ActionResult<{ proposal_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(saveSchema, { client_id: clientId, application_id: applicationId, ...plan });
     const texts = [
       ...data.sections.flatMap((s) => (s.planNotes ? [s.planNotes.purpose, ...s.planNotes.questions, ...s.planNotes.gaps.map((g) => ("other" in g ? g.other : ""))] : [])),
+      ...data.sections.map((s) => s.title ?? ""),
       ...(data.unplaced ?? []).map((u) => u.note ?? ""),
     ];
     if (texts.some((t) => bannedIn(t) !== null)) throw fail(CODE_MESSAGES.GR044!);
     const proposal = await proposalOf(supabase, data.client_id, data.application_id);
     const input = await inputOf(supabase, proposal.input_id);
-    const sections = data.sections.map((s) => ({ ...s, wordBudget: wordBudgetOf(input, s.criterionRefKeys, s.limit) }));
+    const limits = new Map(input.packet.requirements.submission.flatMap((r) => {
+      const limit = limitOf(r);
+      return limit ? [[limit.refKey, limit] as const] : [];
+    }));
+    const { data: stored, error: readError } = await supabase.from("grant_proposal_sections")
+      .select("id, criterion_ref_keys, limit_kind, limit_value, limit_ref_key").eq("proposal_id", proposal.id);
+    if (readError) throw dbFailure(readError, "read the plan");
+    const sections = data.sections.map(({ limit: named, ...s }) => {
+      const limit = named === undefined || named === null ? named : limits.get(named.refKey);
+      if (limit === undefined && named !== undefined) throw fail(NOT_A_LIMIT);
+      if (s.criterionRefKeys === undefined && limit === undefined) return s;
+      const row = stored.find((x) => x.id === s.id);
+      const storedLimit = row?.limit_kind && row.limit_value && row.limit_ref_key
+        ? { kind: row.limit_kind as Limit["kind"], value: row.limit_value, refKey: row.limit_ref_key } : null;
+      const wordBudget = wordBudgetOf(input, s.criterionRefKeys ?? row?.criterion_ref_keys ?? [], limit === undefined ? storedLimit : limit);
+      return { ...s, ...(limit === undefined ? {} : { limit }), wordBudget };
+    });
     const { error } = await supabase.rpc("grant_plan_save", {
       p_proposal_id: proposal.id,
       p_sections: sections as unknown as Json,
       ...(data.unplaced === undefined ? {} : { p_unplaced: data.unplaced as unknown as Json }),
     });
     if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error?.code === "40001") throw fail(NOTES_CHANGED);
     if (error?.code === "22023") throw fail(STALE);
     if (error) throw dbFailure(error, "save the plan");
     refresh();

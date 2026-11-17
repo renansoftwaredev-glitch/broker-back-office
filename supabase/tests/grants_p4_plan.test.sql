@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(73);
+select plan(86);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -89,7 +89,7 @@ create function pg_temp.sections_of(p bigint) returns jsonb language sql as $$
   select jsonb_agg(jsonb_build_object('id', s.id, 'position', s.position, 'title', s.title, 'required', s.required,
     'sourceRefKeys', to_jsonb(s.source_ref_keys), 'criterionRefKeys', to_jsonb(s.criterion_ref_keys),
     'limit', case when s.limit_kind is null then null else jsonb_build_object('kind', s.limit_kind, 'value', s.limit_value, 'refKey', s.limit_ref_key) end,
-    'wordBudget', s.word_budget, 'planNotes', s.plan_notes) order by s.position)
+    'wordBudget', s.word_budget, 'planNotes', s.plan_notes, 'updatedAt', s.updated_at) order by s.position)
   from public.grant_proposal_sections s where s.proposal_id = p
 $$;
 create function pg_temp.as_user(p_id text) returns void language sql as $$
@@ -272,6 +272,63 @@ select is((select array_agg(array[n.user_id::text, n.text, n.link]) from notific
   array[array['44444444-4444-4444-4444-444444444444', 'Some plan notes for TEST DATA: A grant could not be written. Open the plan to try again, or write them by hand.',
               '/clients/' || (select f from fx) || '/grants/applications/' || (select ax from fx) || '/writing/plan']],
   'the requester is told once, when the last section ends, with a link to the Plan page');
+
+-- Task 7 fix round 1 (ruling T7-a): saves are partial and checked. The notes the job saved after the page was read survive an
+-- unplaced-notes save and a placement save; a notes save from a page read before the row changed is refused (40001); applying a funder's
+-- limit to a section takes it off the hand checks (I2), and taking it off the section puts it back.
+create function pg_temp.notes_of(p bigint, p_position int, p_age interval) returns jsonb language sql as $$
+  select jsonb_build_array(jsonb_build_object('id', s.id, 'planNotes', jsonb_set(s.plan_notes, '{purpose}', '"Written by hand."'),
+                                              'updatedAt', s.updated_at - p_age))
+  from public.grant_proposal_sections s where s.proposal_id = p and s.position = p_position
+$$;
+grant execute on function pg_temp.notes_of(bigint, int, interval) to authenticated;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_plan_save(px, '[]', '[{"refKey": "item:3", "note": "Answered by every section together."}]') from fx$$,
+  'an unplaced-notes save names no section');
+reset role;
+select is((select array[(s.plan_notes = (select j from sk where name = 'notes'))::text, p.plan_unplaced -> 0 ->> 'note']
+           from grant_proposals p join grant_proposal_sections s on s.proposal_id = p.id and s.position = 1 where p.id = (select px from fx)),
+  array['true', 'Answered by every section together.'], 'it keeps the notes the job saved and writes the unplaced note');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_plan_save(px, jsonb_build_array(jsonb_build_object('id', s.id, 'criterionRefKeys', '["item:3"]'::jsonb)))
+                  from fx, grant_proposal_sections s where s.proposal_id = px and s.position = 2$$, 'a placement save names only the criteria');
+reset role;
+select is((select array_agg(array[s.title, to_jsonb(s.criterion_ref_keys)::text, (s.plan_notes is not null)::text] order by s.position)
+           from grant_proposal_sections s where s.proposal_id = (select px from fx)),
+  array[array['Project Description', '["item:2"]', 'true'], array['Budget Justification', '["item:3"]', 'false']],
+  'only the criteria change: titles and notes stay as stored');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_plan_save(px, pg_temp.notes_of(px, 1, interval '1 minute')) from fx$$, '40001',
+  'These notes changed while you were editing. Open the plan again.', 'notes from a page read before the row changed: 40001');
+reset role;
+select is((select s.plan_notes from grant_proposal_sections s where s.proposal_id = (select px from fx) and s.position = 1),
+  (select j from sk where name = 'notes'), 'the stored notes stay');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_plan_save(px, pg_temp.notes_of(px, 1, interval '0') #- '{0,updatedAt}') from fx$$, '22023',
+  'This plan is not in the expected form.', 'notes without the row''s updated_at: 22023');
+select lives_ok($$select grant_plan_save(px, pg_temp.notes_of(px, 1, interval '0')) from fx$$, 'notes from a page read after the last change are saved');
+reset role;
+select is((select s.plan_notes ->> 'purpose' from grant_proposal_sections s where s.proposal_id = (select px from fx) and s.position = 1),
+  'Written by hand.', 'the hand notes are stored');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_plan_save(px, jsonb_build_array(jsonb_build_object('id', s.id, 'limit', '{"kind": "words", "value": 300, "refKey": "item:8"}'::jsonb)))
+                  from fx, grant_proposal_sections s where s.proposal_id = px and s.position = 2$$, 'staff apply the hand-checked limit to a section');
+reset role;
+select is((select array[p.plan_hand_checks::text, s.limit_value::text] from grant_proposals p
+           join grant_proposal_sections s on s.proposal_id = p.id and s.position = 2 where p.id = (select px from fx)),
+  array['[]', '300'], 'an applied limit is no longer checked by hand');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_plan_save(px, jsonb_build_array(jsonb_build_object('id', s.id, 'limit', null)))
+                  from fx, grant_proposal_sections s where s.proposal_id = px and s.position = 2$$, 'staff take the limit off the section');
+reset role;
+select is((select p.plan_hand_checks from grant_proposals p where p.id = (select px from fx)), '[{"refKey": "item:8", "reason": "not_applied"}]'::jsonb,
+  'a limit no section applies is checked by hand again');
 
 -- a section with text keeps the plan; without, a rebuild drops the sections and their runs keep their cost
 update grant_proposal_sections set current_version_id = 1 where proposal_id = (select px from fx) and position = 2;

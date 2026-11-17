@@ -1,23 +1,36 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useCloseCollapsible } from "@/components/collapsible";
 import { SourceChip } from "@/components/grants/writer/source-chip";
-import { FormError, SelectField, TextAreaField } from "@/components/text-field";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { ConfirmDialog } from "@/components/workflow-list";
 import { buildPlan, confirmPlan, type PlanEdit, requestPlanNotes, savePlan } from "@/lib/actions/grant-writing";
 import type { SourceView } from "@/lib/grants/writer/sources";
 
-// The Plan page's actions (grant writer Phase 4 Task 7, spec §7.3, §9): build the plan from the funder's own instructions and criteria,
-// ask for its notes (after the spend question), write a section's notes by hand, place the criteria not yet placed, and confirm the plan,
-// which lands on the Writing page. Each one is checked again by its action and its SQL writer.
+// The Plan page's actions (grant writer Phase 4 Task 7, spec §5.2, §7.3, §9): build the plan from the funder's own instructions and
+// criteria, ask for its notes (after the spend question), rename a section, apply one of the funder's limits to it, move it up or down,
+// write its notes by hand, place the criteria not yet placed, and confirm the plan, which lands on the Writing page. Each save names only
+// what it changes (fix round 1, ruling T7-a), and notes go with the section's updated_at as read, so nothing written since is lost. Each
+// one is checked again by its action and its SQL writer.
 
-export type SectionEdit = PlanEdit["sections"][number];
+type Notes = NonNullable<PlanEdit["sections"][number]["planNotes"]>;
+// A section as the page read it: what these forms show and what a save is checked against.
+export type PlanSection = {
+  id: number;
+  position: number;
+  title: string;
+  criterionRefKeys: string[];
+  limitRefKey: string | null;
+  planNotes: Notes | null;
+  updatedAt: string;
+};
+// One of the funder's limits a section can take (limitOf over the input's submission items), in words: "2,500 words (Project Description)".
+export type LimitOption = { refKey: string; words: string };
 type Ids = { clientId: number; applicationId: number };
-type Notes = NonNullable<SectionEdit["planNotes"]>;
 
 const ASK = "This will use part of this month's AI allowance. Continue?"; // spec §7.3, the same words for every role (no estimate helper yet)
 const NO_NOTES: Notes = { purpose: "", answers: [], evidence: [], carry: [], gaps: [], questions: [] };
@@ -84,9 +97,75 @@ export function WriteNotesButton({ clientId, applicationId, sectionIds }: Ids & 
   );
 }
 
+// Move up and Move down: the section swaps places with its neighbour. The pressed button keeps the focus as the card moves.
+export function MoveButtons({ clientId, applicationId, section, above, below }: Ids & { section: PlanSection; above: PlanSection | null; below: PlanSection | null }) {
+  const { busy, error, submit } = useSubmit();
+  const pressed = useRef<"up" | "down" | null>(null);
+  const up = useRef<HTMLButtonElement>(null);
+  const down = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (pressed.current) (pressed.current === "up" ? up : down).current?.focus();
+    pressed.current = null;
+  }, [section.position]);
+  async function move(to: PlanSection, way: "up" | "down") {
+    pressed.current = way;
+    await submit(() => savePlan(clientId, applicationId, {
+      sections: [{ id: section.id, position: to.position }, { id: to.id, position: section.position }],
+    }));
+  }
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex gap-1.5">
+        <Button ref={up} type="button" variant="outline" size="sm" focusableWhenDisabled disabled={busy || !above} aria-label={`Move up: ${section.title}`}
+          className="data-disabled:cursor-not-allowed data-disabled:opacity-50" onClick={() => above && void move(above, "up")}>
+          Move up
+        </Button>
+        <Button ref={down} type="button" variant="outline" size="sm" focusableWhenDisabled disabled={busy || !below} aria-label={`Move down: ${section.title}`}
+          className="data-disabled:cursor-not-allowed data-disabled:opacity-50" onClick={() => below && void move(below, "down")}>
+          Move down
+        </Button>
+      </div>
+      <FormError id={`move-${section.id}-error`} message={error} />
+    </div>
+  );
+}
+
+// A section's title and limit (spec §5.2): the limit is one of the funder's own (`limits`), or none. Only what changed is saved.
+export function SectionForm({ clientId, applicationId, section, limits }: Ids & { section: PlanSection; limits: LimitOption[] }) {
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  const id = `section-${section.id}`;
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get(`${id}-title`) ?? "").trim();
+    const limit = String(form.get(`${id}-limit`) ?? "");
+    const edit = {
+      id: section.id,
+      ...(title === section.title ? {} : { title }),
+      ...(limit === (section.limitRefKey ?? "") ? {} : { limit: limit === "" ? null : { refKey: limit } }),
+    };
+    if (Object.keys(edit).length === 1) return close();
+    if (await submit(() => savePlan(clientId, applicationId, { sections: [edit] }))) close();
+  }
+  return (
+    <form ref={formRef} onSubmit={(event) => void onSubmit(event)} aria-label={`Edit ${section.title}`} className="flex max-w-xl flex-col gap-3">
+      <TextField label="Title" id={`${id}-title`} maxLength={600} required defaultValue={section.title} error={fieldErrors["sections.0.title"]} />
+      <SelectField label="Limit" id={`${id}-limit`} defaultValue={section.limitRefKey ?? ""} hint="From the funder's documents.">
+        <option value="">No limit</option>
+        {limits.map((l) => <option key={l.refKey} value={l.refKey}>{l.words}</option>)}
+      </SelectField>
+      <FormError id={`${id}-error`} message={error} />
+      <div>
+        <Button type="submit" variant="outline" focusableWhenDisabled disabled={busy}>{busy ? "Saving…" : "Save the section"}</Button>
+      </div>
+    </form>
+  );
+}
+
 // A section's notes by hand: what it must show and the questions for the customer, one a line. The sources, criteria and gaps the notes
-// already hold stay as they are.
-export function NotesForm({ clientId, applicationId, section }: Ids & { section: SectionEdit }) {
+// already hold stay as they are. Saved with the section's updated_at as read: refused when the notes changed since (T7-a).
+export function NotesForm({ clientId, applicationId, section }: Ids & { section: PlanSection }) {
   const { formRef, busy, error, submit } = useSubmit();
   const close = useCloseCollapsible();
   const notes = section.planNotes ?? NO_NOTES;
@@ -96,7 +175,8 @@ export function NotesForm({ clientId, applicationId, section }: Ids & { section:
     const form = new FormData(event.currentTarget);
     const purpose = String(form.get(`${id}-purpose`) ?? "").trim();
     const questions = String(form.get(`${id}-questions`) ?? "").split("\n").map((q) => q.trim()).filter(Boolean);
-    const saved = await submit(() => savePlan(clientId, applicationId, { sections: [{ ...section, planNotes: { ...notes, purpose, questions } }] }));
+    const planNotes = { ...notes, purpose, questions };
+    const saved = await submit(() => savePlan(clientId, applicationId, { sections: [{ id: section.id, planNotes, updatedAt: section.updatedAt }] }));
     if (saved) close();
   }
   return (
@@ -112,10 +192,11 @@ export function NotesForm({ clientId, applicationId, section }: Ids & { section:
 }
 
 // The criteria the funder publishes that no section answers yet (spec §9.1 rule 2): each is added to a section, or staff say how the
-// sections answer it together. Saved with every section, so moving a criterion from one section to another takes one save.
+// sections answer it together. One save moves a criterion from one section to another; it names only the sections whose criteria change
+// and never a section's notes (T7-a).
 // `state`: where each one stands as saved ("Placed in …", "Answered across sections: …", "Not placed yet.").
 export function UnplacedForm({ clientId, applicationId, sections, unplaced, refs }: Ids & {
-  sections: SectionEdit[];
+  sections: PlanSection[];
   unplaced: { refKey: string; name: string; note: string | null; state: string }[];
   refs: Readonly<Record<string, SourceView>>;
 }) {
@@ -128,10 +209,10 @@ export function UnplacedForm({ clientId, applicationId, sections, unplaced, refs
     setSaid("");
     const form = new FormData(event.currentTarget);
     const place = new Map(unplaced.map((u, i) => [u.refKey, Number(form.get(`unplaced-${i}-section`) || 0)]));
-    const edits = sections.map((s) => ({
-      ...s,
-      criterionRefKeys: [...s.criterionRefKeys.filter((k) => !keys.has(k)), ...unplaced.filter((u) => place.get(u.refKey) === s.id).map((u) => u.refKey)],
-    }));
+    const edits = sections.flatMap((s) => {
+      const criterionRefKeys = [...s.criterionRefKeys.filter((k) => !keys.has(k)), ...unplaced.filter((u) => place.get(u.refKey) === s.id).map((u) => u.refKey)];
+      return criterionRefKeys.join() === s.criterionRefKeys.join() ? [] : [{ id: s.id, criterionRefKeys }];
+    });
     const notes = unplaced.map((u, i) => ({ refKey: u.refKey, note: String(form.get(`unplaced-${i}-note`) ?? "").trim() || null }));
     if (await submit(() => savePlan(clientId, applicationId, { sections: edits, unplaced: notes }))) setSaid("Saved.");
   }

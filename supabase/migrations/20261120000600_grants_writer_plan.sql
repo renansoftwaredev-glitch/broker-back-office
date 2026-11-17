@@ -277,11 +277,16 @@ $$;
 
 -- ---------------------------------------------------------------- save
 
--- Staff edit the plan. p_sections: the sections to change, each {id, position, title, required, sourceRefKeys, criterionRefKeys, limit,
--- wordBudget, planNotes}, every id a section of this proposal, once. p_unplaced, when given: [{refKey, note}] for exactly the proposal's
--- unplaced criteria, each note null or 10 to 1,000 characters ("answered across sections"). A confirmed plan whose sections, sources,
--- limits or unplaced notes change (its plan_hash) is no longer confirmed. 42501 for a proposal the caller does not reach; 22023 off drafting or outside the platform (T6-d); 22023 for
--- another form or another proposal's section; GR117 for a key that is not a ref of the proposal's input. Audited.
+-- Staff edit the plan (Task 7 fix round 1, ruling T7-a: saves are partial and checked). p_sections: the sections to change, each {id}
+-- with only the fields it changes, of position, title, required, sourceRefKeys, criterionRefKeys, limit, wordBudget and planNotes; every
+-- id a section of this proposal, once; a field left out keeps its stored value. planNotes comes with updatedAt, the section's updated_at
+-- as the page read it: 40001 when the row changed since, so a job's notes or another person's edit are never overwritten unseen.
+-- p_unplaced, when given: [{refKey, note}] for exactly the proposal's unplaced criteria, each note null or 10 to 1,000 characters
+-- ("answered across sections"); it never touches a section's notes, and p_sections may then be empty. A limit applied to a section leaves
+-- the hand checks; a limit no section applies any more goes back to them (reason not_applied). A confirmed plan whose sections, sources,
+-- limits or unplaced notes change (its plan_hash) is no longer confirmed. 42501 for a proposal the caller does not reach; 22023 off
+-- drafting or outside the platform (T6-d); 22023 for another form or another proposal's section; GR117 for a key that is not a ref of the
+-- proposal's input. Audited.
 create function public.grant_plan_save(p_proposal_id bigint, p_sections jsonb, p_unplaced jsonb default null) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -289,23 +294,64 @@ declare
   v_p public.grant_proposals := private.grant_plan_proposal(p_proposal_id);
   v_hash text;
   v_cleared boolean := false;
+  v_limits text[];
   v_me uuid := (select auth.uid());
 begin
   perform private.grant_plan_sections_check(v_p.input_id, p_sections);
+  if exists (select 1 from jsonb_array_elements(p_sections) e
+             where jsonb_typeof(e -> 'id') is distinct from 'number'
+                or exists (select 1 from jsonb_object_keys(e) k
+                           where k not in ('id', 'position', 'title', 'required', 'sourceRefKeys', 'criterionRefKeys', 'limit', 'wordBudget',
+                                           'planNotes', 'updatedAt'))
+                or e ? 'position' and jsonb_typeof(e -> 'position') <> 'number'
+                or e ? 'title' and jsonb_typeof(e -> 'title') <> 'string'
+                or e ? 'required' and jsonb_typeof(e -> 'required') <> 'boolean'
+                or e ? 'sourceRefKeys' and not private.grant_json_texts(e -> 'sourceRefKeys', 50, 200)
+                or e ? 'criterionRefKeys' and not private.grant_json_texts(e -> 'criterionRefKeys', 50, 200)
+                or e ? 'planNotes' and jsonb_typeof(e -> 'updatedAt') is distinct from 'string') then
+    raise exception 'This plan is not in the expected form.' using errcode = '22023';
+  end if;
   if exists (select 1 from jsonb_to_recordset(p_sections) s (id bigint)
-             where s.id is null or not exists (select 1 from public.grant_proposal_sections x where x.id = s.id and x.proposal_id = v_p.id))
+             where not exists (select 1 from public.grant_proposal_sections x where x.id = s.id and x.proposal_id = v_p.id))
      or (select count(*) from jsonb_to_recordset(p_sections) s (id bigint)) <> (select count(distinct s.id) from jsonb_to_recordset(p_sections) s (id bigint)) then
     raise exception 'A section in this list is not part of this plan.' using errcode = '22023';
   end if;
   perform private.grant_plan_notes_check(v_p.input_id, nullif(s."planNotes", 'null')) from jsonb_to_recordset(p_sections) s ("planNotes" jsonb);
 
+  -- the plan's rows held while they are compared and written (grant_plan_notes_save locks its section the same way)
+  perform 1 from public.grant_proposal_sections x where x.proposal_id = v_p.id order by x.id for update;
+  if exists (select 1 from jsonb_array_elements(p_sections) e join public.grant_proposal_sections x on x.id = (e ->> 'id')::bigint
+             where e ? 'planNotes' and x.updated_at is distinct from (e ->> 'updatedAt')::timestamptz) then
+    raise exception 'These notes changed while you were editing. Open the plan again.' using errcode = '40001';
+  end if;
+  v_limits := array(select distinct x.limit_ref_key from public.grant_proposal_sections x where x.proposal_id = v_p.id and x.limit_ref_key is not null);
+
   update public.grant_proposal_sections x
-  set position = s.position, title = s.title, required = s.required, source_ref_keys = s."sourceRefKeys",
-      criterion_ref_keys = coalesce(s."criterionRefKeys", '{}'), limit_kind = s."limit" ->> 'kind', limit_value = (s."limit" ->> 'value')::int,
-      limit_ref_key = s."limit" ->> 'refKey', word_budget = nullif(s."wordBudget", 'null'), plan_notes = nullif(s."planNotes", 'null')
-  from jsonb_to_recordset(p_sections) s (id bigint, position int, title text, required boolean, "sourceRefKeys" text[], "criterionRefKeys" text[],
-                                         "limit" jsonb, "wordBudget" jsonb, "planNotes" jsonb)
-  where x.id = s.id and x.proposal_id = v_p.id;
+  set position = case when e ? 'position' then (e ->> 'position')::int else x.position end,
+      title = case when e ? 'title' then e ->> 'title' else x.title end,
+      required = case when e ? 'required' then (e ->> 'required')::boolean else x.required end,
+      source_ref_keys = case when e ? 'sourceRefKeys' then array(select jsonb_array_elements_text(e -> 'sourceRefKeys')) else x.source_ref_keys end,
+      criterion_ref_keys = case when e ? 'criterionRefKeys' then array(select jsonb_array_elements_text(e -> 'criterionRefKeys'))
+                                else x.criterion_ref_keys end,
+      limit_kind = case when e ? 'limit' then e -> 'limit' ->> 'kind' else x.limit_kind end,
+      limit_value = case when e ? 'limit' then (e -> 'limit' ->> 'value')::int else x.limit_value end,
+      limit_ref_key = case when e ? 'limit' then e -> 'limit' ->> 'refKey' else x.limit_ref_key end,
+      word_budget = case when e ? 'wordBudget' then nullif(e -> 'wordBudget', 'null') else x.word_budget end,
+      plan_notes = case when e ? 'planNotes' then nullif(e -> 'planNotes', 'null') else x.plan_notes end
+  from jsonb_array_elements(p_sections) e
+  where x.id = (e ->> 'id')::bigint and x.proposal_id = v_p.id;
+
+  -- I2: a limit applied to a section is no longer checked by hand; one no section applies any more is checked by hand again
+  update public.grant_proposals p
+  set plan_hand_checks = coalesce((
+        select jsonb_agg(a.h order by a.n) from (
+          select t.h, t.n from jsonb_array_elements(p.plan_hand_checks) with ordinality t (h, n)
+          where not exists (select 1 from public.grant_proposal_sections x where x.proposal_id = p.id and x.limit_ref_key = t.h ->> 'refKey')
+          union all
+          select jsonb_build_object('refKey', k.k, 'reason', 'not_applied'), 1000 + k.n from unnest(v_limits) with ordinality k (k, n)
+          where not exists (select 1 from public.grant_proposal_sections x where x.proposal_id = p.id and x.limit_ref_key = k.k)
+            and not exists (select 1 from jsonb_array_elements(p.plan_hand_checks) h where h ->> 'refKey' = k.k)) a), '[]')
+  where p.id = v_p.id;
 
   if p_unplaced is not null then
     if jsonb_typeof(p_unplaced) <> 'array'

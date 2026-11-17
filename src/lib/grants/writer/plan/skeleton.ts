@@ -4,7 +4,8 @@ import { fold } from "@/lib/grants/research/split";
 import type { CriterionView, WriterInputV1 } from "../contract/packet-v1";
 import { CHARS_PER_WORD_GUIDE, splitWordBudget } from "./budget-words";
 
-type Limit = { kind: "words" | "characters" | "pages"; value: number; refKey: string };
+export type Limit = { kind: "words" | "characters" | "pages"; value: number; refKey: string };
+type SubmissionItem = WriterInputV1["packet"]["requirements"]["submission"][number];
 export type SkeletonSection = {
   sectionKey: string;
   title: string;
@@ -34,6 +35,16 @@ type Work =SkeletonSection & { text: string };
 const blank = (title: string, sourceRefKeys: string[], text: string): Work => ({
   sectionKey: "", title, required: true, sourceRefKeys, criterionRefKeys: [], limit: null, wordBudget: null, text,
 });
+
+// A word_limit or page_limit item as a section's limit; null for another kind, a number that is missing or not a whole number of at least
+// 1, or a unit other than words, characters or pages (a hand check). The Plan page applies the funder's limits through it too (Task 7 I2).
+export function limitOf(r: SubmissionItem): Limit | null {
+  const v = r.value;
+  if (v.kind !== "word_limit" && v.kind !== "page_limit") return null;
+  const unit = fold(v.unit ?? "").replace(/s$/, "");
+  const kind = v.kind === "page_limit" ? "pages" : unit === "word" ? "words" : unit === "character" ? "characters" : null;
+  return kind === null || v.number === null || !Number.isInteger(v.number) || v.number < 1 ? null : { kind, value: v.number, refKey: key(r.id) };
+}
 
 // Spec §9.3: a section's words per criterion, when it has a word or character limit and two or more leaf criteria; else null. Task 6's
 // savePlan recomputes it after staff change a section's criteria or limit.
@@ -94,16 +105,15 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
       continue;
     }
     if (v.kind !== "word_limit" && v.kind !== "page_limit") continue;
-    const unit = fold(v.unit ?? "").replace(/s$/, "");
-    const kind = v.kind === "page_limit" ? "pages" : unit === "word" ? "words" : unit === "character" ? "characters" : null;
-    if (kind === null || v.number === null) {
+    const limit = limitOf(r);
+    if (limit === null) {
       handChecks.push({ refKey: key(r.id), reason: "unknown_unit" });
       continue;
     }
     const name = v.name;
     const s = name === null ? undefined : sections.find((x) => fold(x.title) === fold(name));
     if (!s) handChecks.push({ refKey: key(r.id), reason: "no_matching_section" });
-    else if (s.limit === null) s.limit = { kind, value: v.number, refKey: key(r.id) };
+    else if (s.limit === null) s.limit = limit;
     else handChecks.push({ refKey: key(r.id), reason: "second_limit" });
   }
 

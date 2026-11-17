@@ -9,7 +9,7 @@ import { parseWriterInput, type WriterInputV1 } from "./contract/packet-v1";
 // reach (owners and admins every workspace of the client's, staff the ones assigned to them) reads as none, so its page is the house 404.
 
 const SECTION_COLUMNS =
-  "id, position, title, required, source_ref_keys, criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget, plan_notes, notes_requested_at, notes_error, current_version_id";
+  "id, position, title, required, source_ref_keys, criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget, plan_notes, notes_requested_at, notes_error, current_version_id, updated_at";
 
 // The application in the client the page names, its grant, its proposal (once writing started), the research it is written from (the
 // proposal's input, else the application's current one) and the plan's sections in order.

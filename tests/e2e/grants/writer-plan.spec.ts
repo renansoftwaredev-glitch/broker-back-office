@@ -19,7 +19,9 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // the three write_outline jobs against the Claude stand-in, which answers with tests/fixtures/grants/writer/model/outline-nsf.json (never
 // the real API). S says how the sections answer Commercial Impact, confirms the plan and is back on Writing with the plan confirmed and the
 // next step "Write each section". The no-parts copy shows GR118's words and no Confirm plan. Every state passes axe; screenshots go to the
-// plan's own folder (git-ignored, never staged).
+// plan's own folder (git-ignored, never staged). Fix round 1: the nsf copy also states a 1,000-word limit for a "Commercial plan", which
+// names no section, so it waits under Check by hand and the Commercialization Plan says no limit is applied; S applies it there (it leaves
+// Check by hand), renames Project Summary, and moves the Commercialization Plan up, the focus staying on the button.
 const ownerEmail = "e2e-writer-plan-owner@example.com";
 const staffEmail = "e2e-writer-plan-staff@example.com";
 const CLIENT = "E2E Grant Writer Plan";
@@ -27,7 +29,8 @@ const SHOTS = ".superpowers/sdd/2026-11-16-grant-writer-phase-4/screens";
 const ANSWER = (JSON.parse(readFileSync("tests/fixtures/grants/writer/model/outline-nsf.json", "utf8")) as { answer: unknown }).answer;
 const ASK = "This will use part of this month's AI allowance. Continue?";
 const GR118 = "The funder's documents we read list no application questions or criteria. Add them on the Funder research page before planning.";
-const ACROSS = "The market and the path to sales in the Commercialization Plan answer it (synthetic).";
+const NOT_APPLIED = "No limit applied. Check the funder's instructions, or apply one of the limits listed under Check by hand.";
+const ACROSS ="The market and the path to sales in the Commercialization Plan answer it (synthetic).";
 let staff: Credentials;
 let claude: AnthropicMock;
 let clientId = 0;
@@ -53,6 +56,13 @@ function copies(): WriterFixture[] {
   const all = writerFixtures();
   const nsf = structuredClone(all.find((f) => f.name === "nsf-rubric-full")!);
   nsf.input.packet.requirements.instructions.find((i) => i.id === -1406)!.text = "The Commercialization Plan describes the market and the path to sales.";
+  // fix round 1 (I2): a word limit that names no section exactly, so the skeleton leaves it under Check by hand
+  const [first] = nsf.input.packet.requirements.submission;
+  nsf.input.packet.requirements.submission.push({
+    ...first!, id: -1490, text: "The commercial plan may not exceed 1,000 words.",
+    value: { ...first!.value, number: 1000, unit: "words", name: "Commercial plan" },
+    citation: { ...first!.citation!, quote: "The commercial plan must not exceed 1,000 words" },
+  });
   const empty = structuredClone(all.find((f) => f.name === "no-parts")!);
   empty.input.packet.rubric = {
     published: false,
@@ -128,7 +138,9 @@ test.describe.serial("grant writer plan", () => {
     const description = page.getByRole("region", { name: "Project Description" });
     await expect(description).toContainText("2,500 words");
     await expect(page.getByRole("region", { name: "Project Summary" })).toContainText("4,600 characters");
-    await expect(page.getByRole("region", { name: "Commercialization Plan" })).toContainText("No word limit found");
+    const commercial = page.getByRole("region", { name: "Commercialization Plan" });
+    await expect(commercial).toContainText(NOT_APPLIED);
+    await expect(page.getByRole("region", { name: "Check by hand (1)" })).toContainText("The commercial plan may not exceed 1,000 words.");
     // a source opens in place, with the funder's own quote, page and retrieval date
     const source = description.locator("details", { has: page.locator("summary", { hasText: "The Project Description addresses" }) });
     await source.locator("summary").click();
@@ -163,6 +175,27 @@ test.describe.serial("grant writer plan", () => {
     await expect(description).toContainText("Who leads the field test, and what is their experience?");
     await expect(description).toContainText("Staff experience");
     await expect(description).not.toContainText("Can you say this grant will win?"); // dropped by the check
+    await axe(page);
+
+    // fix round 1 (I2, spec §5.2): the limit waiting under Check by hand is applied to its section and leaves Check by hand; a section is
+    // renamed; a section moves up, and the focus stays on the button that moved it
+    await commercial.locator("summary", { hasText: "Edit the section" }).click();
+    await commercial.getByLabel("Limit").selectOption({ label: "1,000 words (Commercial plan)" });
+    await commercial.getByRole("button", { name: "Save the section" }).click();
+    await expect(commercial.locator("p", { hasText: ": 1,000 words" })).toBeVisible(); // the limit line, not the select's option
+    await expect(commercial.getByRole("list", { name: "Where the limit of Commercialization Plan is stated" })).toContainText("Submission rule");
+    await expect(page.getByRole("region", { name: /^Check by hand/ })).toHaveCount(0);
+    const summary = page.getByRole("region", { name: "Project Summary" });
+    await summary.locator("summary", { hasText: "Edit the section" }).click();
+    await summary.getByLabel("Title").fill("Project Summary (one page)");
+    await summary.getByRole("button", { name: "Save the section" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Project Summary (one page)" })).toBeVisible();
+    const up = commercial.getByRole("button", { name: "Move up: Commercialization Plan" });
+    await up.click();
+    const titles = ["Project Summary (one page)", "Project Description", "Commercialization Plan"];
+    await expect.poll(async () => (await page.getByRole("heading", { level: 2 }).allTextContents()).filter((t) => titles.includes(t)))
+      .toEqual(["Project Summary (one page)", "Commercialization Plan", "Project Description"]);
+    await expect(up).toBeFocused();
     await axe(page);
 
     // the last criterion is answered across sections, with a note; then the plan is confirmed
