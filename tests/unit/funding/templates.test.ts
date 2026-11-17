@@ -178,7 +178,7 @@ test("lenders_consent_ready asks the client to read who the lenders are and agre
   expect(CLIENT_TEMPLATES.lenders_consent_ready).toEqual({
     content_class: "document",
     subject: "Please allow us to send your application",
-    body: "Hi {first_name}, {business} would like to send your application to the lenders named on this page. Please read who they are and agree here: {link}",
+    body: "Hi {first_name}, {business} would like to send your application to the lenders named at this link. Please read who they are and agree here: {link}",
   });
 });
 

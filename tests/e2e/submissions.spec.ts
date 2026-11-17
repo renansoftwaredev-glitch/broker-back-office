@@ -815,10 +815,20 @@ test.describe.serial("matching, packaging and submit", () => {
     );
     expect([...asked!.names].sort()).toEqual([...three].sort()); // one request names every lender; the client's page names them
     expect(asked!.queued).toBe(1);
-    // Dana agrees on her link, in one step (the link page's Confirm my choices), then the press goes again
+    // fix round 1 (EN933, 7): Dana opens her link, reads each lender named on the box, and agrees in one step (Confirm my choices); then the
+    // press goes again
     const token = await linkToken(clientId, asked!.link);
-    const agreed = await staff!.context().request.post(`/d/${token}/authorizations`, { data: { requestIds: [asked!.id], accepted: true } });
-    expect(await agreed.json()).toEqual({ agreed: [asked!.id], failed: [] });
+    const client = await (await staff!.context().browser()!.newContext({ viewport: { width: 390, height: 900 } })).newPage();
+    await client.goto(`/d/${token}`);
+    await hydrated(client);
+    const box = client.locator("article", { has: client.locator(`#authorization-${asked!.id}-title`) });
+    for (const name of three) await expect(box).toContainText(name);
+    expect(await client.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(client);
+    await box.getByRole("checkbox").check();
+    await client.getByRole("button", { name: LINK_COPY.confirm }).click();
+    await expect.poll(() => localQuery<{ status: string }>(`select status from public.document_requests where id = ${asked!.id}`)[0]!.status, { timeout: 30_000 }).toBe("done");
+    await client.context().close();
     await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
     await expect(dialog).toBeHidden();
     const repress = await press(section, three);

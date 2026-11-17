@@ -440,6 +440,8 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
     const chosen = { amount_cents: 5_000_000, net_disbursed_cents: 4_850_000, client_choice: "accepted" };
     const state = markFundedState({ ...at, submissions: [{ lender_id: 6, status: "offer", offers: [chosen] }, { lender_id: 5, status: "offer", offers: [{ ...chosen, client_choice: null }] }] });
     expect(state).toEqual({ state: "form", lenders: [{ id: 6, name: "Sample Funding (Demo)" }], preselected: 6, prefill: { funded: "50000.00", net: "48500.00" } });
+    // fix round 1 (EN933, 3): a choice the lender declined since (or a submission withdrawn) does not open it
+    for (const status of ["declined", "withdrawn"]) expect(markFundedState({ ...at, submissions: [{ lender_id: 6, status, offers: [chosen] }] }).state, status).toBe("waiting");
     // undone, the choice is gone and Mark funded waits again: nothing else to undo
     expect(markFundedState({ ...at, submissions: [{ lender_id: 6, status: "offer", offers: [{ ...chosen, client_choice: null }] }] }).state).toBe("waiting");
   });

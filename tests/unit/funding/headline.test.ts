@@ -210,6 +210,8 @@ describe("the sentence and its actions, one row at a time", () => {
 
   test("no contact: the client, never an empty name", () => {
     expect(said(f({ phase: "apply", first: "" })).sentence).toBe("Application started. The client signs next.");
+    // F2-H fix round 1 (EN933, 2): once the application's email was approved, the headline says so and offers Send again
+    expect(said(f({ phase: "apply", emailedOn: "2026-11-17" }))).toEqual({ sentence: "Application emailed Nov 17, 2026. Dana signs next.", actions: ["application: Send again"] });
     expect(said(f({ phase: "offers", first: "", offers: [offer("Harbor")] })).actions).toEqual(["call: Call the client · (407) 555-0186", "email: Email the client"]);
   });
 });

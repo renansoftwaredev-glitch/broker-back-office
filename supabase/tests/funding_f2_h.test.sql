@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(37);
+select plan(44);
 
 -- Self-contained: every agency goes inside this transaction, and comes back at the rollback.
 do $$ begin
@@ -21,7 +21,7 @@ end $$;
 -- application texts; lenders Harbor Capital and Summit Ridge (active agreements) and Pier Card Co. Deals: "phone" (open, a phone file with no
 -- link), "old" (open, whose only link was made by a member 2 minutes ago and never issued), "pers" (personal funding), "closed" (lost),
 -- "nocontact", "won" (funded), "pick" (at Closing: Harbor's submission at offer, its offer the client's choice, the funding confirmation),
--- "nopick" (the same with no choice).
+-- "nopick" (the same with no choice), "gone" (the same, chosen, then declined by Harbor: fix round 1).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444'), ('22222222-2222-2222-2222-222222222222');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
@@ -49,7 +49,8 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, company
   from (values ('phone', 'business_funding', 'new_application', 'open'), ('old', 'business_funding', 'new_application', 'open'),
                ('pers', 'personal_funding', 'new_application', 'open'), ('closed', 'business_funding', 'lost', 'lost'),
                ('nocontact', 'business_funding', 'new_application', 'open'), ('won', 'business_funding', 'funded', 'won'),
-               ('pick', 'business_funding', 'closing', 'open'), ('nopick', 'business_funding', 'closing', 'open')) v (n, pipe, stage, st)
+               ('pick', 'business_funding', 'closing', 'open'), ('nopick', 'business_funding', 'closing', 'open'),
+               ('gone', 'business_funding', 'closing', 'open')) v (n, pipe, stage, st)
   cross join clients c
   join pipelines p on p.client_id = c.id and p.key = v.pipe
   join pipeline_stages s on s.pipeline_id = p.id and s.key = v.stage
@@ -61,15 +62,17 @@ insert into document_links (client_id, contact_id, opportunity_id, token_hash, e
 insert into document_requests (client_id, link_id, kind, position, title) select client_id, id, 'application', 1, 'Review and sign your application' from document_links;
 -- "pick" and "nopick": Harbor's submission with an offer; on "pick" the client chose it (offer_choice_record leaves the submission at offer)
 insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
-  select o.client_id, o.id, l.id, 'Merchant cash advance', 'offer', now() - interval '5 days', '{}' from opportunities o, lenders l where o.name in ('pick', 'nopick') and l.name = 'Harbor Capital';
+  select o.client_id, o.id, l.id, 'Merchant cash advance', 'offer', now() - interval '5 days', '{}' from opportunities o, lenders l where o.name in ('pick', 'nopick', 'gone') and l.name = 'Harbor Capital';
 insert into offers (client_id, submission_id, opportunity_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_every, no_disclosure_reason,
                     published_at, client_choice, chosen_at)
   select s.client_id, s.id, s.opportunity_id, 6000000, 5800000, 8100000, 60000, 'daily', 'no_state_rule', now() - interval '3 days',
-         case o.name when 'pick' then 'accepted' end, case o.name when 'pick' then now() - interval '2 days' end
+         case when o.name in ('pick', 'gone') then 'accepted' end, case when o.name in ('pick', 'gone') then now() - interval '2 days' end
   from submissions s join opportunities o on o.id = s.opportunity_id;
 insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
   select o.client_id, o.id, 'funding_confirmation', 'funding-confirmation-1.pdf', 'application/pdf', 1, 'stored', 'staff', current_date, o.client_id || '/' || gen_random_uuid()
-  from opportunities o where o.name in ('pick', 'nopick');
+  from opportunities o where o.name in ('pick', 'nopick', 'gone');
+-- "gone": Harbor declined after the client chose its offer
+update submissions s set status = 'declined', decline_code = 'credit', decided_at = now() from opportunities o where o.id = s.opportunity_id and o.name = 'gone';
 
 create temp table fx as
 select (select id from clients) as k, (select id from contacts) as dana,
@@ -172,11 +175,31 @@ select is((select count(*)::int from fx where private.authorization_in_force(fx.
            jsonb_build_object('opportunity_id', pg_temp.deal('phone'), 'product', 'Merchant cash advance', 'lender_ids', jsonb_build_array(fx.pier))) is not null), 0,
   '... and no lender it does not name (the consent stays per lender)');
 
+-- ---------------------------------------------------------------- fix round 1 (EN933, 1): a link handed out
+
+select pg_temp.s();
+select is(public.deal_links_handed_out(pg_temp.deal('phone')), '{}'::bigint[], 'the staff file''s applicant link, never handed out, is not counted');
+reset role;
+select public.link_token_add((select k from fx), (select link from phone), sha256('handed'), 'email'); -- the email's own token
+select pg_temp.s();
+select is(public.deal_links_handed_out(pg_temp.deal('phone')), array[(select link from phone)], 'once a token was handed out (the email, Copy link), it is');
+select pg_temp.as('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.deal_links_handed_out(pg_temp.deal('phone'))$$, '42501', null, 'someone who does not reach the client reads none');
+reset role;
+-- fix round 1 (EN933, 5): each locks the deal only after its access check
+select is((select string_agg(p.proname || ':' || (position('require_client_access' in p.prosrc) < position('for update' in p.prosrc))::text, ' | ' order by p.proname)
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('application_ask', 'lenders_consent_ask')),
+  'application_ask:true | lenders_consent_ask:true', 'the access check comes before the deal''s lock');
+
 -- ---------------------------------------------------------------- Must fix 3: the client's choice opens Mark funded
 
 select pg_temp.s();
 select throws_ok($$select public.deal_mark_funded(pg_temp.deal('nopick'), (select harbor from fx), (now() at time zone 'America/Chicago')::date, 6000000, 5800000)$$, '22023',
   'Record the client''s choice first: Mark funded opens once the client has chosen this lender''s offer.', 'with no choice and no acceptance, Mark funded still waits');
+-- fix round 1 (EN933, 3): a choice the lender declined since does not open it, in the refusal's own words (never the decline check's)
+select throws_ok($$select public.deal_mark_funded(pg_temp.deal('gone'), (select harbor from fx), (now() at time zone 'America/Chicago')::date, 6000000, 5800000)$$, '22023',
+  'Record the client''s choice first: Mark funded opens once the client has chosen this lender''s offer.', 'a choice of a declined submission does not open Mark funded');
+select is((select s.status from submissions s where s.opportunity_id = pg_temp.deal('gone')), 'declined', '... and the declined submission stays declined');
 select lives_ok($$select public.deal_mark_funded(pg_temp.deal('pick'), (select harbor from fx), (now() at time zone 'America/Chicago')::date, 6000000, 5800000)$$,
   'the client''s choice opens Mark funded, with nobody marking the submission accepted');
 select is((select row(s.status, s.funded_at is not null)::text from submissions s where s.opportunity_id = pg_temp.deal('pick')), '(funded,t)',
@@ -189,6 +212,9 @@ reset role;
 select is((select string_agg(p.proname || ':' || p.prosecdef || ':' || coalesce(array_to_string(p.proconfig, ','), ''), ' | ' order by p.proname)
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('application_ask', 'lenders_consent_ask')),
   'application_ask:true:search_path="" | lenders_consent_ask:true:search_path=""', 'the two new functions are security definers with an empty search_path');
+select is((select p.prosecdef::text || ':' || array_to_string(p.proconfig, ',') || ':' || has_function_privilege('anon', p.oid, 'execute')::text || ':' || has_function_privilege('authenticated', p.oid, 'execute')::text
+           from pg_proc p where p.oid = 'public.deal_links_handed_out(bigint)'::regprocedure),
+  'true:search_path="":false:true', 'deal_links_handed_out: a security definer with an empty search_path, for members, never anon');
 select is((select string_agg(p.proname || ':' || has_function_privilege('anon', p.oid, 'execute') || ':' || has_function_privilege('authenticated', p.oid, 'execute'), ' | ' order by p.proname)
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('application_ask', 'lenders_consent_ask')),
   'application_ask:false:true | lenders_consent_ask:false:true', '... for members, never anon');

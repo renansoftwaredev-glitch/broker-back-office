@@ -7,13 +7,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 // (Must fix 1), Ask Dana to allow these lenders (Must fix 2), Add an owner (Should fix 2), the demo words of Send the application to sign
 // (Should fix 3).
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock("@/lib/actions/links", () => ({ askApplication: vi.fn(), askLenderConsent: vi.fn() }));
+vi.mock("@/lib/actions/links", () => ({ askApplication: vi.fn(), askLenderConsent: vi.fn(), askFeeAgreement: vi.fn(), createDocumentLink: vi.fn() }));
+vi.mock("@/lib/actions/offers", () => ({ askClientForStips: vi.fn() }));
 vi.mock("@/lib/actions/client-messages", () => ({ approveClientMessage: vi.fn(), cancelClientMessages: vi.fn() }));
 vi.mock("@/lib/actions/contacts", () => ({ createContact: vi.fn() }));
 vi.mock("@/lib/actions/applications", () => ({ sendApplicationToSign: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 import { ConsentAsk } from "@/components/funding/consent-ask";
+import { MissingBand } from "@/components/funding/deal/missing-band";
 import { AddOwner } from "@/components/funding/deal/add-owner";
 import { ApplicantLinkCopy, ApplicationSend } from "@/components/funding/deal/applicant-link-copy";
 import { SendApplication } from "@/components/funding/deal/header-panels";
@@ -66,6 +68,25 @@ test("Send the application: the Send dialog shows application_ready as it goes; 
   expect(host.textContent).toContain("Sent to Dana. The email goes within the minute.");
 });
 
+// fix round 1 (EN933, 2): once emailed, the button says Send again (the same Send dialog)
+test("Send the application, once emailed: Send again", async () => {
+  await draw(createElement(ApplicationSend, { opportunityId: 21, first: "Dana", to: "Dana Wells · dana@example.test", business: "Trifecta Funding", footer: null, again: true }));
+  expect(buttons("Send again")).toHaveLength(1);
+  expect(buttons("Send the application")).toEqual([]);
+});
+
+// fix round 1 (EN933, 6): a card the application's link asks points at the Apply phase, by a link
+test("a Missing card the application's link asks links to the Apply phase", async () => {
+  const card = { id: "details", title: "Your identity numbers (secure)", line: "Not asked yet", ask: null, note: null, apply: true };
+  await draw(createElement(MissingBand, {
+    heading: "Missing · 1 item, for the application", cards: [card], askAll: null, requests: [], stips: [],
+    to: { first: "Dana", name: "Dana Wells", email: "dana@example.test" }, business: "Trifecta Funding", footer: null, ids: { client: 7, contact: 5, opportunity: 21 },
+  }));
+  const item = host.querySelector("li")!;
+  expect(item.querySelector("p")!.textContent).toBe("Not asked yet · the application's link in Apply asks for them");
+  expect(item.querySelector<HTMLAnchorElement>('a[href="#phase-apply"]')!.textContent).toBe("the application's link in Apply");
+});
+
 test("Send the application: a refusal is said in its own words, in the dialog", async () => {
   vi.mocked(askApplication).mockResolvedValue({ ok: false, error: "Add a contact to this deal first." });
   await draw(createElement(ApplicationSend, { opportunityId: 21, first: "Dana", to: "Dana Wells · dana@example.test", business: "Trifecta Funding", footer: null }));
@@ -95,7 +116,7 @@ test("Ask Dana to allow these lenders: one press asks for every lender, then app
   await draw(createElement(ConsentAsk, { opportunityId: 21, product: "Merchant cash advance", card: false, lenders, ask }));
   expect(host.textContent).toContain("Dana has not allowed us to send the application to Harbor Capital (Demo), Summit Ridge (Demo) yet.");
   await press("Ask Dana to allow these lenders");
-  expect(host.querySelector("dialog")!.textContent).toContain("Hi Dana, Trifecta Funding would like to send your application to the lenders named on this page.");
+  expect(host.querySelector("dialog")!.textContent).toContain("Hi Dana, Trifecta Funding would like to send your application to the lenders named at this link.");
   await press("Send");
   expect(askLenderConsent).toHaveBeenCalledWith({ opportunity_id: 21, product: "Merchant cash advance", card: false, lenders: [{ lender_id: 3, issuer: null }, { lender_id: 4, issuer: null }] });
   expect(approveClientMessage).toHaveBeenCalledWith({ opportunity_id: 21, template: "lenders_consent_ready", item_keys: [], reminders: false });

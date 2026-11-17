@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   type AppRequest, applicationSignedAt, askAllLabel, signedLine, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, type OwnerRow, ownerLine, ownerRows,
-  stipsBatch, stipsEmail, waitingApprovals,
+  stipsBatch, stipsEmail, unsentApplicantLinks, waitingApprovals,
 } from "@/components/funding/deal/band";
 import { approvedState } from "@/lib/connectors/client-messages";
 import { claimProblems } from "@/lib/funding/claims";
@@ -48,8 +48,33 @@ describe("each card's line", () => {
     })!.cards[0]!;
     expect(other).toMatchObject({ id: "other:9", title: "Letter from the landlord", line: "Asked on Dana's link Nov 4, 2026 · for Bayview" });
   });
-  test("the identity numbers are never asked on a staff link: no Ask, and the line says where they are given", () =>
-    expect(band([item({ key: "details", title: "Your identity numbers (secure)" })])!.cards[0]).toMatchObject({ line: "Not asked yet · the application's link in Apply asks for them", ask: null }));
+  test("the identity numbers are never asked on a staff link: no Ask, and on a business file the line points at the application's link in Apply", () => {
+    // F2-H fix round 1 (EN933, 6): the card's line links to the Apply phase (`apply`), where Send the application or Copy link is
+    expect(band([item({ key: "details", title: "Your identity numbers (secure)" })], { viaApply: [] })!.cards[0]).toMatchObject({ line: "Not asked yet", apply: true, ask: null });
+    // a personal funding file has no applicant's link to point at
+    const personal = band([item({ key: "details", title: "Your identity numbers (secure)" })])!.cards[0]!;
+    expect(personal).toMatchObject({ line: "Not asked yet", ask: null });
+    expect(personal.apply).toBeUndefined();
+  });
+  // F2-H fix round 1 (EN933, 1): an item only the applicant's link asks, while no token of it was handed out, is not asked yet: its card
+  // points at the application's link in Apply, with no Ask of its own (never a second link beside the application's)
+  test("an item the unsent applicant's link asks reads not asked, pointing at Apply, with no Ask and outside Ask for these items", () => {
+    const shown = band([item({}), item({ key: "articles", title: "Articles of organization" })], { viaApply: ["bank_statements", "details", "owner_id"] })!;
+    expect(shown.cards[0]).toMatchObject({ id: "bank_statements", line: "Not asked yet", apply: true, ask: null });
+    expect(shown.cards[1]!.apply).toBeUndefined();
+    expect(shown.askAll).toEqual({ documents: [{ key: "articles", title: "Articles of organization", class: "business_document" }], stips: [] });
+  });
+});
+
+describe("F2-H fix round 1 (EN933, 1): the applicant's link not handed out yet", () => {
+  const link = (over: Partial<{ id: number; contact_id: number; state: string; document_requests: { kind: string }[] }>) => ({
+    id: 1, contact_id: 5, state: "active", document_requests: [{ kind: "details" }, { kind: "document" }, { kind: "application" }], ...over,
+  });
+  test("the deal contact's open link that asks the application, with no token handed out, is the unsent one", () => {
+    const links = [link({}), link({ id: 2, document_requests: [{ kind: "document" }] }), link({ id: 3, contact_id: 6 }), link({ id: 4, state: "off" }), link({ id: 5 })];
+    expect(unsentApplicantLinks(links, 5, [5]).map((l) => l.id)).toEqual([1]); // a staff link, an owner's, one turned off, one handed out: none
+    expect(unsentApplicantLinks(links, null, [])).toEqual([]);
+  });
 });
 
 describe("what Ask and Remind send (§15.2)", () => {
