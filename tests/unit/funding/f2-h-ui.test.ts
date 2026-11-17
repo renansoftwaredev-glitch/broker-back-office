@@ -161,7 +161,9 @@ test("a nested Modal's close leaves the outer Modal's onClose alone", async () =
   const outer = { current: null as HTMLDialogElement | null };
   const inner = { current: null as HTMLDialogElement | null };
   const closed = vi.fn();
-  await draw(createElement(Modal, { dialog: outer, title: "Package", onClose: closed, children: createElement(Modal, { dialog: inner, title: "Ask", children: "x" }) }));
+  type Props = Parameters<typeof Modal>[0];
+  const ask = createElement(Modal, { dialog: inner, title: "Ask" } as Props, "x");
+  await draw(createElement(Modal, { dialog: outer, title: "Package", onClose: () => closed() } as Props, ask));
   await act(async () => {
     inner.current!.setAttribute("open", "");
     inner.current!.dispatchEvent(new Event("close"));
