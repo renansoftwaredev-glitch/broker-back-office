@@ -790,8 +790,15 @@ test.describe.serial("matching, packaging and submit", () => {
 
     // F2-H (Must fix 2): no lender is packaged without Dana's application consent; one button asks for all three at once, in the Send dialog
     await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(0, 3) })).toBeFocused();
-    await expect(dialog).toContainText(`Dana has not allowed us to send the application to ${EXAMPLE}, Harbor Capital (Demo), Pinecrest Funding (Demo) yet.`);
+    // in the press's order, the lender that bans double funding last (pressRows)
+    await expect(dialog).toContainText(`Dana has not allowed us to send the application to Harbor Capital (Demo), Pinecrest Funding (Demo), ${EXAMPLE} yet.`);
     await axe(staff!);
+    // the result with its one button at 390 px: no sideways scroll, axe
+    await staff!.setViewportSize({ width: 390, height: 900 });
+    expect(await staff!.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(staff!);
+    await dialog.screenshot({ path: `${PRESS_SHOTS}/consent-result-390.png`, animations: "disabled" });
+    await staff!.setViewportSize({ width: 1280, height: 720 });
     await dialog.getByRole("button", { name: "Ask Dana to allow these lenders" }).click();
     const consent = staff!.getByRole("dialog", { name: "Ask Dana to allow these lenders" });
     await expect(consent).toContainText("Dana Whitfield · dana.whitfield@example.com");

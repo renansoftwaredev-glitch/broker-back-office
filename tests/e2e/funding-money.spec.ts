@@ -584,7 +584,8 @@ test.describe.serial("money on the deal", () => {
     await expect(page.getByRole("region", { name: "Move to another stage" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Closing.");
     await dealPage("owner", deals.chosen);
     await expect(page.getByRole("heading", { level: 2, name: `Robin chose ${EXAMPLE}. Mark funded when the money lands.` })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Mark funded", exact: true })).toHaveAttribute("href", "#panel-funded");
+    await expect(page.getByRole("region", { name: `Robin chose ${EXAMPLE}. Mark funded when the money lands.` }).getByRole("link", { name: "Mark funded", exact: true }))
+      .toHaveAttribute("href", "#panel-funded");
     await expect(page.getByText(MONEY_WORDS.waitAccepted)).toHaveCount(0);
     const form = await openMarkFunded(page);
     await expect(form.getByLabel(MONEY_WORDS.funded, { exact: true })).toHaveValue("50000.00"); // the chosen offer's amounts

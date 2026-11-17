@@ -663,7 +663,8 @@ test.describe.serial("the online application", () => {
       await page.getByLabel("Month", { exact: true }).selectOption("01");
       await page.getByLabel("Year", { exact: true }).fill("2020");
       await page.getByLabel("Average monthly sales").fill("15,000");
-      await page.getByRole("radiogroup", { name: "An open advance or business loan right now?" }).getByRole("radio", { name: "No" }).check();
+      // F2-H (Nice to have 2): no count of advances is asked; the deal's advances card holds the rows
+      await expect(page.getByRole("radiogroup", { name: "An open advance or business loan right now?" })).toHaveCount(0);
       await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
       // Task F2-C1: the new questions, all optional for staff; three typed here
       await page.getByLabel("Business street address").fill("9 Lake Street");
@@ -694,6 +695,13 @@ test.describe.serial("the online application", () => {
            from public.opportunities o join public.contacts c on c.id = o.contact_id join public.companies x on x.id = o.company_id where o.id = ${dealId}`,
         ),
       ).toEqual([{ annual: "18000000", street: "9 Lake Street", zip: "60614" }]);
+      // F2-H (Must fix 1): the phone file has the applicant's link, issued, and the Apply phase offers it (Send the application, or Get the link)
+      expect(
+        localQuery(
+          `select l.source, l.issued_at is not null as issued, exists (select 1 from public.document_requests r where r.link_id = l.id and r.kind = 'application') as asks
+           from public.document_links l where l.opportunity_id = ${dealId}`,
+        ),
+      ).toEqual([{ source: "staff", issued: true, asks: true }]);
       await page.context().close();
     }
   });

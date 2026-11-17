@@ -6,7 +6,7 @@ import { FEE_WORDS, MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
-import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase } from "./helpers";
+import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openPhase, phase } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, putOnPlan, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp,
   SUBMISSION_TEXTS,
@@ -993,7 +993,8 @@ test.describe.serial("the funding deal page as a route", () => {
          from public.client_messages m join public.document_links l on l.id = m.link_id where m.opportunity_id = ${deals.apply}`,
       ),
     ).toEqual([{ template: "application_ready", asks: true, issued: true }]);
-    // the e-sign stays in the header's panel
+    // the e-sign stays in the header's panel, under ⋮
+    await menuAction(page, /^More actions for /, "Send the application to sign");
     const panel = await headerPanel(page, "Send the application to sign");
     await expect(panel).toContainText("Not sent to sign yet.");
     await expect(panel.getByRole("button", { name: "Send the application to sign" })).toBeVisible();
