@@ -71,10 +71,17 @@ const NO_PROPOSAL = "Start the writing for this application first.";
 const HAS_TEXT = "Some sections already have text, so the plan cannot be built again. Edit it instead.";
 const STALE = "This plan changed since the page was opened. Reload it and try again.";
 const UNPLACED = "Place each criterion not yet placed in a section, or say how the sections answer it.";
+const NOT_DRAFTING = "The plan can be changed only while the application is at drafting.";
 
-// The application's proposal, through row-level security, in the client the page names (reachable first).
+// The application's proposal, through row-level security, in the client the page names (reachable first). T6-d: only while the
+// application is at drafting and on the platform's track, said here in words (the grant_plan_* writers refuse both again with 22023).
 async function proposalOf(supabase: Supabase, clientId: number, applicationId: number): Promise<{ id: number; input_id: number }> {
   await reachable(supabase, clientId, applicationId);
+  // every column: prep_track (Phase 5's) does not exist on this branch, so it is read only when there
+  const { data: app, error: appError } = await supabase.from("grant_applications").select("*").eq("id", applicationId).single();
+  if (appError) throw dbFailure(appError, "read the grant application");
+  if ((app as Record<string, unknown>).prep_track === "outside") throw fail(OUTSIDE);
+  if (app.stage !== "drafting") throw fail(NOT_DRAFTING);
   const { data, error } = await supabase.from("grant_proposals").select("id, input_id").eq("application_id", applicationId).eq("client_id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the proposal");
   if (!data) throw fail(NO_PROPOSAL);

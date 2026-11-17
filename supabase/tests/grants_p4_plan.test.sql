@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(61);
+select plan(73);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -247,6 +247,9 @@ set local role service_role;
 select throws_ok($$select grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', (select workspace_id from grant_proposals where id = py),
                     'section_id', (select min(id) from grant_proposal_sections where proposal_id = px), 'workflow', 'plan', 'outcome', 'ok')) from fx$$,
   '23503', null, 'a run cannot name a section of another workspace');
+select throws_ok($$select grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', (select workspace_id from grant_proposals where id = py),
+                    'proposal_id', px, 'workflow', 'plan', 'outcome', 'ok')) from fx$$,
+  '23503', null, 'a run cannot name a proposal of another workspace (T6-c)');
 create temp table runs as
   select s.id as section_id, s.position, grant_writing_run_add(jsonb_build_object('client_id', s.client_id, 'workspace_id', s.workspace_id,
            'proposal_id', s.proposal_id, 'section_id', s.id, 'workflow', 'plan', 'outcome', case when s.position = 1 then 'ok' else 'refused' end)) as run_id
@@ -285,12 +288,54 @@ reset role;
 select is((select array_agg(r.section_id is null) from grant_writing_runs r where r.id in (select run_id from runs)), array[true, true],
   'the old sections go; their runs stay with no section');
 
+-- fix round 1 (I1): a write_outline job that ends failed ends its section's open request, and the requester is told once
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is((select grant_plan_notes_request(px, array(select id from grant_proposal_sections where proposal_id = px)) from fx), 2,
+  'staff ask for notes on the rebuilt plan');
+reset role;
+update grant_jobs set status = 'failed', last_error_code = 'lock_expired', locked_until = null
+where kind = 'write_outline' and status = 'queued'; -- as grant_jobs_claim fails a job whose lock ran out on its last try
+select is((select array_agg(array[s.notes_requested_at is null, s.notes_error is not distinct from 'failed']) from grant_proposal_sections s
+           where s.proposal_id = (select px from fx)),
+  array[array[true, true], array[true, true]], 'each failed job ends its section''s request as failed');
+select is((select array[n.text, n.repeats::text] from notifications n where n.engine_key like 'grant_plan_notes:%'),
+  array['Some plan notes for TEST DATA: A grant could not be written. Open the plan to try again, or write them by hand.', '2'],
+  'the requester is told once more, when the last of the two ends');
+
 -- a skeleton with no section: an empty plan that cannot be confirmed
 set local role authenticated;
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select lives_ok($$select grant_plan_build(py, (select j from sk where name = 'empty')) from fx$$, 'a skeleton with no section builds an empty plan');
 select throws_ok($$select grant_plan_confirm(py) from fx$$, 'GR118', 'The funder''s documents we read list no application questions or criteria.',
   'confirm with no sourced section: GR118');
+reset role;
+
+-- T6-d: the plan changes only at drafting, and never for an application prepared outside the platform
+update grant_applications set stage = 'internal_review' where id = (select ax from fx);
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_plan_build(px, (select j from sk where name = 'x')) from fx$$, '22023',
+  'The plan can be changed only while the application is at drafting.', 'build off drafting: 22023');
+select throws_ok($$select grant_plan_save(px, pg_temp.sections_of(px)) from fx$$, '22023',
+  'The plan can be changed only while the application is at drafting.', 'save off drafting: 22023');
+select throws_ok($$select grant_plan_confirm(px) from fx$$, '22023',
+  'The plan can be changed only while the application is at drafting.', 'confirm off drafting: 22023');
+select throws_ok($$select grant_plan_notes_request(px, array(select id from grant_proposal_sections where proposal_id = px)) from fx$$, '22023',
+  'The plan can be changed only while the application is at drafting.', 'a notes request off drafting: 22023');
+reset role;
+alter table grant_applications add column prep_track text; -- Phase 5's column, added here for the test only (rolled back)
+update grant_applications set stage = 'drafting', prep_track = 'outside' where id = (select ax from fx);
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_plan_build(px, (select j from sk where name = 'x')) from fx$$, '22023',
+  'This application is prepared outside the platform.', 'build refuses an outside application');
+select throws_ok($$select grant_plan_save(px, pg_temp.sections_of(px)) from fx$$, '22023',
+  'This application is prepared outside the platform.', 'save refuses it');
+select throws_ok($$select grant_plan_confirm(px) from fx$$, '22023',
+  'This application is prepared outside the platform.', 'confirm refuses it');
+select throws_ok($$select grant_plan_notes_request(px, array(select id from grant_proposal_sections where proposal_id = px)) from fx$$, '22023',
+  'This application is prepared outside the platform.', 'a notes request refuses it');
 reset role;
 
 select * from finish();

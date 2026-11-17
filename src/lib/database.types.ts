@@ -2768,6 +2768,12 @@ isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
     },{
+      foreignKeyName: "grant_writing_runs_proposal_fkey"
+      columns: ["workspace_id","proposal_id"]
+isOneToOne: false
+      referencedRelation: "grant_proposals"
+      referencedColumns: ["workspace_id","id"]
+    },{
       foreignKeyName: "grant_writing_runs_section_fkey"
       columns: ["workspace_id","section_id"]
 isOneToOne: false

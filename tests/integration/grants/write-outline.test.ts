@@ -12,6 +12,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { buildPlan, requestPlanNotes } from "@/lib/actions/grant-writing";
 import { aiCostMicrocents } from "@/lib/ai/prices";
+import { JOB_MAX_ATTEMPTS } from "@/lib/grants/jobs/backoff";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { writeOutline } from "@/lib/grants/jobs/write-outline";
@@ -61,6 +62,21 @@ const askAll = async () => {
   if (!asked.ok) throw new Error(asked.error);
   return asked.data.asked;
 };
+// fix round 1 (I1): one section asked for, so its end alone decides the notice
+const askFirst = async () => {
+  session.client = staff.client;
+  const [first] = await sections();
+  const asked = await requestPlanNotes(clientId, applicationId, [first!.id]);
+  if (!asked.ok) throw new Error(asked.error);
+  return first!.id;
+};
+const noticed = async () => ok(await admin.from("notifications").select("text, repeats").eq("client_id", clientId).like("engine_key", `grant_plan_notes:${proposalId}:%`), "read the notices");
+// a request whose job failed before any end: no call, no notes, the request over as failed, the requester told once
+const endedFailed = async (sectionId: number) => {
+  expect(claude.requests).toEqual([]);
+  expect((await sections()).find((s) => s.id === sectionId)).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "failed" });
+  expect(await noticed()).toEqual([{ text: `Some plan notes for ${title} could not be written. Open the plan to try again, or write them by hand.`, repeats: 1 }]);
+};
 
 beforeAll(async () => {
   claude = await startAnthropicMock({ keepBodies: true });
@@ -90,6 +106,7 @@ beforeEach(async () => {
   superuserExec(`update public.ai_usage set cost_microcents = 0 where client_id = ${clientId}`);
   // jobs another test or run left due would take the claims: set them aside (local database only)
   ok(await admin.from("grant_jobs").update({ status: "failed", last_error_code: "test_set_aside", locked_until: null }).in("status", ["queued", "running"]).select("id"), "set aside");
+  superuserExec(`delete from public.notifications where client_id = ${clientId} and engine_key like 'grant_plan_notes:%'`);
   // a fresh plan from the fixture (no section has text, so it builds again)
   session.client = staff.client;
   const built = await buildPlan(clientId, applicationId);
@@ -187,4 +204,38 @@ it("cap reached: no call reaches the model, each run is cap_reached and no notes
   expect((await runs()).map((r) => [r.outcome, r.error_code, r.model, r.cost_microcents])).toEqual(Array(3).fill(["cap_reached", "cap_reached", null, 0]));
   for (const s of await sections()) expect(s).toMatchObject({ plan_notes: null, notes_error: "cap_reached" });
   expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual(Array(3).fill(["failed", "cap_reached"]));
+});
+
+// fix round 1 (I1, T7-m): the three ways a job fails before it can end its request, each ended by the job's failure
+it("an input that does not parse fails the job at once (GR100), ends the request and tells the requester once", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const sectionId = await askFirst();
+  const input = `(select p.input_id from public.grant_proposals p where p.id = ${proposalId})`;
+  superuserExec(`update public.grant_writer_inputs set packet = jsonb_set(packet, '{contractVersion}', '"writer-packet/9"') where id = ${input}`);
+  try {
+    await work();
+  } finally {
+    superuserExec(`update public.grant_writer_inputs set packet = jsonb_set(packet, '{contractVersion}', '"writer-packet/1"') where id = ${input}`);
+  }
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "GR100"]]);
+  await endedFailed(sectionId);
+});
+
+it("the last try running out of time (no_time) ends the request and tells the requester once", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const sectionId = await askFirst();
+  ok(await admin.from("grant_jobs").update({ attempts: JOB_MAX_ATTEMPTS }).eq("dedupe_key", `write_outline:${sectionId}`).eq("status", "queued").select("id"), "make the next try the last");
+  // the handler is handed a deadline long past, so its call can never end in the route's time
+  await runGrantWorker({ admin, handlers: { write_outline: (job, ctx) => writeOutline(job, { ...ctx, deadline: Date.now() - 300_000 }) } });
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "no_time"]]);
+  await endedFailed(sectionId);
+});
+
+it("a lock that ran out on the last try (lock_expired, where no handler runs) ends the request and tells the requester once", async () => {
+  const sectionId = await askFirst();
+  ok(await admin.from("grant_jobs").update({ status: "running", attempts: JOB_MAX_ATTEMPTS + 1, locked_until: new Date(Date.now() - 60_000).toISOString() })
+    .eq("dedupe_key", `write_outline:${sectionId}`).eq("status", "queued").select("id"), "a try that took its lock and never ended");
+  expect(await work()).toEqual({ processed: 0 });
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "lock_expired"]]);
+  await endedFailed(sectionId);
 });

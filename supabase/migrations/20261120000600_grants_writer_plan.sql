@@ -5,9 +5,13 @@
 --    notes_error how the last request ended without notes. current_version_id gets its key in Task 9.
 --  * grant_proposals gains plan_unplaced (the criteria the skeleton could not place, each with staff's "answered across sections" note) and
 --    plan_hand_checks (the limits a person checks by hand): the skeleton's leftovers (T6-a).
---  * grant_writing_runs.section_id gets its workspace-bound key; a section that goes keeps its runs (the key is set to null).
---  * Writers: grant_plan_build, grant_plan_save, grant_plan_confirm and grant_plan_notes_request (members who reach the workspace, audited);
---    grant_plan_notes_save (service role, the write_outline job). The plan is allowed under every AI rule (spec §7.1, P3 §8.4): no gate call.
+--  * grant_writing_runs.section_id and (T6-c) proposal_id get their workspace-bound keys; a section or proposal that goes keeps its runs
+--    (the key is set to null).
+--  * Writers: grant_plan_build, grant_plan_save, grant_plan_confirm and grant_plan_notes_request (members who reach the workspace, audited;
+--    T6-d: only while the application is at drafting, never for one prepared outside the platform); grant_plan_notes_save (service role,
+--    the write_outline job). The plan is allowed under every AI rule (spec §7.1, P3 §8.4): no gate call.
+--  * Fix round 1 (I1): a write_outline job that ends failed ends its section's open request (trigger grant_writer_outline_failed), so no
+--    request waits for a job that will not run again, and the requester is still told.
 
 -- ---------------------------------------------------------------- the sections
 
@@ -29,7 +33,8 @@ create table public.grant_proposal_sections (
   plan_notes jsonb check (jsonb_typeof(plan_notes) = 'object'), -- PlanNotes (src/lib/grants/writer/plan/notes.ts)
   notes_requested_by uuid, -- no foreign key: the record outlives the account
   notes_requested_at timestamptz, -- set while a write_outline job for this section is to run
-  notes_error text check (notes_error in ('refused', 'bad_output', 'http_error', 'cap_reached', 'not_saved')),
+  -- a run's outcome; not_saved: an answer that was lost; failed: the job ended with no run to say why (I1)
+  notes_error text check (notes_error in ('refused', 'bad_output', 'http_error', 'cap_reached', 'not_saved', 'failed')),
   current_version_id bigint, -- Task 9 adds the key
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -65,12 +70,16 @@ alter table public.grant_proposals
 create trigger reject_sensitive_plan_unplaced before insert or update of plan_unplaced on public.grant_proposals
   for each row execute function private.grant_reject_sensitive('plan_unplaced');
 
--- ---------------------------------------------------------------- the runs' section
+-- ---------------------------------------------------------------- the runs' section and proposal
 
 alter table public.grant_writing_runs
   add constraint grant_writing_runs_section_fkey foreign key (workspace_id, section_id)
-    references public.grant_proposal_sections (workspace_id, id) on delete set null (section_id);
+    references public.grant_proposal_sections (workspace_id, id) on delete set null (section_id),
+  -- T6-c: Task 4 left proposal_id plain
+  add constraint grant_writing_runs_proposal_fkey foreign key (workspace_id, proposal_id)
+    references public.grant_proposals (workspace_id, id) on delete set null (proposal_id);
 create index grant_writing_runs_workspace_section_idx on public.grant_writing_runs (workspace_id, section_id);
+create index grant_writing_runs_workspace_proposal_idx on public.grant_writing_runs (workspace_id, proposal_id);
 
 -- ---------------------------------------------------------------- checks
 
@@ -186,18 +195,27 @@ revoke execute on function private.grant_plan_refs_require(bigint, text[]), priv
   private.grant_plan_notes_check(bigint, jsonb), private.grant_plan_sections_check(bigint, jsonb), private.grant_plan_hash(bigint)
   from public, anon, authenticated, service_role;
 
--- The proposal the caller reaches, locked; 42501 otherwise (or none).
+-- The proposal the caller reaches, locked; 42501 otherwise (or none). T6-d: 22023 for an application prepared outside the platform (read
+-- through to_jsonb, as Task 4's functions do: the column does not exist on this branch) and for one at any stage but drafting.
 create function private.grant_plan_proposal(p_proposal_id bigint) returns public.grant_proposals
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v public.grant_proposals;
+  v_app jsonb;
 begin
   select p.* into v from public.grant_proposals p
   where p.id = p_proposal_id and p.workspace_id in (select private.grant_workspace_ids())
   for update;
   if not found then
     raise exception 'proposal not found' using errcode = '42501';
+  end if;
+  select to_jsonb(a) into v_app from public.grant_applications a where a.id = v.application_id;
+  if v_app ->> 'prep_track' = 'outside' then
+    raise exception 'This application is prepared outside the platform.' using errcode = '22023';
+  end if;
+  if v_app ->> 'stage' is distinct from 'drafting' then
+    raise exception 'The plan can be changed only while the application is at drafting.' using errcode = '22023';
   end if;
   return v;
 end;
@@ -208,7 +226,7 @@ revoke execute on function private.grant_plan_proposal(bigint) from public, anon
 
 -- Writes the plan from p_skeleton, the Skeleton (src/lib/grants/writer/plan/skeleton.ts) the server action built from the proposal's input:
 -- the sections replace the plan's (only while no section has a version), the unplaced criteria and hand checks go on the proposal, and a
--- confirmation is cleared. An empty skeleton writes no section (confirm then says GR118). 42501 for a proposal the caller does not reach;
+-- confirmation is cleared. An empty skeleton writes no section (confirm then says GR118). 42501 for a proposal the caller does not reach; 22023 off drafting or outside the platform (T6-d);
 -- 22023 for a skeleton in another form, or a section that has text; GR117 for a key that is not a ref of the proposal's input. Audited.
 create function public.grant_plan_build(p_proposal_id bigint, p_skeleton jsonb) returns void
 language plpgsql security definer set search_path = ''
@@ -262,7 +280,7 @@ $$;
 -- Staff edit the plan. p_sections: the sections to change, each {id, position, title, required, sourceRefKeys, criterionRefKeys, limit,
 -- wordBudget, planNotes}, every id a section of this proposal, once. p_unplaced, when given: [{refKey, note}] for exactly the proposal's
 -- unplaced criteria, each note null or 10 to 1,000 characters ("answered across sections"). A confirmed plan whose sections, sources,
--- limits or unplaced notes change (its plan_hash) is no longer confirmed. 42501 for a proposal the caller does not reach; 22023 for
+-- limits or unplaced notes change (its plan_hash) is no longer confirmed. 42501 for a proposal the caller does not reach; 22023 off drafting or outside the platform (T6-d); 22023 for
 -- another form or another proposal's section; GR117 for a key that is not a ref of the proposal's input. Audited.
 create function public.grant_plan_save(p_proposal_id bigint, p_sections jsonb, p_unplaced jsonb default null) returns void
 language plpgsql security definer set search_path = ''
@@ -322,7 +340,7 @@ $$;
 
 -- ---------------------------------------------------------------- confirm
 
--- Confirms the plan (spec §9.4) and records its plan_hash. 42501 for a proposal the caller does not reach; GR118 when no section has a
+-- Confirms the plan (spec §9.4) and records its plan_hash. 42501 for a proposal the caller does not reach; 22023 off drafting or outside the platform (T6-d); GR118 when no section has a
 -- source (the funder's documents name no part and no criterion); 22023 while a criterion not yet placed in a section has no note. Audited.
 create function public.grant_plan_confirm(p_proposal_id bigint) returns void
 language plpgsql security definer set search_path = ''
@@ -351,7 +369,7 @@ $$;
 
 -- Asks for plan notes on some sections of the plan (the screen asks the spend question of spec §7.3 first): each is marked requested by
 -- the caller and gets one write_outline job (a job already queued or running for a section is kept). Returns how many were asked.
--- 42501 for a proposal the caller does not reach; 22023 for no section, more than 50, or a section of another plan. Audited.
+-- 42501 for a proposal the caller does not reach; 22023 off drafting or outside the platform (T6-d); 22023 for no section, more than 50, or a section of another plan. Audited.
 create function public.grant_plan_notes_request(p_proposal_id bigint, p_section_ids bigint[]) returns int
 language plpgsql security definer set search_path = ''
 as $$
@@ -378,6 +396,33 @@ begin
 end;
 $$;
 
+-- After a request of p_user's ended in the plan: once none of their sections in it is still asked for, one notice to them (keyed by the
+-- proposal, so a later round refreshes it), linking to the Plan page. No API role calls it.
+create function private.grant_plan_notes_told(p_proposal_id bigint, p_user uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_p public.grant_proposals;
+  v_title text;
+begin
+  if p_user is null or exists (select 1 from public.grant_proposal_sections x
+                               where x.proposal_id = p_proposal_id and x.notes_requested_by = p_user and x.notes_requested_at is not null) then
+    return;
+  end if;
+  select p.* into v_p from public.grant_proposals p where p.id = p_proposal_id;
+  select o.title into v_title from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
+  where a.id = v_p.application_id;
+  perform private.grant_notify(v_p.client_id, array[p_user],
+    case when exists (select 1 from public.grant_proposal_sections x
+                      where x.proposal_id = v_p.id and x.notes_requested_by = p_user and x.notes_error is not null)
+         then 'Some plan notes for ' || left(v_title, 200) || ' could not be written. Open the plan to try again, or write them by hand.'
+         else 'The plan notes for ' || left(v_title, 200) || ' are ready to review.' end,
+    '/clients/' || v_p.client_id || '/grants/applications/' || v_p.application_id || '/writing/plan',
+    'grant_plan_notes:' || v_p.id);
+end;
+$$;
+revoke execute on function private.grant_plan_notes_told(bigint, uuid) from public, anon, authenticated, service_role;
+
 -- The write_outline job's end for a section: with an ok run of this section, its checked notes are saved; with notes null, the request
 -- ends without notes and notes_error says why (the run's outcome; not_saved for an ok run whose answer was lost). Either way the request
 -- is over, and the person who asked is told once the last of their sections in this plan has ended. No AI gate: the plan is allowed under
@@ -390,7 +435,6 @@ declare
   v_s public.grant_proposal_sections;
   v_p public.grant_proposals;
   v_run public.grant_writing_runs;
-  v_title text;
 begin
   select s.* into v_s from public.grant_proposal_sections s where s.id = p_section_id for update;
   if not found then
@@ -412,21 +456,39 @@ begin
     where s.id = v_s.id;
   end if;
 
-  if v_s.notes_requested_at is not null and v_s.notes_requested_by is not null
-     and not exists (select 1 from public.grant_proposal_sections x
-                     where x.proposal_id = v_p.id and x.notes_requested_by = v_s.notes_requested_by and x.notes_requested_at is not null) then
-    select o.title into v_title from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
-    where a.id = v_p.application_id;
-    perform private.grant_notify(v_p.client_id, array[v_s.notes_requested_by],
-      case when exists (select 1 from public.grant_proposal_sections x
-                        where x.proposal_id = v_p.id and x.notes_requested_by = v_s.notes_requested_by and x.notes_error is not null)
-           then 'Some plan notes for ' || left(v_title, 200) || ' could not be written. Open the plan to try again, or write them by hand.'
-           else 'The plan notes for ' || left(v_title, 200) || ' are ready to review.' end,
-      '/clients/' || v_p.client_id || '/grants/applications/' || v_p.application_id || '/writing/plan',
-      'grant_plan_notes:' || v_p.id);
+  if v_s.notes_requested_at is not null then -- this call ended an open request
+    perform private.grant_plan_notes_told(v_p.id, v_s.notes_requested_by);
   end if;
 end;
 $$;
+
+-- Fix round 1 (I1; extract-document.ts T7-m): a write_outline job that ends failed (a refusal before any end, such as GR100 for an input
+-- that does not parse; its last try, whatever failed; a lock that ran out on its last try, lock_expired in grant_jobs_claim, where no
+-- handler runs) ends its section's request if it is still open: notes_error failed, the request cleared, the requester told as above. A
+-- request the job already ended (a refused or capped run) is left as it is. Best effort, as T7-m's: it never stops the job's own end.
+create function private.grant_writer_outline_failed() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_s public.grant_proposal_sections;
+begin
+  if new.payload ->> 'sectionId' ~ '^[1-9][0-9]{0,17}$' then
+    update public.grant_proposal_sections s set notes_error = 'failed', notes_requested_at = null
+    where s.id = (new.payload ->> 'sectionId')::bigint and s.client_id = new.client_id and s.notes_requested_at is not null
+    returning s.* into v_s;
+    if found then
+      perform private.grant_plan_notes_told(v_s.proposal_id, v_s.notes_requested_by);
+    end if;
+  end if;
+  return null;
+exception when others then
+  return null;
+end;
+$$;
+revoke execute on function private.grant_writer_outline_failed() from public, anon, authenticated, service_role;
+create trigger grant_writer_outline_failed after update of status on public.grant_jobs
+  for each row when (new.kind = 'write_outline' and new.status = 'failed' and old.status is distinct from 'failed')
+  execute function private.grant_writer_outline_failed();
 
 revoke execute on function public.grant_plan_build(bigint, jsonb), public.grant_plan_save(bigint, jsonb, jsonb), public.grant_plan_confirm(bigint),
   public.grant_plan_notes_request(bigint, bigint[]) from public, anon;
