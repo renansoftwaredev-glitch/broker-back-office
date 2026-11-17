@@ -2,8 +2,9 @@
 // dropped and its first rule recorded, never relabelled (P3 §6.4); a staff sentence is kept and flagged once per rule it fails, and flags
 // block approval (GR105). Rules 1, 2, 5, 6 and 7 are structural: private.grant_writer_body_valid (Task 9) runs them again in every writer.
 // Rules 3 and 4 and the framing rule trace text and run here only, before every save, approval and export. Rule 3 reads numbers with the
-// strict reader of numbers.ts (rulings T8-c, T8-e): a number matches only a cite number of the same type, and in a fact sentence anything
-// the reader leaves unread fails. The shared case table is tests/fixtures/grants/writer/check-cases.json. Pure.
+// strict reader of numbers.ts (rulings T8-c, T8-e, T8-h): a number matches only a cite number of the same type, and in a fact sentence
+// anything the reader leaves unread fails, except a unit word a cite writes too. The shared case table is
+// tests/fixtures/grants/writer/check-cases.json. Pure.
 import { quoteWithinLimit } from "@/lib/grants/knowledge/licence";
 import { fold } from "@/lib/grants/research/split";
 import type { Ref } from "../contract/refs";
@@ -85,19 +86,21 @@ function problems(s: Sentence, byKey: Map<string, Ref>, citeNums: (r: Ref) => Nu
     out.push({ sentenceId: s.id, rule: "cite_missing", detail: "A fact sentence needs a verified source or a budget line." });
   // 3, 4: a fact traces to fact sources, a plan also to plan sources; a framing sentence holds no number, date, amount or other name
   const backing = cited.filter((r) => r.usableFor === "fact" || (s.kind === "plan" && r.usableFor === "plan"));
-  const { nums, rest, left } = readNumbers(s.text, ctx.names, false);
+  const { nums, rest, left } = readNumbers(s.text, ctx.names, false, backing.map((r) => r.text));
+  const unitWord = (w: string) => /^\p{L}/u.test(w); // a leftover that is a word, not a numeral or a sign
   if (s.kind === "fact" || s.kind === "plan") {
     const sources = backing.map(citeNums);
     // ruling T8-d: a plan sentence's ordinals ("in its fourth year") may stand untraced; the client checks every plan sentence (§16.4).
-    // Rulings T8-e, T8-g: in a fact sentence, a numeral, a currency sign, or a currency or percent word the reader did not attach fails.
+    // Rulings T8-e, T8-g, T8-h: in a fact sentence a numeral or a currency or percent sign the reader did not read fails, and so does a
+    // unit word it did not attach (dollars, percentage, pp), unless a cite writes the same word.
     const untraced = nums.filter((q) => !(s.kind === "plan" && q.type === "ordinal") && !traced(q, sources, lines, ctx.budgetTotals)).map((q) => q.written);
-    flag("number_untraced", [...untraced, ...(s.kind === "fact" ? leftovers(left) : [])],
+    flag("number_untraced", [...untraced, ...(s.kind === "fact" ? leftovers(left).filter((w) => !unitWord(w) || !backing.some((r) => holds(r.text, w))) : [])],
       "Not in the cited sources as the same kind of number (count, amount, percentage, year or date), with the same qualifier");
     flag("name_untraced", namesIn(rest).filter((n) => ![...backing.map((r) => r.text), ...ctx.names].some((t) => holds(t, n))),
       "Not in the cited sources or the names of the grant, the funder and the applicant");
   }
   if (s.kind === "framing") {
-    flag("number_untraced", [...nums.map((q) => q.written), ...leftovers(left), ...(left.match(FRAMING_WORDS) ?? []), ...(left.match(WEEKDAY) ?? [])],
+    flag("number_untraced", [...nums.map((q) => q.written), ...leftovers(left).filter((w) => !unitWord(w)), ...(left.match(FRAMING_WORDS) ?? []), ...(left.match(WEEKDAY) ?? [])],
       "A framing sentence holds no number, date or amount");
     flag("name_untraced", namesIn(rest).filter((n) => !ctx.names.some((t) => holds(t, n))), "A framing sentence names only the grant, the funder or the applicant");
   }
