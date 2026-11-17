@@ -32,7 +32,7 @@ const sorted = <T extends string | number>(list: readonly T[]) => [...list].sort
 export function cacheKey(input: ExtractKey | SupportKey | InferKey | BriefKey): string {
   switch (input.step) {
     case "support":
-      return sha256Hex(canonicalJson({ ...input, items: sorted(input.items.map((i) => `${i.text}\n${i.quote}`)) }));
+      return sha256Hex(canonicalJson({ ...input, items: sorted(input.items.map((i) => canonicalJson([i.text, i.quote]))) }));
     case "infer":
       return sha256Hex(canonicalJson({ ...input, item_hashes: sorted(input.item_hashes), pattern_hashes: sorted(input.pattern_hashes) }));
     case "brief":

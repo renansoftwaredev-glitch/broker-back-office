@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { RULE_SCHEMAS } from "@/lib/grants/eligibility/comparators";
+import { unsep } from "@/lib/grants/extract/quote-check";
 
 export const CLAIM_TYPES = ["verified_fact", "official_requirement", "historical_pattern", "reasonable_analysis", "missing_evidence"] as const;
 export type ClaimType = (typeof CLAIM_TYPES)[number];
@@ -60,7 +61,8 @@ export function itemValue(partName: ProfilePart, valueJson: string | null): unkn
   if (partName === "eligibility") {
     const head = eligibilityShape.safeParse(raw);
     if (!head.success) return null;
-    return RULE_SCHEMAS[head.data.kind].safeParse(head.data.rule).success ? head.data : { kind: "other", rule: {} };
+    const rule = RULE_SCHEMAS[head.data.kind].safeParse(head.data.rule);
+    return rule.success ? { kind: head.data.kind, rule: rule.data } : { kind: "other", rule: {} };
   }
   const parsed = VALUE_SHAPES[partName]?.safeParse(raw);
   return parsed?.success ? parsed.data : null;
@@ -101,7 +103,7 @@ export const briefAnswerSchema = z.strictObject({
 });
 
 // No promise, no odds, no "winner" language for an award record (global constraints; GR044)
-const PROMISE = /guarantee|will win|likely to win|\bchance|\bodds\b|probability|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%/i;
+const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%/i;
 const AWARD_WORDING = /winning application|successful proposal|winners/i;
 export function bannedWords(text: string): "promise" | "award_wording" | null {
   if (PROMISE.test(text)) return "promise";
@@ -115,6 +117,6 @@ export const NUMBER_WORDS = [
 ] as const;
 
 /** The numbers a sentence writes, thousands separators read away (500,000 and 500 000 are 500000); dates and amounts come out as their digit runs. */
-export const numbersOf = (text: string): string[] => text.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
+export const numbersOf = (text: string): string[] => unsep(text).match(/\d+(?:\.\d+)?/g) ?? [];
 const NUMBER_WORD = new RegExp(`\\b(?:${NUMBER_WORDS.join("|")})\\b`, "i");
 export const hasNumberOrNumberWord = (text: string): boolean => /\d/.test(text) || NUMBER_WORD.test(text);

@@ -53,6 +53,10 @@ describe("itemValue", () => {
     expect(itemValue("eligibility", '{"kind":"max_employees","rule":{"max":"many"}}')).toEqual({ kind: "other", rule: {} });
     expect(itemValue("eligibility", '{"kind":"max_employees","rule":{"max":50}}')).toEqual({ kind: "max_employees", rule: { max: 50 } });
   });
+  it("returns the parsed rule: unknown keys stripped, defaults applied (M-4)", () => {
+    expect(itemValue("eligibility", '{"kind":"max_employees","rule":{"max":50,"junk":1}}')).toEqual({ kind: "max_employees", rule: { max: 50 } });
+    expect(itemValue("eligibility", '{"kind":"location","rule":{"states":["OH"]}}')).toEqual({ kind: "location", rule: { states: ["OH"], basis: "state" } });
+  });
   it("gives null for a null, a bad JSON, a wrong shape or a part with no typed value", () => {
     expect(itemValue("criterion", null)).toBeNull();
     expect(itemValue("criterion", "{not json")).toBeNull();
@@ -77,6 +81,7 @@ describe("bannedWords", () => {
   });
   it("lets a plain percentage through", () => {
     expect(bannedWords("the funder requires a 20% match")).toBeNull();
+    expect(bannedWords("The Chancellor's office reviews it")).toBeNull();
   });
 });
 

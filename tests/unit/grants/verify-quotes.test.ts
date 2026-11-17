@@ -88,3 +88,43 @@ describe("verifyQuotes", () => {
     expect(verifyQuotes([item(words.slice(0, 30).join(" "))], s, limits).kept).toHaveLength(1);
   });
 });
+
+describe("verifyQuotes fix round 1", () => {
+  const LIM = { minChars: 10, minWords: 2, maxQuoteWords: null };
+  it("drops a quote that starts or ends inside a word or number (I-1)", () => {
+    expect(verifyQuotes([item("eligible applicants include for-profit firms", "x")], section("Ineligible applicants include for-profit firms and more."), LIM).kept).toHaveLength(0);
+    expect(verifyQuotes([item("500 employees or fewer may apply", "Up to 500 employees.")], section("up to 1,500 employees or fewer may apply here"), LIM).kept).toHaveLength(0);
+    expect(verifyQuotes([item("may not exceed a maximum of 5", "Limited to 5 pages.")], section("it may not exceed a maximum of 50 pages"), LIM).kept).toHaveLength(0);
+    expect(verifyQuotes([item("eligible applicants include for-profit firms", "x")], section("Applicants: eligible applicants include for-profit firms."), LIM).kept).toHaveLength(1);
+  });
+  it("counts occurrences at boundaries only and finds a later boundary hit (I-1)", () => {
+    const s = section("Ineligible applicants include firms. Then eligible applicants include firms. Also eligible applicants include firms.", 0);
+    const out = verifyQuotes([item("eligible applicants include firms", "x")], s, LIM).kept[0]!;
+    expect(out.occurrences).toBe(2);
+    expect(out.char_start).toBe(s.text.indexOf("Then ") + 5);
+  });
+  it("keeps the document's own words as the quote (I-2)", () => {
+    const s = section('The Program says "A Score < 5 is refused outright" in full.', 40);
+    for (const q of ["a score &lt; 5 is refused outright", "a SCORE < 5 is refused outright"]) {
+      const k = verifyQuotes([item(q, "x")], s, LIM).kept[0]!;
+      expect(k.quote).toBe("A Score < 5 is refused outright");
+      expect(k.quote.length).toBe(k.char_end - k.char_start);
+    }
+  });
+  it("pins the exact limits (M-1)", () => {
+    const lim = { minChars: 30, minWords: 4, maxQuoteWords: null };
+    const keeps = (text: string, q: string) => verifyQuotes([item(q, "x")], section(text, 0), lim).kept.length;
+    const q30 = "abcdefg hijklmn opqrst uvwxyza"; // 30 characters, 4 words
+    expect(q30.length).toBe(30);
+    expect(keeps(`${q30} tail`, q30)).toBe(1);
+    const q29 = "abcdefg hijklmn opqrst uvwxyz"; // 29 characters, 4 words
+    expect(q29.length).toBe(29);
+    expect(keeps(`${q29} tail`, q29)).toBe(0);
+    const q3 = "abcdefghijkl mnopqrstuvwx yzabcdefghij"; // long enough, 3 words
+    expect(keeps(`${q3} tail`, q3)).toBe(0);
+  });
+  it("withholds an item holding an ID number in text only (M-1)", () => {
+    const out = verifyQuotes([item("Awards are made for up to $50,000 per project and reviewers", "Send 123-45-6789 in.")], section(), LIMITS);
+    expect(out).toMatchObject({ kept: [], withheld: 1, dropped_unsupported: 0 });
+  });
+});

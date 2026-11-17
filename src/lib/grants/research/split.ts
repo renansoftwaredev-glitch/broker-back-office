@@ -25,18 +25,16 @@ export type Section = {
 export const fold = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 export const sha256Hex = (s: string): string => createHash("sha256").update(s).digest("hex");
 
-/** NFC, straight quotes, no soft hyphens, whitespace runs to one space, pages joined by one space (a line-end hyphen is not joined). */
+/** NFC, straight quotes, no soft hyphens: the one straightening the text and a model's quote both go through. */
+export const straighten = (s: string): string =>
+  s.normalize("NFC").replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, '"').replace(/­/g, "");
+
+/** straighten, whitespace runs to one space, pages joined by one space (a line-end hyphen is not joined). */
 export function normalizeText(pages: readonly string[]): { text: string; pageStarts: number[] } {
   let text = "";
   const pageStarts: number[] = [];
   for (const page of pages) {
-    const clean = page
-      .normalize("NFC")
-      .replace(/[‘’‚‛]/g, "'")
-      .replace(/[“”„‟]/g, '"')
-      .replace(/­/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const clean = straighten(page).replace(/\s+/g, " ").trim();
     if (clean && text) text += " ";
     pageStarts.push(text.length);
     text += clean;

@@ -2,7 +2,7 @@
 // is not over the source's word limit, and writes every number its text states. Offsets are in the version's normalized text and are set by
 // code, never by the model. An item holding an ID number is withheld. Pure.
 import { holdsId } from "@/lib/grants/extract/quote-check";
-import { fold } from "@/lib/grants/research/split";
+import { fold, straighten } from "@/lib/grants/research/split";
 import { numbersOf } from "./claims";
 
 type Section = { text: string; char_start: number };
@@ -10,8 +10,24 @@ type Limits = { minChars: number; minWords: number; maxQuoteWords: number | null
 
 // runAiStructured sends "<" escaped, so a quote may come back with it written that way (as quote-check.ts reads it); quotes are straightened
 // the way normalizeText straightens the text
-const clean = (quote: string) =>
-  fold(quote.normalize("NFC").replaceAll("\\u003c", "<").replaceAll("&lt;", "<").replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, '"').replace(/­/g, ""));
+const clean = (quote: string) => fold(straighten(quote.replaceAll("\\u003c", "<").replaceAll("&lt;", "<")));
+
+// mirrors private.grant_ai_quote_in: a hit counts only when the characters just outside it are not letters or digits (or are the text's edge)
+const WORD = /[\p{L}\p{N}]/u;
+const DIGIT = /\d/;
+function boundaryHits(hay: string, needle: string): number[] {
+  const hits: number[] = [];
+  for (let i = hay.indexOf(needle); i >= 0; ) {
+    const end = i + needle.length;
+    // a number cut at a thousands or decimal separator (1,500 read as 500) is not a whole number either
+    const ok =
+      (i === 0 || (!WORD.test(hay[i - 1]!) && !(DIGIT.test(needle[0]!) && /[,.]/.test(hay[i - 1]!) && DIGIT.test(hay[i - 2] ?? "")))) &&
+      (end >= hay.length || (!WORD.test(hay[end]!) && !(DIGIT.test(needle.at(-1)!) && /[,.]/.test(hay[end]!) && DIGIT.test(hay[end + 1] ?? ""))));
+    if (ok) hits.push(i);
+    i = hay.indexOf(needle, i + (ok ? needle.length : 1));
+  }
+  return hits;
+}
 
 /** Whether the stored citation still reads as its quote in the section text. */
 export function citationHolds(section: Section, c: { quote: string; char_start: number; char_end: number }): boolean {
@@ -24,7 +40,8 @@ export function verifyQuotes<T extends { text: string; quote: string }>(
   section: Section & { pageStarts: readonly number[] },
   limits: Limits,
 ): { kept: (T & { char_start: number; char_end: number; page: number; occurrences: number })[]; dropped_unsupported: number; withheld: number } {
-  // shortcut: lower-casing is assumed to keep the text's length (true for the text normalizeText writes, bar a few rare capitals)
+  // shortcut: lower-casing is assumed to keep the text's length (a few rare capitals, such as U+0130, would shift offsets). The section
+  // text is normalizeText output, with single spaces, so a folded quote and the text line up character for character.
   const hay = section.text.toLowerCase();
   const kept: (T & { char_start: number; char_end: number; page: number; occurrences: number })[] = [];
   let dropped = 0;
@@ -36,7 +53,8 @@ export function verifyQuotes<T extends { text: string; quote: string }>(
     }
     const needle = clean(item.quote);
     const words = needle ? needle.split(" ").length : 0;
-    const at = needle ? hay.indexOf(needle) : -1;
+    const found = needle ? boundaryHits(hay, needle) : [];
+    const at = found[0] ?? -1;
     const inQuote = new Set(numbersOf(needle));
     if (
       at < 0 ||
@@ -48,10 +66,9 @@ export function verifyQuotes<T extends { text: string; quote: string }>(
       dropped++;
       continue;
     }
-    let occurrences = 0;
-    for (let i = at; i >= 0; i = hay.indexOf(needle, i + needle.length)) occurrences++;
+    const occurrences = found.length;
     const start = section.char_start + at;
-    kept.push({ ...item, char_start: start, char_end: start + needle.length, page: section.pageStarts.filter((p) => p <= start).length || 1, occurrences });
+    kept.push({ ...item, quote: section.text.slice(at, at + needle.length), char_start: start, char_end: start + needle.length, page: section.pageStarts.filter((p) => p <= start).length || 1, occurrences });
   }
   return { kept, dropped_unsupported: dropped, withheld };
 }

@@ -25,7 +25,7 @@ describe("cacheKey", () => {
   ] as const)("changes the extract key when %s changes", (field, value) => {
     expect(cacheKey({ ...extract, [field]: value })).not.toBe(cacheKey(extract));
   });
-  it("changes the brief key, and not the extract key, when a fact's state changes", () => {
+  it("changes the brief key when a fact's state changes, and the same input gives the same key", () => {
     const changed = { ...brief, facts: [{ ...brief.facts[0]!, state: "disputed" }] };
     expect(cacheKey(changed)).not.toBe(cacheKey(brief));
     expect(cacheKey(extract)).toBe(cacheKey({ ...extract }));
