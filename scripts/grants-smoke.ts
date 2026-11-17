@@ -209,9 +209,15 @@ export function funderDeleteSql(ids: readonly number[]): string {
     + "delete from public.grant_funders f where f.id in (select id from gone);";
 }
 
-/** Each created funder's fate, from the ids still there after the delete. */
-export const funderOutcomes = (created: readonly CreatedFunder[], left: ReadonlySet<number>): Cleanup[] =>
-  created.map((f) => ({ source_id: `funder ${f.funder_key}`, before: null, outcome: left.has(f.id) ? "kept: another record refers to it" : "deleted, with its funder codes" }));
+/**
+ * Each created funder's fate, from the ids still there after the delete and those another record was found to refer to (Task 18a fix round
+ * 1: a funder still there with no reference found was simply not deleted, and the check counts it as failed).
+ */
+export const funderOutcomes = (created: readonly CreatedFunder[], left: ReadonlySet<number>, referenced: ReadonlySet<number>): Cleanup[] =>
+  created.map((f) => ({
+    source_id: `funder ${f.funder_key}`, before: null,
+    outcome: !left.has(f.id) ? "deleted, with its funder codes" : referenced.has(f.id) ? "kept: another record refers to it" : "not deleted",
+  }));
 
 /** Each written row's fate, from the ids still there after the delete and the ones an application refers to. */
 export function cleanupOutcomes(written: readonly { id: number; source_id: string; before: string | null }[], left: ReadonlySet<number>, referenced: ReadonlySet<number>): Cleanup[] {
@@ -723,6 +729,25 @@ async function createdBy(ctx: Ctx, admin: Admin): Promise<CreatedFunder[]> {
   return createdFunders(ctx.codes, ctx.fundersBefore, read.data.map((c) => ({ code: c.code, funder_id: c.funder_id, funder_key: c.funder.funder_key })));
 }
 
+// Task 18a fix round 1: the kept funders another record refers to, read by the same references funderDeleteSql holds them for (a knowledge
+// item, an award, an AI rule, another source's code, or a funder under it: after the delete, any one left is outside the set or held)
+async function funderReferences(admin: Admin, ids: readonly number[]): Promise<Set<number>> {
+  if (ids.length === 0) return new Set();
+  const reads = await Promise.all([
+    admin.from("grant_knowledge_items").select("funder_id").in("funder_id", ids),
+    admin.from("grant_awards").select("funder_id").in("funder_id", ids),
+    admin.from("grant_ai_use_rules").select("funder_id").in("funder_id", ids),
+    admin.from("grant_funder_codes").select("funder_id").in("funder_id", ids).neq("source_key", "grants_gov"),
+    admin.from("grant_funders").select("funder_id:parent_funder_id").in("parent_funder_id", ids),
+  ]);
+  const found = new Set<number>();
+  for (const read of reads) {
+    if (read.error) throw dbError("read what refers to the funders the cleanup left", read.error);
+    for (const r of read.data) if (r.funder_id !== null) found.add(r.funder_id);
+  }
+  return found;
+}
+
 /**
  * Ruling T26-a: deletes the rows the sync page wrote, the funders it created (Gate 3A) and the jobs this run queued (unless --keep), and
  * records each one's fate.
@@ -771,9 +796,10 @@ export async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
     superuserDelete(funderDeleteSql(funders.map((f) => f.id)));
     const left = await admin.from("grant_funders").select("id").in("id", funders.map((f) => f.id));
     if (left.error) throw dbError("read the funders the cleanup left", left.error);
-    run.cleanup.push(...funderOutcomes(funders, new Set(left.data.map((r) => r.id))));
+    const kept = left.data.map((r) => r.id);
+    run.cleanup.push(...funderOutcomes(funders, new Set(kept), await funderReferences(admin, kept)));
   }
-  const failed = run.cleanup.filter((c) => c.outcome === "kept: still there after the delete");
+  const failed = run.cleanup.filter((c) => c.outcome === "kept: still there after the delete" || c.outcome === "not deleted");
   const held = run.cleanup.filter((c) => c.outcome.includes("refers to it")).length;
   run.checks.push({ name, result: failed.length === 0 ? "pass" : "fail",
     detail: `${run.cleanup.length - failed.length - held} deleted, ${held} kept because another record refers to it, ${failed.length} failed${failed.length > 0 ? `: ${failed.map((c) => c.source_id).join(", ")}` : ""}` });

@@ -10,7 +10,7 @@ import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { failureCode } from "@/lib/sync/worker";
 import {
-  ActionError, attempt, blankText, begin, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, recordId, requireClientAdmin, requiredText, type Supabase,
+  attempt, blankText, begin, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, recordId, requireClientAdmin, requiredText, type Supabase,
 } from "./common";
 import type { ActionResult } from "./result";
 
@@ -49,14 +49,21 @@ async function clientItem(supabase: Supabase, agencyId: number, id: number) {
   return data;
 }
 
-// Gate 3A M-1: only once the platform owner approved official documents (GR029's words otherwise, and nothing queued): an unapproved fetch
-// would only fail and tell owners and admins of a failure they cannot act on (ruling T13-d I-1, as startFunderResearch checks)
-async function queueFetch(clientId: number, itemId: number): Promise<number> {
+// Gate 3A M-1: the fetch is queued only once the platform owner approved official documents; an unapproved fetch would only fail and tell
+// owners and admins of a failure they cannot act on (ruling T13-d I-1, as startFunderResearch checks). Fix round 1 (ruling T18a-a): before
+// then the item is marked as the fetch job marks it (source_not_approved, no next check), so its row says it waits for the source and the
+// daily run fetches it once the source is approved. False when it waits.
+async function queueFetch(clientId: number, itemId: number): Promise<boolean> {
   const admin = createAdminSupabase();
   const { data: usable, error } = await admin.rpc("grant_source_usable", { p_key: "official_documents" });
   if (error) throw new Error(`Could not read a source's approval (database error ${error.code ?? "unknown"})`);
-  if (usable !== true) throw fail(CODE_MESSAGES.GR029!);
-  return enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: itemId }, clientId, dedupeKey: `fetch_doc:${itemId}` });
+  if (usable !== true) {
+    const { error: checkedError } = await admin.rpc("grant_knowledge_item_checked", { p_item_id: itemId, p_code: "source_not_approved" });
+    if (checkedError) throw new Error(`Could not record a document check (database error ${checkedError.code ?? "unknown"})`);
+    return false;
+  }
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: itemId }, clientId, dedupeKey: `fetch_doc:${itemId}` });
+  return true;
 }
 
 const keys = (words: Readonly<Record<string, unknown>>) => Object.keys(words) as [string, ...string[]];
@@ -154,7 +161,8 @@ const reviewSchema = z
 
 // The licence check (spec §7.2). The open licence's scope is every use or none (the form sends it so); licensed and permission_on_file are an
 // agency's own items only (the form offers them there; 22023 otherwise). Then the document is fetched, so the text its licence allows is stored;
-// a check that leaves it link only fetches nothing (ruling T8-a).
+// a check that leaves it link only fetches nothing (ruling T8-a). While official documents is unapproved the saved check is still a success:
+// the item waits for the source, and its row says so (Task 18a fix round 1).
 export async function reviewKnowledgeItem(input: z.input<typeof reviewSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(reviewSchema, input);
@@ -172,9 +180,8 @@ export async function reviewKnowledgeItem(input: z.input<typeof reviewSchema>): 
       try {
         await queueFetch(clientId, id);
       } catch (cause) {
-        refresh(); // the check itself is saved
-        if (cause instanceof ActionError) throw cause; // GR029: the source is not approved yet
         console.error("could not queue a document fetch", { itemId: id, code: failureCode(cause) });
+        refresh();
         throw fail(QUEUE_FAILED);
       }
     }
@@ -259,14 +266,15 @@ export async function recheckKnowledgeItem(input: z.input<typeof idSchema>): Pro
                          docType: item.doc_type, revoked: item.revoked_at !== null, expired: item.licence_expires_on !== null && item.licence_expires_on < today })) {
       throw fail(NOT_FETCHED_AGAIN);
     }
+    let queued: boolean;
     try {
-      await queueFetch(data.client_id, item.id);
+      queued = await queueFetch(data.client_id, item.id);
     } catch (cause) {
-      if (cause instanceof ActionError) throw cause; // GR029: the source is not approved yet
       console.error("could not queue a document fetch", { itemId: item.id, code: failureCode(cause) });
       throw fail("The check could not be queued. Try again in a minute.");
     }
     refresh();
+    if (!queued) throw fail(CODE_MESSAGES.GR029!); // it waits for the source (its row now says so)
     return { ok: true, data: { id: item.id } };
   });
 }

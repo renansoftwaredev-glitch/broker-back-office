@@ -88,11 +88,21 @@ test("reviewKnowledgeItem: records the licence check, then queues the document's
   expect(admin.one("rpc.grant_source_usable").payload).toEqual({ p_key: "official_documents" });
 });
 
-// Gate 3A M-1: a fetch queued while the source is unapproved only fails and tells owners and admins of a failure they cannot act on
-test("reviewKnowledgeItem: while official documents is not approved, the check is saved but nothing is queued, in GR029's words", async () => {
+// Gate 3A M-1: a fetch queued while the source is unapproved only fails and tells owners and admins of a failure they cannot act on. Fix
+// round 1 (ruling T18a-a): the item is marked as the fetch job marks it (source_not_approved, so the page says it waits and the daily run
+// fetches it once the source is approved), and the saved check is a success
+test("reviewKnowledgeItem: while official documents is not approved, the check is saved, the item marked waiting for the source, and nothing queued", async () => {
   admin.ok("rpc.grant_source_usable", false);
-  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: CODE_MESSAGES.GR029 });
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
   expect(fake.all("rpc.grant_knowledge_item_review")).toHaveLength(1);
+  expect(admin.one("rpc.grant_knowledge_item_checked").payload).toEqual({ p_item_id: 5, p_code: "source_not_approved" });
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("reviewKnowledgeItem: a mark that cannot be written says the fetch could not be queued", async () => {
+  admin.ok("rpc.grant_source_usable", false);
+  admin.fail("rpc.grant_knowledge_item_checked", failure("57014"));
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The licence check was saved, but the document's fetch could not be queued. Choose Check again." });
   expect(queue).not.toHaveBeenCalled();
 });
 
@@ -188,5 +198,6 @@ test("recheckKnowledgeItem: while official documents is not approved, nothing is
   admin.ok("rpc.grant_source_usable", false);
   expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR029 });
   expect(admin.one("rpc.grant_source_usable").payload).toEqual({ p_key: "official_documents" });
+  expect(admin.one("rpc.grant_knowledge_item_checked").payload).toEqual({ p_item_id: 5, p_code: "source_not_approved" }); // fix round 1: it waits
   expect(queue).not.toHaveBeenCalled();
 });

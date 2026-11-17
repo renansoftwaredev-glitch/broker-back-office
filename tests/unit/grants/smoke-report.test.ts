@@ -235,12 +235,21 @@ describe("the funders the run's sync created", () => {
     expect(() => funderDeleteSql([1.5])).toThrow(RangeError);
   });
 
-  it("are listed under Rows this run wrote, each with what became of it", () => {
+  // Task 18a fix round 1 (review Minor 4): "another record refers to it" only when a reference was found; a funder still there without one
+  // was not deleted, which the check counts as a failure
+  it("are listed under Rows this run wrote, each with what became of it, and a reference is claimed only when one was found", () => {
+    const created = [{ id: 853, funder_key: "us:hhs-ophs" }, { id: 854, funder_key: "us:doe-new" }, { id: 855, funder_key: "us:doe-odd" }];
+    expect(funderOutcomes(created, new Set([854, 855]), new Set([854]))).toEqual([
+      { source_id: "funder us:hhs-ophs", before: null, outcome: "deleted, with its funder codes" },
+      { source_id: "funder us:doe-new", before: null, outcome: "kept: another record refers to it" },
+      { source_id: "funder us:doe-odd", before: null, outcome: "not deleted" },
+    ]);
     const run: Run = { date: "2026-11-17", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, sources: [],
-      cleanup: funderOutcomes([{ id: 853, funder_key: "us:hhs-ophs" }, { id: 854, funder_key: "us:doe-new" }], new Set([854])) };
+      cleanup: funderOutcomes(created, new Set([854, 855]), new Set([854])) };
     const report = renderReport(run);
     expect(report).toContain("| funder us:hhs-ophs | none (new) | deleted, with its funder codes |");
     expect(report).toContain("| funder us:doe-new | none (new) | kept: another record refers to it |");
+    expect(report).toContain("| funder us:doe-odd | none (new) | not deleted |");
   });
 });
 

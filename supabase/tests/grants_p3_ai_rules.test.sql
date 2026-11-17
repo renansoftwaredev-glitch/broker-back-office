@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(82);
+select plan(83);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -84,6 +84,7 @@ insert into grant_knowledge_items (owner_agency_id, scope, funder_id, opportunit
                (null, 'funder', 'us:t-other', null, 'notice', 'AIR other refetch', 'https://other.example.gov/refetch'),
                (null, 'funder', 'us:t-state', null, 'program_page', 'AIR state page', 'https://state.example.gov/program'),
                (null, 'funder', 'us:t-state', null, 'notice', 'AIR member link', 'https://state.example.gov/ai-notice'),
+               (null, 'funder', 'us:t-state', null, 'notice', 'AIR no limit link', 'https://state.example.gov/ai-faq'),
                (null, 'funder', 'us:hhs-nih', null, 'notice', 'AIR NIH notice', 'https://grants.nih.gov/air-test/ai-notice'),
                ('agency-a', 'program', null, 'air-staff', 'nofo', 'AIR staff grant NOFO', 'https://grants.nih.gov/air-test/staff-nofo')
        ) v (owner, scope, fkey, src, doc, title, url)
@@ -97,9 +98,11 @@ update grant_knowledge_items set evidence_label = 'reported' where title = 'AIR 
 -- (grant_knowledge_item_add: 0 words)
 update grant_knowledge_items set licence_status = 'link_only', licence_basis = null, max_quote_words = 30 where title = 'AIR state page';
 update grant_knowledge_items set licence_status = 'link_only', licence_basis = null, max_quote_words = 0 where title = 'AIR member link';
+-- Task 18a fix round 1 (review Minor 2): a link-only item with no recorded limit (a direct review call can leave it null)
+update grant_knowledge_items set licence_status = 'link_only', licence_basis = null, max_quote_words = null where title = 'AIR no limit link';
 insert into grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
   select id, owner_agency_id, encode(sha256(convert_to(source_url, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://example.gov', 'live'
-  from grant_knowledge_items where title like 'AIR %' and title not in ('AIR state page', 'AIR member link');
+  from grant_knowledge_items where title like 'AIR %' and title not in ('AIR state page', 'AIR member link', 'AIR no limit link');
 select set_config('app.grants_seed', 'on', true);
 update grant_knowledge_items set data_origin = 'fixture' where title = 'AIR fixture notice';
 update grant_knowledge_versions set data_origin = 'fixture' where item_id = (select id from grant_knowledge_items where title = 'AIR fixture notice');
@@ -528,6 +531,9 @@ select lives_ok($$select public.grant_ai_rule_approve(pg_temp.rule_id('no_substa
 select throws_ok($$select public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:t-other'), 'rule', 'no_substantial_ai',
   'section_id', pg_temp.section('AIR other notice')))$$,
   'GR031', null, 'a rule cited from stored text still needs its quote (GR031)');
+select throws_ok($$select public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:t-state'), 'rule', 'prohibited',
+  'item_id', pg_temp.item('AIR no limit link'), 'quote', 'Applications written by AI tools'))$$,
+  'GR032', null, 'fix round 1 (Minor 2): a link-only item with no recorded word limit counts as 0, so a quote from it is refused (GR032)');
 reset role;
 
 -- ---------------------------------------------------------------- Gate 3A I-2: today's gate when the grant's funder is not resolved
