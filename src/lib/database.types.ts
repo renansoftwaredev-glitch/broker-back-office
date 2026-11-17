@@ -6249,6 +6249,9 @@ isOneToOne: false
 "grant_application_lead_set":
 { Args: { "p_application_id": number,"p_user_id": string }; Returns: undefined
                            },
+"grant_application_outside_move":
+{ Args: { "p_application_id": number,"p_note": string,"p_to_stage": string }; Returns: undefined
+                           },
 "grant_application_start":
 { Args: { "p_opportunity_id": number,"p_prep_days"?: number,"p_workspace_id": number }; Returns: number
                            },

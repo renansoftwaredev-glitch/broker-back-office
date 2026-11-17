@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { MilestoneKind } from "@/lib/grants/ops/contract";
 import { MILESTONE_WORDS } from "@/lib/grants/ops/milestones";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, begin, dbFailure, fail, invalid, optionalText, recordId, timeZone, type Supabase } from "./common";
+import { attempt, begin, dbFailure, fail, invalid, optionalText, recordId, requiredText, timeZone, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant platform Phase 5 (spec §5.1, §5.2, §5.9, §8): the application's lead and its milestones. Owners and admins choose anyone who works on
@@ -81,5 +81,28 @@ export async function planMilestones(input: z.input<typeof planSchema>): Promise
     if (error) throw dbFailure(error, "plan the dates");
     refresh();
     return { ok: true, data: result as { made: number[]; too_late: MilestoneKind[] } };
+  });
+}
+
+const outsideSchema = z.object({
+  applicationId: recordId(),
+  toStage: z.literal("drafting", { error: "Only the start of the outside track is moved here" }), // the internal approval makes the later move
+  note: requiredText("Say why this is prepared outside the platform", 1000).pipe(z.string().min(10, "Use at least 10 characters")),
+});
+
+// Starts the outside track (spec §9.5): the application goes to drafting and is prepared outside the platform. Owners and admins only
+// (GR004); GR513: not eligible for the grant as it is now; GR006: closed; GR014: archived; the lead is told.
+export async function moveOutsideTrack(input: z.input<typeof outsideSchema>): Promise<ActionResult<{ application_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(outsideSchema, input);
+    await reachable(supabase, data.applicationId);
+    const { error } = await supabase.rpc("grant_application_outside_move", {
+      p_application_id: data.applicationId, p_to_stage: data.toStage, p_note: data.note,
+    });
+    if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
+    if (error?.code === "22023") throw fail("This application cannot start the outside track now. Open it again to see its stage.");
+    if (error) throw dbFailure(error, "start the outside track");
+    refresh();
+    return { ok: true, data: { application_id: data.applicationId } };
   });
 }

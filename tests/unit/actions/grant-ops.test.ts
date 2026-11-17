@@ -9,7 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { addMilestone, planMilestones, setApplicationLead } from "@/lib/actions/grant-ops";
+import { addMilestone, moveOutsideTrack, planMilestones, setApplicationLead } from "@/lib/actions/grant-ops";
 import { failure, fake } from "./fake-supabase";
 
 const LEAD = "44444444-4444-4444-4444-444444444444";
@@ -89,4 +89,24 @@ test("addMilestone and planMilestones: each refusal is said in its words", async
 test("planMilestones: returns what it made and what was too late", async () => {
   fake.ok("rpc.grant_milestone_plan", { made: [3, 4], too_late: ["client_documents", "internal"] });
   expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: true, data: { made: [3, 4], too_late: ["client_documents", "internal"] } });
+});
+
+// Task 6: moveOutsideTrack
+const OUTSIDE = { applicationId: 5, toStage: "drafting" as const, note: "The customer prepares the file by hand." };
+
+test("moveOutsideTrack: a bad id, a target other than drafting and a short note are refused before any query", async () => {
+  expect(await moveOutsideTrack({ ...OUTSIDE, applicationId: "5" as unknown as number })).toMatchObject({ ok: false, fieldErrors: { applicationId: expect.any(String) } });
+  expect(await moveOutsideTrack({ ...OUTSIDE, toStage: "client_review" as never })).toMatchObject({ ok: false, fieldErrors: { toStage: expect.any(String) } });
+  expect(await moveOutsideTrack({ ...OUTSIDE, note: "short" })).toMatchObject({ ok: false, fieldErrors: { note: expect.any(String) } });
+  expect(fake.all("rpc.grant_application_outside_move")).toHaveLength(0);
+});
+
+test("moveOutsideTrack: a code is said in its words; a start returns the application", async () => {
+  fake.fail("rpc.grant_application_outside_move", failure("GR513", "raw"));
+  expect(await moveOutsideTrack(OUTSIDE)).toEqual({ ok: false, error: CODE_MESSAGES.GR513 });
+  fake.fail("rpc.grant_application_outside_move", failure("GR006", "raw"));
+  expect(await moveOutsideTrack(OUTSIDE)).toEqual({ ok: false, error: CODE_MESSAGES.GR006 });
+  fake.ok("rpc.grant_application_outside_move", null);
+  expect(await moveOutsideTrack(OUTSIDE)).toEqual({ ok: true, data: { application_id: 5 } });
+  expect(fake.all("rpc.grant_application_outside_move").at(-1)?.payload).toEqual({ p_application_id: 5, p_to_stage: "drafting", p_note: OUTSIDE.note });
 });
