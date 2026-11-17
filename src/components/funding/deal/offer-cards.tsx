@@ -37,7 +37,7 @@ export type CardSubmission = {
 // (computed) with its cost per $1, and one line for what the lender leaves out; for money-grant holders only, the locked rows Our fee, as
 // agreed and Our commission (`money`, absent for anyone else). An offer not on the client's link yet is dashed, with Edit the figures and
 // Publish to the client (an attached lender disclosure is optional, EN642, and named on the card when there is one). Under the cards, the
-// most cash and the lowest total cost; Record an offer, per submission still taking answers. Three across at 1440 px, stacked on a phone.
+// most cash and the lowest total cost. Record an offer sits on each lender's row in Who got the file (F2-J, ruling EN941, 3). Three across at 1440 px, stacked on a phone.
 // Publishing shows the client's new link here once, with the message to send. F2-2a (F-2 spec §9.2): on a published offer the client can
 // still choose, Record the client's choice (after a call); a choice staff recorded says who and when, with Undo until the lender accepts.
 export function OfferCards({ submissions, disclosures, names, first, money: moneyRows, comparison, advances = [] }: {
@@ -61,7 +61,6 @@ export function OfferCards({ submissions, disclosures, names, first, money: mone
   const cards = submissions
     .flatMap((s) => s.offers.map((offer, i) => ({ s, offer, label: s.offers.length > 1 ? `${s.lender}, offer ${i + 1}` : s.lender })))
     .toSorted((a, b) => Number(b.offer.published) - Number(a.offer.published));
-  const recording = submissions.filter((s) => s.open);
 
   return (
     <div className="flex flex-col gap-4">
@@ -70,7 +69,7 @@ export function OfferCards({ submissions, disclosures, names, first, money: mone
         {status}
       </p>
       {cards.length === 0 ? (
-        <p className="rounded-lg border border-dashed bg-surface-2 px-4 py-3 text-sm">{W.offersEmpty}</p>
+        <p className="rounded-lg border border-dashed bg-surface-2 px-4 py-3 text-sm">{`${W.offersEmpty} ${W.offersWhere}`}</p>
       ) : (
         <ul aria-label="Offers" className="grid grid-cols-3 items-start gap-4 max-xl:grid-cols-2 max-md:grid-cols-1">
           {cards.map(({ s, offer, label }) => (
@@ -94,15 +93,6 @@ export function OfferCards({ submissions, disclosures, names, first, money: mone
       )}
       <p className="max-w-[80ch] text-sm">{[...(comparison ? [comparison] : []), "Fee and commission rows show only to people with money access."].join(" · ")}</p>
       <p className="meta max-w-[80ch]">{W.computedHint}</p>
-      {recording.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {recording.map((s) => (
-            <Collapsible key={s.id} flat title={`${W.addOffer}: ${s.lender}`}>
-              <OfferForm submissionId={s.id} offer={null} advances={advances} />
-            </Collapsible>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

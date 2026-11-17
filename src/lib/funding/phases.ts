@@ -82,6 +82,22 @@ export function fileStagePhase(pipeline: string, key: string, kind: string, orde
   return before.map((s) => stagePhase(pipeline, s.key)).findLast((p) => p !== null) ?? "apply";
 }
 
+// F2-J (ruling EN941, 5): one rule for the header's stage button and the headline, so they never disagree. The button moves the file to the
+// phase of the headline's step (its first open stage after the file's own): Send the application is Apply's, Package for a lender is
+// Lenders', the move once the client chose (step 6) is Closing's. A step of no phase (a call, an email, an ask) is the route's phase now
+// (`current`). When the stage already sits at or past that phase, the button moves to the stage right after its own (`next`).
+const STEP_PHASES: Partial<Record<string, Phase>> = {
+  application: "apply", documents: "documents", review: "review", lenders: "lenders", offers: "offers", move: "funded", mark_funded: "funded",
+};
+export function moveTarget<S extends { key: string; kind: string }>(
+  step: string | undefined, current: Phase | null, pipeline: string, stage: string | null, order: readonly S[], next: S | null,
+): S | null {
+  const phase = (step !== undefined && Object.hasOwn(STEP_PHASES, step) ? STEP_PHASES[step] : undefined) ?? current;
+  if (phase === null) return next;
+  const from = order.findIndex((s) => s.key === stage);
+  return order.find((s, i) => i > from && s.kind === "open" && fileStagePhase(pipeline, s.key, s.kind, order) === phase) ?? next;
+}
+
 // The board's columns under the route (UI-1, EN858): the stages in order, in runs of one phase each (fileStagePhase, so a stage a client
 // added sits with the stage before it), each run named by its phase; the lost stages, in none, under "Lost". null: not a route pipeline.
 export function phaseGroups<S extends { key: string; kind: string }>(pipeline: string, stages: readonly S[]): { phase: Phase | null; name: string; stages: S[] }[] | null {

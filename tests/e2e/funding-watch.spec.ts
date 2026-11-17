@@ -90,7 +90,8 @@ test.describe.serial("the 120-day watch on a closed business funding file", () =
     await expect(move.getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Changed Mind.");
     const ends = dayWords(addDays(today, 120));
     await open(`/clients/${clientId}/opportunities/${deals.fee}`);
-    await expect(headline()).toHaveText(`Closed: Changed Mind. Watching until ${ends} for funding from ${EXAMPLE}.`);
+    // F2-J (ruling EN941, 7): the watch's next check and its day
+    await expect(headline()).toHaveText(`Closed: Changed Mind. Watching until ${ends} for funding from ${EXAMPLE}. Midway check due ${dayWords(addDays(today, 60))}.`);
     await expect(page.getByRole("link", { name: WATCH_WORDS.record })).toHaveAttribute("href", "#panel-watch");
     // the two tasks, for the deal's owner: midway and on the last day
     expect(
@@ -170,7 +171,9 @@ test.describe.serial("the 120-day watch on a closed business funding file", () =
     await panel.getByLabel(WATCH_WORDS.nothing).check();
     await panel.getByRole("button", { name: WATCH_WORDS.save }).click();
     await expect(panel.getByRole("status")).toHaveText(WATCH_WORDS.savedAlready);
-    await expect(headline()).toHaveText(`Closed: Changed Mind. Watching until ${ends} for funding from ${EXAMPLE}.`);
+    // F2-J (ruling EN941, 7): the midway check saved, the headline names the last check and its day, and Record what you found waits for it
+    await expect(headline()).toHaveText(`Closed: Changed Mind. Watching until ${ends} for funding from ${EXAMPLE}. Last check due ${ends}.`);
+    await expect(page.getByRole("link", { name: WATCH_WORDS.record })).toHaveCount(0);
     expect(localQuery<{ title: string; done: boolean }>(`select title, done_at is not null as done from public.tasks where opportunity_id = ${deals.mid} and title like '%Lakeshore%' order by due_at`)).toEqual([
       { title: `Ask ${EXAMPLE} whether Lakeshore Bakery LLC (Demo) funded with them`, done: true },
       { title: `Last check for Lakeshore Bakery LLC (Demo): did it fund with ${EXAMPLE}? The 120 days end today.`, done: false },
@@ -188,7 +191,9 @@ test.describe.serial("the 120-day watch on a closed business funding file", () =
     await expect(client.getByRole("heading", { name: LINK_COPY.closedTitle })).toBeVisible();
     await client.context().close();
     await open(`/clients/${clientId}/opportunities/${deals.close}`);
-    await expect(headline()).toHaveText(`Closed: Changed Mind (closed by the client). Watching until ${dayWords(addDays(today, 120))} for funding from ${EXAMPLE}.`);
+    await expect(headline()).toHaveText(
+      `Closed: Changed Mind (closed by the client). Watching until ${dayWords(addDays(today, 120))} for funding from ${EXAMPLE}. Midway check due ${dayWords(addDays(today, 60))}.`,
+    );
 
     // 61 days on: the midway check is a day past due
     localQuery(`update public.funding_watches set starts_on = starts_on - 61, ends_on = ends_on - 61 where opportunity_id = ${deals.close} returning id`);

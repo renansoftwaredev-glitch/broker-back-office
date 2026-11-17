@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { claimProblems } from "@/lib/funding/claims";
+import { isChosen } from "@/lib/funding/money";
 import { CHOICE_FIRST, DECISION_STATUSES, DECLINE_CODES, NO_DISCLOSURE_CHOICES, OFFER_WORDS, PAYMENT_EVERY, STIP_SET_STATUSES } from "@/lib/funding/offers";
 import { statusWords } from "@/lib/funding/submissions";
 import { isItemKey } from "@/lib/funding/items";
@@ -32,6 +33,14 @@ async function submissionOf(supabase: Supabase, id: number) {
   if (!data) throw fail("Submission not found.");
   await requireFundingClient(supabase, data.client_id, PACK_ONLY);
   return data;
+}
+
+// Whether the client chose this submission (isChosen, as Mark funded reads it): its status, or an offer of it the client chose
+async function chosenSubmission(supabase: Supabase, id: number, status: string): Promise<boolean> {
+  if (isChosen(status, [])) return true;
+  const { data, error } = await supabase.from("offers").select("client_choice").eq("submission_id", id);
+  if (error) throw dbFailure(error, "check the client's choice");
+  return isChosen(status, data ?? []);
 }
 
 // A database refusal raised with one of these texts is said as is; any other 22023 gets `otherwise`.
@@ -142,11 +151,13 @@ export async function saveStip(input: {
     const { data, supabase } = await begin(stipSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
     await requireModule(sub.client_id, "lender_hub");
+    // F2-J (ruling EN941, 1): a condition added once the client chose this lender's offer is needed before funding, with no field of its own
+    const toFund = data.id === undefined && data.phase === undefined && (await chosenSubmission(supabase, data.submission_id, sub.status));
     const fields = {
       title: data.title,
       due_on: data.due_on,
       ...(data.item_key !== undefined && { item_key: data.item_key }),
-      ...(data.phase && { phase: data.phase }),
+      ...(data.phase ? { phase: data.phase } : toFund ? { phase: "funding" as const } : {}),
       ...(data.status ? { status: data.status } : {}),
     };
     const { data: rows, error } =
@@ -350,7 +361,14 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
             .select("id")
         : await supabase.from("offers").update(figures).eq("id", data.id).eq("submission_id", data.submission_id).select("id");
     // a published offer is not the member's to change: the update matches no row
-    return writtenId(rows, error, "save the offer", "This offer is published: its figures no longer change.");
+    const saved = writtenId(rows, error, "save the offer", "This offer is published: its figures no longer change.");
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row; a new offer on a submission still at Submitted is the lender's answer
+    // too (Offer received), so nobody records the answer first
+    if (data.id === undefined && sub.status === "submitted") {
+      const { error: moved } = await supabase.rpc("submission_set_status", { p_submission_id: data.submission_id, p_status: "offer", p_decline_code: null as unknown as string });
+      if (moved) throw dbFailure(moved, "record the lender's answer");
+    }
+    return saved;
   });
 }
 

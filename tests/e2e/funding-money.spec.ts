@@ -579,6 +579,8 @@ test.describe.serial("money on the deal", () => {
     const page = await dealPage("owner", deals.chosen);
     const headline = page.getByRole("heading", { level: 2, name: `Robin chose ${EXAMPLE}. Move the file to Closing next.` });
     await expect(headline).toBeVisible();
+    // F2-J (ruling EN941, 5): the headline's move and the header's stage button are one rule, both to Closing in one press
+    await expect(page.getByRole("button", { name: "Move to Closing", exact: true })).toHaveCount(2);
     await (await openMoveForm(page)).getByLabel("Move to stage").selectOption({ label: "Closing" });
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await expect(page.getByRole("region", { name: "Move to another stage" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Closing.");

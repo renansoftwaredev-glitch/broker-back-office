@@ -17,7 +17,7 @@ const DEMO = "E2E Funding Growth Demo";
 const OWNER = "e2e-growth-owner@example.com";
 const DANA = { company: "Brightline Plumbing LLC (Demo)", contactFirst: "Dana", contactLast: "Whitfield" };
 const ASK = { product: "Merchant cash advance", amount_requested: 6_000_000, months_in_business: 18, avg_monthly_deposits: 1_200_000, state: "FL", industry: "Plumbing" };
-const STEP_LINES = ["Reaches 24 months in business on ", "Monthly deposits of $15,000 or more · now $12,000", "Business credit: 2 steps (2 suppliers that report your on-time payments, and a business credit score on file)"];
+const STEP_LINES = ["Reaches 24 months in business on ", "Monthly deposits of $15,000 or more · now $12,000", "Business credit: 2 steps (2 suppliers that report the business's on-time payments, and a business credit score on file)"];
 
 let owner: Credentials;
 let page: Page;
@@ -108,13 +108,13 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     // the contact's business credit deal, where the tradelines and business scores are kept
     await expect(steps.nth(2).getByRole("link", { name: "Open business credit" })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${creditDeal}`);
     await expect(card.getByLabel("Check again on")).toHaveValue(sixMonths); // the earliest target day
-    await expect(card.getByRole("button", { name: "Email these steps to Dana" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Email Dana the growth steps" })).toBeVisible();
     await expect(card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` })).toBeVisible();
     await noSideways();
     await axe(page);
     await shot("lost-1440");
     const phone = await open(deals.lost, 390);
-    await expect(phone.getByRole("button", { name: "Email these steps to Dana" })).toBeVisible();
+    await expect(phone.getByRole("button", { name: "Email Dana the growth steps" })).toBeVisible();
     await noSideways();
     await axe(page);
     await shot("lost-390");
@@ -122,8 +122,8 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
 
   test("the email: the consent's refusal, a typed claim refused before anything is queued (C568), then the approval queues it", async () => {
     const card = await open(deals.lost);
-    await card.getByRole("button", { name: "Email these steps to Dana" }).click();
-    const dialog = page.getByRole("dialog", { name: "Email these steps to Dana" });
+    await card.getByRole("button", { name: "Email Dana the growth steps" }).click();
+    const dialog = page.getByRole("dialog", { name: "Email Dana the growth steps" });
     await expect(dialog).toContainText("Dana Whitfield · dana.whitfield@example.com");
     await expect(dialog).toContainText("What lenders look for next");
     const box = dialog.getByLabel("The steps, one a line");
@@ -181,8 +181,8 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     await expect(card.getByRole("link", { name: "Open the readiness checklist" })).toHaveAttribute("href", `/clients/${clientId}/contacts/${contact}#readiness`);
     await card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` }).click();
     await expect(card.getByRole("button", { name: `Recheck on ${dayWords(sixMonths)}` })).toBeDisabled();
-    await card.getByRole("button", { name: "Email these steps to Dana" }).click();
-    const dialog = page.getByRole("dialog", { name: "Email these steps to Dana" });
+    await card.getByRole("button", { name: "Email Dana the growth steps" }).click();
+    const dialog = page.getByRole("dialog", { name: "Email Dana the growth steps" });
     await dialog.getByRole("button", { name: "Send", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(card.getByRole("status")).toHaveText(`Sent the steps to Dana. The task "Recheck Brightline Plumbing LLC (Demo) for funding", due ${dayWords(sixMonths)}, is already added.`);
@@ -203,7 +203,7 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     await expect(card).toContainText("This business meets every requirement the lenders you work with have entered.");
     await expect(card.getByRole("list", { name: "What the lenders ask for" }).getByRole("listitem")).toHaveCount(1); // the business credit line
     // I4: no email address, no email (funding is never offered by text): the card says what to add
-    await expect(card.getByRole("button", { name: /^Email these steps/ })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: /^Email .+ the growth steps$/ })).toHaveCount(0);
     await expect(card).toContainText("Add Dana's email address to email these steps.");
     await expect(card.getByRole("button", { name: `Recheck on ${dayWords(localQuery<{ d: string }>(`select (date '${today}' + 90)::text as d`)[0]!.d)}` })).toBeVisible();
   });
@@ -214,7 +214,7 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
     // I3: a funded deal's product cannot be set any more (CR033), so no link to Edit deal
     await expect(card).toContainText("This deal was marked funded without a product, so it cannot be compared with what lenders ask for. Set the product on this business's next deal.");
     await expect(card.getByRole("link")).toHaveCount(0);
-    await expect(card.getByRole("button", { name: /^Email these steps/ })).toHaveCount(0); // no contact, nothing to send
+    await expect(card.getByRole("button", { name: /^Email .+ the growth steps$/ })).toHaveCount(0); // no contact, nothing to send
     await axe(page);
     await shot("funded-1440");
     await open(deals.funded, 390);
@@ -225,7 +225,7 @@ test.describe.serial("growth steps on a lost or funded business funding deal", (
   test("a typed demo client: the card says why it sends nothing, in place of the email", async () => {
     const card = await open(deals.demo);
     await expect(card.getByRole("list", { name: "What the lenders ask for" }).getByRole("listitem")).toHaveCount(2); // one lender here
-    await expect(card.getByRole("button", { name: /^Email these steps/ })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: /^Email .+ the growth steps$/ })).toHaveCount(0);
     await expect(card).toContainText("Typed demo: no calls or messages");
     await expect(card.getByRole("button", { name: /^Recheck on / })).toBeVisible();
     await axe(page);

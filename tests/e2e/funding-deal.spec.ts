@@ -312,9 +312,11 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(bayview).toContainText("Not shown to the client yet");
     await expect(bayview).toContainText("Total cost (computed)$22,200 · $0.37 per $1"); // F2-1: $81,000 − $50,400 − the $8,400 payoff
     await expect(bayview.locator("summary", { hasText: "Publish to the client" })).toHaveCount(1); // today's publish, on its card
-    await expect(offers.locator("summary", { hasText: "Record an offer: Third Lender (Demo)" })).toHaveCount(1);
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row in Lenders, one click away; the Offers phase holds the cards
+    await expect(offers.getByLabel(/^Record an offer/)).toHaveCount(0);
+    await expect(lenders.getByLabel("Record an offer: Third Lender (Demo)", { exact: true })).toHaveCount(1);
     // F2-1 (EN868, fix round 2): the offer form's net field, renamed, with its hint
-    const recordSummary = offers.locator("summary", { hasText: "Record an offer: Third Lender (Demo)" });
+    const recordSummary = lenders.getByLabel("Record an offer: Third Lender (Demo)", { exact: true });
     await recordSummary.click();
     const form = recordSummary.locator("xpath=..");
     const net = form.getByLabel(MONEY_WORDS.net, { exact: true });
@@ -1030,7 +1032,8 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(await states(page)).toEqual(["done", "current", "not yet", "not yet", "not yet", "not yet"]); // signed: Apply proved, Documents next
     // fix round 1 (EN860, I1): the header leads with the phase the route marks Now; the stage is behind it, and the move names its phase
     await expect(page.getByText(/^Documents · stage still New Application, day \d+ · Business funding · /)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Move to Apply · Pre-qualified", exact: true })).toBeVisible();
+    // F2-J (ruling EN941, 5): the move goes where the headline's step is, so the stage catches up with the route
+    await expect(page.getByRole("button", { name: "Move to Docs Needed", exact: true })).toBeVisible();
     const apply = await openPhase(page, "Apply");
     const application = apply.getByRole("region", { name: "The application" });
     await expect(application).toContainText(`Dana signed the application on ${dayWords(localDate(new Date(signedAt), "America/Chicago"))}.`);

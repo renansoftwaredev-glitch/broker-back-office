@@ -49,6 +49,8 @@ export const APPLY_COPY = {
   staffAnnualSalesHint: "The applicant's best estimate. If the business is newer, the sales since it started.",
   staffCardSalesHint: "Leave blank if the business does not take cards.",
   staffPlace: "The place of business",
+  staffPlaceRent: "The business rents it", // EN942 (4): the staff form's place choices, about the applicant's business
+  staffPlaceMortgage: "The business has a mortgage on it",
   staffSeasonal: "Are the business's sales seasonal?",
   staffMonthlySalesHint: "Money into the business account in a normal month. It is checked against the statements.",
   staffCreditHint: "A range is enough. Nothing is checked until the applicant agrees on the application's last step.",

@@ -25,7 +25,8 @@ import { WatchPanel } from "@/components/funding/watch-form";
 import { Figure, More } from "@/components/funding/deal/phase";
 import { type LenderAnswer, LenderMatchPanel, type LenderSubmissions } from "@/components/funding/lender-match-panel";
 import { AuthorizationsGiven, type GrantRow } from "@/components/funding/link-panel";
-import type { Disclosure, StatedNumbers } from "@/components/funding/offer-form";
+import { Collapsible } from "@/components/collapsible";
+import { type Disclosure, OfferForm, type StatedNumbers } from "@/components/funding/offer-form";
 import { StatusUpdateButton } from "@/components/funding/status-update-button";
 import type { MessageNames } from "@/components/funding/stips-list";
 import { type SubmissionRow, SubmissionsPanel } from "@/components/funding/submissions-panel";
@@ -37,15 +38,15 @@ import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phon
 import { dayIn, dayWords } from "@/lib/format";
 import type { AdvanceRow } from "@/lib/funding/advances";
 import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
-import { CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
+import { askLabel, CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { businessCreditLine, growthSteps } from "@/lib/funding/gaps";
 import { monthsInBusiness } from "@/lib/funding/intake";
 import { cap, consentLine, type HeadlineFacts, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import type { LenderForMatch } from "@/lib/funding/match";
 import { type FeeFigures, MONEY_WORDS } from "@/lib/funding/money";
 import { missingItems, submissionEnded } from "@/lib/funding/missing";
-import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
-import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
+import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, OFFER_WORDS, STIP_STATUS_WORDS } from "@/lib/funding/offers";
+import { clientPhase, dealPhase, fileStagePhase, moveTarget, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { type DealRenewal, type EmailState, RENEWAL_WORDS, renewalHeadline, renewalStep } from "@/lib/funding/renewals";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
@@ -117,7 +118,7 @@ export function FundingDealView(p: {
   business: string; // the company, else the contact, else the deal's name (the facts line and the packages)
   pipeline: { key: string; name: string };
   stage: { key: string; name: string; kind: string } | null;
-  stageOrder: { key: string; kind: string }[];
+  stageOrder: { id: number; name: string; key: string; kind: string }[]; // F2-J: with ids and names, for the move to Closing
   inStage: number;
   next: { id: number; name: string; key: string; kind: string } | null;
   custom: Record<string, unknown>;
@@ -302,6 +303,7 @@ export function FundingDealView(p: {
       ? {
           byClient: p.closedByClient,
           watch: p.watch,
+          today,
           growth:
             growthResult === null ? null : (growthResult.steps.length > 0 || businessCreditLine(p.growth.blockedBy ?? []) !== null) && emailable ? "email" : "see",
         }
@@ -329,6 +331,7 @@ export function FundingDealView(p: {
     renewal: step && renewalHeadline(step, who, contact?.phone && p.deal.contactId ? formatPhone(contact.phone) : null),
     renewalOf: of ? { fundedOn: of.funded_on, lender: of.lender } : null,
     emailedOn: emailedAt ? localDate(new Date(emailedAt), timeZone) : null, // F2-H fix round 1 (EN933, 2)
+    copyLink: p.copyLink !== null,
   };
   const stops = routeStops(current, needs, proved);
   const lines = phaseLines(hf);
@@ -422,12 +425,20 @@ export function FundingDealView(p: {
   const perLender: Record<number, LenderSubmissions> = Object.fromEntries(
     [...joinedIds].flatMap((lenderId) => {
       const rows = rowsOf((id) => id === lenderId);
+      // F2-J (ruling EN941, 3): Record an offer on the lender's row, one click away, on its newest sent submission still taking answers
+      const taking = rows.find((r) => r.sent !== null && !CLOSED_STATUSES.includes(r.status));
       return rows.length === 0
         ? []
-        : [[lenderId, { packaged: rows.some((r) => r.status === "packaged"), node: <SubmissionsPanel {...p.submissionProps} rows={rows} offers={false} label={`Submissions: ${lenderName(lenderId)}`} press={press} /> }]];
+        : [[lenderId, {
+            packaged: rows.some((r) => r.status === "packaged"),
+            node: <SubmissionsPanel {...p.submissionProps} rows={rows} offers={false} label={`Submissions: ${lenderName(lenderId)}`} press={press} />,
+            offer: taking ? <OfferForm submissionId={taking.id} offer={null} advances={payable} /> : null,
+          }]];
     }),
   );
   const otherRows = rowsOf((id) => !joinedIds.has(id));
+  // F2-J (3): a lender no longer in the list records its offer under its submissions, on its newest one still taking answers
+  const otherTaking = [...new Map(otherRows.toReversed().filter((r) => r.sent !== null && !CLOSED_STATUSES.includes(r.status)).map((r) => [r.lender, r])).values()];
 
   const phases: Record<Phase, PhaseView> = {
     apply: {
@@ -645,7 +656,18 @@ export function FundingDealView(p: {
           programsHref={`/clients/${clientId}/funding/programs`}
           submissions={perLender}
           // keyed: React's dev check took this server-made panel for an unkeyed list child in LenderMatchPanel (F1-6b concern 8, EN729)
-          otherSubmissions={otherRows.length > 0 ? <SubmissionsPanel key="other" {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" press={press} /> : null}
+          otherSubmissions={
+            otherRows.length > 0 ? (
+              <>
+                <SubmissionsPanel key="other" {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" press={press} />
+                {otherTaking.map((r) => (
+                  <Collapsible key={r.id} flat title={OFFER_WORDS.addOffer} label={`${OFFER_WORDS.addOffer}: ${r.lender}`}>
+                    <OfferForm submissionId={r.id} offer={null} advances={payable} />
+                  </Collapsible>
+                ))}
+              </>
+            ) : null
+          }
           unsigned={x?.unsigned ?? null} // F2-C2 (§9.3): the several-lenders dialog names them too
           // F2-H (Must fix 2): who the package's "Ask Dana to allow these lenders" asks, and how
           ask={p.deal.contactId !== null ? { first, to, business: p.clientName, footer: x?.footer ?? null, copyLink } : null}
@@ -793,8 +815,9 @@ export function FundingDealView(p: {
   // The header leads with the phase the route marks Now, the stage as its detail (fix round 1, EN860 I1: one source with the route). The
   // next stage in the same words: its name inside that phase, its own phase too when it is another ("Move to Documents · Docs Needed").
   const where = p.stage ? whereWords(current, fromStage, p.stage.name) : { phase: null, detail: "No stage" };
-  const nextPhase = p.next && fileStagePhase(p.pipeline.key, p.next.key, p.next.kind, p.stageOrder);
-  const next = p.next && { id: p.next.id, name: nextPhase === current ? p.next.name : stageWords(nextPhase, p.next.name) };
+  const moveTo = moveTarget(top.actions[0]?.key, current, p.pipeline.key, p.stage?.key ?? null, p.stageOrder, p.next);
+  const nextPhase = moveTo && fileStagePhase(p.pipeline.key, moveTo.key, moveTo.kind, p.stageOrder);
+  const next = moveTo && { id: moveTo.id, name: nextPhase === current ? moveTo.name : stageWords(nextPhase, moveTo.name) };
   return (
     <FundingDeal
       header={
@@ -846,6 +869,7 @@ export function FundingDealView(p: {
         />
       }
       headline={top}
+      move={next && <MoveNextButton id={p.dealId} next={next} pinned={false} className="h-11 w-full px-4 text-[0.9375rem]" />}
       hrefs={{
         call: contact?.phone ? `tel:${contact.phone}` : null,
         // Send a message on the contact's page, started on email (EN654 (c))
@@ -924,8 +948,3 @@ const ASK_FIELDS = [
 ] as const;
 const REVIEW_NUMBERS = ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance", "nsfs_90d", "negative_days_90d", "positions"] as const;
 
-// W-1 (b): the pack's State label speaks to both pipelines in legal words ("business: principal place of business; …"); the file says the
-// one state it means, plainly. The bracket shows on a small line under "State" (Details' wide labels). Any other label as the pack has it.
-const STATE_WORDS: Record<string, string> = { business_funding: "The state where the business mainly works.", personal_funding: "The state where the person lives." };
-export const askLabel = (key: string, label: string, pipeline: string): string =>
-  key === "state" && Object.hasOwn(STATE_WORDS, pipeline) ? `State (${STATE_WORDS[pipeline]})` : label;

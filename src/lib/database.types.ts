@@ -5870,6 +5870,9 @@ isOneToOne: false
 "lead_signal_add":
 { Args: { "p_client_id": number,"p_finding_id": number,"p_kind": string,"p_lead_id": number,"p_strength": number }; Returns: number
                            },
+"lender_consents_missing":
+{ Args: { "p_issuer"?: string,"p_lender_ids": (number)[],"p_opportunity_id": number,"p_product": string }; Returns: (number)[]
+                           },
 "lender_criteria_sourced":
 { Args: { "p_sources": Json,"p_stated": Json }; Returns: boolean
                            },

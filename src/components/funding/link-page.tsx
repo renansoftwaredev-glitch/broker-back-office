@@ -39,7 +39,8 @@ const STATUS: Record<LinkDocument["status"], string> = {
 // The file view's extras for an item (Task F1-5b): its due date in words ("Due Nov 7") and the catalogue's helper line.
 export type ItemExtra = { due: string | null; helper: string | null };
 
-export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; onUploaded: () => void; extra?: ItemExtra }) {
+// `onUploaded`: optional, so a server page can show the item too (F2-J: an owner's photo ID after they signed)
+export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; onUploaded?: () => void; extra?: ItemExtra }) {
   const [received, setReceived] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -86,7 +87,7 @@ export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; 
     if (!done.ok) return stop(done.message);
 
     setReceived(true);
-    onUploaded();
+    onUploaded?.();
     setBusy(false);
     setStatus(LINK_COPY.uploaded);
     titleRef.current?.focus(); // the form goes away with the button that had focus

@@ -94,8 +94,8 @@ select is((select row(l.contact_id = (select luis from fx), l.opportunity_id = (
            from document_links l where l.id = (select link from asked)),
   '(t,t,11111111-1111-1111-1111-111111111111,t,staff)', 'Luis''s own link on the deal, made by the member, its token not issued until the server sends it');
 select is((select string_agg(concat_ws(':', r.position, r.kind, r.authorization_kind, r.item_key, r.status), ',' order by r.position) from document_requests r where r.link_id = (select link from asked)),
-  '1:details:needed,2:authorization:data_sharing:needed,3:authorization:credit_pull:needed,4:application:needed',
-  'it asks his identity numbers, the two permissions and his signature, with no item key (none is the applicant''s), and no fee');
+  '1:details:needed,2:document:owner_id:needed,3:authorization:data_sharing:needed,4:authorization:credit_pull:needed,5:application:needed',
+  'it asks his identity numbers, his own photo ID (F2-J), the two permissions and his signature, and no fee');
 select is((select string_agg(t.body, ',' order by r.position) from document_requests r join authorization_texts t on t.id = r.text_id where r.link_id = (select link from asked)),
   'Share it, v2.,Trifecta may check my credit.', 'the permissions are the client''s own newest texts, as the applicant''s link asks them');
 select is((select r.scope from document_requests r where r.link_id = (select link from asked) and r.authorization_kind = 'credit_pull'), '{"pull_type": "soft"}'::jsonb,
@@ -115,7 +115,7 @@ select pg_temp.m();
 create temp table asked2 as select public.owner_link_ask(pg_temp.deal('biz'), pg_temp.k('Luis')) as link;
 reset role;
 select isnt((select link from asked2), (select link from asked), 'a link turned off is not reused: a new one is made');
-select is((select count(*) from document_requests where link_id = (select link from asked2)), 4::bigint, '... with the same four requests');
+select is((select count(*) from document_requests where link_id = (select link from asked2)), 5::bigint, '... with the same five requests');
 
 select pg_temp.m();
 select throws_ok($$select public.owner_link_ask(pg_temp.deal('biz'), pg_temp.k('Ana'))$$, '22023', 'Only owners with 20% or more are asked.', 'Ana (15%) is not asked');

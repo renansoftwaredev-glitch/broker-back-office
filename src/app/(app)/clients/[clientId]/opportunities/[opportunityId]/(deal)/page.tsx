@@ -36,7 +36,7 @@ import { agreedFeeScope, agreementSignedAt } from "@/components/funding/deal/off
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { fundingFooter } from "@/lib/funding/footer";
 import { dealPeriods } from "@/lib/funding/statement-server";
-import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
+import { askLabel, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { GROWTH_WORDS } from "@/lib/funding/gaps";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
@@ -50,7 +50,7 @@ import type { DealRenewal } from "@/lib/funding/renewals";
 import { watchRowsOf } from "@/lib/funding/watch";
 import { isRecord } from "@/lib/record";
 import { loadDealLenders } from "@/lib/data/lenders";
-import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, parseId, row, rows, signedCopyTitles, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { DEMO_WORDS } from "@/lib/demo/words";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
@@ -310,7 +310,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // surfaces there
   const applicationsP = lenderDeal ? applicationRequests(supabase, clientId, id) : null;
   applicationsP?.catch(() => {});
-  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding, watchRead, renewalRead] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding, watchRead, renewalRead, copyNames] = await Promise.all([
     // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
@@ -386,6 +386,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     lenderDeal && deal.status === "lost" ? supabase.rpc("funding_watches_list", { p_client_id: clientId, p_opportunity_id: id }) : null,
     // F2-F (§10.2): a funded deal's paid down and renewal, and a renewal deal's funding it renews (every member reads them)
     lenderDeal && (deal.status === "won" || (isRecord(deal.custom) && deal.custom.renewal_of_deal != null)) ? supabase.rpc("deal_renewal", { p_opportunity_id: id }) : null,
+    signedCopyTitles(supabase, clientId, documents.filter((d) => d.class === "contract").map((d) => d.id)), // F2-J: the signed copies' names
   ]);
   const dealWatches = watchRead ? watchRowsOf(rows(watchRead, "load the watch")) : [];
   // the open watch, else the newest (the read's order is by end day)
@@ -600,6 +601,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         ...d,
         class: d.class as VaultClass,
         uploaded_by: vaultActor(d.uploaded_by, emails),
+        title: copyNames.get(d.id) ?? null, // F2-J: a signing's copy by its title and signer
       }))}
     />
   );
@@ -680,7 +682,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     title: "Move to another stage",
     content: <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />,
   };
-  const editPanel = { key: "edit", label: "Edit deal", title: "Edit deal", content: <EditDealForm clientId={clientId} id={id} fields={fieldDefs} values={values} /> };
+  const editPanel = { key: "edit", label: "Edit deal", title: "Edit deal", content: <EditDealForm clientId={clientId} id={id} fields={lenderDeal ? fieldDefs.map((d) => ({ ...d, label: askLabel(d.key, d.label, pipelineKey) })) : fieldDefs} values={values} /> }; // EN942 (5): the State it means
   const fundedPanel = {
     key: "funded",
     label: MONEY_WORDS.markFunded,
@@ -725,7 +727,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         business={business}
         pipeline={{ key: pipelineKey, name: one(deal.pipelines)?.name ?? "" }}
         stage={stage ? { key: stage.key, name: stage.name, kind: stage.kind } : null}
-        stageOrder={stages.map(({ key, kind }) => ({ key, kind }))}
+        stageOrder={stages.map(({ id, name, key, kind }) => ({ id, name, key, kind }))}
         inStage={inStage}
         next={next && { id: next.id, name: next.name, key: next.key, kind: next.kind }}
         custom={custom}

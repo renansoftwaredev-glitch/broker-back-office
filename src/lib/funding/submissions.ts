@@ -81,6 +81,10 @@ export const SEND_WORDS = {
   again: "Clear it, then package that lender again.",
   alreadyOpen: "This lender already has a package open on this deal. Find it in its row.",
   close: "Done",
+  // F2-J (ruling EN941, 2): the consent is read before the press, so a lender the client has not allowed is never checked
+  notAllowed: "The client has not allowed us to send the application to this lender yet.",
+  waiting: (first: string, names: string[]) => `${first ? first.charAt(0).toUpperCase() + first.slice(1) : "The client"} has not allowed these lenders yet: ${AND.format(names)}.`,
+  checking: "Checking which lenders the client has allowed…",
 } as const;
 
 // F1-6a: the deal page's ranked list of the lenders you have joined (lender-match-panel.tsx)

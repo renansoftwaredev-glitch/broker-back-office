@@ -20,7 +20,7 @@ vi.mock("@/lib/actions/client-messages", () => ({ approveClientMessage: vi.fn(),
 
 import { StaffApplyForm } from "@/components/funding/apply/staff-form";
 import { ApplicationSend } from "@/components/funding/deal/applicant-link-copy";
-import { askLabel } from "@/components/funding/deal/funding-deal-view";
+import { askLabel } from "@/lib/funding/deal-facts";
 import { MissingBand } from "@/components/funding/deal/missing-band";
 import { createCompany } from "@/lib/actions/companies";
 import { createContact } from "@/lib/actions/contacts";
@@ -85,7 +85,7 @@ test("(b) the staff form's words speak to staff about the applicant: no \"your\"
   expect(text).not.toMatch(/\byour\b/i);
   for (const old of [
     "Your formation papers say which", "We check it against your statements", "Your best estimate", "Leave blank if you do not take cards",
-    "Nothing is checked until you agree on the last step",
+    "Nothing is checked until you agree on the last step", "We rent it", "We have a mortgage on it", // EN942 (4): the place choices too
   ]) {
     expect(text, old).not.toContain(old);
   }
@@ -93,6 +93,7 @@ test("(b) the staff form's words speak to staff about the applicant: no \"your\"
     "Often the same state. The formation papers say which.", "Money into the business account in a normal month. It is checked against the statements.",
     "The applicant's best estimate. If the business is newer, the sales since it started.", "Leave blank if the business does not take cards.",
     "A range is enough. Nothing is checked until the applicant agrees on the application's last step.", "The place of business", "Are the business's sales seasonal?",
+    "The business rents it", "The business has a mortgage on it",
   ]) {
     expect(text, now).toContain(now);
   }

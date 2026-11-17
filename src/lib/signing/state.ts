@@ -89,3 +89,23 @@ export function handoffWords(detail: unknown): string {
     ? `${text("by_name")} replaced ${text("from_name") || text("from_email")} with ${to}: ${text("reason")}`
     : `${text("by_name")} handed it to ${to}: ${text("reason")}`;
 }
+
+const AND = new Intl.ListFormat("en", { type: "conjunction" });
+export type CopyRequest = { title: string; original_document_id: number; signed_document_id: number | null; signing_signers: { name: string | null; signed_name: string | null }[] };
+
+/**
+ * F2-J (ruling EN941, 7): a signing's two copies by its title and signers, for the documents lists (the file name keeps its fixed shape,
+ * contract-N.pdf): "Business funding application, signed by Dana Whitfield"; the copy sent, "…, as sent to Dana Whitfield". By document id.
+ */
+export function copyTitles(requests: readonly CopyRequest[]): Map<number, string> {
+  const names = (list: (string | null)[]) => AND.format(list.filter((n): n is string => !!n?.trim()));
+  const titles = new Map<number, string>();
+  for (const r of requests) {
+    const to = names(r.signing_signers.map((s) => s.name));
+    titles.set(r.original_document_id, to ? `${r.title}, as sent to ${to}` : `${r.title}, as sent`);
+    if (r.signed_document_id === null) continue;
+    const by = names(r.signing_signers.map((s) => s.signed_name ?? s.name));
+    titles.set(r.signed_document_id, by ? `${r.title}, signed by ${by}` : `${r.title}, signed`);
+  }
+  return titles;
+}

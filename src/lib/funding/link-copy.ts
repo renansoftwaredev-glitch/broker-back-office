@@ -249,6 +249,7 @@ export const LINK_COPY = {
   ownerLeadNamed: "{applicant} listed you as an owner on {business}'s application. Add your details, then read it and sign.", // EN908 M5
   // EN908 (I2): an owner's end states
   ownerSigned: "You signed your copy on {date}. Nothing more is needed from you.",
+  ownerSignedUpload: "You signed your copy on {date}. One thing is left: a photo of your ID.", // F2-J (ruling EN941, 7)
   ownerClosed: "This file is closed. Nothing more is needed from you.",
   ownerNotSigning: "You are not listed as an owner who signs this application. Nothing more is needed from you.",
   ownerStepDetails: "Your details",
@@ -259,6 +260,7 @@ export const LINK_COPY = {
   ownerHintSign: "Your own copy",
   ownerDetailsLead: "Where you live, for the lenders. It goes only to this application.",
   ownerNumbersLead: "Lenders check each owner. Save them here, then continue.",
+  ownerDocuments: "Your photo ID", // F2-J (ruling EN941, 7): what an owner's own link asks them to upload
   aboutLead: "Who we write to about this application. We email you a link to go on from there.",
   firstName: "First name",
   lastName: "Last name",

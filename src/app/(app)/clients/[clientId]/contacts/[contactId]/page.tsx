@@ -32,11 +32,11 @@ import { loadContactRuns } from "@/lib/automation/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getDemoClient, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { getClient, getClientPowers, getDemoClient, getUserId, one, param, parseId, row, rows, signedCopyTitles, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { FUNDING_PACK } from "@/lib/funding/footer";
-import { READINESS_WORDS } from "@/lib/funding/readiness";
+import { contactLanes, READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-board";
@@ -161,7 +161,8 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer, inUse] = await Promise.all([
+  const contactDocs = rows(vaultDocs, "load the documents");
+  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer, inUse, copyNames] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
@@ -173,6 +174,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     bookingRead,
     viewerRead,
     supabase.rpc("client_tags_in_use", { p_client_id: clientId }), // QF-2 review I1: the edit form's tag picker offers the tags in use too
+    signedCopyTitles(supabase, clientId, contactDocs.filter((d) => d.class === "contract").map((d) => d.id)), // F2-J: the signed copies' names
   ]);
   const tagChoices = [...new Set([...client.tag_options, ...(row(inUse, "load the tags in use") ?? [])])];
   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
@@ -372,7 +374,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
 
           {readinessCard && (
             <Section id="readiness" title={READINESS_WORDS.title}>
-              <ReadinessCard clientId={clientId} contactId={contactId} fixes={readinessFixes} {...readinessCard} />
+              <ReadinessCard clientId={clientId} contactId={contactId} lanes={contactLanes(opportunityRows.map((o) => one(o.pipelines)?.key))} fixes={readinessFixes} {...readinessCard} />
             </Section>
           )}
 
@@ -383,10 +385,11 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                 contactId={contactId}
                 opportunityId={null}
                 canOpen={!!powers?.vault}
-                documents={rows(vaultDocs, "load the documents").map((d) => ({
+                documents={contactDocs.map((d) => ({
                   ...d,
                   class: d.class as VaultClass,
                   uploaded_by: vaultActor(d.uploaded_by, emails),
+                  title: copyNames.get(d.id) ?? null, // F2-J: a signing's copy by its title and signer
                 }))}
                 values={rows(vaultValues, "load the stored numbers").map((v) => ({ ...v, kind: v.kind as ValueKind, disposed: v.disposed_at !== null }))}
               />

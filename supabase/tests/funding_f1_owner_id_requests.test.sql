@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(26);
+select plan(12);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -58,7 +58,7 @@ begin
   return v_deal;
 end $$;
 create function pg_temp.link(p_deal text) returns bigint language sql stable as $$
-  select l.id from public.document_links l join public.opportunities o on o.id = l.opportunity_id where o.name = p_deal
+  select l.id from public.document_links l join public.opportunities o on o.id = l.opportunity_id where o.name = p_deal and l.contact_id = o.contact_id -- the applicant's (F2-J: an owner has a link of their own)
 $$;
 create function pg_temp.ask(p_deal text) returns void language sql as $$
   insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key)
@@ -122,141 +122,45 @@ insert into vault_documents (client_id, contact_id, opportunity_id, class, file_
 select pg_temp.upload(pg_temp.req(d, 'A photo ID for each owner'))
 from unnest(array['Two', 'Three', 'Staff', 'Solo', 'Dead', 'Full', 'Resent', 'Expired', 'Moved', 'LenderOpen', 'Later']) d;
 
--- ---------------------------------------------------------------- (a) Two owners: Dana's ID accepted asks for the second owner's
+-- ---------------------------------------------------------------- (a) Two owners: Dana's ID accepted; the second owner's ID on their own link
 
+-- Task F2-J (ruling EN941, 7): the applicant's link asks only for the applicant's own photo ID; each other owner's ID is asked on that owner's
+-- own link (owner_link_ask). F1-2i's trigger, which added "Photo ID, owner 2 of 2" to the applicant's link, is gone.
 select pg_temp.as_s();
 select public.document_request_review(pg_temp.req('Two', 'A photo ID for each owner'), 'accepted', null);
 reset role;
-select is(pg_temp.ids('Two'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:needed',
-  'Two: accepting Dana''s photo ID asks the link for the second owner''s, worded with the owner''s place');
-select is((select jsonb_build_object('kind', kind, 'class', class, 'item_key', item_key, 'stip_id', stip_id, 'position', position, 'reason', reason)
-           from document_requests where id = pg_temp.req('Two', 'Photo ID, owner 2 of 2')),
-  '{"kind": "document", "class": "identity", "item_key": "owner_id", "stip_id": null, "position": 3, "reason": null}'::jsonb,
-  '... a catalogue photo ID request, after the link''s last item');
+select is(pg_temp.ids('Two'), 'A photo ID for each owner:accepted', 'Two: accepting Dana''s photo ID adds no other owner''s request to her link');
 select is(pg_temp.held('Two'), false, '... the vault still holds one ID of two');
 select is(jsonb_build_object('owner_ids', (select count(*) from jsonb_array_elements(pg_temp.view('Two') -> 'items') i where i ->> 'item_key' = 'owner_id'),
                              'all_accepted', pg_temp.view('Two') -> 'file' -> 'items_accepted_at'),
-  '{"owner_ids": 2, "all_accepted": null}'::jsonb, '... the portal shows the new card and the file is not "documents in"');
+  '{"owner_ids": 1, "all_accepted": null}'::jsonb, '... her portal shows only her own card, and the file is not "documents in"');
 select pg_temp.as_s();
-select lives_ok($$insert into messages select 'two', public.client_message_approve((select id from opportunities where name = 'Two'), 'documents_missing', '{}', '{owner_id}', true)$$,
-  '... staff can approve the documents email: the link still asks for something');
+select throws_ok($$select public.client_message_approve((select id from opportunities where name = 'Two'), 'documents_missing', '{}', '{owner_id}', true)$$,
+  '22023', 'We already have everything this message asks for.', '... so no documents email asks her for another owner''s ID');
+-- the second owner is asked on their own link, which asks for their own photo ID
+select set_config('f2j.owner_link', public.owner_link_ask((select id from opportunities where name = 'Two'), (select id from contacts where first_name = 'TwoOwner1'))::text, true);
 reset role;
-set local role service_role;
-select is(pg_temp.items('two'), 'owner_id:accepted,owner_id:needed', '... and the email asks for the second ID: 1 of 2 still missing');
-reset role;
-
--- no duplicate: accepting the same file again adds nothing while the second owner's request is open
+select is((select string_agg(coalesce(item_key, kind) || ':' || title, ' | ' order by position) from document_requests where link_id = current_setting('f2j.owner_link')::bigint),
+  'details:Your identity numbers (secure) | owner_id:Your photo ID | application:Review and sign your copy of the application',
+  'Two: the second owner''s own link asks for their own photo ID');
+select pg_temp.upload((select id from document_requests where link_id = current_setting('f2j.owner_link')::bigint and item_key = 'owner_id'));
 select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Two', 'A photo ID for each owner'), 'accepted', null);
+select public.document_request_review((select id from document_requests where link_id = current_setting('f2j.owner_link')::bigint and item_key = 'owner_id'), 'accepted', null);
 reset role;
-select is(pg_temp.ids('Two'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:needed', 'Two: no duplicate while one is open');
+select is(array[pg_temp.ids('Two'), pg_temp.held('Two')::text], array['A photo ID for each owner:accepted', 'true'],
+  'Two: the second owner''s ID accepted on their link: Dana''s link unchanged, and the vault holds the item');
 
--- the second owner's ID: nothing more is asked, and the item is held
-select pg_temp.upload(pg_temp.req('Two', 'Photo ID, owner 2 of 2'));
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Two', 'Photo ID, owner 2 of 2'), 'accepted', null);
-reset role;
-select is(array[pg_temp.ids('Two'), pg_temp.held('Two')::text], array['A photo ID for each owner:accepted | Photo ID, owner 2 of 2:accepted', 'true'],
-  'Two: the second ID accepted asks nothing more, and the vault holds the item');
-
--- ---------------------------------------------------------------- Three owners; staff's own ID; one owner
+-- ---------------------------------------------------------------- every other case: the applicant's link gains nothing
 
 select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Three', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Three'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 3:needed | Photo ID, owner 3 of 3:needed',
-  'Three: one request per owner still missing');
-select pg_temp.upload(pg_temp.req('Three', 'Photo ID, owner 3 of 3'));
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Three', 'Photo ID, owner 3 of 3'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Three'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 3:needed | Photo ID, owner 3 of 3:accepted',
-  'Three: the third owner''s ID accepted first adds nothing: the second owner''s is still open');
-
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Staff', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Staff'), 'A photo ID for each owner:accepted | Photo ID, owner 3 of 3:needed',
-  'Staff: an ID staff stored counts, so three owners with two IDs ask for one more');
-
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Solo', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Solo'), 'A photo ID for each owner:accepted', 'Solo: the application names one owner: nothing more is asked');
-
--- ---------------------------------------------------------------- a link that is off, or full
-
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Dead', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Dead'), 'A photo ID for each owner:accepted', 'Dead: a link turned off gains nothing (the deal page asks again on a new link)');
-select pg_temp.as_s();
+select public.document_request_review(pg_temp.req(d, 'A photo ID for each owner'), 'accepted', null)
+from unnest(array['Three', 'Staff', 'Solo', 'Dead', 'Resent', 'Expired', 'Moved', 'Later', 'LenderOpen']) d;
 select lives_ok(format('select public.document_request_review(%s, ''accepted'', null)', pg_temp.req('Full', 'A photo ID for each owner')),
   'Full: the acceptance itself still goes through on a link that already asks for 50 items');
 reset role;
-select is(pg_temp.ids('Full'), 'A photo ID for each owner:accepted', '... and the full link gains nothing');
-
--- NoFile: a request set accepted with no photo ID stored on the deal (a raw update; the review always has one) asks for nothing
-update document_requests set status = 'accepted' where id = pg_temp.req('NoFile', 'A photo ID for each owner');
-select is(pg_temp.ids('NoFile'), 'A photo ID for each owner:accepted', 'NoFile: an acceptance with no photo ID on the deal asks for nothing');
-
--- ---------------------------------------------------------------- fix round 1 (EN754, M3): the open count, the link, the file
-
--- Resent (the review's sequence): Dana's ID accepted; Ravi's uploaded on owner 2 of 2; Dana's sent back and re-sent; Dana's accepted again
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select pg_temp.upload(pg_temp.req('Resent', 'Photo ID, owner 2 of 2'));
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'replace', 'The photo is blurry');
-reset role;
-select pg_temp.upload(pg_temp.req('Resent', 'A photo ID for each owner'));
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Resent'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:received',
-  'Resent: Dana''s ID accepted again asks nothing while Ravi''s waits for review (received counts as open)');
--- ... and while Ravi's is sent back (replace counts as open)
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Resent', 'Photo ID, owner 2 of 2'), 'replace', 'The photo is cut off');
-select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Resent'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:replace',
-  'Resent: nor while Ravi''s is sent back to replace');
-
--- Expired: the link ran out; Moved: the deal is no longer the link contact's (another contact of the company took it; two owners still)
-update document_links set expires_at = now() - interval '1 minute' where id = pg_temp.link('Expired');
-insert into contacts (client_id, first_name, email, company_id) select client_id, 'MovedNew', 'movednew@example.test', company_id from contacts where first_name = 'Moved';
-update opportunities set contact_id = (select id from contacts where first_name = 'MovedNew') where name = 'Moved';
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req(d, 'A photo ID for each owner'), 'accepted', null) from unnest(array['Expired', 'Moved']) d;
-reset role;
-select is(array[pg_temp.ids('Expired'), pg_temp.ids('Moved')], array['A photo ID for each owner:accepted', 'A photo ID for each owner:accepted'],
-  'Expired, Moved: a link past its expiry, or whose deal another contact holds now, gains nothing');
-
--- the accepted request's file is not a stored photo ID on the deal (raw updates): on the contact only, of another class, not stored yet
-insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
-  select o.client_id, o.contact_id, case when o.name = 'OtherDeal' then null else o.id end, case when o.name = 'NotId' then 'business_document' else 'identity' end,
-         'file-' || o.id || '.pdf', 'application/pdf', 100, case when o.name = 'NotStored' then 'pending' else 'stored' end, 'link', o.client_id || '/' || gen_random_uuid()
-  from opportunities o where o.name in ('OtherDeal', 'NotId', 'NotStored');
-update document_requests r set status = 'accepted', received_at = now(),
-  vault_document_id = (select d.id from vault_documents d where d.file_name = 'file-' || (select l.opportunity_id from document_links l where l.id = r.link_id) || '.pdf')
-  where r.id in (select pg_temp.req(d, 'A photo ID for each owner') from unnest(array['OtherDeal', 'NotId', 'NotStored']) d);
-select is(array[pg_temp.ids('OtherDeal'), pg_temp.ids('NotId'), pg_temp.ids('NotStored')],
-  array['A photo ID for each owner:accepted', 'A photo ID for each owner:accepted', 'A photo ID for each owner:accepted'],
-  'OtherDeal, NotId, NotStored: a file not on the deal, not a photo ID, or not stored asks for nothing');
-
--- Later: a third owner is added after the second owner's request; Dana's ID accepted again asks for the new owner, numbered after the open one
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Later', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-insert into contacts (client_id, first_name, email, company_id, custom)
-  select client_id, 'LaterOwner2', 'later2@example.test', company_id, '{"ownership_percent": 10}' from contacts where first_name = 'Later';
-select pg_temp.as_s();
-select public.document_request_review(pg_temp.req('Later', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(pg_temp.ids('Later'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:needed | Photo ID, owner 3 of 3:needed',
-  'Later: an owner added later is asked on the next acceptance, numbered after the request still open');
+select is((select array_agg(pg_temp.ids(d) order by d) from unnest(array['Three', 'Staff', 'Solo', 'Dead', 'Full', 'Resent', 'Expired', 'Moved', 'Later', 'LenderOpen']) d),
+  array_fill('A photo ID for each owner:accepted'::text, array[10]),
+  'Three owners, staff''s own ID, one owner, a link off or full, expired or moved, an owner added later, a lender''s open condition: the link gains nothing');
 
 -- ---------------------------------------------------------------- (c) a lender's own photo ID condition, as F1-2h left it
 
@@ -275,42 +179,18 @@ reset role;
 select is(array[(select string_agg(kind || ':' || status, ',') from document_requests where link_id = pg_temp.link('Lender')), (select status from submission_stips)],
   array['stip:accepted', 'received'], 'Lender: accepting Harbor''s photo ID condition answers it and adds no catalogue request to the link');
 
--- LenderOpen: Harbor's photo ID condition waits on the same link; Dana's catalogue ID accepted still asks for the second owner's (a lender's
--- condition never counts as an owner's request)
-insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
-  select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l where o.name = 'LenderOpen';
-insert into submission_stips (client_id, submission_id, title, item_key, status)
-  select u.client_id, u.id, 'A photo ID, please', 'owner_id', 'requested' from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'LenderOpen';
-select pg_temp.as_s();
-select public.stips_ask_client(array(select id from submission_stips where title = 'A photo ID, please'), now() + interval '14 days', now() + interval '3 days');
-select public.document_request_review(pg_temp.req('LenderOpen', 'A photo ID for each owner'), 'accepted', null);
-reset role;
-select is(array[pg_temp.ids('LenderOpen'), (select string_agg(kind || ':' || status, ',') from document_requests where link_id = pg_temp.link('LenderOpen') and stip_id is not null)],
-  array['A photo ID for each owner:accepted | Photo ID, owner 2 of 2:needed', 'stip:needed'],
-  'LenderOpen: a lender''s open photo ID condition on the link does not stop the second owner''s request');
-
--- ---------------------------------------------------------------- fix round 1 (EN754, M1): the lock
-
--- the trigger takes the link row lock stip_ask_client and offer_publish take before they read the last position, not an advisory key of its
--- own (which a colleague's append could not see); an advisory lock would still be held here, as every acceptance above ran in this transaction
-select is((select count(*)::int from pg_locks x
-            cross join (select hashtextextended('owner_id_requests:' || pg_temp.link(d), 0) as k from unnest(array['Two', 'Three', 'Resent', 'Later']) d) h
-            where x.locktype = 'advisory' and x.pid = pg_backend_pid() and x.objsubid = 1
-              and x.classid::bigint = (h.k >> 32) & 4294967295 and x.objid::bigint = h.k & 4294967295), 0,
-  'the acceptances took no advisory lock of the trigger''s own: it locks the link row, as the other appenders do');
-
 -- ---------------------------------------------------------------- (d) security
 
+select hasnt_function('private', 'owner_id_requests_add', 'F2-J: the trigger that added other owners'' IDs to the applicant''s link is gone');
 select is((select array_agg(p.proname::text || ':' || p.prosecdef || ':' || coalesce(array_to_string(p.proconfig, ','), '') order by p.proname)
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'private' and p.proname in ('funding_owner_ids', 'owner_id_requests_add')),
-  array['funding_owner_ids:false:search_path=""', 'owner_id_requests_add:true:search_path=""'],
-  'the owner count is a private helper and the trigger a definer, each with search_path ''''');
+           where n.nspname = 'private' and p.proname = 'funding_owner_ids'),
+  array['funding_owner_ids:false:search_path=""'], 'the owner count is a private helper with search_path ''''');
 select is((select coalesce(bool_or(has_function_privilege(r, p.oid, 'execute')), true)
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            cross join unnest(array['anon', 'authenticated', 'service_role']) r
-           where n.nspname = 'private' and p.proname in ('funding_owner_ids', 'owner_id_requests_add')),
-  false, 'no API role can run either');
+           where n.nspname = 'private' and p.proname = 'funding_owner_ids'),
+  false, 'no API role can run it');
 
 select * from finish();
 rollback;

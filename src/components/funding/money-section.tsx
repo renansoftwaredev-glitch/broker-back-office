@@ -193,7 +193,7 @@ function OurFee({ fee, today, business, admin, done }: { fee: FeeFigures; today:
       )}
       {view.actions.includes("mark_paid") && (
         <Collapsible flat title={FEE_WORDS.markPaid}>
-          <PaidForm fee={fee} onDone={(owed) => done(FEE_WORDS.paidSaved(owed))} />
+          <PaidForm fee={fee} today={today} onDone={(owed) => done(FEE_WORDS.paidSaved(owed))} />
         </Collapsible>
       )}
       {paidSome &&
@@ -277,7 +277,8 @@ function AddLate({ feeId, question, onDone }: { feeId: number; question: string;
 // database saves nothing and the form warns: Add the late fee first (as of the typed day) or Save without it. Fix round 1 (EN894, I2): Add
 // the late fee first keeps what is in the amount, says what is owed now and returns to the amount, so §5.6's default path saves the $6,000
 // typed and leaves the $25 owed; the amount follows the line only while it still holds what was prefilled. A new Paid on clears the warning.
-function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number) => void }) {
+// F2-J (ruling EN941, 6): Paid on starts at the client's today.
+function PaidForm({ fee, today, onDone }: { fee: FeeFigures; today: string; onDone: (owedCents: number) => void }) {
   const p = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const close = useCloseCollapsible();
@@ -355,6 +356,7 @@ function PaidForm({ fee, onDone }: { fee: FeeFigures; onDone: (owedCents: number
           id={`${p}on`}
           type="date"
           required
+          defaultValue={today}
           hint={FEE_WORDS.paidHint}
           onChange={() => setWarning(null)}
           error={fieldErrors.paid_on ?? null}

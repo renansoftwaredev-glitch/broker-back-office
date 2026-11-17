@@ -5,7 +5,7 @@ import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
 import { OwnerDone, OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups, startStep } from "@/components/funding/apply/steps";
-import { LinkPage } from "@/components/funding/link-page";
+import { DocumentItem, LinkPage } from "@/components/funding/link-page";
 import type { OnRecordChoices } from "@/components/funding/portal-footer";
 import { FileHero, WhatYouSigned } from "@/components/funding/portal-file";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
@@ -105,8 +105,23 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       </OwnerDone>
     );
     const signedAt = portal.applications.map((a) => a.signedAt).sort((x, y) => Date.parse(y) - Date.parse(x))[0];
+    // F2-J (ruling EN941, 7): their photo ID is asked on their own link, with their numbers; signed first, it is what is left
+    const toUpload = view.documents.filter((d) => d.status === "needed" || d.status === "replace");
     if (portal.application.signed && signedAt) {
-      return done(LINK_COPY.ownerSigned.replace("{date}", portalDate(signedAt, link.timeZone, true)), <WhatYouSigned cards={signedCards(portal, view.authorizations, link.timeZone)} />);
+      const on = portalDate(signedAt, link.timeZone, true);
+      return done(
+        (toUpload.length > 0 ? LINK_COPY.ownerSignedUpload : LINK_COPY.ownerSigned).replace("{date}", on),
+        <>
+          {toUpload.length > 0 && (
+            <ul aria-label={LINK_COPY.ownerDocuments} className="flex max-w-[38rem] flex-col gap-3">
+              {toUpload.map((item) => (
+                <DocumentItem key={item.requestId} item={item} />
+              ))}
+            </ul>
+          )}
+          <WhatYouSigned cards={signedCards(portal, view.authorizations, link.timeZone)} />
+        </>,
+      );
     }
     if (!owner.open) return done(LINK_COPY.ownerClosed);
     if (!owner.signs || !stillApplying(portal.application) || link.opportunityId === null) return done(LINK_COPY.ownerNotSigning);
@@ -118,7 +133,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     const document = copy?.text ?? [];
     const disclosure = (await portalDisclosure(db, link.business)).lines;
     const home = Object.fromEntries(HOME.map((k) => [k, text(a[k]) ?? ""]));
-    const startAt = HOME.slice(0, 4).some((k) => !text(a[k])) ? 1 : portal.details.asked && !portal.details.done ? 2 : 3;
+    const startAt = HOME.slice(0, 4).some((k) => !text(a[k])) ? 1 : (portal.details.asked && !portal.details.done) || toUpload.length > 0 ? 2 : 3;
     return (
       <OwnerSteps
         business={link.business}
@@ -127,6 +142,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         startAt={startAt}
         home={home}
         details={portal.details}
+        documents={view.documents}
         boxes={view.authorizations.filter((box) => OWNER_BOXES.includes(box.kind))}
         disclosure={disclosure}
         document={document}

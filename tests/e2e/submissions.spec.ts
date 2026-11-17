@@ -129,29 +129,21 @@ test.describe.serial("matching, packaging and submit", () => {
     await axe(staff);
   });
 
-  test("packaging names the missing authorization until the client accepts it on the link", async ({ browser }) => {
+  test("packaging asks the client's consent first, and packages once the client accepts on the link", async ({ browser }) => {
     let section = await dealPage();
     let fit = lenderItem(section, EXAMPLE);
     let dialog = await press(section, [EXAMPLE]);
     await expect(dialog).toContainText(SEND_WORDS.product("Merchant cash advance")); // the deal's product
-    await expect(dialog.getByRole("group", { name: EXAMPLE }).getByRole("radio", { name: "Lender portal" })).toBeChecked(); // its own channel
-    await packageButton(dialog).click();
-    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(0, 1) })).toBeFocused();
-    const missing = dialog.getByRole("listitem").filter({ hasText: `${EXAMPLE} ·` });
-    await expect(missing).toContainText(`${EXAMPLE} · ${SEND_WORDS.notPackaged}:`);
-    await expect(dialog).toContainText(`${SEND_WORDS.tasks} ${SEND_WORDS.again}`);
-    for (const words of [
-      `Get the client's authorization to share their file with ${EXAMPLE}`,
-      `Get the client's soft credit pull authorization for ${EXAMPLE}`,
-      `Get the client's application authorization for ${EXAMPLE}, Merchant cash advance`,
-      "Get the client's acceptance of the fee terms",
-    ]) {
-      await expect(missing).toContainText(words);
-    }
+    // F2-J (ruling EN941, 2): Robin has not allowed Example Capital to receive the application yet, so the dialog leads with that and its
+    // one ask, offers no package that would fail, and the press makes no task
+    await expect(dialog).toContainText(SEND_WORDS.waiting("Robin", [EXAMPLE]));
+    await expect(dialog).toContainText("Add Robin's email to ask them to allow these lenders."); // F2-H's ask, for a contact with no email
+    await expect(packageButton(dialog)).toHaveCount(0);
     await axe(staff!);
     await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
     await expect(dialog).toBeHidden();
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.submissions s join public.clients c on c.id = s.client_id where c.name = '${CLIENT}'`)).toEqual([{ n: 0 }]);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.tasks where client_id = ${clientId} and title like 'Get the client''s %'`)).toEqual([{ n: 0 }]);
 
     // staff ask for the four through the link, naming the lenders (carry 5), and a bank statement (in the Documents phase, F1-6a)
     await openPhase(staff!, "Documents");
@@ -197,10 +189,11 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(statement.getByRole("status")).toHaveText(LINK_COPY.uploaded);
     await client.context().close();
 
-    // now the check passes and the package is made
+    // now the consent is in, the check passes and the package is made
     section = await dealPage();
     fit = lenderItem(section, EXAMPLE);
     dialog = await press(section, [EXAMPLE]);
+    await expect(dialog.getByRole("group", { name: EXAMPLE }).getByRole("radio", { name: "Lender portal" })).toBeChecked(); // its own channel
     await packageButton(dialog).click();
     await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(1, 1) })).toBeFocused();
     await expect(dialog.getByRole("listitem").filter({ hasText: `${EXAMPLE} ·` })).toContainText(`${EXAMPLE} · Lender portal`);
@@ -460,8 +453,10 @@ test.describe.serial("matching, packaging and submit", () => {
     localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`); // carry 3
     let section = await dealPage();
     let sent = await sentItem(section);
-    const add = block(await offersPhase(), `${OFFER_WORDS.addOffer}: ${EXAMPLE}`); // F1-6a: the Offers phase records and publishes
-    await add.locator(":scope > summary").click();
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row; the Offers phase publishes
+    const record = section.getByLabel(`${OFFER_WORDS.addOffer}: ${EXAMPLE}`, { exact: true });
+    await record.click();
+    const add = record.locator("xpath=.."); // its <details>
     await add.getByLabel("Amount", { exact: true }).fill("50000");
     await add.getByLabel(MONEY_WORDS.net, { exact: true }).fill("48500");
     await add.getByLabel("Total payback", { exact: true }).fill("60000");
@@ -469,6 +464,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await add.getByLabel("Holdback, as stated", { exact: true }).fill("10% of daily card sales");
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.20 factor");
     await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
+    await offersPhase();
     const offers = phase(staff!, "Offers").getByRole("list", { name: "Offers" });
     await expect(offers.getByRole("listitem")).toHaveCount(1);
     await expect(card(EXAMPLE)).toContainText(OFFER_WORDS.draft);
@@ -488,7 +484,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await documents.getByRole("button", { name: "Upload" }).click();
     await expect(documents.getByRole("status").filter({ hasText: "File saved to the vault." })).toBeVisible();
     section = await dealPage();
-    sent = await sentItem(section);
+    sent = await sentItem(section, SUBMISSION_STATUS_WORDS.offer!); // F2-J (ruling EN941, 3): the offer recorded is the lender's answer too
     const shown = await offersPhase();
     const gate = block(card(EXAMPLE), OFFER_WORDS.publish);
     await gate.locator("summary").click();
@@ -547,7 +543,7 @@ test.describe.serial("matching, packaging and submit", () => {
 
     // with the client's choice on record, the lender's acceptance is recorded
     section = await dealPage();
-    sent = await sentItem(section);
+    sent = await sentItem(section, SUBMISSION_STATUS_WORDS.offer!);
     await offersPhase();
     await expect(card(EXAMPLE)).toContainText(OFFER_WORDS.chose);
     const accept = block(sent, OFFER_WORDS.answer);
@@ -687,8 +683,11 @@ test.describe.serial("matching, packaging and submit", () => {
 
     // the offer form at 390 px: its two groups, the folded one opened, with axe
     await staff!.setViewportSize({ width: 390, height: 900 });
-    const add = block(shown, `${OFFER_WORDS.addOffer}: Fourth Lender (Demo)`);
-    await add.locator(":scope > summary").click();
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's own submissions, in Lenders
+    const lendersPhase = await openPhase(staff!, "Lenders");
+    const record = lendersPhase.getByLabel(`${OFFER_WORDS.addOffer}: Fourth Lender (Demo)`, { exact: true });
+    await record.click();
+    const add = record.locator("xpath=.."); // its <details>
     await expect(add.getByRole("group", { name: OFFER_WORDS.lenderOffers })).toBeVisible();
     await add.locator("summary", { hasText: OFFER_WORDS.moreFromLender }).click();
     await expect(add.getByRole("group", { name: OFFER_WORDS.lenderWords })).toBeVisible();
@@ -778,26 +777,17 @@ test.describe.serial("matching, packaging and submit", () => {
     await section.screenshot({ path: `${PRESS_SHOTS}/lenders-ticked-1280.png`, animations: "disabled" });
     const dialog = await press(section, three);
     await expect(dialog).toContainText(SEND_WORDS.product("Merchant cash advance"));
-    await expect(dialog.getByRole("group", { name: "Pinecrest Funding (Demo)" }).getByRole("radio", { name: "Email" })).toBeChecked(); // its own channel
-    // F2-C2 (§9.3): the dialog names the 20%+ owner who has not signed, as the package does; no gate
-    await expect(dialog).toContainText("Luis Ortiz (40%) has not signed. Some lenders ask for every owner's signature.");
-    // Example Capital bans double funding (since the email package above) and this press sends the file to others too: one tick
-    await expect(dialog).toContainText(`${MATCH_WORDS.stacking}: ${SEND_WORDS.others(EXAMPLE)}`);
-    await dialog.getByRole("checkbox", { name: MATCH_WORDS.acknowledge }).check();
+    // F2-J (ruling EN941, 2): no lender has Dana's application consent yet, so the dialog reads that first and leads with it and its one ask,
+    // for all three at once; no package is tried, so none fails and no task is made
+    await expect(dialog).toContainText("Dana has not allowed these lenders yet: ");
+    for (const name of three) await expect(dialog).toContainText(name);
+    await expect(packageButton(dialog)).toHaveCount(0);
     await axe(staff!);
-    await dialog.screenshot({ path: `${PRESS_SHOTS}/press-dialog-1280.png`, animations: "disabled" });
-    await packageButton(dialog).click();
-
-    // F2-H (Must fix 2): no lender is packaged without Dana's application consent; one button asks for all three at once, in the Send dialog
-    await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(0, 3) })).toBeFocused();
-    // in the press's order, the lender that bans double funding last (pressRows)
-    await expect(dialog).toContainText(`Dana has not allowed us to send the application to Harbor Capital (Demo), Pinecrest Funding (Demo), ${EXAMPLE} yet.`);
-    await axe(staff!);
-    // the result with its one button at 390 px: no sideways scroll, axe
+    // the ask at 390 px: no sideways scroll, axe
     await staff!.setViewportSize({ width: 390, height: 900 });
     expect(await staff!.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(staff!);
-    await dialog.screenshot({ path: `${PRESS_SHOTS}/consent-result-390.png`, animations: "disabled" });
+    await dialog.screenshot({ path: `${PRESS_SHOTS}/consent-first-390.png`, animations: "disabled" });
     await staff!.setViewportSize({ width: 1280, height: 720 });
     await dialog.getByRole("button", { name: "Ask Dana to allow these lenders" }).click();
     const consent = staff!.getByRole("dialog", { name: "Ask Dana to allow these lenders" });
@@ -832,7 +822,14 @@ test.describe.serial("matching, packaging and submit", () => {
     await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
     await expect(dialog).toBeHidden();
     const repress = await press(section, three);
+    await expect(repress.getByRole("group", { name: "Pinecrest Funding (Demo)" }).getByRole("radio", { name: "Email" })).toBeChecked(); // its own channel
+    // F2-C2 (§9.3): the dialog names the 20%+ owner who has not signed, as the package does; no gate
+    await expect(repress).toContainText("Luis Ortiz (40%) has not signed. Some lenders ask for every owner's signature.");
+    // Example Capital bans double funding (since the email package above) and this press sends the file to others too: one tick
+    await expect(repress).toContainText(`${MATCH_WORDS.stacking}: ${SEND_WORDS.others(EXAMPLE)}`);
     await repress.getByRole("checkbox", { name: MATCH_WORDS.acknowledge }).check();
+    await axe(staff!);
+    await repress.screenshot({ path: `${PRESS_SHOTS}/press-dialog-1280.png`, animations: "disabled" });
     await packageButton(repress).click();
 
     await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(2, 3) })).toBeFocused(); // the same dialog's name: the press's new one

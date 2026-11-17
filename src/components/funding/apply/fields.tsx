@@ -158,6 +158,12 @@ const PLACES: [string, string][] = [
   ["Mortgage", APPLY_COPY.placeMortgage],
   ["Neither", APPLY_COPY.placeNeither],
 ];
+// EN942 (4): the staff form's, about the applicant's business
+const STAFF_PLACES: [string, string][] = [
+  ["Rent", APPLY_COPY.staffPlaceRent],
+  ["Mortgage", APPLY_COPY.staffPlaceMortgage],
+  ["Neither", APPLY_COPY.placeNeither],
+];
 const EVERY: [string, string][] = ADVANCE_EVERY.map((e) => [
   e,
   { daily: LINK_COPY.everyDaily, weekly: LINK_COPY.everyWeekly, every_2_weeks: LINK_COPY.everyTwoWeeks, monthly: LINK_COPY.everyMonthly }[e],
@@ -426,8 +432,8 @@ export function BusinessFields({
   const renting = place === "Rent" || place === "Mortgage";
   // W-1 (b): on the staff form the words speak to staff about the applicant
   const w = staff
-    ? { formed: APPLY_COPY.staffFormedInHint, annual: APPLY_COPY.staffAnnualSalesHint, card: APPLY_COPY.staffCardSalesHint, place: APPLY_COPY.staffPlace, seasonal: APPLY_COPY.staffSeasonal, monthly: APPLY_COPY.staffMonthlySalesHint, credit: APPLY_COPY.staffCreditHint }
-    : { formed: APPLY_COPY.formedInHint, annual: APPLY_COPY.annualSalesHint, card: APPLY_COPY.cardSalesHint, place: APPLY_COPY.place, seasonal: APPLY_COPY.seasonal, monthly: LINK_COPY.monthlySalesHint, credit: LINK_COPY.creditHint };
+    ? { formed: APPLY_COPY.staffFormedInHint, annual: APPLY_COPY.staffAnnualSalesHint, card: APPLY_COPY.staffCardSalesHint, place: APPLY_COPY.staffPlace, places: STAFF_PLACES, seasonal: APPLY_COPY.staffSeasonal, monthly: APPLY_COPY.staffMonthlySalesHint, credit: APPLY_COPY.staffCreditHint }
+    : { formed: APPLY_COPY.formedInHint, annual: APPLY_COPY.annualSalesHint, card: APPLY_COPY.cardSalesHint, place: APPLY_COPY.place, places: PLACES, seasonal: APPLY_COPY.seasonal, monthly: LINK_COPY.monthlySalesHint, credit: LINK_COPY.creditHint };
   return (
     <div className="flex flex-col gap-5">
       <Group id={id("group-business")} legend={APPLY_COPY.groupBusiness} quiet={staff}>
@@ -528,7 +534,7 @@ export function BusinessFields({
         />
         <TextField id={id("annual_sales")} name="annual_sales" label={APPLY_COPY.annualSales} value={values.annual_sales} inputMode="decimal" hint={w.annual} error={errors.annual_sales_cents} />
         <TextField id={id("card_sales")} name="card_sales" label={APPLY_COPY.cardSales} value={values.card_sales} inputMode="decimal" hint={w.card} error={errors.card_sales_cents} />
-        <Choices id={id("property_type")} name="property_type" legend={w.place} choices={PLACES} value={values.property_type} onChoose={setPlace} error={errors.property_type} />
+        <Choices id={id("property_type")} name="property_type" legend={w.place} choices={w.places} value={values.property_type} onChoose={setPlace} error={errors.property_type} />
         {renting && (
           <div className="flex flex-col gap-5 border-l pl-4">
             <Choices id={id("property_current")} name="property_current" legend={APPLY_COPY.placeCurrent} choices={YES_NO} value={values.property_current} error={errors.property_current} />

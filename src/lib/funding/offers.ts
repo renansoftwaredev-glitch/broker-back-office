@@ -308,6 +308,7 @@ export const OFFER_WORDS = {
   dueOn: "due",
   offers: "Offers",
   offersEmpty: "No offers yet.",
+  offersWhere: "Record one on the lender's row in Who got the file.", // F2-J (ruling EN941, 3)
   addOffer: "Record an offer",
   editOffer: "Edit the figures",
   saveOffer: "Save the offer",

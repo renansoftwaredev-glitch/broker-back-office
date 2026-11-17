@@ -197,6 +197,10 @@ export const MARK_FUNDED_STAGES: Record<string, string> = { business_funding: "c
 // direct deal): every lender that is not offboarded. `prefill` (Task QF-2, QA-1 F5): the funded and net amounts of the offer
 // the client chose (the preselected lender's first), as the form's fields take them; none chosen, none prefilled.
 type ChosenOffer = { amount_cents: number | null; net_disbursed_cents: number | null; client_choice: string | null };
+/** The client's pick (F2-H, Must fix 3; fix round 1, EN933, 3): a submission accepted or funded, or one of whose offers the client chose,
+ *  while it is not declined or withdrawn; as deal_mark_funded reads it. Mark funded and a new condition to fund (F2-J) read it. */
+export const isChosen = (status: string, offers: readonly { client_choice: string | null }[]): boolean =>
+  status === "accepted" || status === "funded" || (!["declined", "withdrawn"].includes(status) && offers.some((o) => o.client_choice === "accepted"));
 export function markFundedState(d: {
   pipelineKey: string;
   stageKey: string | null;
@@ -205,9 +209,7 @@ export function markFundedState(d: {
   lenders: { id: number; name: string; status: string }[];
 }): { state: "form" | "waiting" | "hidden"; lenders: { id: number; name: string }[]; preselected: number | null; prefill: { funded: string; net: string } | null } {
   // fix round 1 (EN933, 3): a choice counts only while its submission is not declined or withdrawn, as deal_mark_funded reads it
-  const chosen = d.submissions.filter(
-    (s) => s.status === "accepted" || s.status === "funded" || (!["declined", "withdrawn"].includes(s.status) && (s.offers ?? []).some((o) => o.client_choice === "accepted")),
-  );
+  const chosen = d.submissions.filter((s) => isChosen(s.status, s.offers ?? []));
   const lenders = (chosen.length > 0 ? d.lenders.filter((l) => chosen.some((s) => s.lender_id === l.id)) : d.lenders.filter((l) => l.status !== "offboarded")).map(
     ({ id, name }) => ({ id, name }),
   );

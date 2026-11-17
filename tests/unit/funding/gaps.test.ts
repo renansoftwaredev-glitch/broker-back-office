@@ -195,12 +195,12 @@ const BLOCKED_ALL = readiness(
 test("the business credit line: one plain step for each blocker of the checklist's business lane", () => {
   expect(BLOCKED_ALL).toHaveLength(6);
   expect(businessCreditLine(["D-U-N-S number", "Verified tradelines"])).toBe(
-    "Business credit: 2 steps (a business credit file number, and 2 suppliers that report your on-time payments)",
+    "Business credit: 2 steps (a business credit file number, and 2 suppliers that report the business's on-time payments)",
   );
   expect(businessCreditLine(["Business bureau score"])).toBe("Business credit: 1 step (a business credit score on file)");
   expect(businessCreditLine([])).toBeNull();
   expect(businessCreditLine(BLOCKED_ALL)).toBe(
-    "Business credit: 6 steps (a registered business with its own tax number and bank account, the same address and phone everywhere the business is listed, a business credit file number, 2 suppliers that report your on-time payments, a business credit score on file, and every supplier bill paid by its due date)",
+    "Business credit: 6 steps (a registered business with its own tax number and bank account, the same address and phone everywhere the business is listed, a business credit file number, 2 suppliers that report the business's on-time payments, a business credit score on file, and every supplier bill paid by its due date)",
   );
 });
 
@@ -235,7 +235,7 @@ test("the card's words", () => {
   expect(GROWTH_WORDS.title("Brightline Plumbing", false)).toBe("What would get Brightline Plumbing funded");
   expect(GROWTH_WORDS.title("Brightline Plumbing", true)).toBe("What would get Brightline Plumbing more funding");
   expect(GROWTH_WORDS.lead).toBe("What the lenders you work with ask for, and where this business stands.");
-  expect(GROWTH_WORDS.email("Dana")).toBe("Email these steps to Dana");
+  expect(GROWTH_WORDS.email("Dana")).toBe("Email Dana the growth steps");
   expect(GROWTH_WORDS.recheck("2027-03-01")).toBe("Recheck on Mar 1, 2027");
   expect(GROWTH_WORDS.task("Brightline Plumbing")).toBe("Recheck Brightline Plumbing for funding");
   expect(GROWTH_WORDS.noEmail("Dana")).toBe("Add Dana's email address to email these steps.");

@@ -37,6 +37,32 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
   const [status, setStatus] = useState("");
   const [opening, setOpening] = useState<VaultItem | null>(null);
   const unread = files.filter((f) => f.state === "unread");
+  // F2-J (ruling EN941, 4): the numbers read and never confirmed, confirmed in one press as read (each its own confirm, in order; the first
+  // refusal stops the rest and says which number)
+  const toConfirm = seenAt === null ? [] : cards.flatMap((c) => c.numbers).filter((n) => n.state.kind === "check" && n.proposed !== null);
+  const [confirming, setConfirming] = useState(false);
+  const [allError, setAllError] = useState<string | null>(null);
+  async function confirmAll() {
+    setConfirming(true);
+    setAllError(null);
+    let done = 0;
+    try {
+      for (const n of toConfirm) {
+        const result = await confirmStatementFigure({ opportunity_id: opportunityId, key: n.key, value: n.proposed!, note: "", seen_at: seenAt! });
+        if (!result.ok) {
+          setAllError(`${n.label}: ${result.fieldErrors?.value ?? result.error}`);
+          break;
+        }
+        done += 1;
+      }
+      if (done > 0) setStatus(`Confirmed ${done} ${done === 1 ? "number" : "numbers"} as read.`);
+    } catch {
+      setAllError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setConfirming(false);
+      router.refresh();
+    }
+  }
 
   function start(next: Reading) {
     setReading(next);
@@ -113,6 +139,18 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
         </ul>
       </section>
 
+      {toConfirm.length > 1 && (
+        <div className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3 text-sm shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0">{`${toConfirm.length} numbers wait for your check. Correct any that are wrong, then confirm the rest at once.`}</p>
+            <Button type="button" disabled={confirming} aria-describedby={allError ? "confirm-all-error" : undefined} onClick={() => void confirmAll()} className="max-md:h-11 max-md:w-full">
+              <CircleCheck aria-hidden="true" />
+              Confirm all
+            </Button>
+          </div>
+          <FormError id="confirm-all-error" message={allError} />
+        </div>
+      )}
       <ul aria-label="What the statements say" className="grid grid-cols-3 items-start gap-3 max-xl:grid-cols-2 max-md:grid-cols-1">
         {cards.map((card) => (
           <li key={card.id} className="flex flex-col gap-3 rounded-lg border bg-card px-4 py-3.5 shadow-xs">

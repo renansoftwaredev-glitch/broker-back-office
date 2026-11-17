@@ -6,7 +6,7 @@ import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { type FeeFigures, owedCents } from "./money";
 import type { ClientStatus, Phase } from "./phases";
-import { fundedWith, type WatchRow, WATCH_WORDS, watchLine } from "./watch";
+import { checkDue, fundedWith, type WatchRow, WATCH_WORDS, watchCheck, watchLine } from "./watch";
 
 export type HeadlineOffer = {
   lender: string;
@@ -54,12 +54,15 @@ export type HeadlineFacts = {
   conditions: number; // the conditions to fund still open on the client's pick (§14.2)
   // F2-E (§8.4), C570: a lost file's extras: closed by the client (Close my file), its 120-day watch (the open one, else the newest), and the
   // growth card's next step ("email": steps to email the contact; "see": the card only; null: no card). Absent: none of them.
-  lost?: { byClient: boolean; watch: WatchRow | null; growth: "email" | "see" | null };
+  // F2-J (ruling EN941, 7): `today`, the client's day, so an open watch names its next check and its day
+  lost?: { byClient: boolean; watch: WatchRow | null; growth: "email" | "see" | null; today?: string };
   // F2-F (§10.3): a funded file's renewal step (renewals.ts renewalStep), said once no fee step waits; a renewal deal's funding it renews
   renewal?: { next: string; action: HeadlineAction | null } | null; // fix round 1 (M8): no action outside HQ's 30 days
   renewalOf?: { fundedOn: string | null; lender: string | null } | null;
   // F2-H fix round 1 (EN933, 2): the client's day a person approved the application's email (application_ready), not signed yet
   emailedOn?: string | null;
+  // F2-J (ruling EN941, 7): no client email can go here (copy-link.ts), so the Apply phase shows the link to copy, and the headline says so
+  copyLink?: boolean;
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
@@ -158,8 +161,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     if (f.open.length > 0) return [[`With ${counted(f.open.length, "lender")}.`, "Record an answer next."], [{ key: "lenders", label: "Record an answer" }]];
     if (f.packaged.length > 0) return [[`Packaged for ${f.packaged[0]}.`, "Mark it submitted next."], [{ key: "lenders", label: "Open the package" }]];
     if (!f.hub) return [["Ready for lenders.", "The lender hub is not on this plan."], []];
-    if (f.fits.length > 0)
-      return [[`${counted(f.fits.length, "lender")} ${f.fits.length === 1 ? "fits" : "fit"}.`, "Send the file next."], [{ key: "lenders", label: `Package for ${f.fits[0]}` }]];
+    if (f.fits.length > 0) return fitRow(f);
     if (f.declined.length > 0)
       return [[`${counted(f.declined.length, "lender")} declined.`, "Find more lenders next."], [{ key: "programs", label: "See the programs to join" }]];
     return [["No lender fits yet.", "Check the file's fields next."], [{ key: "edit", label: "Edit deal" }]];
@@ -168,6 +170,14 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   // statements are in and nobody read them yet: reading proposes the numbers the review needs (a person with the vault grant only)
   if ((f.phase === "documents" || f.phase === "review") && f.statements && f.statements.unread > 0) return [["Statements are in.", "Read them next."], [{ key: "review", label: "Read statements" }]];
 
+  // F2-J (ruling EN941, 5), the rule "numbers in, lenders lead": once the statement numbers are confirmed (or all typed) and a lender fits,
+  // the headline leads with the lenders ("3 lenders fit. Send the file next."), in Documents as in Review. A document only some lenders ask
+  // for is that lender's package check, not the file's next step.
+  const reviewed: [string[], HeadlineAction[]] =
+    f.hub && f.fits.length > 0 ? fitRow(f) : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
+  const numbersIn = f.statements?.proposed ? f.statements.toCheck === 0 : f.numbers !== null && f.numbers.total > 0 && f.numbers.typed >= f.numbers.total;
+  if (f.phase === "documents" && numbersIn && f.hub && f.fits.length > 0) return fitRow(f);
+
   if (f.phase === "review") {
     if (f.statements?.proposed)
       return f.statements.toCheck > 0
@@ -175,11 +185,11 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
             ["Statements read.", `${f.statements.toCheck === f.statements.toType ? "Type" : "Confirm"} ${counted(f.statements.toCheck, "number")} next.`],
             [{ key: "review", label: "Review the numbers" }],
           ]
-        : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
+        : reviewed;
     if (f.numbers === null) return [["Readiness review.", "Work through the checklist next."], [{ key: "review", label: "Open the checklist" }]];
     const left = f.numbers.total - f.numbers.typed;
     if (left > 0) return [[`${counted(left, "number")} to type.`, "Type them from the statements next."], [{ key: "edit", label: "Type the numbers" }]];
-    return [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
+    return reviewed;
   }
 
   if (f.phase === "documents") {
@@ -192,7 +202,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   }
 
   // F2-H fix round 1 (EN933, 2): once the application's email went, Send again, and the sentence says so
-  const send: HeadlineAction[] = [{ key: "application", label: f.emailedOn ? "Send again" : "Send the application" }];
+  const send: HeadlineAction[] = [{ key: "application", label: f.copyLink ? "Get the link" : f.emailedOn ? "Send again" : "Send the application" }];
   // F2-F (§10.3): a renewal deal says which funding it renews
   if (f.renewalOf) {
     const { fundedOn, lender } = f.renewalOf;
@@ -201,6 +211,11 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   return [[f.emailedOn ? `Application emailed ${dayWords(f.emailedOn)}.` : "Application started.", `${Who} signs next.`], send];
 }
 
+const fitRow = (f: HeadlineFacts): [string[], HeadlineAction[]] => [
+  [`${counted(f.fits.length, "lender")} ${f.fits.length === 1 ? "fits" : "fit"}.`, "Send the file next."],
+  [{ key: "lenders", label: `Package for ${f.fits[0]}` }],
+];
+
 // F2-E (§8.4) and C570: the stage it closed at; the watch's line and, while it is open, Record what you found first; the fee line's next step
 // once the watch made one (money-grant holders only: nobody else's page carries a fee, G8); the growth card's next step, said in the sentence
 // while no watch is open and no fee waits on a step, and its action last.
@@ -208,6 +223,10 @@ function lostRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const l = f.lost;
   const w = l?.watch ?? null;
   const open = w !== null && w.outcome === null;
+  // F2-J (ruling EN941, 7): an open watch names its next check and its day; once the midway check is saved, Record what you found waits for
+  // the last check's day (pressed before it, it only says the midway check is saved)
+  const next = open && l?.today ? `${watchCheck(w, l.today)}.` : null;
+  const record = open && (w.mid_done_on === null || !l?.today || checkDue(w, l.today));
   const growth = l?.growth ?? null;
   const growthLine = growth === "email" ? `Email ${f.first || "the client"} the growth steps next.` : `See what would get ${f.business} funded next.`;
   // EN921 (I1): the fee's state and next step follow the watch's line (a fee reaches only money-grant holders' pages, G8)
@@ -216,11 +235,12 @@ function lostRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
     [
       `Closed: ${f.stageName}${l?.byClient ? " (closed by the client)" : ""}.`,
       ...(w ? [watchLine(w)] : []),
+      ...(next ? [next] : []),
       ...fee.lines,
       ...(growth && !open && fee.actions.length === 0 ? [growthLine] : []),
     ],
     [
-      ...(open ? [{ key: "watch" as const, label: WATCH_WORDS.record }] : []),
+      ...(record ? [{ key: "watch" as const, label: WATCH_WORDS.record }] : []),
       ...fee.actions,
       ...(growth ? [{ key: "growth" as const, label: growth === "email" ? "See the growth steps" : "See what lenders ask for" }] : []),
     ],

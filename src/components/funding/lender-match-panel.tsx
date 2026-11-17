@@ -10,6 +10,7 @@ import { LenderStatusText } from "@/components/funding/lender-form";
 import { PackageLendersDialog } from "@/components/funding/package-lenders-dialog";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
+import { OFFER_WORDS } from "@/lib/funding/offers";
 import { channelWords, JOINED_WORDS, MATCH_WORDS, type MatchRow, SEND_WORDS, sendable, statusWords } from "@/lib/funding/submissions";
 
 const box = "size-4 shrink-0 accent-primary";
@@ -45,7 +46,8 @@ function openPackage(submissionId: number) {
 // (f)); the submissions of a lender no longer in the list follow it as "Other submissions". The lenders not joined yet wait folded under
 // the list with their standing and how to join (FR37(b)). After a decline, the next lenders that fit.
 export type LenderAnswer = { status: string; channel: string; clock: string | null; decline: string | null; openStips: number };
-export type LenderSubmissions = { node: ReactNode; packaged: boolean };
+// offer (F2-J, ruling EN941, 3): Record an offer's form on its newest submission still taking answers, shown on the row itself; null: none
+export type LenderSubmissions = { node: ReactNode; packaged: boolean; offer?: ReactNode };
 
 export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null, unsigned = null, ask = null }: {
   opportunityId: number;
@@ -258,6 +260,11 @@ function MatchItem({ row, rank, answer, submissions, pick }: {
             <input type="checkbox" checked={pick.on} onChange={(e) => pick.set(e.currentTarget.checked)} aria-label={`${SEND_WORDS.sendTo} ${row.name}`} className={box} />
             {SEND_WORDS.sendTo}
           </label>
+        )}
+        {submissions?.offer && (
+          <Collapsible flat title={OFFER_WORDS.addOffer} label={`${OFFER_WORDS.addOffer}: ${row.name}`}>
+            {submissions.offer}
+          </Collapsible>
         )}
         {submissions && (
           <Collapsible flat title={open} label={`${open}: ${row.name}`}>

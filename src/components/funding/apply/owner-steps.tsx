@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { APPLY_COPY } from "@/lib/funding/apply-copy";
 import { homeSchema } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import type { LinkAuthorization, PortalView } from "@/lib/vault/link";
+import type { LinkAuthorization, LinkDocument, PortalView } from "@/lib/vault/link";
+import { DocumentItem } from "../link-page";
 import { post } from "../link-post";
 import { type OnRecordChoices, PortalFooter } from "../portal-footer";
 import { ApplyFrame, CARD, StepCard } from "./apply-frame";
@@ -29,6 +30,7 @@ export type OwnerStepsProps = {
   startAt: Step;
   home: HomeDefaults; // their home address and phone as on record
   details: PortalView["details"];
+  documents: LinkDocument[]; // F2-J (ruling EN941, 7): what their own link asks them for: their photo ID
   boxes: LinkAuthorization[]; // their two permissions, signed with their copy
   disclosure: string[];
   document: string[]; // their own copy's words, as its PDF prints them (only their own last 4)
@@ -42,7 +44,8 @@ export type OwnerStepsProps = {
 /**
  * Task F2-C2 (funding F-2 spec §6.3, §6.4, §6.5): an owner's own link while their copy is unsigned: one short page in plain words. The bar
  * names who asks, the lead says what for, then three stops: their home address (saved through /answers to their own contact), their
- * identity numbers through the sealed route (no EIN: the business's), and their own copy to sign with the two permissions. Each Continue
+ * identity numbers through the sealed route (no EIN: the business's) with their own photo ID (F2-J: asked on their own link, never on the
+ * applicant's), and their own copy to sign with the two permissions. Each Continue
  * saves its step; the footer is the portal's (no Close my file: the file is the applicant's).
  */
 export function OwnerSteps(p: OwnerStepsProps) {
@@ -131,6 +134,13 @@ export function OwnerSteps(p: OwnerStepsProps) {
         <section aria-labelledby="apply-step-title" className={CARD}>
           <StepCard current={2} total={TOTAL} title={LINK_COPY.ownerStepNumbers} lead={LINK_COPY.ownerNumbersLead} titleRef={titleRef}>
             <SecureDetails details={p.details} owner />
+            {p.documents.length > 0 && (
+              <ul aria-label={LINK_COPY.ownerDocuments} className="flex flex-col gap-3">
+                {p.documents.map((item) => (
+                  <DocumentItem key={item.requestId} item={item} />
+                ))}
+              </ul>
+            )}
             <div className="flex flex-col gap-5">{nav(1)}</div>
           </StepCard>
         </section>

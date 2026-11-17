@@ -316,9 +316,11 @@ test.describe.serial("Funding HQ", () => {
     await answer(page, SUBMISSION_STATUS_WORDS.offer!);
     await expect(sentItem(page, SUBMISSION_STATUS_WORDS.offer!).getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeFocused();
     page = await dealPage();
-    const offers = await openPhase(page, "Offers");
-    const add = block(page, offers, `${OFFER_WORDS.addOffer}: ${EXAMPLE}`);
-    await add.locator(":scope > summary").click();
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row; the Offers phase publishes
+    const row = await openPhase(page, "Lenders");
+    const record = row.getByLabel(`${OFFER_WORDS.addOffer}: ${EXAMPLE}`, { exact: true });
+    await record.click();
+    const add = record.locator("xpath=.."); // its <details>
     await add.getByLabel("Amount", { exact: true }).fill("50000");
     await add.getByLabel(MONEY_WORDS.net, { exact: true }).fill("50000");
     await add.getByLabel("Total payback", { exact: true }).fill("62500");
@@ -326,6 +328,7 @@ test.describe.serial("Funding HQ", () => {
     await add.getByLabel("Holdback, as stated", { exact: true }).fill("12% of daily card sales");
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.25 factor");
     await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
+    const offers = await openPhase(page, "Offers");
     const card = offers.getByRole("article", { name: `Offer from ${EXAMPLE}` });
     await expect(card).toContainText(OFFER_WORDS.draft);
     await upload(await openPhase(page, "Documents"), "Lender disclosure", "Example disclosure.pdf");

@@ -14,14 +14,21 @@ export const READINESS_LABEL =
 // The pipelines whose deals show the checklist (packs/overlays/funding.json and credit-repair.json), and the lanes each shows: a business
 // funding deal is judged on the business (Task 36, FR58); the others show both.
 export type ReadinessLane = "personal" | "business";
+// in the order shown: the lane that fits the product first (F2-J, ruling EN941, 7)
 const READINESS_LANES: Record<string, readonly ReadinessLane[]> = {
   personal_funding: ["personal", "business"],
-  business_credit: ["personal", "business"],
+  business_credit: ["business", "personal"],
   credit_repair: ["personal", "business"],
   business_funding: ["business"],
 };
 export const readinessLanes = (pipelineKey: string): readonly ReadinessLane[] | null =>
   Object.hasOwn(READINESS_LANES, pipelineKey) ? READINESS_LANES[pipelineKey]! : null;
+// F2-J (ruling EN941, 7): the contact page shows both lanes, the one that fits the contact's newest funding deal first (`pipelineKeys`: the
+// contact's deals' pipelines, oldest first); personal first when none is a funding deal
+export const contactLanes = (pipelineKeys: readonly (string | null | undefined)[]): readonly ReadinessLane[] => {
+  const newest = pipelineKeys.findLast((key) => readinessLanes(key ?? "") !== null);
+  return [...new Set<ReadinessLane>([...(newest ? readinessLanes(newest)! : []), "personal", "business"])];
+};
 // The funding pack's business bureau score fields on a business credit deal (PAYDEX, Intelliscore Plus, Equifax; BC §2.2).
 export const BUREAU_SCORE_FIELDS = ["paydex", "intelliscore", "equifax_business_score"] as const;
 

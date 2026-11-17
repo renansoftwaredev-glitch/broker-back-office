@@ -7,7 +7,7 @@ import { ConsentAsk, type ConsentContext } from "@/components/funding/consent-as
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
-import { packageSubmissions, type PressResult } from "@/lib/actions/submissions";
+import { lendersAwaitingConsent, packageSubmissions, type PressResult } from "@/lib/actions/submissions";
 import {
   channelWords, MATCH_WORDS, type MatchRow, PACKAGE_CHANNEL_LABELS, PACKAGE_CHANNELS, PACKAGE_WORDS, type PackageChannel, pressRows, SEND_WORDS,
 } from "@/lib/funding/submissions";
@@ -42,7 +42,21 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
 }) {
   const id = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const { rows: ordered, stacking } = pressRows(rows);
+  // F2-J (ruling EN941, 2): the lenders the client has not allowed yet, read when the dialog opens (null while reading); the dialog leads
+  // with them and their one ask, and packages only the others. A card's consent is per issuer, so the press itself reads it there.
+  const [waiting, setWaiting] = useState<number[] | null>(card ? [] : null);
+  useEffect(() => {
+    if (card) return;
+    let live = true;
+    lendersAwaitingConsent({ opportunity_id: opportunityId, product, lender_ids: rows.map((r) => r.lenderId) })
+      .then((r) => live && setWaiting(r.ok ? r.data.lender_ids : []))
+      .catch(() => live && setWaiting([])); // the press reads it again and says so per lender
+    return () => {
+      live = false;
+    };
+  }, [card, opportunityId, product, rows]);
+  const held = rows.filter((r) => waiting?.includes(r.lenderId));
+  const { rows: ordered, stacking } = pressRows(rows.filter((r) => !waiting?.includes(r.lenderId)));
   const [ackError, setAckError] = useState<string | null>(null);
   const [lines, setLines] = useState<PressLine[] | null>(null);
   const ackRef = useRef<HTMLInputElement>(null);
@@ -82,58 +96,79 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
       {lines ? (
         <PressResults lines={lines} refreshing={refreshing} onOpen={onOpen} onClose={close} consent={ask && { opportunityId, product, card, ask }} />
       ) : (
-        <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
-          <p className="meta">{SEND_WORDS.lead}</p>
-          {unsigned && <p className="text-sm">{unsigned}</p>}
-          <ul className="flex flex-col rounded-md border">
-            {ordered.map((r, i) => (
-              <li key={r.lenderId} className="border-t px-4 py-3 first:border-t-0">
-                <fieldset className="flex min-w-0 flex-col gap-2">
-                  <legend className="text-sm font-medium break-words">{r.name}</legend>
-                  <div className="flex flex-wrap gap-x-5">
-                    {PACKAGE_CHANNELS.map((channel) => (
-                      <label key={channel} className={choice}>
-                        <input type="radio" name={`${id}-${r.lenderId}-channel`} value={channel} defaultChecked={channel === r.channel} className={box} />
-                        {PACKAGE_CHANNEL_LABELS[channel]}
-                      </label>
-                    ))}
-                  </div>
-                  {card && (
-                    <TextField label={MATCH_WORDS.issuer} id={`${id}-${r.lenderId}-issuer`} maxLength={120} hint={MATCH_WORDS.issuerHint} error={fieldErrors[`lenders.${i}.issuer`]} />
-                  )}
-                </fieldset>
-              </li>
-            ))}
-          </ul>
-          {stacking.length > 0 && (
-            <div className="flex flex-col gap-1 text-sm">
-              {stacking.map((line) => (
-                <p key={line}>{`${MATCH_WORDS.stacking}: ${line}`}</p>
-              ))}
-              <label className={choice}>
-                <input
-                  ref={ackRef}
-                  type="checkbox"
-                  name={`${id}-ack`}
-                  aria-invalid={ackError ? true : undefined}
-                  aria-describedby={ackError ? `${id}-ack-error` : undefined}
-                  className={box}
-                />
-                {MATCH_WORDS.acknowledge}
-              </label>
-              <FormError id={`${id}-ack-error`} message={ackError} />
+        <div className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
+          {waiting === null && (
+            <p role="status" className="meta">
+              {SEND_WORDS.checking}
+            </p>
+          )}
+          {held.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm font-medium">{SEND_WORDS.waiting(ask?.first ?? "", held.map((r) => r.name))}</p>
+              {ask && <ConsentAsk opportunityId={opportunityId} product={product} card={card} lenders={held.map((r) => ({ id: r.lenderId, name: r.name, issuer: null }))} ask={ask} />}
             </div>
           )}
-          <FormError id={`${id}-error`} message={fieldErrors.lenders ?? (Object.keys(fieldErrors).length > 0 ? null : error)} />
-          <div className="flex flex-wrap gap-3 max-md:flex-col">
-            <Button type="submit" disabled={busy} className="max-md:h-11">
-              {SEND_WORDS.package}
-            </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={close} className="max-md:h-11">
-              Cancel
-            </Button>
-          </div>
-        </form>
+          {ordered.length === 0 ? (
+            <div>
+              <Button type="button" variant="outline" onClick={close} className="max-md:h-11 max-md:w-full">
+                {SEND_WORDS.close}
+              </Button>
+            </div>
+          ) : (
+            <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-4">
+              <p className="meta">{SEND_WORDS.lead}</p>
+              {unsigned && <p className="text-sm">{unsigned}</p>}
+              <ul className="flex flex-col rounded-md border">
+                {ordered.map((r, i) => (
+                  <li key={r.lenderId} className="border-t px-4 py-3 first:border-t-0">
+                    <fieldset className="flex min-w-0 flex-col gap-2">
+                      <legend className="text-sm font-medium break-words">{r.name}</legend>
+                      <div className="flex flex-wrap gap-x-5">
+                        {PACKAGE_CHANNELS.map((channel) => (
+                          <label key={channel} className={choice}>
+                            <input type="radio" name={`${id}-${r.lenderId}-channel`} value={channel} defaultChecked={channel === r.channel} className={box} />
+                            {PACKAGE_CHANNEL_LABELS[channel]}
+                          </label>
+                        ))}
+                      </div>
+                      {card && (
+                        <TextField label={MATCH_WORDS.issuer} id={`${id}-${r.lenderId}-issuer`} maxLength={120} hint={MATCH_WORDS.issuerHint} error={fieldErrors[`lenders.${i}.issuer`]} />
+                      )}
+                    </fieldset>
+                  </li>
+                ))}
+              </ul>
+              {stacking.length > 0 && (
+                <div className="flex flex-col gap-1 text-sm">
+                  {stacking.map((line) => (
+                    <p key={line}>{`${MATCH_WORDS.stacking}: ${line}`}</p>
+                  ))}
+                  <label className={choice}>
+                    <input
+                      ref={ackRef}
+                      type="checkbox"
+                      name={`${id}-ack`}
+                      aria-invalid={ackError ? true : undefined}
+                      aria-describedby={ackError ? `${id}-ack-error` : undefined}
+                      className={box}
+                    />
+                    {MATCH_WORDS.acknowledge}
+                  </label>
+                  <FormError id={`${id}-ack-error`} message={ackError} />
+                </div>
+              )}
+              <FormError id={`${id}-error`} message={fieldErrors.lenders ?? (Object.keys(fieldErrors).length > 0 ? null : error)} />
+              <div className="flex flex-wrap gap-3 max-md:flex-col">
+                <Button type="submit" disabled={busy || waiting === null} className="max-md:h-11">
+                  {SEND_WORDS.package}
+                </Button>
+                <Button type="button" variant="outline" disabled={busy} onClick={close} className="max-md:h-11">
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
       )}
     </Modal>
   );

@@ -349,7 +349,10 @@ describe("LenderMatchPanel", () => {
     expect(Object.values(PACKAGE_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     expect(Object.values(SUBMISSION_STATUS_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     const w = SEND_WORDS;
-    const send = [w.sendTo, w.pick, w.goesTo(names.slice(0, 3)), w.press(3), w.lead, w.ackNeeded, w.package, w.made(2, 3), w.notPackaged, w.next, w.tasks, w.again, w.alreadyOpen, w.close];
+    const send = [
+      w.sendTo, w.pick, w.goesTo(names.slice(0, 3)), w.press(3), w.lead, w.ackNeeded, w.package, w.made(2, 3), w.notPackaged, w.next, w.tasks, w.again, w.alreadyOpen, w.close,
+      w.notAllowed, w.waiting("dana", names.slice(0, 3)), w.checking, // F2-J
+    ];
     expect(send.length).toBe(Object.keys(w).length - 2); // every word, product and others below
     expect([...send, ...FUNDING_PRODUCTS.map(w.product), ...names.map(w.others)].flatMap((s) => claimProblems(s))).toEqual([]);
   });

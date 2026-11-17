@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS, PDF } from "./helpers";
 import {
   createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, publishAuthorizationTexts, seedDocumentLink, seedFeeConsent, seedOwnerLink,
   signedUp, SUBMISSION_TEXTS,
@@ -585,6 +585,9 @@ test.describe.serial("the client's funding file", () => {
         await details.getByRole("button", { name: LINK_COPY.detailsSave }).click();
         await expect(details.getByText("Saved, ending 6789.")).toBeVisible({ timeout: PAGE_LOAD_MS });
         expect(await page.content()).not.toContain("123-45-6789");
+        // F2-J (ruling EN941, 7): his own photo ID is asked here, on his own link (never on Robin's); he leaves it for later
+        const id = page.getByRole("list", { name: LINK_COPY.ownerDocuments });
+        await expect(id.getByRole("heading", { name: "Your photo ID" })).toBeVisible();
         await axe(page);
         await shot11(page, "f2-c2-owner-numbers-390");
         await page.getByRole("button", { name: LINK_COPY.continue }).click();
@@ -609,11 +612,20 @@ test.describe.serial("the client's funding file", () => {
           .poll(() => localQuery<{ status: string }>(`select status from public.signing_requests where opportunity_id = ${link.dealId} and contact_id = ${luis!.id} and purpose = 'funding_application'`), { timeout: 60_000 })
           .toEqual([{ status: "signed" }]);
         await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toHaveCount(0); // signed: no steps left to save
-        // EN908 (I2): signed: the day, and what he signed
-        await expect(page.getByText(`You signed your copy on ${today()}, ${new Date().getFullYear()}. Nothing more is needed from you.`)).toBeVisible();
+        // EN908 (I2): signed: the day, and what he signed. F2-J (ruling EN941, 7): his photo ID is what is left, there to upload
+        const signedOn = `${today()}, ${new Date().getFullYear()}`;
+        await expect(page.getByText(LINK_COPY.ownerSignedUpload.replace("{date}", signedOn))).toBeVisible();
         await expect(page.getByRole("region", { name: LINK_COPY.signedTitle })).toContainText("Application");
         await expect(page.getByRole("checkbox")).toHaveCount(0);
         expect(await fits(page)).toBe(true);
+        await axe(page);
+        const photo = page.getByRole("list", { name: LINK_COPY.ownerDocuments }).getByRole("listitem");
+        await photo.getByLabel(LINK_COPY.uploadLabel).setInputFiles({ name: "Luis ID.pdf", mimeType: "application/pdf", buffer: PDF });
+        await photo.getByRole("button", { name: /^Upload/ }).click();
+        await expect(photo.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS });
+        await page.reload();
+        await hydrated(page);
+        await expect(page.getByText(`You signed your copy on ${signedOn}. Nothing more is needed from you.`)).toBeVisible();
         await axe(page);
         await shot11(page, "f2-c2-owner-signed-390");
         await page.context().close();

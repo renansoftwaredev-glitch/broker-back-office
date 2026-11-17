@@ -95,9 +95,35 @@ const pressSchema = z
   });
 
 // id: the submission packaged. why, when it was not: "check" (package_check's problems, each also a task on the deal), "open" (a package is
-// already open for that lender on this deal) or "refused" (the database refused it: its message). consent (F2-H, Must fix 2): the check
-// asked for the client's application consent for this lender, which "Ask Dana to allow these lenders" asks
-export type PressResult = { lender_id: number; id: number | null; problems: string[]; why: "check" | "open" | "refused" | null; consent: boolean };
+// already open for that lender on this deal), "refused" (the database refused it: its message) or "consent" (F2-J: the client has not
+// allowed this lender yet, so nothing was checked and no task made). consent (F2-H, Must fix 2): the client's application consent for this
+// lender is missing, which "Ask Dana to allow these lenders" asks
+export type PressResult = { lender_id: number; id: number | null; problems: string[]; why: "check" | "open" | "refused" | "consent" | null; consent: boolean };
+
+const consentSchema = z.object({
+  opportunity_id: recordId(),
+  product: z.enum(FUNDING_PRODUCTS, { error: "Choose the product from the list" }),
+  lender_ids: z.array(recordId()).min(1).max(20),
+  issuer: z.string().trim().max(120).nullish().transform((v) => v || null),
+});
+async function consentsMissing(supabase: Supabase, d: z.output<typeof consentSchema>): Promise<number[]> {
+  const { data, error } = await supabase.rpc("lender_consents_missing", { p_opportunity_id: d.opportunity_id, p_product: d.product, p_lender_ids: d.lender_ids, p_issuer: d.issuer as string });
+  if (error) throw dbFailure(error, "read the client's consents");
+  return data ?? [];
+}
+
+/**
+ * F2-J (ruling EN941, 2): the lenders on the list the client has not allowed to receive this application yet (lender_consents_missing,
+ * package_check's own rule; nothing written). The several-lenders dialog reads it first, so it leads with the consent ask.
+ */
+export async function lendersAwaitingConsent(input: { opportunity_id: number; product: string; lender_ids: number[]; issuer?: string | null }): Promise<ActionResult<{ lender_ids: number[] }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(consentSchema, input);
+    const clientId = await fundingOnly(supabase, data);
+    if (clientId !== null) await requireModule(clientId, "lender_hub");
+    return { ok: true, data: { lender_ids: await consentsMissing(supabase, data) } };
+  });
+}
 
 // F2-2b (F-2 spec §9.3): several lenders in one press. Today's check and package run for each lender in the order given, one after
 // another (each locks the deal); each stands alone, so a lender that fails says why in words (the check's problems, each also a task, or the
@@ -120,10 +146,21 @@ export async function packageSubmissions(input: {
     if (error) throw dbFailure(error, "read the deal's submissions");
     const card = CARD_PRODUCTS.includes(data.product) || data.card === true;
     const open = (existing ?? []).filter((s) => !CLOSED_STATUSES.includes(s.status));
+    // F2-J (ruling EN941, 2): the lenders the client has not allowed yet are read first and never checked, so the press makes no task for
+    // them (a card's consent is per issuer, so read per lender there)
+    const waiting = new Set<number>();
+    for (const group of card ? data.lenders.map((l) => [l]) : [data.lenders]) {
+      const ids = group.map((l) => l.lender_id);
+      for (const id of await consentsMissing(supabase, { opportunity_id: data.opportunity_id, product: data.product, lender_ids: ids, issuer: group[0]!.issuer })) waiting.add(id);
+    }
     const results: PressResult[] = [];
     for (const l of data.lenders) {
       if (open.some((s) => s.lender_id === l.lender_id && (!card || s.issuer === l.issuer))) {
         results.push({ lender_id: l.lender_id, id: null, problems: [SEND_WORDS.alreadyOpen], why: "open", consent: false });
+        continue;
+      }
+      if (waiting.has(l.lender_id)) {
+        results.push({ lender_id: l.lender_id, id: null, problems: [SEND_WORDS.notAllowed], why: "consent", consent: true });
         continue;
       }
       const t = { opportunity_id: data.opportunity_id, lender_id: l.lender_id, product: data.product, issuer: l.issuer };

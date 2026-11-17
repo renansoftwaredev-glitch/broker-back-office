@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
-import type { EmailState, SigningRow } from "@/lib/signing/state";
+import { copyTitles, type EmailState, type SigningRow } from "@/lib/signing/state";
 import { notesNoun, type TranscriptView, transcriptView } from "@/lib/calls/words";
 import { contactName } from "@/lib/contacts/phone";
 import { positiveInt } from "@/lib/ids";
@@ -258,6 +258,21 @@ export async function timelineMessages(
   if (ids.length === 0) return new Map();
   const found = rows(await supabase.from("messages").select("id, channel, subject, body, status").in("id", ids), "load the timeline's messages");
   return new Map(found.map(({ id, ...message }) => [id, message]));
+}
+
+// F2-J (ruling EN941, 7): the documents lists' names for a signing's copies (copyTitles), by document id, read with the member's own session
+export async function signedCopyTitles(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, documentIds: number[]): Promise<Map<number, string>> {
+  if (documentIds.length === 0) return new Map();
+  const ids = documentIds.join(",");
+  const found = rows(
+    await supabase
+      .from("signing_requests")
+      .select("title, original_document_id, signed_document_id, signing_signers(name, signed_name)")
+      .eq("client_id", clientId)
+      .or(`original_document_id.in.(${ids}),signed_document_id.in.(${ids})`),
+    "load the signed copies' names",
+  );
+  return copyTitles(found);
 }
 
 // The signing requests the timeline's signing lines point at ({"signing_id": n, "event": ...}; engine Task 84b): their titles, by id, read

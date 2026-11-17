@@ -90,14 +90,17 @@ const ORDER_SQL = (client: number) => `
     or exists (select 1 from public.consents n where n.contact_id = k.id and n.captured_at > now()) or exists (select 1 from public.authorizations a where a.contact_id = k.id and a.captured_at > now()))
   union all select 'funded or paid after today', o.name from public.opportunities o left join public.commissions m on m.opportunity_id = o.id
     where o.client_id = ${client} and greatest((o.custom ->> 'funded_on')::date, m.received_on) > (now() at time zone 'America/New_York')::date`;
+// the client's day the demo was seeded (its created_at in its own time zone), "YYYY-MM-DD"
+const seededDay = () => localQuery<{ d: string }>(`select (created_at at time zone timezone)::date::text as d from public.clients where id = ${clientId}`)[0]!.d;
 const linkOf = (dealId: number, source?: string) =>
   localQuery<{ id: number }>(`select id from public.document_links where client_id = ${clientId} and opportunity_id = ${dealId}${source ? ` and source = '${source}'` : ""} and revoked_at is null order by id desc limit 1`)[0]!.id;
 async function portal(browser: Browser) {
   return (await browser.newContext()).newPage(); // no login: the client's own page
 }
-// the 3 months before the client's month (New York), as the seed reads them, by name
-const monthsRead = () => {
-  const month = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()).slice(0, 7);
+// the 3 months before the client's month on the day the demo was seeded (`seeded`, its day in New York), as the seed reads them, by name;
+// EN942 (2): from the seed's day, never today, so a demo seeded before midnight still reads right after it
+const monthsRead = (seeded: string) => {
+  const month = seeded.slice(0, 7);
   const back = (n: number) => {
     const d = new Date(`${month}-01T00:00:00Z`);
     d.setUTCMonth(d.getUTCMonth() - n);
@@ -238,7 +241,7 @@ test.describe("the funding demo, screen by screen", () => {
       }
       await expect(main.getByRole("heading", { level: 2, name: "Sample Funding (Demo) asked for these before it decides" })).toBeVisible();
       await expect(main).toContainText("A voided business check");
-      await expect(main).toContainText(`We read your bank statements for ${monthsRead()}; our team confirmed the figures on `);
+      await expect(main).toContainText(`We read your bank statements for ${monthsRead(seededDay())}; our team confirmed the figures on `);
       await expect(main.locator("footer")).toContainText("500 Meridian Avenue, Suite 900, New York, NY 10001");
       await expect(main).toContainText("(212) 555-0142");
       // fix round 1 (M1): the specialist card names the deal's owner, the demo owner

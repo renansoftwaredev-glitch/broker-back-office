@@ -20,6 +20,7 @@ export type VaultDocumentRow = {
   received_on: string | null;
   uploaded_by: string; // a team member's email, "Client link" or "Former team member"
   retain_until: string | null;
+  title?: string | null; // F2-J: a signing's copy by its title and signer (copyTitles); the file name then goes on the line under it
 };
 export type VaultValueRow = { id: number; kind: ValueKind; last4: string; received_on: string | null; retain_until: string | null; disposed: boolean };
 
@@ -79,16 +80,16 @@ export function VaultPanel({
           {documents.map((d) => (
             <li key={d.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
               <span className="flex min-w-0 flex-col">
-                <span data-slot="file-name" className="font-medium [overflow-wrap:anywhere]">{d.file_name}</span>
+                <span data-slot="file-name" className="font-medium [overflow-wrap:anywhere]">{d.title ?? d.file_name}</span>
                 <span className="meta">
-                  {[CLASS_LABELS[d.class] ?? d.class, d.received_on ? `Received ${dayWords(d.received_on)}` : "Not received yet", STATUS_LABELS[d.status] ?? d.status].join(" · ")}
+                  {[CLASS_LABELS[d.class] ?? d.class, ...(d.title ? [d.file_name] : []), d.received_on ? `Received ${dayWords(d.received_on)}` : "Not received yet", STATUS_LABELS[d.status] ?? d.status].join(" · ")}
                 </span>
                 <span className="meta [overflow-wrap:anywhere]">
                   {`Uploaded by ${d.uploaded_by} · ${d.retain_until ? `Kept until ${dayWords(d.retain_until)}` : "No keep-until date yet"}`}
                 </span>
               </span>
               {canOpen && d.status === "stored" && (
-                <Button type="button" variant="outline" size="sm" aria-label={`Open ${d.file_name}`} onClick={show({ kind: "document", id: d.id, name: d.file_name })}>
+                <Button type="button" variant="outline" size="sm" aria-label={`Open ${d.title ?? d.file_name}`} onClick={show({ kind: "document", id: d.id, name: d.file_name })}>
                   Open
                 </Button>
               )}

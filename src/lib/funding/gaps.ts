@@ -31,7 +31,7 @@ export const GROWTH_WORDS = {
   openCredit: "Open business credit",
   openChecklist: "Open the readiness checklist", // the contact has no business credit deal yet
   noEmail: (first: string) => `Add ${first}'s email address to email these steps.`, // I4: funding is never offered by text
-  email: (first: string) => `Email these steps to ${first}`,
+  email: (first: string) => `Email ${first} the growth steps`, // F2-J (EN941, 7): as Email Dana about a renewal says it
   recheck: (day: string) => `Recheck on ${dayWords(day)}`,
   task: (business: string) => `Recheck ${business} for funding`,
 };
@@ -153,7 +153,7 @@ const CREDIT_STEPS: Record<string, string> = {
   "Business entity, EIN and bank account": "a registered business with its own tax number and bank account",
   "Address and phone consistent": "the same address and phone everywhere the business is listed",
   "D-U-N-S number": "a business credit file number",
-  "Verified tradelines": `${plural(TIER2_MIN_VERIFIED, "supplier")} that report your on-time payments`,
+  "Verified tradelines": `${plural(TIER2_MIN_VERIFIED, "supplier")} that report the business's on-time payments`, // F2-J (EN941, 7): the card speaks to staff
   "Business bureau score": "a business credit score on file",
   "Payments past terms": "every supplier bill paid by its due date",
 };
