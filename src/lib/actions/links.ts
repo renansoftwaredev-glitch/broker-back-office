@@ -14,8 +14,7 @@ import { DAY_MS } from "@/lib/time";
 import { LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
 import { documentLinkPath, issueDocumentLink } from "@/lib/vault/link";
 import { newLinkToken } from "@/lib/proposals/token";
-import { getDemoClient } from "@/lib/data/load";
-import { moduleOn } from "@/lib/plans/entitlements";
+import { copyLinkReason } from "@/lib/funding/copy-link";
 import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -342,10 +341,11 @@ export async function revokeAuthorization(input: { id: number; note: string }): 
 const dealOnly = z.object({ opportunity_id: recordId(), copy: z.boolean().optional() });
 
 // A token of its own for an open link of the deal, shown once (a token row, so any link sent before keeps working); only where no client
-// email can go: a demo client, which sends nothing (G5, spec §16), or (EN904) a client without the lender hub, whose emails to clients the
-// approval refuses (client_message_approve). The person sends the link from their own email or phone, or opens it themselves.
+// email can go: a demo client, which sends nothing (G5, spec §16; EN938: a typed demo or a demo agency's client), or (EN904) a client
+// without the lender hub, whose emails to clients the approval refuses (client_message_approve). The person sends the link from their own
+// email or phone, or opens it themselves.
 const COPY_REFUSED = "Copy link is for demo clients and clients without the lender hub. Send the email instead.";
-const copyAllowed = async (clientId: number) => (await getDemoClient(clientId)) || !(await moduleOn(clientId, "lender_hub"));
+const copyAllowed = async (clientId: number) => (await copyLinkReason(clientId)) !== null; // EN938: the deal page's own rule
 async function copyPath(clientId: number, linkId: number): Promise<string> {
   if (!(await copyAllowed(clientId))) throw fail(COPY_REFUSED);
   const { token, hash } = newLinkToken();

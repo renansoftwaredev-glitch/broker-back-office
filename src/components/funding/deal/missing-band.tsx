@@ -39,7 +39,7 @@ type Sending =
 // (no reminders: the approval takes them with documents only), and Send asks the agreement on the deal's link, then approves the email.
 // Where no client email can go (`copyLink`: a demo client, §16, or EN904 one without the lender hub), Ask Dana asks the agreement and shows
 // its link once with Copy link and the message to send from your own email or phone, filled from fee_agreement_ready.
-export function MissingBand({ heading, cards, askAll, requests, stips, to, business, footer, ids, copyLink = false }: {
+export function MissingBand({ heading, cards, askAll, requests, stips, to, business, footer, ids, copyLink = false, quiet = false }: {
   heading: string;
   cards: BandCard[];
   askAll: AskAll | null; // the catalogue items not asked yet
@@ -50,7 +50,9 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
   footer: string | null; // the funding footer the email ends with; null: no business address yet
   ids: { client: number; contact: number | null; opportunity: number };
   copyLink?: boolean; // no client email can go here (a demo client, or no lender hub): the agreement's Ask shows its link to copy
+  quiet?: boolean; // W-1 (c): the headline's step is another button (Send the application), so the asks here are secondary
 }) {
+  const variant = quiet ? "outline" : "default";
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [sending, setSending] = useState<Sending | null>(null);
@@ -179,13 +181,13 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
         {askAll && to && (
           <div className="flex flex-wrap gap-2 max-md:w-full max-md:flex-col">
             {askAll.documents.length > 0 && (
-              <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "all", documents: askAll.documents })}>
+              <Button type="button" variant={variant} className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "all", documents: askAll.documents })}>
                 <Send aria-hidden="true" />
                 {askAllLabel(to.first, askAll.documents)}
               </Button>
             )}
             {askAll.stips.length > 0 && (
-              <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "stips", ...stipsBatch(askAll.stips) })}>
+              <Button type="button" variant={variant} className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "stips", ...stipsBatch(askAll.stips) })}>
                 <Send aria-hidden="true" />
                 {askStipsLabel(to.first, askAll.stips)}
               </Button>
@@ -225,7 +227,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
                   <li key={o.id} className="flex flex-col gap-2">
                     <p className="text-sm break-words">{o.line}</p>
                     {o.canAsk ? (
-                      <OwnerAsk opportunityId={ids.opportunity} owner={o} business={business} footer={footer} copyLink={copyLink} quiet={o.asked} />
+                      <OwnerAsk opportunityId={ids.opportunity} owner={o} business={business} footer={footer} copyLink={copyLink} quiet={quiet || o.asked} />
                     ) : (
                       o.email === null && (
                         <AppLink href={`/clients/${ids.client}/contacts/${o.id}`} className="inline-flex items-center self-start text-sm max-md:min-h-11">
@@ -241,6 +243,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
               <Button
                 type="button"
                 aria-label={`Ask ${who} to sign the fee agreement`}
+                variant={variant}
                 disabled={busy}
                 className="mt-auto self-start max-md:h-11 max-md:w-full"
                 onClick={() => (copyLink ? void copyAgreement() : open({ kind: "agreement" }))}

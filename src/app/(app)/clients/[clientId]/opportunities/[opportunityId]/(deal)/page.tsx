@@ -63,6 +63,7 @@ import type { Supabase } from "@/lib/actions/common";
 import { loadOffer } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
 import { acceptPlanKeys } from "@/lib/proposals/status";
+import { copyLinkReason } from "@/lib/funding/copy-link";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -297,6 +298,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // The lender sections (matching, submissions, offers, the commission) need the lender hub on the client's plan (plans spec §9.4); the fee
   // line, the documents and Mark funded stay on the funding pack (ruling PL16: without the hub it asks for no lender and keeps no commission).
   const lenderHubP = lenderDeal ? moduleOn(clientId, "lender_hub") : Promise.resolve(false);
+  // Ruling EN938: where no client email can really go (a typed demo, a demo agency's client, no lender hub), the asks show the link to copy
+  const copyLinkP = lenderDeal ? copyLinkReason(clientId) : null;
+  copyLinkP?.catch(() => {});
   // The second round: each read starts as soon as what it needs is known, so the longest chain sets the time, not the sum of the steps.
   // The deal's lenders wait only for the plan, the readiness card only for the lenders (its chosen lender), the money only for the powers.
   // Task P-1 (EN867): the timeline, the invoices' plans and the reads started at the top join this round, as none of it needs them.
@@ -705,6 +709,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     // line reads the text consent in force and Do not disturb (which the send gate also refuses a text for) from F1-1's loader (C414, EN729)
     const textsInForce = funding?.consents?.consents.find((c) => c.channel === "sms" && c.purpose === "transactional");
     const sms = { consent: textsInForce ? { status: textsInForce.status, captured_at: textsInForce.since } : null, dnd: funding?.dnd ?? false };
+    const copyLink = (await copyLinkP) ?? null;
     return (
       <FundingDealView
         clientId={clientId}
@@ -742,6 +747,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         }}
         grants={link ? link.grants.map((grant) => ({ ...grant, given: when(grant.captured_at) })) : null}
         hub={lenderHub}
+        copyLink={copyLink}
         lenders={lenders}
         submissions={submissions.map((s) => ({
           id: s.id,

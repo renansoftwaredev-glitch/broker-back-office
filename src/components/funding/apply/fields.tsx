@@ -424,6 +424,10 @@ export function BusinessFields({
   const formed = useRef<HTMLSelectElement>(null);
   const formedChosen = useRef(Boolean(values.incorporation_state)); // once chosen, the state above no longer moves it
   const renting = place === "Rent" || place === "Mortgage";
+  // W-1 (b): on the staff form the words speak to staff about the applicant
+  const w = staff
+    ? { formed: APPLY_COPY.staffFormedInHint, annual: APPLY_COPY.staffAnnualSalesHint, card: APPLY_COPY.staffCardSalesHint, place: APPLY_COPY.staffPlace, seasonal: APPLY_COPY.staffSeasonal, monthly: APPLY_COPY.staffMonthlySalesHint, credit: APPLY_COPY.staffCreditHint }
+    : { formed: APPLY_COPY.formedInHint, annual: APPLY_COPY.annualSalesHint, card: APPLY_COPY.cardSalesHint, place: APPLY_COPY.place, seasonal: APPLY_COPY.seasonal, monthly: LINK_COPY.monthlySalesHint, credit: LINK_COPY.creditHint };
   return (
     <div className="flex flex-col gap-5">
       <Group id={id("group-business")} legend={APPLY_COPY.groupBusiness} quiet={staff}>
@@ -482,7 +486,7 @@ export function BusinessFields({
             if (!formedChosen.current && formed.current) formed.current.value = state;
           }}
         />
-        <Field id={id("incorporation_state")} label={APPLY_COPY.formedIn} hint={APPLY_COPY.formedInHint} error={errors.incorporation_state}>
+        <Field id={id("incorporation_state")} label={APPLY_COPY.formedIn} hint={w.formed} error={errors.incorporation_state}>
           <select
             ref={formed}
             id={id("incorporation_state")}
@@ -491,7 +495,7 @@ export function BusinessFields({
             onChange={() => {
               formedChosen.current = true;
             }}
-            aria-describedby={describedBy(id("incorporation_state"), { hint: APPLY_COPY.formedInHint, error: errors.incorporation_state })}
+            aria-describedby={describedBy(id("incorporation_state"), { hint: w.formed, error: errors.incorporation_state })}
             aria-invalid={invalid({ error: errors.incorporation_state })}
             className={INPUT}
           >
@@ -518,13 +522,13 @@ export function BusinessFields({
           label={LINK_COPY.monthlySales}
           value={values.monthly_sales}
           inputMode="decimal"
-          hint={LINK_COPY.monthlySalesHint}
+          hint={w.monthly}
           error={errors.monthly_sales_cents}
           notes={notes.monthly_sales_cents}
         />
-        <TextField id={id("annual_sales")} name="annual_sales" label={APPLY_COPY.annualSales} value={values.annual_sales} inputMode="decimal" hint={APPLY_COPY.annualSalesHint} error={errors.annual_sales_cents} />
-        <TextField id={id("card_sales")} name="card_sales" label={APPLY_COPY.cardSales} value={values.card_sales} inputMode="decimal" hint={APPLY_COPY.cardSalesHint} error={errors.card_sales_cents} />
-        <Choices id={id("property_type")} name="property_type" legend={APPLY_COPY.place} choices={PLACES} value={values.property_type} onChoose={setPlace} error={errors.property_type} />
+        <TextField id={id("annual_sales")} name="annual_sales" label={APPLY_COPY.annualSales} value={values.annual_sales} inputMode="decimal" hint={w.annual} error={errors.annual_sales_cents} />
+        <TextField id={id("card_sales")} name="card_sales" label={APPLY_COPY.cardSales} value={values.card_sales} inputMode="decimal" hint={w.card} error={errors.card_sales_cents} />
+        <Choices id={id("property_type")} name="property_type" legend={w.place} choices={PLACES} value={values.property_type} onChoose={setPlace} error={errors.property_type} />
         {renting && (
           <div className="flex flex-col gap-5 border-l pl-4">
             <Choices id={id("property_current")} name="property_current" legend={APPLY_COPY.placeCurrent} choices={YES_NO} value={values.property_current} error={errors.property_current} />
@@ -538,7 +542,7 @@ export function BusinessFields({
             </Fold>
           </div>
         )}
-        <Choices id={id("seasonal")} name="seasonal" legend={APPLY_COPY.seasonal} choices={YES_NO} value={values.seasonal} hint={APPLY_COPY.seasonalHint} error={errors.seasonal} />
+        <Choices id={id("seasonal")} name="seasonal" legend={w.seasonal} choices={YES_NO} value={values.seasonal} hint={APPLY_COPY.seasonalHint} error={errors.seasonal} />
         {/* F2-H: staff are not asked how many advances; the deal's advances card holds them, one row each (F2-D) */}
         {!staff && (
           <>
@@ -562,7 +566,7 @@ export function BusinessFields({
           label={LINK_COPY.credit}
           value={values.credit_range}
           options={CREDIT_RANGES}
-          hint={LINK_COPY.creditHint}
+          hint={w.credit}
           error={errors.credit_range}
           notes={notes.credit_range}
         />

@@ -182,6 +182,24 @@ export const getDemoClient = cache(async (clientId: number): Promise<boolean> =>
   return data === true;
 });
 
+// Ruling EN283: whether the client's agency is the demo workspace (agencies.is_demo), whose sends are recorded "Demo: not sent" and never
+// sent. The client list's own agencies(is_demo) embed, as the shell reads it (toSidebarClients), else this client's row alone, once a
+// request. Throws when the read fails.
+export const getDemoAgency = cache(
+  (clientId: number): Promise<boolean> =>
+    fromShell(
+      (shell) => {
+        const listed = shell.clients.find((c) => c.id === clientId);
+        return listed ? listed.agencies?.is_demo === true : undefined;
+      },
+      async () => {
+        const supabase = await createServerSupabase();
+        const client = row(await supabase.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(), "load the agency");
+        return one(client?.agencies)?.is_demo === true;
+      },
+    ),
+);
+
 // Task DS-4 (demo-sprint-spec.md §8): the clients of the demo prospects the member reads (owners only: the rows' row-level security), for the
 // switcher to leave out. Throws when the read fails; the app layout then marks none.
 export const getDemoProspectClientIds = cache(async (): Promise<Set<number>> => {

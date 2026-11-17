@@ -62,13 +62,14 @@ export function ApplicantLinkCopy({ opportunityId, first, business, demo = true 
  * The Send dialog shows application_ready as it goes; Send asks on the applicant's link (askApplication: the open link that asks the
  * application, or one made now as the online application makes it), then approves the email, which the send gate sends.
  */
-export function ApplicationSend({ opportunityId, first, to, business, footer, again = false }: {
+export function ApplicationSend({ opportunityId, first, to, business, footer, again = false, quiet = false }: {
   opportunityId: number;
   first: string;
   to: string; // "Dana Wells · dana@example.com"
   business: string; // the client's name, as the email says it
   footer: string | null; // the funding footer the email ends with; null: no business address yet
   again?: boolean; // fix round 1 (EN933, 2): emailed before, so the button says Send again
+  quiet?: boolean; // W-1 (c): the headline's button says the same step, so this one is secondary
 }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -100,6 +101,7 @@ export function ApplicationSend({ opportunityId, first, to, business, footer, ag
     <div className="flex flex-col gap-2">
       <Button
         type="button"
+        variant={quiet ? "outline" : "default"}
         disabled={busy}
         className="self-start max-md:h-11 max-md:w-full"
         onClick={() => {

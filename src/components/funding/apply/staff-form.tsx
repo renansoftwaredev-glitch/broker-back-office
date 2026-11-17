@@ -86,6 +86,7 @@ export function StaffApplyForm({
   summary,
   todayIso,
   fields,
+  ownerId,
 }: {
   clientId: number;
   pipelineId: number;
@@ -94,6 +95,7 @@ export function StaffApplyForm({
   summary: IntakeSummary | null;
   todayIso: string;
   fields: StaffFields;
+  ownerId: string; // W-1 (a): the member saving the form, who owns the file (the form picks no other owner)
 }) {
   const router = useRouter();
   const today = new Date(`${todayIso}T12:00:00Z`);
@@ -175,6 +177,7 @@ export function StaffApplyForm({
       name: records.deal.name,
       contact_id: made.current.contact!.id,
       company_id: companyId,
+      owner_user_id: ownerId,
       custom: records.deal.custom,
     });
     if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error), actionErrors("deal", deal.fieldErrors));

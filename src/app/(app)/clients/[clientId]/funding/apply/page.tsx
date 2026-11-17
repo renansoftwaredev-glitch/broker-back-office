@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { StaffApplyForm } from "@/components/funding/apply/staff-form";
 import { PageHeader } from "@/components/page-header";
-import { getClient, parseId, row, rows } from "@/lib/data/load";
+import { getClient, getUserId, parseId, row, rows } from "@/lib/data/load";
 import { toFieldDefs } from "@/lib/fields/form";
 import { intakePage } from "@/lib/funding/intake-server";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -23,11 +23,12 @@ export default async function StaffApplyPage({ params }: PageProps<"/clients/[cl
   const client = await getClient(id);
   if (client.pack_key !== "funding") notFound();
   const supabase = await createServerSupabase();
-  const [stageRead, slugRead, hub, fieldRead] = await Promise.all([
+  const [stageRead, slugRead, hub, fieldRead, userId] = await Promise.all([
     supabase.from("pipeline_stages").select("id, pipeline_id, pipelines!inner(key)").match({ client_id: id, key: "new_application", kind: "open", "pipelines.key": "business_funding" }).maybeSingle(),
     supabase.from("clients").select("booking_slug").eq("id", id).maybeSingle(),
     moduleOn(id, "lender_hub"),
     supabase.from("field_definitions").select("object, key, label, type, options, required").eq("client_id", id).in("object", ["company", "contact", "opportunity"]).order("position"),
+    getUserId(), // W-1 (a): the saving member owns the new file
   ]);
   const defs = rows(fieldRead, "load the custom fields");
   const fields = {
@@ -53,7 +54,7 @@ export default async function StaffApplyPage({ params }: PageProps<"/clients/[cl
     <div className="flex flex-col gap-6">
       <PageHeader title={LINK_COPY.staffTitle} intro={LINK_COPY.staffLead} back={{ href: `/clients/${id}/funding`, label: "Funding HQ" }} />
       {stage ? (
-        <StaffApplyForm clientId={id} pipelineId={stage.pipeline_id} stageId={stage.id} lenders={lenders} summary={summary} todayIso={localDate(new Date(), client.timezone)} fields={fields} />
+        <StaffApplyForm clientId={id} pipelineId={stage.pipeline_id} stageId={stage.id} lenders={lenders} summary={summary} todayIso={localDate(new Date(), client.timezone)} fields={fields} ownerId={userId} />
       ) : (
         <p>{LINK_COPY.staffNoStage}</p>
       )}

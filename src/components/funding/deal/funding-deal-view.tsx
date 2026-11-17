@@ -125,6 +125,7 @@ export function FundingDealView(p: {
   links: { id: number; contact_id: number; created_at: string; issued_at: string | null; state: string; document_requests: LinkRequest[] }[];
   grants: (GrantRow & { captured_at: string })[] | null; // null: no vault (never on a funding deal)
   hub: boolean;
+  copyLink: "demo" | "no_hub" | null; // EN938: why no client email can go here (src/lib/funding/copy-link.ts), so the asks show a link to copy
   lenders: LenderForMatch[]; // the client's lenders with their criteria rows (the page's loadDealLenders)
   submissions: LoadedSubmission[]; // newest first
   funding: FundingExtra | null;
@@ -164,7 +165,7 @@ export function FundingDealView(p: {
   const shown = (keys: readonly string[]): [string, string][] =>
     keys.flatMap((key) => {
       const text = words(key);
-      return text ? [[fieldOf(key)!.label, text] as [string, string]] : [];
+      return text ? [[askLabel(key, fieldOf(key)!.label, p.pipeline.key), text] as [string, string]] : [];
     });
   const numberKeys = REVIEW_NUMBERS.filter((key) => fieldOf(key));
   const fromStage = p.stage ? fileStagePhase(p.pipeline.key, p.stage.key, p.stage.kind, p.stageOrder) : null;
@@ -332,6 +333,9 @@ export function FundingDealView(p: {
   const stops = routeStops(current, needs, proved);
   const lines = phaseLines(hf);
   const top = headline(hf);
+  // W-1 (c): while the headline's step is Send the application (a new file), its button is the one primary; the band's asks and the Apply
+  // phase's Send are secondary
+  const quiet = top.actions[0]?.key === "application";
   const consent = consentLine({ first, hasContact: f.hasContact, textsSince: f.textsSince });
   const waiting = waitingApprovals(x?.waiting ?? [], timeZone);
   // the header's button says how a status update goes: by text only with the contact's text consent (EN654 (d), §17.1 item 1)
@@ -389,8 +393,8 @@ export function FundingDealView(p: {
   // F2-C2: any member asks an owner on an open business funding file; a share under 20% is printed on the application only
   const askOwners = canSend && p.pipeline.key === "business_funding";
   // F2-H (Must fix 1): the applicant's link on a business funding file not signed yet: Send the application, or Copy link where no client
-  // email can go (a demo client, or EN904 no lender hub), as Ask Dana
-  const copyLink = p.growth.demo || !p.hub;
+  // email can go (EN938: a typed demo, a demo agency's client, or EN904 no lender hub), as Ask Dana
+  const copyLink = p.copyLink !== null;
   const askApply = askOwners && !signedAt;
   const to = contact && p.deal.contactId !== null && contact.email?.trim() ? `${contactName(contact)} · ${contact.email}` : null;
   const listedOnly = (x?.people ?? []).some((k) => {
@@ -468,9 +472,9 @@ export function FundingDealView(p: {
             {/* F2-B (§16, N6), F2-H: the applicant's own link, sent in the Send dialog or opened by copying it */}
             {askApply &&
               (copyLink ? (
-                <ApplicantLinkCopy opportunityId={p.dealId} first={first} business={p.clientName} demo={p.growth.demo} />
+                <ApplicantLinkCopy opportunityId={p.dealId} first={first} business={p.clientName} demo={p.copyLink === "demo"} />
               ) : to ? (
-                <ApplicationSend opportunityId={p.dealId} first={first} to={to} business={p.clientName} footer={x?.footer ?? null} again={emailedAt !== null} />
+                <ApplicationSend opportunityId={p.dealId} first={first} to={to} business={p.clientName} footer={x?.footer ?? null} again={emailedAt !== null} quiet={quiet} />
               ) : (
                 <p className="text-sm">
                   {`Add ${first ? `${first}'s` : "the client's"} email to send the application. `}
@@ -494,7 +498,7 @@ export function FundingDealView(p: {
                     <span className="min-w-0 text-sm break-words">{ownerLine(o, timeZone)}</span>
                     {!o.applicant && o.signedAt === null && askOwners &&
                       (o.email ? (
-                        <OwnerAsk opportunityId={p.dealId} owner={o} business={p.clientName} footer={x?.footer ?? null} copyLink={p.growth.demo || !p.hub} quiet />
+                        <OwnerAsk opportunityId={p.dealId} owner={o} business={p.clientName} footer={x?.footer ?? null} copyLink={copyLink} quiet />
                       ) : (
                         <AppLink href={`/clients/${clientId}/contacts/${o.id}`} className="inline-flex items-center text-sm max-md:min-h-11">
                           Edit contact
@@ -863,7 +867,8 @@ export function FundingDealView(p: {
             business={p.clientName}
             footer={x?.footer ?? null}
             ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
-            copyLink={p.growth.demo || !p.hub} // EN904: no client email goes on a demo client or without the lender hub
+            copyLink={copyLink} // EN904, EN938: no client email goes on a demo client or without the lender hub
+            quiet={quiet}
           />
         ) : (
           growth
@@ -918,3 +923,9 @@ const ASK_FIELDS = [
   "industry",
 ] as const;
 const REVIEW_NUMBERS = ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance", "nsfs_90d", "negative_days_90d", "positions"] as const;
+
+// W-1 (b): the pack's State label speaks to both pipelines in legal words ("business: principal place of business; …"); the file says the
+// one state it means, plainly. The bracket shows on a small line under "State" (Details' wide labels). Any other label as the pack has it.
+const STATE_WORDS: Record<string, string> = { business_funding: "The state where the business mainly works.", personal_funding: "The state where the person lives." };
+export const askLabel = (key: string, label: string, pipeline: string): string =>
+  key === "state" && Object.hasOwn(STATE_WORDS, pipeline) ? `State (${STATE_WORDS[pipeline]})` : label;
