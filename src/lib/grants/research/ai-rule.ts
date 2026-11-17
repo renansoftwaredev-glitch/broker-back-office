@@ -12,3 +12,19 @@ export const strictest = (rules: readonly AiUseRule[]): AiUseRule | "not_stated"
 /** Drafting sections is open for allowed and the two disclosure rules; prohibited, no_substantial_ai and not_stated leave strategy, outlines and review. */
 export const scopeOf = (rule: AiUseRule | "not_stated"): DraftingScope =>
   rule === "allowed" || rule === "disclosure_encouraged" || rule === "disclosure_required" ? "full_drafting" : "strategy_outline_review_only";
+
+// Phase 3 Task 16 (spec §8.4, §15.10): each rule in plain words, with what it means for our work, for a person with no grant expertise.
+export const RULE_WORDS: Readonly<Record<AiUseRule | "not_stated", { label: string; tip: string }>> = {
+  prohibited: { label: "AI-written text not accepted", tip: "The funder does not accept applications written with AI." },
+  no_substantial_ai: { label: "No substantial AI-written text", tip: "The funder does not accept applications written mostly by AI." },
+  disclosure_required: { label: "Allowed, with disclosure", tip: "AI help is allowed, and the application must say so in the funder's own words." },
+  disclosure_encouraged: { label: "Allowed, disclosure asked for", tip: "AI help is allowed, and the funder asks applicants to say so." },
+  allowed: { label: "Allowed", tip: "The funder's documents say AI help is allowed." },
+  not_stated: { label: "Not recorded", tip: "No approved rule yet, so we treat it as the strictest until one is recorded and approved." },
+};
+export const SCOPE_WORDS: Readonly<Record<DraftingScope, string>> = {
+  full_drafting: "Drafting sections is open.",
+  strategy_outline_review_only: "We help with strategy, outlines and review only; sections are not drafted.",
+};
+/** A link-only document stores no text, so only a rule that limits AI can be recorded from it (GR048, ruling T15-e). */
+export const LINK_ONLY_RULES: readonly AiUseRule[] = ["prohibited", "no_substantial_ai"];

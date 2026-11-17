@@ -1,7 +1,10 @@
 import { TriangleAlert } from "lucide-react";
 import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
+import { Collapsible } from "@/components/collapsible";
 import { Section } from "@/components/contact-sections";
+import { AiRuleForm } from "@/components/grants/ai-rule-form";
+import { AiRuleList } from "@/components/grants/ai-rule-panel";
 import { SourceApproveForm } from "@/components/grants/source-approve-form";
 import { SourceLink } from "@/components/grants/source-line";
 import { UnscannedPolicyForm } from "@/components/grants/unscanned-policy-form";
@@ -12,7 +15,7 @@ import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { formatCount, formatDateTime, plural } from "@/lib/format";
 import { costWords } from "@/lib/grants/costs";
-import { loadSourcesView, type SourceView } from "@/lib/grants/data";
+import { loadFunderAiRules, loadSourcesView, type SourceView } from "@/lib/grants/data";
 import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
 import { attentionCount, errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
@@ -29,6 +32,8 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   extract_document: "Document fact reading",
   expire_facts: "Marking expired facts",
   recheck: "Eligibility re-check",
+  fetch_official_document: "Official document fetch", // Phase 3: queued by Research this funder, Check again and the daily research run
+  sync_awards: "Award records sync",
 };
 // Usable with no approval (private.grant_source_usable): Phase 2's sources keep their Phase 2 behaviour, so only the new ones get the form
 const PHASE_2_SOURCES: readonly string[] = ["grants_gov", "sam_listings", "staff"];
@@ -133,14 +138,21 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
 // files; and the setup steps, which a failing or unavailable source and the source notices point to. Ruling T24-d (fix round 1): the setup
 // steps, their links, the deployment words and the advice to remove test data are the platform operator's only (an owner of the platform's
 // own agency, public.is_platform_owner()); every other owner or admin sees the platform-team line instead. Phase 3 Task 3 (spec §20 item 7):
-// the platform owner alone also gets "Terms allow this use" on each source whose terms are not yet approved.
+// the platform owner alone also gets "Terms allow this use" on each source whose terms are not yet approved. Phase 3 Task 16: the funders'
+// AI rules, which the platform owner records, approves and replaces.
 export default async function SourcesPage({ params }: PageProps<"/clients/[clientId]/grants/sources">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const admin = canManageBilling(await getMemberRoles(), client.agency_id);
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
-  const { sources, failedJobs, costs, policy, operator } = await loadSourcesView(await createServerSupabase(), client.id, client.agency_id);
+  const supabase = await createServerSupabase();
+  const [{ sources, failedJobs, costs, policy, operator }, aiRules] = await Promise.all([
+    loadSourcesView(supabase, client.id, client.agency_id),
+    loadFunderAiRules(supabase),
+  ]);
+  const ruleTarget = { funders: aiRules.funders };
+  const mayChange = () => operator;
   const attention = attentionCount(sources);
   const total = costs.reduce((sum, c) => sum + c.microcents, 0);
   const failures = groupFailures(failedJobs);
@@ -157,6 +169,25 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
       {sources.map((s) => (
         <SourceCard key={s.key} s={s} clientId={client.id} timeZone={client.timezone} operator={operator} />
       ))}
+
+      {/* Phase 3 Task 16 (spec §4.4.1, §8.4, §16.1): funder-level AI rules bind every grant of the funder and the bodies under it; the
+          platform owner records, approves and replaces them, everyone else reads them */}
+      <Section id="funder-ai-rules" title="Funders' AI rules">
+        <p className="text-sm text-muted-foreground">
+          A funder&apos;s own rule on AI-written text applies to every one of its grants and to the bodies under it. The strictest rule in force
+          decides what we may draft{operator ? "" : ". The platform owner records them from the funder's official documents"}.
+        </p>
+        {aiRules.rules.length === 0 && <p className="text-sm text-muted-foreground">No funder&apos;s rule on AI-written text is recorded yet.</p>}
+        <AiRuleList rules={aiRules.rules.filter((r) => r.approvedAt !== null)} title="In force" clientId={client.id} timeZone={client.timezone} may={mayChange}
+          replace={{ target: ruleTarget, documents: aiRules.documents }} />
+        <AiRuleList rules={aiRules.rules.filter((r) => r.approvedAt === null)} title="Waiting for approval" clientId={client.id} timeZone={client.timezone} may={mayChange} />
+        {operator && (
+          <Collapsible title="Record a funder's AI rule" flat>
+            <AiRuleForm clientId={client.id} target={ruleTarget} documents={aiRules.documents} name="Record a funder's AI rule"
+              savedWords="Recorded. It waits for the platform owner's approval." />
+          </Collapsible>
+        )}
+      </Section>
 
       <Section id="failed-jobs" title="Failed jobs">
         <p className="text-sm text-muted-foreground">

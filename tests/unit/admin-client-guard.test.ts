@@ -154,6 +154,10 @@ const ALLOWED = [
   // licence check (grant_knowledge_item_review checks the role and the reach) or checks the role and reads the item (row-level security)
   // first; only then is enqueueGrantJob handed the service role, for that one item's fetch_official_document job
   "src/lib/actions/grant-knowledge.ts",
+  // Phase 3 Task 16 (spec §15.1, §6.7): Research this funder. The member's own session reads the client and the grant (row-level security)
+  // first; only then is the service role used, for that grant's sources' approval (grant_source_usable), the award syncs already going
+  // (grant_jobs), its fetch_official_document and sync_awards jobs for the asking client, and that client's AI limit (ai_step_facts)
+  "src/lib/actions/grant-research.ts",
   // Grants Task 21 (spec §9.4, ruling T21-d): a grant's page reads its record with the member's own session (row-level security) and, after the
   // page is sent, asks for that one public record's detail again: grant_jobs (service role only) for a fetch_detail job of its key in the last
   // DETAIL_MAX_AGE_HOURS, then enqueueGrantJob; pinned in GRANT_WORKER_DIRECT_CALLS
