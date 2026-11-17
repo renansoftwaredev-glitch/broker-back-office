@@ -27,7 +27,7 @@ Every task's requirements include this section. An implementer sees only this se
 - **Tables.** ids `bigint generated always as identity`; `created_at`, `updated_at` with `private.set_updated_at`; `client_id`, `workspace_id` and composite foreign keys; RLS on; `revoke all … from public, anon, authenticated, service_role`, then `grant select … to authenticated` (and `service_role` where a service function reads it); select policy `workspace_id = any (array(select private.grant_workspace_ids()))`; no member write policy. Every person-written text column gets the `private.grant_reject_sensitive` trigger. Every document reference is `foreign key (workspace_id, <col>) references public.grant_documents (workspace_id, vault_document_id)`. Every task that adds a table runs the **five-role read test**: unassigned staff of the agency, staff of another workspace in the same client account, a member of another agency, a partner, anonymous: 0 rows each.
 - **Test data (C-8).** Every Phase 5 table has `test_data boolean not null`, set by the writer as `o.data_origin <> 'live'` from the application's grant. No function takes it as input. Fixture-only inserts need `app.grants_seed = 'on'` (GR008).
 - **Additive only (C-6).** No Phases 1–2 function body changes. No value is added to `grant_jobs.kind`, `grant_documents.kind`, `vault_access_log.reason`, the vault classes, `grant_sources.coverage` or any other closed list. No column, trigger or value is added to `tasks`, `notifications`, `document_links`, `signing_*`, `audit_log` or `vault_documents`. Shared list files get a `-- Phase 5` / `// Phase 5` block.
-- **Migrations** are `supabase/migrations/20261120NNNN00_grants_ops_<topic>.sql`, NNNN = task number zero-padded to 4 digits (Task 1 = `20261120000100`), a fix round adds 10. Letters and underscores only after `_grants_`. pgTAP files `supabase/tests/grants_p5_<topic>.test.sql`. After a migration run `npm run gen:types` and stage `src/lib/database.types.ts`. A re-created Phase 5 function carries its full body and grants.
+- **Migrations** are `supabase/migrations/20261125NNNN00_grants_ops_<topic>.sql`, NNNN = task number zero-padded to 4 digits (Task 1 = `20261125000100`), a fix round adds 10. Letters and underscores only after `_grants_`. pgTAP files `supabase/tests/grants_p5_<topic>.test.sql`. After a migration run `npm run gen:types` and stage `src/lib/database.types.ts`. A re-created Phase 5 function carries its full body and grants.
 - **Screens.** House components only (`PageHeader`, `Section`, `Collapsible`, `EmptyState`, `StatusBadge`, `TestDataNote`, `WorkspaceTabs`). Each page says in one sentence what it is for, has one primary action, gives every term a tooltip, gets an `impeccable` pass (Operate mode), passes axe in its e2e spec, refuses a non-funding client with `notFound()` and gates on module `grant_desk`. Actions use the `attempt` / `begin` / `requireModule` shape of `src/lib/actions/grant-applications.ts`. Times show with their zone (F2).
 - **Flow.** Each task's reviewer checks its Flow (spec §9): where the result lands, who is told, the next step.
 
@@ -78,7 +78,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 1: Foundation: lead, prep track, stage guard, codes and labels
 
 **Files:**
-- Create: `supabase/migrations/20261120000100_grants_ops_foundation.sql`, `supabase/tests/grants_p5_foundation.test.sql`, `src/lib/grants/ops/contract.ts`, `src/lib/grants/ops/words.ts`, `src/lib/actions/grant-ops.ts`, `tests/unit/actions/grant-ops.test.ts`
+- Create: `supabase/migrations/20261125000100_grants_ops_foundation.sql`, `supabase/tests/grants_p5_foundation.test.sql`, `src/lib/grants/ops/contract.ts`, `src/lib/grants/ops/words.ts`, `src/lib/actions/grant-ops.ts`, `tests/unit/actions/grant-ops.test.ts`
 - Modify: `src/lib/actions/common.ts` (GR501 to GR518), `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `tests/unit/grants/error-codes.test.ts` (if it lists codes), `supabase/tests/schema.test.sql` (new columns)
 
 **Interfaces:**
@@ -103,7 +103,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 2: Milestones as CRM tasks, and the date plan
 
 **Files:**
-- Create: `supabase/migrations/20261120000200_grants_ops_milestones.sql`, `supabase/tests/grants_p5_milestones.test.sql`, `src/lib/grants/ops/milestones.ts`, `tests/unit/grants/ops/milestones.test.ts`
+- Create: `supabase/migrations/20261125000200_grants_ops_milestones.sql`, `supabase/tests/grants_p5_milestones.test.sql`, `src/lib/grants/ops/milestones.ts`, `tests/unit/grants/ops/milestones.test.ts`
 - Modify: `src/lib/actions/grant-ops.ts`, `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`
 
 **Interfaces:**
@@ -126,7 +126,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 3: Document checklist and client requests
 
 **Files:**
-- Create: `supabase/migrations/20261120000300_grants_ops_checklist.sql`, `supabase/tests/grants_p5_checklist.test.sql`, `src/lib/grants/ops/checklist.ts`, `tests/unit/grants/ops/checklist.test.ts`, `src/lib/grants/ops/sources/checklist-source.ts`, `src/lib/actions/grant-checklist.ts`
+- Create: `supabase/migrations/20261125000300_grants_ops_checklist.sql`, `supabase/tests/grants_p5_checklist.test.sql`, `src/lib/grants/ops/checklist.ts`, `tests/unit/grants/ops/checklist.test.ts`, `src/lib/grants/ops/sources/checklist-source.ts`, `src/lib/actions/grant-checklist.ts`
 - Modify: `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`
 
 **Interfaces:**
@@ -144,7 +144,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 4: Versions, fingerprints and internal approval
 
 **Files:**
-- Create: `supabase/migrations/20261120000400_grants_ops_versions.sql`, `supabase/tests/grants_p5_versions.test.sql`, `src/lib/grants/ops/fingerprint.ts`, `src/lib/actions/grant-versions.ts`, `tests/integration/grants/versions.test.ts`
+- Create: `supabase/migrations/20261125000400_grants_ops_versions.sql`, `supabase/tests/grants_p5_versions.test.sql`, `src/lib/grants/ops/fingerprint.ts`, `src/lib/actions/grant-versions.ts`, `tests/integration/grants/versions.test.ts`
 - Modify: `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`
 
 **Interfaces:**
@@ -162,7 +162,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 5: Daily reminders
 
 **Files:**
-- Create: `supabase/migrations/20261120000500_grants_ops_reminders.sql`, `supabase/tests/grants_p5_reminders.test.sql`, `src/lib/grants/ops/deadlines.ts`, `tests/unit/grants/ops/deadlines.test.ts`
+- Create: `supabase/migrations/20261125000500_grants_ops_reminders.sql`, `supabase/tests/grants_p5_reminders.test.sql`, `src/lib/grants/ops/deadlines.ts`, `tests/unit/grants/ops/deadlines.test.ts`
 
 **Interfaces:**
 - Consumes: Tasks 2, 3, 4.
@@ -188,7 +188,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 6: Outside-track moves
 
 **Files:**
-- Create: `supabase/migrations/20261120000600_grants_ops_outside.sql`, `supabase/tests/grants_p5_outside.test.sql`
+- Create: `supabase/migrations/20261125000600_grants_ops_outside.sql`, `supabase/tests/grants_p5_outside.test.sql`
 - Modify: `src/lib/actions/grant-ops.ts`
 
 **Interfaces:**
@@ -203,7 +203,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 7: Client approval with written evidence
 
 **Files:**
-- Create: `supabase/migrations/20261120000700_grants_ops_approvals.sql`, `supabase/tests/grants_p5_approvals.test.sql`, `src/lib/grants/ops/approval.ts`, `tests/unit/grants/ops/approval.test.ts`
+- Create: `supabase/migrations/20261125000700_grants_ops_approvals.sql`, `supabase/tests/grants_p5_approvals.test.sql`, `src/lib/grants/ops/approval.ts`, `tests/unit/grants/ops/approval.test.ts`
 - Modify: `src/lib/actions/grant-versions.ts`, `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`
 
 **Interfaces:**
@@ -230,7 +230,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 8: Client approval by CRM e-signature
 
 **Files:**
-- Create: `supabase/migrations/20261120000800_grants_ops_esign.sql` (only if a database helper is needed), `tests/integration/grants/esign-approval.test.ts`
+- Create: `supabase/migrations/20261125000800_grants_ops_esign.sql` (only if a database helper is needed), `tests/integration/grants/esign-approval.test.ts`
 - Modify: `src/lib/actions/grant-versions.ts`
 
 **Interfaces:**
@@ -245,7 +245,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 9: Submissions and funder updates
 
 **Files:**
-- Create: `supabase/migrations/20261120000900_grants_ops_submissions.sql`, `supabase/tests/grants_p5_submissions.test.sql`, `src/lib/actions/grant-submissions.ts`
+- Create: `supabase/migrations/20261125000900_grants_ops_submissions.sql`, `supabase/tests/grants_p5_submissions.test.sql`, `src/lib/actions/grant-submissions.ts`
 - Modify: `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`
 
 **Interfaces:**
@@ -260,7 +260,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 10: Outcomes, closeout and retention dates
 
 **Files:**
-- Create: `supabase/migrations/20261120001000_grants_ops_outcomes.sql`, `supabase/tests/grants_p5_outcomes.test.sql`
+- Create: `supabase/migrations/20261125001000_grants_ops_outcomes.sql`, `supabase/tests/grants_p5_outcomes.test.sql`
 - Modify: `src/lib/actions/grant-submissions.ts`, `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`
 
 **Interfaces:**
@@ -294,7 +294,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 12: Board, Deadlines and My grant work
 
 **Files:**
-- Create: `supabase/migrations/20261120001200_grants_ops_views.sql`, `supabase/tests/grants_p5_views.test.sql`, `src/app/(app)/clients/[clientId]/grants/board/page.tsx`, `src/app/(app)/clients/[clientId]/grants/board/deadlines/page.tsx`, `src/app/(app)/clients/[clientId]/grants/my-work/page.tsx`, `tests/e2e/grants-ops-board.spec.ts`
+- Create: `supabase/migrations/20261125001200_grants_ops_views.sql`, `supabase/tests/grants_p5_views.test.sql`, `src/app/(app)/clients/[clientId]/grants/board/page.tsx`, `src/app/(app)/clients/[clientId]/grants/board/deadlines/page.tsx`, `src/app/(app)/clients/[clientId]/grants/my-work/page.tsx`, `tests/e2e/grants-ops-board.spec.ts`
 - Modify: `src/lib/nav.ts` (three items in a `// Phase 5` block), `tests/unit/nav.test.ts` (if it lists items)
 
 **Interfaces:**
@@ -309,7 +309,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 ### Task 13: Analytics of recorded numbers
 
 **Files:**
-- Create: `supabase/migrations/20261120001300_grants_ops_analytics.sql`, `supabase/tests/grants_p5_analytics.test.sql`, `src/lib/grants/ops/analytics.ts`, `tests/unit/grants/ops/analytics.test.ts`, `src/app/(app)/clients/[clientId]/grants/analytics/page.tsx`, `tests/e2e/grants-ops-analytics.spec.ts`
+- Create: `supabase/migrations/20261125001300_grants_ops_analytics.sql`, `supabase/tests/grants_p5_analytics.test.sql`, `src/lib/grants/ops/analytics.ts`, `tests/unit/grants/ops/analytics.test.ts`, `src/app/(app)/clients/[clientId]/grants/analytics/page.tsx`, `tests/e2e/grants-ops-analytics.spec.ts`
 
 **Interfaces:**
 - Produces (SQL): `public.grant_ops_analytics(p_client_id bigint, p_from date, p_to date, p_lead uuid default null) returns jsonb` (owner or admin, else GR004; keys `workload`, `throughput`, `compliance`, `submitted`, `awards`, `excluded_test_rows`).

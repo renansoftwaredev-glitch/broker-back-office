@@ -142,8 +142,8 @@ export interface ChecklistSource {
 
 | Item | Phase 3 | Phase 4 | Phase 5 |
 |---|---|---|---|
-| Migration timestamps | `20261115NNNNNN` | `20261117NNNNNN` (proposed) | `20261120NNNNNN` (task × 100, fix round + 10) |
-| Error codes | GR029 to GR399 | GR400 to GR499 (proposed) | GR500 to GR599 |
+| Migration timestamps | `20261115NNNNNN` | `20261120NNNNNN` (reserved by Phase 4) | `20261125NNNNNN` (task × 100, fix round + 10) |
+| Error codes | GR029 to GR099 (at GR048) | GR100 to GR149 (reserved by Phase 4) | GR500 to GR599 |
 | pgTAP files | `grants_p3_*` | `grants_p4_*` (proposed) | `grants_p5_*` |
 | Supabase ports | 583xx | to be named by Phase 4 | 603xx |
 | App port | 3580 | to be named by Phase 4 | 3600 |
@@ -170,11 +170,11 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 
 | Contract | Phase 3 | Phase 4 |
 |---|---|---|
-| C-1 | pending | pending |
+| C-1 | acknowledged 2026-11-16 (Phase 3 moves only strategy stages) | pending |
 | C-2 | n/a | pending |
 | C-3 | pending | n/a |
 | C-4 | pending | n/a |
 | C-5 | n/a | pending |
 | C-6 | pending | pending |
-| C-7 | pending | pending |
+| C-7 | acknowledged 2026-11-16 (no collision with Phase 3) | Phase 4's own reservation adopted (migrations 20261120, GR100–GR149) |
 | C-8 | pending | pending |

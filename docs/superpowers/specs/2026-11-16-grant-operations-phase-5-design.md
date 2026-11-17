@@ -2,7 +2,7 @@
 
 Date: 2026-11-16. Branch `claude/grant-operations-p5`, worktree `.claude/worktrees/grant-operations-p5`. Base: 94131345, the Phases 1–2 commit whose gate rerun passed (Phase 3 started from the same commit).
 
-**Status: draft for Renan's review. Nothing in this document is built yet.** Every "does" below is a target. The ledger, `.superpowers/sdd/2026-11-16-grant-operations-phase-5/progress.md`, records what is actually built and tested (F6).
+**Status: Renan said on 2026-11-16 (relayed by the starting session) to build with best judgement and review in the morning. The defaults of §17 are in use and stay changeable.** Every "does" below is a target. The ledger, `.superpowers/sdd/2026-11-16-grant-operations-phase-5/progress.md`, records what is actually built and tested (F6).
 
 Companion documents:
 - Plan: `docs/superpowers/plans/2026-11-16-grant-operations-phase-5.md`
@@ -104,7 +104,7 @@ One trigger, `private.grant_ops_stage_guard`, enforces Phase 5's invariants whoe
 | `src/app/(app)/clients/[clientId]/grants/my-work/` | My grant work |
 | `src/app/(app)/clients/[clientId]/grants/analytics/` | Analytics (owners and admins) |
 | `src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/` | New sections on the existing application page |
-| `supabase/migrations/20261120NNNN00_grants_ops_*.sql` | Schema, functions, cron (C-7) |
+| `supabase/migrations/20261125NNNN00_grants_ops_*.sql` | Schema, functions, cron (C-7) |
 | `supabase/tests/grants_p5_*.test.sql` | pgTAP |
 
 ### 4.4 Menu
@@ -493,8 +493,8 @@ Buildable now, on the Phases 1–2 foundation: everything in §5 to §10 for the
 
 ## 16. Coordination done
 
-- Phase 4 session (`local_0c9c4221-…`): sent the migration range, error-code range, port and stage-ownership proposal, and the version handoff (2026-11-16). Reply pending.
-- Phase 3 session (`local_95e7ed6a-…`): sent the same ranges and the promise that Phase 5 adds no value to its closed lists (2026-11-16).
+- Phase 4 session (`local_0c9c4221-…`): sent the stage-ownership proposal and the version handoff (2026-11-16). Phase 4 reserved migrations `20261120NNNNNN` and codes GR100 to GR149 itself, so Phase 5 moved to `20261125NNNNNN` and keeps GR500 to GR599 (C-7).
+- Phase 3 session (`local_95e7ed6a-…`): replied 2026-11-16: no collision; Phase 3 moves only the strategy stages and stays below GR100; it also edits `nav.ts`, `labels.ts` and the rls and schema lists (small merge conflicts expected).
 - Ports for this worktree: Supabase 603xx, app 3600 [A], unless Phase 4 replies with a clash.
 
 ## 17. Questions for Renan
