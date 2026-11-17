@@ -68,7 +68,16 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - Task 4 review (sonnet): spec ✅, quality Approved; 0 C, 0 I, 4 Minor.
 - Task 4: minor (deferred): M1 the single 22023 message says "note too short" when the note was refused as sensitive (Task 23 re-creates the move: give each refusal its own words); M2 move tests cover only `internal_review` → `drafting` (no `client_review`, >500-character note, sensitive note or audit-row case); M3 start tested on fixture inputs only (live `data_origin` copy unasserted; Task 23's live rows cover it); M4 the move does not require a proposal.
 - Task 4: complete (commits cbea923b..5e9b5bd2, review clean).
-- Task 5: BASE (next ledger commit), implementer dispatched (sonnet).
+- Task 5: BASE 3fcdd651, implementer dispatched (sonnet).
+- Task 5: implementer DONE, commit 578bc9cf; skeleton 11/11, writer unit 87/87, typecheck, lint; no separate RED run recorded. Concerns: a criterion's name is the text before its colon (or the whole text), matched to a section title under `fold` or contained in the section's instruction text; a second limit on one section was dropped silently.
+- Ruling T5-a: a second limit on one section goes to `handChecks` with reason `second_limit`; nothing is dropped silently — cost if wrong: one more hand check for the operator.
+- Task 5: T5-a commit ec9212d7, writer unit 88/88. Review (sonnet): spec ✅ (no invented section), quality Needs fixes; 0 C, 3 I (I-1 bare substring criterion match, one criterion in several sections; I-2 parent and children both in the budget split; I-3 tests do not pin the mapping), 7 Minor.
+- Ruling T5-b: an exact title match wins; a criterion matching two or more sections' instruction text goes to `unplacedCriteria`; budgets split over leaf criteria only — cost if wrong: the operator places a few more criteria by hand.
+- Task 5: fix round 1 sent (resumed implementer).
+- Task 5: fix round 1/5 (3 addressed, 0 open; commits ec9212d7..97375f83); writer unit 94/94. Re-review (sonnet): all ADDRESSED, no new breakage.
+- Task 5: minor (deferred): M1 `skeleton.ts` and its test start with a BOM and a mojibake "Â§" comment; M2 an orphan child criterion (parent missing) is neither top-level nor mapped; M3 criteria-only titles can be up to 600 characters; M4 a `page_limit` with a null number is labelled `unknown_unit`; M5 duplicate instruction titles give exact-equality limit matches to the first; M6 partly published points split equally (spec §9.3 says equally only when none are published); M7 float shares can floor one unit low; M8 no RED run recorded; the long-title slug cut has no test.
+- Task 5: complete (commits 3fcdd651..97375f83, review clean).
+- Task 6: BASE (next ledger commit), implementer dispatched (opus).
 - Ruling T1-a: `platform_export` (and `reviewer_feedback`) join the database check only, never `GRANT_DOC_KINDS`, which feeds the upload form; Phase 4 uses `PLATFORM_EXPORT_KIND` from `src/lib/grants/writer/kinds.ts`. Task 22's trigger must also refuse any `platform_export` insert not made by `grant_export_store` (a person must never upload a "package made here") — cost if wrong: the Documents tab shows the raw kind until a label is added.
 
 ### Pre-flight scan (pairs that share a file or interface)
