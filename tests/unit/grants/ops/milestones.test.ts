@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MILESTONE_WORDS, milestonePlan } from "@/lib/grants/ops/milestones";
+import { effectiveDeadline } from "@/lib/grants/status";
 import { zonedParts } from "@/lib/grants/time";
 
 // The three deadlines below are the ones supabase/tests/grants_p5_milestones.test.sql plans with private.grant_milestone_dates, so the
@@ -45,9 +46,19 @@ describe("milestonePlan", () => {
   });
 
   it("plans nothing for a rolling grant or one with no date (GR502)", () => {
-    expect(milestonePlan({ ...base, closeAt: "2027-03-15T21:00:00Z", closeDate: "2027-03-15", rolling: true })).toEqual({ error: "GR502" });
+    expect(milestonePlan({ ...base, closeAt: null, basis: "unknown", rolling: true })).toEqual({ error: "GR502" });
     expect(milestonePlan({ ...base, closeAt: null })).toEqual({ error: "GR502" });
     expect(milestonePlan({ ...base, closeAt: null, basis: "unknown" })).toEqual({ error: "GR502" });
+  });
+
+  // Fix round 1 (ruling T2-b): the funder's deadline is effectiveDeadline's, the agency's approved review first (the TS twin of
+  // private.grant_ops_deadline); rolling only explains a missing date, as in deadlineWords, so a reviewed deadline on a rolling record plans.
+  it("plans from the reviewed deadline effectiveDeadline gives, over the record's unknown time, rolling or not", () => {
+    const record = { close_date: "2027-03-15", close_at: null, close_tz: null, close_time_basis: "unknown" as const, rolling: true };
+    const e = effectiveDeadline({ ...record, reviewed_deadline: { at: "2027-03-15T22:00:00Z", tz: "America/Chicago" } })!; // 17:00 Central
+    const result = plan({ closeAt: e.at.toISOString(), closeDate: record.close_date, closeTz: e.tz ?? record.close_tz ?? NY, basis: e.basis, rolling: record.rolling });
+    // the same four instants supabase/tests/grants_p5_milestones.test.sql gets for this review: 17:00 Central, CST before the 03-14 change
+    expect(result.map((m) => m.dueAt)).toEqual(["2027-03-01T23:00:00.000Z", "2027-03-08T23:00:00.000Z", "2027-03-11T23:00:00.000Z", "2027-03-13T23:00:00.000Z"]);
   });
 
   it("leaves out every date already past", () => {

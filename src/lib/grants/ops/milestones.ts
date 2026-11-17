@@ -20,7 +20,10 @@ const PLAN: readonly (readonly [MilestoneKind, number])[] = [["client_documents"
 const UNKNOWN_TIME_PLAN_HOUR = "09:00";
 
 // Each planned milestone still ahead of `now`, on its calendar day in the grant's zone at the deadline's wall time (17:00 stays 17:00 across
-// a clock change); 09:00 when the deadline time is unknown. A rolling grant, or one with no date, plans nothing (GR502).
+// a clock change); 09:00 when the deadline time is unknown. No date plans nothing (GR502).
+// Callers pass the funder's deadline as effectiveDeadline (src/lib/grants/status.ts) gives it, the agency's approved review first (ruling
+// T2-b; the TS twin of private.grant_ops_deadline): closeAt = e?.at, closeTz = e?.tz ?? close_tz ?? "America/New_York", basis = e?.basis ??
+// "unknown", closeDate = close_date. `rolling` only explains a missing date (as in deadlineWords), so any date plans.
 export function milestonePlan(input: {
   closeAt: string | null;
   closeDate: string | null;
@@ -29,8 +32,8 @@ export function milestonePlan(input: {
   rolling: boolean;
   now: Date;
 }): { kind: MilestoneKind; dueAt: string; offsetDays: number }[] | { error: "GR502" } {
-  const { closeAt, closeDate, closeTz, basis, rolling, now } = input;
-  const from = rolling ? null : basis === "unknown" ? closeDate && { date: closeDate, time: UNKNOWN_TIME_PLAN_HOUR } : closeAt && zonedParts(closeAt, closeTz);
+  const { closeAt, closeDate, closeTz, basis, now } = input;
+  const from = basis === "unknown" ? closeDate && { date: closeDate, time: UNKNOWN_TIME_PLAN_HOUR } : closeAt && zonedParts(closeAt, closeTz);
   if (!from) return { error: "GR502" };
   const seconds = basis === "unknown" ? 0 : Date.parse(closeAt!) % 60_000; // zonedParts keeps whole minutes; zone offsets are whole minutes
   return PLAN.map(([kind, offsetDays]) => ({

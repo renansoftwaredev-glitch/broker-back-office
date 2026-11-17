@@ -73,12 +73,15 @@ test("addMilestone: sends the trimmed label (none when blank) and returns the mi
 test("addMilestone and planMilestones: each refusal is said in its words", async () => {
   fake.fail("rpc.grant_milestone_add", failure("GR501", "any text"));
   expect(await addMilestone(MILESTONE)).toEqual({ ok: false, error: CODE_MESSAGES.GR501 });
-  fake.fail("rpc.grant_milestone_add", failure("22023", "raw"));
+  fake.fail("rpc.grant_milestone_add", failure("P0002", "raw"));
   expect(await addMilestone(MILESTONE)).toEqual({ ok: false, error: expect.stringContaining("no primary contact") });
   fake.fail("rpc.grant_milestone_plan", failure("GR502", "raw"));
   expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR502 });
-  fake.fail("rpc.grant_milestone_plan", failure("22023", "raw"));
+  fake.fail("rpc.grant_milestone_plan", failure("P0002", "raw"));
   expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: expect.stringContaining("no primary contact") });
+  // review M1: 22023 is never read as "no primary contact" (the schemas refuse a bad kind or time; a zone the database lacks is the zone's fault)
+  fake.fail("rpc.grant_milestone_add", failure("22023", "raw"));
+  expect(await addMilestone(MILESTONE)).toMatchObject({ ok: false, fieldErrors: { dueTz: expect.any(String) } });
   fake.fail("rpc.grant_milestone_plan", failure("42501", "raw"));
   expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: expect.stringContaining("was not found") });
 });

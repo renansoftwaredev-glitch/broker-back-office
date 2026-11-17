@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { MilestoneKind } from "@/lib/grants/ops/contract";
 import { MILESTONE_WORDS } from "@/lib/grants/ops/milestones";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, begin, dbFailure, fail, optionalText, recordId, timeZone, type Supabase } from "./common";
+import { attempt, begin, dbFailure, fail, invalid, optionalText, recordId, timeZone, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant platform Phase 5 (spec §5.1, §5.2, §5.9, §8): the application's lead and its milestones. Owners and admins choose anyone who works on
@@ -14,7 +14,7 @@ import type { ActionResult } from "./result";
 // the house words, read by its code, never by the message text.
 
 const APPLICATION_NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
-// 22023 from the milestone writers once the input passed the schemas below: the workspace has no primary contact
+// P0002 from the milestone writers: the workspace has no primary contact (its own code, review M1)
 const NO_PRIMARY_CONTACT = "This customer has no primary contact, and milestone tasks go on that contact. Choose one on the customer's workspace first.";
 
 // The application through row-level security, with the grant desk on its client's plan.
@@ -59,7 +59,8 @@ export async function addMilestone(input: z.input<typeof milestoneSchema>): Prom
       p_label: data.label ?? undefined,
     });
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
-    if (error?.code === "22023") throw fail(NO_PRIMARY_CONTACT);
+    if (error?.code === "P0002") throw fail(NO_PRIMARY_CONTACT);
+    if (error?.code === "22023") throw invalid({ dueTz: "Choose another time zone" }); // the schema refused a bad kind or time already
     if (error) throw dbFailure(error, "add the milestone");
     refresh();
     return { ok: true, data: { milestone_id: id } };
@@ -76,7 +77,7 @@ export async function planMilestones(input: z.input<typeof planSchema>): Promise
     await reachable(supabase, data.applicationId);
     const { data: result, error } = await supabase.rpc("grant_milestone_plan", { p_application_id: data.applicationId });
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
-    if (error?.code === "22023") throw fail(NO_PRIMARY_CONTACT);
+    if (error?.code === "P0002") throw fail(NO_PRIMARY_CONTACT);
     if (error) throw dbFailure(error, "plan the dates");
     refresh();
     return { ok: true, data: result as { made: number[]; too_late: MilestoneKind[] } };
