@@ -198,19 +198,32 @@ const recordSchema = z.object({
     error: "Choose how the client decided",
   }),
   evidenceDocumentId: recordId("Choose the file").nullish(),
-  clientDecidedAt: z.iso.datetime({ offset: true, error: "Enter when the client decided" }),
+  clientDecidedAt: z.iso
+    .datetime({ offset: true, error: "Enter when the client decided" })
+    .refine((at) => Date.parse(at) <= Date.now(), "The client's decision cannot be in the future. Check the date, time and zone"), // fix M1
   clientDecidedTz: timeZone,
   note: blankText(1000).refine((note) => note === null || note.length >= 10, "Use at least 10 characters").nullish(),
 });
 
 // Records the client's written decision on a version (spec §5.5, §9.8). Approved: the application is ready to submit and the lead is told;
 // changes requested: the stage stays and the lead gets a task. GR507: the approver is not a contact at the customer's company; GR515: a
-// phone call or meeting never counts as approval; GR514: the approver did not confirm their authority; GR506: no file attached; GR504: a
-// newer version; GR518: not approved inside the agency (ruling PF-3); GR513: INELIGIBLE; GR014: archived; CR020: a sensitive number.
+// phone call or meeting never counts as approval; GR514: the approver did not confirm their authority; GR506: no file attached, or one that
+// is not the client's approval of this version (ruling T7-a); GR504: a newer version; GR518: not approved inside the agency (ruling PF-3);
+// GR513: INELIGIBLE; GR014: archived; CR020: a sensitive number. A decision dated before the version was registered is about another file.
 export async function recordClientApproval(input: z.input<typeof recordSchema>): Promise<ActionResult<{ approvalId: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(recordSchema, input);
-    await reachable(supabase, "grant_application_versions", data.versionId, VERSION_NOT_FOUND);
+    const { data: version, error: readError } = await supabase
+      .from("grant_application_versions")
+      .select("client_id, created_at")
+      .eq("id", data.versionId)
+      .maybeSingle();
+    if (readError) throw dbFailure(readError, "read the version");
+    if (!version) throw fail(VERSION_NOT_FOUND);
+    await requireModule(version.client_id, "grant_desk");
+    // ruling T7-a (c): the database refuses it too (22023); said here on the field
+    if (Date.parse(data.clientDecidedAt) < Date.parse(version.created_at))
+      throw invalid({ clientDecidedAt: "The client decided before this version was uploaded. Enter the date of their decision on this version" });
     const { data: approvalId, error } = await supabase.rpc("grant_client_approval_record", {
       p: {
         version_id: data.versionId,
@@ -230,6 +243,11 @@ export async function recordClientApproval(input: z.input<typeof recordSchema>):
     if (error?.code === "23503") throw invalid({ evidenceDocumentId: "Choose one of this customer's grant documents" }); // R1
     if (error?.code === "55000") throw invalid({ evidenceDocumentId: "This file has not finished uploading. Upload it again, then attach it." });
     if (error?.code === "P0002") throw fail(NO_PRIMARY_CONTACT);
+    if (error?.code === "GR506") {
+      throw invalid({
+        evidenceDocumentId: "Attach the client's written approval of this version: the signed form, or their email saved as a PDF. An application file or another version's approval does not count",
+      });
+    }
     // the schema checked the input: what is left is the version withdrawn or the application not at client review
     if (error?.code === "22023") throw fail("This version cannot take the client's decision now. If an approval is in force, revoke it first; otherwise open the application again to see its stage.");
     if (error) throw dbFailure(error, "record the client's decision");

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(84);
+select plan(96);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -68,11 +68,12 @@ create function pg_temp.rec(p_id text, p jsonb default '{}') returns jsonb langu
            'applicant_codes', array['22', '23'], 'eligibility_text', 'For-profit businesses.', 'attachments', '[]'::jsonb) || p
 $$;
 grant execute on function pg_temp.rec(text, jsonb) to service_role;
--- a written approval of a version by Dana (an owner of Xylo Farms) on the signed form, an hour ago in Chicago; p overrides any key
+-- a written approval of a version by Dana (an owner of Xylo Farms) on the signed form, now (when every fixture version was registered: the
+-- transaction's time) in Chicago; p overrides any key
 create function pg_temp.ap(p_version text, p jsonb default '{}') returns jsonb language sql stable as $$
   select jsonb_build_object('version_id', pg_temp.id(p_version), 'decision', 'approved', 'approver_contact_id', fx.dana,
            'approver_name', 'Dana Xylo', 'approver_title', 'Owner', 'authority_confirmed', true, 'method', 'signed_document',
-           'evidence_document_id', pg_temp.id('d_x-form'), 'client_decided_at', now() - interval '1 hour', 'client_decided_tz', 'America/Chicago') || p
+           'evidence_document_id', pg_temp.id('d_x-form'), 'client_decided_at', now(), 'client_decided_tz', 'America/Chicago') || p
   from fx
 $$;
 grant execute on function pg_temp.ap(text, jsonb) to authenticated;
@@ -166,7 +167,12 @@ select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a', '{"auth
   'the approver must confirm they can approve for the company: GR514');
 select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a', '{"authority_confirmed": null}'))$$, 'GR514', null, 'unsaid is not confirmed');
 select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a', jsonb_build_object('client_decided_at', now() + interval '1 day')))$$,
-  '22023', null, 'a decision time in the future');
+  '22023', 'The client''s decision cannot be in the future. Check the date, time and zone.', 'a decision time in the future, said as such (fix M1)');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a', jsonb_build_object('client_decided_at', now() - interval '1 hour')))$$,
+  '22023', 'The client decided before this version was registered. Enter the date of their decision on this version.',
+  'a decision dated before the version was registered is about another file (fix I1 c)');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a', jsonb_build_object('evidence_document_id', pg_temp.id('d_x-a'))))$$,
+  'GR506', null, 'the version''s own application file is not its approval (fix I1 a)');
 select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a', '{"client_decided_tz": "Mars/Base"}'))$$, '22023', null,
   'a zone that does not exist (F2)');
 select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a', '{"approver_name": "  "}'))$$, '22023', null, 'the approver''s name');
@@ -231,7 +237,7 @@ select is(pg_temp.last_event('app_a'),
   row('client_review', 'ready_to_submit', '33333333-3333-3333-3333-333333333333'::uuid, 'Version 1 approved by the client in writing.')::text,
   'with its event');
 select is(private.grant_version_approved(pg_temp.id('v_a')), pg_temp.id('ap_a'), 'the approval is in force for the version');
-select is((select row(decision, method, evidence_document_id, approver_title, authority_confirmed, signing_request_id, client_decided_at < now())::text
+select is((select row(decision, method, evidence_document_id, approver_title, authority_confirmed, signing_request_id, client_decided_at = now())::text
            from grant_client_approvals where id = pg_temp.id('ap_a')),
   row('approved', 'signed_document', pg_temp.id('d_x-form'), 'Owner', true, null::bigint, true)::text, 'with its evidence and the approver''s word');
 select is((select text from notifications where engine_key = 'gops:client_approved:' || pg_temp.id('ap_a') || ':44444444-4444-4444-4444-444444444444'),
@@ -253,17 +259,21 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_client_approval_revoke(pg_temp.id('ap_a'), 'Too short')$$, '22023', null, 'a revocation says why in 10 characters');
 select throws_ok($$select grant_client_approval_revoke(pg_temp.id('cr_a'), 'Dana withdrew the approval by email.')$$, '22023', null,
   'only an approval is revoked');
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select lives_ok($$insert into ids select 'rv_a', grant_client_approval_revoke(pg_temp.id('ap_a'), 'Dana withdrew the approval by email.')$$,
-  'the lead revokes the approval');
+  'an admin revokes the approval');
 reset role;
 select is((select row(decision, revokes_id, version_id, note, recorded_by, method, approver_name, test_data)::text
            from grant_client_approvals where id = pg_temp.id('rv_a')),
-  row('revoked', pg_temp.id('ap_a'), pg_temp.id('v_a'), 'Dana withdrew the approval by email.', '44444444-4444-4444-4444-444444444444'::uuid,
+  row('revoked', pg_temp.id('ap_a'), pg_temp.id('v_a'), 'Dana withdrew the approval by email.', '33333333-3333-3333-3333-333333333333'::uuid,
       null::text, null::text, false)::text, 'a revoked row pointing at the approval it ends');
 select is(pg_temp.stage('app_a'), 'client_review', 'the application is back at client review');
 select is(pg_temp.last_event('app_a'),
-  row('ready_to_submit', 'client_review', '44444444-4444-4444-4444-444444444444'::uuid, 'The client''s approval was revoked.')::text, 'with its event');
+  row('ready_to_submit', 'client_review', '33333333-3333-3333-3333-333333333333'::uuid, 'The client''s approval was revoked.')::text, 'with its event');
 select is(private.grant_version_approved(pg_temp.id('v_a')), null, 'no approval is in force');
+select is((select text from notifications where engine_key = 'gops:client_revoked:' || pg_temp.id('rv_a') || ':44444444-4444-4444-4444-444444444444'),
+  'The client''s approval of version 1 of the Xylo Farms application for Rural business grant ga was revoked. Get a new written approval '
+  || 'before it is submitted.', 'the lead is told');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(grant_client_approval_revoke(pg_temp.id('ap_a'), 'Dana withdrew the approval by email.'), pg_temp.id('rv_a'),
@@ -275,9 +285,8 @@ select is((select count(*) from audit_log where action = 'grant_client_approval.
 -- a new written approval counts again; a new version then voids it (Review Focus 2)
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select lives_ok($$insert into ids select 'ap_a2', grant_client_approval_record(pg_temp.ap('v_a',
-                    jsonb_build_object('method', 'email', 'evidence_document_id', pg_temp.id('d_x-mail'))))$$,
-  'Dana approves again by email, saved as a PDF');
+select lives_ok($$insert into ids select 'ap_a2', grant_client_approval_record(pg_temp.ap('v_a'))$$,
+  'the same version takes the same signed form again after the revocation (ruling T7-a b)');
 reset role;
 select is(pg_temp.stage('app_a'), 'ready_to_submit', 'ready to submit again');
 set local role authenticated;
@@ -295,14 +304,45 @@ select throws_ok($$update grant_applications set stage = 'ready_to_submit' where
   'nor with an approval of a version a newer one replaced');
 select is(pg_temp.stage('app_d'), 'client_review', 'it stays at client review');
 
+-- the new version, approved inside the agency, needs the client's approval of it (Review Focus 2; fix I1)
+set local role service_role;
+select grant_version_fingerprint_set(pg_temp.id('v_a2'), repeat('1', 64), 100);
+reset role;
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select grant_version_internal_approve(pg_temp.id('v_a2'), null);
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a2'))$$, 'GR506', null,
+  'the signed form that approved version 1 does not approve version 2 (fix I1 b)');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a2', jsonb_build_object('evidence_document_id', pg_temp.id('d_x-aa'))))$$,
+  'GR506', null, 'nor does version 2''s own file');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_a2', jsonb_build_object('evidence_document_id', pg_temp.id('d_x-a'))))$$,
+  'GR506', null, 'nor version 1''s file');
+select lives_ok($$insert into ids select 'ap_a3', grant_client_approval_record(pg_temp.ap('v_a2',
+                    jsonb_build_object('method', 'email', 'evidence_document_id', pg_temp.id('d_x-mail'))))$$,
+  'Dana''s email approving version 2, saved as a PDF, does');
+reset role;
+select is(array[pg_temp.stage('app_a'), private.grant_version_approved(pg_temp.id('v_a2'))::text],
+  array['ready_to_submit', pg_temp.id('ap_a3')::text], 'version 2 is ready to submit on its own approval');
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+insert into ids select 'rv_a2', grant_client_approval_revoke(pg_temp.id('ap_a2'), 'Version 1 was replaced; this approval is history.');
+reset role;
+select is(array[pg_temp.stage('app_a'), (select count(*) from notifications where engine_key like 'gops:client_revoked:' || pg_temp.id('rv_a2') || ':%')::text],
+  array['ready_to_submit', '0'], 'revoking the replaced version''s approval keeps the stage and tells no one (fix M6)');
+
 -- a test-data grant's decision is test data (C-8)
 set local role authenticated;
-select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-insert into ids select 'cr_d', grant_client_approval_record(pg_temp.ap('v_d', '{"decision": "changes_requested", "test_data": false}'));
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+insert into ids select 'cr_d', grant_client_approval_record(pg_temp.ap('v_d',
+  '{"decision": "changes_requested", "method": "phone", "evidence_document_id": null, "test_data": false}'));
 reset role;
 select is((select test_data from grant_client_approvals where id = pg_temp.id('cr_d')), true, 'a test-data grant''s decision is test data (C-8)');
-select is((select count(*) from notifications where engine_key like 'gops:client_changes:' || pg_temp.id('cr_d') || ':%'), 0::bigint,
-  'the lead who recorded it is not told of their own note');
+select is((select text from notifications where engine_key = 'gops:client_changes:' || pg_temp.id('cr_d') || ':44444444-4444-4444-4444-444444444444'),
+  'Test data: The client asked for changes to version 1 of the Xylo Farms application for TEST DATA: Rural business grant. Your task is on '
+  || 'the application.', 'and its notice says it is test data (fix M2)');
+select is((select count(*) from notifications where engine_key like 'gops:client_approved:' || pg_temp.id('ap_a2') || ':%'), 0::bigint,
+  'the lead who recorded a decision is not told of it');
 
 -- ---------------------------------------------------------------- append-only for every role
 
@@ -323,6 +363,7 @@ reset role;
 select throws_ok($$update grant_client_approvals set note = 'Changed afterwards, quietly.' where id = pg_temp.id('ap_a')$$, '42501', null,
   'nor the database owner the API runs as');
 select throws_ok($$delete from grant_client_approvals where id = pg_temp.id('ap_a')$$, '42501', null, 'who cannot delete one either');
+select throws_ok($$truncate grant_client_approvals$$, '42501', null, 'nor truncate the table (fix M7)');
 select is((select count(*) from grant_client_approvals where id = pg_temp.id('ap_a') and note is null), 1::bigint, 'the approval is as it was');
 
 -- ---------------------------------------------------------------- the "client approval waiting" reminder (spec §6, ruling PF-4)
@@ -348,6 +389,11 @@ select is((grant_ops_daily(now() + interval '6 days') ->> 'client_approval_waiti
 reset role;
 select is((select count(*) from notifications where engine_key like 'gops:approval_waiting:' || pg_temp.id('v_w') || ':1:%'), 1::bigint,
   'keyed by the version and the week');
+update grant_applications set stage = 'drafting' where id = pg_temp.id('app_w'); -- Phase 4's move back to redraft (C-1 v1.1)
+set local role service_role;
+select is((grant_ops_daily(now() + interval '13 days') ->> 'client_approval_waiting')::int, 0,
+  'an application moved back to drafting is not waiting for the client, its third week included (fix M3)');
+reset role;
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 
