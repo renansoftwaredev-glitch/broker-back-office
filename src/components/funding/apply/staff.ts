@@ -21,7 +21,6 @@ export type StaffValues = {
   state: string;
   started: string; // YYYY-MM
   monthly_sales: string; // dollars as typed
-  existing_advances: string; // "0", "1" or "2"
   credit_range: string;
   amount: string; // dollars as typed
   use_of_funds: string;
@@ -77,11 +76,8 @@ export function staffRecords(v: StaffValues, today = new Date()): StaffRecords {
   if (sales === null) fieldErrors.monthly_sales = LINK_COPY.enterAmount;
   if (amount === null) fieldErrors.amount = LINK_COPY.enterAmount;
   const one = step1Schema.pick({ first_name: true, last_name: true, email: true, phone: true, ownership_percent: true }).safeParse(v);
-  const two = z
-    .object(businessBase(today))
-    .omit({ dba: true })
-    .extend({ existing_advances: z.coerce.number().int().min(0).max(2, "Choose 0, 1 or 2 or more") }) // staff give the count (F2-D adds the rows)
-    .safeParse({ ...v, monthly_sales_cents: sales ?? 0, existing_advances: nonEmpty(v.existing_advances) });
+  // F2-H: no count of advances asked; the deal's advances card holds the rows, which give it (F2-C1, F2-D)
+  const two = z.object(businessBase(today)).omit({ dba: true }).safeParse({ ...v, monthly_sales_cents: sales ?? 0 });
   const three = step3Schema(today).safeParse({ ...v, amount_cents: amount ?? 1, needed_by: nonEmpty(v.needed_by) ?? null });
   // F2-C1: each money answer typed is in dollars; one that is not an amount is refused on its own question
   const typedCents = Object.fromEntries(
@@ -139,7 +135,6 @@ export function staffRecords(v: StaffValues, today = new Date()): StaffRecords {
         business_started_on: `${two.data.started}-01`,
         months_in_business: monthsInBusiness(two.data.started, today),
         monthly_revenue_stated: dollars(sales),
-        existing_advances: two.data.existing_advances,
         credit_range_stated: two.data.credit_range,
         amount_requested: dollars(amount),
         use_of_funds: three.data.use_of_funds,
@@ -177,7 +172,6 @@ export function staffPlan(saved: StaffSaved, records: Extract<StaffRecords, { ok
 }
 
 const kindProduct = (kind: string): string | null => (Object.hasOwn(FUNDING_KINDS, kind) ? FUNDING_KINDS[kind as keyof typeof FUNDING_KINDS] : null);
-const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : null);
 
 /** The facts matchLenders reads, from the answers so far: anything not answered yet is null (the matcher says what it is missing). */
 export function staffFacts(v: StaffValues, today = new Date()): DealFacts {
@@ -191,7 +185,7 @@ export function staffFacts(v: StaffValues, today = new Date()): DealFacts {
     nsfs_90d: null,
     negative_days_90d: null,
     avg_daily_balance_cents: null,
-    positions: whole(v.existing_advances),
+    positions: null,
     entity_type: blank(v.entity_type),
     state: blank(v.state),
     industry: blank(v.industry),
@@ -221,7 +215,7 @@ const FILLED: Record<StaffRecord, Record<string, string | null>> = {
   },
   deal: {
     entity_type: "entity_type", industry: "industry", state: "state", business_started_on: "started", months_in_business: "started",
-    monthly_revenue_stated: "monthly_sales", existing_advances: "existing_advances", credit_range_stated: "credit_range", amount_requested: "amount",
+    monthly_revenue_stated: "monthly_sales", credit_range_stated: "credit_range", amount_requested: "amount",
     use_of_funds: "use_of_funds", needed_by: "needed_by", product: "kind",
     annual_revenue_stated: "annual_sales", monthly_card_sales_stated: "card_sales", property_type: "property_type", property_current: "property_current",
     property_payment: "property_payment", landlord_name: "landlord_name", landlord_contact: "landlord_contact", landlord_phone: "landlord_phone",

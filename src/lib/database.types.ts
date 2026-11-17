@@ -4823,6 +4823,9 @@ isOneToOne: false
 "app_shell":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"application_ask":
+{ Args: { "p_opportunity_id": number }; Returns: number
+                           },
 "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
                            },
@@ -5866,6 +5869,9 @@ isOneToOne: false
                            },
 "lender_set_status":
 { Args: { "p_lender_id": number,"p_status": string }; Returns: undefined
+                           },
+"lenders_consent_ask":
+{ Args: { "p_issuer"?: string,"p_lender_ids": (number)[],"p_opportunity_id": number,"p_product": string }; Returns: number
                            },
 "licence_records_import":
 { Args: { "p_chunk": number,"p_done": boolean,"p_file_sha256"?: string,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number

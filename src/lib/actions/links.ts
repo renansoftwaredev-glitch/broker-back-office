@@ -16,7 +16,7 @@ import { documentLinkPath, issueDocumentLink } from "@/lib/vault/link";
 import { newLinkToken } from "@/lib/proposals/token";
 import { getDemoClient } from "@/lib/data/load";
 import { moduleOn } from "@/lib/plans/entitlements";
-import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, writtenId } from "./common";
+import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The staff side of the client's document link (Funding Task 13, spec §7): make a link that asks for documents and authorizations, review
@@ -407,25 +407,87 @@ export async function askOwnerToSign(input: { opportunity_id: number; contact_id
   });
 }
 
-/** The Apply phase on a demo client (§16, N6): the applicant's link, the deal's newest open link of its contact that asks the application. */
-export async function copyApplicantLink(input: { opportunity_id: number }): Promise<ActionResult<{ link: string }>> {
+// The deal's client, read as the member (no row: a deal they do not reach); with `copy`, Copy link's rule first (EN901 M11, EN904).
+async function dealClient(supabase: Supabase, opportunityId: number, copy: boolean | undefined): Promise<number> {
+  const { data: deal, error } = await supabase.from("opportunities").select("client_id").eq("id", opportunityId).maybeSingle();
+  if (error) throw dbFailure(error, "read the deal");
+  if (!deal) throw fail("Deal not found.");
+  if (copy && !(await copyAllowed(deal.client_id))) throw fail(COPY_REFUSED);
+  return deal.client_id;
+}
+
+/**
+ * Send the application (F2-H, Must fix 1): any member asks the deal's own contact on the applicant's link (application_ask: its open link
+ * whose application still waits, else one made now as the online application makes one). A link not issued yet is issued by the server at
+ * once (EN153, EN154: a token nobody holds, as the online application's own link), so it stays the file's open link for the Send dialog,
+ * Ask Dana and the lenders' consent after the minute. The Send dialog then approves application_ready. With `copy` (a demo client, or one
+ * without the lender hub), the link's path instead, shown once. The staff form calls it when it saves a deal; Start the renewal, for the
+ * link the renewal made.
+ */
+export async function askApplication(input: { opportunity_id: number; copy?: boolean }): Promise<ActionResult<{ link: string | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(dealOnly, input);
-    const { data: deal, error } = await supabase.from("opportunities").select("client_id, contact_id").eq("id", data.opportunity_id).maybeSingle();
-    if (error) throw dbFailure(error, "read the deal");
-    if (!deal || deal.contact_id === null) throw fail("Add a contact to this deal first.");
-    const { data: links, error: linksError } = await supabase
-      .from("document_links")
-      .select("id, document_requests!inner(kind)")
-      .match({ client_id: deal.client_id, opportunity_id: data.opportunity_id, contact_id: deal.contact_id, "document_requests.kind": "application" })
-      .is("revoked_at", null)
-      .gt("expires_at", new Date().toISOString())
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(1);
-    if (linksError) throw dbFailure(linksError, "find the applicant's link");
-    const link = links?.[0];
-    if (!link) throw fail("No open link of this file asks for the application.");
-    return { ok: true, data: { link: await copyPath(deal.client_id, link.id) } };
+    const clientId = await dealClient(supabase, data.opportunity_id, data.copy);
+    const { data: linkId, error } = await supabase.rpc("application_ask", { p_opportunity_id: data.opportunity_id });
+    // its refusals are plain words: no contact, not an open business funding file
+    if (error?.code === "22023") throw fail(error.message);
+    if (error?.code === "42501") throw fail("Deal not found.");
+    if (error) throw dbFailure(error, "make the application's link");
+    if (!data.copy) {
+      const db = scopedDb(createAdminSupabase(), clientId);
+      const { data: made, error: readError } = await db.select("document_links", "issued_at, expires_at").eq("id", linkId).maybeSingle();
+      if (readError) throw dbFailure(readError, "read the application's link");
+      const row = made as { issued_at: string | null; expires_at: string } | null;
+      if (row?.issued_at === null && (await issueDocumentLink(db, linkId, row.expires_at)) === null) throw fail("The link could not be made, so it was turned off. Try again.");
+    }
+    return { ok: true, data: { link: data.copy ? await copyPath(clientId, linkId) : null } };
+  });
+}
+
+// F2-H (Must fix 2): the lenders packaging refused for want of the application consent, each with the issuer it was packaged for (a card's)
+const consentSchema = z.object({
+  opportunity_id: recordId(),
+  product: z.enum(FUNDING_PRODUCTS, { error: "Choose the product from the list" }),
+  card: z.boolean().optional(), // the deal is a card product (its own flag), as packageSubmissions takes it
+  lenders: z
+    .array(z.object({ lender_id: recordId(LENDERS_AGAIN), issuer: z.string().trim().max(120, "Use 120 characters or fewer").superRefine(claims).nullish().transform((v) => v || null) }))
+    .min(1, LENDERS_AGAIN)
+    .max(20, "Ask for up to 20 lenders at a time"),
+  copy: z.boolean().optional(),
+});
+
+/**
+ * "Ask Dana to allow these lenders" (F2-H, Must fix 2): one press asks the deal's contact for the application consent of every lender
+ * packaging refused for it (lenders_consent_ask: one request naming them all, one per issuer for a card, on the deal's newest open link, or
+ * a link of its own). The Send dialog then approves lenders_consent_ready. With `copy`, the link's path instead, shown once.
+ */
+export async function askLenderConsent(input: {
+  opportunity_id: number;
+  product: string;
+  card?: boolean;
+  lenders: { lender_id: number; issuer: string | null }[];
+  copy?: boolean;
+}): Promise<ActionResult<{ link: string | null }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(consentSchema, input);
+    const clientId = await dealClient(supabase, data.opportunity_id, data.copy);
+    const card = CARD_PRODUCTS.includes(data.product) || data.card === true;
+    const groups = new Map<string | null, number[]>();
+    for (const l of data.lenders) groups.set(card ? l.issuer : null, [...(groups.get(card ? l.issuer : null) ?? []), l.lender_id]);
+    let linkId = 0;
+    for (const [issuer, ids] of groups) {
+      const { data: id, error } = await supabase.rpc("lenders_consent_ask", {
+        p_opportunity_id: data.opportunity_id,
+        p_product: data.product,
+        p_lender_ids: ids,
+        p_issuer: issuer as string, // the generated type cannot say a text argument may be null
+      });
+      // its refusals are plain words: a lender not the client's, a card's issuer, no application text, no contact, a closed file
+      if (error?.code === "22023") throw fail(error.message);
+      if (error?.code === "42501") throw fail("Deal not found.");
+      if (error) throw dbFailure(error, "ask for the lenders");
+      linkId = id;
+    }
+    return { ok: true, data: { link: data.copy ? await copyPath(clientId, linkId) : null } };
   });
 }

@@ -147,7 +147,7 @@ export function missingBand(i: {
           : item.state === "asked"
             ? `Asked on ${i.first ? `${i.first}'s` : "the client's"} link${firstAsked ? ` ${day(firstAsked)}` : ""}`
             : details
-              ? "Not asked yet · given on the online application"
+              ? "Not asked yet · the application's link in Apply asks for them" // F2-H (Should fix 1): Send the application, or Copy link
               : dead
                 ? "Asked on a link that is no longer open"
                 : "Not asked yet";
@@ -268,6 +268,7 @@ const MESSAGE_WORDS: Record<string, string> = {
   offer_ready: "An offer to review",
   status_update: "A status update",
   fee_agreement_ready: "The fee agreement", // F2-B
+  lenders_consent_ready: "Allow the lenders", // F2-H
 };
 export type WaitingRow = { id: number; template: string; approved_at: string | null; due_at: string; item_keys: string[] };
 

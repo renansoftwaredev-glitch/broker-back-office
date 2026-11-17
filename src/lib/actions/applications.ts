@@ -11,7 +11,7 @@ import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
-import { attempt, begin, dbFailure, fail, recordId, type Supabase } from "./common";
+import { attempt, begin, dbFailure, fail, recordId, refuseDemo, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // The funding application for staff (Task F1-2d, funding spec §12, bars e and f): send it to sign by email (the staff press is the
@@ -81,6 +81,7 @@ export async function sendApplicationToSign(input: { opportunity_id: number }): 
     const { data, supabase } = await begin(dealSchema, input);
     const deal = await memberDeal(supabase, data.opportunity_id);
     if (deal.clients.pack_key !== "funding" || deal.status !== "open" || deal.contact_id === null) throw fail(NOT_OPEN);
+    await refuseDemo(supabase, deal.clients.id); // F2-H (Should fix 3): a demo client sends nothing, so nothing is made for an email that never goes
     const admin = createAdminSupabase();
     const db = scopedDb(admin, deal.clients.id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);

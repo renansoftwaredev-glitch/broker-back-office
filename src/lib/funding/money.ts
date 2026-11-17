@@ -191,9 +191,10 @@ export function feeView(f: FeeFigures): { chip: { text: string; tone: "neutral" 
 export const MARK_FUNDED_STAGES: Record<string, string> = { business_funding: "closing", personal_funding: "decisions_in" };
 
 // Whether the deal page offers Mark funded, and with which lenders (Task 27, fix round 1 M2, M3): only on an open funding deal at its
-// marking stage. The lenders of its accepted submissions (a funded one counts too, as deal_mark_funded counts it: a deal moved off Funded
-// and marked again), the newest preselected; none accepted among its submissions: wait for the client's choice (FR46b, FR47); never
-// submitted (a direct deal): every lender that is not offboarded. `prefill` (Task QF-2, QA-1 F5): the funded and net amounts of the offer
+// marking stage. The lenders of its chosen submissions (F2-H, Must fix 3: accepted or funded, as deal_mark_funded counts them, a funded one
+// for a deal moved off Funded and marked again, or one whose offer the client chose: the choice is the one record, never copied into a
+// status), the newest preselected; none chosen among its submissions: wait for the client's choice (FR46b, FR47); never submitted (a
+// direct deal): every lender that is not offboarded. `prefill` (Task QF-2, QA-1 F5): the funded and net amounts of the offer
 // the client chose (the preselected lender's first), as the form's fields take them; none chosen, none prefilled.
 type ChosenOffer = { amount_cents: number | null; net_disbursed_cents: number | null; client_choice: string | null };
 export function markFundedState(d: {
@@ -203,7 +204,7 @@ export function markFundedState(d: {
   submissions: { lender_id: number; status: string; offers?: ChosenOffer[] }[]; // newest first
   lenders: { id: number; name: string; status: string }[];
 }): { state: "form" | "waiting" | "hidden"; lenders: { id: number; name: string }[]; preselected: number | null; prefill: { funded: string; net: string } | null } {
-  const chosen = d.submissions.filter((s) => s.status === "accepted" || s.status === "funded");
+  const chosen = d.submissions.filter((s) => s.status === "accepted" || s.status === "funded" || (s.offers ?? []).some((o) => o.client_choice === "accepted"));
   const lenders = (chosen.length > 0 ? d.lenders.filter((l) => chosen.some((s) => s.lender_id === l.id)) : d.lenders.filter((l) => l.status !== "offboarded")).map(
     ({ id, name }) => ({ id, name }),
   );
@@ -232,7 +233,7 @@ export const MONEY_WORDS = {
   confirmation: "Funding confirmation",
   confirmNeeded: "Mark funded needs the lender's funding confirmation first. Upload it here: it is kept in this deal's vault.",
   confirmOnFile: "On file:",
-  waitAccepted: "Mark funded opens once the client has chosen an offer and the submission is marked accepted.",
+  waitAccepted: "Mark funded opens once the client has chosen an offer.",
   lender: "Lender",
   chooseLender: "Choose the lender",
   fundedOn: "Funded on",

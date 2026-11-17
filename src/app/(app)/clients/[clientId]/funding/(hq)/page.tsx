@@ -5,6 +5,7 @@ import { Commissions } from "@/components/funding/hq/commissions";
 import { FeesOwed } from "@/components/funding/hq/fees-owed";
 import { HqHeader } from "@/components/funding/hq/header";
 import { HqHeadline } from "@/components/funding/hq/headline";
+import { CopyLink } from "@/components/partners/copy-link";
 import { NextLender } from "@/components/funding/hq/next-lender";
 import { Renewals } from "@/components/funding/hq/renewals";
 import { Scorecard } from "@/components/funding/hq/scorecard";
@@ -30,6 +31,7 @@ import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, daysBetween, localDate } from "@/lib/time";
 import { ACCESS_WORDS } from "@/lib/vault/access-log";
+import { appUrl } from "@/lib/app-url";
 
 export const metadata = { title: "Funding HQ" };
 
@@ -157,7 +159,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     const read = supabase.from("opportunities").select("id, pipelines!inner(key)", { count: "exact", head: true }).match({ ...mine, status: "open", "pipelines.key": key });
     return owner ? read.eq("owner_user_id", owner) : read;
   };
-  const [route, card, money, owedRows, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts, watchRead] = await Promise.all([
+  const [route, card, money, owedRows, statRows, programRows, broker, pipelineRows, [, team], waiting, openCounts, watchRead, slugRead] = await Promise.all([
     hqRoute(supabase, id, owner),
     hqScorecard(supabase, id, period.from, period.to),
     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
@@ -175,7 +177,9 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     Promise.all(FUNDING_BOARDS.map((b) => openIn(b.key))),
     // F2-E (§8.3): the open 120-day watches, for every member (no money in them)
     supabase.rpc("funding_watches_list", { p_client_id: id }), // EN921 (M7): without a deal, the open watches only
+    supabase.from("clients").select("booking_slug").eq("id", id).maybeSingle(), // F2-H: the online application's address
   ]);
+  const slug = row(slugRead, "load the client")?.booking_slug ?? null;
   const owed = owedRows ? rows(owedRows, "load the fees owed") : null;
   const feesCard = owed ? feesOwedCard(owed) : null;
   const watches = watchRowsOf(rows(watchRead, "load the watches"));
@@ -208,6 +212,16 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
       <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
       {/* UI-1 (EN858): the open files' count opens their board, or one per funding pipeline (fix round 1, EN860 M1) */}
       <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route, boards)} route={route} boardHref={boardHref} />
+      {/* F2-H (Nice to have 1): the public online application (/apply/<slug>, open with the lender hub), for every member who reaches the client */}
+      {slug && (
+        <section aria-labelledby="hq-apply" className="flex flex-col gap-2">
+          <h2 id="hq-apply" className="section-title">
+            {HQ_WORDS.applyLink}
+          </h2>
+          <p className="meta">{HQ_WORDS.applyLinkLead}</p>
+          <CopyLink url={appUrl(`/apply/${slug}`)} label={HQ_WORDS.applyLinkCopy} />
+        </section>
+      )}
       {await needsList(
         [...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...(feesCard ? [feesCard] : []), ...(watchesCard ? [watchesCard] : []), ...upkeep],
         "Nothing needs you today: no file is stuck and no lender needs upkeep.",

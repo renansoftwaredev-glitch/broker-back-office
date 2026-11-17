@@ -696,7 +696,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         dealId={id}
         timeZone={client.timezone}
         clientName={client.name}
-        deal={{ name: deal.name, status: deal.status, createdAt: deal.created_at, pipelineId: deal.pipeline_id, contactId: deal.contact_id }}
+        deal={{
+          name: deal.name, status: deal.status, createdAt: deal.created_at, pipelineId: deal.pipeline_id, contactId: deal.contact_id,
+          companyId: deal.company_id ?? one(deal.contacts)?.company_id ?? null, // F2-H: the company owners are added to, as fundingData reads it
+        }}
         contact={contact ?? null}
         company={one(deal.companies)?.name ?? null}
         business={business}

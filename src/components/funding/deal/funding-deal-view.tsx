@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { type Activity, Details } from "@/components/contact-sections";
 import { AdvancesCard } from "@/components/funding/deal/advances-card";
-import { ApplicantLinkCopy } from "@/components/funding/deal/applicant-link-copy";
+import { AddOwner } from "@/components/funding/deal/add-owner";
+import { ApplicantLinkCopy, ApplicationSend } from "@/components/funding/deal/applicant-link-copy";
 import {
   type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, ownerLine, ownerRows, signedLine, type WaitingRow, waitingApprovals,
 } from "@/components/funding/deal/band";
@@ -106,7 +107,7 @@ export function FundingDealView(p: {
   dealId: number;
   timeZone: string;
   clientName: string;
-  deal: { name: string; status: string; createdAt: string; pipelineId: number; contactId: number | null };
+  deal: { name: string; status: string; createdAt: string; pipelineId: number; contactId: number | null; companyId: number | null }; // F2-H: companyId, where owners are added
   contact: Contact | null;
   company: string | null;
   business: string; // the company, else the contact, else the deal's name (the facts line and the packages)
@@ -369,6 +370,11 @@ export function FundingDealView(p: {
   const canSend = p.deal.status === "open" && p.deal.contactId !== null;
   // F2-C2: any member asks an owner on an open business funding file; a share under 20% is printed on the application only
   const askOwners = canSend && p.pipeline.key === "business_funding";
+  // F2-H (Must fix 1): the applicant's link on a business funding file not signed yet: Send the application, or Copy link where no client
+  // email can go (a demo client, or EN904 no lender hub), as Ask Dana
+  const copyLink = p.growth.demo || !p.hub;
+  const askApply = askOwners && !signedAt;
+  const to = contact && p.deal.contactId !== null && contact.email?.trim() ? `${contactName(contact)} · ${contact.email}` : null;
   const listedOnly = (x?.people ?? []).some((k) => {
     const share = isRecord(k.custom) ? k.custom.ownership_percent : null;
     return k.id !== p.deal.contactId && Number.isInteger(share) && (share as number) < 20;
@@ -441,19 +447,30 @@ export function FundingDealView(p: {
                 )}
               </div>
             ))}
-            {/* F2-B (§16, N6): a demo client sends nothing, so the applicant's own link is opened by copying it */}
-            {canSend && p.growth.demo && !signedAt && <ApplicantLinkCopy opportunityId={p.dealId} first={first} />}
-            {canSend && (
+            {/* F2-B (§16, N6), F2-H: the applicant's own link, sent in the Send dialog or opened by copying it */}
+            {askApply &&
+              (copyLink ? (
+                <ApplicantLinkCopy opportunityId={p.dealId} first={first} business={p.clientName} demo={p.growth.demo} />
+              ) : to ? (
+                <ApplicationSend opportunityId={p.dealId} first={first} to={to} business={p.clientName} footer={x?.footer ?? null} />
+              ) : (
+                <p className="text-sm">
+                  {`Add ${first ? `${first}'s` : "the client's"} email to send the application. `}
+                  <AppLink href={`/clients/${clientId}/contacts/${p.deal.contactId}`}>Edit contact</AppLink>
+                </p>
+              ))}
+            {canSend && !askApply && (
               <a href="#panel-application" className="self-start text-sm underline underline-offset-4 hover:no-underline">
                 {signedAt ? "Sign again" : "Send the application to sign"}
               </a>
             )}
           </Panel>
-          {owners.length > 0 && (
-            // F2-C2 (§6.3, §6.4): each owner with 20% or more and where their signature stands, one button each; never a gate
+          {(owners.length > 0 || askOwners) && (
+            // F2-C2 (§6.3, §6.4): each owner with 20% or more and where their signature stands, one button each; never a gate. F2-H (Should
+            // fix 2): Add an owner, for a file taken by phone
             <Panel id="owners" title="Owners who sign">
               <p className="meta">Each owner with 20% or more signs their own copy. Some lenders ask for every owner&rsquo;s signature.</p>
-              <ul aria-label="Owners who sign" className="flex flex-col">
+              <ul aria-label="Owners who sign" className="flex flex-col empty:hidden">
                 {owners.map((o) => (
                   <li key={o.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t py-2.5 first:border-t-0">
                     <span className="min-w-0 text-sm break-words">{ownerLine(o, timeZone)}</span>
@@ -469,6 +486,12 @@ export function FundingDealView(p: {
                 ))}
               </ul>
               {listedOnly && <p className="meta">Owners with less than 20% are listed only.</p>}
+              {askOwners &&
+                (p.deal.companyId !== null ? (
+                  <AddOwner clientId={clientId} companyId={p.deal.companyId} />
+                ) : (
+                  <p className="meta">Set the deal&rsquo;s company with Edit deal to add its owners.</p>
+                ))}
             </Panel>
           )}
           <Panel id="signing" title="Documents for signature">
@@ -602,6 +625,8 @@ export function FundingDealView(p: {
           // keyed: React's dev check took this server-made panel for an unkeyed list child in LenderMatchPanel (F1-6b concern 8, EN729)
           otherSubmissions={otherRows.length > 0 ? <SubmissionsPanel key="other" {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" press={press} /> : null}
           unsigned={x?.unsigned ?? null} // F2-C2 (§9.3): the several-lenders dialog names them too
+          // F2-H (Must fix 2): who the package's "Ask Dana to allow these lenders" asks, and how
+          ask={p.deal.contactId !== null ? { first, to, business: p.clientName, footer: x?.footer ?? null, copyLink } : null}
         />
       ) : (
         <p className="rounded-lg border bg-card px-4 py-3 text-sm">The lender hub is not on this client&rsquo;s plan, so lenders are not matched or sent from here.</p>
@@ -780,7 +805,7 @@ export function FundingDealView(p: {
             p.panels.move,
             p.panels.edit,
             ...(canSend
-              ? [{ key: "application", label: "Send the application to sign", title: signedAt ? "Sign again" : "Send the application to sign", icon: <FileSignature aria-hidden="true" />, content: <SendApplication opportunityId={p.dealId} state={applicationWords} again={signedAt !== null} /> }]
+              ? [{ key: "application", label: "Send the application to sign", title: signedAt ? "Sign again" : "Send the application to sign", icon: <FileSignature aria-hidden="true" />, content: <SendApplication opportunityId={p.dealId} state={applicationWords} again={signedAt !== null} demo={p.growth.demo} /> }]
               : []),
             ...(waiting.length > 0 ? [{ key: "reminders", label: "Cancel reminders", title: "Cancel reminders", content: <CancelReminders waiting={waiting} /> }] : []),
             // F2-E (§8.4): the lost headline's Record what you found opens it (#panel-watch)

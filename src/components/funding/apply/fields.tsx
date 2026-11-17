@@ -149,11 +149,6 @@ export function AboutFields({
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map(
   (m, i): [string, string] => [String(i + 1).padStart(2, "0"), m],
 );
-const ADVANCES: [string, string][] = [
-  ["0", LINK_COPY.advancesNone],
-  ["1", LINK_COPY.advancesOne],
-  ["2", LINK_COPY.advancesMore],
-];
 const YES_NO: [string, string][] = [
   ["yes", APPLY_COPY.yes],
   ["no", APPLY_COPY.no],
@@ -544,17 +539,8 @@ export function BusinessFields({
           </div>
         )}
         <Choices id={id("seasonal")} name="seasonal" legend={APPLY_COPY.seasonal} choices={YES_NO} value={values.seasonal} hint={APPLY_COPY.seasonalHint} error={errors.seasonal} />
-        {staff ? (
-          <Choices
-            id={id("existing_advances")}
-            name="existing_advances"
-            legend={LINK_COPY.advances}
-            choices={ADVANCES}
-            value={values.existing_advances}
-            error={errors.existing_advances}
-            notes={notes.existing_advances}
-          />
-        ) : (
+        {/* F2-H: staff are not asked how many advances; the deal's advances card holds them, one row each (F2-D) */}
+        {!staff && (
           <>
             <Choices
               id={id("has_advances")}

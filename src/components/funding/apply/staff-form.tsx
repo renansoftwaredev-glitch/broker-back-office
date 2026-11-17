@@ -6,6 +6,7 @@ import { CustomFieldInput } from "@/components/custom-field-input";
 import { Button } from "@/components/ui/button";
 import { createCompany, updateCompany } from "@/lib/actions/companies";
 import { createContact, updateContact } from "@/lib/actions/contacts";
+import { askApplication } from "@/lib/actions/links";
 import { createOpportunity } from "@/lib/actions/opportunities";
 import type { IntakeSummary } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -18,7 +19,7 @@ import { answerNotes, moneyCents } from "./steps";
 // Nothing typed yet: every answer empty, so each lender says what it is still missing.
 const EMPTY: StaffValues = {
   first_name: "", last_name: "", email: "", phone: "", ownership_percent: "", legal_name: "", entity_type: "", industry: "", state: "", started: "",
-  monthly_sales: "", existing_advances: "", credit_range: "", amount: "", use_of_funds: "", needed_by: "", kind: "", business_purpose: false,
+  monthly_sales: "", credit_range: "", amount: "", use_of_funds: "", needed_by: "", kind: "", business_purpose: false,
   business_street: "", business_city: "", business_zip: "", location_phone: "", website: "", incorporation_state: "", annual_sales: "", card_sales: "",
   property_type: "", property_current: "", property_payment: "", landlord_name: "", landlord_contact: "", landlord_phone: "", seasonal: "",
   home_street: "", home_city: "", home_state: "", home_zip: "", home_phone: "",
@@ -48,7 +49,6 @@ function read(form: HTMLFormElement): StaffValues {
     state: t("state"),
     started: month && /^\d{4}$/.test(year) ? `${year}-${month}` : "",
     monthly_sales: t("monthly_sales"),
-    existing_advances: t("existing_advances"),
     credit_range: t("credit_range"),
     amount: t("amount"),
     use_of_funds: t("use_of_funds"),
@@ -112,7 +112,6 @@ export function StaffApplyForm({
     {
       started: values.started || undefined,
       monthly_sales_cents: moneyCents(values.monthly_sales) ?? undefined,
-      existing_advances: /^\d$/.test(values.existing_advances) ? Number(values.existing_advances) : undefined,
       credit_range: values.credit_range || undefined,
       state: values.state || undefined,
       industry: values.industry || undefined,
@@ -179,6 +178,9 @@ export function StaffApplyForm({
       custom: records.deal.custom,
     });
     if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error), actionErrors("deal", deal.fieldErrors));
+    // F2-H (Must fix 1): the file's applicant link, as the online application makes one; if it is not made now, the deal's Send the
+    // application makes it, so the deal opens either way
+    await askApplication({ opportunity_id: deal.data.id }).catch(() => undefined);
     setResult({ text: LINK_COPY.staffSaved, error: false });
     router.push(`/clients/${clientId}/opportunities/${deal.data.id}`);
   }

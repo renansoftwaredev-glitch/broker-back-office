@@ -3,6 +3,7 @@
 import { CircleAlert, CircleCheck } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { Modal } from "@/components/calendars/shared";
+import { ConsentAsk, type ConsentContext } from "@/components/funding/consent-ask";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
@@ -14,21 +15,26 @@ import {
 const box = "size-4 shrink-0 accent-primary";
 const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
 
-// id: the package; why: what refused it (PressResult)
-export type PressLine = { lenderId: number; name: string; channel: PackageChannel; id: number | null; problems: string[]; why: PressResult["why"] };
+// id: the package; why: what refused it (PressResult); consent: the client's application consent for it is what is missing (F2-H), with the
+// issuer it was packaged for
+export type PressLine = {
+  lenderId: number; name: string; channel: PackageChannel; id: number | null; problems: string[]; why: PressResult["why"]; consent: boolean; issuer: string | null;
+};
 
 // F2-2b (F-2 spec §9.3): the several-lenders dialog. The deal's product; each ticked lender with its channel (its own first) and, for a
 // card, its issuer; one stacking tick when any lender needs it (pressRows); Package. The server checks and packages each lender on its
 // own (packageSubmissions), and the dialog turns into the result: how many were packaged, each one's channel with Open the package, each
 // refusal in words, and the next step. `rows`: the lenders ticked at the press. `refreshing`: the page is still reading the new packages
-// in, so Open the package waits. `onPackaged`: the lenders packaged. `onOpen`: a package's submission, to open in its row.
-export function PackageLendersDialog({ dialog, opportunityId, product, card, rows, unsigned = null, refreshing, onPackaged, onOpen, onClose }: {
+// in, so Open the package waits. `onPackaged`: the lenders packaged. `onOpen`: a package's submission, to open in its row. `ask` (F2-H): who
+// "Ask Dana to allow these lenders" asks, and how; null: no contact to ask.
+export function PackageLendersDialog({ dialog, opportunityId, product, card, rows, unsigned = null, ask = null, refreshing, onPackaged, onOpen, onClose }: {
   dialog: RefObject<HTMLDialogElement | null>;
   opportunityId: number;
   product: string;
   card: boolean;
   rows: MatchRow[];
   unsigned?: string | null; // F2-C2 (F-2 spec §9.3): the 20%+ owners who have not signed, said before Package (information only, no gate)
+  ask?: ConsentContext | null;
   refreshing: boolean;
   onPackaged: (lenderIds: number[]) => void;
   onOpen: (submissionId: number) => void;
@@ -62,7 +68,10 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
     setLines(
       ordered.map((r, i) => {
         const result = done.results.find((x) => x.lender_id === r.lenderId);
-        return { lenderId: r.lenderId, name: r.name, channel: lenders[i]!.channel, id: result?.id ?? null, problems: result?.problems ?? [], why: result?.why ?? null };
+        return {
+          lenderId: r.lenderId, name: r.name, channel: lenders[i]!.channel, id: result?.id ?? null, problems: result?.problems ?? [], why: result?.why ?? null,
+          consent: result?.consent ?? false, issuer: lenders[i]!.issuer || null,
+        };
       }),
     );
     onPackaged(done.results.flatMap((x) => (x.id === null ? [] : [x.lender_id])));
@@ -71,7 +80,7 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
   return (
     <Modal dialog={dialog} title={SEND_WORDS.press(rows.length)} sub={SEND_WORDS.product(product)} busy={busy} onClose={onClose}>
       {lines ? (
-        <PressResults lines={lines} refreshing={refreshing} onOpen={onOpen} onClose={close} />
+        <PressResults lines={lines} refreshing={refreshing} onOpen={onOpen} onClose={close} consent={ask && { opportunityId, product, card, ask }} />
       ) : (
         <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
           <p className="meta">{SEND_WORDS.lead}</p>
@@ -132,14 +141,22 @@ export function PackageLendersDialog({ dialog, opportunityId, product, card, row
 
 // The press's result, the one list the person works from: which lenders were packaged and how each goes (Open the package), which were
 // not and why, in words, and the next step. Its heading takes focus when it shows. Fix round 1 (EN890, M2): "also a task" only after the
-// check's own problems; a package already open says where it is on its own line, so it adds no step.
-export function PressResults({ lines, refreshing, onOpen, onClose }: { lines: PressLine[]; refreshing: boolean; onOpen: (submissionId: number) => void; onClose: () => void }) {
+// check's own problems; a package already open says where it is on its own line, so it adds no step. F2-H (Must fix 2): where the client's
+// application consent is what refused lenders, one button asks for all of them at once.
+export function PressResults({ lines, refreshing, onOpen, onClose, consent = null }: {
+  lines: PressLine[];
+  refreshing: boolean;
+  onOpen: (submissionId: number) => void;
+  onClose: () => void;
+  consent?: { opportunityId: number; product: string; card: boolean; ask: ConsentContext } | null;
+}) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   const made = lines.filter((l) => l.id !== null).length;
   const again = lines.some((l) => l.why === "check" || l.why === "refused");
   const tasks = lines.some((l) => l.why === "check");
+  const unasked = lines.filter((l) => l.consent).map((l) => ({ id: l.lenderId, name: l.name, issuer: l.issuer }));
   return (
     <section aria-labelledby={`${id}-made`} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
       <h3 ref={heading} id={`${id}-made`} tabIndex={-1} className="font-heading text-lg leading-6 font-semibold">
@@ -183,6 +200,7 @@ export function PressResults({ lines, refreshing, onOpen, onClose }: { lines: Pr
         ))}
       </ul>
       {made > 0 && <p className="text-sm">{SEND_WORDS.next}</p>}
+      {consent && unasked.length > 0 && <ConsentAsk opportunityId={consent.opportunityId} product={consent.product} card={consent.card} lenders={unasked} ask={consent.ask} />}
       {again && <p className="meta">{tasks ? `${SEND_WORDS.tasks} ${SEND_WORDS.again}` : SEND_WORDS.again}</p>}
       <div>
         <Button type="button" variant="outline" onClick={onClose} className="max-md:h-11 max-md:w-full">

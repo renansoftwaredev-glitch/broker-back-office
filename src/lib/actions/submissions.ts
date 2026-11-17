@@ -95,8 +95,9 @@ const pressSchema = z
   });
 
 // id: the submission packaged. why, when it was not: "check" (package_check's problems, each also a task on the deal), "open" (a package is
-// already open for that lender on this deal) or "refused" (the database refused it: its message)
-export type PressResult = { lender_id: number; id: number | null; problems: string[]; why: "check" | "open" | "refused" | null };
+// already open for that lender on this deal) or "refused" (the database refused it: its message). consent (F2-H, Must fix 2): the check
+// asked for the client's application consent for this lender, which "Ask Dana to allow these lenders" asks
+export type PressResult = { lender_id: number; id: number | null; problems: string[]; why: "check" | "open" | "refused" | null; consent: boolean };
 
 // F2-2b (F-2 spec §9.3): several lenders in one press. Today's check and package run for each lender in the order given, one after
 // another (each locks the deal); each stands alone, so a lender that fails says why in words (the check's problems, each also a task, or the
@@ -122,7 +123,7 @@ export async function packageSubmissions(input: {
     const results: PressResult[] = [];
     for (const l of data.lenders) {
       if (open.some((s) => s.lender_id === l.lender_id && (!card || s.issuer === l.issuer))) {
-        results.push({ lender_id: l.lender_id, id: null, problems: [SEND_WORDS.alreadyOpen], why: "open" });
+        results.push({ lender_id: l.lender_id, id: null, problems: [SEND_WORDS.alreadyOpen], why: "open", consent: false });
         continue;
       }
       const t = { opportunity_id: data.opportunity_id, lender_id: l.lender_id, product: data.product, issuer: l.issuer };
@@ -130,14 +131,14 @@ export async function packageSubmissions(input: {
         const check = await runCheck(supabase, t);
         results.push(
           check.ok
-            ? { lender_id: l.lender_id, id: await runPackage(supabase, { ...t, channel: l.channel, stacking_ack: data.stacking_ack }), problems: [], why: null }
-            : { lender_id: l.lender_id, id: null, problems: check.problems.map((p) => p.message), why: "check" },
+            ? { lender_id: l.lender_id, id: await runPackage(supabase, { ...t, channel: l.channel, stacking_ack: data.stacking_ack }), problems: [], why: null, consent: false }
+            : { lender_id: l.lender_id, id: null, problems: check.problems.map((p) => p.message), why: "check", consent: check.problems.some((p) => p.code === "application") },
         );
       } catch (error) {
         if (!(error instanceof ActionError)) throw error;
         // C572: the database found the lender's open package (CR042), so the line reads as the read above would have made it
         const why = error.result.error === SEND_WORDS.alreadyOpen ? "open" : "refused";
-        results.push({ lender_id: l.lender_id, id: null, problems: [error.result.error], why });
+        results.push({ lender_id: l.lender_id, id: null, problems: [error.result.error], why, consent: false });
       }
     }
     return { ok: true, data: { results } };

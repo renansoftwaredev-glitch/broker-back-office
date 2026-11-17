@@ -18,6 +18,10 @@ export const HQ_WORDS = {
   allProcessors: "All processors",
   formerMember: "Someone no longer on this client",
   newDeal: "New deal",
+  // F2-H (Nice to have 1): the public online application, to share
+  applyLink: "Your online application",
+  applyLinkLead: "Share this link on your website or in an email. Each application opens a file here.",
+  applyLinkCopy: "Copy the online application link",
   needs: "Needs you",
   money: "Commissions, promised and paid",
   moneyLead: "By the month the files funded, this year. Promised comes from each lender agreement and stays an estimate until paid.",

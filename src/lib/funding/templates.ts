@@ -11,7 +11,7 @@ import { type ClaimContext, claimProblems } from "./claims";
 export type ContentClass = "status" | "document" | "stip" | "appointment" | "offer";
 export type TemplateKey =
   | "documents_missing" | "stip_requested" | "offer_ready" | "application_ready" | "status_update" | "appointment_reminder"
-  | "fee_agreement_ready" | "owner_sign_ready" | "renewal_ready" | "growth_steps" | SystemTemplate;
+  | "fee_agreement_ready" | "owner_sign_ready" | "renewal_ready" | "growth_steps" | "lenders_consent_ready" | SystemTemplate;
 // Task F1-2a (funding spec §15.5, I16): the two system emails, a named exception to FN003. The applicant asked for them a moment ago, they
 // carry the link and nothing of the file, and only their service-role definers queue them (funding_intake_submit, link_new_link_request),
 // to the email on file; the send adds their token (src/lib/connectors/client-messages.ts). No member queues one.
@@ -86,6 +86,12 @@ export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_c
     content_class: "document",
     subject: "Please add your details and sign",
     body: "Hi {first_name}, you are listed as an owner on a business funding application with {business}. Please add your details and sign here: {link}",
+  },
+  // Task F2-H (Must fix 2): the lenders' application consent, one request naming each lender (the link page names them)
+  lenders_consent_ready: {
+    content_class: "document",
+    subject: "Please allow us to send your application",
+    body: "Hi {first_name}, {business} would like to send your application to the lenders named on this page. Please read who they are and agree here: {link}",
   },
   renewal_ready: {
     content_class: "offer",

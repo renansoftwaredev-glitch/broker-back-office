@@ -35,7 +35,7 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
               add_late_fee: "#phase-funded",
               mark_paid: "#phase-funded",
               missing: "#missing",
-              application: "#panel-application",
+              application: "#phase-apply", // F2-H: Send the application, or Copy link (the e-sign stays in the header)
               watch: "#panel-watch", // F2-E: the header's "What did you find?" panel
               growth: "#growth", // C570: the growth card
               renewal: "#renewal", // F2-F: the Funded phase's Paid down block

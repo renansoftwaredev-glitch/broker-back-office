@@ -42,7 +42,7 @@ export async function sendStatusUpdate(input: { opportunity_id: number }): Promi
 // The messages a person approves in the Send dialog. Never the two system emails (I16): only their service-role definers queue them.
 // Task F2-A0 fix round 1 (EN882, I1): and the four F-2 messages (funding spec §5.2 h), so their screens only call this.
 const APPROVED_TEMPLATES = ["documents_missing", "stip_requested", "offer_ready", "application_ready", "status_update",
-  "fee_agreement_ready", "owner_sign_ready", "renewal_ready", "growth_steps"] as const;
+  "fee_agreement_ready", "owner_sign_ready", "renewal_ready", "growth_steps", "lenders_consent_ready"] as const;
 type Approved = (typeof APPROVED_TEMPLATES)[number];
 
 // Task F2-G (C568): the send's own checks on the typed growth steps, said before anything is queued; at send a refused one became the
@@ -97,9 +97,9 @@ const APPROVE_REFUSALS = [
 ];
 // F2-A0: the refusals that name the contact, said as they are when they read exactly so (one line, a name of at most 200 characters)
 const NAMED_REFUSALS = [/^[^\n]{1,200} has not agreed to emails about other funding\. Call instead\.$/];
-// FN010's own words for the two linked F-2 messages: the Ask button made their link, so pressing it again is the way out
-const LINK_REFUSAL = /^No open link of this deal asks (?:for the fee agreement|[^\n]{1,200} to sign the application)\. Press Ask [^\n]{1,200} again\.$/;
-const OWN_LINK_REFUSAL = new Set<Approved>(["fee_agreement_ready", "owner_sign_ready"]);
+// FN010's own words for the linked F-2 messages: the Ask button made their link, so pressing it again is the way out (F2-H: the lenders' consent)
+const LINK_REFUSAL = /^No open link of this deal asks (?:for the fee agreement|[^\n]{1,200} to (?:sign the application|allow the lenders))\. Press Ask [^\n]{1,200} again\.$/;
+const OWN_LINK_REFUSAL = new Set<Approved>(["fee_agreement_ready", "owner_sign_ready", "lenders_consent_ready"]);
 
 const approveSchema = z
   .object({

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { typedCents } from "@/lib/proposals/figure";
 import { attempt, BEFORE_2200, begin, dbFailure, fail, isDay, recordId } from "./common";
+import { askApplication } from "./links";
 import type { ActionResult } from "./result";
 
 // Renewals (funding F-2 spec §10.2, F2-F): Confirm the balance on our funding's row (advance_balance_confirm) and Start the renewal
@@ -34,12 +35,15 @@ export async function confirmBalance(input: { advance_id: number; balance: strin
   });
 }
 
-// The new deal's id, for the page to open it
+// The new deal's id, for the page to open it. F2-H (Must fix 1): renewal_start made the renewal's applicant link; the server issues it now
+// (askApplication), so it stays the file's open link. Its result is not the renewal's: with no contact there is no link, and the renewal's
+// Send the application makes one later.
 export async function startRenewal(input: { opportunity_id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ opportunity_id: recordId() }), input);
     const { data: id, error } = await supabase.rpc("renewal_start", { p_opportunity_id: data.opportunity_id });
     if (error) throw failure(error, "start the renewal");
+    await askApplication({ opportunity_id: id });
     return { ok: true, data: { id } };
   });
 }

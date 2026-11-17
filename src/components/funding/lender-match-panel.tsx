@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState, useTransition } from "reac
 import { AppLink } from "@/components/app-link";
 import { openModal } from "@/components/calendars/shared";
 import { Collapsible } from "@/components/collapsible";
+import type { ConsentContext } from "@/components/funding/consent-ask";
 import { LenderStatusText } from "@/components/funding/lender-form";
 import { PackageLendersDialog } from "@/components/funding/package-lenders-dialog";
 import { Button } from "@/components/ui/button";
@@ -46,7 +47,7 @@ function openPackage(submissionId: number) {
 export type LenderAnswer = { status: string; channel: string; clock: string | null; decline: string | null; openStips: number };
 export type LenderSubmissions = { node: ReactNode; packaged: boolean };
 
-export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null, unsigned = null }: {
+export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null, unsigned = null, ask = null }: {
   opportunityId: number;
   product: string | null;
   card: boolean;
@@ -57,6 +58,7 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
   submissions?: Record<number, LenderSubmissions>; // each joined lender's submissions on this deal (the deal page's)
   otherSubmissions?: ReactNode; // the submissions of lenders no longer in the list
   unsigned?: string | null; // F2-C2 (§9.3): the 20%+ owners who have not signed, in words, for the several-lenders dialog
+  ask?: ConsentContext | null; // F2-H: who "Ask Dana to allow these lenders" asks, and how
 }) {
   const router = useRouter();
   const joined = rows.filter((r) => r.canSubmit);
@@ -153,6 +155,7 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
           card={card}
           rows={press.rows}
           unsigned={unsigned}
+          ask={ask}
           refreshing={refreshing}
           onPackaged={packaged}
           onOpen={opened}
