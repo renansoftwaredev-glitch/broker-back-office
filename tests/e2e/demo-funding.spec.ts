@@ -131,7 +131,8 @@ test.describe("the funding demo, screen by screen", () => {
       await expect(needs).toContainText("2 new applications");
       await expect(needs.getByRole("listitem").filter({ hasText: "Statement numbers" })).toContainText("6 numbers wait to be confirmed");
       await expect(needs).toContainText(/\$750 commission, late since /);
-      await expect(needs.getByRole("listitem").filter({ hasText: /Renewal check (was )?due / })).toContainText("Example Capital (Demo)"); // the lender it funded through
+      // the lender it funded through; C581's walk-through file (Roaster expansion, Sample Funding) has a renewal check card of its own
+      await expect(needs.getByRole("listitem").filter({ hasText: /Renewal check (was )?due / }).filter({ hasText: "Example Capital (Demo)" })).toHaveCount(1);
       await expect(p.getByRole("main")).toContainText("Inventory for the busy season");
       // the table shows this year's files only (fix round 1, EN756 I1): the clawed-back file is this year's at any date; the late one is
       // from 40 days into the year (a commission is late 30 days and 5 business days after funding), before then on the card above only
