@@ -6369,6 +6369,9 @@ isOneToOne: false
               "changed": (string)[],"created": boolean,"id": number
             }[]
                            },
+"grant_ops_daily":
+{ Args: { "p_now": string }; Returns: Json
+                           },
 "grant_package_item_accept":
 { Args: { "p_item_id": number }; Returns: undefined
                            },
