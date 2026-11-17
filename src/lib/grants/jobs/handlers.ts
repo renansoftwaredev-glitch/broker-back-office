@@ -4,7 +4,7 @@ import "server-only";
 import { extractDocument } from "./extract-document";
 import { fetchDetail } from "./fetch-detail";
 import { fetchOfficialDocument } from "./fetch-official-document";
-import type { GrantJobHandler, GrantJobKind } from "./queue";
+import { JobError, type GrantJobHandler, type GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
 import { syncAwards } from "./sync-awards";
 import { syncGrantsGov } from "./sync-grants-gov";
@@ -17,6 +17,11 @@ const expireFacts: GrantJobHandler = async (_job, { admin }) => {
   if (error) throw new Error(`Could not expire grant facts (database error ${error.code ?? "unknown"})`);
 };
 
+// Phase 4 Task 1: the writer's kinds before their tasks build them
+const notBuiltYet: GrantJobHandler = async () => {
+  throw new JobError("not_built_yet", false);
+};
+
 export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = {
   extract_document: extractDocument, // Task 7: a linked document's facts
   sync_grants_gov: syncGrantsGov, // Task 18: one Grants.gov search page
@@ -26,4 +31,9 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   recheck, // Task 20: one application's eligibility re-check, or the fan-out of a changed record's
   fetch_official_document: fetchOfficialDocument, // Phase 3 Task 7: a grant's documents registered, or one official document read
   sync_awards: syncAwards, // Phase 3 Task 13: one step of a listing's award records (list, detail or the NIH and NSF additions)
+  // Phase 4: the writer's jobs fail at once (no retry) until Tasks 6, 10, 15 and 17 replace these
+  write_outline: notBuiltYet,
+  write_section: notBuiltYet,
+  build_budget: notBuiltYet,
+  review_proposal: notBuiltYet,
 };

@@ -1,0 +1,52 @@
+// Grant writer Phase 4 Task 1 (spec §7.2, §7.4; ruling T1-a): the closed lists that gain the writer's values.
+import { expect, test } from "vitest";
+import { AI_MODELS, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS } from "@/lib/ai/step";
+import { costByWorkflow } from "@/lib/grants/costs";
+import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
+import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
+import { JobError, type GrantJob, type GrantJobKind } from "@/lib/grants/jobs/queue";
+import { PLATFORM_EXPORT_KIND } from "@/lib/grants/writer/kinds";
+
+const WRITER_JOBS = ["write_outline", "write_section", "build_budget", "review_proposal"] as const satisfies readonly GrantJobKind[];
+
+test("every writer model kind is Claude Opus 5.5", () => {
+  for (const kind of ["grant_outline", "grant_write", "grant_budget", "grant_review"] as const) expect(AI_MODELS[kind], kind).toBe("claude-opus-5-5");
+});
+
+test("the writer's output and time limits are the Values table's", () => {
+  expect(GRANT_WRITER_MAX_TOKENS).toEqual({ grant_outline: 8_000, grant_write: 12_000, grant_budget: 8_000, grant_review: 6_000 });
+  expect(GRANT_WRITER_TIMEOUT_MS).toEqual({ grant_outline: 150_000, grant_write: 240_000, grant_budget: 150_000, grant_review: 150_000 });
+});
+
+test("each writer job has a handler that refuses until its task builds it", async () => {
+  for (const kind of WRITER_JOBS) {
+    const handler = grantJobHandlers[kind];
+    expect(handler, kind).toBeTypeOf("function");
+    const job: GrantJob = { id: 1, kind, payload: {}, client_id: 1, attempts: 0 };
+    const failed = await handler!(job, { admin: {} as never, deadline: Date.now() + 1_000 }).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(JobError);
+    expect(failed).toMatchObject({ code: "not_built_yet", retryable: false });
+  }
+});
+
+test("platform_export is a database kind only: never offered on the upload form (T1-a)", () => {
+  expect(PLATFORM_EXPORT_KIND).toBe("platform_export");
+  expect(GRANT_DOC_KINDS).not.toContain(PLATFORM_EXPORT_KIND);
+  expect(GRANT_DOC_KINDS).not.toContain("reviewer_feedback");
+});
+
+test("costByWorkflow sums each workflow's runs, the costliest first", () => {
+  expect(costByWorkflow([])).toEqual([]);
+  expect(
+    costByWorkflow([
+      { workflow: "plan", cost_microcents: 250 },
+      { workflow: "section_write", cost_microcents: 300 },
+      { workflow: "section_write", cost_microcents: 200 },
+      { workflow: "review", cost_microcents: 250 },
+    ]),
+  ).toEqual([
+    { workflow: "section_write", costMicrocents: 500, runs: 2 },
+    { workflow: "plan", costMicrocents: 250, runs: 1 },
+    { workflow: "review", costMicrocents: 250, runs: 1 },
+  ]);
+});

@@ -2633,6 +2633,26 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"grant_writing_runs": {
+                  Row: {
+                    "application_id": number | null,"client_id": number,"cost_microcents": number,"created_at": string,"dropped": number,"error_code": string | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"prompt_version": string | null,"proposal_id": number | null,"review_id": number | null,"section_id": number | null,"updated_at": string,"workflow": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id"?: number | null,"client_id": number,"cost_microcents"?: number,"created_at"?: string,"dropped"?: number,"error_code"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome": string,"output_tokens"?: number,"prompt_version"?: string | null,"proposal_id"?: number | null,"review_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workflow": string,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number | null,"client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"dropped"?: number,"error_code"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome"?: string,"output_tokens"?: number,"prompt_version"?: string | null,"proposal_id"?: number | null,"review_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workflow"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_writing_runs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"health_problems": {
                   Row: {
                     "alerted_at": string | null,"created_at": string,"id": number,"key": string,"opened_at": string,"resolved_at": string | null,"seen_at": string,"todo": string,"updated_at": string,"words": string
@@ -6617,6 +6637,9 @@ isOneToOne: false
                            },
 "grant_workspace_unarchive":
 { Args: { "p_workspace_id": number }; Returns: undefined
+                           },
+"grant_writing_run_add":
+{ Args: { "p": Json }; Returns: number
                            },
 "health_problem_done":
 { Args: { "p_id": number }; Returns: boolean

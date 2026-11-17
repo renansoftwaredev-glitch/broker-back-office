@@ -351,6 +351,8 @@ insert into grant_application_events (client_id, workspace_id, application_id, t
 insert into grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash,
                                       engine_version, trigger, checked_at)
   select client_id, workspace_id, id, opportunity_id, 'needs_verification', 'open', 'h1', 'grants-eligibility-1', 'manual', now() from grant_applications;
+-- Phase 4 Task 1: a writing run in each workspace (written by grant_writing_run_add only)
+insert into grant_writing_runs (client_id, workspace_id, workflow, outcome) select client_id, id, 'plan', 'ok' from grant_workspaces;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -421,7 +423,8 @@ create function pg_temp.admin_only() returns text[] language sql as $$
   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
                     'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads', -- F1-3b: the vault grant's (G1)
-                    'grant_ai_runs']) t -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
+                    'grant_ai_runs', -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
+                    'grant_writing_runs']) t -- Phase 4 Task 1: likewise for the writer's runs
   where to_regclass('public.' || t) is not null
 $$;
 

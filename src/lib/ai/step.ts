@@ -49,6 +49,11 @@ export const AI_MODELS = {
   grant_support: "claude-opus-5-5",
   grant_infer: "claude-opus-5-5",
   grant_brief: "claude-opus-5-5",
+  // Phase 4: the writer's kinds (writer spec §7.2)
+  grant_outline: "claude-opus-5-5",
+  grant_write: "claude-opus-5-5",
+  grant_budget: "claude-opus-5-5",
+  grant_review: "claude-opus-5-5",
   // Task RXa-2 (spec rx-receptionist-spec.md §7.4, §8.2): the receptionist's streaming call, its own function (streamReceptionist), not
   // an AiKind (runAiStep's calls are structured and not streamed)
   receptionist: "claude-haiku-5-5",
@@ -262,6 +267,10 @@ export const GRANT_FACTS_MAX_TOKENS = 20_000;
 /** Phase 3 (ruling P3-12): one call per job, each kind's own output and time limits. Every Phase 3 caller passes GRANT_RESEARCH_TIMEOUT_MS[kind] as timeoutMs (the SDK default is 20 s). */
 export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 8_000, grant_support: 1_500, grant_infer: 12_000, grant_brief: 12_000 } as const;
 export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 150_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const;
+// Phase 4 (writer spec §7.2): one call per job, each kind's own limits; every writer job passes GRANT_WRITER_TIMEOUT_MS[kind] as timeoutMs
+export const GRANT_WRITER_MAX_TOKENS = { grant_outline: 8_000, grant_write: 12_000, grant_budget: 8_000, grant_review: 6_000 } as const;
+export const GRANT_WRITER_TIMEOUT_MS = { grant_outline: 150_000, grant_write: 240_000, grant_budget: 150_000, grant_review: 150_000 } as const;
+type GrantWriterKind = keyof typeof GRANT_WRITER_MAX_TOKENS;
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
@@ -270,13 +279,14 @@ type Effort = "low" | "medium" | "high" | "xhigh" | "max";
  * whole system prompt; `input` is the data, JSON, sent inside input tags. `timeoutMs` (R6b-3): that call's own time limit, with no retry,
  * whichever client makes it (a timeout is AI_NO_ANSWER). `effort`: low unless the caller says (grant_facts: high). Nothing is logged here.
  */
-export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check" | "site_facts" | "grant_facts" | "grant_extract" | "grant_support" | "grant_infer" | "grant_brief"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number; effort?: Effort }): Promise<{
+export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check" | "site_facts" | "grant_facts" | "grant_extract" | "grant_support" | "grant_infer" | "grant_brief" | GrantWriterKind; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number; effort?: Effort }): Promise<{
   output: T;
   model: string;
   tokens: { input: number; output: number };
   costMicrocents: number;
 }> {
-  const maxTokens = step.kind === "grant_facts" ? GRANT_FACTS_MAX_TOKENS : step.kind in GRANT_RESEARCH_MAX_TOKENS ? GRANT_RESEARCH_MAX_TOKENS[step.kind as keyof typeof GRANT_RESEARCH_MAX_TOKENS] : STRUCTURED_MAX_TOKENS;
+  const maxTokens = step.kind === "grant_facts" ? GRANT_FACTS_MAX_TOKENS : step.kind in GRANT_RESEARCH_MAX_TOKENS ? GRANT_RESEARCH_MAX_TOKENS[step.kind as keyof typeof GRANT_RESEARCH_MAX_TOKENS]
+    : step.kind in GRANT_WRITER_MAX_TOKENS ? GRANT_WRITER_MAX_TOKENS[step.kind as GrantWriterKind] : STRUCTURED_MAX_TOKENS; // Phase 4
   const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data: step.input, schema: step.schema, maxTokens, timeoutMs: step.timeoutMs, effort: step.effort });
   const parsed = step.schema.safeParse(answered.raw);
   if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);

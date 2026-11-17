@@ -32,3 +32,32 @@ export async function loadMonthCosts(supabase: Supabase, clientId: number, now =
   );
   return costByWorkspace(runs);
 }
+
+// Phase 4 (writer spec §5.5, §7.4): a month's writer runs and their cost per workflow, beside the per-workspace view above.
+export type WritingWorkflow = "plan" | "section_write" | "section_edit" | "budget" | "review";
+export type WorkflowCost = { workflow: WritingWorkflow; costMicrocents: number; runs: number };
+
+/** Runs and cost per workflow, the costliest first (then the most runs, then by name). Pure. */
+export function costByWorkflow(runs: readonly { workflow: string; cost_microcents: number }[]): WorkflowCost[] {
+  const by = new Map<string, WorkflowCost>();
+  for (const r of runs) {
+    const w = by.get(r.workflow) ?? { workflow: r.workflow as WritingWorkflow, costMicrocents: 0, runs: 0 }; // the table's check holds the list
+    w.runs += 1;
+    w.costMicrocents += Number(r.cost_microcents);
+    by.set(r.workflow, w);
+  }
+  return [...by.values()].sort((a, b) => b.costMicrocents - a.costMicrocents || b.runs - a.runs || a.workflow.localeCompare(b.workflow));
+}
+
+/** The client's writer runs in the UTC calendar month holding `month`, through row-level security (owners and admins only). */
+export async function loadWritingCosts(db: Supabase, clientId: number, month: Date): Promise<WorkflowCost[]> {
+  const since = monthStart(month);
+  const until = new Date(Date.UTC(since.getUTCFullYear(), since.getUTCMonth() + 1, 1));
+  const runs = await allRows(
+    (from, to) =>
+      db.from("grant_writing_runs").select("workflow, cost_microcents").eq("client_id", clientId)
+        .gte("created_at", since.toISOString()).lt("created_at", until.toISOString()).order("id").range(from, to),
+    "load this month's writing runs",
+  );
+  return costByWorkflow(runs);
+}
