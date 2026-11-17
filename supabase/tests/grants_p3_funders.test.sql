@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(26);
+select plan(27);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -28,10 +28,11 @@ select is((select array_agg(funder_key || ' ' || kind || ' ' || data_origin || '
                             order by funder_key) from grant_funders f where funder_key in ('us:nsf', 'us:hhs', 'us:hhs-nih')),
   array['us:hhs federal_agency live -', 'us:hhs-nih federal_subagency live us:hhs', 'us:nsf federal_agency live -'],
   'NSF, HHS and NIH (under HHS) are seeded live');
-select is((select array_agg(c.source_key || '/' || c.code || ' ' || f.funder_key order by c.source_key, c.code) from grant_funder_codes c
-           join grant_funders f on f.id = c.funder_id where f.funder_key in ('us:nsf', 'us:hhs', 'us:hhs-nih')),
-  array['grants_gov/HHS us:hhs', 'grants_gov/HHS-NIH11 us:hhs-nih', 'grants_gov/NSF us:nsf', 'usaspending/National Institutes of Health us:hhs-nih',
-        'usaspending/National Science Foundation us:nsf'], 'the five seeded funder codes');
+-- Gate 3A: held, not equal, so a code a sync or an owner added to one of these funders on this stack does not fail it
+select ok((select array_agg(c.source_key || '/' || c.code || ' ' || f.funder_key) from grant_funder_codes c
+           join grant_funders f on f.id = c.funder_id where f.funder_key in ('us:nsf', 'us:hhs', 'us:hhs-nih'))
+          @> array['grants_gov/HHS us:hhs', 'grants_gov/HHS-NIH11 us:hhs-nih', 'grants_gov/NSF us:nsf', 'usaspending/National Institutes of Health us:hhs-nih',
+                   'usaspending/National Science Foundation us:nsf'], 'the five seeded funder codes');
 select ok((select bool_and(retrieved_from ~ '^https://www\.(nsf|hhs|nih)\.gov$') from grant_funders where funder_key in ('us:nsf', 'us:hhs', 'us:hhs-nih')),
   'each seeded funder was retrieved from the agency''s own site');
 
@@ -58,9 +59,13 @@ select is(public.grant_funder_chain((select id from grant_funders where funder_k
   'the chain of NIH is NIH then HHS');
 select is(public.grant_funder_chain((select id from grant_funders where funder_key = 'us:nsf')), array[(select id from grant_funders where funder_key = 'us:nsf')],
   'a top-level funder''s chain is itself');
-select is(public.grant_funder_descendants((select id from grant_funders where funder_key = 'us:hhs')),
-  array[(select id from grant_funders where funder_key = 'us:hhs'), (select id from grant_funders where funder_key = 'us:hhs-nih')],
+-- Gate 3A: a sync may have seeded more funders under HHS on this stack (Grants.gov's us:hhs-ophs), so the set is checked, not its size
+select ok(public.grant_funder_descendants((select id from grant_funders where funder_key = 'us:hhs'))
+          @> array[(select id from grant_funders where funder_key = 'us:hhs'), (select id from grant_funders where funder_key = 'us:hhs-nih')],
   'the descendants of HHS hold HHS and NIH');
+select is((select count(*)::int from unnest(public.grant_funder_descendants((select id from grant_funders where funder_key = 'us:hhs'))) d
+           where not (select id from grant_funders where funder_key = 'us:hhs') = any (public.grant_funder_chain(d))), 0,
+  'every descendant of HHS has HHS in its parent chain');
 select public.grant_opportunity_upsert('{"source_key": "grants_gov", "source_id": "p3f-1", "data_origin": "live", "retrieved_from": "https://api.grants.gov",
   "title": "A grant", "funder_code": "HHS-NIH11", "official_url": "https://grants.gov/search-results-detail/1", "source_status": "posted"}'::jsonb);
 select is(public.grant_funder_of((select id from grant_opportunities where source_id = 'p3f-1')), (select id from grant_funders where funder_key = 'us:hhs-nih'),

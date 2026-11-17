@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import type https from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, fetchOfficial, HOST_GAP_MS, hostAllowed, isPublicAddress, officialUrl } from "@/lib/grants/knowledge/fetch";
+import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, fetchOfficial, HOST_GAP_MS, hostAllowed, isPublicAddress, officialUrl, registrableDomain } from "@/lib/grants/knowledge/fetch";
 import { autoLicence, FEDERAL_DOMAINS } from "@/lib/grants/knowledge/licence";
 
 type Address = { address: string; family: number };
@@ -196,6 +196,34 @@ describe("fetchOfficial refusals", () => {
     const { request, calls } = fakeRequest(() => ({ status: 302, headers: { location: `https://${second}/x` } }));
     expect(await fetchOfficial(`https://${first}/x`, { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "private_address" });
     expect([lookup.mock.calls.map(([h]) => h), calls.length]).toEqual([[first, second], 1]);
+  });
+});
+
+// Gate 3A M-7: a redirect to another site (LIVE CHECK 18: ecfr.gov's docs page sent us to unblock.federalregister.gov, a bot check) is never
+// saved as the document
+describe("fetchOfficial follows a redirect only on the item's own site", () => {
+  it("names the site as the registrable domain: the last two labels, three under fed.us", () => {
+    expect(registrableDomain("grants.nih.gov")).toBe("nih.gov");
+    expect(registrableDomain("WWW.NIH.GOV")).toBe("nih.gov");
+    expect(registrableDomain("unblock.federalregister.gov")).toBe("federalregister.gov");
+    expect(registrableDomain("www.ecfr.gov")).toBe("ecfr.gov");
+    expect(registrableDomain("www.army.mil")).toBe("army.mil");
+    expect(registrableDomain("www.fs.fed.us")).toBe("fs.fed.us");
+    expect(registrableDomain("www.law.cornell.edu")).toBe("cornell.edu");
+  });
+
+  it("follows grants.nih.gov to www.nih.gov, the same site", async () => {
+    const { request, calls } = fakeRequest(({ host }) => (host === "grants.nih.gov" ? { status: 301, headers: { location: "https://www.nih.gov/g3a/policy.pdf" } } : PDF));
+    expect(await fetchOfficial("https://grants.nih.gov/g3a/policy", { allowedHosts: [], request, lookup: PUBLIC() }))
+      .toMatchObject({ status: "ok", finalUrl: "https://www.nih.gov/g3a/policy.pdf" });
+    expect(calls.map((c) => c.options.hostname)).toEqual(["grants.nih.gov", "www.nih.gov"]);
+  });
+
+  it("refuses www.ecfr.gov to unblock.federalregister.gov, another .gov site, with nothing asked of it (redirect_not_allowed)", async () => {
+    const lookup = PUBLIC();
+    const { request, calls } = fakeRequest(() => ({ status: 302, headers: { location: "https://unblock.federalregister.gov/?reason=automated" } }));
+    expect(await fetchOfficial("https://www.ecfr.gov/g3a/docs", { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "redirect_not_allowed" });
+    expect([calls.map((c) => c.options.hostname), lookup.mock.calls.map(([h]) => h)]).toEqual([["www.ecfr.gov"], ["www.ecfr.gov"]]);
   });
 });
 

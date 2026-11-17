@@ -114,25 +114,28 @@ export async function startFunderResearch(input: z.input<typeof startSchema>): P
 
 // ---------------------------------------------------------------- the AI rule (spec §15.10)
 
+const QUOTE_NEEDED = "Paste the sentence that says it";
 const ruleFields = {
   client_id: recordId(),
   rule: z.enum(AI_RULES, { error: "Choose what the funder's rule says" }),
   item_id: recordId(DOCUMENT_NOT_FOUND),
-  quote: requiredText("Paste the sentence that says it", 2000),
+  quote: blankText(2000).nullish(), // none for a link-only document (Gate 3A I-1); required for any other (citation)
   disclosure_text: blankText(2000).nullish(),
 };
 const recordSchema = z.strictObject({ ...ruleFields, opportunity_id: recordId().nullish(), funder_id: recordId().nullish() })
   .refine((v) => (v.opportunity_id ? 1 : 0) + (v.funder_id ? 1 : 0) === 1, { message: NOT_ALLOWED });
 
-// The citation the writer takes: a link-only document by itself (its quote attested by the person recording it, T15-e), any other by the
-// section of its current version that holds the pasted words (the writer checks them again). Both pasted texts are normalized first
-// (carry 2). Read through row-level security, so another agency's private document is one not listed.
-async function citation(supabase: Supabase, itemId: number, quote: string, disclosure: string | null) {
+// The citation the writer takes: a link-only document by itself (attested by the person recording it, T15-e; the form asks no quote, spec
+// §7.2 keeping none from the source, and the writer refuses words over the item's limit: Gate 3A I-1), any other by the section of its
+// current version that holds the pasted words (the writer checks them again). Both pasted texts are normalized first (carry 2). Read through
+// row-level security, so another agency's private document is one not listed.
+async function citation(supabase: Supabase, itemId: number, quote: string | null, disclosure: string | null) {
   const { data: item, error } = await supabase.from("grant_knowledge_items").select("id, licence_status, current_version_id").eq("id", itemId).maybeSingle();
   if (error) throw dbFailure(error, "read the document");
   if (!item) throw invalid({ item_id: DOCUMENT_NOT_FOUND });
-  const words = { quote: pastedQuote(quote), disclosure_text: disclosure ? pastedQuote(disclosure) : null };
+  const words = { quote: quote ? pastedQuote(quote) : null, disclosure_text: disclosure ? pastedQuote(disclosure) : null };
   if (item.licence_status === "link_only") return { item_id: item.id, ...words };
+  if (!words.quote) throw invalid({ quote: QUOTE_NEEDED });
   if (item.current_version_id === null) throw invalid({ item_id: "This document is not read yet. Choose Research this funder, then record the rule once it is read." });
   // shortcut: every stored section of one version is read to find the quote; past a few MB a version, find it in SQL instead
   const { data: sections, error: sectionsError } = await supabase.from("grant_knowledge_sections").select("id, text")
@@ -161,7 +164,7 @@ export async function recordAiRule(input: z.input<typeof recordSchema>): Promise
     const { data, supabase } = await begin(recordSchema, input);
     const agencyId = await clientAgency(supabase, data.client_id);
     if (data.opportunity_id) await clientGrant(supabase, agencyId, data.opportunity_id);
-    const cited = await citation(supabase, data.item_id, data.quote, data.disclosure_text ?? null);
+    const cited = await citation(supabase, data.item_id, data.quote ?? null, data.disclosure_text ?? null);
     const target = data.opportunity_id ? { opportunity_id: data.opportunity_id, agency_id: agencyId } : { funder_id: data.funder_id! };
     const { data: id, error } = await supabase.rpc("grant_ai_rule_record", { p: { ...target, rule: data.rule, ...cited } });
     if (error) ruleFailure(error, "record the AI rule");
@@ -194,7 +197,7 @@ export async function supersedeAiRule(input: z.input<typeof supersedeSchema>): P
   return attempt(async () => {
     const { data, supabase } = await begin(supersedeSchema, input);
     await clientAgency(supabase, data.client_id);
-    const cited = await citation(supabase, data.item_id, data.quote, data.disclosure_text ?? null);
+    const cited = await citation(supabase, data.item_id, data.quote ?? null, data.disclosure_text ?? null);
     const { data: id, error } = await supabase.rpc("grant_ai_rule_supersede", { p_id: data.id, p_new: { rule: data.rule, ...cited }, p_note: data.note });
     if (error?.code === "22023") throw fail("This AI rule was already replaced. Open the page again.");
     if (error) ruleFailure(error, "replace the AI rule");

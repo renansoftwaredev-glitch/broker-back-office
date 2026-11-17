@@ -9,7 +9,9 @@ import { DOC_TYPE_WORDS, SECTION_KIND_WORDS, THIRD_PARTY_WORDS } from "@/lib/gra
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { failureCode } from "@/lib/sync/worker";
-import { attempt, blankText, begin, dbFailure, fail, invalid, optionalDay, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+import {
+  ActionError, attempt, blankText, begin, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, recordId, requireClientAdmin, requiredText, type Supabase,
+} from "./common";
 import type { ActionResult } from "./result";
 
 // Phase 3 Task 8 (spec §4.2, §7.2, §15.6; ruling P7): the Knowledge page's actions. The database is the authority: each grant_knowledge_*
@@ -39,7 +41,7 @@ async function clientAgency(supabase: Supabase, clientId: number): Promise<numbe
 async function clientItem(supabase: Supabase, agencyId: number, id: number) {
   const { data, error } = await supabase
     .from("grant_knowledge_items")
-    .select("id, owner_agency_id, source_url, doc_type, licence_status, reviewed_at, revoked_at, licence_expires_on")
+    .select("id, owner_agency_id, source_url, doc_type, licence_status, licence_scope, reviewed_at, revoked_at, licence_expires_on")
     .eq("id", id)
     .maybeSingle();
   if (error) throw dbFailure(error, "read the knowledge item");
@@ -47,8 +49,14 @@ async function clientItem(supabase: Supabase, agencyId: number, id: number) {
   return data;
 }
 
+// Gate 3A M-1: only once the platform owner approved official documents (GR029's words otherwise, and nothing queued): an unapproved fetch
+// would only fail and tell owners and admins of a failure they cannot act on (ruling T13-d I-1, as startFunderResearch checks)
 async function queueFetch(clientId: number, itemId: number): Promise<number> {
-  return enqueueGrantJob(createAdminSupabase(), { kind: "fetch_official_document", payload: { item_id: itemId }, clientId, dedupeKey: `fetch_doc:${itemId}` });
+  const admin = createAdminSupabase();
+  const { data: usable, error } = await admin.rpc("grant_source_usable", { p_key: "official_documents" });
+  if (error) throw new Error(`Could not read a source's approval (database error ${error.code ?? "unknown"})`);
+  if (usable !== true) throw fail(CODE_MESSAGES.GR029!);
+  return enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: itemId }, clientId, dedupeKey: `fetch_doc:${itemId}` });
 }
 
 const keys = (words: Readonly<Record<string, unknown>>) => Object.keys(words) as [string, ...string[]];
@@ -160,12 +168,13 @@ export async function reviewKnowledgeItem(input: z.input<typeof reviewSchema>): 
     if (error?.code === "P0002") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(NOT_ALLOWED);
     if (error) throw dbFailure(error, "record the licence check"); // GR032, GR045, GR004, GR030 in their own words
-    if (item.source_url && !neverFetched(licence.licence_status, item.doc_type)) {
+    if (item.source_url && !neverFetched(licence.licence_status, item.doc_type, licence.licence_scope)) {
       try {
         await queueFetch(clientId, id);
       } catch (cause) {
+        refresh(); // the check itself is saved
+        if (cause instanceof ActionError) throw cause; // GR029: the source is not approved yet
         console.error("could not queue a document fetch", { itemId: id, code: failureCode(cause) });
-        refresh();
         throw fail(QUEUE_FAILED);
       }
     }
@@ -246,11 +255,14 @@ export async function recheckKnowledgeItem(input: z.input<typeof idSchema>): Pro
     await requireClientAdmin(supabase, userId, data.client_id);
     const item = await clientItem(supabase, agencyId, data.id);
     const today = new Date().toISOString().slice(0, 10);
-    if (!mayFetchAgain({ hasUrl: item.source_url !== null, reviewed: item.reviewed_at !== null, licenceStatus: item.licence_status, docType: item.doc_type, revoked: item.revoked_at !== null,
-                         expired: item.licence_expires_on !== null && item.licence_expires_on < today })) throw fail(NOT_FETCHED_AGAIN);
+    if (!mayFetchAgain({ hasUrl: item.source_url !== null, reviewed: item.reviewed_at !== null, licenceStatus: item.licence_status, licenceScope: item.licence_scope,
+                         docType: item.doc_type, revoked: item.revoked_at !== null, expired: item.licence_expires_on !== null && item.licence_expires_on < today })) {
+      throw fail(NOT_FETCHED_AGAIN);
+    }
     try {
       await queueFetch(data.client_id, item.id);
     } catch (cause) {
+      if (cause instanceof ActionError) throw cause; // GR029: the source is not approved yet
       console.error("could not queue a document fetch", { itemId: item.id, code: failureCode(cause) });
       throw fail("The check could not be queued. Try again in a minute.");
     }

@@ -31,7 +31,7 @@ function Source({ s, day }: { s: ResearchSource; day: (iso: string) => string })
         {DOC_TYPE_WORDS[s.docType] ?? "Document"} · Source: <SourceLink href={s.sourceUrl}>{host(s.sourceUrl)}</SourceLink>
       </p>
       {/* a link-only or excluded document is never fetched (ruling T8-a): it has no freshness line */}
-      {!neverFetched(s.licenceStatus, s.docType) ? (
+      {!neverFetched(s.licenceStatus, s.docType, s.licenceScope) ? (
         <p className="text-sm text-muted-foreground">
           {s.retrievedAt ? `Retrieved ${day(s.retrievedAt)}` : "Not fetched yet"}
           {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{` · ${check}`}</span>}

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(113);
+select plan(115);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -573,7 +573,17 @@ insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_s
           '17 U.S.C. 105; federal notice from www.nih.gov', null, 'verified', 'live', 'https://www.nih.gov'),
          ('global', 'policy_guide', 'An excluded guide', 'https://www.nsf.gov/t13b-excluded.pdf', 'excluded', null, 'Not a document we use', 'verified', 'live',
           'https://www.nsf.gov');
+-- Gate 3A M-2: an open licence that allows nothing (no commercial use or derivatives: the form records it with an empty scope) is link only
+insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, licence_basis, licence_scope, evidence_label, data_origin, retrieved_from)
+  values ('global', 'policy_guide', 'An open licence with an empty scope', 'https://www.example.org/g3a-open-empty.pdf', 'open_licence', 'CC BY-NC 4.0', '{}',
+          'verified', 'live', 'https://www.example.org'),
+         ('global', 'policy_guide', 'An open licence with no scope', 'https://www.example.org/g3a-open-null.pdf', 'open_licence', 'CC BY-NC 4.0', null,
+          'verified', 'live', 'https://www.example.org');
 set local role service_role;
+select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/g3a-open-empty.pdf'), 'g3a'))$$,
+  'GR032', null, 'M-2: the version writer refuses an open licence with an empty scope, as link only');
+select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/g3a-open-null.pdf'), 'g3a'))$$,
+  'GR032', null, 'M-2: and one with no scope');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://example.org/b.pdf'), 't13b'))$$,
   'GR032', 'This item has no recorded licence, so its text cannot be stored or used.', 'the version writer refuses a link-only item (T8-a)');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nih.gov/t13b-old-sample.pdf'), 't13b'))$$,

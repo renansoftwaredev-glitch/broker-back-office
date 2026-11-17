@@ -148,17 +148,28 @@ describe("reviewChoices and neverFetched", () => {
   });
 
   test("a sample application is never fetched, whatever its licence; other documents only when their licence is not link only or excluded", () => {
-    expect(neverFetched("public_domain_us_gov", "sample_application")).toBe(true);
-    expect(neverFetched("link_only", "notice")).toBe(true);
-    expect(neverFetched("excluded", "notice")).toBe(true);
-    expect(neverFetched("public_domain_us_gov", "notice")).toBe(false);
-    expect(neverFetched("public_domain_us_gov", null)).toBe(false); // a licence alone (the search's licence filter)
+    expect(neverFetched("public_domain_us_gov", "sample_application", null)).toBe(true);
+    expect(neverFetched("link_only", "notice", null)).toBe(true);
+    expect(neverFetched("excluded", "notice", null)).toBe(true);
+    expect(neverFetched("public_domain_us_gov", "notice", null)).toBe(false);
+    expect(neverFetched("public_domain_us_gov", null, null)).toBe(false); // a licence alone (the search's licence filter)
   });
 
-  test("Check again is never offered for a sample application, whatever its licence (Task 13b, T9-f N-2)", () => {
-    const doc = { hasUrl: true, reviewed: true, licenceStatus: "public_domain_us_gov", revoked: false, expired: false, docType: "notice" };
+  // Gate 3A M-2 (spec §7.2): an open licence that does not permit commercial use and derivatives is treated as link only; the form records it
+  // with an empty scope
+  test("an open licence that allows nothing (an empty or no scope) is never fetched; one that allows every use is", () => {
+    expect(neverFetched("open_licence", "notice", [])).toBe(true);
+    expect(neverFetched("open_licence", "notice", null)).toBe(true);
+    expect(neverFetched("open_licence", "notice", ["store", "quote", "summarize", "model_processing"])).toBe(false);
+    expect(neverFetched("licensed", "notice", [])).toBe(false); // a licence agreement says what it allows; its expiry and scope are read elsewhere
+  });
+
+  test("Check again is never offered for a sample application, whatever its licence (Task 13b, T9-f N-2), nor for an open licence that allows nothing", () => {
+    const doc = { hasUrl: true, reviewed: true, licenceStatus: "public_domain_us_gov", licenceScope: null, revoked: false, expired: false, docType: "notice" };
     expect(mayFetchAgain(doc)).toBe(true);
     expect(mayFetchAgain({ ...doc, docType: "sample_application" })).toBe(false);
-    expect(mayFetchAgain({ ...doc, licenceStatus: "open_licence", docType: "sample_application" })).toBe(false);
+    expect(mayFetchAgain({ ...doc, licenceStatus: "open_licence", docType: "sample_application", licenceScope: ["store", "quote", "summarize", "model_processing"] })).toBe(false);
+    expect(mayFetchAgain({ ...doc, licenceStatus: "open_licence", licenceScope: [] })).toBe(false);
+    expect(mayFetchAgain({ ...doc, licenceStatus: "open_licence", licenceScope: ["store", "quote", "summarize", "model_processing"] })).toBe(true);
   });
 });

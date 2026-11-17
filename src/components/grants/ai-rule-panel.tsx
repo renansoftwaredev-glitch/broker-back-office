@@ -41,8 +41,15 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
                 {r.level === "funder" ? `${r.funder ?? "The funder"}'s rule, for all its grants` : "Recorded by your agency for this grant"}
               </span>
             </div>
-            <blockquote className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">“{r.quote}”</blockquote>
-            {r.attested && <p className="text-sm text-muted-foreground">This document&apos;s text is not stored, so the person who recorded the rule confirmed these words.</p>}
+            {r.quote && <blockquote className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">“{r.quote}”</blockquote>}
+            {/* Gate 3A I-1: a rule from a link-only document is recorded with no quote; its link and its recorder are the evidence */}
+            {r.attested && (
+              <p className="text-sm text-muted-foreground">
+                {r.quote
+                  ? "This document's text is not stored, so the person who recorded the rule confirmed these words."
+                  : "This document's text is not stored and none of its words are kept. The person who recorded the rule confirmed that it says this."}
+              </p>
+            )}
             {r.disclosureText && <p className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">The funder&apos;s words for the disclosure: “{r.disclosureText}”</p>}
             <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
               Source: <SourceLink href={r.sourceUrl}>{host(r.sourceUrl)}</SourceLink> · Recorded {day(r.recordedAt)}

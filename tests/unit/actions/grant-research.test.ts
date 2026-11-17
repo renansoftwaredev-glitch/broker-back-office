@@ -89,3 +89,21 @@ test("recordAiRule: a licence refusal (GR032) is our own sentence on the quote f
   expect(JSON.stringify(result)).not.toContain(CODE_MESSAGES.GR032!);
   expect(fake.one("rpc.grant_ai_rule_record").payload).toMatchObject({ p: { opportunity_id: 11, agency_id: 3, section_id: 21 } });
 });
+
+// Gate 3A I-1 (spec §7.2: a link-only document's quote shown is "None from the source"): its rule cites the item and keeps no words of it
+test("recordAiRule: a link-only document takes no quote, and its rule is recorded citing the item alone", async () => {
+  fake.ok("grant_knowledge_items.select", { id: 5, licence_status: "link_only", current_version_id: null });
+  fake.ok("rpc.grant_ai_rule_record", 31);
+  expect(await recordAiRule({ client_id: 7, opportunity_id: 11, rule: "no_substantial_ai", item_id: 5, quote: "" })).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("rpc.grant_ai_rule_record").payload).toEqual({
+    p: { opportunity_id: 11, agency_id: 3, rule: "no_substantial_ai", item_id: 5, quote: null, disclosure_text: null },
+  });
+  expect(fake.all("grant_knowledge_sections.select")).toEqual([]);
+});
+
+test("recordAiRule: a document whose text is stored still needs the sentence, before any write", async () => {
+  fake.ok("grant_knowledge_items.select", { id: 5, licence_status: "public_domain_us_gov", current_version_id: 9 });
+  expect(await recordAiRule({ client_id: 7, opportunity_id: 11, rule: "allowed", item_id: 5, quote: "  " }))
+    .toMatchObject({ ok: false, fieldErrors: { quote: "Paste the sentence that says it" } });
+  expect(fake.all("rpc.grant_ai_rule_record")).toEqual([]);
+});

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, deleteSql, fieldCoverage, keyedSourceRows, keyOf, opportunityFields, ownJobs,
-  refusedOverrides, renderReport, secretValues, superuserDelete, writtenRows, type Run, type SourceRow, type SyncRow,
+  allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, createdFunders, deleteSql, fieldCoverage, funderDeleteSql, funderOutcomes,
+  keyedSourceRows, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport, secretValues, superuserDelete, writtenRows, type Run, type SourceRow, type SyncRow,
 } from "../../../scripts/grants-smoke";
 
 // Grant intelligence Task 26 (spec §13.1; R5, F4): the smoke run's pure parts. The live run itself is never part of a test.
@@ -204,6 +204,46 @@ describe("what the run removes afterwards (ruling T26-a)", () => {
   });
 });
 
+// Gate 3A (the Task 17 run left us:hhs-ophs behind): the funders the sync's seedFunders created are the run's rows too
+describe("the funders the run's sync created", () => {
+  // each Grants.gov code the page named, and whether a funder had it before the page wrote
+  const codes = new Map([["HHS-OPHS", false], ["HHS", true], ["DOE-OCED", false]]);
+
+  it("are the funders of a code that was new, made after the run started; never one that was already there", () => {
+    expect(createdFunders(codes, 852, [
+      { code: "HHS-OPHS", funder_id: 853, funder_key: "us:hhs-ophs" },
+      { code: "HHS", funder_id: 2, funder_key: "us:hhs" }, // its code was there before the page wrote
+      { code: "DOE-OCED", funder_id: 41, funder_key: "us:doe-oced" }, // a new code on a funder that was already there (its key matched)
+      { code: "NSF-NEW", funder_id: 860, funder_key: "us:nsf-new" }, // a code the page never named
+    ])).toEqual([{ id: 853, funder_key: "us:hhs-ophs" }]);
+    expect(createdFunders(new Map(), 852, [])).toEqual([]);
+  });
+
+  it("deletes them with their codes, as one statement, and only those nothing else refers to", () => {
+    expect(funderDeleteSql([853, 854])).toBe(
+      "with held as (select f.id from public.grant_funders f where f.id = any('{853,854}'::bigint[]) and ("
+      + "exists (select 1 from public.grant_knowledge_items i where i.funder_id = f.id) or exists (select 1 from public.grant_awards a where a.funder_id = f.id) "
+      + "or exists (select 1 from public.grant_ai_use_rules r where r.funder_id = f.id) "
+      + "or exists (select 1 from public.grant_funder_codes c where c.funder_id = f.id and c.source_key <> 'grants_gov') "
+      + "or exists (select 1 from public.grant_funders c where c.parent_funder_id = f.id and c.id <> all('{853,854}'::bigint[])))), "
+      + "gone as (select f.id from public.grant_funders f where f.id = any('{853,854}'::bigint[]) and f.id not in (select id from held) "
+      + "and not exists (select 1 from public.grant_funders c join held h on h.id = c.id where c.parent_funder_id = f.id)), "
+      + "codes as (delete from public.grant_funder_codes c where c.funder_id in (select id from gone)) "
+      + "delete from public.grant_funders f where f.id in (select id from gone);",
+    );
+    expect(() => funderDeleteSql([])).toThrow(RangeError);
+    expect(() => funderDeleteSql([1.5])).toThrow(RangeError);
+  });
+
+  it("are listed under Rows this run wrote, each with what became of it", () => {
+    const run: Run = { date: "2026-11-17", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, sources: [],
+      cleanup: funderOutcomes([{ id: 853, funder_key: "us:hhs-ophs" }, { id: 854, funder_key: "us:doe-new" }], new Set([854])) };
+    const report = renderReport(run);
+    expect(report).toContain("| funder us:hhs-ophs | none (new) | deleted, with its funder codes |");
+    expect(report).toContain("| funder us:doe-new | none (new) | kept: another record refers to it |");
+  });
+});
+
 describe("the report", () => {
   const run: Run = {
     date: "2026-11-15",
@@ -301,14 +341,14 @@ describe("the report", () => {
 describe("the superuser delete", () => {
   it("runs the CLI with --local and the delete, and reports a failure without its message", () => {
     const seen: string[][] = [];
-    superuserDelete([7, 9], (_file, args) => void seen.push([...args]));
+    superuserDelete(deleteSql([7, 9]), (_file, args) => void seen.push([...args]));
     expect(seen).toEqual([["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", deleteSql([7, 9])]]);
     const failing = () => {
       throw Object.assign(new Error("Command failed: postgresql://postgres:postgres@127.0.0.1:58322/postgres refused"), { status: 3 });
     };
-    expect(() => superuserDelete([7], failing)).toThrow("The local superuser delete failed (exit status 3). Nothing else was read from it.");
+    expect(() => superuserDelete(deleteSql([7]), failing)).toThrow("The local superuser delete failed (exit status 3). Nothing else was read from it.");
     try {
-      superuserDelete([7], failing);
+      superuserDelete(funderDeleteSql([7]), failing);
     } catch (error) {
       expect(String(error)).not.toMatch(/postgres|127\.0\.0\.1|refused/);
     }
@@ -319,7 +359,7 @@ describe("the superuser delete", () => {
 describe("the cleanup", () => {
   it("records a pass, 'no row was named', when the sync page named no id", async () => {
     const run: Run = { date: "2026-11-15", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, cleanup: [], sources: [] };
-    await cleanup({ run, touched: new Map(), jobsBefore: 0, nextKey: "", step: "", tap: null, refused: [], onTap: null }, {} as never);
+    await cleanup({ run, touched: new Map(), jobsBefore: 0, nextKey: "", step: "", tap: null, refused: [], onTap: null, codes: new Map(), fundersBefore: 0 }, {} as never);
     expect(run.checks).toEqual([{ name: "the run removed the rows it wrote (T26-a)", result: "pass", detail: "no row was named" }]);
   });
 });

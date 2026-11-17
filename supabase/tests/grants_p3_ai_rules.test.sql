@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(75);
+select plan(82);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -51,6 +51,16 @@ select public.grant_opportunity_upsert(jsonb_build_object('source_key', 'grants_
 insert into grant_applications (client_id, workspace_id, opportunity_id)
   select w.client_id, w.id, o.id from grant_workspaces w join companies k on k.id = w.company_id and k.name in ('K-FA', 'K-FB')
   cross join grant_opportunities o where o.source_id in ('air-1', 'air-2', 'air-3');
+-- Gate 3A I-2: agency A's staff-entered grant air-staff, whose agency code (HHS-NIH11, a Grants.gov code) maps to no funder for its source
+-- (staff), and FA's application on it
+insert into grant_opportunities (source_key, source_id, owner_agency_id, data_origin, retrieved_from, title, official_url, source_status, content_hash,
+                                 review_state, funder_code, funder_name)
+  select 'staff', 'air-staff', id, 'live', 'https://grants.nih.gov', 'A staff-entered NIH grant', 'https://grants.nih.gov/air-staff', 'open', 'x', 'pending',
+         'HHS-NIH11', 'National Institutes of Health'
+  from agencies where name = 'agency-a';
+insert into grant_applications (client_id, workspace_id, opportunity_id)
+  select w.client_id, w.id, o.id from grant_workspaces w join companies k on k.id = w.company_id and k.name = 'K-FA'
+  cross join grant_opportunities o where o.source_id = 'air-staff';
 
 -- official documents: one per funder level, the grant's own NOFO, agency B's private note on that grant, a sibling grant's NOFO that names
 -- the leaf funder, sources a rule may not cite (replaced, revoked, excluded, a sample, reported, test data), one re-fetched later, and a
@@ -72,7 +82,10 @@ insert into grant_knowledge_items (owner_agency_id, scope, funder_id, opportunit
                (null, 'funder', 'us:t-leaf', null, 'faq', 'AIR reported page', 'https://leaf.example.gov/reported'),
                (null, 'funder', 'us:t-leaf', null, 'notice', 'AIR fixture notice', 'https://leaf.example.gov/fixture'),
                (null, 'funder', 'us:t-other', null, 'notice', 'AIR other refetch', 'https://other.example.gov/refetch'),
-               (null, 'funder', 'us:t-state', null, 'program_page', 'AIR state page', 'https://state.example.gov/program')
+               (null, 'funder', 'us:t-state', null, 'program_page', 'AIR state page', 'https://state.example.gov/program'),
+               (null, 'funder', 'us:t-state', null, 'notice', 'AIR member link', 'https://state.example.gov/ai-notice'),
+               (null, 'funder', 'us:hhs-nih', null, 'notice', 'AIR NIH notice', 'https://grants.nih.gov/air-test/ai-notice'),
+               ('agency-a', 'program', null, 'air-staff', 'nofo', 'AIR staff grant NOFO', 'https://grants.nih.gov/air-test/staff-nofo')
        ) v (owner, scope, fkey, src, doc, title, url)
   left join grant_funders f on f.funder_key = v.fkey left join grant_opportunities o on o.source_id = v.src;
 -- set before any section exists, so the text guard (which nulls stored text on a licence change) has nothing to null
@@ -80,10 +93,13 @@ update grant_knowledge_items set superseded_by = (select id from grant_knowledge
 update grant_knowledge_items set revoked_at = now() where title = 'AIR revoked notice';
 update grant_knowledge_items set licence_status = 'excluded', excluded_reason = 'Excluded in a test' where title = 'AIR excluded notice';
 update grant_knowledge_items set evidence_label = 'reported' where title = 'AIR reported page';
-update grant_knowledge_items set licence_status = 'link_only', licence_basis = null, max_quote_words = 0 where title = 'AIR state page';
+-- Gate 3A I-1: the state page as grant_knowledge_item_auto registers a state or local page (30 words), and a link-only document a member added
+-- (grant_knowledge_item_add: 0 words)
+update grant_knowledge_items set licence_status = 'link_only', licence_basis = null, max_quote_words = 30 where title = 'AIR state page';
+update grant_knowledge_items set licence_status = 'link_only', licence_basis = null, max_quote_words = 0 where title = 'AIR member link';
 insert into grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
   select id, owner_agency_id, encode(sha256(convert_to(source_url, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://example.gov', 'live'
-  from grant_knowledge_items where title like 'AIR %' and title <> 'AIR state page';
+  from grant_knowledge_items where title like 'AIR %' and title not in ('AIR state page', 'AIR member link');
 select set_config('app.grants_seed', 'on', true);
 update grant_knowledge_items set data_origin = 'fixture' where title = 'AIR fixture notice';
 update grant_knowledge_versions set data_origin = 'fixture' where item_id = (select id from grant_knowledge_items where title = 'AIR fixture notice');
@@ -103,7 +119,9 @@ insert into grant_knowledge_sections (version_id, item_id, owner_agency_id, sect
                ('AIR sample application', 'Applications that are substantially written by generative AI tools will not be accepted by the institute.'),
                ('AIR reported page', 'Applications that are substantially written by generative AI tools will not be accepted by the institute.'),
                ('AIR fixture notice', 'Applications that are substantially written by generative AI tools will not be accepted by the institute.'),
-               ('AIR other refetch', 'Applications written mostly by AI tools will not be read by the agency reviewers.')) t (title, body)
+               ('AIR other refetch', 'Applications written mostly by AI tools will not be read by the agency reviewers.'),
+               ('AIR NIH notice', 'NIH will not consider applications that are substantially developed by AI to be original ideas of applicants.'),
+               ('AIR staff grant NOFO', 'Applicants may use AI tools to prepare any part of this staff-entered application.')) t (title, body)
     on t.title = i.title;
 -- the other notice has a second section, where its disclosure wording sits
 insert into grant_knowledge_sections (version_id, item_id, owner_agency_id, section_no, heading, char_start, char_end, section_hash, text)
@@ -470,7 +488,7 @@ select throws_ok($$select public.grant_ai_rule_approve(pg_temp.rule_id('no_subst
 
 select ok(public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:t-state'), 'rule', 'prohibited',
   'item_id', pg_temp.item('AIR state page'), 'quote', 'Applications written in whole or in part by AI tools will not be accepted.')) > 0,
-  'T15-e: a prohibited rule is recorded from a link-only document, its quote attested by the recorder');
+  'T15-e: a prohibited rule is recorded from a link-only document, its quote (13 words, within the page''s 30) attested by the recorder');
 reset role;
 select results_eq($$select attested, section_id is null, item_id = pg_temp.item('AIR state page'), recorded_by::text, source_url
                     from grant_ai_use_rules where id = pg_temp.rule_id('prohibited', 'us:t-state')$$,
@@ -488,19 +506,62 @@ select is(pg_temp.scope(pg_temp.app('FA', 'air-3')), 'strategy_outline_review_on
   'T15-e: the gate counts the approved attested prohibited rule');
 reset role;
 
+-- ---------------------------------------------------------------- Gate 3A I-1: the item's word limit holds on the link-only path too
+-- (spec §7.2: a link_only item's quote shown is "None from the source"; a member-added one allows 0 words)
+
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$select public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:t-state'), 'rule', 'no_substantial_ai',
+  'item_id', pg_temp.item('AIR member link'), 'quote', 'Applications written by AI tools'))$$,
+  'GR032', null, 'I-1: a 5-word quote from a link-only item whose limit is 0 words is refused (GR032)');
+select ok(public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:t-state'), 'rule', 'no_substantial_ai',
+  'item_id', pg_temp.item('AIR member link'))) > 0,
+  'I-1: the same rule with no quote is recorded: the recorder''s attestation and the item''s link are the evidence');
+reset role;
+select results_eq($$select quote is null, attested, section_id is null, source_url from grant_ai_use_rules
+                    where id = pg_temp.rule_id('no_substantial_ai', 'us:t-state')$$,
+  $$values (true, true, true, 'https://state.example.gov/ai-notice')$$, 'I-1: the rule stores no quote, is attested and cites the item''s address');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select lives_ok($$select public.grant_ai_rule_approve(pg_temp.rule_id('no_substantial_ai', 'us:t-state'))$$,
+  'I-1: approval checks the citation again, and a rule with no quote from a 0-word item passes');
+select throws_ok($$select public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:t-other'), 'rule', 'no_substantial_ai',
+  'section_id', pg_temp.section('AIR other notice')))$$,
+  'GR031', null, 'a rule cited from stored text still needs its quote (GR031)');
+reset role;
+
+-- ---------------------------------------------------------------- Gate 3A I-2: today's gate when the grant's funder is not resolved
+
+-- Pinned as it is; Task 43a gives the gate the funder of the grant's program details and flips this case (ruling G3A-c).
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select public.grant_ai_rule_approve(public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:hhs-nih'), 'rule', 'no_substantial_ai',
+  'section_id', pg_temp.section('AIR NIH notice'),
+  'quote', 'NIH will not consider applications that are substantially developed by AI to be original ideas of applicants.')));
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select public.grant_ai_rule_approve(public.grant_ai_rule_record(jsonb_build_object('agency_id', pg_temp.agency('agency-a'),
+  'opportunity_id', pg_temp.grant_id('air-staff'), 'rule', 'allowed', 'section_id', pg_temp.section('AIR staff grant NOFO'),
+  'quote', 'Applicants may use AI tools to prepare any part of this staff-entered application.')));
+select is(public.grant_funder_of(pg_temp.grant_id('air-staff')), null::bigint,
+  'the staff grant''s agency code maps to no funder (its codes are looked up under its own source, staff)');
+select is(pg_temp.scope(pg_temp.app('FA', 'air-staff')), 'full_drafting allowed ' || pg_temp.rule_id('allowed', 'air-staff'),
+  'known gap until Task 43a: a staff-entered grant whose agency code maps to no funder gets full_drafting from its approved grant-level allowed, though NIH''s no_substantial_ai is in force');
+reset role;
+
 -- ---------------------------------------------------------------- reads, and every row kept
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is((select array_agg(rule order by id) from grant_ai_use_rules),
-  array['no_substantial_ai', 'prohibited', 'disclosure_required', 'disclosure_required', 'no_substantial_ai', 'prohibited'],
+  array['no_substantial_ai', 'prohibited', 'disclosure_required', 'disclosure_required', 'no_substantial_ai', 'prohibited', 'no_substantial_ai',
+        'no_substantial_ai'],
   'another agency reads every funder-level rule (superseded and unapproved ones too) and none of agency A''s');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select is((select count(*)::int from grant_ai_use_rules), 0, 'a session in no agency reads no rule');
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select throws_ok($$delete from grant_ai_use_rules$$, '42501', null, 'an owner cannot delete a rule');
 reset role;
-select is((select count(*)::int from grant_ai_use_rules), 8, 'every rule recorded is kept, the superseded ones included');
+select is((select count(*)::int from grant_ai_use_rules), 11, 'every rule recorded is kept, the superseded ones included');
 
 select * from finish();
 rollback;

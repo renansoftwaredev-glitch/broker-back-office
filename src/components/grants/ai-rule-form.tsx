@@ -13,9 +13,9 @@ export type RuleTarget = { opportunityId: number } | { funders: { id: number; na
 
 // "Record this funder's AI rule" (spec §8.4, §15.10): what the funder's rule says, the official document that says it and the sentence,
 // pasted as the document writes it (the action normalizes curly marks and line breaks, and the database checks the words, GR031). A document
-// whose text is not stored (link only) backs only a rule that limits AI, its quote confirmed by the person recording it (T15-e), so only
-// those two rules are offered for it and no disclosure wording. The funder's own disclosure words are asked for only with a disclosure rule.
-// On Sources (`funders`), the platform owner names the funder first, and only that funder's documents (or those of a body above it) are
+// whose text is not stored (link only) backs only a rule that limits AI, confirmed by the person recording it (T15-e), so only those two
+// rules are offered for it, and no sentence (spec §7.2 keeps none from it: Gate 3A I-1) and no disclosure wording are asked. The funder's
+// own disclosure words are asked for only with a disclosure rule. On Sources (`funders`), the platform owner names the funder first, and only that funder's documents (or those of a body above it) are
 // offered. `replacing`: the rule this one replaces (supersedeAiRule), with the reason; it is in force at once. Once saved, the page refreshes
 // with the rule waiting (or in force) and the words stay in a status line here.
 export function AiRuleForm({ clientId, target, documents, replacing, name, savedWords }: {
@@ -46,7 +46,7 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
     const form = new FormData(event.currentTarget);
     const get = (field: string) => String(form.get(id(field)) ?? "");
     setDone("");
-    const fields = { client_id: clientId, rule: rule as AiUseRule, item_id: chosen?.id ?? 0, quote: get("quote"), disclosure_text: disclosure ? get("disclosure") : null };
+    const fields = { client_id: clientId, rule: rule as AiUseRule, item_id: chosen?.id ?? 0, quote: chosen?.linkOnly ? null : get("quote"), disclosure_text: disclosure ? get("disclosure") : null };
     const saved = await submit(() =>
       replacing
         ? supersedeAiRule({ ...fields, id: replacing, note: get("note") })
@@ -84,7 +84,7 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
               if (next?.linkOnly && rule && !LINK_ONLY_RULES.includes(rule)) setRule(""); // a link-only document backs only a limiting rule
             }}
             error={err("item_id")}
-            hint={chosen?.linkOnly ? "Its text is not stored, so you confirm the quote yourself, and only a rule that limits AI can be recorded from it." : undefined}
+            hint={chosen?.linkOnly ? "Its text is not stored, so none of its words are kept with the rule. By recording the rule you confirm the document says it. Only a rule that limits AI can be recorded from it." : undefined}
           >
             {offered.map((d) => <option key={d.id} value={d.id}>{d.title}{d.linkOnly ? " (text not stored)" : ""}</option>)}
           </SelectField>
@@ -101,13 +101,15 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
             ))}
             <FormError id={id("rule-error")} message={err("rule") ?? null} />
           </fieldset>
-          <TextAreaField
-            label="The sentence that says it"
-            id={id("quote")}
-            maxLength={2000}
-            hint="Copy the whole sentence exactly as the document writes it: at least 4 words."
-            error={err("quote")}
-          />
+          {!chosen?.linkOnly && (
+            <TextAreaField
+              label="The sentence that says it"
+              id={id("quote")}
+              maxLength={2000}
+              hint="Copy the whole sentence exactly as the document writes it: at least 4 words."
+              error={err("quote")}
+            />
+          )}
           {disclosure && (
             <TextAreaField
               label="The funder's own words for the disclosure (optional)"

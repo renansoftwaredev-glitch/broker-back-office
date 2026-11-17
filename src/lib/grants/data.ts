@@ -606,6 +606,7 @@ export type KnowledgeItemView = {
   mirrorUrl: string | null;
   summaryNote: string | null;
   licenceStatus: string;
+  licenceScope: string[] | null; // an open licence with none is link only (neverFetched)
   reviewed: boolean;
   revoked: boolean;
   expired: boolean;
@@ -620,7 +621,7 @@ export type KnowledgeItemView = {
 export const KNOWLEDGE_LIST_MAX = 100;
 
 const KNOWLEDGE_COLUMNS =
-  "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)";
+  "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_scope, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)";
 
 // Spec §16.1: the client's agency's items and the shared ones (fix round 1, M-7: never another agency of the caller's; row-level security
 // as well), those without a licence check first, then the newest reviewed, then the excluded ones (M-9: nobody acts on them), at most
@@ -648,7 +649,7 @@ export async function loadKnowledgeView(supabase: Supabase, agencyId: number, to
   return {
     items: found.items.map((i): KnowledgeItemView => ({
       id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, scope: i.scope, funder: one(i.funder)?.name ?? null, publisher: i.publisher,
-      sourceUrl: i.source_url, mirrorUrl: i.mirror_url, summaryNote: i.summary_note, licenceStatus: i.licence_status, reviewed: i.reviewed_at !== null,
+      sourceUrl: i.source_url, mirrorUrl: i.mirror_url, summaryNote: i.summary_note, licenceStatus: i.licence_status, licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null,
       revoked: i.revoked_at !== null, expired: i.licence_expires_on !== null && i.licence_expires_on < today, supersededBy: one(i.replacement)?.title ?? null,
       ownerAgencyId: i.owner_agency_id, retrievedAt: one(i.version)?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code,
       dataOrigin: i.data_origin,
@@ -667,7 +668,7 @@ export type AiRuleView = {
   funderId: number | null; // a funder-level rule's funder
   funder: string | null;
   rule: AiUseRule;
-  quote: string;
+  quote: string | null; // none for a rule from a link-only document (Gate 3A I-1)
   attested: boolean; // from a link-only document: the recorder confirmed the quote, no code checked it
   sourceUrl: string;
   disclosureText: string | null;
@@ -676,7 +677,7 @@ export type AiRuleView = {
 };
 const RULE_COLUMNS = "id, funder_id, rule, quote, attested, source_url, disclosure_text, recorded_at, approved_at, funder:grant_funders(name)";
 type RuleRow = {
-  id: number; funder_id: number | null; rule: string; quote: string; attested: boolean; source_url: string; disclosure_text: string | null; recorded_at: string;
+  id: number; funder_id: number | null; rule: string; quote: string | null; attested: boolean; source_url: string; disclosure_text: string | null; recorded_at: string;
   approved_at: string | null; funder: { name: string } | { name: string }[] | null;
 };
 const ruleView = (r: RuleRow): AiRuleView => ({
@@ -723,6 +724,7 @@ export type ResearchSource = {
   funderLevel: boolean; // the funder's own document, not this grant's
   sourceUrl: string;
   licenceStatus: string;
+  licenceScope: string[] | null; // an open licence with none is link only (neverFetched)
   reviewed: boolean;
   retrievedAt: string | null; // the current version's
   lastCheckedAt: string | null;
@@ -760,7 +762,7 @@ const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10))
   const version = one(i.version);
   return {
     id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, funderLevel: i.scope !== "program", sourceUrl: i.source_url ?? "", licenceStatus: i.licence_status,
-    reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
+    licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
     citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today),
   };
 };
