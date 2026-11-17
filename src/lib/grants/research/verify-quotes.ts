@@ -1,9 +1,9 @@
 // Phase 3 Task 19 (spec §8): which model items are kept. An item stays only when its quote is in the section text once folded, is long enough,
-// is not over the source's word limit, and writes every number its text states. Offsets are in the version's normalized text and are set by
-// code, never by the model. An item holding an ID number is withheld. Pure.
+// is not over the source's word limit, and writes every number and number word its text states (ruling T19-b). Offsets are in the
+// version's normalized text and are set by code, never by the model. An item holding an ID number is withheld. Pure.
 import { holdsId } from "@/lib/grants/extract/quote-check";
 import { fold, straighten } from "@/lib/grants/research/split";
-import { numbersOf } from "./claims";
+import { numbersOf, numberWordsOf } from "./claims";
 
 type Section = { text: string; char_start: number };
 type Limits = { minChars: number; minWords: number; maxQuoteWords: number | null };
@@ -56,12 +56,14 @@ export function verifyQuotes<T extends { text: string; quote: string }>(
     const found = needle ? boundaryHits(hay, needle) : [];
     const at = found[0] ?? -1;
     const inQuote = new Set(numbersOf(needle));
+    const wordsInQuote = new Set(numberWordsOf(needle));
     if (
       at < 0 ||
       needle.length < limits.minChars ||
       words < limits.minWords ||
       (limits.maxQuoteWords !== null && words > limits.maxQuoteWords) ||
-      numbersOf(item.text).some((n) => !inQuote.has(n))
+      numbersOf(item.text).some((n) => !inQuote.has(n)) ||
+      numberWordsOf(item.text).some((w) => !wordsInQuote.has(w))
     ) {
       dropped++;
       continue;

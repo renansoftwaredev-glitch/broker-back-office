@@ -123,6 +123,20 @@ describe("verifyQuotes fix round 1", () => {
     const q3 = "abcdefghijkl mnopqrstuvwx yzabcdefghij"; // long enough, 3 words
     expect(keeps(`${q3} tail`, q3)).toBe(0);
   });
+  it("counts a spelled-out number word in the claim like a number, compared as written (ruling T19-b)", () => {
+    const s = section("The project narrative may run to fifteen pages, and the budget justification to ten pages at most.", 0);
+    const narrative = "The project narrative may run to fifteen pages";
+    expect(verifyQuotes([item(narrative, "The narrative is limited to ten pages.")], s, LIMITS)).toMatchObject({ kept: [], dropped_unsupported: 1 });
+    expect(verifyQuotes([item(narrative, "The narrative is limited to fifteen pages.")], s, LIMITS).kept).toHaveLength(1);
+    const budget = "the budget justification to ten pages at most";
+    expect(verifyQuotes([item(budget, "The budget justification is limited to ten pages.")], s, LIMITS).kept).toHaveLength(1);
+    expect(verifyQuotes([item(budget, "The budget justification is limited to Ten pages.")], s, LIMITS).kept).toHaveLength(1);
+    expect(verifyQuotes([item(budget, "The budget justification is limited to fifteen pages.")], s, LIMITS).dropped_unsupported).toBe(1);
+    // nothing is converted: "10" in the claim is not "ten" in the quote
+    expect(verifyQuotes([item(budget, "The budget justification is limited to 10 pages.")], s, LIMITS).dropped_unsupported).toBe(1);
+    // a word inside a longer word is not a number word ("often" holds "ten")
+    expect(verifyQuotes([item(budget, "Budget justifications are often short.")], s, LIMITS).kept).toHaveLength(1);
+  });
   it("withholds an item holding an ID number in text only (M-1)", () => {
     const out = verifyQuotes([item("Awards are made for up to $50,000 per project and reviewers", "Send 123-45-6789 in.")], section(), LIMITS);
     expect(out).toMatchObject({ kept: [], withheld: 1, dropped_unsupported: 0 });

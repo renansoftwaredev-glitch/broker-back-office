@@ -120,3 +120,12 @@ export const NUMBER_WORDS = [
 export const numbersOf = (text: string): string[] => unsep(text).match(/\d+(?:\.\d+)?/g) ?? [];
 const NUMBER_WORD = new RegExp(`\\b(?:${NUMBER_WORDS.join("|")})\\b`, "i");
 export const hasNumberOrNumberWord = (text: string): boolean => /\d/.test(text) || NUMBER_WORD.test(text);
+
+// ruling T19-b: the spelled-out cardinals NUMBER_WORDS leaves out, so "twenty pages" is checked as "ten pages" is
+const CARDINALS = [
+  "zero", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty",
+  "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
+];
+const ANY_NUMBER_WORD = new RegExp(`\\b(?:${[...NUMBER_WORDS, ...CARDINALS].join("|")})\\b`, "gi");
+/** The number words a sentence writes, lower-cased and as written: nothing is converted ("ten" is never 10). */
+export const numberWordsOf = (text: string): string[] => (text.match(ANY_NUMBER_WORD) ?? []).map((w) => w.toLowerCase());

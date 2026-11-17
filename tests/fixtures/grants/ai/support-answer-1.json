@@ -1,0 +1,9 @@
+{
+  "recorded": "hand-written 2026-11-17 to supportAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no test calls the real model or a paid API. It answers the support step for the two items of extract-answer-1.json that verifyQuotes keeps (index 0: \"Counties, cities and tribes may apply.\"; index 1: \"Individuals may not apply.\"), checked against Section C of the synthetic NOFO.",
+  "answer": {
+    "answers": [
+      { "index": 0, "answer": "yes" },
+      { "index": 1, "answer": "yes" }
+    ]
+  }
+}
