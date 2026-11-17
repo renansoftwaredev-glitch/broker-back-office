@@ -1,16 +1,18 @@
-// Grant writer Phase 4 Task 8 (spec §10.3 rule 3; rulings T8-c, T8-d, T8-e, T8-f, T8-g, T8-h): the strict number reader of the sentence check.
+// Grant writer Phase 4 Task 8 (spec §10.3 rule 3; rulings T8-c to T8-i): the strict number reader of the sentence check.
 // One reader reads a sentence and each of its cites, so both sides type a number the same way; a sentence number traces only to a cite
 // number of the same type, value and qualifier. What the reader cannot read into one typed value is "unread" and never traces. Pure.
 //
 // Types: amount (a currency sign or word next to it; cents), percent (%, percent, per cent, pct next to it), year (a 4-digit year after a
-// year cue or a month, or in a range: 2022-2024, 2022-24, 2022 to 2024, between 2022 and 2024; a sentence's range gives its two ends),
+// year cue or a month, after a year in a list (in 2021, 2022 and 2023), or in a range, which gives every year it spans: 2022-2024, 2022-24,
+// 2022 to 2024, between 2022 and 2024), points (5 percentage points),
 // date (a full date, a month and day, a numeric date; a cite's date also supports its year, month and
 // day), time (9:00, 5 pm), month (a capitalised month name), ordinal (21st, twenty-first), count (any other number), word (a quantity word or
 // unit with no exact value, which the cite must write too: doubled, twice, threefold, thousands, a handful, 35 pp), unread.
 // A qualifier phrase right before or after a number (no more than, about, exceeded, north of, any math symbol, or more, -plus, times) is
 // part of it and must be the same in the cite. A number inside a name is part of the name: the names rule traces it, and its digits are
 // never counts. That is a capitalised word joined to digits by a hyphen (COVID-19, K-12), a listed word and a number (Section 8, Ward 3),
-// or a "Word N" the sentence's cites or the name list write exactly (Healthy People 2030); any other "Word N" is a name and a number.
+// or a "Word N" the sentence's cites or the name list write exactly, as a plain count with the same qualifier (Healthy People 2030); any
+// other "Word N" is a name and a number. A listed name's qualifier ("Level 3 or higher") must stand next to the same name in a cite.
 //
 // LIMITS (ruling T8-g): what this check cannot catch, owned by the independent reviewer (Task 17) and the human review:
 // - a quantity, comparison or hedge written in words it does not know ("once a week", "a score of", "scores of families", "in their
@@ -18,14 +20,14 @@
 //   ("at least another 35", "65 years and older");
 // - a factual claim with no number and no name (it reads as framing), and a sentence that negates a cited fact ("did not serve 1,020");
 // - a number the cite holds in a different sense (1,020 pounds of food against 1,020 clients, a count of 2,030 against a cite's "Healthy
-//   People 2030"), a year inside a cited range, and a year range whose two ends the cite writes as separate years;
+//   People 2030"), and a year inside a cited range;
 // - a currency or percent word that stands apart from its number when a cite uses the same word for something else;
 // - "9-5" and "9 to 5" opening hours, which read as two counts.
 import { datesIn, yearsIn } from "@/lib/grants/extract/quote-check";
 import type { Ref } from "../contract/refs";
 
 export type Num = {
-  type: "amount" | "percent" | "year" | "date" | "time" | "month" | "ordinal" | "count" | "word" | "unread";
+  type: "amount" | "percent" | "points" | "year" | "date" | "time" | "month" | "ordinal" | "count" | "word" | "unread";
   value: number | string;
   qualifier: string | null;
   written: string;
@@ -115,10 +117,10 @@ const OTHER_CURRENCY_BEFORE = new RegExp(`^(?:${CURRENCY_CODES})$`, "i");
 const hyphenUnit = (w: string) => ["hundred", "scale", "dozen"].includes(CLASSES.get(w)?.[0] ?? "") || Object.hasOwn(GLUED, w) || PERCENT_WORDS.has(w) ||
   DOLLAR_WORDS.has(w) || CENT_WORDS.has(w) || w === "per" || NOT_READ.test(w);
 
-const BEFORE_Q = "(?:(?:no|not|never)\\s+)?(?:more than|less than|fewer than|greater than|up to|at least|at most|as many as|as few as|as much as|upwards? of|in excess of|north of|south of|(?:just )?shy of|short of|an estimated|estimated|just over|just under|well over|well under|over|under|above|below|beyond|exceed(?:s|ed|ing)?|surpass(?:es|ed|ing)?|topped|nearly|about|approximately|almost|roughly|around|higher than|lower than|as high as|as low as|a minimum of|a maximum of)|not to exceed|\\p{Sm}+";
+const BEFORE_Q = "(?:(?:no|not|never)\\s+)?(?:more than|less than|fewer than|greater than|up to|at least|at most|as many as|as few as|as much as|as little as|upwards? of|in excess of|north of|south of|(?:just )?shy of|short of|an estimated|estimated|just over|just under|well over|well under|over|under|above|below|beyond|exceed(?:s|ed|ing)?|surpass(?:es|ed|ing)?|topped|nearly|about|approximately|almost|roughly|around|higher than|lower than|as high as|as low as|a minimum of|a maximum of)|not to exceed|\\p{Sm}+";
 const Q_AT_START = new RegExp(`(?:^|[^\\p{L}])(${BEFORE_Q})\\s*$`, "iu");
 const Q_INSIDE = new RegExp(`[^\\p{L}](${BEFORE_Q})\\s*$`, "iu");
-const Q_AFTER = /^(?:\s*(\p{Sm}+|or (?:more|less|fewer|greater|higher|lower|above|below|over|under|older|younger)|plus|times|and (?:up|above|below|over|more|older|younger))|-(plus|or-more))(?![\p{L}])/iu;
+const Q_AFTER = /^(?:\s*(\p{Sm}+|or (?:more|less|fewer|greater|higher|lower|above|below|over|under|older|younger)|plus|times|and (?:up|above|below|over|under|more|higher|lower|older|younger))|-(plus|or-more))(?![\p{L}])/iu;
 const YEAR_CUES = new Set(["in", "since", "by", "during", "until", "through", "fiscal", "fy", "year", "early", "late", "mid"]); // rulings T8-e item 6, T8-h item 4
 
 // Words that open a sentence without being a name (ruling T8-c a); check.ts's names rule uses the same list
@@ -133,6 +135,13 @@ export const OPENERS = new Set(("a an the i we you he she it they my our your hi
 const NOT_A_NAME_LEAD = new RegExp(`^(?:us|usd|fy|minus|plus|times|exceeding|exceeded|surpassed|topped|estimated|${CURRENCY_CODES})$`, "i");
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// whether the number that ends at `end` stands as a plain count: no decimal, date or range part, no percent or currency sign, and no unit
+// or magnitude word after it ("per" alone is none: Section 8 per the rule)
+function plainCount(text: string, end: number): boolean {
+  const tail = text.slice(end);
+  const word = /^ +(\p{L}+)/u.exec(tail)?.[1]?.toLowerCase() ?? "";
+  return !/^(?:[.,/:\-–]\d| ?[%\p{Sc}])/u.test(tail) && (word === "per" || !hyphenUnit(word));
+}
 // the whole qualifier phrase next to a number, negation and symbols included; "not more than" and "no more than" are one phrase
 function qualifierOf(text: string, at: number, end: number): string | null {
   const from = Math.max(0, at - 40);
@@ -234,9 +243,8 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
     const end = m[2] ?? m[4] ?? m[5]!;
     const to = end.length === 2 ? Math.floor(from / 100) * 100 + Number(end) : Number(end);
     const years = yearsIn(`${from}-${to}`); // Phase 3's range rule: 1900-2100, at most 10 years
-    // a cite's range supports each of its years; a sentence's range traces by its two ends (ruling T8-h item 4)
-    if (years.size === to - from + 1 && (end.length === 4 || to > from))
-      return (cite ? [...years].sort((a, b) => a - b) : [...new Set([from, to])]).map((y) => ({ ...one("year", y, m), written: String(y) }));
+    // a range claims, and a cited range supports, every year it spans (ruling T8-i item 2)
+    if (years.size === to - from + 1 && (end.length === 4 || to > from)) return [...years].sort((a, b) => a - b).map((y) => ({ ...one("year", y, m), written: String(y) }));
     if (end.length === 2) return null; // "2022-12" is no range: the lexer reads it
     // not a range Phase 3 reads: two years written side by side (ruling T8-e item 6), or two counts
     return [from, to].map((y) => ({ ...one(y >= 1900 && y <= 2100 ? "year" : "count", y, m), written: String(y) }));
@@ -247,11 +255,17 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
   for (const m of [...text.matchAll(WORD_AND_NUMBER)]) {
     const lead = m[1]!;
     if (OPENERS.has(lead.toLowerCase()) || CALENDAR.test(lead) || isNumberWord(lead.toLowerCase()) || YEAR_CUES.has(lead.toLowerCase()) || NOT_A_NAME_LEAD.test(lead)) continue;
-    // a unit or magnitude after the number makes it a number (In Springfield 35 percent); "per" alone does not (Section 8 per the rule)
-    const after = /^ +(\p{L}+)/u.exec(text.slice(m.index + m[0].length))?.[1]?.toLowerCase() ?? "";
-    if (after !== "per" && hyphenUnit(after)) continue;
-    const same = new RegExp(`(?<![\\p{L}\\p{N}])${escape(lead)}\\s+${m[2]}(?![\\p{L}\\p{N}])`, "u");
-    if (NUMBERED.has(lead) || [...written, ...names].some((t) => same.test(t))) named.push([m.index, m.index + m[0].length]);
+    const end = m.index + m[0].length;
+    if (!plainCount(text, end)) continue; // In Springfield 35 percent: a number
+    // where a cite or the name list writes the same "Word N" as a plain count, with the qualifier next to it there (ruling T8-i items 3, 4)
+    const same = new RegExp(`(?<![\\p{L}\\p{N}])${escape(lead)}\\s+${m[2]}(?![\\p{L}\\p{N}])`, "gu");
+    const there = [...written, ...names].flatMap((t) => [...t.matchAll(same)].filter((w) => plainCount(t, w.index + w[0].length)).map((w) => qualifierOf(t, w.index, w.index + w[0].length)));
+    const qualifier = qualifierOf(text, m.index, end);
+    const agreed = there.includes(qualifier);
+    if (!NUMBERED.has(lead) && !agreed) continue; // a name and a number, read with its qualifier
+    // a listed name a cite writes with another qualifier (Level 3 or higher against Level 3) never traces
+    if (!agreed && there.length > 0) nums.push({ type: "unread", value: m[0], qualifier, written: m[0] });
+    named.push([m.index, end]);
   }
   for (const [at, end] of named) blank(at, end);
 
@@ -276,6 +290,7 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
     if (!cite) blank(lex[first]!.at, lex[last]!.end); // only `rest` and `left` read it
   };
 
+  let lastYear = -1; // the lexeme of the year read last: a year list goes on from it (in 2021, 2022 and 2023)
   for (let i = 0; i < lex.length; ) {
     const x = lex[i]!;
     let value: number | null = null;
@@ -345,7 +360,8 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
       }
       if (!startsRun) {
         const ofNext = lex[spaced(i) ?? -1]?.lower === "of";
-        if (QUANTITY_WORDS.has(x.lower) || FOLD.test(x.lower) || PLED.test(x.lower) || (OF_WORDS.has(x.lower) && ofNext)) consume(word(x.lower, i), i, i);
+        const asAs = lex[i - 1]?.lower === "as" && lex[i + 1]?.lower === "as"; // "as many as 40": the qualifier of 40, not a quantity word
+        if (!asAs && (QUANTITY_WORDS.has(x.lower) || FOLD.test(x.lower) || PLED.test(x.lower) || (OF_WORDS.has(x.lower) && ofNext))) consume(word(x.lower, i), i, i);
         else if (ORDINAL_VALUES.has(x.lower))
           consume({ type: "ordinal", value: ORDINAL_VALUES.get(x.lower)!, qualifier: qualifierOf(text, x.at, x.end), written: x.text }, i, i);
         else if (capital(x.text) && MONTH_WORD.test(x.text)) consume({ type: "month", value: monthNo(x.text), qualifier: null, written: x.text }, i, i);
@@ -376,7 +392,7 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
     if (value !== null && lex[first - 1]?.lower === "minus" && tight(lex[first - 1], lex[first])) [value, first] = [-value, first - 1];
 
     // what comes right after: a unit, a hyphenated unit (unread), -fold, pp or basis points (verbatim), another currency or symbol (unread)
-    let unit: "percent" | "dollars" | "cents" | "unread" | null = null;
+    let unit: "percent" | "points" | "dollars" | "cents" | "unread" | null = null;
     let end = last;
     const a = lex[last + 1];
     const numberText = () => text.slice(lex[i]!.at, lex[last]!.end).toLowerCase();
@@ -396,25 +412,30 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
       else if (w === "fold") [kind, wordValue, end] = ["word", `${numberText()} fold`, last + 1];
       else if (w === "pp" || w === "bp" || w === "bps") [kind, wordValue, end] = ["word", `${numberText()} ${w}`, last + 1];
       else if (w === "basis" && /^points?$/.test(lex[last + 2]?.lower ?? "") && tight(a, lex[last + 2])) [kind, wordValue, end] = ["word", `${numberText()} basis points`, last + 2];
+      else if (/^percentage$/.test(w) && /^points?$/.test(lex[last + 2]?.lower ?? "") && tight(a, lex[last + 2])) [unit, end] = ["points", last + 2];
       else if (a!.kind === "word" && (NOT_READ.test(w) || (Object.hasOwn(LETTER, w) && currency === null))) [unit, end] = ["unread", last + 1];
     }
 
     const written = text.slice(lex[first]!.at, lex[end]!.end);
     const qualifier = qualifierOf(text, lex[first]!.at, lex[end]!.end);
     let num: Num;
-    if (kind === "unread" || unit === "unread" || value === null || !Number.isFinite(value) || currency === "other" || (currency !== null && (unit === "percent" || unit === "cents")))
+    if (kind === "unread" || unit === "unread" || value === null || !Number.isFinite(value) || currency === "other" || (currency !== null && (unit === "percent" || unit === "points" || unit === "cents")))
       num = { type: "unread", value: written, qualifier, written };
     else if (kind === "ordinal" || kind === "word")
       num = currency === null && (unit === null || kind === "word") ? { type: kind, value: kind === "word" ? wordValue : value, qualifier, written } : { type: "unread", value: written, qualifier, written };
     else if (currency !== null || unit === "dollars") num = { type: "amount", value: Math.round(value * 100), qualifier, written };
     else if (unit === "cents") num = { type: "amount", value: Math.round(value), qualifier, written };
-    else if (unit === "percent") num = { type: "percent", value, qualifier, written };
+    else if (unit === "percent" || unit === "points") num = { type: unit, value, qualifier, written };
     else {
       const dash = lex[i - 1]; // mid-2023
       const p = dash?.text === "-" && glued(dash, x) && lex[i - 2]?.lower === "mid" && glued(lex[i - 2], dash) ? lex[i - 2] : dash;
       const cue = p !== undefined && p.kind === "word" && !text.slice(p.end, x.at).includes("\n") && (YEAR_CUES.has(p.lower) || (capital(p.text) && MONTH_WORD.test(p.text)));
-      const year = x.kind === "num" && last === i && end === i && !x.suffix && !x.frac && !x.sign && /^\d{4}$/.test(x.digits!) && value >= 1900 && value <= 2100 && cue;
+      let k = i - 1; // a comma, "and" or "or" (at most two of them) back to the year read last
+      while (k > i - 3 && k >= 0 && [",", "and", "or"].includes(lex[k]!.lower)) k--;
+      const listed = k < i - 1 && k === lastYear;
+      const year = x.kind === "num" && last === i && end === i && !x.suffix && !x.frac && !x.sign && /^\d{4}$/.test(x.digits!) && value >= 1900 && value <= 2100 && (cue || listed);
       if (year && p !== dash) first = i - 2; // "Mid-" goes with its year, so it is no name
+      if (year) lastYear = i;
       num = { type: year ? "year" : "count", value, qualifier, written };
     }
     consume(num, first, end);
