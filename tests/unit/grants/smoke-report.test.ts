@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, deleteSql, fieldCoverage, keyOf, opportunityFields, ownJobs, refusedOverrides,
-  renderReport, secretValues, superuserDelete, writtenRows, type Run, type SyncRow,
+  allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, deleteSql, fieldCoverage, keyedSourceRows, keyOf, opportunityFields, ownJobs,
+  refusedOverrides, renderReport, secretValues, superuserDelete, writtenRows, type Run, type SourceRow, type SyncRow,
 } from "../../../scripts/grants-smoke";
 
 // Grant intelligence Task 26 (spec §13.1; R5, F4): the smoke run's pure parts. The live run itself is never part of a test.
@@ -35,6 +35,9 @@ describe("the guards", () => {
     "https://api.simpler.grants.gov/v1/opportunities/357305",
     "https://api.sam.gov/assistance-listings/v1/search?pageSize=10&status=Active",
     "https://sam.gov/fal/0123456789abcdef0123456789abcdef/view",
+    "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+    "https://api.reporter.nih.gov/v2/projects/search",
+    "https://api.nsf.gov/services/v1/awards.json?id=2550729",
     `${LOCAL}/rest/v1/grant_opportunities?select=source_id`,
   ])("allows %s", (url) => {
     expect(allowedRequest(url, LOCAL)).toBe(true);
@@ -49,6 +52,9 @@ describe("the guards", () => {
     "https://grants.gov/search-results-detail/abc",
     "https://api.simpler.grants.gov/v1/opportunities/357305/attachments",
     "https://sam.gov/api/prod/fh/v1/programs",
+    "https://api.usaspending.gov/api/v2/awards/ASST_NON_R41AI188982_075/download/",
+    "https://api.reporter.nih.gov/v2/projects/export",
+    "https://api.nsf.gov/services/v1/awards/2550729/projectoutcomes.json",
     "https://example.org/test-data/grants/fixture-grant-1", // a fixture's page
     "http://127.0.0.1:58322/", // the database port, not the API
     "not a url",
@@ -214,6 +220,11 @@ describe("the report", () => {
       { id: "103313", from: "fetchOpportunity", present: ["title", "close_date"], missing: ["award_floor_cents"] },
       { id: "357305", from: "search2 hit", present: ["title"], missing: [] },
     ],
+    sources: [
+      { source: "usaspending", endpoint: "https://api.usaspending.gov/api/v2/search/spending_by_award/", at: "2026-11-15T12:01:00.000Z", status: 200, present: ["source_id", "award_number"], missing: ["title"], result: "pass", detail: "100 records, 0 skipped" },
+      { source: "nsf_awards", endpoint: "https://api.nsf.gov/services/v1/awards.json", at: "2026-11-15T12:01:02.000Z", status: 200, present: ["program_element"], missing: ["amount_total_cents"], result: "fail", detail: "no award" },
+      ...keyedSourceRows({ sam: null, simpler: null, fac: null }, []),
+    ],
     notes: ["The sync queued page 2; this run removed that job."],
     keep: false,
     cleanup: [
@@ -244,6 +255,20 @@ describe("the report", () => {
     expect(report).toContain("| 103313 | fetchOpportunity | 2 | title, close_date | award_floor_cents |");
     expect(report).toContain("| 357305 | search2 hit | 1 | title | none |");
     expect(report).toContain("- The sync queued page 2; this run removed that job.");
+  });
+
+  it("writes one row per new source with endpoint, UTC time, fields present and missing, and pass or fail", () => {
+    expect(report).toContain("| usaspending | https://api.usaspending.gov/api/v2/search/spending_by_award/ | 2026-11-15T12:01:00.000Z | 200 | source_id, award_number | title | pass |");
+    expect(report).toContain("| nsf_awards | https://api.nsf.gov/services/v1/awards.json | 2026-11-15T12:01:02.000Z | 200 | program_element | amount_total_cents | FAIL: no award |");
+  });
+
+  it("says not run: key not set for sam_listings, simpler and fac with no key, and writes no key value", () => {
+    for (const source of ["sam_listings", "simpler", "fac"]) expect(report).toContain(`| ${source} | none | none | none | none | none | not run: key not set |`);
+    const rows = keyedSourceRows({ sam: "sam-key-value-123", simpler: "simpler-key-value-456", fac: "fac-key-value-789" }, [{ name: "SAM.gov listing page", result: "pass", detail: "ok" }]);
+    const text = renderReport({ ...run, sources: rows });
+    for (const k of ["sam-key-value-123", "simpler-key-value-456", "fac-key-value-789"]) expect(text).not.toContain(k);
+    expect(rows.map((r: SourceRow) => `${r.source}:${r.result}`)).toEqual(["sam_listings:pass", "simpler:not run", "fac:not run"]);
+    expect(rows[2]!.detail).toBe("no connector yet");
   });
 
   it("says so when no endpoint was called", () => {
@@ -293,7 +318,7 @@ describe("the superuser delete", () => {
 // fix wave C (Task 26 review Minor 2): a run whose sync named no row still says the cleanup had nothing to do
 describe("the cleanup", () => {
   it("records a pass, 'no row was named', when the sync page named no id", async () => {
-    const run: Run = { date: "2026-11-15", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, cleanup: [] };
+    const run: Run = { date: "2026-11-15", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, cleanup: [], sources: [] };
     await cleanup({ run, touched: new Map(), jobsBefore: 0, nextKey: "", step: "", tap: null, refused: [], onTap: null }, {} as never);
     expect(run.checks).toEqual([{ name: "the run removed the rows it wrote (T26-a)", result: "pass", detail: "no row was named" }]);
   });

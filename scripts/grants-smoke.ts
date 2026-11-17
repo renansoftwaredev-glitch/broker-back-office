@@ -16,6 +16,8 @@
 //    its origin before the run and what became of it. --keep skips the deletion.
 //  * Simpler.Grants.gov and SAM.gov run only when their key is set (SIMPLER_GRANTS_API_KEY, SAM_API_KEY, after .env.local), with at most
 //    3 SAM.gov API calls (10 a day without a SAM.gov role). No model is called.
+//  * Phase 3 Task 17: one small keyless query each to USAspending, NIH RePORTER and NSF Award Search through the real clients (default base
+//    URLs, one client per source), mapped and field-checked. NSF is not called while nsfDown (Friday 22:00 to Sunday 12:00, New York).
 //  * No env value is printed or written: the report is refused if it would hold a key-like value from the environment.
 // Exit: 0 when no check failed, 1 when one did (the report is written either way), 2 on a bad argument or a refusal (nothing was called).
 import { execFileSync } from "node:child_process";
@@ -27,6 +29,9 @@ import { mapDetail, mapSearchHit } from "@/lib/grants/connectors/grants-gov-lega
 import { mapDetail as mapSimplerDetail, simplerBackend } from "@/lib/grants/connectors/grants-gov-simpler";
 import type { NormalizedOpportunity, SearchOpportunity } from "@/lib/grants/connectors/normalized";
 import { mapListing } from "@/lib/grants/connectors/sam-listings";
+import { nihReporter } from "@/lib/grants/awards/nih-reporter";
+import { nsfAwards, nsfDown } from "@/lib/grants/awards/nsf-awards";
+import { usaspending } from "@/lib/grants/awards/usaspending";
 import type { Admin } from "@/lib/grants/jobs/queue";
 import { syncGrantsGov } from "@/lib/grants/jobs/sync-grants-gov";
 import { isLocalUrl, localServiceClient } from "./shared";
@@ -38,7 +43,9 @@ const SAM = "https://api.sam.gov";
 // The call grants.gov's record page makes for a numeric id (its own script, Task 15 report): the page itself is a shell that answers 200
 const DETAILS = "https://apply07.grants.gov/grantsws/rest/opportunity/details";
 const UA = { "User-Agent": "TrifectaCRM-grants/1.0" };
-const GRANTS_OVERRIDES = ["GRANTS_GOV_BASE_URL", "SIMPLER_GRANTS_BASE_URL", "SAM_BASE_URL"] as const;
+const GRANTS_OVERRIDES = ["GRANTS_GOV_BASE_URL", "SIMPLER_GRANTS_BASE_URL", "SAM_BASE_URL", "USASPENDING_BASE_URL", "NIH_REPORTER_BASE_URL", "NSF_AWARDS_BASE_URL"] as const;
+// Generic queries confirmed live 2026-11-16 (the Task 11 and 12 fixtures): Assistance Listing 47.084 (NSF), NIH core project R41AI188982, NSF award 2550729
+const AWARD_QUERY = { listing: "47.084", nih: "R41AI188982", nsf: "2550729" } as const;
 // Task 15 review Minors 2 and 3: a posted hit whose search closeDate was "" (tests/fixtures/grants/grants-gov/search2-posted-page2.json)
 const EMPTY_CLOSE = { id: "103313", number: "NOAA-OAR-CPO-2012-2003041" };
 const FIVE_MINUTES = 5 * 60_000;
@@ -51,6 +58,9 @@ const ALLOWED: readonly (readonly [string, RegExp])[] = [
   [SIMPLER, /^\/v1\/opportunities\/(search|\d{1,12})$/],
   [SAM, /^\/assistance-listings\/v1\/search$/],
   ["https://sam.gov", /^\/fal\/[0-9A-Za-z-]{8,64}\/view$/],
+  ["https://api.usaspending.gov", /^\/api\/v2\/(search\/spending_by_award\/|awards\/ASST_[A-Za-z0-9_.-]{1,200}\/)$/],
+  ["https://api.reporter.nih.gov", /^\/v2\/projects\/search$/],
+  ["https://api.nsf.gov", /^\/services\/v1\/awards\.json$/],
 ];
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -58,8 +68,12 @@ export type Check = { name: string; result: "pass" | "fail" | "not run" | "owed"
 export type Call = { step: string; method: string; endpoint: string; at: string; status: number | string };
 export type Coverage = { id: string; from: string; present: string[]; missing: string[] };
 export type Cleanup = { source_id: string; before: string | null; outcome: string };
+export type SourceRow = {
+  source: string; endpoint: string; at: string; status: number | string; present: string[]; missing: string[]; result: "pass" | "fail" | "not run"; detail: string;
+};
 export type Run = {
   date: string; startedAt: string; finishedAt: string; checks: Check[]; calls: Call[]; coverage: Coverage[]; notes: string[]; keep: boolean; cleanup: Cleanup[];
+  sources: SourceRow[];
 };
 export type SyncRow = { source_id: string; data_origin: string; retrieved_from: string | null; retrieved_at: string };
 export type RowState = { data_origin: string; retrieved_at: string };
@@ -168,6 +182,25 @@ export function cleanupOutcomes(written: readonly { id: number; source_id: strin
   }));
 }
 
+/**
+ * The keyed sources' rows (sam_listings, simpler, fac). No key: "not run: key not set", nothing called. A key is only ever tested for presence.
+ * With a key, the row takes its result from the checks that ran under the source's name; fac has no connector yet, so it never runs.
+ */
+export function keyedSourceRows(keys: { sam: string | null; simpler: string | null; fac: string | null }, checks: readonly Check[]): SourceRow[] {
+  const none = { endpoint: "none", at: "none", status: "none" as const, present: [], missing: [] };
+  const from = (source: string, key: string | null, prefix: string, origin: string): SourceRow => {
+    if (!key) return { source, ...none, result: "not run", detail: "key not set" };
+    const own = checks.filter((c) => c.name.startsWith(prefix) && c.result !== "not run");
+    return { source, ...none, endpoint: origin, at: "see Endpoints called", result: own.length === 0 ? "not run" : own.some((c) => c.result === "fail") ? "fail" : "pass",
+      detail: own.length === 0 ? "no check ran" : `${own.length} checks` };
+  };
+  return [
+    from("sam_listings", keys.sam, "SAM.gov", SAM),
+    from("simpler", keys.simpler, "Simpler", SIMPLER),
+    { source: "fac", ...none, result: "not run", detail: keys.fac ? "no connector yet" : "key not set" },
+  ];
+}
+
 const cell = (s: string | number): string => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 const row = (cells: (string | number)[]): string => `| ${cells.map(cell).join(" | ")} |`;
 
@@ -191,6 +224,13 @@ export function renderReport(run: Run): string {
     row(["#", "Check", "Result", "Detail"]),
     row(["---", "---", "---", "---"]),
     ...run.checks.map((c, i) => row([i + 1, c.name, result(c), c.result === "not run" ? "" : c.detail])),
+    "",
+    "## New award and listing sources",
+    "",
+    row(["Source", "Endpoint", "Time (UTC)", "HTTP", "Fields present", "Missing", "Result"]),
+    row(["---", "---", "---", "---", "---", "---", "---"]),
+    ...run.sources.map((s) => row([s.source, s.endpoint, s.at, s.status, s.present.join(", ") || "none", s.missing.join(", ") || "none",
+      s.result === "fail" ? `FAIL: ${s.detail}` : s.result === "not run" ? `not run: ${s.detail}` : "pass"])),
     "",
     "## Endpoints called",
     "",
@@ -548,9 +588,64 @@ async function smoke(ctx: Ctx, admin: Admin, keys: { simpler: string | null; sam
     }
   }
 
+  // 7b. The keyless award sources (Phase 3 Task 17): one small query each, through the real clients, one client per source
+  await awardSources(ctx);
+  run.sources.push(...keyedSourceRows({ ...keys, fac: keyOf(process.env, "FAC_API_KEY") }, run.checks));
+
   // 8. The guard's own record: nothing outside the list was asked for, and so no attachment file
   check("no attachment and no address outside the list was requested", ctx.refused.length === 0 && !run.calls.some((c) => c.endpoint.includes("/att/download/")),
     ctx.refused.length > 0 ? `refused: ${ctx.refused.join(", ")}` : `${run.calls.length} calls, all on the list`);
+}
+
+// The federal fiscal year before this one: a closed year, so the list is stable
+const lastFiscalYear = (now: Date): number => now.getUTCFullYear() + (now.getUTCMonth() >= 9 ? 1 : 0) - 1;
+
+async function awardSources(ctx: Ctx): Promise<void> {
+  const { run } = ctx;
+  const deadline = () => Date.now() + TIMEOUT_MS * 2;
+  // One source, one query; the guard logs the call, and `at` and the HTTP status are those of the last call the client made
+  const one = async <T extends object>(source: string, label: string, query: () => Promise<T | null>, ok: (r: T) => string | null, keys: readonly string[], skip?: string) => {
+    const name = `${source}: ${label}`;
+    if (skip) {
+      run.checks.push({ name, result: "not run", detail: skip });
+      run.sources.push({ source, endpoint: "none", at: "none", status: "none", present: [], missing: [], result: "not run", detail: skip });
+      return;
+    }
+    ctx.step = name;
+    const before = run.calls.length;
+    let record: T | null = null;
+    let problem: string | null = null;
+    try {
+      record = await query();
+      problem = record === null ? "no record came back" : ok(record);
+    } catch (error) {
+      problem = error instanceof Error && "code" in error ? String((error as { code: unknown }).code) : messageOf(error); // a ProviderError's code, never its text
+    }
+    const last = run.calls.slice(before).at(-1);
+    const cov = fieldCoverage((record ?? {}) as Record<string, unknown>, keys);
+    run.checks.push({ name, result: problem === null ? "pass" : "fail", detail: problem ?? `${cov.present.length} of ${keys.length} fields stated` });
+    run.sources.push({ source, endpoint: last?.endpoint ?? "none", at: last?.at ?? "none", status: last?.status ?? "none", present: cov.present, missing: cov.missing,
+      result: problem === null ? "pass" : "fail", detail: problem ?? "" });
+    if (record) run.coverage.push({ id: label, from: source, ...cov });
+  };
+  const awardKeys = ["source_id", "award_number", "opportunity_number", "awarding_agency", "awarding_sub_agency", "assistance_listings", "recipient_name", "recipient_uei",
+    "recipient_state", "recipient_city", "place_state", "recipient_classes", "title", "amount_obligated_cents", "amount_total_cents", "fiscal_year", "award_date", "start_date",
+    "end_date", "award_type", "official_url", "source_updated_at"];
+  const year = lastFiscalYear(new Date());
+  let off = 0;
+  let count = 0;
+  await one("usaspending", `listing ${AWARD_QUERY.listing}, fiscal year ${year}, page 1`, async () => {
+    const page = await usaspending().list(AWARD_QUERY.listing, 1, [year], deadline());
+    count = page.records.length;
+    off = page.records.filter((r) => !r.assistance_listings.includes(AWARD_QUERY.listing)).length;
+    if (page.skipped > 0) run.notes.push(`USAspending: ${page.skipped} of ${count + page.skipped} rows did not map.`);
+    return page.records[0] ?? null;
+  }, (r) => (off === 0 && r.award_number ? null : `${off} of ${count} records are not on listing ${AWARD_QUERY.listing}, or the first has no award number`), awardKeys);
+  await one("nih_reporter", `project ${AWARD_QUERY.nih}`, () => nihReporter().byProjectNumber(AWARD_QUERY.nih, deadline()),
+    (r) => (r.activity_code ? null : "no activity_code"), ["activity_code", "keywords"]);
+  await one("nsf_awards", `award ${AWARD_QUERY.nsf}`, () => nsfAwards().byId(AWARD_QUERY.nsf, deadline()),
+    (r) => (r.program_element ? null : "no program_element"), ["program_element", "amount_total_cents"],
+    nsfDown(new Date()) ? "NSF Award Search is down for maintenance" : undefined);
 }
 
 /**
@@ -637,7 +732,7 @@ async function main(): Promise<number> {
   const secrets = secretValues(env);
   const startedAt = new Date().toISOString();
   const ctx: Ctx = {
-    run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [], keep: args.keep === true, cleanup: [] },
+    run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [], keep: args.keep === true, cleanup: [], sources: [] },
     step: "start", tap: null, refused: [], onTap: null, touched: new Map(), jobsBefore: 0, nextKey: "",
   };
   guardFetch(ctx, new URL(env.NEXT_PUBLIC_SUPABASE_URL!).origin);
@@ -660,7 +755,7 @@ async function main(): Promise<number> {
   ctx.run.finishedAt = new Date().toISOString();
   const report = renderReport(ctx.run);
   assertNoSecrets(report, secrets);
-  const file = `docs/grants/smoke/${ctx.run.date}.md`;
+  const file = `docs/grants/smoke/${ctx.run.date}-phase-3.md`;
   mkdirSync("docs/grants/smoke", { recursive: true });
   writeFileSync(file, report);
   const failed = ctx.run.checks.filter((c) => c.result === "fail").length;
