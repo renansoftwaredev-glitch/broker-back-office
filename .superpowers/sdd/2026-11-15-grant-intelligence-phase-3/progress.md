@@ -221,3 +221,25 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Minor 2 (coverage): two tests move to Task 16. One checks GR048 for disclosure text on a limiting link-only rule. The other checks approval of a pending stored-text rule whose item has since become link-only.
   - Carry to Task 17 or 18: the hosted collation check also covers the ctype-dependent `[:alnum:]` boundaries in `grant_ai_quote_in`.
 - Task 15: complete (23152296, 24c8e579)
+- Task 16: BASE a89b9d93; implementer a2e6d8deb690c59c3 (opus) dispatched with task-16-carries.md.
+- Controller fix: the pgtap-guard unit test had failed on grants_p3_patterns.test.sql since Task 14 (99d9df6a). Extra deletes sat inside the agencies guard, and the Task 14 runs missed it because they ran tests/unit/grants and not the whole unit suite. They move to a second guarded block. Results: the guard unit test passes 273/273, and the patterns pgTAP file passes 27/27. Lesson: every task's unit run is the full `tests/unit`, as Task 13b's brief already says.
+- Task 16 implementer: 57bf8367 (DONE_WITH_CONCERNS).
+  - Tests: e2e 6/6 new, 32/32 with neighbours at 1 worker; test:db 272 files, 14,530 tests; integration grants 109/109; unit 11,666/11,669 (2 P5 baselines, plus pgtap-guard, fixed in c9ac988f); typecheck and lint clean.
+- Task 16 review (opus): spec ✅, quality approved, no Critical or Important, 8 Minor (task-16-review.md).
+- Ruling T16-a: the three departures are accepted.
+  - The supersede notice says "replaced", because supersede approves the new rule at once.
+  - The quote check uses `grant_knowledge_allows(item,'quote')`.
+  - `aiLimitWords` takes a third argument, `clientId`.
+- Ruling T16-b: fix round 1 takes M1, M2, M4, M5, M6, M8 and part of M7.
+  - M7 part: tests for the 30-day and already-syncing skip and for GR029 with no approved source; queued test jobs are deleted right after their assertion.
+  - Why: wrong or dead-end words and a second primary button hurt a non-expert operator; each fix is small.
+  - If wrong: one more round of polish.
+- Carry to Task 26:
+  - M3: "No research yet." depends on a built profile.
+  - The reserve figure in the start dialog (after Task 20's batchReserve).
+  - e2e for Replace this rule and for the page's AI limit notice.
+- Task 16 fix round 1: c300a92d (DONE). Tests: research e2e 6/6 alone; integration 109/109; full test:db 273 files, 14,537 tests; full unit 11,679/11,681 (2 P5 baselines); typecheck and lint clean. Concern parked: usaspending.ts, knowledge/search.ts and grant-knowledge.ts keep their own copy of the listing pattern (backlog, final review).
+- Task 16 re-review (sonnet): all findings addressed, no new Critical or Important (task-16-rereview.md).
+- Task 16: complete (57bf8367, c300a92d)
+- Ruling T17-a: Task 17 runs the project's own `scripts/grants-smoke.ts`, which loads `.env.local` itself through `process.loadEnvFile`. Its guards refuse any non-local target and any report that would hold a key-like value. The implementer must not read `.env.local`, must not change or copy that loading line, and must print no environment value. Why: the 2026-11-16 smoke run used this tool, and spec §17.6 names it. If wrong, the cost is the same exposure as that run, with no values printed.
+- Carry to Gate 18 (controller): a merge-notes item for the hosted database. Read `datcollate`, `datctype` and `datlocprovider`, then run the fold, whitespace and `[:alnum:]` boundary pgTAP cases there before relying on quote checks (T15-g, re-review of Task 15).
