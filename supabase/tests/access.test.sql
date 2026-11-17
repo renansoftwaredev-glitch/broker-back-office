@@ -351,6 +351,11 @@ insert into grant_application_events (client_id, workspace_id, application_id, t
 insert into grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash,
                                       engine_version, trigger, checked_at)
   select client_id, workspace_id, id, opportunity_id, 'needs_verification', 'open', 'h1', 'grants-eligibility-1', 'manual', now() from grant_applications;
+-- Phase 5
+-- Task 2: a milestone on each client's first application, on one of its tasks (written by grant_milestone_add and grant_milestone_plan only)
+insert into grant_milestones (client_id, workspace_id, application_id, task_id, kind, due_tz, test_data)
+  select distinct on (a.client_id) a.client_id, a.workspace_id, a.id, t.id, 'internal', 'UTC', false
+  from grant_applications a join tasks t on t.client_id = a.client_id order by a.client_id, a.id, t.id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

@@ -9,7 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { setApplicationLead } from "@/lib/actions/grant-ops";
+import { addMilestone, planMilestones, setApplicationLead } from "@/lib/actions/grant-ops";
 import { failure, fake } from "./fake-supabase";
 
 const LEAD = "44444444-4444-4444-4444-444444444444";
@@ -47,4 +47,43 @@ test("setApplicationLead: a lead set returns the application", async () => {
   fake.ok("rpc.grant_application_lead_set", null);
   expect(await setApplicationLead({ applicationId: 5, userId: LEAD })).toEqual({ ok: true, data: { application_id: 5 } });
   expect(fake.all("rpc.grant_application_lead_set")[0]?.payload).toEqual({ p_application_id: 5, p_user_id: LEAD });
+});
+
+// Task 2: addMilestone and planMilestones
+const MILESTONE = { applicationId: 5, kind: "client_documents" as const, dueAt: "2027-01-10T22:00:00Z", dueTz: "America/New_York", assigneeId: LEAD };
+
+test("addMilestone: a kind outside the list or a time without its offset is refused before any query", async () => {
+  expect(await addMilestone({ ...MILESTONE, kind: "party" as never, dueAt: "2027-01-10T22:00" })).toMatchObject({
+    ok: false,
+    fieldErrors: { kind: expect.any(String), dueAt: expect.any(String) },
+  });
+  expect(fake.all("rpc.grant_milestone_add")).toHaveLength(0);
+});
+
+test("addMilestone: sends the trimmed label (none when blank) and returns the milestone", async () => {
+  fake.ok("rpc.grant_milestone_add", 41);
+  expect(await addMilestone({ ...MILESTONE, label: "  Bank letters " })).toEqual({ ok: true, data: { milestone_id: 41 } });
+  expect(await addMilestone({ ...MILESTONE, label: "  " })).toEqual({ ok: true, data: { milestone_id: 41 } });
+  expect(fake.all("rpc.grant_milestone_add").map((c) => c.payload)).toEqual([
+    { p_application_id: 5, p_kind: "client_documents", p_due_at: "2027-01-10T22:00:00Z", p_due_tz: "America/New_York", p_assignee: LEAD, p_label: "Bank letters" },
+    { p_application_id: 5, p_kind: "client_documents", p_due_at: "2027-01-10T22:00:00Z", p_due_tz: "America/New_York", p_assignee: LEAD, p_label: undefined },
+  ]);
+});
+
+test("addMilestone and planMilestones: each refusal is said in its words", async () => {
+  fake.fail("rpc.grant_milestone_add", failure("GR501", "any text"));
+  expect(await addMilestone(MILESTONE)).toEqual({ ok: false, error: CODE_MESSAGES.GR501 });
+  fake.fail("rpc.grant_milestone_add", failure("22023", "raw"));
+  expect(await addMilestone(MILESTONE)).toEqual({ ok: false, error: expect.stringContaining("no primary contact") });
+  fake.fail("rpc.grant_milestone_plan", failure("GR502", "raw"));
+  expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR502 });
+  fake.fail("rpc.grant_milestone_plan", failure("22023", "raw"));
+  expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: expect.stringContaining("no primary contact") });
+  fake.fail("rpc.grant_milestone_plan", failure("42501", "raw"));
+  expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: expect.stringContaining("was not found") });
+});
+
+test("planMilestones: returns what it made and what was too late", async () => {
+  fake.ok("rpc.grant_milestone_plan", { made: [3, 4], too_late: ["client_documents", "internal"] });
+  expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: true, data: { made: [3, 4], too_late: ["client_documents", "internal"] } });
 });

@@ -2171,6 +2171,38 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_milestones": {
+                  Row: {
+                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"due_tz": string,"id": number,"kind": string,"label": string | null,"offset_days": number | null,"planned_from_close_at": string | null,"task_id": number,"test_data": boolean,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"due_tz": string,"id"?: never,"kind": string,"label"?: string | null,"offset_days"?: number | null,"planned_from_close_at"?: string | null,"task_id": number,"test_data": boolean,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"due_tz"?: string,"id"?: never,"kind"?: string,"label"?: string | null,"offset_days"?: number | null,"planned_from_close_at"?: string | null,"task_id"?: number,"test_data"?: boolean,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_milestones_client_id_task_id_fkey"
+      columns: ["client_id","task_id"]
+isOneToOne: true
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_milestones_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_milestones_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_opportunities": {
                   Row: {
                     "activities": string | null,"additional_info_url": string | null,"applicant_codes": (string)[],"archive_date": string | null,"assistance_listings": (string)[],"attachments": NonNullable<Json>,"award_ceiling_cents": number | null,"award_floor_cents": number | null,"backend": string | null,"close_at": string | null,"close_date": string | null,"close_date_text": string | null,"close_time_basis": string,"close_tz": string | null,"content_hash": string,"cost_sharing": boolean | null,"created_at": string,"created_by": string | null,"data_origin": string,"description": string | null,"detail_retrieved_at": string | null,"eligibility_text": string | null,"expected_awards": number | null,"funder_code": string | null,"funder_name": string | null,"id": number,"instruments": (string)[],"is_grant": boolean | null,"last_verified_at": string | null,"locations": (string)[] | null,"official_url": string,"open_date": string | null,"opportunity_number": string | null,"owner_agency_id": number | null,"raw": Json | null,"recheck_due": string | null,"record_type": string,"retrieved_at": string,"retrieved_from": string | null,"review_note": string | null,"review_state": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"rolling": boolean,"search": unknown,"simpler_id": string | null,"source_id": string,"source_key": string,"source_status": string,"source_updated_at": string | null,"submission_text": string | null,"title": string,"total_funding_cents": number | null,"updated_at": string
@@ -6249,6 +6281,12 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_workspace_id"?: number }; Returns: {
               "application_id": number,"claim": string,"created_at": string,"created_by": string,"fact_id": number,"requirement_id": number,"requirement_text": string,"title": string,"workspace_id": number
             }[]
+                           },
+"grant_milestone_add":
+{ Args: { "p_application_id": number,"p_assignee": string,"p_due_at": string,"p_due_tz": string,"p_kind": string,"p_label"?: string }; Returns: number
+                           },
+"grant_milestone_plan":
+{ Args: { "p_application_id": number }; Returns: Json
                            },
 "grant_opportunity_add_staff":
 { Args: { "p": Json }; Returns: number

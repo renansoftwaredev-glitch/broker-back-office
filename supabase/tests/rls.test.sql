@@ -382,6 +382,11 @@ insert into grant_eligibility_checks (client_id, workspace_id, application_id, o
 insert into grant_eligibility_findings (workspace_id, check_id, kind, outcome, severity, requirement_text, citation_url, explanation)
   select workspace_id, id, 'review', 'unknown', 'hard', 'A review', 'https://grants.gov/search-results-detail/1', 'Not reviewed yet'
   from grant_eligibility_checks;
+-- Phase 5
+-- Task 2: a milestone on each client's first application, on one of its tasks (written by grant_milestone_add and grant_milestone_plan only)
+insert into grant_milestones (client_id, workspace_id, application_id, task_id, kind, due_tz, test_data)
+  select distinct on (a.client_id) a.client_id, a.workspace_id, a.id, t.id, 'internal', 'UTC', false
+  from grant_applications a join tasks t on t.client_id = a.client_id order by a.client_id, a.id, t.id;
 
 create temp table fx as
 select
@@ -721,6 +726,8 @@ select is(
                                  'grant_requirement_reviews', -- grants Task 13: written by the service role and the grant_opportunity_* and grant_requirement_* functions only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
+                                 -- Phase 5
+                                 'grant_milestones', -- Task 2: written by grant_milestone_add and grant_milestone_plan only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
