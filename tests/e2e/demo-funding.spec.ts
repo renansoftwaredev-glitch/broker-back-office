@@ -288,7 +288,9 @@ test.describe("the funding demo, screen by screen", () => {
   test("the 10/10 walk-through's set: three lenders you work with, consent, the funded, closed and declined files", async ({ page }) => {
     test.setTimeout(120_000);
     const one = <T>(query: string) => localQuery<T>(query)[0]!;
-    const today = one<{ d: string }>(`select private.client_today(${clientId})::text as d`).d;
+    // C583: the seed dates the set from its own day (the client's calendar on the day demo:seed made the client), so the checks read that
+    // day, never today: a demo seeded yesterday still shows 70 business days back from its seed day
+    const seeded = one<{ d: string }>(`select (created_at at time zone timezone)::date::text as d from public.clients where id = ${clientId}`).d;
     // step 5: three lenders you work with take term loans, each with an active agreement and its requirements
     expect(
       localQuery(`select l.name from public.lenders l where l.client_id = ${clientId} and l.status = 'active'
@@ -302,10 +304,10 @@ test.describe("the funding demo, screen by screen", () => {
       const consent = `select count(*)::int as n from public.consents where client_id = ${clientId} and contact_id = ${d.contact_id} and channel = 'email' and purpose = 'marketing' and status = 'granted'`;
       expect(one<{ n: number }>(consent).n).toBe(1);
     }
-    // step 9: funded 70 business days back (the client's calendar, holidays out) on a daily-payment offer; our funding's row with its
-    // payment and payback, which renewals read; the fee agreement in force and its fee line billed and paid
+    // step 9: funded 70 business days before the seed's day (the client's calendar, holidays out) on a daily-payment offer; our funding's row
+    // with its payment and payback, which renewals read; the fee agreement in force and its fee line billed and paid
     expect(
-      one(`select o.status, private.business_days_between((o.custom ->> 'funded_on')::date, private.client_today(o.client_id)) as days,
+      one(`select o.status, private.business_days_between((o.custom ->> 'funded_on')::date, '${seeded}'::date) as days,
           f.payment_every as every, f.payment_cents > 0 and f.total_repayment_cents > f.amount_cents as figures,
           a.payment_every as ours, a.payment_cents = f.payment_cents and a.payback_cents = f.total_repayment_cents as same,
           private.authorization_in_force(o.client_id, o.contact_id, 'fee_terms', '{"agreement_version": 1}') is not null as agreement, x.status as fee
@@ -315,7 +317,7 @@ test.describe("the funding demo, screen by screen", () => {
         join public.deal_fees x on x.client_id = o.client_id and x.opportunity_id = o.id
         where o.id = ${funded!.id}`),
     ).toEqual({ status: "won", days: 70, every: "daily", figures: true, ours: "daily", same: true, agreement: true, fee: "paid" });
-    // step 10: closed 60 days ago after going to 2 lenders under the agreement; its watch open, the midway check due today
+    // step 10: closed 60 days before the seed's day after going to 2 lenders under the agreement; its watch open, the midway check due that day
     expect(
       one(`select o.status, w.starts_on::text as starts, w.ends_on::text as ends, w.mid_done_on,
           (select count(*)::int from private.funding_watch_lenders(o.client_id, o.id)) as lenders,
@@ -324,7 +326,7 @@ test.describe("the funding demo, screen by screen", () => {
         join public.funding_watches w on w.client_id = o.client_id and w.opportunity_id = o.id and w.outcome is null and w.cancelled_on is null
         join public.tasks t on t.client_id = o.client_id and t.id = w.mid_task_id
         where o.id = ${closed!.id}`),
-    ).toEqual({ status: "lost", starts: addDays(today, -60), ends: addDays(today, 60), mid_done_on: null, lenders: 2, mid_due: today, mid_open: true });
+    ).toEqual({ status: "lost", starts: addDays(seeded, -60), ends: addDays(seeded, 60), mid_done_on: null, lenders: 2, mid_due: seeded, mid_open: true });
     // steps 8 and 11: every lender it went to declined it, and it closed at Declined by All, with no watch
     expect(
       one(`select o.status, s.key as stage, (select array_agg(distinct x.status) from public.submissions x where x.opportunity_id = o.id) as sends,
@@ -332,13 +334,14 @@ test.describe("the funding demo, screen by screen", () => {
           (select count(*)::int from public.funding_watches w where w.opportunity_id = o.id) as watches
         from public.opportunities o join public.pipeline_stages s on s.id = o.stage_id where o.id = ${declined!.id}`),
     ).toEqual({ status: "lost", stage: "declined_by_all", sends: ["declined"], sent: 3, watches: 0 });
-    // as the co-owner reads them: Funding HQ's watch row with the check due today, and the declined file's growth card with its steps
+    // as the co-owner reads them: Funding HQ's watch row with the check due on the seed's day ("was due" once that day has passed), and the
+    // declined file's growth card with its steps
     const business = (id: number) => one<{ name: string }>(`select co.name from public.opportunities o join public.companies co on co.id = o.company_id where o.id = ${id}`).name;
     await loginWithMfa(page, admin);
     await page.goto(`/clients/${clientId}/funding`);
     await hydrated(page);
     const row = page.getByRole("region", { name: WATCH_WORDS.title }).getByRole("listitem").filter({ hasText: business(closed!.id) });
-    await expect(row).toContainText(`Midway check due ${dayWords(today)}`);
+    await expect(row).toContainText(new RegExp(`Midway check (was )?due ${dayWords(seeded)}`));
     await page.goto(`/clients/${clientId}/opportunities/${declined!.id}`);
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 2, name: GROWTH_WORDS.title(business(declined!.id), false) })).toBeVisible();
