@@ -349,3 +349,27 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Carry to Task 23 (support check and approval): every number in an item's `value_json` (`share_pct`, `points`, `max_employees`, `amount_cents`, page limits) must appear in its quote, read with `numbersOf`. An item whose value number is missing from the quote keeps its text, but its value becomes null for a person to fill. Why: otherwise the prompt is the only guard on the numbers that eligibility and scoring use.
 - Task 20 re-review (sonnet): all findings addressed; no new Critical or Important.
 - Task 20: complete (3289c4b0, 15f6e0cd)
+- Ruling G3A-g: the Gate 3A full e2e was at 166/732 after about an hour, so it needs about 4 more. Until it ends:
+  - implementers run unit tests and their own changed pgTAP files only (each holds its transaction a few seconds; MVCC readers are not blocked);
+  - the full test:db and integration wait until the e2e ends;
+  - the controller then runs them once, for every task committed in the window, before Gate 3A closes.
+  - Why: a 4-hour hold buys nothing. If wrong, a cross-file pgTAP failure surfaces a few tasks later, and is traced with git bisect over the window.
+- Task 21: BASE eea3ba55, dispatched under G3A-g.
+- Task 21 implementer: 973145f4 (DONE_WITH_CONCERNS).
+  - Tests: pgTAP research_runs 23/23; rls and schema 112; costs 5/5; full unit 11,783 pass, 2 fail (the P5 baselines); typecheck and lint clean. Per G3A-g, no full test:db, integration or e2e. RED was shown first.
+  - Accepted: the cache rows carry no `data_origin`, because the cache key already holds `origin` (T19), so a mock answer is never served to a live run. Runs carry no `owner_agency_id`; the select policy needs the named grant to be visible instead.
+  - Carry to the task that creates `grant_briefs`: add the foreign key on `grant_research_runs.brief_id`.
+  - Carry to the job tasks (23 and 24): each run is recorded in the shared AI meter through the existing writer.
+- Task 21 review (opus): spec ✅; quality approved. No Critical or Important, 9 Minor (task-21-review.md).
+- Ruling T21-a: a short fix round takes three Minors.
+  - `application_id` gets a composite key on `(workspace_id, id)`, as `grant_ai_runs` has.
+  - The run writer refuses a missing cost field (22023) instead of recording 0.
+  - The run writer refuses a run whose grant is another agency's private grant.
+  - Why: a silent zero under-counts money, and a run that drops out of the client's view breaks the cost total. Each fix is one check.
+  - The other six Minors are parked in task-21-review.md, for the final review.
+- Carry to the window's end (G3A-g): the Sources e2e and axe, and an `impeccable` look at the cost section.
+- Task 21 fix round 1: 9692c71c.
+  - Tests: RED, 4 new pgTAP cases failed first. GREEN, 27/27 on a scratchpad copy. The committed file could not run during the e2e window: the e2e seed's 5-year authorization guard refuses the file's own `delete from public.agencies`. Full unit 11,783 pass, 2 fail (the P5 baselines); typecheck and lint clean.
+  - Controller re-review: the 38-line migration holds the composite key, the number check on cost and the private-grant refusal. It keeps the same definer, `search_path ''`, revokes and grants. Addressed.
+- Correction to G3A-g: while the gate e2e has seeded the stack, no committed pgTAP file can run on it, because the authorization retention guard blocks the agencies delete. Tasks in the window are therefore verified by unit tests and scratch copies only. The controller runs every committed pgTAP file in the full test:db after the e2e (with a local `supabase db reset` first if the seed still blocks it). No new DB task starts until then; the e2e is at 327/732 and needs about one more hour.
+- Task 21: complete (973145f4, 9692c71c). Its committed pgTAP file joins the post-window full test:db.
