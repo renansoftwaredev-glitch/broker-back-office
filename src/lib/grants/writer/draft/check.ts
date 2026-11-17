@@ -66,7 +66,14 @@ for (const [w, d] of [["half", 2], ["halves", 2], ["third", 3], ["quarter", 4], 
 }
 for (const [w, c] of [["a", "a"], ["an", "a"], ["and", "and"]] as const) CLASSES.set(w, [c, 1]);
 const VAGUE = new Set(["most", "majority", "few", "several", "many", "numerous"]); // read as words: the cite must write the same one
-const ORDINALS = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|(?:thir|four|fif|six|seven|eigh|nine)teenth|(?:twen|thir|for|fif|six|seven|eigh|nine)tieth|hundredth|thousandth|millionth|billionth";
+// ruling T8-d: an ordinal word is an ordinal, like 21st ("the third year" is not "the fourth year")
+const ORDINAL_VALUES = new Map<string, number>([
+  ..."first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth"
+    .split(" ").map((w, i) => [w, i + 1] as const),
+  ..."thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth".split(" ").map((w, i) => [w, 30 + i * 10] as const),
+  ["hundredth", 1e2], ["thousandth", 1e3], ["millionth", 1e6], ["billionth", 1e9],
+]);
+const ORDINALS = [...ORDINAL_VALUES.keys()].join("|");
 const ORDINAL_WORDS = new RegExp(`^(?:${ORDINALS})$`);
 const FRACTIONS: Record<string, number> = { "½": 1 / 2, "¼": 1 / 4, "¾": 3 / 4, "⅓": 1 / 3, "⅔": 2 / 3 };
 const GLUED: Record<string, number> = { k: 1e3, m: 1e6, mm: 1e6, mn: 1e6, b: 1e9, bn: 1e9, t: 1e12, tn: 1e12 }; // letters right after digits
@@ -191,6 +198,7 @@ function readNumbers(source: string, names: readonly string[], cite: boolean): {
         (c === "vague" && (next === "hundred" || next === "scale" || next === "dozen" || next === "plural"));
       if (!starts) {
         if (VAGUE.has(x.lower)) nums.push({ type: "vague", value: x.lower, qualifier: null, written: x.text });
+        else if (ORDINAL_VALUES.has(x.lower)) nums.push({ type: "ordinal", value: ORDINAL_VALUES.get(x.lower)!, qualifier: qualifierBefore(text, x.at), written: x.text });
         i++;
         continue;
       }
@@ -209,6 +217,8 @@ function readNumbers(source: string, names: readonly string[], cite: boolean): {
     } else {
       if (x.kind === "odd") nums.push({ type: "unread", value: x.text, qualifier: null, written: x.text });
       else if (x.kind === "word" && VAGUE.has(x.lower)) nums.push({ type: "vague", value: x.lower, qualifier: null, written: x.text });
+      else if (x.kind === "word" && ORDINAL_VALUES.has(x.lower))
+        nums.push({ type: "ordinal", value: ORDINAL_VALUES.get(x.lower)!, qualifier: qualifierBefore(text, x.at), written: x.text });
       else if (x.kind === "word" && /^\p{Lu}/u.test(x.text) && MONTH_WORD.test(x.text))
         nums.push({ type: "month", value: monthNo(x.text), qualifier: null, written: x.text }); // "may" is a verb; "May" is a month
       i++;
@@ -336,7 +346,8 @@ function problems(s: Sentence, byKey: Map<string, Ref>, citeNums: (r: Ref) => Nu
   const { nums, rest } = readNumbers(s.text, ctx.names, false);
   if (s.kind === "fact" || s.kind === "plan") {
     const sources = backing.map(citeNums);
-    flag("number_untraced", nums.filter((q) => !traced(q, sources, lines, ctx.budgetTotals)).map((q) => q.written),
+    // ruling T8-d: a plan sentence's ordinals ("in its fourth year") may stand untraced; the client checks every plan sentence (§16.4)
+    flag("number_untraced", nums.filter((q) => !(s.kind === "plan" && q.type === "ordinal") && !traced(q, sources, lines, ctx.budgetTotals)).map((q) => q.written),
       "Not in the cited sources as the same kind of number (count, amount, percentage, year or date), with the same qualifier");
     flag("name_untraced", namesIn(s.text).filter((n) => ![...backing.map((r) => r.text), ...ctx.names].some((t) => holds(t, n))),
       "Not in the cited sources or the names of the grant, the funder and the applicant");
