@@ -1,22 +1,42 @@
--- Grant writer Phase 4 Task 1 (spec §5.5, §7.4; contract §11; ruling T1-a): the closed lists that gain the writer's values, and the
--- writing runs.
---  * grant_jobs.kind: Phase 3's full list (20261115000200_grants_lists.sql), its held watch_page, and the writer's four kinds.
---  * grant_documents.kind: Phase 1's nine kinds, Phase 3's reviewer_feedback (its Task 39) and platform_export, the stored client package
---    (Phase 5 C-6). Neither is on the upload form's list (GRANT_DOC_KINDS, T1-a).
+-- Grant writer Phase 4 Task 1 (spec §5.5, §7.4; contract §11; rulings T1-a, T1-b): the closed lists that gain the writer's values, and
+-- the writing runs.
+--  * grant_jobs.kind: every value it holds when this runs, plus the writer's four kinds.
+--  * grant_documents.kind: every value it holds when this runs, plus platform_export, the stored client package (Phase 5 C-6). It is not
+--    on the upload form's list (GRANT_DOC_KINDS, T1-a).
 --  * grant_writing_runs: one row per Phase 4 model call (or the stop before one), read by the owners and admins of the client's agency
 --    only, as grant_ai_runs after fix wave C. proposal_id, section_id and review_id are plain columns until Tasks 4, 6 and 17 make their
 --    tables and add the keys. Only grant_writing_run_add (service role) writes.
 
 -- ---------------------------------------------------------------- the closed lists
 
-alter table public.grant_jobs drop constraint grant_jobs_kind_check;
-alter table public.grant_jobs add constraint grant_jobs_kind_check check (kind in ('sync_grants_gov', 'sync_sam', 'fetch_detail', 'extract_document',
-  'expire_facts', 'recheck', 'fetch_official_document', 'extract_section', 'infer_profile', 'build_brief', 'sync_awards', 'sync_ca_portal',
-  'watch_page', 'write_outline', 'write_section', 'build_budget', 'review_proposal'));
-
-alter table public.grant_documents drop constraint grant_documents_kind_check;
-alter table public.grant_documents add constraint grant_documents_kind_check check (kind in ('business_plan', 'financial_statement', 'project_budget',
-  'registration', 'past_application', 'award_notice', 'impact_report', 'support_letter', 'other', 'reviewer_feedback', 'platform_export'));
+-- A union of what stands, not a literal list (T1-b): values Phase 3 adds later (watch_page, reviewer_feedback) come in its own migrations,
+-- which sort before this one, so they are kept and never dropped. The values are read from the check's definition, in its order, then
+-- Phase 4's are appended; a check that reads as no values stops the migration rather than leave an empty list.
+do $$
+declare
+  r record;
+  v_def text;
+  v_list text;
+begin
+  for r in select * from (values
+      ('grant_jobs', 'grant_jobs_kind_check', array['write_outline', 'write_section', 'build_budget', 'review_proposal']),
+      ('grant_documents', 'grant_documents_kind_check', array['platform_export'])) t (tbl, con, added)
+  loop
+    select pg_get_constraintdef(c.oid) into v_def
+    from pg_constraint c where c.conrelid = ('public.' || r.tbl)::regclass and c.conname = r.con;
+    if not exists (select 1 from regexp_matches(coalesce(v_def, ''), '''([^'']+)''', 'g')) then
+      raise exception 'no values read from %', r.con;
+    end if;
+    select string_agg(quote_literal(x.v), ', ' order by x.n) into v_list
+    from (select u.v, min(u.n) as n
+          from (select m.a[1] as v, m.n from regexp_matches(v_def, '''([^'']+)''', 'g') with ordinality as m (a, n)
+                union all
+                select a.v, 1000 + a.n from unnest(r.added) with ordinality as a (v, n)) u
+          group by u.v) x;
+    execute format('alter table public.%I drop constraint %I', r.tbl, r.con);
+    execute format('alter table public.%I add constraint %I check (kind in (%s))', r.tbl, r.con, v_list);
+  end loop;
+end $$;
 
 -- ---------------------------------------------------------------- the runs
 

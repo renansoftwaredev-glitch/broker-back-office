@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(49);
+select plan(50);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -62,7 +62,13 @@ create function pg_temp.as_user(p_id text) returns void language sql as $$
 $$;
 grant execute on function pg_temp.as_user(text) to authenticated;
 
--- ---------------------------------------------------------------- grant_jobs.kind: every GrantJobKind, watch_page, nothing else
+-- ---------------------------------------------------------------- grant_jobs.kind: every GrantJobKind, nothing else (T1-b: a union of what stands)
+
+select ok((select array(select m[1] from regexp_matches(pg_get_constraintdef(c.oid), '''([^'']+)''', 'g') as m)
+           from pg_constraint c where c.conrelid = 'public.grant_jobs'::regclass and c.conname = 'grant_jobs_kind_check')
+          @> array['sync_grants_gov', 'sync_sam', 'fetch_detail', 'extract_document', 'expire_facts', 'recheck', 'fetch_official_document',
+                   'extract_section', 'infer_profile', 'build_brief', 'sync_awards', 'sync_ca_portal'],
+  'the check still holds every value of Phase 3''s Task 2 list');
 
 select lives_ok($$insert into grant_jobs (kind) values ('sync_grants_gov')$$, 'sync_grants_gov');
 select lives_ok($$insert into grant_jobs (kind) values ('sync_sam')$$, 'sync_sam');
@@ -80,10 +86,11 @@ select lives_ok($$insert into grant_jobs (kind) values ('write_outline')$$, 'wri
 select lives_ok($$insert into grant_jobs (kind) values ('write_section')$$, 'write_section');
 select lives_ok($$insert into grant_jobs (kind) values ('build_budget')$$, 'build_budget');
 select lives_ok($$insert into grant_jobs (kind) values ('review_proposal')$$, 'review_proposal');
-select lives_ok($$insert into grant_jobs (kind) values ('watch_page')$$, 'watch_page (Phase 3''s held kind) is in the union');
+select throws_ok($$insert into grant_jobs (kind) values ('watch_page')$$, '23514', null,
+  'watch_page is refused until Phase 3''s own migration adds it (T1-b)');
 select throws_ok($$insert into grant_jobs (kind) values ('write_everything')$$, '23514', null, 'an unknown job kind is refused');
 
--- ---------------------------------------------------------------- grant_documents.kind: every GRANT_DOC_KINDS value, reviewer_feedback, platform_export
+-- ---------------------------------------------------------------- grant_documents.kind: every GRANT_DOC_KINDS value and platform_export
 
 select lives_ok($$update grant_documents set kind = 'business_plan' where id = (select doc from fx)$$, 'business_plan');
 select lives_ok($$update grant_documents set kind = 'financial_statement' where id = (select doc from fx)$$, 'financial_statement');
@@ -94,7 +101,8 @@ select lives_ok($$update grant_documents set kind = 'award_notice' where id = (s
 select lives_ok($$update grant_documents set kind = 'impact_report' where id = (select doc from fx)$$, 'impact_report');
 select lives_ok($$update grant_documents set kind = 'support_letter' where id = (select doc from fx)$$, 'support_letter');
 select lives_ok($$update grant_documents set kind = 'other' where id = (select doc from fx)$$, 'other');
-select lives_ok($$update grant_documents set kind = 'reviewer_feedback' where id = (select doc from fx)$$, 'reviewer_feedback (Phase 3 Task 39) is in the union');
+select throws_ok($$update grant_documents set kind = 'reviewer_feedback' where id = (select doc from fx)$$, '23514', null,
+  'reviewer_feedback is refused until Phase 3''s Task 39 adds it (T1-b)');
 select lives_ok($$update grant_documents set kind = 'platform_export' where id = (select doc from fx)$$, 'platform_export');
 select throws_ok($$update grant_documents set kind = 'winning_application' where id = (select doc from fx)$$, '23514', null,
   'an unknown document kind is refused');
