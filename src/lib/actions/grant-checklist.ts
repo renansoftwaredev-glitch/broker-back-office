@@ -139,7 +139,8 @@ export async function askClientForItems(input: z.input<typeof askSchema>): Promi
       p_due_at: new Date(now + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
     });
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
-    if (error?.code === "22023") throw invalid({ itemIds: "Choose items of this application that still need a document" });
+    // fix round 1 (I1): an item already waiting on an open link is refused too
+    if (error?.code === "22023") throw invalid({ itemIds: "Choose items of this application that still need a document and are not already asked for" });
     if (error?.code === "P0002") throw fail(NO_PRIMARY_CONTACT);
     if (error) throw dbFailure(error, "ask the client");
     const link = await issueDocumentLink(scopedDb(createAdminSupabase(), clientId), linkId, expiresAt);

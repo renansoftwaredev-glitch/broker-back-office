@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(67);
+select plan(72);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -136,6 +136,9 @@ select set_config('app.grants_seed', 'on', true);
 select lives_ok($$insert into grant_package_items (client_id, workspace_id, application_id, title, kind, required, source, test_data)
                   select f, pg_temp.id('Wx'), pg_temp.id('app_fix'), 'Budget', 'budget', true, 'fixture', true from fx$$,
   'and is written with it');
+select throws_ok($$insert into grant_package_items (client_id, workspace_id, application_id, title, kind, required, source, test_data)
+                   select f, pg_temp.id('Wx'), pg_temp.id('app_fix'), 'Budget', 'budget', true, 'fixture', false from fx$$,
+  '23514', null, 'a fixture item is always test data (fix round 1, M4)');
 select set_config('app.grants_seed', '', true);
 select throws_ok($$insert into grant_package_items (client_id, workspace_id, application_id, title, kind, required, source, citation_url, test_data)
                    select f, pg_temp.id('Wx'), pg_temp.id('app'), 'Budget', 'budget', true, 'funder_research', 'https://grants.gov/x', false from fx$$,
@@ -225,6 +228,16 @@ select is((select after from audit_log where action = 'grant_package_item.reques
   jsonb_build_object('item_ids', array[pg_temp.id('r1'), pg_temp.id('r2')], 'link_id', pg_temp.id('link')), 'with the items and the link');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+-- fix round 1 (I1): a second ask (or a double click) while the link is open makes no second link
+select throws_ok($$select grant_package_request(pg_temp.id('app'), array[pg_temp.id('r2'), pg_temp.id('r3')], now() + interval '14 days',
+                                                 now() + interval '2 days')$$, '22023', null, 'asking again for an item whose link is open is refused');
+reset role;
+select is((select row((select count(*) from document_links where client_id = fx.f),
+                      (select count(*) from tasks where client_id = fx.f and title like 'Documents still missing:%'),
+                      (select request_link_id from grant_package_items where id = pg_temp.id('r2')))::text from fx),
+  row(1::bigint, 1::bigint, pg_temp.id('link'))::text, 'and leaves one link and one reminder task, the item still on the first link');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'z1', grant_package_item_add(pg_temp.id('app_z'), 'Request item z', 'form', true);
 select throws_ok($$select grant_package_request(pg_temp.id('app_z'), array[pg_temp.id('z1')], now() + interval '14 days', now() + interval '2 days')$$,
   'P0002', null, 'a workspace with no primary contact has no one to ask');
@@ -253,6 +266,11 @@ select is(pg_temp.status('s_waived'), 'waived', 'waived');
 select is(pg_temp.status('s_accepted', '2027-03-16'), 'expires_before_deadline', 'the same document, a day later deadline, expires before it');
 update document_links set revoked_at = now() where id = pg_temp.id('link');
 select is(pg_temp.status('r1'), 'missing', 'a turned-off link is no open request');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_package_request(pg_temp.id('app'), array[pg_temp.id('r1')], now() + interval '14 days', now() + interval '2 days')$$,
+  'once its link is off, the item can be asked again (fix round 1, I1)');
+reset role;
 update grant_documents set valid_until = '2027-02-28' where vault_document_id = pg_temp.id('d_x-received');
 select is(pg_temp.status('s_received'), 'expired', 'a lapsed file is expired before anyone accepts it (ruling T3-c)');
 
@@ -263,14 +281,18 @@ set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$select grant_package_item_add(pg_temp.id('app_z'), 'Budget', 'budget', true)$$, 'GR014', null, 'an archived workspace adds nothing');
 select throws_ok($$select grant_package_item_waive(pg_temp.id('z1'), 'The funder does not need this from us.')$$, 'GR014', null, 'nor waives');
+select throws_ok($$select grant_package_request(pg_temp.id('app_z'), array[pg_temp.id('z1')], now() + interval '14 days', now() + interval '2 days')$$,
+  'GR014', null, 'nor asks the client (fix round 1, M5)');
 reset role;
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 
+-- fix round 1 (M1): the items of S1's workspaces, counted as the superuser (outside S1's row-level security)
+insert into ids select 'n_s1', count(*) from grant_package_items where workspace_id in (pg_temp.id('Wx'), pg_temp.id('Wz'));
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is((select count(*) from grant_package_items), (select count(*) from grant_package_items where workspace_id in (pg_temp.id('Wx'), pg_temp.id('Wz'))),
-  'staff on the workspaces read their items');
+select ok((select count(*) from grant_package_items) = pg_temp.id('n_s1') and pg_temp.id('n_s1') > 0,
+  'staff on the workspaces read every item of them');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is((select count(*) from grant_package_items), 0::bigint, 'unassigned staff of the agency read none');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
