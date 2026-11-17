@@ -19,16 +19,16 @@ The fixed rules of P12 §1 and P3 §1 still hold. Phase 4 adds these:
 - **Every factual sentence links to its source.** A sentence that states something about the client, the funder, the grant or an award cites a verified row of the research packet. A model-written sentence that fails its check is dropped and counted. A person's sentence that fails is flagged, and a flag blocks approval.
 - **Nothing is invented to fill a gap.** Where the evidence is missing, the text holds an "Information needed" line, and that line blocks approval until it is filled.
 - **The funder's AI rule decides what the model may write.** When the rule bans AI-written text, or nobody has recorded it, the model plans, checks and reviews, and people write every sentence (P3 §8.4).
-- **Test data never becomes a submission.** A proposal built on fixture or simulated research is watermarked on every page and can never be approved for submission. The database refuses it.
-- **People approve, the client submits.** An owner or admin approves for submission. The client reviews, signs and submits. The platform never submits, signs or certifies.
+- **Test data never becomes a submission.** A proposal built on fixture or simulated research is watermarked on every page and can never be released to the client as a package. The database refuses it.
+- **People approve, the client submits.** An owner or admin releases the finished package to the client. The client's approval, the submission and the outcome are recorded by Phase 5. The platform never submits, signs or certifies.
 
 **When Phase 4 counts as done** (targets):
 - From an approved Grant Strategy Brief, staff build an application plan whose every section comes from the funder's own instructions or criteria, with limits and word budgets set by code (§9).
 - Staff draft each section with the model (where the AI rule allows) or by hand, edit it, regenerate it, run four guided edits on it, see its sources and every past version, and restore any version (§10, §11).
 - A budget holds lines in integer cents, with totals, cost share and award-range checks done by code, and a reconciliation report ties each line to the narrative (§12).
 - An independent reviewer scores the draft against the funder's published criteria, with every finding tied to a sentence and to evidence; people resolve each finding (§13).
-- Every export passes a citation and integrity check, and DOCX, PDF and submission packages are produced without any new dependency (§14, §15).
-- Each risky move is refused by the database, not only hidden: writing on a blocked packet, drafting against the AI rule, approval with gaps, flags, limit breaches, open critical findings, missing client confirmation or test data (§16).
+- Every export passes a citation and integrity check, and DOCX, PDF and the client package are produced without any new dependency (§14, §15).
+- Each risky move is refused by the database, not only hidden: writing on a blocked packet, drafting against the AI rule, approval with gaps, flags, limit breaches, open critical findings, uncovered professional points or test data (§16).
 - The evaluation sets of §19 exist, run on recorded outputs, and their labels say "draft, pending review by a grant professional".
 - Phase 4 reads Phase 3 only through CONTRACT. Until Phase 3 ships its handoff, it runs on labelled fixtures, and a fixture can never be mistaken for live research (§6).
 
@@ -42,13 +42,15 @@ The fixed rules of P12 §1 and P3 §1 still hold. Phase 4 adds these:
 | P4-4 | P3-2, P3-12 | Every model call uses `claude-opus-5-5` through `runAiStructured`, one call per job, with its own kind, `max_tokens` and timeout (§8). No tools, no web access. |
 | P4-5 | P3 §4.4.1, §18.3 | Every SQL function that saves model-written text calls `private.grant_ai_drafting_require(application_id)` (GR043, GR046). Under `strategy_outline_review_only`, review findings carry advice and never replacement text, and the budget model step does not run. |
 | P4-6 | Ponytail, P3 house rule | No new npm dependency. DOCX is written by a small OOXML writer with a ZIP writer on `node:zlib` (`deflateRawSync`, `crc32`). PDF uses the installed `@pdfme/pdf-lib` with standard fonts; a character the fonts cannot show is refused with a list, never replaced by "?" (§15.3, owner question Q1). |
-| P4-7 | P12 §1, P3 §13.3 | No function submits, signs or certifies for a client. Phase 4 ends at `ready_to_submit`. Submission records and outcomes are Phase 5. |
+| P4-7 | P12 §1, P3 §13.3, Phase 5 C-1 | No function submits, signs or certifies for a client. Phase 4 ends at `client_review` with the client package stored. The client's approval (`client_review` ↔ `ready_to_submit`), submission records and outcomes are Phase 5's. |
 | P4-8 | P3 §1, §11.1 | The reviewer's score is an "Internal practice score": points over the funder's published criteria only, never a percentage, a probability or a prediction. With no published rubric there is no score. |
-| P4-9 | Ponytail | The application's existing `stage` is the proposal's status. No second status column. Phase 4 owns the moves from `strategy_approval` to `ready_to_submit` and back (§16). |
+| P4-9 | Ponytail, Phase 5 C-1 | The application's existing `stage` is the proposal's status. No second status column. Phase 4 owns `strategy_approval` → `drafting` → `internal_review` → `client_review` on the platform track, and the moves back to `drafting` (§16). |
+| P4-10 | Phase 5 contracts v1.0 | Phase 4 adopts Phase 5's contracts C-1, C-2, C-5, C-6, C-7 and C-8 (`docs/superpowers/specs/2026-11-16-grant-platform-contracts-v1.md` on branch `claude/grant-operations-p5`), with the two small requests of CONTRACT §12. |
 | R1–R7, F1–F6, P3-0 to P3-10, C1–C3 | P12 §2, P3 §2 | All still bind, with the Phase 3 global constraints. |
 
 **Additive only.** Phase 4 adds tables, functions, routes and job kinds. Its only changes to existing objects:
 - `grant_jobs_kind_check` gains four kinds (§7.4). Phase 4 re-creates it as Phase 3's full list, `watch_page` included, plus its own.
+- `grant_documents_kind_check` and `GRANT_DOC_KINDS` gain `platform_export` (re-created as the union with Phase 3's `reviewer_feedback`, Phase 5 C-6), and one Phase 4 trigger keeps a platform export from ever being read for facts (§15.6).
 - `runAiStructured`'s kind union, `AI_MODELS`, and the max-token and timeout maps gain four kinds.
 - `CODE_MESSAGES` gains GR100 to GR120; `src/lib/audit/labels.ts` gains Phase 4's labels; `APP_ROUTES` gains Phase 4's pages; `costs.ts` gains the writing workflows.
 - The application page gains one link to the Writing page, added at the integration sync point only (§20).
@@ -75,7 +77,7 @@ workspace (one company)
 ├── budget → budget lines → budget links (line to narrative sentence)
 ├── reviews → criterion results → findings
 ├── sign-offs
-├── exports (frozen manifests; bytes rebuilt on demand)
+├── exports (frozen manifests; the client package also stored as a workspace document)
 └── writing runs (one per model call; cost)
 ```
 
@@ -101,13 +103,13 @@ Isolation rules:
   → [model] independent review per criterion, never seeing the writer's notes
   → [code] internal practice score from published weights; findings checked
   → [human] resolve findings; owner or admin passes internal review
-  → [human] client confirms facts, plans and budget; professional review or waiver
-  → [human] owner or admin approves for submission                        (live data only)
-  → [code] integrity check → DOCX, PDF, submission package
-  → the client reviews, signs and submits
+  → [human] professional review or waiver; checks by hand
+  → [code] integrity check → DOCX, PDF, client package, stored as a workspace document
+  → [human] owner or admin releases it to the client                      (live data only)
+  → [Phase 5] the client approves the package, signs and submits
 ```
 
-Code decides everything a rule can decide: sections, limits, word budgets, arithmetic, scores from weights, staleness, gates. The model plans, writes cited sentences and reviews. People confirm the plan, resolve findings, confirm with the client and approve.
+Code decides everything a rule can decide: sections, limits, word budgets, arithmetic, scores from weights, staleness, gates. The model plans, writes cited sentences and reviews. People confirm the plan, resolve findings and release the package; the client approves it in Phase 5.
 
 ### 4.3 Code layout (new)
 
@@ -227,9 +229,9 @@ Writers: `grant_review_request` (assigned staff; queues one job per criterion pl
 
 ### 5.5 Sign-offs, exports and runs
 
-**`grant_writer_signoffs`**: `proposal_id`, `kind` (`internal_review_passed`, `client_confirmed`, `professional_reviewed`, `professional_waived`, `hand_checks_done`, `submission_approved`), `person_name`, `person_role`, `told_how` (for `client_confirmed`: `in_person`, `phone`, `email`, `signed_document`), `covers jsonb` (what it covers: the points, the items, the confirmation parts of §16.4), `versions_hash`, `budget_id`, `note` (10 to 1,000 characters), `recorded_by`, `recorded_at`. A sign-off counts only while its `versions_hash` and `budget_id` equal the current ones, so any edit after a sign-off voids it on its own.
+**`grant_writer_signoffs`**: `proposal_id`, `kind` (`internal_review_passed`, `professional_reviewed`, `professional_waived`, `hand_checks_done`, `client_release_approved`), `person_name`, `person_role`, `covers jsonb` (the points or the items it covers), `versions_hash`, `budget_id`, `note` (10 to 1,000 characters), `recorded_by`, `recorded_at`. A sign-off counts only while its `versions_hash` and `budget_id` equal the current ones, so any edit after a sign-off voids it on its own.
 
-**`grant_exports`**: `proposal_id`, `purpose` (`internal_draft`, `client_review`, `submission_package`), `format` (`docx`, `pdf`, `zip`), `manifest jsonb` (the version ids, budget id, input id, sign-off ids, renderer version, the fixed timestamps), `manifest_hash`, `content_hash` (sha-256 of the bytes made at creation), `data_origin`, `created_by`. No file is stored: the bytes are rebuilt from the manifest on download and must hash to `content_hash` (§15.6). The writer `grant_export_create` refuses a `submission_package` unless the stage is `ready_to_submit` and the data is live (GR102).
+**`grant_exports`**: `proposal_id`, `purpose` (`internal_draft`, `client_package`), `format` (`docx`, `pdf`, `zip`), `manifest jsonb` (the version ids, budget id, input id, sign-off ids, renderer version, the fixed timestamps), `manifest_hash`, `content_hash` (sha-256 of the bytes made at creation), `grant_document_id` (the stored copy; `client_package` only), `data_origin`, `created_by`. Downloads rebuild the bytes from the manifest and must hash to `content_hash` (§15.6). A `client_package` is also stored once as a workspace document, so Phase 5 can register exactly those bytes as the version the client approves (Phase 5 C-2). The writer refuses a `client_package` on non-live data (GR102) and unless every release check passes (§16.1). This table, key `id`, is the target of Phase 5's `export_ref` foreign key.
 
 **`grant_writing_runs`**: one per Phase 4 model call. `client_id` (pays), `workspace_id`, `application_id`, `proposal_id`, `workflow` (`plan`, `section_write`, `section_edit`, `budget`, `review`), `section_id`, `review_id`, `prompt_version`, `model`, `input_tokens`, `output_tokens`, `cost_microcents`, `outcome` (`ok`, `refused`, `bad_output`, `http_error`, `cap_reached`, `scope_refused`), `error_code`, `dropped`. Select: owners and admins of the client's agency only (P3 §14). Writer: `grant_writing_run_add`, service role. Each run also adds to the month's `ai_usage` through `ai_usage_add` first, as P3 §6.3 orders.
 
@@ -249,9 +251,9 @@ A draft must be tied to exactly the research it was written from. The input row 
 
 - A fixture input has `data_origin = 'fixture'`, and so has its proposal and every export.
 - Every page of the Writing area shows `TestDataNote` for it. Every exported page carries "TEST DATA. NOT FOR SUBMISSION." Every exported file name starts with `TEST-DATA-`.
-- The database refuses, with GR102: moving to `ready_to_submit`, the `submission_approved` sign-off and a `submission_package` export, on any non-live proposal.
+- The database refuses, with GR102: the move to `client_review`, the `client_release_approved` sign-off and a `client_package` export, on any non-live proposal.
 - A fixture input cannot be taken through `grant_writer_input_take`, and a live input cannot be written by the seed path.
-- W8 (§19.3) walks every path to a submission package with fixture data and expects each to be refused.
+- W8 (§19.3) walks every path to a client package with fixture data and expects each to be refused.
 
 ## 7. Model work
 
@@ -296,6 +298,7 @@ Estimate, not a measurement (list prices $4 in, $20 out per million tokens): a p
 | List | Where | Change |
 |---|---|---|
 | `grant_jobs.kind` check; `GrantJobKind`; handler map | migration, `jobs/queue.ts`, `jobs/handlers.ts` | Adds `write_outline`, `write_section`, `build_budget`, `review_proposal`. The check is re-created as Phase 3's full list, `watch_page` included, plus these four; a pgTAP test asserts every `GrantJobKind` value is accepted. |
+| `grant_documents.kind` check; `GRANT_DOC_KINDS` | migration, `src/lib/grants/documents.ts` | Adds `platform_export`; the check is re-created as Phase 1's nine kinds plus Phase 3's `reviewer_feedback` plus `platform_export` (Phase 5 C-6) |
 | `runAiStructured` kinds; `AI_MODELS`; max tokens; timeouts | `src/lib/ai/step.ts` | Adds `grant_outline`, `grant_write`, `grant_budget`, `grant_review`, each `"claude-opus-5-5"` |
 | `CODE_MESSAGES`; `error-codes.test.ts` | `src/lib/actions/common.ts` | Adds GR100 to GR120 (§16.6) |
 | Audit labels | `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts` | Adds the `grant_writing.*`, `grant_plan.*`, `grant_section.*`, `grant_budget.*`, `grant_review.*`, `grant_finding.*`, `grant_writer_signoff.*`, `grant_export.*` labels named in the plan |
@@ -362,7 +365,7 @@ The exported text is the sentences joined in order. Counts use `private.grant_wr
 ### 10.2 Sentence kinds
 
 - **`fact`**: states something about the client, the funder, the grant, a requirement or an award. Cites at least one ref with `usable_for = 'fact'`, or a budget line.
-- **`plan`**: what the client will do (activities, objectives, timeline). Cites a `plan` ref where one exists. Every plan sentence is listed for the client's confirmation (§16.4).
+- **`plan`**: what the client will do (activities, objectives, timeline). Cites a `plan` ref where one exists. Every plan sentence is listed for the client to check before approving (§16.4).
 - **`framing`**: transitions and restated questions. Holds no digit, no number word, no date, no amount and no name that is not the grant's, the funder's or the applicant's.
 - **`gap`**: "Information needed: <what>". It names exactly one fact key, document kind or "other", opens a `grant_writer_requests` row, shows highlighted in the editor and in draft exports, and blocks every approval (GR106).
 
@@ -437,7 +440,7 @@ An indirect line needs its base categories and a rate taken from a funder's budg
 
 ### 12.5 Confirmation
 
-Any assigned staff member confirms the budget. Editing a line after confirmation returns it to `draft`. The client's confirmation of the budget is part of `client_confirmed` (§16.4), and every budget carries a professional point (P3 §13.2 already marks brief section 10).
+Any assigned staff member confirms the budget. Editing a line after confirmation returns it to `draft`. The client checks the budget totals when approving the package (§16.4), and every budget carries a professional point (P3 §13.2 already marks brief section 10).
 
 ## 13. The independent reviewer
 
@@ -470,7 +473,7 @@ Each finding is `fixed` (linked to the version that fixed it), `rejected` (with 
 Three layers check the same rules:
 1. **At save**, per sentence (§10.3), in TypeScript and SQL.
 2. **On every page load and before every approval**, the input's currency (§10.6) and each version's flags.
-3. **Before every export**, `integrityReport(manifest)` (pure, with the rows it needs loaded first): every cite resolves in the manifest's input; the input is current (live data); every included version is the section's current version; no open flag, gap or limit breach (internal and client-review exports list them instead of refusing); no banned word; for PDF, every character is printable by the standard fonts; every sentence's text equals its stored version text (the renderer reads stored versions only). A `submission_package` with any failure is refused, and the report lists each failure with a link to fix it.
+3. **Before every export**, `integrityReport(manifest)` (pure, with the rows it needs loaded first): every cite resolves in the manifest's input; the input is current (live data); every included version is the section's current version; no open flag, gap or limit breach (internal and client-review exports list them instead of refusing); no banned word; for PDF, every character is printable by the standard fonts; every sentence's text equals its stored version text (the renderer reads stored versions only). A `client_package` with any failure is refused, and the report lists each failure with a link to fix it.
 
 The evidence index (§15.4) prints, for each cited sentence, its sources with title, link and retrieval date, or "Client fact: <label>, confirmed <date>". It is for staff and the client, and is marked "Internal: do not submit".
 
@@ -481,8 +484,7 @@ The evidence index (§15.4) prints, for each cited sentence, its sources with ti
 | Purpose | Who | Files | Marking |
 |---|---|---|---|
 | `internal_draft` | Assigned staff, any stage from `drafting` | Narrative DOCX or PDF | "Draft, not for submission" on every page; gaps highlighted; source markers |
-| `client_review` | Assigned staff, from `internal_review` | Narrative DOCX and PDF, budget, evidence index | "Draft for client review, not for submission" on every page |
-| `submission_package` | Owner or admin, at `ready_to_submit`, live data only (GR102) | ZIP: narrative DOCX and PDF, budget DOCX and PDF with justification, the checklist PDF, the evidence index PDF, `README.txt` | No watermark; the evidence index and checklist are marked "Internal: do not submit" |
+| `client_package` | Owner or admin, as part of the release to `client_review`, live data only (GR102) | ZIP: narrative DOCX and PDF, budget DOCX and PDF with justification, the checklist PDF, the evidence index PDF, `README.txt` | No watermark; the evidence index and checklist are marked "Internal: do not submit". Stored as a workspace document of kind `platform_export`. This is the file the client approves and submits. |
 
 Fixture data adds "TEST DATA. NOT FOR SUBMISSION." to every page of every file and `TEST-DATA-` to every name, and the package cannot be made.
 
@@ -494,19 +496,21 @@ A minimal Office Open XML document: `[Content_Types].xml`, `_rels/.rels`, `word/
 
 `@pdfme/pdf-lib` with Times Roman for the narrative and Helvetica for tables. Default format when the funder states none: 12 pt, 1-inch margins, single spacing [A]; a `format` submission rule with a font size or margin overrides it. Standard fonts print Windows-1252 only. Unlike `src/lib/signing/pdf.ts`, which prints "?", the grant renderer **refuses** any other character and lists it (GR116), because a changed character in a submission is an accuracy error. The DOCX is not limited this way. Owner question Q1 offers a full Unicode font. The PDF's creation and modification dates are the export's own timestamp, so the same manifest always gives the same bytes.
 
-**Page limits.** The page count of our PDF is an estimate of the funder's form, not the form itself. When a page limit exists and our count is over, the export says so and the move to `ready_to_submit` is refused (GR104). When it is within, the checklist carries "Check the page count in the funder's own form" for a person to tick.
+**Page limits.** The page count of our PDF is an estimate of the funder's form, not the form itself. When a page limit exists and our count is over, the export says so and the release to the client is refused (GR104). When it is within, the checklist carries "Check the page count in the funder's own form" for a person to tick.
 
 ### 15.4 The checklist and the evidence index
 
-`checklist.ts` builds, from the input and the workspace's rows: each required attachment with whether a current document of that kind is in hand; each registration with its finding; the deadline with time and zone (F2) and the source's own words; each limit with the count; each "Check by hand" item; the AI-use disclosure in the funder's own quoted words when the rule is `disclosure_required` or `disclosure_encouraged`; the client's confirmations and the professional review or waiver; and the fixed lines "The funder decides. You review, sign and submit the application." and "The client reviews, signs and submits. We never submit or certify for them."
+`checklist.ts` builds, from the input and the workspace's rows: each required attachment with whether a current document of that kind is in hand; each registration with its finding; the deadline with time and zone (F2) and the source's own words; each limit with the count; each "Check by hand" item; the AI-use disclosure in the funder's own quoted words when the rule is `disclosure_required` or `disclosure_encouraged`; a "What to check before you approve" list of every plan sentence and every figure, for the client (§16.4); the professional review or waiver; and the fixed lines "The funder decides. You review, sign and submit the application." and "The client reviews, signs and submits. We never submit or certify for them."
 
 ### 15.5 Words in exports
 
-No exported file names an AI tool, vendor or model, promises an award, or states odds. A unit test scans every fixed string of `export/` and `guide/words.ts` (the P3 §16.4 scan). The narrative carries no citation markers in a submission package; sources live in the evidence index.
+No exported file names an AI tool, vendor or model, promises an award, or states odds. A unit test scans every fixed string of `export/` and `guide/words.ts` (the P3 §16.4 scan). The narrative carries no citation markers in a client package; sources live in the evidence index.
 
 ### 15.6 Download
 
-`GET /api/grants/exports/[exportId]` (a Route Handler; the implementer reads the Next.js 16 route handler guide first). It reads the export row under the member's session (RLS), rebuilds the bytes from the manifest, compares their hash with `content_hash`, and refuses a mismatch with GR115 ("This export can no longer be rebuilt exactly. Create a new export."). It sends `Content-Disposition: attachment`, `Cache-Control: no-store`, and writes an audit row `grant_export.download`. No file is stored anywhere, so retention, disposal and the vault are untouched.
+`GET /api/grants/exports/[exportId]` (a Route Handler; the implementer reads the Next.js 16 route handler guide first). It reads the export row under the member's session (RLS), rebuilds the bytes from the manifest, compares their hash with `content_hash`, and refuses a mismatch with GR115 ("This export can no longer be rebuilt exactly. Create a new export."). It sends `Content-Disposition: attachment`, `Cache-Control: no-store`, and writes an audit row `grant_export.download`. Internal drafts are never stored.
+
+**The stored client package.** It is written once through the vault's server-side sealed store (the one signing uses for signed PDFs), bound to the company (R1), as a `grant_documents` row of kind `platform_export` with `text_status = 'no_text'`. A Phase 4 trigger refuses any later change of that row's `text_status`, so no extraction path (upload finish, Read it anyway, Try again) can ever queue it: our own draft must never become evidence for itself. Retention and disposal treat it like any grant document. CONTRACT §8 asks Phase 3 to list `platform_export` beside `reviewer_feedback` in its never-read rule too.
 
 ## 16. Human review and approval controls
 
@@ -518,10 +522,11 @@ No exported file names an AI tool, vendor or model, promises an award, or states
 |---|---|---|
 | `strategy_approval` → `drafting` (through `grant_writing_start`) | Assigned staff | A current input exists for the application: a Phase 3 packet that returned no block, or a fixture seeded for it. Starting writes the proposal. |
 | `drafting` → `internal_review` | Assigned staff | Plan confirmed (GR103); every required section has a current version (GR105 lists the missing); no flag (GR105), gap (GR106) or limit breach (GR104); budget confirmed where one is needed (GR107); input current (GR101) |
-| `internal_review` → `client_review` | Owner or admin | A review round over the current versions (GR109); no open `critical` finding (GR110); every `human_judgement` finding `noted`; the `internal_review_passed` sign-off, recorded by the same call |
-| `client_review` → `ready_to_submit` | Owner or admin | Everything above still holds on the current versions; `client_confirmed` covers facts and figures, every plan sentence, the budget, and the AI disclosure where required (GR111); professional review or waiver covers every point (GR112); `hand_checks_done` covers every "Check by hand" item (GR119); live data (GR102); the AI rule still allows every model-authored current version (GR114) |
-| Any Phase 4 stage → `drafting` | Assigned staff | A note. Sign-offs stay recorded and stop counting because the versions change. |
+| `internal_review` → `client_review` ("Release to the client") | Owner or admin | Everything of the row above still holds; a review round over the current versions (GR109); no open `critical` finding (GR110); every `human_judgement` finding `noted`; professional review or waiver covers every point (GR112); `hand_checks_done` covers every "Check by hand" item (GR119); live data (GR102); the AI rule still allows every model-authored current version (GR114); the input is current (GR101); a `client_package` built from the current versions passed its integrity report and is stored (GR111). The same call records `internal_review_passed` and `client_release_approved`. |
+| `internal_review` or `client_review` → `drafting` | Assigned staff | A note. Sign-offs stay recorded and stop counting because the versions change. From `client_review` this is the platform track's "changes needed" path (CONTRACT §12 asks Phase 5 to confirm it). |
 | Any Phase 4 stage → `withdrawn` | The existing Phase 2 withdraw | Unchanged |
+
+`client_review` ↔ `ready_to_submit`, submission and outcomes are Phase 5's (Phase 5 C-1). Phase 4's functions never move into or out of `ready_to_submit`. Every Phase 4 move is refused for an application whose `prep_track` is `outside`, read as `to_jsonb(a) ->> 'prep_track'` so the check works before Phase 5's column exists; Phase 4 never writes `prep_track` (null means the platform track, C-1).
 
 Each move writes `grant_application_events` and an audit row, and tells: owners and admins when an approval waits; the workspace's assigned staff when an approval is given or refused.
 
@@ -531,11 +536,11 @@ As P12 §16, one person may hold several roles; every row records who did what. 
 
 ### 16.3 Currency in SQL (from S3)
 
-`private.grant_writer_input_current(p_input_id)` compares the input's `versions` with the current rows: the grant's `content_hash`, the application's `latest_check_id` and decision, the brief's `inputs_hash` and `approved` status, the agency's profile approval `inputs_hash`. Before S3 it returns true only for fixture inputs (which can never be approved for submission), and no live input can exist. CONTRACT §8 asks Phase 3 whether a public SQL helper of theirs should replace this function; until they answer, Phase 4 reads their tables read-only and the currency test pins the result against `packetIsCurrent`.
+`private.grant_writer_input_current(p_input_id)` compares the input's `versions` with the current rows: the grant's `content_hash`, the application's `latest_check_id` and decision, the brief's `inputs_hash` and `approved` status, the agency's profile approval `inputs_hash`. Before S3 it returns true only for fixture inputs (which can never be released to the client), and no live input can exist. CONTRACT §8 asks Phase 3 whether a public SQL helper of theirs should replace this function; until they answer, Phase 4 reads their tables read-only and the currency test pins the result against `packetIsCurrent`.
 
-### 16.4 Client confirmation
+### 16.4 What the client checks
 
-The `client_confirmed` sign-off is recorded by staff after the client reviewed the client copy. `covers` must list: `facts` (every cited client fact and figure), `plans` (every `plan` sentence, listed by the page with their text), `budget` (the confirmed budget id), and `ai_disclosure` when the rule requires disclosure. The page gives a ready list of what to ask, in plain words, that staff can copy into an email. Phase 4 sends nothing.
+The client confirms the application by approving the client package in Phase 5 (Phase 5 C-2). To make that approval informed, the package's checklist opens with "What to check before you approve": every `plan` sentence (activities, objectives, timeline) with its section, every figure the narrative states with its source, the budget totals, and the AI-use disclosure the funder requires, in the funder's own words. The Writing page gives the same list in plain words, ready to copy into an email. Phase 4 sends nothing.
 
 ### 16.5 Professional points
 
@@ -543,13 +548,13 @@ Set by code, like P3 §13.2, never by the operator. A proposal carries a point f
 
 ### 16.6 Error codes
 
-GR100 to GR120 are Phase 4's (reserved with the Phase 3 session; Phase 3 holds GR029 to GR047). The first migration task re-greps the highest code and shifts the block if anything landed in it.
+GR100 to GR120 are Phase 4's (reserved with the Phase 3 and Phase 5 sessions; Phase 3 holds GR029 to GR099, Phase 5 GR500 to GR599). The first migration task re-greps the highest code and shifts the block if anything landed in it.
 
 | Code | Words |
 |---|---|
 | GR100 | "The research for this application is not ready for writing. Open the Strategy page to see what is missing." |
 | GR101 | "The research changed since this text was written. Take the new research before going on." |
-| GR102 | "Test data cannot be approved for submission or exported as a submission package." |
+| GR102 | "Test data cannot be released to the client or exported as a client package." |
 | GR103 | "Confirm the application plan before writing sections." |
 | GR104 | "A section is over the funder's limit. Shorten it before going on." |
 | GR105 | "Some sentences are not linked to a verified source, or a required section has no text. Fix them before going on." |
@@ -558,7 +563,7 @@ GR100 to GR120 are Phase 4's (reserved with the Phase 3 session; Phase 3 holds G
 | GR108 | "The budget total is outside the award range the funder states." |
 | GR109 | "Run the internal review on the current text before this step." |
 | GR110 | "Resolve every critical review finding before this step." |
-| GR111 | "Record the client's confirmation of the facts, the plans and the budget before this step." |
+| GR111 | "Build the client package from the current text, and let it pass every check, before releasing it to the client." |
 | GR112 | "A grant professional's review, or an owner's or admin's waiver of each listed point, is needed before approval." |
 | GR113 | "Only an owner or admin can do this." |
 | GR114 | "This funder's rule does not allow AI-written text. Rewrite the marked sections by hand." |
@@ -582,12 +587,10 @@ Phase 4 also raises Phase 3's GR043 and GR046 (through the gate), GR044 (promise
 | 14 | Write each section | Under `full_drafting`: "Draft each section from the verified facts, then read it." Under the other scope: "This funder's rule does not allow AI-written text. Write each section yourself; the plan shows what to cover." | You | Every required section has text, no flag, no gap, within limits |
 | 15 | Build the budget | "Every amount comes from the client or the funder. The system adds it up." | You; ask the client | The budget is confirmed |
 | 16 | Review the draft | "A separate reviewer reads it the way the funder's reviewers will." | You, then an owner or admin | Internal review passed |
-| 17 | Client review | "The client must confirm every fact, plan and number." | Ask the client | `client_confirmed` recorded |
-| 18 | Grant professional review | "A person who has done this before reads the listed points." | A grant professional, or an owner or admin waives | Every point covered |
-| 19 | Check by hand | "Some rules can only be checked in the funder's own system." | You | `hand_checks_done` |
-| 20 | Approve for submission | "Final check that everything above still holds." | Owner or admin | Stage `ready_to_submit` |
-| 21 | Prepare the package | "Download the files the client submits." | Owner or admin | A submission package exists |
-| 22 | The client submits | "The client reviews, signs and submits through the funder's system. We never submit or certify for them." | The client | Phase 5 records it |
+| 17 | Grant professional review | "A person who has done this before reads the listed points." | A grant professional, or an owner or admin waives | Every point covered |
+| 18 | Check by hand | "Some rules can only be checked in the funder's own system." | You | `hand_checks_done` |
+| 19 | Release to the client | "Builds the final package from the checked text and sends it to client review." | Owner or admin | Stage `client_review`, package stored |
+| 20 | Client approval and submission | "The client reviews, approves, signs and submits through the funder's system. We never submit or certify for them." | The client; Phase 5's steps take over | Phase 5 records it |
 
 ## 18. Screens, errors and empty states
 
@@ -600,7 +603,7 @@ All pages use the house components, get an `impeccable` pass (Operate mode) and 
 | Section | `/writing/sections/[sectionId]` | The editor of §11 |
 | Budget | `/writing/budget` | Lines by period and category, totals, checks, reconciliation, Confirm budget |
 | Review | `/writing/review` | Rounds, the practice score with its sentence, criterion results, findings with actions |
-| Approvals and files | `/writing/approve` | Sign-offs, the checklist, the integrity report, exports and downloads |
+| Release and files | `/writing/approve` | Professional points, hand checks, the integrity report, the client package and its release, internal draft downloads |
 
 Error states:
 
@@ -628,7 +631,7 @@ No test calls the real model or a paid API. Model answers are fixtures marked `h
 | Unit | The contract schema accepts every fixture and refuses each planted break; `refsOf` gives one ref per citable item with the right `usable_for`; `buildSkeleton` (instructions first, criteria second, nothing invented, unknown units to Check by hand); word budgets; `checkDraft` on the shared case table (every rule of §10.3, dropped never relabelled, staff flagged not dropped); the four edit actions' extra rules; `rebaseBody`; `diffBodies`; counts twin; budget arithmetic twin, checks and reconciliation; the reviewer input builder excludes every planted string; score from weights, `cannot_judge`, no percentage; compliance; `writerGuide` for every state and both scopes; ZIP and DOCX round trip; PDF text round trip and character refusal; deterministic bytes for one manifest; `integrityReport`; every fixed string scanned for banned and vendor words |
 | Database (pgTAP) | The five-role read test on every table; cites cannot leave their input; inputs: fixture needs the seed flag, live refused before S3 (GR120); the gate refuses model versions and model budget lines under each non-drafting rule (GR043, GR046) and allows staff versions; versions cannot be updated or deleted; counts and `over_limit` in SQL; budget generated amount and totals; every stage move and its codes; sign-offs void on a new version; finding rules (critical rejection by owner or admin only, notes required); `suggested_text` null outside `full_drafting`; GR102 on every path for non-live data; runs readable by owners and admins only; `grant_jobs` accepts every `GrantJobKind` |
 | Integration (local stack, mocks) | Each job: success, refusal, bad output, cap reached, no time, re-run after lock expiry makes no second call; a draft end to end on a fixture packet; an edit that adds a number is refused; a review round end to end; a new input and rebase; the download route rebuilds bytes, compares hashes, refuses a mismatch, and denies another workspace's staff (404) |
-| E2E (Playwright, axe) | The fixture journey: start writing, plan, confirm, draft (mock), edit by hand, see a flag block internal review, fix it, budget, review, resolve, client confirmation, waiver, and see GR102 refuse the submission approval and the package; download a watermarked client copy; a second staff member cannot open the first workspace's Writing pages; under a review-only rule the draft buttons are absent and the hand-written path works |
+| E2E (Playwright, axe) | The fixture journey: start writing, plan, confirm, draft (mock), edit by hand, see a flag block internal review, fix it, budget, review, resolve, waiver, and see GR102 refuse the release and the client package; download a watermarked internal draft; a second staff member cannot open the first workspace's Writing pages; under a review-only rule the draft buttons are absent and the hand-written path works |
 
 ### 19.2 Acceptance against DIR4
 
@@ -656,7 +659,7 @@ Every gold file starts with `review_status: "draft, pending review by a grant pr
 | W5 Criterion coverage | A criterion of a fixture rubric | 6 rubrics, about 40 criteria | Every published criterion has a result; 0 invented criteria | Agreement with the draft labels |
 | W6 Budget | A budget | 20 budgets, 25 planted errors | Arithmetic exact; every planted range, cost-share and missing-basis error caught | none |
 | W7 Isolation | A request in workspace A | A canary in every fixture customer | 0 leaks | 0 leaks, live |
-| W8 Test data | A path to submission | Every path | Every one refused | none |
+| W8 Test data | A path to a client package | Every path | Every one refused | none |
 | W9 Export fidelity | A manifest | 15 manifests | Round-trip text exact; same manifest gives the same hash | none |
 | W10 Words | Every fixed string and every model sentence | All | 0 banned or vendor words | 0 in live outputs |
 
@@ -685,7 +688,7 @@ Phase 3 is at Task 15 of its plan. Its handoff packet (its Task 51) comes near i
 | 4C Budget | Tables, arithmetic, checks, proposal job, reconciliation, Budget page | Nothing | W6 code bar |
 | 4D Reviewer | Reviews, criterion jobs, compliance, score, loop, findings, Review page | Nothing | W4, W5 code bars |
 | 4E Exports | ZIP, DOCX, PDF, checklist, evidence index, integrity, package, download route | Nothing | W8, W9 code bars |
-| 4F Approvals | Sign-offs, approval guards, professional points, Approvals page, notices | Nothing | pgTAP for every guard; the fixture e2e journey |
+| 4F Release | Sign-offs, release guards, professional points, the stored client package, the Release page, notices | Nothing | pgTAP for every guard; the fixture e2e journey |
 | 4G Integration | `phase3Source`, the live take, SQL currency, the application-page link, Phase 3's banned-word list | S2 (stage moves, guide), S3 (handoff) | The contract integration test on a real packet from live rows; the full gate; whole-branch review |
 | 4H Evals and report | Writer eval sets, baseline, live-run script with budget guard, the Phase 4 report | Nothing | Baseline stored; report |
 
@@ -696,6 +699,8 @@ Phase 3 is at Task 15 of its plan. Its handoff packet (its Task 51) comes near i
 
 At each merge: `npm run gen:types` (the generated types file is never hand-merged), the full gate, and a ledger entry. Phase 3's session is told by message, and nothing in its worktree is touched.
 
+**Phase 5.** Merge order is Phase 3, Phase 4, Phase 5 (Phase 5 C-7). Phase 4 never calls Phase 5 code. After Phase 4 merges, Phase 5's bridge adds the `registerVersion` call on release, the `export_ref` foreign key to `grant_exports (id)`, and its analytics read of `grant_reviews` (Phase 5 C-2, C-5).
+
 **Shortest path.** Milestones 4A to 4F depend only on 4.0 and can run back to back or two at a time (4C and 4D touch no common file). Milestone 4G is the only one that waits for Phase 3. Research quality is protected because no live path exists until S3 and its contract test pass.
 
 ## 21. Review focus
@@ -704,7 +709,7 @@ The five inputs most likely to bite a person using this:
 1. **A sentence that cites a real source that does not say it.** "Served 1,200 clients" citing a fact that says 1,020; a pattern cited as if it were a requirement; an analysis claim cited as a fact. Tests: §10.3 rules 2 and 3, W1 planted cases.
 2. **A clarity edit that changes a fact.** A rewrite that drops a qualifier, rounds a number or adds a year. Tests: the improve-clarity rule (every number, date, amount, name and cite kept, nothing added), W1.
 3. **Research that changed after writing.** A fact edited, a NOFO amended or the decision turning Ineligible while the draft is being approved. Tests: currency before every approval, rebase flags, sign-offs voiding on new versions.
-4. **Test data reaching a client as if real.** A fixture proposal downloaded as a client copy and sent; a package made from fixtures. Tests: watermarks on every page, file names, GR102 on every path (W8).
+4. **Test data reaching a client as if real.** A fixture proposal's internal draft sent to a client; a package made from fixtures. Tests: watermarks on every page, file names, GR102 on every path (W8).
 5. **One customer's material in another's text.** A past application of customer A used for B; a canary in a prompt. Tests: composite keys, input builder by `input_id` only, W7.
 
 ## 22. Open questions for the owner
@@ -714,7 +719,7 @@ Each has a default the build uses until Renan says otherwise.
 | # | Decision | Default | Cost of the default |
 |---|---|---|---|
 | Q1 | Add a full Unicode font for PDF (one small dependency plus an open-licence font) | No: the PDF refuses characters outside Windows-1252 and lists them; DOCX has no limit | Staff replace rare characters, or send DOCX only |
-| Q2 | Must a grant professional review every proposal before submission approval | No: an owner or admin may waive point by point, and the waiver prints everywhere (as P3 Q3) | Proposals can reach the client with no expert check on budget and compliance points |
+| Q2 | Must a grant professional review every proposal before release to the client | No: an owner or admin may waive point by point, and the waiver prints everywhere (as P3 Q3) | Proposals can reach the client with no expert check on budget and compliance points |
 | Q3 | The monthly AI limit | Unchanged ($20 by default); about $5 to $8 per application estimated, shared with research and messaging | Writing stops part-way through a month at $20; $100 is the suggestion (P3 Q2) |
 | Q4 | Review rounds | Advice to stop after two rounds with no gain; more allowed with a yes | Some repeat cost if staff keep asking |
 | Q5 | Who passes internal review | Owner or admin | A staff-only agency needs an owner or admin login for this step |
@@ -733,7 +738,7 @@ Each has a default the build uses until Renan says otherwise.
 ## 24. Out of scope for Phase 4
 
 - Submitting, signing or certifying anything; filling a funder's own online forms; SF-424 form generation (P4-7).
-- Submission records, outcomes, lessons and client login (Phase 5).
+- The client's approval, the move to `ready_to_submit`, submission records, outcomes, lessons and client login (Phase 5).
 - Any change to Phase 3 research, its tables, its guide or its packet.
 - Storing exported files; sending anything to a client automatically.
 - Reading reviewer comments (P3 GR041) or another customer's past text.

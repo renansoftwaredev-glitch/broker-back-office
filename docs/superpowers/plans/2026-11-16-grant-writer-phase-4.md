@@ -23,15 +23,16 @@ Every task's requirements include this section. An implementer sees only this se
 - Never read `.env.local`, `.demo/login.md` or anything in `client-audits/`. No key is pasted, committed or printed.
 - Git: stage files by name, never `git add -A`, no force-push, no bare `git stash`, no push, never `supabase db push`, `--linked`, `--db-url` or `config push`. Nothing is merged into main, deployed or sent to staging. Never kill a process you did not start.
 - **Phase 3 is read-only.** Never edit a file Phase 3 created or owns (contract §7) except the appended `// Phase 4` blocks of contract §11. Never touch the worktree `.claude/worktrees/grant-intelligence-8d6ac1`. A needed Phase 3 change goes to the controller, who messages the Phase 3 session; it is never made here.
-- Ports for this worktree only: Supabase API 59321, DB 59322, shadow 59320, Studio 59323, Inbucket 59324, analytics 59327, pooler 59329; app 3590 (`APP_URL=http://localhost:3590`). `supabase/config.toml` is local, `git update-index --skip-worktree`, never committed.
+- Ports for this worktree only: Supabase API 59321, DB 59322, shadow 59320, Studio 59323, Inbucket 59324, analytics 59327, pooler 59329; app 3590 (`APP_URL=http://localhost:3590`); Docker `project_id = "AI_CRM_Platform_GrantWriter"`. `supabase/config.toml` is local, `git update-index --skip-worktree`, never committed.
 - **The e2e lock.** No `supabase start`, `npm ci`, build, full `test:int`, full `test:db` or full `test:e2e` while `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\e2e.lock` names another holder. Take it with `(set -o noclobber; echo "grant-writer <task> <UTC>" > "<lock>")` and remove it when the run ends. A targeted e2e file runs without the lock with `--workers=1`. Integration never runs beside e2e.
 - **Machine load.** Never wait for a quiet machine. Integration `--maxWorkers=2`; full e2e `--workers=2`. A failing file is rerun alone: passes alone = load flake (note it, move on); fails alone = real.
 - **Ruling P7.** Worker-called functions are `public`, `revoke execute … from public, anon, authenticated`, `grant execute … to service_role`. Member-called writers are `public`, `security definer`, `set search_path = ''`, check reach and role inside, write `audit_log` through `private.audit`, and are granted to `authenticated` only. `private.*` is SQL-only. Each writer's task adds its labels to `src/lib/audit/labels.ts` and to `CODES` in `tests/unit/audit/labels.test.ts`.
 - **Tables.** ids `bigint generated always as identity`; `created_at`, `updated_at` (with `set_updated_at`); RLS on; `revoke all … from public, anon, authenticated, service_role`, then `grant select` only; no member insert, update or delete policy. Every table has `client_id`, `workspace_id`, the composite key `(client_id, workspace_id)` to `grant_workspaces`, and the select policy `workspace_id = any (array(select private.grant_workspace_ids()))`. Every free-text column a person writes has the `private.grant_reject_sensitive` trigger. A workspace-bound foreign key needs `unique (workspace_id, id)` on its target; the task that adds the key adds the constraint if missing.
-- **Test data.** `data_origin` is `live`, `simulated` or `fixture`. Only `grant_writer_input_seed` writes `fixture`, and only with `app.grants_seed = 'on'` (GR008). A non-live proposal never reaches `ready_to_submit`, never gets `submission_approved`, never yields a `submission_package` (GR102), and every page of every file it exports carries "TEST DATA. NOT FOR SUBMISSION." Screens show `TestDataNote`.
+- **Test data.** `data_origin` is `live`, `simulated` or `fixture`. Only `grant_writer_input_seed` writes `fixture`, and only with `app.grants_seed = 'on'` (GR008). A non-live proposal never reaches `client_review`, never gets `client_release_approved`, never yields a `client_package` (GR102), and every page of every file it exports carries "TEST DATA. NOT FOR SUBMISSION." Screens show `TestDataNote`.
 - **AI gate.** Every SQL function that saves model-written text calls `private.grant_ai_drafting_require(application_id)` first (from S1). Staff-written text does not.
 - **Migrations** are `2026112000NNNN_grants_writer_<topic>.sql`, NNNN = task number × 100 (a fix round adds 10), letters and underscores only after `_grants_`. pgTAP files are `supabase/tests/grants_p4_<topic>.test.sql`. A re-created function carries its full body and grants. After a migration run `npm run gen:types` and stage `src/lib/database.types.ts`.
-- **Shared files** (contract §11): only append, inside a block that starts with `// Phase 4`, to `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/grants/costs.ts`, `src/lib/monitoring/app-routes.ts`, `tests/unit/grants/error-codes.test.ts`.
+- **Phase 5** (contract §12). Phase 4 moves only `strategy_approval` → `drafting` → `internal_review` → `client_review`, and back to `drafting`; never `ready_to_submit` or later. It never calls Phase 5 code, never writes `prep_track` (it reads it as `to_jsonb(a) ->> 'prep_track'` and refuses `outside`), and never writes `grant_application_versions`.
+- **Shared files** (contract §11): only append, inside a block that starts with `// Phase 4` (or `-- Phase 4`), to `src/lib/grants/documents.ts`, `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`, `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/grants/costs.ts`, `src/lib/monitoring/app-routes.ts`, `tests/unit/grants/error-codes.test.ts`.
 - **Screens.** House components only (`PageHeader`, `Section`, `Collapsible`, `EmptyState`, `StatusBadge`, `TestDataNote`, `WorkspaceTabs`). One sentence on what the page is for, exactly one primary action, a tooltip on every term of art, an `impeccable` pass (Operate mode), axe in the page's e2e spec. Pages live under `/clients/[clientId]/grants/applications/[applicationId]/writing`, refuse a non-funding client with `notFound()`, gate on module `grant_desk`. Actions use the `attempt` / `begin` / `requireModule` shape of `src/lib/actions/grant-*.ts`.
 - **Flow.** Each task's reviewer checks its Flow: where the result lands, who is told, the next step. Notices are sent inside SQL writers with `private.grant_notify`.
 - **Five-role read test** on every new table: unassigned staff of the agency, staff assigned to another workspace of the same client account, a member of another agency, a partner, and anonymous each read 0 rows.
@@ -45,13 +46,13 @@ Every task's requirements include this section. An implementer sees only this se
 - **Model answers** in tests are files under `tests/fixtures/grants/writer/model/`, marked `"recorded": "hand-written"`.
 - **Paid steps** are marked "needs owner approval": skipped and recorded in the ledger as `pending owner approval`.
 
-**Error codes (Phase 4).** Reserved GR100–GR149 (Phase 3 holds GR029–GR047). Task 1 re-greps `grep -rhoE "GR[0-9]{3}" supabase/migrations src | sort -u | tail -3`; if anything landed at GR100 or above, it shifts the block and edits this table and the ledger, which are then authoritative.
+**Error codes (Phase 4).** Reserved GR100–GR149 (Phase 3 holds GR029–GR099, Phase 5 GR500–GR599). Task 1 re-greps `grep -rhoE "GR[0-9]{3}" supabase/migrations src | sort -u | tail -3`; if anything landed at GR100 or above, it shifts the block and edits this table and the ledger, which are then authoritative.
 
 | Code | Words |
 |---|---|
 | GR100 | "The research for this application is not ready for writing. Open the Strategy page to see what is missing." |
 | GR101 | "The research changed since this text was written. Take the new research before going on." |
-| GR102 | "Test data cannot be approved for submission or exported as a submission package." |
+| GR102 | "Test data cannot be released to the client or exported as a client package." |
 | GR103 | "Confirm the application plan before writing sections." |
 | GR104 | "A section is over the funder's limit. Shorten it before going on." |
 | GR105 | "Some sentences are not linked to a verified source, or a required section has no text. Fix them before going on." |
@@ -60,7 +61,7 @@ Every task's requirements include this section. An implementer sees only this se
 | GR108 | "The budget total is outside the award range the funder states." |
 | GR109 | "Run the internal review on the current text before this step." |
 | GR110 | "Resolve every critical review finding before this step." |
-| GR111 | "Record the client's confirmation of the facts, the plans and the budget before this step." |
+| GR111 | "Build the client package from the current text, and let it pass every check, before releasing it to the client." |
 | GR112 | "A grant professional's review, or an owner's or admin's waiver of each listed point, is needed before approval." |
 | GR113 | "Only an owner or admin can do this." |
 | GR114 | "This funder's rule does not allow AI-written text. Rewrite the marked sections by hand." |
@@ -86,7 +87,7 @@ Every task's requirements include this section. An implementer sees only this se
 | `REVIEW_NO_GAIN_ROUNDS` | 2 |
 | `RENDERER_VERSION` | `"grants-export-1"` |
 | Default PDF format | Times Roman 12 pt narrative, Helvetica tables, 72 pt margins, line height 1.2 × size |
-| Watermarks | Draft: "Draft, not for submission". Client copy: "Draft for client review, not for submission". Test data (added to any): "TEST DATA. NOT FOR SUBMISSION." File prefix for test data: `TEST-DATA-` |
+| Watermarks | Internal draft: "Draft, not for submission". Client package: none. Test data (added to any file): "TEST DATA. NOT FOR SUBMISSION." File prefix for test data: `TEST-DATA-` |
 
 **Fixed words used on more than one screen**
 - Practice score: "Internal practice score: P of Q points assessed. R points not judged. This is our reviewer's reading of the draft against the funder's published criteria. It is not the funder's score and does not predict the funder's decision."
@@ -102,7 +103,7 @@ Every task's requirements include this section. An implementer sees only this se
 1. **A cite that does not say what the sentence says.** "1,200 clients" citing a fact that says 1,020; a pattern cited as support; "$1.2 million" against a fact of 120,000,000 cents (must pass). Tests in Task 8 (the shared case table), Task 10 (model sentences dropped), Task 28 (W1).
 2. **A guided edit that changes a fact.** Improve clarity drops "about", rounds 1,020 to 1,000, or adds a year. The whole result is refused and nothing is saved. Tests in Task 11.
 3. **Research that changes mid-writing.** A fact edited after the client confirmed; the input superseded while a review runs. Sign-offs stop counting, review rounds on old versions do not satisfy GR109, model jobs on a superseded input save nothing (GR101). Tests in Tasks 12, 17 and 23.
-4. **Test data that looks real.** A client copy of a fixture proposal; a package attempt. Every page of every file carries the test mark, names start `TEST-DATA-`, and every path to a package refuses GR102. Tests in Tasks 20, 22, 23 and 25.
+4. **Test data that looks real.** An internal draft of a fixture proposal sent to a client; a release or package attempt. Every page of every file carries the test mark, names start `TEST-DATA-`, and every path to a package refuses GR102. Tests in Tasks 20, 22, 23 and 25.
 5. **One customer's material in another's prompt or file.** Staff of workspace B open A's export by id; a canary of customer A in B's drafting input. B gets 404; the canary never appears. Tests in Tasks 10, 17 and 22.
 
 ---
@@ -143,19 +144,20 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 
 **Files:**
 - Create: `supabase/migrations/20261120000100_grants_writer_lists.sql`, `supabase/tests/grants_p4_lists.test.sql`, `.superpowers/sdd/2026-11-16-grant-writer-phase-4/progress.md` (if absent)
-- Modify (append `// Phase 4` blocks): `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts`, `tests/unit/grants/error-codes.test.ts`, `src/lib/grants/costs.ts`
+- Modify (append `// Phase 4` blocks): `src/lib/grants/documents.ts`, `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts`, `tests/unit/grants/error-codes.test.ts`, `src/lib/grants/costs.ts`
 - Test: `tests/unit/grants/writer/kinds.test.ts`
 
 **Interfaces:**
 - Produces:
   - `grant_jobs_kind_check` re-created as: every value of Phase 3's list in `20261115000200_grants_lists.sql`, plus `watch_page`, plus `write_outline`, `write_section`, `build_budget`, `review_proposal`.
+  - `grant_documents_kind_check` re-created as Phase 1's nine kinds plus `reviewer_feedback` plus `platform_export`; `GRANT_DOC_KINDS` gains `platform_export` with the label "Application package (made here)".
   - `GrantJobKind` gains the four kinds; `grantJobHandlers` maps each to a handler that throws `NotBuiltYet` until its task (Tasks 6, 10, 15, 17 replace them).
   - `runAiStructured`'s kind union gains `grant_outline | grant_write | grant_budget | grant_review`; `AI_MODELS` maps each to `"claude-opus-5-5"`; `GRANT_WRITER_MAX_TOKENS` and `GRANT_WRITER_TIMEOUT_MS` (Values table) are exported and used by the max-token logic.
   - `CODE_MESSAGES` gains GR100–GR120 with the exact words of the table above.
   - Table `grant_writing_runs` (spec §5.5) with its select policy (owners and admins of the client's agency only, as `grant_research_runs`), and `public.grant_writing_run_add(p jsonb) returns bigint`, service role.
   - `loadWritingCosts(db, clientId, month): Promise<{ workflow: WritingWorkflow; costMicrocents: number; runs: number }[]>` in `costs.ts`; `type WritingWorkflow = "plan" | "section_write" | "section_edit" | "budget" | "review"`.
 
-- [ ] **Step 1: Write the failing tests.** pgTAP: every value of `GrantJobKind` (listed literally in the test) inserts into `grant_jobs`; an unknown kind fails; `grant_writing_runs` five-role read test plus staff of the same workspace read 0 rows and an owner reads the row; `grant_writing_run_add` is not executable by `authenticated`. Unit: `AI_MODELS.grant_write === "claude-opus-5-5"` for all four; `GRANT_WRITER_MAX_TOKENS` values exact; every new code's words equal the table (add a test block to `error-codes.test.ts` with the 21 strings).
+- [ ] **Step 1: Write the failing tests.** pgTAP: every value of `GrantJobKind` (listed literally in the test) inserts into `grant_jobs`; every value of `GRANT_DOC_KINDS` passes `grant_documents_kind_check`; an unknown kind fails; `grant_writing_runs` five-role read test plus staff of the same workspace read 0 rows and an owner reads the row; `grant_writing_run_add` is not executable by `authenticated`. Unit: `AI_MODELS.grant_write === "claude-opus-5-5"` for all four; `GRANT_WRITER_MAX_TOKENS` values exact; every new code's words equal the table (add a test block to `error-codes.test.ts` with the 21 strings).
 - [ ] **Step 2:** Run. Expected: FAIL (kinds missing, table missing).
 - [ ] **Step 3: Implement.** Re-grep the GR codes first (Global Constraints). Write the ledger's first lines: base commit, ports, sync points.
 - [ ] **Step 4:** Run the files, then the full `npm run test:db` (lock). Expected: PASS.
@@ -222,12 +224,12 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 - Consumes: `grant_writer_inputs` (Task 3).
 - Produces:
   - Table `grant_proposals` (spec §5.2).
-  - `public.grant_writing_start(p_application_id bigint) returns bigint` (assigned staff): requires stage `strategy_approval` and a current input (GR100 otherwise); creates the proposal with the input's `data_origin`; moves the stage to `drafting`; writes `grant_application_events`; tells the workspace's assigned staff "Writing started for <grant>". Idempotent: a second call returns the same proposal.
+  - `public.grant_writing_start(p_application_id bigint) returns bigint` (assigned staff): requires stage `strategy_approval` and a current input (GR100 otherwise); refuses `to_jsonb(a) ->> 'prep_track' = 'outside'` with 22023; creates the proposal with the input's `data_origin`; moves the stage to `drafting`; writes `grant_application_events`; tells the workspace's assigned staff "Writing started for <grant>". Idempotent: a second call returns the same proposal.
   - `public.grant_writing_stage_move(p_application_id bigint, p_to_stage text, p_note text) returns void`: this task allows only moves back to `drafting` (with a note of at least 10 characters) and refuses every other target with 22023; Task 23 re-creates it with every guard. It refuses any stage outside Phase 4's four.
   - Server actions `startWriting(clientId, applicationId)` and `moveWritingStage(clientId, applicationId, toStage, note)` in `grant-writing.ts`.
   - Audit labels `grant_writing.start`, `grant_writing.stage_move`.
 
-- [ ] **Step 1: Write the failing tests.** pgTAP: five-role read test; start refused at `strategy_in_progress` and without an input (GR100); start moves the stage and writes one event; a second start returns the same id and writes no event; the move function refuses `strategy_approval` and `submitted` as targets; unassigned staff get 42501. Unit: the actions return the code's words on refusal.
+- [ ] **Step 1: Write the failing tests.** pgTAP: five-role read test; start refused at `strategy_in_progress` and without an input (GR100); the `prep_track` read returns null on this branch (no column) and start passes; start moves the stage and writes one event; a second start returns the same id and writes no event; the move function refuses `strategy_approval` and `submitted` as targets; unassigned staff get 42501. Unit: the actions return the code's words on refusal.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run, then the full `npm run test:db`. Expected: PASS.
@@ -603,19 +605,19 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 **Interfaces:**
 - Consumes: Tasks 8, 14, 19, 20.
 - Produces:
-  - `type ExportPurpose = "internal_draft" | "client_review" | "submission_package"`; `type Manifest = { purpose: ExportPurpose; proposalId: number; inputId: number; versionIds: number[]; budgetId: number | null; signoffIds: number[]; dataOrigin: "live" | "fixture" | "simulated"; createdAt: string; rendererVersion: "grants-export-1" }`; `manifestHash(m: Manifest): string`.
-  - `integrityReport(m: Manifest, rows: ExportRows): { ok: boolean; failures: { rule: string; sectionId?: number; sentenceId?: number; detail: string }[] }` (spec §14 layer 3; re-runs `checkDraft` in staff mode over every included version; for `submission_package` every failure blocks; for drafts, flags, gaps and limits are listed, not blocking).
+  - `type ExportPurpose = "internal_draft" | "client_package"`; `type Manifest = { purpose: ExportPurpose; proposalId: number; inputId: number; versionIds: number[]; budgetId: number | null; signoffIds: number[]; dataOrigin: "live" | "fixture" | "simulated"; createdAt: string; rendererVersion: "grants-export-1" }`; `manifestHash(m: Manifest): string`.
+  - `integrityReport(m: Manifest, rows: ExportRows): { ok: boolean; failures: { rule: string; sectionId?: number; sentenceId?: number; detail: string }[] }` (spec §14 layer 3; re-runs `checkDraft` in staff mode over every included version; for `client_package` every failure blocks; for internal drafts, flags, gaps and limits are listed, not blocking).
   - `checklistBlocks(input: WriterInputV1, rows: ExportRows): DocBlock[]` (spec §15.4, the two fixed lines word for word).
   - `evidenceIndexBlocks(rows: ExportRows): DocBlock[]`; `budgetBlocks(rows: ExportRows): DocBlock[]`.
-  - `buildExport(m: Manifest, rows: ExportRows): Promise<{ ok: true; fileName: string; bytes: Uint8Array; contentHash: string } | { ok: false; code: string; failures: unknown[] }>`: one DOCX or PDF for drafts; for `submission_package` a ZIP with the files of spec §15.1 and `README.txt`; watermarks by purpose and data origin; `TEST-DATA-` prefix on non-live names; GR102 for a non-live package before any rendering.
+  - `buildExport(m: Manifest, rows: ExportRows): Promise<{ ok: true; fileName: string; bytes: Uint8Array; contentHash: string } | { ok: false; code: string; failures: unknown[] }>`: one DOCX or PDF for internal drafts; for `client_package` a ZIP with the files of spec §15.1 and `README.txt`; watermarks by purpose and data origin; `TEST-DATA-` prefix on non-live names; GR102 for a non-live package before any rendering.
 
-- [ ] **Step 1: Write the failing tests.** A package from a fixture manifest returns GR102 and renders nothing; a client copy of fixture data carries both the client-copy and the test watermark on every page of both files and its name starts `TEST-DATA-`; integrity on a manifest whose version has a gap blocks a package and lists it for a draft; the checklist holds the deadline with its time zone, the disclosure in the funder's quoted words for `disclosure_required`, both fixed lines exactly, and every hand check; a submission narrative has no citation markers and the evidence index lists every cite with title, link and retrieval date; the same manifest gives the same `contentHash` twice; a scan of every fixed string in `export/` finds no banned or vendor word.
+- [ ] **Step 1: Write the failing tests.** A client package from a fixture manifest returns GR102 and renders nothing; an internal draft of fixture data carries both the draft and the test watermark on every page of both formats and its name starts `TEST-DATA-`; integrity on a manifest whose version has a gap blocks a package and lists it for a draft; the checklist opens with "What to check before you approve" listing every plan sentence and figure, and holds the deadline with its time zone, the disclosure in the funder's quoted words for `disclosure_required`, both fixed lines exactly, and every hand check; a client-package narrative has no citation markers and the evidence index lists every cite with title, link and retrieval date; the same manifest gives the same `contentHash` twice; a scan of every fixed string in `export/` finds no banned or vendor word.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run. Expected: PASS.
 - [ ] **Step 5: Commit.** `feat(grants-writer): export manifests, integrity report, checklist and submission package`
 
-### Task 22: Exports table, the download route and the files section
+### Task 22: Exports table, the stored client package, the download route and the files section
 
 **Files:**
 - Create: `supabase/migrations/20261120002200_grants_writer_exports.sql`, `supabase/tests/grants_p4_exports.test.sql`, `src/app/api/grants/exports/[exportId]/route.ts`, `src/lib/actions/grant-exports.ts`, `.../writing/approve/page.tsx` (files section first)
@@ -625,12 +627,15 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 **Interfaces:**
 - Consumes: Task 21.
 - Produces:
-  - Table `grant_exports` (spec §5.5); `public.grant_export_create(p_proposal_id bigint, p_manifest jsonb, p_content_hash text) returns bigint` (assigned staff for drafts from `drafting` and client copies from `internal_review`; owner or admin for `submission_package`, which also needs stage `ready_to_submit` and live data, GR102, GR113).
-  - Action `createExport(clientId, proposalId, purpose, format)`: loads rows, builds once to get the hash, creates the row.
+  - Table `grant_exports` (spec §5.5); `public.grant_export_create(p_proposal_id bigint, p_manifest jsonb, p_content_hash text) returns bigint` (assigned staff, `internal_draft` from `drafting`; a `client_package` only by an owner or admin at `internal_review` on live data, GR113, GR102).
+  - `public.grant_export_store(p_export_id bigint, p_vault_document_id bigint) returns bigint` (service role): for a `client_package` only; writes the `grant_documents` row (kind `platform_export`, `text_status = 'no_text'`, the application's company, R1) and sets `grant_exports.grant_document_id`.
+  - Trigger `grant_writer_export_never_read` (before update of `text_status` on `grant_documents`): refuses any change for a `platform_export` row with 22023 "A package made here is never read for facts."
+  - `storeClientPackage(admin, exportId, bytes)` in `grant-exports.ts`: seals and stores the bytes through the vault's server-side store that signing uses for signed PDFs (read `src/lib/actions/signing.ts` and `src/lib/vault/server.ts` first; no new store), then `grant_export_store`.
+  - Action `createExport(clientId, proposalId, format)` for internal drafts: loads rows, builds once to get the hash, creates the row.
   - Route `GET /api/grants/exports/[exportId]`: member session; reads the row under RLS (404 when not visible); rebuilds; GR115 on a hash mismatch; headers `Content-Type` per format, `Content-Disposition: attachment; filename="<name>"`, `Cache-Control: no-store`; audit `grant_export.download`.
   - Audit labels `grant_export.create`, `grant_export.download`.
 
-- [ ] **Step 1: Write the failing tests.** pgTAP: five-role read; a staff `submission_package` gets GR113; a fixture proposal's package gets GR102 for an owner too. Integration: download returns the same bytes as creation; changing a stored version's body by superuser makes the download return GR115; staff of another workspace get 404 and no audit row; the response has `no-store`. E2E: create a client copy of a fixture proposal, download it, read it back and find the test mark on page 1; axe on the files section.
+- [ ] **Step 1: Write the failing tests.** pgTAP: five-role read; a staff `client_package` gets GR113; a fixture proposal's package gets GR102 for an owner too; after `grant_export_store`, `grant_document_retry` and `grant_document_read_unscanned` on that row fail (the trigger) and the upload-finish trigger queues no `extract_document` job. Integration: a stored package decrypts back to bytes whose hash equals `content_hash`. Integration: download returns the same bytes as creation; changing a stored version's body by superuser makes the download return GR115; staff of another workspace get 404 and no audit row; the response has `no-store`. E2E: create an internal draft of a fixture proposal, download it, read it back and find both marks on page 1; axe on the files section.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3: Implement.** Read `node_modules/next/dist/docs/` for Route Handlers before writing the route.
 - [ ] **Step 4:** Run, then the full `npm run test:db`. Expected: PASS.
@@ -638,7 +643,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 
 # Milestone 4F: human review and approval controls
 
-### Task 23: Sign-offs, professional points and every approval guard
+### Task 23: Sign-offs, professional points and the release guards
 
 **Files:**
 - Create: `supabase/migrations/20261120002300_grants_writer_approvals.sql`, `supabase/tests/grants_p4_approvals.test.sql`, `src/lib/grants/writer/approve/points.ts`, `src/lib/grants/writer/approve/confirm.ts`
@@ -648,20 +653,20 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 **Interfaces:**
 - Consumes: every Phase 4 table; `integrityReport` (Task 21); the gate (S1).
 - Produces:
-  - Table `grant_writer_signoffs` (spec §5.5); `public.grant_writer_signoff_add(p_proposal_id bigint, p jsonb) returns bigint` (`client_confirmed`, `professional_reviewed`, `hand_checks_done` by assigned staff; `professional_waived` by owner or admin only, acknowledging every point; `internal_review_passed` and `submission_approved` only through the stage move).
-  - `professionalPoints(input: WriterInputV1, state: PointsState): { key: string; words: string }[]` (spec §16.5) and its SQL twin `private.grant_writer_points(p_proposal_id)`; `confirmationParts(state): { facts: string[]; plans: { sectionId: number; sentenceId: number; text: string }[]; budgetId: number | null; aiDisclosure: boolean }`.
-  - `public.grant_writing_stage_move` re-created with every guard of spec §16.1 and its codes; the move to `ready_to_submit` re-asks the gate for every current `author_kind = 'model'` version and raises GR114 listing their sections; sign-offs count only when `versions_hash` and `budget_id` equal the current ones.
-  - Action `approveForSubmission(clientId, applicationId, note)`: re-runs `integrityReport` for a `submission_package` manifest server-side first and refuses on any failure, then calls the move.
-  - Notices: owners and admins when internal review or submission approval waits; assigned staff on approval or refusal.
-  - Audit labels `grant_writer_signoff.add`, `grant_writing.approve_submission`.
+  - Table `grant_writer_signoffs` (spec §5.5); `public.grant_writer_signoff_add(p_proposal_id bigint, p jsonb) returns bigint` (`professional_reviewed` and `hand_checks_done` by assigned staff; `professional_waived` by owner or admin only, acknowledging every point; `internal_review_passed` and `client_release_approved` only through the release move).
+  - `professionalPoints(input: WriterInputV1, state: PointsState): { key: string; words: string }[]` (spec §16.5) and its SQL twin `private.grant_writer_points(p_proposal_id)`; `clientChecks(state): { plans: { sectionId: number; sentenceId: number; text: string }[]; figures: { sectionId: number; sentenceId: number; text: string; source: string }[]; budgetTotalsCents: number[]; aiDisclosure: string | null }` (the "What to check before you approve" list of spec §16.4).
+  - `public.grant_writing_stage_move` re-created with every guard of spec §16.1 and its codes (targets `drafting`, `internal_review`, `client_review` only); the release to `client_review` re-asks the gate for every current `author_kind = 'model'` version and raises GR114 listing their sections, and needs a stored `client_package` whose manifest names exactly the current version ids and budget (GR111); sign-offs count only when `versions_hash` and `budget_id` equal the current ones.
+  - Action `releaseToClient(clientId, applicationId, note)` (owner or admin): builds the `client_package` manifest from the current versions, runs `integrityReport` server-side and refuses on any failure, builds the ZIP, creates the export, stores it (`storeClientPackage`, Task 22), then calls the move.
+  - Notices: owners and admins when a release waits; assigned staff on release or refusal.
+  - Audit labels `grant_writer_signoff.add`, `grant_writing.release`.
 
-- [ ] **Step 1: Write the failing tests.** pgTAP, one assertion per guard and code: GR103, GR104, GR105, GR106, GR107 into internal review; GR109 when the latest round's `versions_hash` is old; GR110 with an open critical; GR113 for staff passing internal review; GR111 with a confirmation missing `plans`; GR112 with one uncovered point; GR119 with an unticked hand check; GR102 on fixture data at the last move even with every sign-off; GR114 after superseding an `allowed` rule with `no_substantial_ai` while a model version is current; a client confirmation recorded before a new version stops counting; a staff waiver is refused. Unit: points for `cost-share-indirect` include budget, cost share and indirect; `confirmationParts` lists every plan sentence.
+- [ ] **Step 1: Write the failing tests.** pgTAP, one assertion per guard and code: GR103, GR104, GR105, GR106, GR107 into internal review; GR109 when the latest round's `versions_hash` is old; GR110 with an open critical; GR113 for staff releasing; GR111 with no stored package, and with a package built before the last version; GR112 with one uncovered point; GR119 with an unticked hand check; GR102 on fixture data at release even with every sign-off; GR114 after superseding an `allowed` rule with `no_substantial_ai` while a model version is current; a waiver recorded before a new version stops counting; a staff waiver is refused; `ready_to_submit` is refused as a target (22023); `client_review` → `drafting` with a note passes. Unit: points for `cost-share-indirect` include budget, cost share and indirect; `clientChecks` lists every plan sentence and every figure with its source.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3: Implement.** Live-data tests write a `live` grant, application and input as superuser in `beforeAll` (the live input enters through a superuser insert that bypasses the GR120 take, deleted in `afterAll`), so the GR102 path and the passing path are both proven.
+- [ ] **Step 3: Implement.** Live-data tests write a `live` grant, application and input as superuser in `beforeAll` (the live input enters through a superuser insert that bypasses the GR120 take, deleted in `afterAll`), so the GR102 path and the passing release are both proven.
 - [ ] **Step 4:** Run, then the full `npm run test:db`. Expected: PASS.
 - [ ] **Step 5: Commit.** `feat(grants-writer): sign-offs, professional points and approval guards`
 
-### Task 24: The writing guide and the Approvals page
+### Task 24: The writing guide and the Release page
 
 **Files:**
 - Create: `src/lib/grants/writer/guide/steps.ts`, `src/lib/grants/writer/guide/words.ts`, `.../writing/approve/approvals.tsx`
@@ -671,15 +676,15 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 **Interfaces:**
 - Consumes: Task 23.
 - Produces:
-  - `writerGuide(snapshot: WriterSnapshot): GuideStepView[]` with steps 12–22 of spec §17, each `{ n, title, why, state: "done" | "current" | "blocked" | "upcoming", who: "you" | "ask_client" | "grant_professional" | "owner_or_admin" | "client", action: { label: string; href: string } | null, blockedBy: string | null }`; both scope variants of step 14.
+  - `writerGuide(snapshot: WriterSnapshot): GuideStepView[]` with steps 12–20 of spec §17, each `{ n, title, why, state: "done" | "current" | "blocked" | "upcoming", who: "you" | "ask_client" | "grant_professional" | "owner_or_admin" | "client", action: { label: string; href: string } | null, blockedBy: string | null }`; both scope variants of step 14.
   - `WRITER_WORDS` in `words.ts` (every fixed sentence of spec §17 and the Global Constraints' fixed words).
-  - The Approvals page: the sign-offs, the copyable client-confirmation list, the points with record or waive, the hand checks, the integrity report, the approval button, the files section of Task 22.
+  - The Release page: the professional points with record or waive, the hand checks, the copyable "What to check before you approve" list, the integrity report, the "Release to the client" button, the files section of Task 22.
 
-- [ ] **Step 1: Write the failing tests.** Unit: `writerGuide` for every state of a scripted proposal (no input, input, plan confirmed, flags open, budget missing, review done with critical, client confirmed, waived, approved) gives exactly one `current` step; review-only scope changes step 14's words; a scan of `WRITER_WORDS` finds no banned or vendor word. E2E: on a fixture proposal the guide walks to step 20 and the approval shows GR102's words; axe on Writing and Approvals.
+- [ ] **Step 1: Write the failing tests.** Unit: `writerGuide` for every state of a scripted proposal (no input, input, plan confirmed, flags open, budget missing, review done with critical, waived, hand checks done, released) gives exactly one `current` step until release, and step 20 names Phase 5's client approval; review-only scope changes step 14's words; a scan of `WRITER_WORDS` finds no banned or vendor word. E2E: on a fixture proposal the guide walks to step 19 and the release shows GR102's words; axe on Writing and Release.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3: Implement.** `impeccable` pass.
 - [ ] **Step 4:** Run. Expected: PASS. Screenshots.
-- [ ] **Step 5: Commit.** `feat(grants-writer): the writing guide and the Approvals page`
+- [ ] **Step 5: Commit.** `feat(grants-writer): the writing guide and the Release page`
 
 ### Task 25: The fixture journey end to end, and gate 4F
 
@@ -687,7 +692,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 - Create: `tests/e2e/grants/writer-journey.spec.ts`
 - Modify: `.superpowers/sdd/2026-11-16-grant-writer-phase-4/progress.md`
 
-- [ ] **Step 1: Write the journey** (spec §19.1, E2E row) on `nsf-rubric-full` with an `allowed` rule, and the review-only variant on `nih-review-only`. Assert the test mark on every downloaded page and GR102 at approval and at package.
+- [ ] **Step 1: Write the journey** (spec §19.1, E2E row) on `nsf-rubric-full` with an `allowed` rule, and the review-only variant on `nih-review-only`. Assert the test mark on every downloaded page and GR102 at release and at the client package.
 - [ ] **Step 2:** Run it alone. Expected: PASS.
 - [ ] **Step 3: Gate 4F.** Run the gate commands (lock held). Record counts and the known baselines in the ledger.
 - [ ] **Step 4:** Ledger entry "Gate 4F". Commit: `test(grants-writer): fixture journey and gate 4F`.
@@ -730,7 +735,7 @@ Run the Sync procedure. Task 26 starts after it.
 - Create: `tests/e2e/grants/writer-live-journey.spec.ts`
 - Modify: the ledger
 
-- [ ] **Step 1:** E2E on the live rows of Task 26 (an approved Proceed brief, an `allowed` rule written in `beforeAll`): start writing, plan, draft (mock model), review, confirm, waive, approve for submission, create the submission package, download it, and find no test mark and no citation markers in the narrative.
+- [ ] **Step 1:** E2E on the live rows of Task 26 (an approved Proceed brief, an `allowed` rule written in `beforeAll`): start writing, plan, draft (mock model), review, waive, tick the hand checks, release to the client, download the client package, and find no test mark and no citation markers in the narrative; the application is at `client_review` and the package is a `platform_export` document of its workspace.
 - [ ] **Step 2: Gate 4G.** The gate commands (lock held); `tests/grants/benchmark/v1` and `grants_hash_content_only.test.sql` untouched (`git diff 049081f5 --stat` lists neither).
 - [ ] **Step 3:** Ledger entry "Gate 4G". Commit: `test(grants-writer): live journey and gate 4G`.
 
@@ -776,7 +781,8 @@ Run the Sync procedure. Task 26 starts after it.
 - Whole-branch review by a fresh reviewer on the most capable model: the spec, the contract and every task's diff; the flows of spec §16 and §17 end to end; hardest on the AI gate calls, the GR102 paths, the cite foreign keys, the reviewer's input builder and the download route.
 - `security-review` skill pass (RLS on every new table, the download route, prompt-injection handling, the gate, the export rebuild).
 - Report to Renan in plain words with a screenshot of each new screen. No push. The merge is his call.
-- Shared files touched, for whoever merges: the nine files of contract §11, `src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/page.tsx` (one line, S3), the `eval:grants` config line, `package.json` (two scripts).
+- Phase 5 bridge, after Phase 4 merges (Phase 5's task, contract §12): the `registerVersion` call on release, the `export_ref` foreign key to `grant_exports (id)`, analytics on `grant_reviews`.
+- Shared files touched, for whoever merges: the files of contract §11, `src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/page.tsx` (one line, S3), the `eval:grants` config line, `package.json` (two scripts).
 
 ## Parallel lanes
 

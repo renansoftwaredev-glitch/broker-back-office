@@ -124,19 +124,20 @@ The table of P4 §8. In short: confirmed facts, findings, approved requirements,
 |---|---|---|
 | Phase 3 tables, functions, `handoff/`, `guide/`, `check-brief.ts` | Phase 3 | Phase 4 reads through §2 only |
 | Stages up to `strategy_approval` | Phase 3 (`grant_application_stage_move`) | Phase 4's function refuses them |
-| Stages `drafting`, `internal_review`, `client_review`, `ready_to_submit` | Phase 4 (`grant_writing_stage_move`) | Phase 3's function does not reach them (P3 §13.3) |
+| Moves `strategy_approval` → `drafting` → `internal_review` → `client_review`, and back to `drafting` (platform track) | Phase 4 (`grant_writing_start`, `grant_writing_stage_move`) | Phase 3's function does not reach them (P3 §13.3). `client_review` ↔ `ready_to_submit` and every later stage are Phase 5's (§12). |
 | `grant_writer_*`, `grant_proposal*`, `grant_section_*`, `grant_budget*`, `grant_review*`, `grant_export*`, `grant_writing_runs` | Phase 4 | Phase 3 never reads or writes them |
 | `src/lib/grants/writer/**`, Phase 4 jobs, actions and pages | Phase 4 | Phase 3 never imports them |
 | The application page link to Writing | Phase 4, at S3 only | One line in a Phase 3-touched file; agreed at S3 |
 
 ## 8. Gate and currency obligations
 
-1. **AI gate.** Every Phase 4 SQL function that saves model-written text (section versions, model budget lines, applied review wording) calls `private.grant_ai_drafting_require(application_id)` first (P3 §18.3). Staff-written text does not call it. The approval for submission re-asks the gate for every current model-authored version (P4 GR114), so a rule recorded after drafting still binds.
+1. **AI gate.** Every Phase 4 SQL function that saves model-written text (section versions, model budget lines, applied review wording) calls `private.grant_ai_drafting_require(application_id)` first (P3 §18.3). Staff-written text does not call it. The release to the client re-asks the gate for every current model-authored version (P4 GR114), so a rule recorded after drafting still binds.
 2. **Currency.** Phase 4 calls `packetIsCurrent(db, applicationId, input.versions)` on every Writing page load, before every model job, and before every approval. From S3, the SQL approval functions also call Phase 4's `private.grant_writer_input_current`, which reads, read-only: `grant_opportunities.content_hash`, `grant_applications.latest_check_id` and `eligibility_decision`, `grant_strategy_briefs.inputs_hash` and `status`, and the agency's `grant_profile_reviews.inputs_hash`. A test pins its answer equal to `packetIsCurrent` on every state of P3 §17.1's handoff test.
 3. **Requests to Phase 3 (optional, non-blocking).** Phase 4 works without each of these; if Phase 3 adds one, Phase 4 switches to it in one task:
    - A1: a public SQL function returning a packet's current versions, to replace Phase 4's read-only currency query.
    - A2: the promise, odds and award-wording word list exported from `check-brief.ts`, so both phases scan with one list.
    - A3: the §3 header fields inside the packet.
+   - A4: Phase 3's never-read rule for documents (P3 Task 39, which re-creates the four extraction paths to skip `reviewer_feedback`) also lists `platform_export`, the kind Phase 4 uses for the stored client package. Phase 4's own trigger already refuses any `text_status` change on those rows, so this is a second lock, not a dependency.
 
 ## 9. Fixtures
 
@@ -144,7 +145,7 @@ The table of P4 §8. In short: confirmed facts, findings, approved requirements,
 - At least: an NSF-style grant with a published rubric and `full_drafting`; an NIH-style grant with `strategy_outline_review_only` (rule `no_substantial_ai`); a state program with no published rubric and `not_stated`; a grant with cost share and an indirect rule; a grant whose instructions name no parts. Every customer in them is synthetic, with a canary string per customer (W7).
 - Ids in fixtures are negative numbers, so a fixture ref can never collide with a live row id.
 - Fixtures enter the database only through `scripts/seed-grant-writer.ts` and `grant_writer_input_seed`, with `app.grants_seed = 'on'` (GR008). The fixture source is not importable from `src/app` or `src/lib/actions` (a lint rule test asserts no import path).
-- What a fixture can never do: be taken through `grant_writer_input_take`; reach `ready_to_submit`; get a `submission_approved` sign-off; produce a `submission_package`; produce any page without the test-data mark (GR102, P4 §6.3).
+- What a fixture can never do: be taken through `grant_writer_input_take`; reach `client_review`; get a `client_release_approved` sign-off; produce a `client_package`; produce any page without the test-data mark (GR102, P4 §6.3).
 
 ## 10. Contract tests
 
@@ -163,13 +164,26 @@ The table of P4 §8. In short: confirmed facts, findings, approved requirements,
 
 | Resource | Rule |
 |---|---|
-| Migrations | Phase 3: `2026111500NNNN_grants_<topic>.sql`. Phase 4: `2026112000NNNN_grants_writer_<topic>.sql`, NNNN = Phase 4 task × 100. Every Phase 4 file sorts after every Phase 3 file. A Phase 4 migration references a Phase 3 object only after the Phase 3 commit that creates it is merged into Phase 4's branch. |
-| Error codes | Phase 3: GR029 to GR047. Phase 4: GR100 to GR149 (uses GR100 to GR120). |
-| Closed lists | Phase 4 re-creates `grant_jobs_kind_check` as Phase 3's full list (`watch_page` included) plus its own four kinds. Phase 3 tells Phase 4 if it adds a value to `grant_jobs.kind`, `grant_documents.kind` or `vault_access_log.reason` after its Task 2. A pgTAP test on Phase 4's side accepts every `GrantJobKind`. |
-| Shared files | Phase 4 only appends lines to: `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts` (`CODE_MESSAGES`), `src/lib/audit/labels.ts` and its test, `src/lib/grants/costs.ts`, `src/lib/monitoring/app-routes.ts`, `tests/unit/grants/error-codes.test.ts`. Each append sits in its own block with a `// Phase 4` comment, so a merge conflict is a two-block union. |
+| Migrations | Phase 3: `2026111500NNNN_grants_<topic>.sql`. Phase 4: `2026112000NNNN_grants_writer_<topic>.sql`, NNNN = Phase 4 task × 100. Phase 5: `20261125NNNNNN`. Every Phase 4 file sorts after every Phase 3 file and before every Phase 5 file. A Phase 4 migration references a Phase 3 object only after the Phase 3 commit that creates it is merged into Phase 4's branch. |
+| Error codes | Phase 3: GR029 to GR099. Phase 4: GR100 to GR149 (uses GR100 to GR120). Phase 5: GR500 to GR599. |
+| Closed lists | Phase 4 re-creates `grant_jobs_kind_check` as Phase 3's full list (`watch_page` included) plus its own four kinds, and `grant_documents_kind_check` as Phase 1's nine kinds plus Phase 3's `reviewer_feedback` plus `platform_export` (the later migration re-adds the full union, Phase 5 C-6). Phase 3 tells Phase 4 if it adds a value to `grant_jobs.kind`, `grant_documents.kind` or `vault_access_log.reason` after its Task 2. A pgTAP test on Phase 4's side accepts every `GrantJobKind`. |
+| Shared files | Phase 4 only appends lines to: `src/lib/grants/documents.ts` (`GRANT_DOC_KINDS`), `supabase/tests/rls.test.sql` and `supabase/tests/schema.test.sql` (table lists), `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts` (`CODE_MESSAGES`), `src/lib/audit/labels.ts` and its test, `src/lib/grants/costs.ts`, `src/lib/monitoring/app-routes.ts`, `tests/unit/grants/error-codes.test.ts`. Each append sits in its own block with a `// Phase 4` comment, so a merge conflict is a two-block union. |
 | Generated types | `src/lib/database.types.ts` is regenerated with `npm run gen:types` after every merge, never hand-merged. |
-| Local stack | Phase 3: 583xx, app 3580. Phase 4: API 59321, DB 59322, shadow 59320, Studio 59323, Inbucket 59324, analytics 59327, pooler 59329, app 3590. Lane 1 is 553xx and 3100, lane 2 563xx and 3200, release-1 573xx. `supabase/config.toml` is local (skip-worktree) and never committed. |
+| Local stack | Phase 3: 583xx, app 3580. Phase 4: API 59321, DB 59322, shadow 59320, Studio 59323, Inbucket 59324, analytics 59327, pooler 59329, app 3590, Docker project id `AI_CRM_Platform_GrantWriter`. Phase 5: 603xx, app 3600. Lane 1 is 553xx and 3100, lane 2 563xx and 3200, release-1 573xx. `supabase/config.toml` is local (skip-worktree) and never committed. |
 | Machine lock | Full e2e runs take `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\e2e.lock` with the holder name `grant-writer <task> <UTC>`. Targeted e2e runs without it, with 1 worker. Integration never runs beside e2e. A failure is rerun alone; passing alone means a load flake. |
 | Sync points | S1: Phase 3 Task 15 complete. S2: Phase 3 Gate 3C. S3: Phase 3 Task 51 complete. At each, Phase 4 merges Phase 3's branch into its own with a merge commit, regenerates types, runs the full gate and writes a ledger entry. Phase 4 sends Phase 3 a one-line note after each merge. |
 | Messages | Short messages between the two sessions, for coordination only. Neither directs the other's work. |
-| Delivery | Neither branch is pushed. Renan merges Phase 3, then Phase 4 (which already contains Phase 3), when he chooses. |
+| Delivery | No branch is pushed. Renan merges Phase 3, then Phase 4 (which already contains Phase 3), then Phase 5, when he chooses (Phase 5 C-7). |
+
+## 12. Phase 5 contracts (v1.0): Phase 4's acknowledgement
+
+Phase 5 (Grant Agency Automation and Application Management, branch `claude/grant-operations-p5`) published `docs/superpowers/specs/2026-11-16-grant-platform-contracts-v1.md`. Phase 4 builds against v1.0 as follows.
+
+| Contract | Phase 4's position |
+|---|---|
+| C-1 Stage authority | Acknowledged. Phase 4 moves `strategy_approval` → `drafting` → `internal_review` → `client_review` on the platform track and never touches `ready_to_submit` or later. Request R-a (additive, v1.1): Phase 4 also owns `client_review` → `drafting` on the platform track, the "changes needed" path when the client asks for changes before approving. Request R-b: Phase 4 never writes `prep_track`; C-1 already reads null as the platform track. Phase 4 reads it as `to_jsonb(a) ->> 'prep_track'`, so its refusal of `outside` applications works before and after Phase 5's column exists. |
+| C-2 Version handoff | Acknowledged. The client package is stored once as a workspace document (vault and `grant_documents`, company-bound, kind `platform_export`) when Phase 4 releases the application to `client_review`, and `grant_exports.grant_document_id` points to it. Because Phase 5 merges after Phase 4, Phase 4's branch has no `registerVersion` to call: Phase 5's bridge adds that call on release, and the `export_ref` foreign key to `public.grant_exports (id)`. Phase 4 never writes `grant_application_versions`. Phase 5's fixture `tests/fixtures/grants/phase4/export.json` should carry `purpose: "client_package"`. |
+| C-5 What Phase 5 takes | Provided: `client_review` reached through Phase 4's moves; the export table `public.grant_exports`, key `id`; review rows in `grant_reviews` (one per round, with `points`, `points_possible`, `status`) for analytics. |
+| C-6 Shared tables and lists | Acknowledged. Phase 4 adds no column to `grant_applications`. Its triggers are prefixed `grant_writer_`. It widens `grant_jobs.kind` and `grant_documents.kind` with the full union. It appends to the shared files in `// Phase 4` and `-- Phase 4` blocks. |
+| C-7 Ranges and machine | Acknowledged: migrations `20261120NNNNNN`, codes GR100 to GR149, pgTAP `grants_p4_*`, Supabase 593xx, app 3590, Docker project id `AI_CRM_Platform_GrantWriter`. |
+| C-8 Test data | Acknowledged. `data_origin` on Phase 4 rows comes from the input, never from a caller. Test-data rows show `TestDataNote`, and Phase 4's own test-data words start with "Test data:" where a row is listed. |
