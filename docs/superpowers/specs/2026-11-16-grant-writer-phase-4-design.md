@@ -314,7 +314,7 @@ Each ref gets `usable_for` from its kind and label (CONTRACT §5.3):
 | A confirmed, usable client fact (`client.facts`) | `fact` |
 | An eligibility finding; an approved requirement; a profile item with `claim_type = 'official_requirement'`; a knowledge section quote; one award record (`verified_fact`) | `fact` |
 | A brief claim of type `verified_fact` or `official_requirement` | `fact` (through its own references, which the snapshot keeps) |
-| A brief `objectives` or `positioning` claim the client confirmed (P3 §13.2 sign-off) | `plan` |
+| A brief `objectives` claim that is not `missing_evidence` (P3 §13.3: a brief is approved as Proceed only after the client's objectives sign-off; ruling T2-d) | `plan` |
 | A `historical_pattern` item or claim; a `reasonable_analysis` item or claim | `basis_only`: may shape plan notes; never cited by a narrative sentence (P3 §18.4) |
 | A `missing_evidence` claim | `basis_only`; turns into a gap and a request |
 | A fact with its evidence gone (`client.claimsWithoutEvidence`) | Not a ref. Never stated as fact (P3 §18.3). It becomes a request. |

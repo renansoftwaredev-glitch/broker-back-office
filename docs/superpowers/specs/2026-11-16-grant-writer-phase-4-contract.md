@@ -82,7 +82,7 @@ type WriterInputV1 = {
 };
 ```
 
-`WriterPacketV1` mirrors P3 §18.1 field for field, with `.strict()` objects so an unknown field fails loudly in tests and is stripped with a logged code in production (an unknown field means the provider moved ahead; see §6). The view types (`FindingView`, `RequirementView`, `ProfileItemView`, `CriterionView`, `AwardView`, `ClaimView`, `FactView`, `DocumentRef`, `KnowledgeRef`, `SectionRef`, `AssessmentView`) are defined with the fields Phase 4 reads; P3 Task 35 and Task 51 define the provider's. The integration test of §10.2 proves the two agree.
+`WriterPacketV1` mirrors P3 §18.1 field for field, with strict objects everywhere: an unknown field is a failed parse, and the input is blocked with GR100 until the schema adds the field (ruling T2-b; an unknown field means the provider moved ahead, see §6). The view types (`FindingView`, `RequirementView`, `ProfileItemView`, `CriterionView`, `AwardView`, `ClaimView`, `FactView`, `DocumentRef`, `KnowledgeRef`, `SectionRef`, `AssessmentView`) are defined with the fields Phase 4 reads; P3 Task 35 and Task 51 define the provider's. The integration test of §10.2 proves the two agree.
 
 ## 5. Ref keys
 
@@ -100,6 +100,7 @@ Every citable item of an input gets one key, `<kind>:<id>`, where `id` is the pr
 | `award` | `awards.comparables[].id` | `award:11` |
 | `section` | `guidance.sections[].id`, and `Citation.sectionId` of any item | `section:22` |
 | `document` | `client.documents[].id`, `client.ownPastApplications[].id` | `document:3` |
+| `section` (examples) | `guidance.examples[]`, as section refs with `usable_for = document` (ruling T2-a) | `section:30` |
 
 A key is unique within an input. The same row cited from two places of the packet is one ref.
 
