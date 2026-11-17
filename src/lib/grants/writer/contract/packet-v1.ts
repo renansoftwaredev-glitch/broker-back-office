@@ -139,7 +139,6 @@ const ClaimView = z.strictObject({
   neededOther: words(500).nullable(),
   refs: list(z.strictObject({ kind: z.enum(["fact", "finding", "requirement", "profile_item", "award", "claim"]), id: Id })),
   citations: list(Citation), // the claim's section references, with their quotes
-  clientConfirmed: z.boolean().default(false), // the client's sign-off (P3 §13.2) on an objectives or positioning claim (spec §8)
 });
 const DocumentRef = z.strictObject({ id: Id, kind: z.enum(GRANT_DOC_KINDS), pages: z.int().min(0).nullable(), docDate: Day.nullable(), validUntil: Day.nullable() });
 const linkOnlyHasNoText = (v: { licenceStatus: string; text: string | null }) => v.licenceStatus !== "link_only" || v.text === null;

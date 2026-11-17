@@ -74,11 +74,9 @@ describe("refsOf", () => {
     // patterns and analysis shape the plan only
     expect(refs.get(`item:${p.awards.patterns[0]?.id}`)).toMatchObject({ claimType: "historical_pattern", usableFor: "basis_only" });
     expect(refs.get(`item:${p.funder.analysis[0]?.id}`)).toMatchObject({ claimType: "reasonable_analysis", usableFor: "basis_only" });
-    // brief claims: by label, and objectives or positioning only once the client confirmed them
-    expect(p.strategy.sections.objectives[0]?.clientConfirmed).toBe(true);
-    expect(claim("objectives")).toMatchObject({ kind: "claim", usableFor: "plan" });
-    expect(p.strategy.sections.positioning[0]?.clientConfirmed).toBe(false);
-    expect(claim("positioning")).toMatchObject({ usableFor: "basis_only" });
+    // brief claims: by label; objectives are plan sources (ruling T2-d); positioning goes by its label like any other section
+    expect(claim("objectives")).toMatchObject({ kind: "claim", claimType: "reasonable_analysis", usableFor: "plan" });
+    expect(claim("positioning")).toMatchObject({ claimType: "reasonable_analysis", usableFor: "basis_only" });
     expect(claim("eligibility")).toMatchObject({ claimType: "verified_fact", usableFor: "fact" });
     expect(claim("criteria")).toMatchObject({ claimType: "official_requirement", usableFor: "fact" });
     expect(claim("comparable_awards")).toMatchObject({ claimType: "historical_pattern", usableFor: "basis_only" });
@@ -88,13 +86,25 @@ describe("refsOf", () => {
     expect(refs.get(`document:${p.client.documents[0]?.id}`)).toMatchObject({ kind: "document", claimType: "document", usableFor: "document", text: "" });
   });
 
-  it("never lets a confirmed pattern or gap claim become a plan source", () => {
+  it("makes every objectives claim but a gap or a pattern a plan source, and positioning claims go by their label (ruling T2-d)", () => {
     const i = input("nsf-rubric-full");
-    const objective = i.packet.strategy.sections.objectives[0]!;
-    i.packet.strategy.sections.objectives.push({ ...objective, id: -998, claim_type: "missing_evidence" }, { ...objective, id: -997, claim_type: "historical_pattern" });
-    const refs = byKey(i);
-    expect(refs.get("claim:-998")?.usableFor).toBe("basis_only");
-    expect(refs.get("claim:-997")?.usableFor).toBe("basis_only");
+    const { objectives, positioning } = i.packet.strategy.sections;
+    const objective = objectives[0]!;
+    objectives.push(
+      { ...objective, id: -991, claim_type: "verified_fact" },
+      { ...objective, id: -992, claim_type: "official_requirement" },
+      { ...objective, id: -993, claim_type: "missing_evidence" },
+      { ...objective, id: -994, claim_type: "historical_pattern" },
+    );
+    positioning.push({ ...positioning[0]!, id: -995, claim_type: "verified_fact" });
+    const use = (id: number) => byKey(i).get(`claim:${id}`)?.usableFor;
+    expect(objective.claim_type).toBe("reasonable_analysis");
+    expect(use(objective.id)).toBe("plan");
+    expect([use(-991), use(-992)]).toEqual(["plan", "plan"]);
+    expect([use(-993), use(-994)]).toEqual(["basis_only", "basis_only"]);
+    expect(positioning[0]!.claim_type).toBe("reasonable_analysis");
+    expect(use(positioning[0]!.id)).toBe("basis_only");
+    expect(use(-995)).toBe("fact");
   });
 
   it.each(NAMES)("%s: a fact with its evidence gone is not a ref", (name) => {

@@ -130,7 +130,7 @@
           { "id": -1506, "claim_type": "missing_evidence", "text": "A letter of support from the field-test partner is needed.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": "support_letter", "neededOther": null, "refs": [{ "kind": "profile_item", "id": -1403 }], "citations": [] }
         ],
         "objectives": [
-          { "id": -1507, "claim_type": "reasonable_analysis", "text": "Build and field-test twenty sensor units during the project.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -1107 }], "citations": [], "clientConfirmed": true }
+          { "id": -1507, "claim_type": "reasonable_analysis", "text": "Build and field-test twenty sensor units during the project.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -1107 }], "citations": [] }
         ],
         "positioning": [
           { "id": -1508, "claim_type": "reasonable_analysis", "text": "Present the sensor as a low-cost irrigation tool for small farms.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "claim", "id": -1502 }], "citations": [] }

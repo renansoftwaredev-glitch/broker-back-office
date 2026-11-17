@@ -118,10 +118,10 @@
           { "id": -3506, "claim_type": "missing_evidence", "text": "The contractor's written quote must be attached.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": "project_budget", "neededOther": null, "refs": [{ "kind": "profile_item", "id": -3403 }], "citations": [] }
         ],
         "objectives": [
-          { "id": -3507, "claim_type": "reasonable_analysis", "text": "Finish the windows and the ramp within six months of the award.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -3107 }], "citations": [], "clientConfirmed": true }
+          { "id": -3507, "claim_type": "reasonable_analysis", "text": "Finish the windows and the ramp within six months of the award.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -3107 }], "citations": [] }
         ],
         "positioning": [
-          { "id": -3508, "claim_type": "reasonable_analysis", "text": "Lead with the accessible entrance, then the windows.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -3416 }], "citations": [], "clientConfirmed": false }
+          { "id": -3508, "claim_type": "reasonable_analysis", "text": "Lead with the accessible entrance, then the windows.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -3416 }], "citations": [] }
         ],
         "budget": [],
         "risks": [

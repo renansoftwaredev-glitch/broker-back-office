@@ -130,7 +130,7 @@
           { "id": -2506, "claim_type": "missing_evidence", "text": "The date the laboratory's licence ends is needed.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": "The date the laboratory's licence ends", "refs": [{ "kind": "profile_item", "id": -2410 }], "citations": [] }
         ],
         "objectives": [
-          { "id": -2507, "claim_type": "reasonable_analysis", "text": "Check the strip against a reference analyser on 200 samples.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -2107 }], "citations": [], "clientConfirmed": true }
+          { "id": -2507, "claim_type": "reasonable_analysis", "text": "Check the strip against a reference analyser on 200 samples.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -2107 }], "citations": [] }
         ],
         "positioning": [
           { "id": -2508, "claim_type": "reasonable_analysis", "text": "Present the strip as a test a clinic nurse can read without a laboratory.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "claim", "id": -2502 }], "citations": [] }

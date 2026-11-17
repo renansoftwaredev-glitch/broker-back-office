@@ -127,7 +127,7 @@
         ],
         "missing_evidence": [],
         "objectives": [
-          { "id": -5507, "claim_type": "reasonable_analysis", "text": "Test the app with 10 first-grade teachers over one school term.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -5107 }], "citations": [], "clientConfirmed": true }
+          { "id": -5507, "claim_type": "reasonable_analysis", "text": "Test the app with 10 first-grade teachers over one school term.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -5107 }], "citations": [] }
         ],
         "positioning": [
           { "id": -5508, "claim_type": "reasonable_analysis", "text": "Present the app as practice that listens, so teachers see where each reader struggles.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "claim", "id": -5502 }], "citations": [] }

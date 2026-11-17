@@ -26,11 +26,12 @@ const itemsOf = (p: WriterPacketV1): ProfileItemView[] => [
   ...p.funder.analysis, ...p.awards.patterns,
 ];
 
-// Spec §8: a brief claim. Patterns and gaps never support a sentence; objectives and positioning support a plan sentence only once the
-// client confirmed them; verified facts and official requirements support a factual one.
+// Spec §8, ruling T2-d: a brief claim. Patterns and gaps never support a sentence. An objectives claim supports a plan sentence: a packet
+// arrives only for a Proceed brief (G1), and P3 §13.3 approves Proceed only after the client's client_confirmed sign-off on the objectives.
+// Every other section, positioning included, goes by its label: verified facts and official requirements support a factual sentence.
 function claimUse(section: BriefSectionKey, c: ClaimView): UsableFor {
   if (c.claim_type === "historical_pattern" || c.claim_type === "missing_evidence") return "basis_only";
-  if (section === "objectives" || section === "positioning") return c.clientConfirmed ? "plan" : "basis_only";
+  if (section === "objectives") return "plan";
   return c.claim_type === "verified_fact" || c.claim_type === "official_requirement" ? "fact" : "basis_only";
 }
 

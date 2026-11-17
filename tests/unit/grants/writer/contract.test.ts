@@ -168,6 +168,8 @@ describe("planted breaks are refused with GR100", () => {
   it("a newer contract version, with the words of contract §6", () =>
     refused((raw) => (raw.contractVersion = "writer-packet/2"), /^contractVersion: This research is in a newer format than the writer reads\. Update the writer\.$/m));
   it("an unknown field (strict objects)", () => refused((raw) => (raw.packet.client.notes = "x"), /^packet\.client: /m));
+  it("a claim carrying clientConfirmed, a field Phase 3 does not send (ruling T2-d)", () =>
+    refused((raw) => (raw.packet.strategy.sections.objectives[0].clientConfirmed = true), /^packet\.strategy\.sections\.objectives\.0: Unrecognized key: "clientConfirmed"/m));
   it("full drafting under a rule that forbids it", () => refused((raw) => (raw.packet.aiUse.rule = "no_substantial_ai"), /^packet\.aiUse\.scope: /m));
   it("text on a link_only example", () => refused((raw) => (raw.packet.guidance.examples[0].text = "copied text"), /^packet\.guidance\.examples\.0\.text: /m));
   it("a grant header of another grant", () => refused((raw) => (raw.opportunity.id -= 1), /^opportunity\.id: /m));
