@@ -1949,14 +1949,14 @@ isOneToOne: false
                   ]
                 },"grant_ai_use_rules": {
                   Row: {
-                    "approved_at": string | null,"approved_by": string | null,"created_at": string,"disclosure_text": string | null,"funder_id": number | null,"id": number,"opportunity_id": number | null,"owner_agency_id": number | null,"quote": string,"recorded_at": string,"recorded_by": string | null,"rule": string,"section_id": number,"source_url": string,"superseded_at": string | null,"superseded_by": number | null,"superseded_note": string | null,"updated_at": string
+                    "approved_at": string | null,"approved_by": string | null,"attested": boolean,"created_at": string,"disclosure_text": string | null,"funder_id": number | null,"id": number,"item_id": number,"opportunity_id": number | null,"owner_agency_id": number | null,"quote": string,"recorded_at": string,"recorded_by": string | null,"rule": string,"section_id": number | null,"source_url": string,"superseded_at": string | null,"superseded_by": number | null,"superseded_note": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"disclosure_text"?: string | null,"funder_id"?: number | null,"id"?: never,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"quote": string,"recorded_at"?: string,"recorded_by"?: string | null,"rule": string,"section_id": number,"source_url": string,"superseded_at"?: string | null,"superseded_by"?: number | null,"superseded_note"?: string | null,"updated_at"?: string
+                    "approved_at"?: string | null,"approved_by"?: string | null,"attested"?: boolean,"created_at"?: string,"disclosure_text"?: string | null,"funder_id"?: number | null,"id"?: never,"item_id": number,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"quote": string,"recorded_at"?: string,"recorded_by"?: string | null,"rule": string,"section_id"?: number | null,"source_url": string,"superseded_at"?: string | null,"superseded_by"?: number | null,"superseded_note"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"disclosure_text"?: string | null,"funder_id"?: number | null,"id"?: never,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"quote"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"rule"?: string,"section_id"?: number,"source_url"?: string,"superseded_at"?: string | null,"superseded_by"?: number | null,"superseded_note"?: string | null,"updated_at"?: string
+                    "approved_at"?: string | null,"approved_by"?: string | null,"attested"?: boolean,"created_at"?: string,"disclosure_text"?: string | null,"funder_id"?: number | null,"id"?: never,"item_id"?: number,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"quote"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"rule"?: string,"section_id"?: number | null,"source_url"?: string,"superseded_at"?: string | null,"superseded_by"?: number | null,"superseded_note"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1964,6 +1964,12 @@ isOneToOne: false
       columns: ["funder_id"]
 isOneToOne: false
       referencedRelation: "grant_funders"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_ai_use_rules_item_id_fkey"
+      columns: ["item_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_items"
       referencedColumns: ["id"]
     },{
       foreignKeyName: "grant_ai_use_rules_opportunity_id_fkey"

@@ -396,8 +396,8 @@ insert into grant_award_links (award_id, opportunity_id, match_level)
   select a.id, o.id, 'program' from grant_awards a, grant_opportunities o where a.source_id = 'rls-award-1' and o.source_id = 'rls-1';
 insert into grant_award_listings (listing, data_origin, retrieved_from) values ('00.001', 'live', 'https://api.usaspending.gov');
 -- grants P3 Task 15: a funder-level AI-use rule citing that section (written by the grant_ai_rule_* functions only)
-insert into grant_ai_use_rules (funder_id, rule, section_id, quote, source_url)
-  select f.id, 'no_substantial_ai', s.id, 'A quote of the rule as it is written.', 'https://www.ecfr.gov/rls-1'
+insert into grant_ai_use_rules (funder_id, rule, item_id, section_id, quote, source_url)
+  select f.id, 'no_substantial_ai', s.item_id, s.id, 'A quote of the rule as it is written.', 'https://www.ecfr.gov/rls-1'
   from grant_funders f, grant_knowledge_sections s where f.funder_key = 'us:nsf' and s.section_hash = repeat('b', 64);
 
 create temp table fx as

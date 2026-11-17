@@ -446,6 +446,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR045: "This item was reported by another site. Check it on the official page before it is used.",
   GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
   GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
+  // Phase 3 Task 15 fix round 1 (ruling T15-h): an allowed or disclosure rule cited from a link_only document, whose text is never stored
+  GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
