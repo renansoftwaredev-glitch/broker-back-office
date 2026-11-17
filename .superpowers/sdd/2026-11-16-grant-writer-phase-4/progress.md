@@ -63,7 +63,12 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - Task 3 review (opus): spec ✅ (the moved equality check accepted), quality Approved; 0 C, 0 I, 8 Minor. Only the seed path writes inputs; every key is workspace-bound; SQL walk equals `refsOf` on JS-serialized input.
 - Task 3: minor (deferred): M1 walk/hash parity relies on JS-serialized jsonb (Task 26's take must store the parsed input re-serialized); M2 size check runs after the canonical walk; M3 `fixtureSource` throws on a bad file; M4 the import guard is shallower than contract §9; M5 `superseded_by` bound to the workspace, not the application; M6 no pgTAP case pins the composite keys; M7 local-SQL runner copied from the existing seed; M8 the seed's live-data guard checks the grant's origin only.
 - Task 3: complete (commits 39bcc305..316aaefb, review clean).
-- Task 4: BASE (next ledger commit), implementer dispatched (sonnet).
+- Task 4: BASE cbea923b, implementer dispatched (sonnet).
+- Task 4: implementer DONE, commit 5e9b5bd2; proposals pgTAP 50/50, unit 8/8, typecheck, lint; first full test:db failed `schema.test.sql` #28 (foreign key without covering index), fixed by an index, then schema, rls, access, proposals green (full suite not rerun). Concerns: the `outside` refusal is tested by adding the column inside the rolled-back test transaction; one code (22023) for three refusals in the stage move. Review dispatched (sonnet).
+- Task 4 review (sonnet): spec ✅, quality Approved; 0 C, 0 I, 4 Minor.
+- Task 4: minor (deferred): M1 the single 22023 message says "note too short" when the note was refused as sensitive (Task 23 re-creates the move: give each refusal its own words); M2 move tests cover only `internal_review` → `drafting` (no `client_review`, >500-character note, sensitive note or audit-row case); M3 start tested on fixture inputs only (live `data_origin` copy unasserted; Task 23's live rows cover it); M4 the move does not require a proposal.
+- Task 4: complete (commits cbea923b..5e9b5bd2, review clean).
+- Task 5: BASE (next ledger commit), implementer dispatched (sonnet).
 - Ruling T1-a: `platform_export` (and `reviewer_feedback`) join the database check only, never `GRANT_DOC_KINDS`, which feeds the upload form; Phase 4 uses `PLATFORM_EXPORT_KIND` from `src/lib/grants/writer/kinds.ts`. Task 22's trigger must also refuse any `platform_export` insert not made by `grant_export_store` (a person must never upload a "package made here") — cost if wrong: the Documents tab shows the raw kind until a label is added.
 
 ### Pre-flight scan (pairs that share a file or interface)
