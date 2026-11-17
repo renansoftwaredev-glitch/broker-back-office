@@ -11,6 +11,12 @@ do $$ begin
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
+end $$;
+-- the public records and the queue too (agencies' delete takes only their own), under the same guard
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
   delete from public.grant_opportunities;
   delete from public.grant_jobs;
 end $$;
