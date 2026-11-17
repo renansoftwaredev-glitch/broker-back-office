@@ -1,4 +1,4 @@
-// Grant writer Phase 4 Task 8 (spec §10.3 rule 3; rulings T8-c to T8-i): the strict number reader of the sentence check.
+// Grant writer Phase 4 Task 8 (spec §10.3 rule 3; rulings T8-c to T8-j): the strict number reader of the sentence check.
 // One reader reads a sentence and each of its cites, so both sides type a number the same way; a sentence number traces only to a cite
 // number of the same type, value and qualifier. What the reader cannot read into one typed value is "unread" and never traces. Pure.
 //
@@ -12,7 +12,8 @@
 // part of it and must be the same in the cite. A number inside a name is part of the name: the names rule traces it, and its digits are
 // never counts. That is a capitalised word joined to digits by a hyphen (COVID-19, K-12), a listed word and a number (Section 8, Ward 3),
 // or a "Word N" the sentence's cites or the name list write exactly, as a plain count with the same qualifier (Healthy People 2030); any
-// other "Word N" is a name and a number. A listed name's qualifier ("Level 3 or higher") must stand next to the same name in a cite.
+// other "Word N" is a name and a number. A listed name's qualifier ("Level 3 or higher") must stand next to the same name in a cite;
+// under, over, beyond, above and below before one are prepositions (under Section 8), except before the scales Grade, Level and Tier.
 //
 // LIMITS (ruling T8-g): what this check cannot catch, owned by the independent reviewer (Task 17) and the human review:
 // - a quantity, comparison or hedge written in words it does not know ("once a week", "a score of", "scores of families", "in their
@@ -23,7 +24,7 @@
 //   People 2030"), and a year inside a cited range;
 // - a currency or percent word that stands apart from its number when a cite uses the same word for something else;
 // - "9-5" and "9 to 5" opening hours, which read as two counts.
-import { datesIn, yearsIn } from "@/lib/grants/extract/quote-check";
+import { datesIn } from "@/lib/grants/extract/quote-check";
 import type { Ref } from "../contract/refs";
 
 export type Num = {
@@ -65,6 +66,8 @@ const YEAR_RANGE = /(?<!\d)(?:\bbetween\s+(\d{4})\s+and\s+(\d{4})|(\d{4})(?:\s*[
 // a number inside a name (rulings T8-g item 1, T8-h item 2): a capitalised word joined by a hyphen to digits (COVID-19, K-12, I-95), or a
 // capitalised word and then an integer when the word is one of NUMBERED or a cite or the name list writes the same "Word N"
 const NUMBERED = new Set("Title Section Part Chapter Phase Tier Region District Ward Grade Level Route Highway Interstate Unit Building Room".split(" "));
+const SCALES = new Set(["Grade", "Level", "Tier"]); // ordered: "above Grade 3" compares; "under Section 8" does not (ruling T8-j a)
+const PREPOSITION = /^(?:under|over|beyond|above|below)(?= … |$)/;
 const HYPHEN_NAME = /(?<![\p{L}\p{N}-])\p{Lu}\p{L}*(?:-\p{L}*\d[\p{L}\d]*)+(?![\p{L}\p{N}])/gu;
 const WORD_AND_NUMBER = /(?<![\p{L}\p{N}])(\p{Lu}\p{L}*) +(\d+)(?![\p{L}\p{N}])(?![.,/:\-–]\d)(?! ?[%\p{Sc}])/gu;
 // a sign glued before a digit (not after a digit or letter: 5-10, K-12): hyphen, minus, en and em dash, other dashes; digits with comma or
@@ -136,16 +139,18 @@ const NOT_A_NAME_LEAD = new RegExp(`^(?:us|usd|fy|minus|plus|times|exceeding|exc
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // whether the number that ends at `end` stands as a plain count: no decimal, date or range part, no percent or currency sign, and no unit
-// or magnitude word after it ("per" alone is none: Section 8 per the rule)
+// or magnitude word after it, spaced or joined by a hyphen ("per" alone is none: Section 8 per the rule; "per cent" is one)
 function plainCount(text: string, end: number): boolean {
   const tail = text.slice(end);
-  const word = /^ +(\p{L}+)/u.exec(tail)?.[1]?.toLowerCase() ?? "";
-  return !/^(?:[.,/:\-–]\d| ?[%\p{Sc}])/u.test(tail) && (word === "per" || !hyphenUnit(word));
+  const word = /^(?: +|-)(\p{L}+)/u.exec(tail)?.[1]?.toLowerCase() ?? "";
+  const per = word === "per" && !/^(?: +|-)per[ -]cent(?!\p{L})/iu.test(tail);
+  return !/^(?:[.,/:\-–]\d| ?[%\p{Sc}])/u.test(tail) && (per || !hyphenUnit(word));
 }
 // the whole qualifier phrase next to a number, negation and symbols included; "not more than" and "no more than" are one phrase
-function qualifierOf(text: string, at: number, end: number): string | null {
+function qualifierOf(text: string, at: number, end: number, prepositions = true): string | null {
   const from = Math.max(0, at - 40);
-  const before = (from === 0 ? Q_AT_START : Q_INSIDE).exec(text.slice(from, at))?.[1];
+  const lead = (from === 0 ? Q_AT_START : Q_INSIDE).exec(text.slice(from, at))?.[1];
+  const before = prepositions || lead === undefined || !PREPOSITION.test(lead.toLowerCase()) ? lead : undefined;
   const hit = Q_AFTER.exec(text.slice(end, end + 30));
   const after = hit?.[1] ?? hit?.[2];
   const phrase = [before, after].filter((p) => p !== undefined).join(" … ").normalize("NFKC").toLowerCase().replace(/[-\s]+/g, " ")
@@ -242,11 +247,11 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
     const from = Number(m[1] ?? m[3]);
     const end = m[2] ?? m[4] ?? m[5]!;
     const to = end.length === 2 ? Math.floor(from / 100) * 100 + Number(end) : Number(end);
-    const years = yearsIn(`${from}-${to}`); // Phase 3's range rule: 1900-2100, at most 10 years
-    // a range claims, and a cited range supports, every year it spans (ruling T8-i item 2)
-    if (years.size === to - from + 1 && (end.length === 4 || to > from)) return [...years].sort((a, b) => a - b).map((y) => ({ ...one("year", y, m), written: String(y) }));
+    // a range of years 1900-2100, of any length, claims every year it spans, and a cited one supports each (rulings T8-i item 2, T8-j b)
+    if (from >= 1900 && to <= 2100 && (to > from || (to === from && end.length === 4)))
+      return Array.from({ length: to - from + 1 }, (_, k) => ({ ...one("year", from + k, m), written: String(from + k) }));
     if (end.length === 2) return null; // "2022-12" is no range: the lexer reads it
-    // not a range Phase 3 reads: two years written side by side (ruling T8-e item 6), or two counts
+    // not a range: two years written side by side (ruling T8-e item 6), or two counts
     return [from, to].map((y) => ({ ...one(y >= 1900 && y <= 2100 ? "year" : "count", y, m), written: String(y) }));
   });
   // names with numbers, once dates and times are read: kept in `rest`, never read as numbers
@@ -259,8 +264,10 @@ export function readNumbers(source: string, names: readonly string[], cite: bool
     if (!plainCount(text, end)) continue; // In Springfield 35 percent: a number
     // where a cite or the name list writes the same "Word N" as a plain count, with the qualifier next to it there (ruling T8-i items 3, 4)
     const same = new RegExp(`(?<![\\p{L}\\p{N}])${escape(lead)}\\s+${m[2]}(?![\\p{L}\\p{N}])`, "gu");
-    const there = [...written, ...names].flatMap((t) => [...t.matchAll(same)].filter((w) => plainCount(t, w.index + w[0].length)).map((w) => qualifierOf(t, w.index, w.index + w[0].length)));
-    const qualifier = qualifierOf(text, m.index, end);
+    const compares = !NUMBERED.has(lead) || SCALES.has(lead); // else "under Section 8" is a preposition and a name
+    const there = [...written, ...names].map((t) => t.replace(/[^\S\n]/g, " ")) // read as the reader reads it: every space a plain space
+      .flatMap((t) => [...t.matchAll(same)].filter((w) => plainCount(t, w.index + w[0].length)).map((w) => qualifierOf(t, w.index, w.index + w[0].length, compares)));
+    const qualifier = qualifierOf(text, m.index, end, compares);
     const agreed = there.includes(qualifier);
     if (!NUMBERED.has(lead) && !agreed) continue; // a name and a number, read with its qualifier
     // a listed name a cite writes with another qualifier (Level 3 or higher against Level 3) never traces
