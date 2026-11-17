@@ -5422,6 +5422,9 @@ isOneToOne: false
 "document_link_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number }; Returns: number
                            },
+"document_link_handed_out":
+{ Args: { "p_client_id": number,"p_link_id": number }; Returns: boolean
+                           },
 "document_link_issue_token":
 { Args: { "p_client_id": number,"p_expires_at": string,"p_link_id": number,"p_token_hash": string }; Returns: undefined
                            },

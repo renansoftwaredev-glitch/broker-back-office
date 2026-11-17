@@ -58,7 +58,9 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
   const subs = i.submissions;
   const sent = subs.filter((s) => s.submitted_at !== null);
   const offers = subs.flatMap((s) => s.offers.map((o) => ({ s, o })));
-  const accepted = subs.find((s) => s.status === "accepted" || s.status === "funded") ?? offers.find(({ o }) => o.client_choice === "accepted")?.s ?? null;
+  // F2-H fix round 2 (EN935, 1): a choice counts only while its submission is not declined or withdrawn, as Mark funded reads it (money.ts)
+  const accepted =
+    subs.find((s) => s.status === "accepted" || s.status === "funded") ?? offers.find(({ s, o }) => o.client_choice === "accepted" && !OFF_LINK_STATUSES.includes(s.status))?.s ?? null;
   const asked = i.requests.filter((q) => ITEM_KINDS.includes(q.kind));
   const accept = (status: string) => status === "accepted" || status === "done"; // an authorization asked on the link is "done" once given
   const firstSent = sent.map((s) => s.submitted_at!).sort()[0] ?? null;

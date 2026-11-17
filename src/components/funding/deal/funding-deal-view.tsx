@@ -374,7 +374,9 @@ export function FundingDealView(p: {
       ),
   );
   // §14.2: the conditions to fund, the open funding-phase stips of the client's pick
-  const chosenSubmission = p.submissions.find((s) => s.status === "accepted" || s.status === "funded" || s.offers.some((o) => o.client_choice === "accepted"));
+  const chosenSubmission = p.submissions.find(
+    (s) => s.status === "accepted" || s.status === "funded" || (!OFF_LINK_STATUSES.includes(s.status) && s.offers.some((o) => o.client_choice === "accepted")), // EN935 (1)
+  );
   const conditions = (chosenSubmission?.stips ?? []).filter((t) => t.phase === "funding" && t.status !== "cleared");
   const applicationWords = signedAt
     ? signedLine(cap(who), signedAt, p.pipeline.key === "business_funding" ? (x?.agreementSignedAt ?? null) : null, timeZone)
