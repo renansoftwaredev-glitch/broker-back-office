@@ -20,7 +20,8 @@ const holdsId = (text: string) => findSensitive(text) !== null || /\b\d{2}[- ]\d
 const sayable = (text: string, max: number) => text.trim() !== "" && text.length <= max && bannedIn(text) === null && !holdsId(text);
 const DOC_KINDS: readonly string[] = GRANT_DOC_KINDS;
 
-function gapOk(gap: PlanGap): boolean {
+// one need, of a known kind; a gap sentence of a section body (draft/check.ts rule 7) names its need the same way
+export function gapOk(gap: PlanGap): boolean {
   const named = [gap.factKey, gap.docKind, gap.other].filter((v) => v !== undefined);
   if (named.length !== 1) return false;
   if (gap.factKey !== undefined) return Object.hasOwn(FACT_CATALOGUE, gap.factKey);
