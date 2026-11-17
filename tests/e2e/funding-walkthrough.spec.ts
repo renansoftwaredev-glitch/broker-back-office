@@ -10,19 +10,23 @@ import { FEE_WORDS, MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { RENEWAL_WORDS } from "../../src/lib/funding/renewals";
-import { MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
+import { MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS } from "../../src/lib/funding/submissions";
 import { WATCH_WORDS } from "../../src/lib/funding/watch";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openMoveForm, openPhase, PAGE_LOAD_MS, PDF, phase, script } from "./helpers";
+import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openPhase, PAGE_LOAD_MS, PDF, phase, script } from "./helpers";
 import { addMemberToAgency, deleteUserByEmail, enrollTotp } from "./users";
 
 // Task W-1 (rulings EN936 to EN940; funding F-2 spec §16 as amended): the 10/10 walk-through, kept as a test. The co-owner walks §16's 12 steps
 // in order on the C581 walk-through set, at 1440 and at 390 px, with only what is on screen: buttons, links and fields by their visible
 // names, and the client's and the owner's pages opened through the app's own Copy link (EN938: a demo agency's client copies, as its sends
-// are recorded and never sent). No SQL, no direct route posts, no hidden URLs in the steps, with two named exceptions: the setup (the demo
-// agency this spec's own admin joins, as demo-funding.spec.ts does; demo:reset), and the statement reader's scheduled job, which this spec
-// stands in for (EN939; below). Each step ends on a full-page screenshot for Renan (docs/walkthrough/funding-f2/<width>/NN-step.png), axe on
-// each new screen, and its time in the run's output. Each width starts on a fresh demo, and the last one leaves a fresh demo behind.
+// are recorded and never sent). No SQL, no direct route posts, no hidden URLs in the steps, with three named exceptions: the setup (the demo
+// agency this spec's own admin joins, as demo-funding.spec.ts does; demo:reset); the statement reader's scheduled job, which this spec
+// stands in for (EN939; below); and step 7's day 10 business days back, read from private.add_business_days (EN942 (1): it reads a date and
+// changes nothing; src/lib/time/business-days.ts counts forward only and has no holiday calendar, so it cannot give the database's day).
+// Each step ends on a full-page screenshot for Renan (docs/walkthrough/funding-f2/<width>/NN-step.png, git-ignored: run the spec to see
+// them), axe on each new screen, and its time in the run's output. Each width starts on a fresh demo, and the last one leaves a fresh demo
+// behind. F2-J (ruling EN941) shortened the flows: the press asks the lenders' consent first, Record an offer sits on the lender's row,
+// Confirm all, the move to Closing in one press, a condition added at Closing counts before funding, and Paid on starts at today.
 const email = "e2e-walkthrough@example.com";
 const CLIENT = "Trifecta Funding (Demo)";
 const SHOTS = "docs/walkthrough/funding-f2";
@@ -186,6 +190,10 @@ for (const width of WIDTHS) {
         await hydrated(page);
         await expect(page.getByRole("heading", { level: 1 })).toHaveText(BUSINESS);
         await expect(page.getByRole("heading", { level: 2, name: "Application started. Dana signs next." })).toBeVisible();
+        // W-1 (c), EN942 (3): the headline's step is the page's one primary button; on a copy-link client it reads Get the link (F2-J 7)
+        const primary = deal(page).locator("a.bg-primary:visible, button.bg-primary:visible");
+        await expect(primary).toHaveCount(1);
+        await expect(primary).toHaveText("Get the link");
         await seen(page, width, "01-new-file");
       });
     });
@@ -227,7 +235,7 @@ for (const width of WIDTHS) {
         await statements.getByLabel("Choose a file").setInputFiles({ name: "Copperline statements Jun-Aug.pdf", mimeType: "application/pdf", buffer: STATEMENT });
         await statements.getByRole("button", { name: /^Upload/ }).click();
         await expect(statements.getByRole("status")).toHaveText("We received your file.", { timeout: PAGE_LOAD_MS });
-        const id = item("A photo ID for each owner");
+        const id = item("Your photo ID"); // F2-J (7): her own; Luis's is asked on his own link
         await id.getByLabel("Choose a file").setInputFiles({ name: "Dana driver license.pdf", mimeType: "application/pdf", buffer: PDF });
         await id.getByRole("button", { name: /^Upload/ }).click();
         await expect(id.getByRole("status")).toHaveText("We received your file.", { timeout: PAGE_LOAD_MS });
@@ -246,7 +254,7 @@ for (const width of WIDTHS) {
         await client.getByRole("button", { name: LINK_COPY.continue }).last().click();
         // step 5: the application and the fee agreement's 7 points, initialled; the permission boxes; the e-records box; the name
         await expect(client.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible({ timeout: PAGE_LOAD_MS });
-        const sign = client.locator('form[aria-labelledby="apply-step-title"]');
+        const sign = client.getByRole("form", { name: LINK_COPY.signTitle });
         const initials = sign.getByLabel(LINK_COPY.agreementInitials);
         await expect(initials).toHaveCount(7);
         for (let n = 0; n < 7; n += 1) await initials.nth(n).fill("DC");
@@ -255,7 +263,7 @@ for (const width of WIDTHS) {
         await sign.getByLabel(LINK_COPY.signature).fill(`${DANA.first} ${DANA.last}`);
         await seen(client, width, "02-client-sign");
         await sign.getByRole("button", { name: LINK_COPY.signSend }).click();
-        await expect(client.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
+        await expect(client.getByRole("heading", { level: 2, name: "We have your application" })).toBeVisible({ timeout: 60_000 });
         await seen(client, width, "02-client-signed");
         await client.context().close();
         await reload(page);
@@ -283,9 +291,15 @@ for (const width of WIDTHS) {
         await details.getByLabel(LINK_COPY.dob).fill("1982-09-14");
         await details.getByRole("button", { name: LINK_COPY.detailsSave }).click();
         await expect(details.getByText("Saved, ending 9876.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+        // F2-J (7): his own photo ID, asked on his own link beside his numbers
+        const id = luis.getByRole("list", { name: LINK_COPY.ownerDocuments }).getByRole("listitem").filter({ has: luis.getByRole("heading", { name: "Your photo ID" }) });
+        await id.getByLabel("Choose a file").setInputFiles({ name: "Luis passport.pdf", mimeType: "application/pdf", buffer: PDF });
+        await id.getByRole("button", { name: /^Upload/ }).click();
+        await expect(id.getByRole("status")).toHaveText("We received your file.", { timeout: PAGE_LOAD_MS });
+        await seen(luis, width, "03-owner-id");
         await luis.getByRole("button", { name: LINK_COPY.continue }).click();
         await expect(luis.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible({ timeout: PAGE_LOAD_MS });
-        const sign = luis.locator('form[aria-labelledby="apply-step-title"]');
+        const sign = luis.getByRole("form", { name: LINK_COPY.signTitle });
         for (const box of await sign.getByRole("checkbox").all()) await box.check(); // each permission box, and the e-records box
         await sign.getByLabel(LINK_COPY.eRecords).check();
         await sign.getByLabel(LINK_COPY.signature).fill(`${LUIS.first} ${LUIS.last}`);
@@ -326,15 +340,20 @@ for (const width of WIDTHS) {
         await reload(page);
         const numbers = await openPhase(page, "Review");
         await expect(numbers).toContainText(/6 to check · 0 of 6 confirmed/);
-        for (let confirm = numbers.getByRole("button", { name: /^Confirm / }); (await confirm.count()) > 0; ) {
-          const before = await confirm.count();
-          await confirm.first().click();
-          await expect(confirm).toHaveCount(before - 1);
-        }
-        await expect(numbers).toContainText("6 of 6 confirmed");
+        await numbers.getByRole("button", { name: "Confirm all", exact: true }).click(); // F2-J (4): one press
+        await expect(numbers.getByRole("status").filter({ hasText: "Confirmed 6 numbers as read." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+        await expect(numbers).toContainText("6 of 6 confirmed", { timeout: PAGE_LOAD_MS });
         const advances = page.getByRole("region", { name: ADVANCE_WORDS.title });
         await advances.getByRole("button", { name: new RegExp(`^${ADVANCE_WORDS.addSuggestion}: `) }).first().click();
         await expect(advances.getByRole("list", { name: ADVANCE_WORDS.title }).getByRole("listitem")).toHaveCount(2);
+        // F2-J (5), "numbers in, lenders lead": the headline leads with the lenders, and the header's button goes where it does
+        await reload(page);
+        await expect(page.getByRole("heading", { level: 2, name: "3 lenders fit. Send the file next." })).toBeVisible();
+        await expect(page.getByRole("button", { name: /^Move to Lenders/ })).toBeVisible();
+        // F2-J (7): the signed copies by their title and signer
+        const files = (await openPhase(page, "Documents")).getByRole("region", { name: "Files on this deal" }).getByRole("list", { name: "Documents" });
+        await expect(files).toContainText(`signed by ${DANA.first} ${DANA.last}`);
+        await expect(files).toContainText(`signed by ${LUIS.first} ${LUIS.last}`);
         await seen(page, width, "04-review");
       });
     });
@@ -352,30 +371,30 @@ for (const width of WIDTHS) {
           await lenders.getByRole("button", { name: SEND_WORDS.press(3) }).click();
           const dialog = page.getByRole("dialog", { name: SEND_WORDS.press(3) });
           await expect(dialog).toBeVisible();
-          const ack = dialog.getByRole("checkbox", { name: MATCH_WORDS.acknowledge });
-          if ((await ack.count()) > 0) await ack.check(); // Sample Funding bans double funding: the stacking is acknowledged
-          await dialog.getByRole("button", { name: SEND_WORDS.package, exact: true }).click();
-          await expect(dialog.getByRole("heading", { name: /^Packaged for \d of 3$/ })).toBeVisible({ timeout: PAGE_LOAD_MS });
+          await expect(dialog.getByText(SEND_WORDS.checking)).toHaveCount(0, { timeout: PAGE_LOAD_MS });
           return dialog;
         };
+        // F2-J (2): Dana has not allowed the three yet, so the dialog leads with that and its one ask, and offers no package that would fail
         let dialog = await press();
-        const ask = dialog.getByRole("button", { name: `Ask ${DANA.first} to allow these lenders` });
-        if ((await ask.count()) > 0) {
-          // the client agrees to each lender by name on her own page, opened through Copy link (EN938); then the press goes again
-          await seen(page, width, "05-consent-needed");
-          await ask.click();
-          const url = await copied(dialog);
-          const client = await visitor(browser, url, width);
-          const box = client.locator("article").filter({ hasText: LENDERS[0] }).filter({ hasText: LENDERS[1] });
-          for (const tick of await box.getByRole("checkbox").all()) await tick.check();
-          await seen(client, width, "05-client-allows-lenders");
-          await client.getByRole("button", { name: LINK_COPY.confirm }).click();
-          await expect(box.getByRole("checkbox")).toHaveCount(0, { timeout: PAGE_LOAD_MS });
-          await client.context().close();
-          await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
-          await reload(page);
-          dialog = await press();
-        }
+        const waiting = dialog.getByText(`${DANA.first} has not allowed these lenders yet: `);
+        for (const name of LENDERS) await expect(waiting).toContainText(name);
+        await expect(dialog.getByRole("button", { name: SEND_WORDS.package, exact: true })).toHaveCount(0);
+        await seen(page, width, "05-consent-needed");
+        // the client agrees to each lender by name on her own page, opened through Copy link (EN938); then the press goes again
+        await dialog.getByRole("button", { name: `Ask ${DANA.first} to allow these lenders` }).click();
+        const url = await copied(dialog);
+        const client = await visitor(browser, url, width);
+        const box = client.locator("article").filter({ hasText: LENDERS[0] }).filter({ hasText: LENDERS[1] });
+        for (const tick of await box.getByRole("checkbox").all()) await tick.check();
+        await seen(client, width, "05-client-allows-lenders");
+        await client.getByRole("button", { name: LINK_COPY.confirm }).click();
+        await expect(box.getByRole("checkbox")).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+        await client.context().close();
+        await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
+        await reload(page);
+        dialog = await press();
+        await dialog.getByRole("checkbox", { name: MATCH_WORDS.acknowledge }).check(); // Sample Funding bans double funding: the stacking is acknowledged
+        await dialog.getByRole("button", { name: SEND_WORDS.package, exact: true }).click();
         await expect(dialog.getByRole("heading", { name: SEND_WORDS.made(3, 3) })).toBeVisible();
         await seen(page, width, "05-packaged");
         await dialog.getByRole("button", { name: SEND_WORDS.close }).click();
@@ -396,30 +415,28 @@ for (const width of WIDTHS) {
     test("6. Record two offers in the short form; publish; record the client's choice from a call", async () => {
       test.setTimeout(300_000);
       await step(width, "06-offers", async () => {
-        const figures: [string, string, string, string][] = [
-          ["Example Capital (Demo)", "60000", "58800", "72000"],
-          ["Fictional Lending (Demo)", "55000", "54000", "66000"],
+        const figures: [string, string, string, string, string][] = [
+          ["Example Capital (Demo)", "60000", "58800", "72000", "1385"],
+          ["Fictional Lending (Demo)", "55000", "54000", "66000", "1270"],
         ];
-        // each lender's answer: an offer
-        for (const [name] of figures) {
+        // F2-J (3): Record an offer on each lender's row, one click away; the offer is the lender's answer too. The short form: amount,
+        // what reaches the bank, the payback, and the payment and how often (in the form's first group already: W-1 left them blank)
+        for (const [name, amount, net, payback, payment] of figures) {
           await reload(page);
-          const item = submission(await lenderRows(page), name);
-          const answer = await disclosure(item, OFFER_WORDS.answer);
-          await answer.getByLabel(OFFER_WORDS.answerLabel).selectOption({ label: SUBMISSION_STATUS_WORDS.offer! });
-          await answer.getByRole("button", { name: `${OFFER_WORDS.saveAnswer}: ${name}` }).click();
-          await expect(item.getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeVisible({ timeout: PAGE_LOAD_MS });
-        }
-        // the short form: amount, what reaches the bank, the payback
-        await reload(page);
-        let offers = await openPhase(page, "Offers");
-        for (const [name, amount, net, payback] of figures) {
-          const add = await disclosure(offers, `${OFFER_WORDS.addOffer}: ${name}`);
+          const lenders = await openPhase(page, "Lenders");
+          const record = lenders.getByLabel(`${OFFER_WORDS.addOffer}: ${name}`, { exact: true });
+          await record.click();
+          const add = record.locator("xpath=.."); // its <details>
           await add.getByLabel("Amount", { exact: true }).fill(amount);
           await add.getByLabel(MONEY_WORDS.net, { exact: true }).fill(net);
           await add.getByLabel("Total payback", { exact: true }).fill(payback);
+          await add.getByLabel("Payment amount", { exact: true }).fill(payment);
+          await add.getByLabel(OFFER_WORDS.howOften).selectOption({ label: "Weekly" });
           await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
-          await expect(offers.getByRole("article", { name: `Offer from ${name}` })).toContainText(OFFER_WORDS.draft, { timeout: PAGE_LOAD_MS });
+          await expect(page.getByRole("article", { name: `Offer from ${name}` })).toContainText(OFFER_WORDS.draft, { timeout: PAGE_LOAD_MS });
         }
+        await reload(page);
+        let offers = await openPhase(page, "Offers");
         // publish each to Dana's link (the lenders send their own disclosures)
         for (const [name] of figures) {
           const card = offers.getByRole("article", { name: `Offer from ${name}` });
@@ -438,7 +455,11 @@ for (const width of WIDTHS) {
         await seen(page, width, "06-choice");
         await dialog.getByRole("button", { name: OFFER_WORDS.saveChoice }).click();
         await expect(dialog).toBeHidden({ timeout: PAGE_LOAD_MS });
-        await expect(chosen.locator('[data-slot="chip"]')).toHaveText(OFFER_WORDS.choseOnCall);
+        await expect(chosen).toContainText(OFFER_WORDS.choseOnCall);
+        // F2-J (5): the headline's next step and the header's stage button agree: Closing
+        await reload(page);
+        await expect(page.getByRole("heading", { level: 2, name: `${DANA.first} chose Example Capital (Demo). Move the file to Closing next.` })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Move to Closing" })).toHaveCount(2); // the headline's and the header's
         await seen(page, width, "06-offers");
       });
     });
@@ -446,26 +467,28 @@ for (const width of WIDTHS) {
     test("7. Clear a closing condition; Mark funded with Funded on 10 business days back", async () => {
       test.setTimeout(300_000);
       await step(width, "07-funded", async () => {
-        await (await openMoveForm(page)).getByLabel("Move to stage").selectOption({ label: "Closing" });
-        await page.getByRole("button", { name: "Move", exact: true }).click();
-        await expect(page.getByRole("region", { name: "Move to another stage" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Closing.", { timeout: PAGE_LOAD_MS });
-        // Example Capital's closing condition, recorded on its row, then cleared once it came in. W-1 finding: the condition form has no
-        // phase, so a condition staff add is never a condition to fund (submission_stips.phase stays 'underwriting'); the headline does not
-        // ask for it and Funded lists no Conditions to fund. It is recorded and cleared on the lender's row
+        // F2-J (5): the move to Closing in one press, from the headline
+        const headline = page.getByRole("region", { name: `${DANA.first} chose Example Capital (Demo). Move the file to Closing next.` });
+        await headline.getByRole("button", { name: "Move to Closing" }).click();
+        // at Closing, the headline's next step is Mark funded (the page reads the move in)
+        await expect(page.getByRole("heading", { level: 2, name: `${DANA.first} chose Example Capital (Demo). Mark funded when the money lands.` })).toBeVisible({ timeout: PAGE_LOAD_MS });
+        // F2-J (1): Example Capital's condition, added on its row now that Dana chose it, is needed before funding: the headline asks to
+        // clear it and Funded lists it under Conditions to fund
         await reload(page);
         let item = submission(await lenderRows(page), "Example Capital (Demo)");
         const add = await disclosure(item, OFFER_WORDS.addStip);
         await add.getByLabel(OFFER_WORDS.stipTitle).fill("A voided business check");
         await add.getByRole("button", { name: OFFER_WORDS.saveStip }).click();
-        const conditions = item.getByRole("list", { name: OFFER_WORDS.stips });
-        await expect(conditions).toContainText("A voided business check", { timeout: PAGE_LOAD_MS });
+        await expect(item.getByRole("list", { name: OFFER_WORDS.stips })).toContainText("A voided business check", { timeout: PAGE_LOAD_MS });
         await reload(page);
-        item = submission(await lenderRows(page), "Example Capital (Demo)");
+        await expect(page.getByRole("heading", { level: 2, name: `${DANA.first} chose Example Capital (Demo). Clear 1 closing condition next.` })).toBeVisible();
+        await expect((await openPhase(page, "Funded")).getByRole("list", { name: "Conditions to fund" })).toContainText("A voided business check");
         await seen(page, width, "07-closing-condition");
+        item = submission(await lenderRows(page), "Example Capital (Demo)");
         const change = await disclosure(item, `${OFFER_WORDS.changeStip}: A voided business check`);
         await change.getByLabel(OFFER_WORDS.stipStatus).selectOption({ label: "Cleared" });
         await change.getByRole("button", { name: OFFER_WORDS.saveStip }).click();
-        await expect(item.getByRole("list", { name: OFFER_WORDS.stips })).toContainText("Cleared", { timeout: PAGE_LOAD_MS });
+        await expect(change).toHaveJSProperty("open", false, { timeout: PAGE_LOAD_MS }); // the form closes once the change is saved
         await reload(page);
         await expect(page.getByRole("heading", { level: 2, name: `${DANA.first} chose Example Capital (Demo). Mark funded when the money lands.` })).toBeVisible();
         // Mark funded: the wire's confirmation, then the day the money arrived, 10 business days back
@@ -474,19 +497,18 @@ for (const width of WIDTHS) {
         const [{ on }] = localQuery<{ on: string }>(
           `select private.add_business_days(private.client_today(c.id), -10)::text as on from public.clients c join public.agencies g on g.id = c.agency_id where g.is_demo and c.name = '${CLIENT}'`,
         ) as [{ on: string }];
+        // the walk-through's file has no confirmation yet: it is uploaded here (EN942 (6): one outcome)
         const confirmation = funded.getByRole("region", { name: MONEY_WORDS.confirmation });
-        if ((await confirmation.getByLabel("File", { exact: true }).count()) > 0) {
-          await confirmation.getByLabel("File", { exact: true }).setInputFiles({ name: "Example Capital wire.pdf", mimeType: "application/pdf", buffer: PDF });
-          await confirmation.getByRole("button", { name: "Upload" }).click();
-          await expect(confirmation).toContainText(MONEY_WORDS.confirmOnFile, { timeout: PAGE_LOAD_MS });
-        }
+        await confirmation.getByLabel("File", { exact: true }).setInputFiles({ name: "Example Capital wire.pdf", mimeType: "application/pdf", buffer: PDF });
+        await confirmation.getByRole("button", { name: "Upload" }).click();
+        await expect(confirmation).toContainText(MONEY_WORDS.confirmOnFile, { timeout: PAGE_LOAD_MS });
         await funded.getByLabel(MONEY_WORDS.fundedOn).fill(on);
         await expect(funded.getByLabel(MONEY_WORDS.funded, { exact: true })).toHaveValue("60000.00");
         await seen(page, width, "07-mark-funded");
         await funded.getByRole("button", { name: MONEY_WORDS.mark }).click();
         await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toBeVisible({ timeout: PAGE_LOAD_MS });
         await reload(page);
-        await expect(page.getByRole("heading", { level: 2 }).first()).toContainText("$6,000 fee");
+        await expect(page.getByRole("heading", { level: 2, name: /\$6,000 fee/ })).toBeVisible();
         await seen(page, width, "07-funded");
       });
     });
@@ -502,7 +524,7 @@ for (const width of WIDTHS) {
         // the day the client paid: today, on the client's calendar (New York), typed as the co-owner types it
         const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
         let paid = await expand(page, FEE_WORDS.markPaid);
-        await paid.getByLabel(FEE_WORDS.paidOn).fill(today);
+        await expect(paid.getByLabel(FEE_WORDS.paidOn)).toHaveValue(today); // F2-J (6): it starts at today
         await paid.getByRole("button", { name: FEE_WORDS.savePayment }).click();
         const warning = paid.getByRole("alert").filter({ has: page.getByRole("button", { name: FEE_WORDS.addFirst }) });
         await expect(warning).toBeVisible({ timeout: PAGE_LOAD_MS });
@@ -513,11 +535,11 @@ for (const width of WIDTHS) {
         await expect(money).toContainText(FEE_WORDS.partPaid, { timeout: PAGE_LOAD_MS });
         await reload(page);
         paid = await expand(page, FEE_WORDS.markPaid);
-        await paid.getByLabel(FEE_WORDS.paidOn).fill(today);
+        await expect(paid.getByLabel(FEE_WORDS.paidOn)).toHaveValue(today);
         await paid.getByRole("button", { name: FEE_WORDS.savePayment }).click();
         await expect(page.getByRole("region", { name: MONEY_WORDS.section }).getByRole("status")).toHaveText(FEE_WORDS.paidSaved(0));
         await reload(page);
-        await expect(page.getByRole("heading", { level: 2 }).first()).toContainText("Fee paid");
+        await expect(page.getByRole("heading", { level: 2, name: /Fee paid/ })).toBeVisible();
         await seen(page, width, "08-fee-paid");
       });
     });
@@ -542,7 +564,7 @@ for (const width of WIDTHS) {
         await page.getByRole("button", { name: RENEWAL_WORDS.start }).click();
         await page.waitForURL((u) => /\/opportunities\/\d+$/.test(u.pathname), { timeout: PAGE_LOAD_MS });
         await hydrated(page);
-        await expect(page.getByRole("heading", { level: 2 }).first()).toContainText("Renewal of");
+        await expect(page.getByRole("heading", { level: 2, name: /^Renewal of/ })).toBeVisible();
         await seen(page, width, "09-renewal");
       });
     });
@@ -550,13 +572,17 @@ for (const width of WIDTHS) {
     test("10. On the seeded closed file: record Nothing found at midway; the watch stays open", async () => {
       await step(width, "10-watch", async () => {
         await fundingHq();
-        await page.getByRole("region", { name: WATCH_WORDS.title }).getByRole("listitem").filter({ hasText: "Wren Landscape Supply" }).getByRole("link").first().click();
+        await page.getByRole("region", { name: WATCH_WORDS.title }).getByRole("link", { name: /Wren Landscape Supply/ }).click();
         await hydrated(page);
         await page.getByRole("link", { name: WATCH_WORDS.record }).click();
         const panel = page.getByRole("region", { name: WATCH_WORDS.dialog });
         await panel.getByLabel(WATCH_WORDS.nothing).check();
         await panel.getByRole("button", { name: WATCH_WORDS.save }).click();
         await expect(panel.getByRole("status")).toContainText("The watch stays open");
+        // F2-J (7): the headline names the next check and its day, and Record what you found waits for it
+        await reload(page);
+        await expect(page.getByRole("heading", { level: 2, name: /Last check due [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/ })).toBeVisible();
+        await expect(page.getByRole("link", { name: WATCH_WORDS.record })).toHaveCount(0);
         await seen(page, width, "10-watch");
       });
     });
@@ -592,6 +618,8 @@ for (const width of WIDTHS) {
         await seen(page, width, "12-score-typed");
         await inputs.getByRole("button", { name: READINESS_WORDS.save }).click();
         await expect(card).toContainText(/Score on file.*721/, { timeout: PAGE_LOAD_MS });
+        // F2-J (2): the press asked the consent first, so no "Get the client's application authorization" task was made
+        await expect(page.getByRole("main")).not.toContainText("Get the client's application authorization");
         await seen(page, width, "12-credit-score");
       });
     });

@@ -96,7 +96,7 @@ import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
 import { OwnerDone, OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups } from "@/components/funding/apply/steps";
-import { LinkPage } from "@/components/funding/link-page";
+import { DocumentItem, LinkPage } from "@/components/funding/link-page";
 import { WhatYouSigned } from "@/components/funding/portal-file";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
@@ -385,6 +385,14 @@ test("EN908 I2: an owner who signed sees the day and what they signed; a closed 
   expect(done?.line).toBe("You signed your copy on Oct 31, 2026. Nothing more is needed from you.");
   const signed = find(done?.children as ReactNode, WhatYouSigned)?.props as { cards: { title: string }[] };
   expect(signed.cards.map((c) => c.title)).toEqual(["Application", "Share my application", "A soft check"]);
+  // F2-J (ruling EN941, 7): their own photo ID, asked on their own link, is what is left once they signed: the item to upload, with no
+  // function crossing to the client (the page is the server's)
+  reads.documents = [{ requestId: 12, title: "Your photo ID", status: "needed", reason: null, plainText: false }];
+  done = find(await render(), OwnerDone)?.props;
+  expect(done?.line).toBe("You signed your copy on Oct 31, 2026. One thing is left: a photo of your ID.");
+  const photo = find(done?.children as ReactNode, DocumentItem)?.props;
+  expect(photo).toEqual({ item: reads.documents[0] });
+  reads.documents = [];
 
   reads.signed = false;
   reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull")];
