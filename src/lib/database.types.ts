@@ -2589,6 +2589,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_opportunities"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_research_runs_workspace_application_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
     }
                   ]
                 },"grant_retention_assignments": {

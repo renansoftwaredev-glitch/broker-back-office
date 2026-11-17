@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(23);
+select plan(27);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -37,30 +37,54 @@ insert into grant_opportunities (source_key, source_id, owner_agency_id, data_or
   select 'staff', 'rr-priv', id, 'live', 'https://example.gov', 'Agency B private grant', 'https://example.gov/rr-priv', 'open', 'x', 'pending'
   from agencies where name = 'agency-b';
 
+insert into grant_applications (client_id, workspace_id, opportunity_id)
+  select w.client_id, w.id, o.id from grant_workspaces w join clients c on c.id = w.client_id and c.name = 'FB' cross join grant_opportunities o where o.source_id = 'rr-pub';
+
 -- ---------------------------------------------------------------- the writer (service role)
 set local role service_role;
 
 select throws_ok(
   $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'strategy_brief',
-      'step', 'brief', 'prompt_version', 'v1', 'outcome', 'ok'))$$,
+      'step', 'brief', 'prompt_version', 'v1', 'cost_microcents', 0, 'outcome', 'ok'))$$,
   '23514', null, 'a strategy_brief run without a workspace is refused');
 select throws_ok(
   $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'),
-      'workspace_id', (select id from grant_workspaces limit 1), 'workflow', 'source_extract', 'step', 'extract', 'prompt_version', 'v1', 'outcome', 'ok'))$$,
+      'workspace_id', (select id from grant_workspaces limit 1), 'workflow', 'source_extract', 'step', 'extract', 'prompt_version', 'v1', 'cost_microcents', 0, 'outcome', 'ok'))$$,
   '23514', null, 'a source_extract run with a workspace is refused');
 select throws_ok(
   $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'support_check',
-      'step', 'support', 'prompt_version', 'v1', 'outcome', 'maybe'))$$,
+      'step', 'support', 'prompt_version', 'v1', 'cost_microcents', 0, 'outcome', 'maybe'))$$,
   '23514', null, 'an outcome of maybe is refused');
 select throws_ok(
   $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'guess_brief',
-      'step', 'brief', 'prompt_version', 'v1', 'outcome', 'ok'))$$,
+      'step', 'brief', 'prompt_version', 'v1', 'cost_microcents', 0, 'outcome', 'ok'))$$,
   '23514', null, 'an unknown workflow is refused');
 select throws_ok(
   $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'),
       'workspace_id', (select w.id from grant_workspaces w join clients c on c.id = w.client_id where c.name = 'FB'),
-      'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'v1', 'outcome', 'ok'))$$,
+      'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'v1', 'cost_microcents', 0, 'outcome', 'ok'))$$,
   '23503', null, 'a workspace of another client account is refused');
+
+-- Task 21 fix round 1 (ruling T21-a)
+select throws_ok(
+  $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'),
+      'workspace_id', (select w.id from grant_workspaces w join clients c on c.id = w.client_id where c.name = 'FA'),
+      'application_id', (select a.id from grant_applications a join clients c on c.id = a.client_id where c.name = 'FB'),
+      'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'v1', 'cost_microcents', 0, 'outcome', 'ok'))$$,
+  '23503', null, 'a run cannot name an application of another workspace');
+select throws_ok(
+  $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'support_check',
+      'step', 'support', 'prompt_version', 'v1', 'outcome', 'ok'))$$,
+  '22023', null, 'a run with no cost is refused, not recorded as free');
+select throws_ok(
+  $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'support_check',
+      'step', 'support', 'prompt_version', 'v1', 'cost_microcents', 'lots', 'outcome', 'ok'))$$,
+  '22023', null, 'a run with a cost that is not a number is refused');
+select throws_ok(
+  $$select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'profile_infer',
+      'step', 'infer', 'prompt_version', 'v1', 'cost_microcents', 0, 'opportunity_id', (select id from grant_opportunities where source_id = 'rr-priv'),
+      'outcome', 'ok'))$$,
+  '22023', null, 'a run cannot name another agency''s private grant');
 
 select ok(
   public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'source_extract', 'step', 'extract',
