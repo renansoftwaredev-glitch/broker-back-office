@@ -2,13 +2,18 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
+import type { Json } from "@/lib/database.types";
+import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
+import { bannedIn } from "@/lib/grants/writer/draft/words";
+import { buildSkeleton, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, begin, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 4 (spec §16.1; ruling P7): start the writing for an application, or send its text back to drafting. Anyone who
 // reaches the workspace may (row-level security here, and grant_writing_start and grant_writing_stage_move again). Each refusal is read by
-// its code (SQLSTATE or GR code), never by the message text.
+// its code (SQLSTATE or GR code), never by the message text. Task 6 (spec §9): build, edit and confirm the application plan, and ask for
+// its notes (the grant_plan_* writers check reach, refs and form again).
 
 const NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
 const OUTSIDE = "This application is prepared outside the platform.";
@@ -57,5 +62,136 @@ export async function moveWritingStage(clientId: number, applicationId: number, 
     if (error) throw dbFailure(error, "move the grant writing stage");
     refresh();
     return { ok: true, data: { application_id: data.application_id } };
+  });
+}
+
+// ---------------------------------------------------------------- the plan (Task 6, spec §9)
+
+const NO_PROPOSAL = "Start the writing for this application first.";
+const HAS_TEXT = "Some sections already have text, so the plan cannot be built again. Edit it instead.";
+const STALE = "This plan changed since the page was opened. Reload it and try again.";
+const UNPLACED = "Place each criterion not yet placed in a section, or say how the sections answer it.";
+
+// The application's proposal, through row-level security, in the client the page names (reachable first).
+async function proposalOf(supabase: Supabase, clientId: number, applicationId: number): Promise<{ id: number; input_id: number }> {
+  await reachable(supabase, clientId, applicationId);
+  const { data, error } = await supabase.from("grant_proposals").select("id, input_id").eq("application_id", applicationId).eq("client_id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "read the proposal");
+  if (!data) throw fail(NO_PROPOSAL);
+  return data;
+}
+
+// The proposal's input, parsed before any use (GR100 for one that does not parse).
+async function inputOf(supabase: Supabase, inputId: number): Promise<WriterInputV1> {
+  const { data, error } = await supabase.from("grant_writer_inputs").select("packet").eq("id", inputId).single();
+  if (error) throw dbFailure(error, "read the research");
+  const parsed = parseWriterInput(data.packet);
+  if (!parsed.ok) throw fail(CODE_MESSAGES.GR100!);
+  return parsed.input;
+}
+
+const appSchema = z.object({ client_id: recordId(), application_id: recordId() });
+
+// Builds the plan from the funder's own instructions and criteria (buildSkeleton over the proposal's input); grant_plan_build refuses a key
+// that is not a ref of that input (GR117). Building again replaces the sections while none has text.
+export async function buildPlan(clientId: number, applicationId: number): Promise<ActionResult<{ sections: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(appSchema, { client_id: clientId, application_id: applicationId });
+    const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    const skeleton = buildSkeleton(await inputOf(supabase, proposal.input_id));
+    const { error } = await supabase.rpc("grant_plan_build", { p_proposal_id: proposal.id, p_skeleton: skeleton as unknown as Json });
+    if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error?.code === "22023") throw fail(HAS_TEXT);
+    if (error) throw dbFailure(error, "build the plan");
+    refresh();
+    return { ok: true, data: { sections: skeleton.sections.length } };
+  });
+}
+
+const refKey = z.string().regex(/^[a-z]+:-?\d{1,18}$/, "Choose a source from the list");
+const staffText = (max: number) => z.string().trim().min(1, "Write something or remove it").max(max, `Use ${max} characters or fewer`);
+const notesSchema = z.object({
+  purpose: z.string().trim().max(600, "Use 600 characters or fewer"),
+  answers: z.array(refKey).max(50),
+  evidence: z.array(refKey).max(50),
+  carry: z.array(refKey).max(50),
+  gaps: z.array(z.union([z.strictObject({ factKey: z.string().min(1).max(100) }), z.strictObject({ docKind: z.string().min(1).max(100) }),
+                         z.strictObject({ other: staffText(500) })])).max(50),
+  questions: z.array(staffText(500)).max(50),
+});
+const sectionSchema = z.object({
+  id: recordId(),
+  position: z.int().min(1).max(1000),
+  title: requiredText("Give the section a title", 600),
+  required: z.boolean(),
+  sourceRefKeys: z.array(refKey).min(1, "Each section needs at least one source").max(50),
+  criterionRefKeys: z.array(refKey).max(50),
+  limit: z.object({ kind: z.enum(["words", "characters", "pages"]), value: z.int().min(1).max(999_999_999), refKey }).nullable(),
+  planNotes: notesSchema.nullable(),
+});
+const saveSchema = z.object({
+  client_id: recordId(),
+  application_id: recordId(),
+  sections: z.array(sectionSchema).min(1, "Nothing to save").max(50),
+  unplaced: z.array(z.object({ refKey, note: z.string().trim().min(10, "Say how the sections answer it, in 10 characters or more").max(1000).nullable() }))
+    .max(200).optional(),
+});
+export type PlanEdit = { sections: z.input<typeof sectionSchema>[]; unplaced?: z.input<typeof saveSchema>["unplaced"] };
+
+// Saves staff's edits to the plan: titles, order, sources, criteria, limits, notes, and the notes on criteria not yet placed. Word
+// budgets are worked out again here (spec §9.3). Staff text with a promise or odds word is refused (GR044). Editing sections, sources,
+// limits or those notes clears a confirmation (grant_plan_save compares the plan's hash).
+export async function savePlan(clientId: number, applicationId: number, plan: PlanEdit): Promise<ActionResult<{ proposal_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(saveSchema, { client_id: clientId, application_id: applicationId, ...plan });
+    const texts = [
+      ...data.sections.flatMap((s) => (s.planNotes ? [s.planNotes.purpose, ...s.planNotes.questions, ...s.planNotes.gaps.map((g) => ("other" in g ? g.other : ""))] : [])),
+      ...(data.unplaced ?? []).map((u) => u.note ?? ""),
+    ];
+    if (texts.some((t) => bannedIn(t) !== null)) throw fail(CODE_MESSAGES.GR044!);
+    const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    const input = await inputOf(supabase, proposal.input_id);
+    const sections = data.sections.map((s) => ({ ...s, wordBudget: wordBudgetOf(input, s.criterionRefKeys, s.limit) }));
+    const { error } = await supabase.rpc("grant_plan_save", {
+      p_proposal_id: proposal.id,
+      p_sections: sections as unknown as Json,
+      ...(data.unplaced === undefined ? {} : { p_unplaced: data.unplaced as unknown as Json }),
+    });
+    if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error?.code === "22023") throw fail(STALE);
+    if (error) throw dbFailure(error, "save the plan");
+    refresh();
+    return { ok: true, data: { proposal_id: proposal.id } };
+  });
+}
+
+// Confirms the plan (spec §9.4). GR118 when the funder's documents gave no section; refused while a criterion not yet placed has no note.
+export async function confirmPlan(clientId: number, applicationId: number): Promise<ActionResult<{ proposal_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(appSchema, { client_id: clientId, application_id: applicationId });
+    const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    const { error } = await supabase.rpc("grant_plan_confirm", { p_proposal_id: proposal.id });
+    if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error?.code === "22023") throw fail(UNPLACED);
+    if (error) throw dbFailure(error, "confirm the plan");
+    refresh();
+    return { ok: true, data: { proposal_id: proposal.id } };
+  });
+}
+
+const notesRequestSchema = z.object({ client_id: recordId(), application_id: recordId(), section_ids: z.array(recordId()).min(1, "Choose a section").max(50) });
+
+// Queues plan notes for the chosen sections, one write_outline job each. The page asks "This will use part of this month's AI allowance.
+// Continue?" (spec §7.3) before it calls this. The person who asked is told when the notes are ready.
+export async function requestPlanNotes(clientId: number, applicationId: number, sectionIds: number[]): Promise<ActionResult<{ asked: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(notesRequestSchema, { client_id: clientId, application_id: applicationId, section_ids: sectionIds });
+    const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    const { data: asked, error } = await supabase.rpc("grant_plan_notes_request", { p_proposal_id: proposal.id, p_section_ids: data.section_ids });
+    if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error?.code === "22023") throw fail(STALE);
+    if (error) throw dbFailure(error, "ask for plan notes");
+    refresh();
+    return { ok: true, data: { asked: asked ?? 0 } };
   });
 }

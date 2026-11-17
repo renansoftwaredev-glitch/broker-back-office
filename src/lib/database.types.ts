@@ -2431,16 +2431,42 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"grant_proposals": {
+                },"grant_proposal_sections": {
                   Row: {
-                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"data_origin": string,"id": number,"input_id": number,"plan_confirmed_at": string | null,"plan_confirmed_by": string | null,"plan_hash": string | null,"updated_at": string,"workspace_id": number
+                    "client_id": number,"created_at": string,"criterion_ref_keys": (string)[],"current_version_id": number | null,"id": number,"limit_kind": string | null,"limit_ref_key": string | null,"limit_value": number | null,"notes_error": string | null,"notes_requested_at": string | null,"notes_requested_by": string | null,"plan_notes": Json | null,"position": number,"proposal_id": number,"required": boolean,"section_key": string,"source_ref_keys": (string)[],"title": string,"updated_at": string,"word_budget": Json | null,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"id"?: never,"input_id": number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hash"?: string | null,"updated_at"?: string,"workspace_id": number
+                    "client_id": number,"created_at"?: string,"criterion_ref_keys"?: (string)[],"current_version_id"?: number | null,"id"?: never,"limit_kind"?: string | null,"limit_ref_key"?: string | null,"limit_value"?: number | null,"notes_error"?: string | null,"notes_requested_at"?: string | null,"notes_requested_by"?: string | null,"plan_notes"?: Json | null,"position": number,"proposal_id": number,"required"?: boolean,"section_key": string,"source_ref_keys": (string)[],"title": string,"updated_at"?: string,"word_budget"?: Json | null,"workspace_id": number
                   }
                   Update: {
-                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"id"?: never,"input_id"?: number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hash"?: string | null,"updated_at"?: string,"workspace_id"?: number
+                    "client_id"?: number,"created_at"?: string,"criterion_ref_keys"?: (string)[],"current_version_id"?: number | null,"id"?: never,"limit_kind"?: string | null,"limit_ref_key"?: string | null,"limit_value"?: number | null,"notes_error"?: string | null,"notes_requested_at"?: string | null,"notes_requested_by"?: string | null,"plan_notes"?: Json | null,"position"?: number,"proposal_id"?: number,"required"?: boolean,"section_key"?: string,"source_ref_keys"?: (string)[],"title"?: string,"updated_at"?: string,"word_budget"?: Json | null,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_proposal_sections_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_proposal_sections_workspace_id_proposal_id_fkey"
+      columns: ["workspace_id","proposal_id"]
+isOneToOne: false
+      referencedRelation: "grant_proposals"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
+                },"grant_proposals": {
+                  Row: {
+                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"data_origin": string,"id": number,"input_id": number,"plan_confirmed_at": string | null,"plan_confirmed_by": string | null,"plan_hand_checks": NonNullable<Json>,"plan_hash": string | null,"plan_unplaced": NonNullable<Json>,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"id"?: never,"input_id": number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hand_checks"?: NonNullable<Json>,"plan_hash"?: string | null,"plan_unplaced"?: NonNullable<Json>,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"id"?: never,"input_id"?: number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hand_checks"?: NonNullable<Json>,"plan_hash"?: string | null,"plan_unplaced"?: NonNullable<Json>,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -2741,6 +2767,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_writing_runs_section_fkey"
+      columns: ["workspace_id","section_id"]
+isOneToOne: false
+      referencedRelation: "grant_proposal_sections"
+      referencedColumns: ["workspace_id","id"]
     },{
       foreignKeyName: "grant_writing_runs_workspace_id_application_id_fkey"
       columns: ["workspace_id","application_id"]
@@ -6661,6 +6693,21 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: {
               "changed": (string)[],"created": boolean,"id": number
             }[]
+                           },
+"grant_plan_build":
+{ Args: { "p_proposal_id": number,"p_skeleton": Json }; Returns: undefined
+                           },
+"grant_plan_confirm":
+{ Args: { "p_proposal_id": number }; Returns: undefined
+                           },
+"grant_plan_notes_request":
+{ Args: { "p_proposal_id": number,"p_section_ids": (number)[] }; Returns: number
+                           },
+"grant_plan_notes_save":
+{ Args: { "p_notes": Json,"p_run_id": number,"p_section_id": number }; Returns: undefined
+                           },
+"grant_plan_save":
+{ Args: { "p_proposal_id": number,"p_sections": Json,"p_unplaced"?: Json }; Returns: undefined
                            },
 "grant_recheck_fanout":
 { Args: { "p_opportunity_id": number }; Returns: number

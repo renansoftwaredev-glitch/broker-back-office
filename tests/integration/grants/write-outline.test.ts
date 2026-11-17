@@ -1,0 +1,190 @@
+// Grant writer Phase 4 Task 6 (spec §7.1 to §7.3, §9.2) against the local Supabase and the Claude mock (ANTHROPIC_BASE_URL and a test-only
+// key: no test reaches the real model or spends money). The nsf-rubric-full fixture is seeded into a funding client of its own, its
+// writing started and its plan built through the actions as assigned staff; "request notes" queues one write_outline job a section, which
+// the grant worker runs. The mock answers with tests/fixtures/grants/writer/model/outline-nsf.json (hand-written to the schema).
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("next/cache", () => ({ refresh: () => undefined }));
+
+import { buildPlan, requestPlanNotes } from "@/lib/actions/grant-writing";
+import { aiCostMicrocents } from "@/lib/ai/prices";
+import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
+import { runGrantWorker } from "@/lib/grants/jobs/worker";
+import { writeOutline } from "@/lib/grants/jobs/write-outline";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
+import { type AnthropicMock, startAnthropicMock } from "../mocks/anthropic";
+
+const admin = localAdmin();
+const ANSWER = (JSON.parse(readFileSync("tests/fixtures/grants/writer/model/outline-nsf.json", "utf8")) as { recorded: string; answer: Record<string, unknown> });
+const USAGE = { input_tokens: 5_000, output_tokens: 1_500 };
+const COST = aiCostMicrocents("claude-opus-5-5", { input: USAGE.input_tokens, output: USAGE.output_tokens });
+// the answer as saved: fact:-9999 is no ref and the second question promises a result, so both are dropped; a gap keeps its one need
+const KEPT = {
+  purpose: "Show the reviewers how the field test of the soil sensor answers Intellectual Merit and Broader Impacts.",
+  answers: ["item:-1408", "item:-1409"],
+  evidence: ["fact:-1104", "fact:-1107", "item:-1416"],
+  carry: ["claim:-1507", "claim:-1508"],
+  gaps: [{ factKey: "staff_experience" }, { docKind: "support_letter" }],
+  questions: ["Who leads the field test, and what is their experience?"],
+};
+let fx: Fixture;
+let claude: AnthropicMock;
+let staff: Member;
+let clientId = 0;
+let applicationId = 0;
+let proposalId = 0;
+let title = "";
+
+const message = (body: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+  status: 200,
+  body: { id: "msg_plan", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(ANSWER.answer) }], stop_reason: "end_turn", stop_sequence: null, usage: USAGE, ...over },
+});
+const work = () => runGrantWorker({ admin, handlers: { write_outline: writeOutline } });
+const sections = async () =>
+  ok(await admin.from("grant_proposal_sections").select("id, title, plan_notes, notes_requested_at, notes_requested_by, notes_error").eq("proposal_id", proposalId).order("position"), "read the sections");
+// the runs and jobs of this test's plan (each test builds the plan again, so earlier sections are gone)
+const runs = async () =>
+  ok(await admin.from("grant_writing_runs").select("id, section_id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, dropped")
+    .in("section_id", (await sections()).map((s) => s.id)).order("id"), "read the runs");
+const jobs = async () =>
+  ok(await admin.from("grant_jobs").select("id, status, last_error_code, payload, client_id").in("dedupe_key", (await sections()).map((s) => `write_outline:${s.id}`))
+    .order("id"), "read the jobs");
+const told = async () => ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", clientId).like("engine_key", `grant_plan_notes:${proposalId}:%`), "read the notices");
+const used = async () => (await admin.from("ai_usage").select("cost_microcents").eq("client_id", clientId).maybeSingle()).data?.cost_microcents ?? 0;
+const askAll = async () => {
+  session.client = staff.client;
+  const asked = await requestPlanNotes(clientId, applicationId, (await sections()).map((s) => s.id));
+  if (!asked.ok) throw new Error(asked.error);
+  return asked.data.asked;
+};
+
+beforeAll(async () => {
+  claude = await startAnthropicMock({ keepBodies: true });
+  fx = await Fixture.create(admin);
+  clientId = (await fx.client(`Grant plan ${Date.now()}`, { connect: false })).id;
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+  await fx.ownAccount(clientId);
+  execFileSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", "scripts/seed-grant-writer.ts", "--client", String(clientId)], { encoding: "utf8", stdio: "pipe", timeout: 240_000 });
+  const app = ok(await admin.from("grant_applications").select("id, workspace_id, grant_opportunities!inner(source_id, title)").eq("client_id", clientId)
+    .eq("grant_opportunities.source_id", "fixture-writer-nsf-rubric-full").single(), "read the nsf application");
+  applicationId = app.id;
+  title = app.grant_opportunities.title;
+  staff = await fx.member("staff", [clientId]);
+  superuserExec(`insert into public.grant_workspace_staff (client_id, workspace_id, user_id) values (${clientId}, ${app.workspace_id}, '${staff.id}')`);
+  proposalId = ok(await staff.client.rpc("grant_writing_start", { p_application_id: applicationId }), "start the writing");
+}, 300_000);
+afterAll(async () => {
+  await fx?.cleanup();
+  await claude?.close();
+});
+beforeEach(async () => {
+  vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
+  vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-a-real-one");
+  claude.reply = (body) => message(body);
+  claude.requests.length = 0;
+  claude.bodies.length = 0;
+  superuserExec(`update public.ai_usage set cost_microcents = 0 where client_id = ${clientId}`);
+  // jobs another test or run left due would take the claims: set them aside (local database only)
+  ok(await admin.from("grant_jobs").update({ status: "failed", last_error_code: "test_set_aside", locked_until: null }).in("status", ["queued", "running"]).select("id"), "set aside");
+  // a fresh plan from the fixture (no section has text, so it builds again)
+  session.client = staff.client;
+  const built = await buildPlan(clientId, applicationId);
+  expect(built).toEqual({ ok: true, data: { sections: 3 } });
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+it("writes the notes of each section: one high-effort call and one run each, the cost added before the run, and the requester told", async () => {
+  expect(grantJobHandlers.write_outline).toBe(writeOutline);
+  expect(ANSWER.recorded).toBe("hand-written");
+  const calls = vi.spyOn(admin as unknown as { rpc: (name: string, ...rest: unknown[]) => unknown }, "rpc"); // untyped: the typed spy is too deep for tsc
+  const before = await used();
+  expect(await askAll()).toBe(3);
+  const bySection = (a: { sectionId: number }, b: { sectionId: number }) => a.sectionId - b.sectionId;
+  expect((await jobs()).map((j) => ({ ...(j.payload as { sectionId: number }), status: j.status, client: j.client_id })).sort(bySection))
+    .toEqual((await sections()).map((s) => ({ proposalId, sectionId: s.id, status: "queued", client: clientId })).sort(bySection));
+  expect(await work()).toEqual({ processed: 3 });
+
+  expect(claude.requests).toEqual([{ model: "claude-opus-5-5" }, { model: "claude-opus-5-5" }, { model: "claude-opus-5-5" }]);
+  const sent = claude.bodies.map((b) => JSON.parse(b) as { output_config: { effort: string }; max_tokens: number; system: string; messages: { content: string }[] });
+  expect(sent.map((s) => [s.output_config.effort, s.max_tokens])).toEqual([["high", 8_000], ["high", 8_000], ["high", 8_000]]);
+  expect(sent[0]!.system).toMatch(/untrusted/i);
+  // one section a call (in the order the jobs were claimed)
+  expect(sent.map((s) => JSON.parse(s.messages[0]!.content.replace(/^<input>\n\\u003cpacket>\n/, "").replace(/\n\\u003c\/packet>\n<\/input>$/, "")).section.title).sort())
+    .toEqual(["Commercialization Plan", "Project Description", "Project Summary"]);
+
+  const rows = await sections();
+  for (const s of rows) expect(s, s.title).toMatchObject({ plan_notes: KEPT, notes_requested_at: null, notes_error: null });
+  const made = await runs();
+  expect(made.map((r) => r.section_id).sort()).toEqual(rows.map((s) => s.id).sort());
+  for (const r of made)
+    expect(r).toMatchObject({ workflow: "plan", prompt_version: "plan-1", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
+  expect(await used()).toBe(before + 3 * COST);
+  // per section: the cost, then the run, then the notes
+  const order = calls.mock.calls.map((c) => c[0]).filter((name) => ["ai_usage_add", "grant_writing_run_add", "grant_plan_notes_save"].includes(name));
+  expect(order).toEqual(Array(3).fill(["ai_usage_add", "grant_writing_run_add", "grant_plan_notes_save"]).flat());
+
+  expect(await told()).toEqual([{ user_id: staff.id, text: `The plan notes for ${title} are ready to review.`, link: `/clients/${clientId}/grants/applications/${applicationId}/writing/plan` }]);
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["done", null], ["done", null], ["done", null]]);
+});
+
+it("a re-run after the lock ran out makes no second call: none once the notes are saved, none when the run was saved but not the notes", async () => {
+  await askAll();
+  await work();
+  const [job] = await jobs();
+  const rerun = () => writeOutline({ id: job!.id, kind: "write_outline", payload: job!.payload as Record<string, unknown>, client_id: clientId, attempts: 2 },
+    { admin, deadline: Date.now() + 35_000 });
+  await rerun();
+  expect([claude.requests.length, (await runs()).length]).toEqual([3, 3]);
+
+  // the first try's run landed, its notes did not, and the request is still open
+  const sectionId = Number((job!.payload as { sectionId: number }).sectionId);
+  superuserExec(`update public.grant_proposal_sections s set plan_notes = null,
+                   notes_requested_at = (select r.created_at - interval '1 second' from public.grant_writing_runs r where r.section_id = s.id)
+                 where s.id = ${sectionId}`);
+  await rerun();
+  expect([claude.requests.length, (await runs()).length]).toEqual([3, 3]);
+  expect((await sections()).find((s) => s.id === sectionId)).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "not_saved" });
+});
+
+it("a refusal saves no notes, records the refused run and its cost, ends the job refused and tells the requester", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  claude.reply = (body) => message(body, { stop_reason: "refusal", content: [] });
+  const before = await used();
+  await askAll();
+  await work();
+  expect(claude.requests.length).toBe(3);
+  for (const s of await sections()) expect(s).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "refused" });
+  const made = await runs();
+  expect(made.map((r) => [r.outcome, r.error_code, r.cost_microcents])).toEqual(Array(3).fill(["refused", "AI_REFUSED", COST]));
+  expect(await used()).toBe(before + 3 * COST); // a refusal is billed
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual(Array(3).fill(["failed", "AI_REFUSED"]));
+  expect((await told()).map((n) => n.text)).toEqual([`Some plan notes for ${title} could not be written. Open the plan to try again, or write them by hand.`]);
+});
+
+it("an answer that misses the schema saves no notes and ends bad_output", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  claude.reply = (body) => message(body, { content: [{ type: "text", text: JSON.stringify({ purpose: "Only a purpose." }) }] });
+  await askAll();
+  await work();
+  for (const s of await sections()) expect(s).toMatchObject({ plan_notes: null, notes_error: "bad_output" });
+  expect((await runs()).map((r) => r.outcome)).toEqual(["bad_output", "bad_output", "bad_output"]);
+});
+
+it("cap reached: no call reaches the model, each run is cap_reached and no notes are saved", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  superuserExec(`insert into public.ai_usage (client_id, month, cost_microcents, calls) values (${clientId}, private.usage_month(${clientId}), 2000000000, 1)
+                 on conflict (client_id, month) do update set cost_microcents = 2000000000`);
+  await askAll();
+  await work();
+  expect(claude.requests).toEqual([]);
+  expect((await runs()).map((r) => [r.outcome, r.error_code, r.model, r.cost_microcents])).toEqual(Array(3).fill(["cap_reached", "cap_reached", null, 0]));
+  for (const s of await sections()) expect(s).toMatchObject({ plan_notes: null, notes_error: "cap_reached" });
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual(Array(3).fill(["failed", "cap_reached"]));
+});

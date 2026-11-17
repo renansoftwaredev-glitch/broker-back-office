@@ -77,6 +77,8 @@ const CODES = [
   "grant_writing.input_take",
   // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move
   "grant_writing.start", "grant_writing.stage_move",
+  // Phase 4 Task 6: grant_plan_build, grant_plan_save, grant_plan_confirm, grant_plan_notes_request
+  "grant_plan.build", "grant_plan.save", "grant_plan.confirm", "grant_plan.notes_request",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

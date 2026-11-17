@@ -18,14 +18,17 @@ test("the writer's output and time limits are the Values table's", () => {
   expect(GRANT_WRITER_TIMEOUT_MS).toEqual({ grant_outline: 150_000, grant_write: 240_000, grant_budget: 150_000, grant_review: 150_000 });
 });
 
-test("each writer job has a handler that refuses until its task builds it", async () => {
+// the kinds whose task has built the handler (each refuses an empty payload at once)
+const BUILT: readonly GrantJobKind[] = ["write_outline"]; // Task 6
+
+test("each writer job has a handler that refuses until its task builds it, and a built one refuses an empty payload", async () => {
   for (const kind of WRITER_JOBS) {
     const handler = grantJobHandlers[kind];
     expect(handler, kind).toBeTypeOf("function");
     const job: GrantJob = { id: 1, kind, payload: {}, client_id: 1, attempts: 0 };
     const failed = await handler!(job, { admin: {} as never, deadline: Date.now() + 1_000 }).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(JobError);
-    expect(failed).toMatchObject({ code: "not_built_yet", retryable: false });
+    expect(failed, kind).toMatchObject({ code: BUILT.includes(kind) ? "bad_payload" : "not_built_yet", retryable: false });
   }
 });
 

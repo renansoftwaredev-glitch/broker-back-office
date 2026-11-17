@@ -118,13 +118,14 @@ select is(has_function_privilege('authenticated', 'public.grant_writing_run_add(
   'neither authenticated nor anon may execute grant_writing_run_add');
 set local role service_role;
 select lives_ok($$insert into ids select 'run', grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', wx, 'application_id', ax,
-    'workflow', 'section_write', 'section_id', 9, 'prompt_version', 'write-1', 'model', 'claude-opus-5-5', 'input_tokens', 1200,
+    'workflow', 'section_write', 'prompt_version', 'write-1', 'model', 'claude-opus-5-5', 'input_tokens', 1200,
     'output_tokens', 800, 'cost_microcents', 2080000, 'outcome', 'ok', 'dropped', 2)) from fx$$, 'the service role adds a run');
 reset role;
-select is((select array[workflow, outcome, model, prompt_version, cost_microcents::text, dropped::text, application_id::text, section_id::text,
+-- section_id has its key since Task 6 (grants_p4_plan.test.sql names a real section)
+select is((select array[workflow, outcome, model, prompt_version, cost_microcents::text, dropped::text, application_id::text, (section_id is null)::text,
                         (proposal_id is null)::text, (error_code is null)::text]
            from grant_writing_runs where id = pg_temp.id('run')),
-  array['section_write', 'ok', 'claude-opus-5-5', 'write-1', '2080000', '2', (select ax from fx)::text, '9', 'true', 'true'],
+  array['section_write', 'ok', 'claude-opus-5-5', 'write-1', '2080000', '2', (select ax from fx)::text, 'true', 'true', 'true'],
   'the run keeps what it was given');
 set local role service_role;
 insert into ids select 'capped', grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', wx, 'workflow', 'plan',

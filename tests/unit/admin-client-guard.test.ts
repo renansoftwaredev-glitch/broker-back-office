@@ -621,6 +621,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
+  // Phase 4 Task 6: the plan notes' run and save, by the section's own ids (both service role only; grant_plan_notes_save takes the
+  // workspace from the section and checks the run is that section's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/write-outline.ts: rpc grant_plan_notes_save",
+  "src/lib/grants/jobs/write-outline.ts: rpc grant_writing_run_add",
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)

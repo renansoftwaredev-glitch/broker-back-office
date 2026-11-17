@@ -173,7 +173,8 @@ select is(
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                                  'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only, the service role included
                                  'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only, the service role included
-                                 'grant_proposals') -- Phase 4 Task 4: written by grant_writing_start only, the service role included
+                                 'grant_proposals', -- Phase 4 Task 4: written by grant_writing_start only, the service role included
+                                 'grant_proposal_sections') -- Phase 4 Task 6: written by the grant_plan_* functions only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state (Phase 3 Task 3: through column
                 then 'authenticated:SELECT,service_role:SELECT' -- grants), and only grant_source_register and grant_source_approve write the rest

@@ -35,6 +35,18 @@ const blank = (title: string, sourceRefKeys: string[], text: string): Work => ({
   sectionKey: "", title, required: true, sourceRefKeys, criterionRefKeys: [], limit: null, wordBudget: null, text,
 });
 
+// Spec §9.3: a section's words per criterion, when it has a word or character limit and two or more leaf criteria; else null. Task 6's
+// savePlan recomputes it after staff change a section's criteria or limit.
+export function wordBudgetOf(input: WriterInputV1, criterionRefKeys: string[], limit: Limit | null): Record<string, number> | null {
+  const all: CriterionView[] = input.packet.rubric.published ? input.packet.rubric.criteria : [];
+  const points = new Map(all.map((c) => [key(c.id), c.value.points]));
+  const parents = new Set(all.map((c) => c.value.parent_item_id).filter((p) => p !== null).map((p) => key(p)));
+  const leaves = criterionRefKeys.filter((k) => !parents.has(k)); // a parent's points are its children's: count the leaves only
+  if (!limit || limit.kind === "pages" || leaves.length < 2) return null;
+  const words = limit.kind === "words" ? limit.value : Math.floor(limit.value / CHARS_PER_WORD_GUIDE);
+  return splitWordBudget(words, leaves.map((refKey) => ({ refKey, points: points.get(refKey) ?? null })));
+}
+
 export function buildSkeleton(input: WriterInputV1): Skeleton {
   const { requirements: req, rubric } = input.packet;
   const all: CriterionView[] = rubric.published ? rubric.criteria : [];
@@ -95,15 +107,7 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
     else handChecks.push({ refKey: key(r.id), reason: "second_limit" });
   }
 
-  const points = new Map(all.map((c) => [key(c.id), c.value.points]));
-  const parents = new Set(all.map((c) => c.value.parent_item_id).filter((p) => p !== null).map((p) => key(p)));
-  for (const s of sections) {
-    const leaves = s.criterionRefKeys.filter((k) => !parents.has(k)); // a parent's points are its children's: count the leaves only
-    if (s.limit && s.limit.kind !== "pages" && leaves.length >= 2) {
-      const words = s.limit.kind === "words" ? s.limit.value : Math.floor(s.limit.value / CHARS_PER_WORD_GUIDE);
-      s.wordBudget = splitWordBudget(words, leaves.map((refKey) => ({ refKey, points: points.get(refKey) ?? null })));
-    }
-  }
+  for (const s of sections) s.wordBudget = wordBudgetOf(input, s.criterionRefKeys, s.limit);
 
   const o = input.opportunity;
   return {

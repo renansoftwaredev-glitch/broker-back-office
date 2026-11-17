@@ -361,6 +361,9 @@ insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind,
 -- Phase 4 Task 4: a proposal per application (written by grant_writing_start only)
 insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin)
   select client_id, workspace_id, application_id, id, 'live' from grant_writer_inputs;
+-- Phase 4 Task 6: a plan section per proposal (written by the grant_plan_* functions only)
+insert into grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, source_ref_keys)
+  select client_id, workspace_id, id, 1, 'narrative', 'Narrative', array['fact:1'] from grant_proposals;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

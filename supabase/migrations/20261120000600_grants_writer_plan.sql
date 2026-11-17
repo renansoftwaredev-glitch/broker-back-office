@@ -1,0 +1,436 @@
+-- Grant writer Phase 4 Task 6 (spec §5.2, §7.1, §7.3, §9; ruling T6-a): the application plan and its notes.
+--  * grant_proposal_sections: the plan, one row a section, written from the skeleton the server action computes from the proposal's
+--    input (src/lib/grants/writer/plan/skeleton.ts). Every source, criterion and limit key is a ref of that input (GR117). plan_notes holds
+--    the cited notes (the model's, through write_outline, or staff's); notes_requested_* marks a request that is still running and
+--    notes_error how the last request ended without notes. current_version_id gets its key in Task 9.
+--  * grant_proposals gains plan_unplaced (the criteria the skeleton could not place, each with staff's "answered across sections" note) and
+--    plan_hand_checks (the limits a person checks by hand): the skeleton's leftovers (T6-a).
+--  * grant_writing_runs.section_id gets its workspace-bound key; a section that goes keeps its runs (the key is set to null).
+--  * Writers: grant_plan_build, grant_plan_save, grant_plan_confirm and grant_plan_notes_request (members who reach the workspace, audited);
+--    grant_plan_notes_save (service role, the write_outline job). The plan is allowed under every AI rule (spec §7.1, P3 §8.4): no gate call.
+
+-- ---------------------------------------------------------------- the sections
+
+create table public.grant_proposal_sections (
+  id bigint generated always as identity primary key,
+  client_id bigint not null,
+  workspace_id bigint not null,
+  proposal_id bigint not null,
+  position int not null check (position between 1 and 1000),
+  section_key text not null check (section_key ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(section_key) <= 64), -- stable slug
+  title text not null check (char_length(btrim(title)) between 1 and 600), -- the funder's own heading where it gives one
+  required boolean not null default true,
+  source_ref_keys text[] not null check (cardinality(source_ref_keys) between 1 and 50 and array_position(source_ref_keys, null) is null),
+  criterion_ref_keys text[] not null default '{}' check (cardinality(criterion_ref_keys) <= 50 and array_position(criterion_ref_keys, null) is null),
+  limit_kind text check (limit_kind in ('words', 'characters', 'pages')),
+  limit_value int check (limit_value > 0),
+  limit_ref_key text,
+  word_budget jsonb check (jsonb_typeof(word_budget) = 'object'), -- words per criterion, a guide (spec §9.3)
+  plan_notes jsonb check (jsonb_typeof(plan_notes) = 'object'), -- PlanNotes (src/lib/grants/writer/plan/notes.ts)
+  notes_requested_by uuid, -- no foreign key: the record outlives the account
+  notes_requested_at timestamptz, -- set while a write_outline job for this section is to run
+  notes_error text check (notes_error in ('refused', 'bad_output', 'http_error', 'cap_reached', 'not_saved')),
+  current_version_id bigint, -- Task 9 adds the key
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint grant_proposal_sections_proposal_id_section_key_key unique (proposal_id, section_key),
+  constraint grant_proposal_sections_workspace_id_id_key unique (workspace_id, id),
+  constraint grant_proposal_sections_limit_check check ((limit_kind is null) = (limit_value is null) and (limit_kind is null) = (limit_ref_key is null)),
+  foreign key (client_id, workspace_id) references public.grant_workspaces (client_id, id) on delete cascade,
+  foreign key (workspace_id, proposal_id) references public.grant_proposals (workspace_id, id) on delete cascade
+);
+create index grant_proposal_sections_client_workspace_idx on public.grant_proposal_sections (client_id, workspace_id);
+create index grant_proposal_sections_workspace_proposal_idx on public.grant_proposal_sections (workspace_id, proposal_id);
+
+create trigger set_updated_at before update on public.grant_proposal_sections
+  for each row execute function private.set_updated_at();
+-- staff write titles and notes
+create trigger reject_sensitive_title before insert or update of title on public.grant_proposal_sections
+  for each row execute function private.grant_reject_sensitive('title');
+create trigger reject_sensitive_plan_notes before insert or update of plan_notes on public.grant_proposal_sections
+  for each row execute function private.grant_reject_sensitive('plan_notes');
+
+alter table public.grant_proposal_sections enable row level security;
+revoke all on public.grant_proposal_sections from public, anon, authenticated, service_role;
+grant select on public.grant_proposal_sections to authenticated, service_role;
+create policy grant_proposal_sections_select on public.grant_proposal_sections for select to authenticated
+  using (workspace_id = any (array(select private.grant_workspace_ids())));
+-- No write policy and no write grant: the plan writers below (security definer) write.
+
+-- ---------------------------------------------------------------- the skeleton's leftovers (T6-a)
+
+alter table public.grant_proposals
+  add column plan_unplaced jsonb not null default '[]' check (jsonb_typeof(plan_unplaced) = 'array'), -- [{refKey, note}]
+  add column plan_hand_checks jsonb not null default '[]' check (jsonb_typeof(plan_hand_checks) = 'array'); -- [{refKey, reason}]
+create trigger reject_sensitive_plan_unplaced before insert or update of plan_unplaced on public.grant_proposals
+  for each row execute function private.grant_reject_sensitive('plan_unplaced');
+
+-- ---------------------------------------------------------------- the runs' section
+
+alter table public.grant_writing_runs
+  add constraint grant_writing_runs_section_fkey foreign key (workspace_id, section_id)
+    references public.grant_proposal_sections (workspace_id, id) on delete set null (section_id);
+create index grant_writing_runs_workspace_section_idx on public.grant_writing_runs (workspace_id, section_id);
+
+-- ---------------------------------------------------------------- checks
+
+-- GR117 unless every key is a ref of the input (a null key is not one).
+create function private.grant_plan_refs_require(p_input_id bigint, p_keys text[]) returns void
+language plpgsql stable set search_path = ''
+as $$
+begin
+  if exists (select 1 from unnest(coalesce(p_keys, '{}')) k
+             where not exists (select 1 from public.grant_writer_refs r where r.input_id = p_input_id and r.ref_key = k)) then
+    raise exception 'This source is not part of the research this text was written from.' using errcode = 'GR117';
+  end if;
+end;
+$$;
+
+-- Whether p is a JSON array of at most p_max strings of 1 to p_len characters.
+create function private.grant_json_texts(p jsonb, p_max int, p_len int) returns boolean
+language plpgsql immutable set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p) is distinct from 'array' then
+    return false;
+  end if;
+  return jsonb_array_length(p) <= p_max
+    and not exists (select 1 from jsonb_array_elements(p) e where jsonb_typeof(e) <> 'string' or char_length(e #>> '{}') not between 1 and p_len);
+end;
+$$;
+
+-- Plan notes as PlanNotes (src/lib/grants/writer/plan/notes.ts) has them: exactly purpose (at most 600 characters), answers, evidence and
+-- carry (ref keys of the input), gaps (each exactly one of factKey, docKind or other) and questions, each list at most 50, each string of
+-- 1 to 500 characters. 22023 for any other form; GR117 for a key that is not a ref of the input. Null passes.
+create function private.grant_plan_notes_check(p_input_id bigint, p_notes jsonb) returns void
+language plpgsql stable set search_path = ''
+as $$
+declare
+  v_list text;
+  v_gap jsonb;
+  v_bad boolean := false;
+begin
+  if p_notes is null then
+    return;
+  end if;
+  if jsonb_typeof(p_notes) is distinct from 'object'
+     or array(select k from jsonb_object_keys(p_notes) k order by k) <> array['answers', 'carry', 'evidence', 'gaps', 'purpose', 'questions']
+     or jsonb_typeof(p_notes -> 'purpose') <> 'string' or char_length(p_notes ->> 'purpose') > 600
+     or jsonb_typeof(p_notes -> 'gaps') <> 'array' or jsonb_array_length(p_notes -> 'gaps') > 50 then
+    v_bad := true;
+  else
+    foreach v_list in array array['answers', 'evidence', 'carry', 'questions'] loop
+      v_bad := v_bad or not private.grant_json_texts(p_notes -> v_list, 50, 500);
+    end loop;
+    for v_gap in select e from jsonb_array_elements(p_notes -> 'gaps') e loop
+      if jsonb_typeof(v_gap) <> 'object' then
+        v_bad := true;
+      elsif (select count(*) from jsonb_object_keys(v_gap)) <> 1 or not (v_gap ?| array['factKey', 'docKind', 'other']) then
+        v_bad := true;
+      else
+        v_bad := v_bad or not private.grant_json_texts(jsonb_path_query_array(v_gap, '$.*'), 1, 500);
+      end if;
+    end loop;
+  end if;
+  if v_bad then
+    raise exception 'These plan notes are not in the expected form.' using errcode = '22023';
+  end if;
+  perform private.grant_plan_refs_require(p_input_id,
+    array(select jsonb_array_elements_text(p_notes -> f) from unnest(array['answers', 'evidence', 'carry']) f));
+end;
+$$;
+
+-- The sections of a plan as a plan writer takes them (the skeleton's SkeletonSection fields): 22023 unless p is an array of at most 50
+-- objects whose limit is null or {kind, value (a whole number), refKey} and whose wordBudget is null or an object of the section's own
+-- criteria to whole numbers; GR117 unless every source, criterion and limit key is a ref of the input. The table's checks do the rest.
+create function private.grant_plan_sections_check(p_input_id bigint, p jsonb) returns void
+language plpgsql stable set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p) is distinct from 'array' or jsonb_array_length(p) > 50
+     or exists (select 1 from jsonb_array_elements(p) e where jsonb_typeof(e) <> 'object') then
+    raise exception 'This plan is not in the expected form.' using errcode = '22023';
+  end if;
+  if exists (select 1 from jsonb_to_recordset(p) s ("criterionRefKeys" text[], "limit" jsonb, "wordBudget" jsonb)
+             where coalesce(jsonb_typeof(s."limit"), 'null') not in ('null', 'object')
+                or jsonb_typeof(s."limit") = 'object' and coalesce(s."limit" ->> 'value', '') !~ '^[1-9][0-9]{0,8}$'
+                or coalesce(jsonb_typeof(s."wordBudget"), 'null') not in ('null', 'object')
+                or jsonb_typeof(s."wordBudget") = 'object'
+                   and exists (select 1 from jsonb_each(s."wordBudget") x
+                               where not (x.key = any (coalesce(s."criterionRefKeys", '{}'))) or jsonb_typeof(x.value) <> 'number'
+                                  or (x.value #>> '{}') !~ '^[0-9]{1,9}$')) then
+    raise exception 'This plan is not in the expected form.' using errcode = '22023';
+  end if;
+  perform private.grant_plan_refs_require(p_input_id,
+    array(select k from jsonb_to_recordset(p) s ("sourceRefKeys" text[], "criterionRefKeys" text[], "limit" jsonb),
+            unnest(coalesce(s."sourceRefKeys", '{}') || coalesce(s."criterionRefKeys", '{}')
+                   || case when jsonb_typeof(s."limit") = 'object' then array[s."limit" ->> 'refKey'] else '{}' end) k));
+end;
+$$;
+
+-- sha-256 of the plan as confirmed: the sections in order with their titles, sources, criteria and limits, and the unplaced criteria
+-- with their notes (spec §5.2 plan_hash). Notes and word budgets are not in it, so editing them keeps a confirmation.
+create function private.grant_plan_hash(p_proposal_id bigint) returns text
+language sql stable set search_path = ''
+as $$
+  select encode(sha256(convert_to(private.grant_json_canonical(jsonb_build_object(
+    'sections', coalesce((select jsonb_agg(jsonb_build_object('key', s.section_key, 'title', s.title, 'required', s.required,
+                                                              'sources', to_jsonb(s.source_ref_keys), 'criteria', to_jsonb(s.criterion_ref_keys),
+                                                              'limit', jsonb_build_array(s.limit_kind, s.limit_value, s.limit_ref_key))
+                                           order by s.position, s.id)
+                          from public.grant_proposal_sections s where s.proposal_id = p_proposal_id), '[]'),
+    'unplaced', (select p.plan_unplaced from public.grant_proposals p where p.id = p_proposal_id))), 'UTF8')), 'hex');
+$$;
+
+revoke execute on function private.grant_plan_refs_require(bigint, text[]), private.grant_json_texts(jsonb, int, int),
+  private.grant_plan_notes_check(bigint, jsonb), private.grant_plan_sections_check(bigint, jsonb), private.grant_plan_hash(bigint)
+  from public, anon, authenticated, service_role;
+
+-- The proposal the caller reaches, locked; 42501 otherwise (or none).
+create function private.grant_plan_proposal(p_proposal_id bigint) returns public.grant_proposals
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v public.grant_proposals;
+begin
+  select p.* into v from public.grant_proposals p
+  where p.id = p_proposal_id and p.workspace_id in (select private.grant_workspace_ids())
+  for update;
+  if not found then
+    raise exception 'proposal not found' using errcode = '42501';
+  end if;
+  return v;
+end;
+$$;
+revoke execute on function private.grant_plan_proposal(bigint) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- build
+
+-- Writes the plan from p_skeleton, the Skeleton (src/lib/grants/writer/plan/skeleton.ts) the server action built from the proposal's input:
+-- the sections replace the plan's (only while no section has a version), the unplaced criteria and hand checks go on the proposal, and a
+-- confirmation is cleared. An empty skeleton writes no section (confirm then says GR118). 42501 for a proposal the caller does not reach;
+-- 22023 for a skeleton in another form, or a section that has text; GR117 for a key that is not a ref of the proposal's input. Audited.
+create function public.grant_plan_build(p_proposal_id bigint, p_skeleton jsonb) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_p public.grant_proposals := private.grant_plan_proposal(p_proposal_id);
+  v_before int;
+  v_n int;
+  v_me uuid := (select auth.uid());
+begin
+  if exists (select 1 from public.grant_proposal_sections s where s.proposal_id = v_p.id and s.current_version_id is not null) then
+    raise exception 'Some sections already have text, so the plan cannot be built again. Edit it instead.' using errcode = '22023';
+  end if;
+  if jsonb_typeof(p_skeleton) is distinct from 'object'
+     or not private.grant_json_texts(p_skeleton -> 'unplacedCriteria', 200, 100)
+     or jsonb_typeof(p_skeleton -> 'handChecks') is distinct from 'array'
+     or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(p_skeleton -> 'handChecks') = 'array' then p_skeleton -> 'handChecks' else '[]' end) h
+                where jsonb_typeof(h) <> 'object' or h ->> 'reason' is null or h ->> 'reason' not in ('unknown_unit', 'no_matching_section', 'second_limit')) then
+    raise exception 'This plan is not in the expected form.' using errcode = '22023';
+  end if;
+  perform private.grant_plan_sections_check(v_p.input_id, p_skeleton -> 'sections');
+  perform private.grant_plan_refs_require(v_p.input_id,
+    array(select jsonb_array_elements_text(p_skeleton -> 'unplacedCriteria')) || array(select h ->> 'refKey' from jsonb_array_elements(p_skeleton -> 'handChecks') h));
+
+  select count(*) into v_before from public.grant_proposal_sections s where s.proposal_id = v_p.id;
+  delete from public.grant_proposal_sections s where s.proposal_id = v_p.id;
+  insert into public.grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, required, source_ref_keys,
+                                              criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget)
+  select v_p.client_id, v_p.workspace_id, v_p.id, e.n::int, s."sectionKey", s.title, coalesce(s.required, true), s."sourceRefKeys",
+         coalesce(s."criterionRefKeys", '{}'), s."limit" ->> 'kind', (s."limit" ->> 'value')::int, s."limit" ->> 'refKey', nullif(s."wordBudget", 'null')
+  from jsonb_array_elements(p_skeleton -> 'sections') with ordinality e (v, n),
+    jsonb_to_record(e.v) s ("sectionKey" text, title text, required boolean, "sourceRefKeys" text[], "criterionRefKeys" text[], "limit" jsonb,
+                            "wordBudget" jsonb);
+  get diagnostics v_n = row_count;
+  update public.grant_proposals p
+  set plan_unplaced = coalesce((select jsonb_agg(jsonb_build_object('refKey', u.k, 'note', null) order by u.n)
+                                from jsonb_array_elements_text(p_skeleton -> 'unplacedCriteria') with ordinality u (k, n)), '[]'),
+      plan_hand_checks = coalesce((select jsonb_agg(jsonb_build_object('refKey', h ->> 'refKey', 'reason', h ->> 'reason') order by n)
+                                   from jsonb_array_elements(p_skeleton -> 'handChecks') with ordinality x (h, n)), '[]'),
+      plan_confirmed_by = null, plan_confirmed_at = null, plan_hash = null
+  where p.id = v_p.id;
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_p.client_id), v_p.client_id, 'grant_plan.build',
+    'grant_proposal', v_p.id::text, jsonb_build_object('sections', v_before, 'confirmed', v_p.plan_confirmed_at is not null),
+    jsonb_build_object('sections', v_n, 'unplaced', jsonb_array_length(p_skeleton -> 'unplacedCriteria'),
+                       'hand_checks', jsonb_array_length(p_skeleton -> 'handChecks')), v_me);
+end;
+$$;
+
+-- ---------------------------------------------------------------- save
+
+-- Staff edit the plan. p_sections: the sections to change, each {id, position, title, required, sourceRefKeys, criterionRefKeys, limit,
+-- wordBudget, planNotes}, every id a section of this proposal, once. p_unplaced, when given: [{refKey, note}] for exactly the proposal's
+-- unplaced criteria, each note null or 10 to 1,000 characters ("answered across sections"). A confirmed plan whose sections, sources,
+-- limits or unplaced notes change (its plan_hash) is no longer confirmed. 42501 for a proposal the caller does not reach; 22023 for
+-- another form or another proposal's section; GR117 for a key that is not a ref of the proposal's input. Audited.
+create function public.grant_plan_save(p_proposal_id bigint, p_sections jsonb, p_unplaced jsonb default null) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_p public.grant_proposals := private.grant_plan_proposal(p_proposal_id);
+  v_hash text;
+  v_cleared boolean := false;
+  v_me uuid := (select auth.uid());
+begin
+  perform private.grant_plan_sections_check(v_p.input_id, p_sections);
+  if exists (select 1 from jsonb_to_recordset(p_sections) s (id bigint)
+             where s.id is null or not exists (select 1 from public.grant_proposal_sections x where x.id = s.id and x.proposal_id = v_p.id))
+     or (select count(*) from jsonb_to_recordset(p_sections) s (id bigint)) <> (select count(distinct s.id) from jsonb_to_recordset(p_sections) s (id bigint)) then
+    raise exception 'A section in this list is not part of this plan.' using errcode = '22023';
+  end if;
+  perform private.grant_plan_notes_check(v_p.input_id, nullif(s."planNotes", 'null')) from jsonb_to_recordset(p_sections) s ("planNotes" jsonb);
+
+  update public.grant_proposal_sections x
+  set position = s.position, title = s.title, required = s.required, source_ref_keys = s."sourceRefKeys",
+      criterion_ref_keys = coalesce(s."criterionRefKeys", '{}'), limit_kind = s."limit" ->> 'kind', limit_value = (s."limit" ->> 'value')::int,
+      limit_ref_key = s."limit" ->> 'refKey', word_budget = nullif(s."wordBudget", 'null'), plan_notes = nullif(s."planNotes", 'null')
+  from jsonb_to_recordset(p_sections) s (id bigint, position int, title text, required boolean, "sourceRefKeys" text[], "criterionRefKeys" text[],
+                                         "limit" jsonb, "wordBudget" jsonb, "planNotes" jsonb)
+  where x.id = s.id and x.proposal_id = v_p.id;
+
+  if p_unplaced is not null then
+    if jsonb_typeof(p_unplaced) <> 'array'
+       or exists (select 1 from jsonb_array_elements(p_unplaced) u where jsonb_typeof(u) <> 'object' or jsonb_typeof(u -> 'refKey') <> 'string'
+                  or coalesce(jsonb_typeof(u -> 'note'), 'null') not in ('null', 'string')
+                  or jsonb_typeof(u -> 'note') = 'string' and char_length(btrim(u ->> 'note')) not between 10 and 1000)
+       or array(select u ->> 'refKey' from jsonb_array_elements(p_unplaced) u order by 1)
+          <> array(select u ->> 'refKey' from jsonb_array_elements(v_p.plan_unplaced) u order by 1) then
+      raise exception 'Say how the sections answer each criterion not yet placed, in 10 to 1,000 characters.' using errcode = '22023';
+    end if;
+    update public.grant_proposals p
+    set plan_unplaced = coalesce((select jsonb_agg(jsonb_build_object('refKey', o.u ->> 'refKey',
+                                                                      'note', (select btrim(n ->> 'note') from jsonb_array_elements(p_unplaced) n
+                                                                               where n ->> 'refKey' = o.u ->> 'refKey' limit 1)) order by o.i)
+                                  from jsonb_array_elements(v_p.plan_unplaced) with ordinality o (u, i)), '[]')
+    where p.id = v_p.id;
+  end if;
+
+  if v_p.plan_confirmed_at is not null then
+    v_hash := private.grant_plan_hash(v_p.id);
+    if v_hash is distinct from v_p.plan_hash then
+      update public.grant_proposals p set plan_confirmed_by = null, plan_confirmed_at = null, plan_hash = null where p.id = v_p.id;
+      v_cleared := true;
+    end if;
+  end if;
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_p.client_id), v_p.client_id, 'grant_plan.save',
+    'grant_proposal', v_p.id::text, jsonb_build_object('confirmed', v_p.plan_confirmed_at is not null),
+    jsonb_build_object('sections', (select jsonb_agg(s.id) from jsonb_to_recordset(p_sections) s (id bigint)), 'unplaced', p_unplaced is not null,
+                       'confirmation_cleared', v_cleared), v_me);
+end;
+$$;
+
+-- ---------------------------------------------------------------- confirm
+
+-- Confirms the plan (spec §9.4) and records its plan_hash. 42501 for a proposal the caller does not reach; GR118 when no section has a
+-- source (the funder's documents name no part and no criterion); 22023 while a criterion not yet placed in a section has no note. Audited.
+create function public.grant_plan_confirm(p_proposal_id bigint) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_p public.grant_proposals := private.grant_plan_proposal(p_proposal_id);
+  v_hash text;
+  v_me uuid := (select auth.uid());
+begin
+  if not exists (select 1 from public.grant_proposal_sections s where s.proposal_id = v_p.id and cardinality(s.source_ref_keys) > 0) then
+    raise exception 'The funder''s documents we read list no application questions or criteria.' using errcode = 'GR118';
+  end if;
+  if exists (select 1 from jsonb_array_elements(v_p.plan_unplaced) u
+             where u ->> 'note' is null
+               and not exists (select 1 from public.grant_proposal_sections s where s.proposal_id = v_p.id and u ->> 'refKey' = any (s.criterion_ref_keys))) then
+    raise exception 'Place each criterion not yet placed in a section, or say how the sections answer it.' using errcode = '22023';
+  end if;
+  v_hash := private.grant_plan_hash(v_p.id);
+  update public.grant_proposals p set plan_confirmed_by = v_me, plan_confirmed_at = now(), plan_hash = v_hash where p.id = v_p.id;
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_p.client_id), v_p.client_id, 'grant_plan.confirm',
+    'grant_proposal', v_p.id::text, jsonb_build_object('plan_hash', v_p.plan_hash), jsonb_build_object('plan_hash', v_hash), v_me);
+end;
+$$;
+
+-- ---------------------------------------------------------------- notes
+
+-- Asks for plan notes on some sections of the plan (the screen asks the spend question of spec §7.3 first): each is marked requested by
+-- the caller and gets one write_outline job (a job already queued or running for a section is kept). Returns how many were asked.
+-- 42501 for a proposal the caller does not reach; 22023 for no section, more than 50, or a section of another plan. Audited.
+create function public.grant_plan_notes_request(p_proposal_id bigint, p_section_ids bigint[]) returns int
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_p public.grant_proposals := private.grant_plan_proposal(p_proposal_id);
+  v_n int;
+  v_me uuid := (select auth.uid());
+begin
+  if coalesce(cardinality(p_section_ids), 0) not between 1 and 50
+     or exists (select 1 from unnest(p_section_ids) i
+                where not exists (select 1 from public.grant_proposal_sections s where s.id = i and s.proposal_id = v_p.id)) then
+    raise exception 'Choose the sections of this plan to write notes for.' using errcode = '22023';
+  end if;
+  update public.grant_proposal_sections s set notes_requested_by = v_me, notes_requested_at = now(), notes_error = null
+  where s.proposal_id = v_p.id and s.id = any (p_section_ids);
+  get diagnostics v_n = row_count;
+  perform private.grant_job_enqueue('write_outline', jsonb_build_object('proposalId', v_p.id, 'sectionId', s.id), v_p.client_id,
+                                    'write_outline:' || s.id, null)
+  from public.grant_proposal_sections s where s.proposal_id = v_p.id and s.id = any (p_section_ids);
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_p.client_id), v_p.client_id, 'grant_plan.notes_request',
+    'grant_proposal', v_p.id::text, null,
+    jsonb_build_object('sections', (select jsonb_agg(distinct i) from unnest(p_section_ids) i)), v_me);
+  return v_n;
+end;
+$$;
+
+-- The write_outline job's end for a section: with an ok run of this section, its checked notes are saved; with notes null, the request
+-- ends without notes and notes_error says why (the run's outcome; not_saved for an ok run whose answer was lost). Either way the request
+-- is over, and the person who asked is told once the last of their sections in this plan has ended. No AI gate: the plan is allowed under
+-- every AI rule (spec §7.1). P0002 for a section that is gone; 22023 for a run that is not this section's plan run, or notes from a run
+-- that did not answer; as private.grant_plan_notes_check for the notes.
+create function public.grant_plan_notes_save(p_section_id bigint, p_notes jsonb, p_run_id bigint) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_s public.grant_proposal_sections;
+  v_p public.grant_proposals;
+  v_run public.grant_writing_runs;
+  v_title text;
+begin
+  select s.* into v_s from public.grant_proposal_sections s where s.id = p_section_id for update;
+  if not found then
+    raise exception 'section not found' using errcode = 'P0002';
+  end if;
+  select r.* into v_run from public.grant_writing_runs r
+  where r.id = p_run_id and r.workspace_id = v_s.workspace_id and r.section_id = v_s.id and r.workflow = 'plan';
+  if not found or (p_notes is not null and v_run.outcome <> 'ok') then
+    raise exception 'This is not an answered plan run of this section.' using errcode = '22023';
+  end if;
+  select p.* into v_p from public.grant_proposals p where p.id = v_s.proposal_id;
+
+  if p_notes is not null then
+    perform private.grant_plan_notes_check(v_p.input_id, p_notes);
+    update public.grant_proposal_sections s set plan_notes = p_notes, notes_error = null, notes_requested_at = null where s.id = v_s.id;
+  else
+    update public.grant_proposal_sections s
+    set notes_error = case when v_run.outcome = 'ok' then 'not_saved' else v_run.outcome end, notes_requested_at = null
+    where s.id = v_s.id;
+  end if;
+
+  if v_s.notes_requested_at is not null and v_s.notes_requested_by is not null
+     and not exists (select 1 from public.grant_proposal_sections x
+                     where x.proposal_id = v_p.id and x.notes_requested_by = v_s.notes_requested_by and x.notes_requested_at is not null) then
+    select o.title into v_title from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
+    where a.id = v_p.application_id;
+    perform private.grant_notify(v_p.client_id, array[v_s.notes_requested_by],
+      case when exists (select 1 from public.grant_proposal_sections x
+                        where x.proposal_id = v_p.id and x.notes_requested_by = v_s.notes_requested_by and x.notes_error is not null)
+           then 'Some plan notes for ' || left(v_title, 200) || ' could not be written. Open the plan to try again, or write them by hand.'
+           else 'The plan notes for ' || left(v_title, 200) || ' are ready to review.' end,
+      '/clients/' || v_p.client_id || '/grants/applications/' || v_p.application_id || '/writing/plan',
+      'grant_plan_notes:' || v_p.id);
+  end if;
+end;
+$$;
+
+revoke execute on function public.grant_plan_build(bigint, jsonb), public.grant_plan_save(bigint, jsonb, jsonb), public.grant_plan_confirm(bigint),
+  public.grant_plan_notes_request(bigint, bigint[]) from public, anon;
+grant execute on function public.grant_plan_build(bigint, jsonb), public.grant_plan_save(bigint, jsonb, jsonb), public.grant_plan_confirm(bigint),
+  public.grant_plan_notes_request(bigint, bigint[]) to authenticated;
+revoke execute on function public.grant_plan_notes_save(bigint, jsonb, bigint) from public, anon, authenticated;
+grant execute on function public.grant_plan_notes_save(bigint, jsonb, bigint) to service_role;
