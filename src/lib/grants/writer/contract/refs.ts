@@ -19,7 +19,7 @@ const lines = (...parts: (string | null | undefined)[]) => parts.filter((p) => p
 const headed = (title: string, heading: string | null) => (heading === null ? title : `${title}: ${heading}`);
 
 // Every profile item of the packet, in the walk order.
-const itemsOf = (p: WriterPacketV1): ProfileItemView[] => [
+export const itemsOf =(p: WriterPacketV1): ProfileItemView[] => [
   ...p.requirements.submission, ...p.requirements.instructions, ...p.requirements.budgetRules,
   ...(p.rubric.published ? p.rubric.criteria : [p.rubric.note]),
   ...p.funder.mission, ...p.funder.priorities, ...p.funder.purpose, ...p.funder.restrictions, ...p.funder.reviewerGuidance, ...p.funder.outcomes,

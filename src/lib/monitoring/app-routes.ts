@@ -147,6 +147,9 @@ export const APP_ROUTES: readonly string[] = [
   "/s/[token]",
   "/set-password",
   "/tasks",
+  // Phase 4: the grant writer's pages
+  "/clients/[clientId]/grants/applications/[applicationId]/writing",
+  "/clients/[clientId]/grants/applications/[applicationId]/writing/plan",
 ];
 
 const PATTERNS = APP_ROUTES.map((route) => route.split("/").filter(Boolean));
