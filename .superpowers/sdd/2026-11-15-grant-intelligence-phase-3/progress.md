@@ -276,3 +276,19 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - integration at 1 worker: 1,429 pass, 1 fail. connectors-stripe-connect "a paid event that fails the same way…" timed out at 30 s, and alone it took 33.9 s.
 - Ruling G3A-e: the stripe-connect timeout is load, not grant code. This branch touches no Stripe file (only 7 added lines in test-override.ts), and the machine is running release-1's e2e gate. Rerun it alone after the gate e2e. If it still fails then, it is real and outside this branch, and goes to the owner report. If this ruling is wrong, it is an existing failure on the shared line.
 - Task 18a: BASE 65bf6a2c (uncommitted: merge-notes, spec §4.9 rows, ledger); implementer a63976a4c75ebd078 (opus).
+- Task 18a review BASE: 9395316b (controller docs commit landed right after dispatch).
+- Task 18a implementer: 3d48192a (DONE_WITH_CONCERNS).
+  - Tests: test:db 273 files, 14,555 tests, all pass (funders #13 now passes); unit 11,699 pass, 2 fail (the P5 baselines); integration grants 109/109 at 1 worker; typecheck and lint clean.
+  - Controller fix fe51381d renames the migration to 20261115001810_grants_gate_fix.sql. The old name `gate_3a` had a digit, so the error-code check's `/_grants_[a-z_]+\.sql$/` skipped it. error-codes.test.ts passes 4/4.
+  - Lesson: no digits in a migration topic.
+  - Task review (opus) dispatched on 9395316b..fe51381d.
+- Task 18a review (opus): spec ✅; quality needs fixes. 1 Important (I-1) and 6 Minor (task-18a-review.md). All five reported choices were accepted. The 8 re-created functions match their prior bodies apart from the named lines.
+- Ruling T18a-a: fix round 1 takes the following.
+  - I-1: before returning GR029, `queueFetch` marks the item `source_not_approved`, so the daily run fetches it once the source is approved.
+  - Minor 1: on the licence-check path the save already succeeded. It returns success, and the item's row shows that it is waiting for source approval. Check again keeps GR029.
+  - Minor 2: a link-only item whose `max_quote_words` is null is treated as 0 in `grant_ai_rule_cite`.
+  - Minor 4: the smoke report says "kept: another record refers to it" only when the held set names the funder; otherwise it says "not deleted".
+  - Minor 5: one `lives_ok` each for the fixture paths of listing_done, enrich and the detail upsert.
+  - Fixture isolation (new; the gate review declined it and this review raised it again): `grant_award_links_rebuild` links a fixture award only to a fixture grant, and a non-fixture award never to a fixture grant. Why: demos must not show test awards in a live grant's patterns (rule "test data is never decided"). If wrong, simulated integration rows need a second look.
+  - Parked: Minor 3 (one redirect wording) and Minor 6 (a wrong claim in the report only).
+- Merge-notes line added: `grant_ai_use_rules.quote` is nullable, and only an attested rule may have none. Phase 4 code must treat quote as `string | null`.

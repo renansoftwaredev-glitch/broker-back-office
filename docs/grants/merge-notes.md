@@ -13,6 +13,8 @@ For whoever merges branch `claude/grant-intelligence-8d6ac1` into the shared lin
 - **Phase 4 drafting merges only after Phase 3 Tasks 32 and 43a** (Gate 3A review, ruling G3A-c). Today the AI drafting gate (`grant_ai_drafting_scope`) has two known gaps, and neither matters until something drafts. First, a grant whose funder cannot be found from its agency code (every staff-entered grant, for example) skips the funder's own rule, so an approved grant-level "allowed" rule alone gives full drafting; Task 43a adds the fallback funder. Second, an approved "allowed" rule keeps counting after its cited document is revoked, replaced or fetched again; Task 32 closes that. Any writer that drafts sections must not reach a shared database before both tasks are in.
 - **Hosted database text rules (ruling T15-g).** Quote checks rely on how the database's collation treats `lower()`, `\s` and `[:alnum:]`. Before trusting them on a hosted database, run `select datcollate, datctype, datlocprovider from pg_database where datname = current_database()` there, and run the pgTAP fold, whitespace and word-boundary cases of `grants_p3_ai_rules.test.sql` and `grants_p3_knowledge.test.sql`. Do this on a branch or test copy, never by pushing to staging from this branch.
 
+- **`grant_ai_use_rules.quote` can be null** (Task 18a). An attested rule from a link-only document stores no quote. Code that reads AI rules, including Phase 4's, treats `quote` as `string | null`.
+
 ## Merge watch: shared files and objects the grant work changed
 
 Database functions and tables shared with the funding and vault lanes (each was re-created with its full body; a later lane's version must keep the grant lines):
