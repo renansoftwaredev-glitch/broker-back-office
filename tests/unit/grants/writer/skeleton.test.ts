@@ -1,0 +1,102 @@
+﻿import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
+import { splitWordBudget } from "@/lib/grants/writer/plan/budget-words";
+import type { CriterionView, WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
+
+type SubmissionItem = WriterInputV1["packet"]["requirements"]["submission"][number];
+const load = (n: string) => JSON.parse(readFileSync(`tests/fixtures/grants/writer/packets/${n}.json`, "utf8")) as WriterInputV1;
+
+describe("buildSkeleton", () => {
+  it("nsf: one section per named part in order, criteria mapped, limits by unit", () => {
+    const s = buildSkeleton(load("nsf-rubric-full"));
+    expect(s.sections.map((x) => x.title)).toEqual(["Project Summary", "Project Description", "Commercialization Plan"]);
+    expect(s.sections.every((x) => x.required && x.sourceRefKeys.length === 1)).toBe(true);
+    expect(s.sections[1]!.limit).toEqual({ kind: "words", value: 2500, refKey: "item:-1401" });
+    expect(s.sections[0]!.limit).toEqual({ kind: "characters", value: 4600, refKey: "item:-1402" });
+    expect(s.sections.flatMap((x) => x.criterionRefKeys).length + s.unplacedCriteria.length).toBeGreaterThanOrEqual(3);
+    for (const x of s.sections.filter((y) => y.wordBudget)) {
+      const lim = x.limit!;
+      expect(Object.values(x.wordBudget!).reduce((a, b) => a + b, 0)).toBe(lim.kind === "words" ? lim.value : Math.floor(lim.value / 6));
+    }
+    expect(s.attachments).toEqual(["Letter of support"]);
+    expect(s.sections.map((x) => x.title)).not.toContain("Letter of support");
+  });
+  it("state-no-rubric: sections from instructions only", () => {
+    const s = buildSkeleton(load("state-no-rubric"));
+    expect(s.sections).toHaveLength(3);
+    expect(s.unplacedCriteria).toEqual([]);
+  });
+  it("no-parts: one section per top-level criterion, limits matched", () => {
+    const s = buildSkeleton(load("no-parts"));
+    expect(s.sections.map((x) => x.title)).toEqual(["Need", "Solution", "Team"]);
+    expect(s.sections[0]!.limit?.kind).toBe("words");
+    expect(s.sections[1]!.limit?.kind).toBe("characters");
+    expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408"]);
+  });
+  it("a child criterion maps with its parent and is not a section", () => {
+    const i = load("no-parts");
+    if (!i.packet.rubric.published) throw new Error("fixture");
+    const c = i.packet.rubric.criteria as [CriterionView, CriterionView, CriterionView];
+    c[2] = { ...c[2], value: { ...c[2].value, parent_item_id: c[0].id } };
+    const s = buildSkeleton(i);
+    expect(s.sections.map((x) => x.title)).toEqual(["Need", "Solution"]);
+    expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408", "item:-5410"]);
+    expect(s.sections[0]!.wordBudget).not.toBeNull();
+  });
+  it("neither parts nor criteria: empty sections, never throws", () => {
+    const i = load("no-parts");
+    if (!i.packet.rubric.published) throw new Error("fixture");
+    const note = { ...i.packet.rubric.criteria[0], claim_type: "missing_evidence" as const, value: null };
+    i.packet.rubric = { published: false, note } as never;
+    const s = buildSkeleton(i);
+    expect(s.sections).toEqual([]);
+    expect(s.handChecks.map((h) => h.reason)).toEqual(["no_matching_section", "no_matching_section"]);
+  });
+  it("unknown unit and unmatched name go to hand checks", () => {
+    const i = load("nsf-rubric-full");
+    const [a, b] = i.packet.requirements.submission as [SubmissionItem, SubmissionItem];
+    if (a.value.kind !== "word_limit" || b.value.kind !== "word_limit") throw new Error("fixture");
+    a.value.unit = "lines";
+    b.value.name = "Nothing like it";
+    const s = buildSkeleton(i);
+    expect(s.handChecks).toEqual([
+      { refKey: "item:-1401", reason: "unknown_unit" },
+      { refKey: "item:-1402", reason: "no_matching_section" },
+    ]);
+  });
+  it("budgetNeeded from a rule or an award range", () => {
+    expect(buildSkeleton(load("cost-share-indirect")).budgetNeeded).toBe(true);
+    const i = load("no-parts");
+    i.packet.requirements.budgetRules = [];
+    i.opportunity.awardFloorCents = null;
+    i.opportunity.awardCeilingCents = null;
+    expect(buildSkeleton(i).budgetNeeded).toBe(false);
+    i.opportunity.awardCeilingCents = 5000;
+    expect(buildSkeleton(i).budgetNeeded).toBe(true);
+  });
+  it("every title and key is clean and every title is in the input", () => {
+    for (const n of ["nsf-rubric-full", "state-no-rubric", "no-parts", "cost-share-indirect", "nih-review-only"]) {
+      const i = load(n);
+      const raw = JSON.stringify(i);
+      const s = buildSkeleton(i);
+      for (const x of s.sections) {
+        expect(raw).toContain(JSON.stringify(x.title).slice(1, -1));
+        expect(x.sectionKey).toMatch(/^[a-z0-9-]{1,60}$/);
+      }
+      expect(new Set(s.sections.map((x) => x.sectionKey)).size).toBe(s.sections.length);
+    }
+  });
+});
+
+describe("splitWordBudget", () => {
+  it("splits by points", () => expect(splitWordBudget(500, [{ refKey: "a", points: 30 }, { refKey: "b", points: 20 }])).toEqual({ a: 300, b: 200 }));
+  it("splits equally without points, remainder to the first", () => {
+    expect(splitWordBudget(10, [{ refKey: "a", points: null }, { refKey: "b", points: null }, { refKey: "c", points: null }])).toEqual({ a: 4, b: 3, c: 3 });
+  });
+  it("always sums to the limit", () => {
+    for (const lim of [1, 7, 333, 2500])
+      expect(Object.values(splitWordBudget(lim, [{ refKey: "a", points: 33 }, { refKey: "b", points: 33 }, { refKey: "c", points: 34 }])).reduce((x, y) => x + y, 0)).toBe(lim);
+  });
+});
+
