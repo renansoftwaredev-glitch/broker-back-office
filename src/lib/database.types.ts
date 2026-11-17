@@ -2431,6 +2431,38 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_proposals": {
+                  Row: {
+                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"data_origin": string,"id": number,"input_id": number,"plan_confirmed_at": string | null,"plan_confirmed_by": string | null,"plan_hash": string | null,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"id"?: never,"input_id": number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hash"?: string | null,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"id"?: never,"input_id"?: number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hash"?: string | null,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_proposals_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_proposals_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_proposals_workspace_id_input_id_fkey"
+      columns: ["workspace_id","input_id"]
+isOneToOne: false
+      referencedRelation: "grant_writer_inputs"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_requirement_reviews": {
                   Row: {
                     "approved_at": string | null,"approved_by": string | null,"content_hash": string,"created_at": string,"deadline_at": string | null,"deadline_citation": Json | null,"deadline_tz": string | null,"eligibility_text_resolved": boolean,"id": number,"missing_sources": NonNullable<Json>,"no_requirement": NonNullable<Json>,"opportunity_id": number,"outcome": string,"outcome_note": string | null,"owner_agency_id": number,"reviewed_at": string | null,"reviewed_by": string | null,"sentences": NonNullable<Json>,"sources_read": NonNullable<Json>,"updated_at": string
@@ -6710,6 +6742,12 @@ isOneToOne: false
                            },
 "grant_writing_run_add":
 { Args: { "p": Json }; Returns: number
+                           },
+"grant_writing_stage_move":
+{ Args: { "p_application_id": number,"p_note": string,"p_to_stage": string }; Returns: undefined
+                           },
+"grant_writing_start":
+{ Args: { "p_application_id": number }; Returns: number
                            },
 "health_problem_done":
 { Args: { "p_id": number }; Returns: boolean

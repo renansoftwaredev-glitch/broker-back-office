@@ -402,6 +402,9 @@ insert into grant_writer_inputs (client_id, workspace_id, application_id, contra
   select client_id, workspace_id, id, 'writer-packet/1', 'phase3', 'live', '{}', '{}', repeat('a', 64), 'full_drafting', 'allowed' from grant_applications;
 insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind, claim_type, label, text, text_hash, usable_for)
   select client_id, workspace_id, id, 'fact:1', 'fact', 'verified_fact', 'A fact', 'A fact', repeat('b', 64), 'fact' from grant_writer_inputs;
+-- Phase 4 Task 4: a proposal per application (written by grant_writing_start only)
+insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin)
+  select client_id, workspace_id, application_id, id, 'live' from grant_writer_inputs;
 
 create temp table fx as
 select
@@ -749,6 +752,7 @@ select is(
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only
                                  'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only
+                                 'grant_proposals', -- Phase 4 Task 4: written by grant_writing_start only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

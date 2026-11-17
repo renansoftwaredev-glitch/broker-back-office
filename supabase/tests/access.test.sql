@@ -358,6 +358,9 @@ insert into grant_writer_inputs (client_id, workspace_id, application_id, contra
   select client_id, workspace_id, id, 'writer-packet/1', 'phase3', 'live', '{}', '{}', repeat('a', 64), 'full_drafting', 'allowed' from grant_applications;
 insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind, claim_type, label, text, text_hash, usable_for)
   select client_id, workspace_id, id, 'fact:1', 'fact', 'verified_fact', 'A fact', 'A fact', repeat('b', 64), 'fact' from grant_writer_inputs;
+-- Phase 4 Task 4: a proposal per application (written by grant_writing_start only)
+insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin)
+  select client_id, workspace_id, application_id, id, 'live' from grant_writer_inputs;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
