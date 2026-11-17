@@ -136,6 +136,27 @@ Sign in as the demo owner, open Trifecta Funding (Demo), then go in this order:
 
 Each portal link works on its own token; a demo reset makes new ones (and new deals), so open them from the newest `.demo/login.md`. A choice, an upload or an agreement made on a portal page is saved like a real client's: reset the demo after the walk-through.
 
+## The 12 steps
+
+Funding F-2 spec §16's walk-through: a new file from Funding HQ to its paid fee, then the walk-through set's three files and a credit score. `tests/e2e/funding-walkthrough.spec.ts` walks it at 1440 and 390 px using only the screen, and saves a screenshot of each step in `docs/walkthrough/funding-f2/1440/` and `docs/walkthrough/funding-f2/390/`. Files named `NN-...` belong to step NN; the client's and Luis's pages are among them. To walk it by hand, run `npm run demo:reset`, sign in as the demo owner and open Trifecta Funding (Demo). This client belongs to the demo workspace, so every ask shows its link with Copy link (EN938), and an email it approves never leaves the app: when the engine runs, it records the email "Demo: not sent". Open each copied link in a private window.
+
+| # | Do | Screenshot |
+| --- | --- | --- |
+| 1 | Funding HQ, **New deal**: the staff form (Dana Copperline, 60% owner of Copperline Bakery LLC, a $60,000 term loan); **Save the application**. | `01-new-file.png` |
+| 2 | Apply, **Get the link**, **Copy link**. As Dana: the rest of the business questions, Luis Ortega as a 40% owner, one current advance, the statements and a photo ID, the home address and the secure numbers, the 7 initials, **Sign and send**. | `02-client-*.png`, `02-client-application.png` |
+| 3 | Apply, Owners who sign, **Ask Luis**, **Copy link**. As Luis: his address and numbers, **Sign and send**. | `03-owner-*.png`, `03-owner-signs.png` |
+| 4 | Documents: **Accept** each upload. Review: **Read statements**, then **Confirm** each number. Current advances: **Add to the list** on an advance found in the statements. | `04-review.png` |
+| 5 | Lenders: tick **Send to** on the three, **Package for 3 lenders**. The first press asks for Dana's consent to these lenders: **Ask Dana to allow these lenders**, **Copy link**, and Dana ticks **I agree** and presses **Confirm my choices**. Then press again, and **Mark submitted** on each package. | `05-*.png` |
+| 6 | Each lender's answer: **Offer received** (Example Capital, Fictional Lending). Offers: **Record an offer** for each (amount, cash received, payback), **Publish** each, **Record the client's choice** (Example Capital, from a call). | `06-*.png` |
+| 7 | Move to **Closing**. On Example Capital's row, **Add a condition**; in Funded, Conditions to fund, change it to **Cleared**. **Mark funded**: the lender's funding confirmation, and Funded on 10 business days back. | `07-*.png` |
+| 8 | Money: **Record the bill you sent**; **Mark paid** shows the late-fee warning; **Add the late fee first**; a part payment, then **Mark paid** again for the rest. | `08-*.png` |
+| 9 | Funding HQ, the renewal check on Calloway Coffee Roasters: **Confirm the balance**, **Email Rosa about a renewal**, **Start the renewal**. | `09-*.png` |
+| 10 | Funding HQ, the 120-day watch on Wren Landscape Supply: **Record what you found**, **Nothing found**. The watch stays open until its last day. | `10-watch.png` |
+| 11 | Contacts, Ines Farraday, Wide-format printer: **Email these steps to Ines**, then **Recheck on** a day. | `11-growth.png` |
+| 12 | Contacts, Dana Copperline, Readiness checklist, **Update the checklist inputs**: a score. The card shows it under Score on file. Matching still reads only the range Dana stated. | `12-*.png` |
+
+Two things only the test does, because a local stack cannot. **Read statements** queues the read for the reader's scheduled job, which a hosted app runs every minute; locally nothing calls it, so by hand the statement stays "Waiting to be read". The test runs that job itself, as the scheduler would, and stands in for the model with a fixture's answer (`tests/fixtures/statements/three-months.pdf`). The test also counts the funded day on the database's business calendar, as you would count it on a calendar. Run `npm run demo:reset` after walking it by hand.
+
 ## Calendars
 
 Northside Heating & Air opens with the calendars of the R5 mockups (Task R5a-1; there is no Calendar page yet, R5a-3 adds it). Its three
