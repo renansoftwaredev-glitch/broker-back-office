@@ -65,6 +65,16 @@ describe("buildSkeleton", () => {
       { refKey: "item:-1402", reason: "no_matching_section" },
     ]);
   });
+  it("a second limit on one section goes to the hand checks", () => {
+    const i = load("no-parts");
+    const [a, b] = i.packet.requirements.submission as [SubmissionItem, SubmissionItem];
+    if (a.value.kind !== "word_limit" || b.value.kind !== "word_limit") throw new Error("fixture");
+    b.value.name = a.value.name;
+    b.value.unit = "words";
+    const s = buildSkeleton(i);
+    expect(s.sections[0]!.limit).toEqual({ kind: "words", value: 400, refKey: "item:-5401" });
+    expect(s.handChecks).toEqual([{ refKey: "item:-5402", reason: "second_limit" }]);
+  });
   it("budgetNeeded from a rule or an award range", () => {
     expect(buildSkeleton(load("cost-share-indirect")).budgetNeeded).toBe(true);
     const i = load("no-parts");

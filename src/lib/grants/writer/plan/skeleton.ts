@@ -17,7 +17,7 @@ export type SkeletonSection = {
 export type Skeleton = {
   sections: SkeletonSection[];
   unplacedCriteria: string[];
-  handChecks: { refKey: string; reason: "unknown_unit" | "no_matching_section" }[];
+  handChecks: { refKey: string; reason: "unknown_unit" | "no_matching_section" | "second_limit" }[];
   attachments: string[];
   budgetNeeded: boolean;
 };
@@ -85,7 +85,8 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
     const name = v.name;
     const s = name === null ? undefined : sections.find((x) => fold(x.title) === fold(name));
     if (!s) handChecks.push({ refKey: key(r.id), reason: "no_matching_section" });
-    else if (s.limit === null) s.limit = { kind, value: v.number, refKey: key(r.id) }; // shortcut: a second limit on one section is ignored, upgrade if a funder states two
+    else if (s.limit === null) s.limit = { kind, value: v.number, refKey: key(r.id) };
+    else handChecks.push({ refKey: key(r.id), reason: "second_limit" });
   }
 
   const points = new Map(all.map((c) => [key(c.id), c.value.points]));
