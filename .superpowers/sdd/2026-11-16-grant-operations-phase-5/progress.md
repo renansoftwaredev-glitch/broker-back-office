@@ -1,4 +1,4 @@
-# SDD ledger: grant platform Phase 5, agency operations (stage 1)
+# SDD ledger — plan: docs/superpowers/plans/2026-11-16-grant-operations-phase-5.md
 
 Spec: docs/superpowers/specs/2026-11-16-grant-operations-phase-5-design.md. Plan: docs/superpowers/plans/2026-11-16-grant-operations-phase-5.md. Dependency map: docs/superpowers/specs/2026-11-16-grant-operations-phase-5-dependencies.md. Contracts: docs/superpowers/specs/2026-11-16-grant-platform-contracts-v1.md (v1.0, proposed).
 
@@ -13,3 +13,28 @@ Spec: docs/superpowers/specs/2026-11-16-grant-operations-phase-5-design.md. Plan
 - Stage 1 documents committed at 6105938c.
 - Phase 3 reply: no collision; Phase 3 stays below GR100 (at GR048), moves only strategy stages. Phase 4 had already reserved migrations 2026112000NNNN and GR100–GR149. Ruling P5-6: Phase 5 migrations move to 20261125NNNN00; codes stay GR500–GR599. — cost if wrong: renaming files before merge.
 - Starting session relayed Renan (2026-11-16): "have all sessions just create what they need to and build using their best judgement"; he reviews in the morning. Ruling P5-7: build stage 1 now with the §17 defaults (Q1 client submits, Q2 email counts, Q3 offsets 14/7/4/2, Q4 no client auto-reminders, Q5 outside track on, Q6 analytics owners and admins), each recorded as changeable.
+- Ruling P5-8: the lock rule follows the task's own words: the machine-wide lock serializes full e2e runs; targeted e2e runs with 1 worker and no lock; integration never beside an e2e run. npm ci, supabase start and test:db on this worktree's own stack (603xx) take no lock. The plan's stricter copy from Phase 3 is corrected. At 03:40Z release-1 held the lock and ran e2e; Automations ran e2e too.
+
+## Pre-flight conflict scan (controller, 2026-11-17)
+
+| Tasks | Produces → consumes | Found |
+|---|---|---|
+| 1 → 7, 9, 10 | `private.grant_ops_stage_guard` re-created three times | Each re-creation must keep every earlier rule (full body). Constraint already says so; carried into each brief. |
+| 1 → all | audit labels for all of spec §8 added in Task 1 | labels.test requires lists equal: later tasks use, never add. Clean. |
+| 2 → 5, 9, 11 | `grant_milestone_add`, milestone tasks | Task 9 calls it inside a definer as the staff caller: role check holds. Clean. |
+| 2 (self) | spec §5.9 lists a `title` argument; plan derives the task title from the kind | Conflict (Ruling PF-1). |
+| 3 → 4, 5, 11 | checklist SQL twin used by GR516 and reminders | Clean. |
+| 4 → 6 | internal approval vs the outside move `drafting → client_review` | Spec §9.7 says internal approval moves the outside track to client_review; plan Task 6 adds an explicit move. Conflict (Ruling PF-2). |
+| 4 → 7 | "version not internal_approved" code | Plan Task 7 says GR505; spec GR518 fits ("Approve this version inside the agency first"). Ruling PF-3. |
+| 5 → 7 | Task 5's test "client approval waiting 3 days" needs `grant_client_approvals` (Task 7) | Ordering defect (Ruling PF-4). |
+| 7 → 8 | `grant_client_approval_record` checks the signing request | Task 8 may re-create it with full body. Clean. |
+| 9 → 10 | submission id for outcomes | Clean. |
+| 10 (self) | closeout calls `grant_retention_assign` (owner or admin) and closeout is owner or admin | Clean; CODE CHECK in Task 10. |
+| 11 → 14 | `tests/fixtures/grants/phase4/export.json` made in 11, used in 14 | Clean ("if Task 11 did not"). |
+| 12, 13 | invoker read functions under RLS | Clean. |
+| Every task (self) | tests vs code, files created vs touched | Tasks 1–15 agree with themselves except the rows above. |
+
+- Ruling PF-1: a milestone gets an optional `label` (≤ 200 characters, sensitive guard) on `grant_milestones`, shown only on Phase 5 pages; the CRM task title stays "Grant milestone: <kind words>" — spec §5.2 forbids workspace data in client-wide task titles, and a free title would let staff type the grant name there — cost if wrong: staff see generic titles in the CRM task list.
+- Ruling PF-2: `grant_version_internal_approve` on an outside-track application at `drafting` moves it to `client_review` with an event (spec §9.7). Task 6 provides only the start move (→ `drafting`); its `client_review` target is dropped — cost if wrong: one more explicit button later.
+- Ruling PF-3: recording a client approval on a version that is not `internal_approved` raises GR518 — clearer words than GR505 — cost if wrong: a code number.
+- Ruling PF-4: the "client approval waiting" reminder and its test move from Task 5 to Task 7, which re-creates `grant_ops_daily` with its full body — cost if wrong: none.
