@@ -9,7 +9,7 @@ import { fold } from "@/lib/grants/research/split";
 import type { Ref } from "../contract/refs";
 import { gapOk } from "../plan/notes";
 import type { SectionBody, Sentence } from "./body";
-import { citeNumbers, isNumberWord, leftovers, MONTH, type Num, ORDINALS, readNumbers, sameNumber } from "./numbers";
+import { CALENDAR, citeNumbers, isNumberWord, leftovers, type Num, OPENERS, ORDINALS, readNumbers, sameNumber } from "./numbers";
 import { bannedIn } from "./words";
 
 export type Flag = {
@@ -33,18 +33,10 @@ function traced(q: Num, cites: Num[][], lines: number[], totals: number[]): bool
 }
 
 // Names (rule 4): runs of capitalised words with only spaces between them, a possessive ending its run. Months, weekdays and number words
-// are not names, and neither is a first word from the list of common openers (ruling T8-c a). It reads the text left after the numbers.
+// are not names, and neither is a first word from the list of common openers (ruling T8-c a). It reads the text left after the numbers,
+// where only the digits of a name are left (COVID-19, Section 8 Housing, ruling T8-g item 1): those continue the name.
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu;
-const CALENDAR = new RegExp(`^(?:${MONTH}|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$`, "i");
 const WEEKDAY = /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/g;
-const OPENERS = new Set(("a an the i we you he she it they my our your his her its their this that these those there here who what which whose " +
-  "each every all both some any many much most more less fewer few several no none other another such either neither " +
-  "and but or nor so yet for because although though while whereas when whenever where wherever if unless since as once until after before whether " +
-  "in on at by from with without within of to into onto over under through throughout during across among between beyond against along around " +
-  "about above below behind beside besides despite except like near per toward towards upon via up " +
-  "today currently now then also however therefore thus additionally furthermore moreover meanwhile finally first second third next last " +
-  "lastly still recently already together overall again often usually typically instead indeed otherwise similarly likewise specifically " +
-  "notably importantly ultimately annually nearly almost approximately roughly only even just not").split(" "));
 function namesIn(text: string): string[] {
   const names: string[] = [];
   let run: string[] = [];
@@ -59,8 +51,9 @@ function namesIn(text: string): string[] {
     const word = possessive ? m[0].slice(0, -2) : m[0];
     const lower = word.toLowerCase();
     const capital = /^\p{Lu}/u.test(word) && !CALENDAR.test(word) && !isNumberWord(lower) && !(first && OPENERS.has(lower));
-    if (run.length > 0 && (!capital || !/^\s+$/.test(text.slice(end, m.index)))) close();
-    if (capital) {
+    const digits = run.length > 0 && /^\d+$/.test(word);
+    if (run.length > 0 && (!(capital || digits) || !/^\s+$/.test(text.slice(end, m.index)))) close();
+    if (capital || (digits && run.length > 0)) {
       run.push(word);
       end = m.index + m[0].length;
       if (possessive) close();
@@ -92,19 +85,19 @@ function problems(s: Sentence, byKey: Map<string, Ref>, citeNums: (r: Ref) => Nu
     out.push({ sentenceId: s.id, rule: "cite_missing", detail: "A fact sentence needs a verified source or a budget line." });
   // 3, 4: a fact traces to fact sources, a plan also to plan sources; a framing sentence holds no number, date, amount or other name
   const backing = cited.filter((r) => r.usableFor === "fact" || (s.kind === "plan" && r.usableFor === "plan"));
-  const { nums, rest } = readNumbers(s.text, ctx.names, false);
+  const { nums, rest, left } = readNumbers(s.text, ctx.names, false);
   if (s.kind === "fact" || s.kind === "plan") {
     const sources = backing.map(citeNums);
     // ruling T8-d: a plan sentence's ordinals ("in its fourth year") may stand untraced; the client checks every plan sentence (§16.4).
-    // Ruling T8-e: in a fact sentence, a numeral or a currency or percent sign the reader left unread fails.
+    // Rulings T8-e, T8-g: in a fact sentence, a numeral, a currency sign, or a currency or percent word the reader did not attach fails.
     const untraced = nums.filter((q) => !(s.kind === "plan" && q.type === "ordinal") && !traced(q, sources, lines, ctx.budgetTotals)).map((q) => q.written);
-    flag("number_untraced", [...untraced, ...(s.kind === "fact" ? leftovers(rest) : [])],
+    flag("number_untraced", [...untraced, ...(s.kind === "fact" ? leftovers(left) : [])],
       "Not in the cited sources as the same kind of number (count, amount, percentage, year or date), with the same qualifier");
     flag("name_untraced", namesIn(rest).filter((n) => ![...backing.map((r) => r.text), ...ctx.names].some((t) => holds(t, n))),
       "Not in the cited sources or the names of the grant, the funder and the applicant");
   }
   if (s.kind === "framing") {
-    flag("number_untraced", [...nums.map((q) => q.written), ...leftovers(rest), ...(rest.match(FRAMING_WORDS) ?? []), ...(rest.match(WEEKDAY) ?? [])],
+    flag("number_untraced", [...nums.map((q) => q.written), ...leftovers(left), ...(left.match(FRAMING_WORDS) ?? []), ...(left.match(WEEKDAY) ?? [])],
       "A framing sentence holds no number, date or amount");
     flag("name_untraced", namesIn(rest).filter((n) => !ctx.names.some((t) => holds(t, n))), "A framing sentence names only the grant, the funder or the applicant");
   }
