@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(79);
+select plan(82);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -331,6 +331,21 @@ select throws_ok($$select grant_version_internal_approve(pg_temp.id('vr2'), null
 reset role;
 select is((select count(*) from audit_log where action = 'grant_version.withdraw' and object_id = pg_temp.id('vr2')::text), 1::bigint,
   'the withdrawal is audited once');
+
+-- ---------------------------------------------------------------- a submitted version is history (fix round 1, M2)
+
+-- the submission is Task 9's; the stage is set past every trigger, as a fixture
+set local session_replication_role = replica;
+update grant_applications set stage = 'submitted' where id = pg_temp.id('app_out');
+set local session_replication_role = origin;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_version_begin(pg_temp.id('app_out'), pg_temp.id('d_x-six'), 'outside_upload', null)$$, '22023', null,
+  'a submitted application takes no new version');
+select throws_ok($$select grant_version_withdraw(pg_temp.id('vo'), 'The client wants to change page 2.')$$, '22023', null,
+  'nor withdraws the version it was submitted with');
+reset role;
+select is((pg_temp.v('vo')).status, 'internal_approved', 'which stays as it was');
 
 -- ---------------------------------------------------------------- an ended application and an archived workspace
 

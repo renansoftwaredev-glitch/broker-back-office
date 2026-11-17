@@ -2,7 +2,8 @@
 // version to its stored vault object. The file is uploaded sealed through the Documents tab's own actions (startGrantUpload, then the vault's
 // finishVaultUpload), as documents.test.ts does; the fingerprint the action records is checked against the SHA-256 of the bytes this test
 // downloads from Storage itself. A stored object cannot be replaced through its signed upload URL (D5-6). A version whose object is missing
-// stays fingerprinting and the action says GR503's words.
+// stays fingerprinting and the actions say to upload the file again; one whose fingerprint step was skipped is checked when its approval is
+// tried (fix round 1, ruling T4-b).
 import { createHash, randomBytes } from "node:crypto";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -15,9 +16,10 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { startGrantUpload } from "@/lib/actions/grant-documents";
-import { approveVersionInside, registerVersion, withdrawVersion } from "@/lib/actions/grant-versions";
+import { approveVersionInside, checkVersionFile, registerVersion, withdrawVersion } from "@/lib/actions/grant-versions";
 import { finishVaultUpload } from "@/lib/actions/vault";
 import type { Json } from "@/lib/database.types";
+import { FILE_NOT_CHECKED } from "@/lib/grants/ops/words";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -128,14 +130,37 @@ it("a platform export needs its export id before anything is asked of the databa
   expect(await registerVersion({ applicationId, grantDocumentId: 1, source: "platform_export" })).toMatchObject({ ok: false, fieldErrors: { exportRef: expect.any(String) } });
 });
 
-it("a version whose stored object is missing stays fingerprinting, and the action says GR503's words", async () => {
+// Fix round 1 (ruling T4-b): a stored object that cannot be read is never checked by waiting, so the words say to upload the file again
+it("a version whose stored object is missing stays fingerprinting, and register, check and approve say to upload the file again", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   const file = await uploaded(await pdf("Juniper Mills application, second try."));
   ok(await admin.storage.from("vault").remove([file.path]), "remove the stored object");
   as(staff);
-  expect(await registerVersion({ applicationId, grantDocumentId: file.id, source: "outside_upload" })).toEqual({ ok: false, error: CODE_MESSAGES.GR503 });
-  const [row] = ok(await admin.from("grant_application_versions").select("version_no, status, fingerprint").eq("application_id", applicationId).order("version_no", { ascending: false }).limit(1), "read the newest version");
-  expect(row).toEqual({ version_no: 2, status: "fingerprinting", fingerprint: null });
+  expect(await registerVersion({ applicationId, grantDocumentId: file.id, source: "outside_upload" })).toEqual({ ok: false, error: FILE_NOT_CHECKED });
+  const [row] = ok(await admin.from("grant_application_versions").select("id, version_no, status, fingerprint").eq("application_id", applicationId).order("version_no", { ascending: false }).limit(1), "read the newest version");
+  expect(row).toEqual({ id: expect.any(Number), version_no: 2, status: "fingerprinting", fingerprint: null });
+  expect(await checkVersionFile({ versionId: row!.id })).toEqual({ ok: false, error: FILE_NOT_CHECKED });
+  as(owner);
+  expect(await approveVersionInside({ versionId: row!.id })).toEqual({ ok: false, error: FILE_NOT_CHECKED });
+  expect((await version(row!.id)).status).toBe("fingerprinting");
   expect(JSON.stringify(logged.mock.calls)).not.toContain(file.path); // logs hold ids and codes only
   logged.mockRestore();
+});
+
+it("a version left being checked (its fingerprint step skipped) is checked when its approval is tried, and then approved", async () => {
+  const file = await uploaded(await pdf("Juniper Mills application, third try."));
+  // the member's own begin with no fingerprint step after it, as a failed hash leaves it
+  const versionId = ok(await staff.client.rpc("grant_version_begin", {
+    p_application_id: applicationId, p_grant_document_id: file.id, p_source: "outside_upload", p_export_ref: null as unknown as string,
+  }), "begin the version");
+  expect((await version(versionId)).status).toBe("fingerprinting");
+  as(staff);
+  expect(await approveVersionInside({ versionId })).toEqual({ ok: false, error: CODE_MESSAGES.GR004 }); // the check ran first
+  const { data: blob } = await admin.storage.from("vault").download(file.path);
+  const stored = new Uint8Array(await blob!.arrayBuffer());
+  expect(await version(versionId)).toMatchObject({ status: "registered", fingerprint: createHash("sha256").update(stored).digest("hex"), byte_size: stored.length });
+  expect(await checkVersionFile({ versionId })).toEqual({ ok: true, data: { versionId, status: "registered" } }); // nothing left to check
+  as(owner);
+  expect(await approveVersionInside({ versionId })).toEqual({ ok: true, data: { versionId } });
+  expect((await version(versionId)).status).toBe("internal_approved");
 });
