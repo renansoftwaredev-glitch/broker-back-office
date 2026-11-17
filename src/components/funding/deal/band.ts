@@ -36,7 +36,10 @@ export type Ask =
 // `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link). F2-C2: `owners`, on
 // the owners' signature card, each owner who has not signed, with their state and whether they can be asked now (Ask Luis)
 export type BandOwner = { id: number; first: string; name: string; email: string | null; asked: boolean; line: string; canAsk: boolean };
-export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null; owners?: BandOwner[] };
+// F2-H fix round 1 (EN933, 1, 6): `apply`, an item only the applicant's link asks (the identity numbers always): the line goes on to point at
+// the application's link in Apply (APPLY_POINTER, a link to it), where Send the application or Copy link hands it out
+export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null; owners?: BandOwner[]; apply?: boolean };
+export const APPLY_POINTER = { link: "the application's link in Apply", after: " asks for them" } as const;
 // Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
 // email that counts them ("5 of 5"); never one link and one email chain per item. Task F1-10 (C464): the same for the lenders' conditions
 // not asked yet, in a press of their own (askClientForStips: one link, one approval, one chain that counts them). Fix round 1 (EN745, M2):
@@ -84,6 +87,9 @@ export function missingBand(i: {
   canAsk: boolean;
   canAskAgreement?: boolean;
   owners?: OwnerRow[]; // F2-C2: the 20%+ owners (ownerRows), for the owners' signature card
+  // F2-H fix round 1 (EN933, 1): on a business funding file, the item keys the applicant's link asks while no token of it was handed out
+  // (unsentApplicantLinks); absent on a file with no applicant's link to point at (personal funding)
+  viaApply?: readonly string[];
 }): {
   heading: string;
   cards: BandCard[];
@@ -147,15 +153,17 @@ export function missingBand(i: {
           : item.state === "asked"
             ? `Asked on ${i.first ? `${i.first}'s` : "the client's"} link${firstAsked ? ` ${day(firstAsked)}` : ""}`
             : details
-              ? "Not asked yet · the application's link in Apply asks for them" // F2-H (Should fix 1): Send the application, or Copy link
+              ? "Not asked yet" // F2-H (Should fix 1): on a business file the card points at Apply (`apply`)
               : dead
                 ? "Asked on a link that is no longer open"
                 : "Not asked yet";
     // F2-B (§5.4): the fee agreement is signed, never uploaded: "Not signed yet", and when it was asked
     const agreement = item.key === "fee_agreement";
+    // F2-H fix round 1 (EN933, 1): asked only on the applicant's link, not handed out yet: not asked, and Apply is where it is sent
+    const apply = i.viaApply !== undefined && item.state === "not_asked" && (details || i.viaApply.includes(item.key));
     const line = agreement
       ? ["Not signed yet", ...(item.state === "asked" ? [`asked on ${i.first ? `${i.first}'s` : "the client's"} link${firstAsked ? ` ${day(firstAsked)}` : ""}`] : [])].join(" · ")
-      : details && item.state === "not_asked" ? state : [state, ...who, ...due, ...off].join(" · ");
+      : (details && item.state === "not_asked") || apply ? "Not asked yet" : [state, ...who, ...due, ...off].join(" · ");
     // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link), a
     // live lender's only (N3). Task F1-8 (C474): stip_ask_client puts the first on the link and the others share its request, so the link
     // holds one request per key (one card, counted once, stopped by one upload) and every condition is marked asked
@@ -180,7 +188,7 @@ export function missingBand(i: {
       ? (i.canAskAgreement ?? i.canAsk)
         ? { kind: "fee_agreement" }
         : null
-      : !i.canAsk || item.state === "received"
+      : !i.canAsk || item.state === "received" || apply
         ? null
         : item.state === "asked" || item.state === "replace"
           ? { kind: "remind", template, key: item.key, values }
@@ -191,7 +199,7 @@ export function missingBand(i: {
               : null;
     const note = ask?.kind === "remind" && ask.key === "other" ? "The email lists every open item from the lender on the link." : null;
     const behind = ask?.kind === "remind" && offLink.length > 0 ? { ids: offLink.map((s) => s.id), key: item.key, title: item.title } : null;
-    return { card: { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note }, behind };
+    return { card: { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note, ...(apply && { apply }) }, behind };
   });
   const cards = rows.map((r) => r.card);
   // the catalogue items are asked all together (I3), and so are the lenders' conditions (C464): their cards hold no button of their own
@@ -258,6 +266,17 @@ export function stipsEmail(batch: readonly AskStip[], requests: readonly BandReq
   const title = (s: AskStip) => stips.find((x) => x.id === s.ids[0])?.title ?? s.title;
   return [...before.map((b) => b.title), ...batch.filter((s) => s.key === "other" || !open.has(s.key)).map(title)];
 }
+
+/**
+ * F2-H fix round 1 (EN933, 1): the deal contact's open links that ask the application (the applicant's link, as funding_link_make makes it)
+ * whose token nobody was handed yet (`handedOut`: deal_links_handed_out, a token row: the email, Copy link, the online application's own).
+ * The server issues such a link at the staff form's save with a token nobody holds, so what it asks is not asked until one is handed out.
+ */
+export const unsentApplicantLinks = <L extends { id: number; contact_id: number; state: string; document_requests: { kind: string }[] }>(
+  links: readonly L[],
+  contactId: number | null,
+  handedOut: readonly number[],
+): L[] => links.filter((l) => l.contact_id === contactId && l.state === "active" && l.document_requests.some((q) => q.kind === "application") && !handedOut.includes(l.id));
 
 // ---------------------------------------------------------------- Cancel reminders
 

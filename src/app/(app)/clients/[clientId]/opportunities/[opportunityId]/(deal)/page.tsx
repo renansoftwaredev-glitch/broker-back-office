@@ -143,7 +143,7 @@ async function fundingData(
 ) {
   const clientId = client.id;
   const mine = { client_id: clientId };
-  const [stated, stips, waiting, broker, location, signing, consents, held, reader, rules, people, asks, advances] = await Promise.all([
+  const [stated, stips, waiting, broker, location, signing, consents, held, reader, rules, people, asks, advances, handedOut] = await Promise.all([
     supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp, payoff_advance_id").match({ ...mine, opportunity_id: dealId }),
     supabase.from("submission_stips").select("id, submission_id, item_key, phase, title, due_on, status, submissions!inner(opportunity_id)").match({ ...mine, "submissions.opportunity_id": dealId }).order("id"),
     supabase.from("client_messages").select("id, template, approved_at, due_at, item_keys").match({ ...mine, opportunity_id: dealId, status: "queued", approval: "person" }).order("id"),
@@ -169,15 +169,22 @@ async function fundingData(
           .match(mine)
           .or(companyId === null ? `id.eq.${contactId}` : `id.eq.${contactId},company_id.eq.${companyId}`)
           .order("id"),
-    // EN908 (M2): when each owner was asked, by a person's approval of owner_sign_ready to them
-    supabase.from("client_messages").select("contact_id, approved_at").match({ ...mine, opportunity_id: dealId, template: "owner_sign_ready", approval: "person" }),
+    // EN908 (M2): when each owner was asked, by a person's approval of owner_sign_ready to them; F2-H fix round 1 (EN933, 2): and when the
+    // application's email was approved to the deal's contact
+    supabase
+      .from("client_messages")
+      .select("template, contact_id, approved_at, status")
+      .match({ ...mine, opportunity_id: dealId, approval: "person" })
+      .in("template", ["owner_sign_ready", "application_ready"]),
     // F2-D (F-2 spec §7): the deal's current advances and loans, oldest first
     supabase
       .from("funding_advances")
       .select("id, lender_name, balance_cents, original_cents, payback_cents, payment_cents, payment_every, terms_text, source, as_of, status, paid_off_offer_id, created_by")
       .match({ ...mine, opportunity_id: dealId })
       .order("id"),
+    supabase.rpc("deal_links_handed_out", { p_opportunity_id: dealId }), // F2-H fix round 1 (EN933, 1): the links whose token went out
   ]);
+  const messages = rows(asks, "load the owners' asks");
   return {
     stated: rows(stated, "load the offers' figures"),
     stips: rows(stips, "load the conditions"),
@@ -190,7 +197,15 @@ async function fundingData(
     signedCopies: signedCopies(signing),
     unsigned: people ? unsignedOwners(rows(people, "load the owners"), signing) : null,
     people: people ? rows(people, "load the owners") : [], // F2-C2: each owner's line and Ask in the Apply phase and Missing
-    ownerAsks: rows(asks, "load the owners' asks"),
+    ownerAsks: messages.filter((m) => m.template === "owner_sign_ready"),
+    handedOut: row(handedOut, "load the links handed out") ?? [],
+    // the newest approval of the application's email to the deal's contact that went or still goes (not cancelled, skipped or a task)
+    applicationEmailed:
+      messages
+        .filter((m) => m.template === "application_ready" && m.contact_id === contactId && m.approved_at !== null && ["queued", "sent"].includes(m.status))
+        .map((m) => m.approved_at!)
+        .sort()
+        .at(-1) ?? null,
     advances: rows(advances, "load the current advances") as AdvanceRow[], // source and status: the table's checks hold them to AdvanceRow's
     consents,
     dnd: consents?.dnd ?? false,

@@ -5378,6 +5378,9 @@ isOneToOne: false
 "deal_items_held":
 { Args: { "p_opportunity_id": number }; Returns: (string)[]
                            },
+"deal_links_handed_out":
+{ Args: { "p_opportunity_id": number }; Returns: (number)[]
+                           },
 "deal_mark_funded":
 { Args: { "p_fee_bp"?: number,"p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
                            },

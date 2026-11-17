@@ -4,7 +4,7 @@ import { Bell, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Modal, openModal } from "@/components/calendars/shared";
-import { type AskAll, askAllLabel, type AskStip, askStipsLabel, type BandCard, type BandRequest, type BandStip, stipsBatch, stipsEmail } from "@/components/funding/deal/band";
+import { APPLY_POINTER, type AskAll, askAllLabel, type AskStip, askStipsLabel, type BandCard, type BandRequest, type BandStip, stipsBatch, stipsEmail } from "@/components/funding/deal/band";
 import { AppLink } from "@/components/app-link";
 import { OwnerAsk } from "@/components/funding/deal/owner-ask";
 import { LinkShownOnce } from "@/components/funding/link-panel";
@@ -205,7 +205,19 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
         {cards.map((c) => (
           <li key={c.id} className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3.5 shadow-xs">
             <h3 className="font-semibold break-words">{c.title}</h3>
-            <p className="meta">{c.line}</p>
+            <p className="meta">
+              {c.line}
+              {c.apply && (
+                // F2-H fix round 1 (EN933, 6): where the application's link is sent or copied
+                <>
+                  {" · "}
+                  <a href="#phase-apply" className="underline underline-offset-4 hover:no-underline">
+                    {APPLY_POINTER.link}
+                  </a>
+                  {APPLY_POINTER.after}
+                </>
+              )}
+            </p>
             {c.owners && (
               // F2-C2 (§6.4): each owner who has not signed, one row and one button each
               <ul aria-label="Owners who have not signed" className="flex flex-col gap-3 border-t pt-3">

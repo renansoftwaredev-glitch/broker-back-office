@@ -58,6 +58,8 @@ export type HeadlineFacts = {
   // F2-F (§10.3): a funded file's renewal step (renewals.ts renewalStep), said once no fee step waits; a renewal deal's funding it renews
   renewal?: { next: string; action: HeadlineAction | null } | null; // fix round 1 (M8): no action outside HQ's 30 days
   renewalOf?: { fundedOn: string | null; lender: string | null } | null;
+  // F2-H fix round 1 (EN933, 2): the client's day a person approved the application's email (application_ready), not signed yet
+  emailedOn?: string | null;
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
@@ -189,15 +191,14 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     return [["The documents are in.", "Review the file next."], [{ key: "review", label: "Open the review" }]];
   }
 
+  // F2-H fix round 1 (EN933, 2): once the application's email went, Send again, and the sentence says so
+  const send: HeadlineAction[] = [{ key: "application", label: f.emailedOn ? "Send again" : "Send the application" }];
   // F2-F (§10.3): a renewal deal says which funding it renews
   if (f.renewalOf) {
     const { fundedOn, lender } = f.renewalOf;
-    return [
-      [`Renewal of ${fundedOn ? `the ${dayWords(fundedOn)} funding` : "an earlier funding"}${lender ? ` with ${lender}` : ""}.`, "Send the application next."],
-      [{ key: "application", label: "Send the application" }],
-    ];
+    return [[`Renewal of ${fundedOn ? `the ${dayWords(fundedOn)} funding` : "an earlier funding"}${lender ? ` with ${lender}` : ""}.`, f.emailedOn ? `${Who} signs next.` : "Send the application next."], send];
   }
-  return [["Application started.", `${Who} signs next.`], [{ key: "application", label: "Send the application" }]];
+  return [[f.emailedOn ? `Application emailed ${dayWords(f.emailedOn)}.` : "Application started.", `${Who} signs next.`], send];
 }
 
 // F2-E (§8.4) and C570: the stage it closed at; the watch's line and, while it is open, Record what you found first; the fee line's next step

@@ -6,7 +6,7 @@ import { AdvancesCard } from "@/components/funding/deal/advances-card";
 import { AddOwner } from "@/components/funding/deal/add-owner";
 import { ApplicantLinkCopy, ApplicationSend } from "@/components/funding/deal/applicant-link-copy";
 import {
-  type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, ownerLine, ownerRows, signedLine, type WaitingRow, waitingApprovals,
+  type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, ownerLine, ownerRows, signedLine, unsentApplicantLinks, type WaitingRow, waitingApprovals,
 } from "@/components/funding/deal/band";
 import { OwnerAsk } from "@/components/funding/deal/owner-ask";
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
@@ -96,6 +96,10 @@ export type FundingExtra = {
   unsigned: string | null;
   people: { id: number; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: unknown }[];
   ownerAsks: { contact_id: number | null; approved_at: string | null }[]; // EN908 (M2): the owner_sign_ready approvals on the deal
+  // F2-H fix round 1 (EN933): the deal's links whose token someone was handed (deal_links_handed_out), and when a person last approved the
+  // application's email to the deal's contact (application_ready, not cancelled or stopped)
+  handedOut: number[];
+  applicationEmailed: string | null;
   advances: AdvanceRow[]; // F2-D (§7): the deal's current advances and loans, oldest first, for every member
 };
 
@@ -173,7 +177,12 @@ export function FundingDealView(p: {
   // what the deal's vault holds (a statement or ID staff stored, numbers typed into the vault) counts as given, as on the portal and at send.
   // F2-C2: an owner's own link (another contact's, asking their signature) is theirs: its requests are never the file's items
   const fileLinks = p.links.filter((l) => l.contact_id === p.deal.contactId || !l.document_requests.some((q) => q.kind === "application"));
-  const asked = bandRequests(fileLinks);
+  // F2-H fix round 1 (EN933, 1): the applicant's link made at the save (a token nobody holds) asks nothing yet: its items are not asked until
+  // Send the application or Copy link hands a token out; on a business file their cards point at Apply
+  const unsent = unsentApplicantLinks(fileLinks, p.deal.contactId, x?.handedOut ?? []);
+  const sentLinks = fileLinks.filter((l) => !unsent.includes(l));
+  const asked = bandRequests(sentLinks);
+  const viaApply = p.pipeline.key === "business_funding" ? unsent.flatMap((l) => l.document_requests.flatMap((q) => (q.item_key ? [q.item_key] : []))) : undefined;
   const owners = ownerRows(x?.people ?? [], x?.applications ?? [], p.links, p.deal.contactId, x?.ownerAsks ?? []);
   const unsignedOthers = owners.filter((o) => !o.applicant && o.signedAt === null);
   const wanted = missingItems({
@@ -205,12 +214,16 @@ export function FundingDealView(p: {
     canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
     canAskAgreement: p.deal.contactId !== null && p.deal.status === "open", // EN901 (M7)
     owners, // F2-C2: Ask Luis is any member's too
+    viaApply,
   });
   // the application's one record (C433): the signing request the deal's contact signed; a staff-emailed one a later signature left live (C428)
   const applications = x?.applications ?? [];
   const signedAt = applicationSignedAt(applications, p.deal.contactId);
   const live = leftLive(applications);
   const waitingSign = applications.filter((r) => r.sent_by !== null && ["sent", "viewed", "partly_signed"].includes(r.status) && !live.includes(r)).at(-1);
+  // F2-H fix round 1 (EN933, 2): the application's email, when it is newer than the e-sign request still waiting
+  const emailedAt =
+    !signedAt && x?.applicationEmailed && (!waitingSign || Date.parse(x.applicationEmailed) > Date.parse(waitingSign.sent_at ?? waitingSign.created_at)) ? x.applicationEmailed : null;
   // the reader (vault grant only): the numbers worked out on this load, the files and their reads, the flags, the database time loaded (C455)
   const reader = x?.reader && x.canVault && (x.documents.length > 0 || x.reader.reads.length > 0) ? x.reader : null;
   const proposal = reader ? proposeFigures(reader.periods, { statedMonthlyCents: Number.isSafeInteger(custom.monthly_revenue_stated) ? (custom.monthly_revenue_stated as number) : null }) : null;
@@ -258,7 +271,7 @@ export function FundingDealView(p: {
     hasEmail: !!contact?.email && p.deal.contactId !== null,
     custom,
     grants: (p.grants ?? []).map((g) => ({ kind: g.kind, label: AUTH_KIND_LABELS[g.kind] ?? g.kind, captured_at: g.captured_at, inForce: g.inForce })),
-    requests: fileLinks.filter((l) => l.state !== "off").flatMap((l) => l.document_requests),
+    requests: sentLinks.filter((l) => l.state !== "off").flatMap((l) => l.document_requests),
     numbers: p.pipeline.key === "business_funding" && numberKeys.length > 0 ? { typed: numberKeys.filter((key) => words(key) !== "").length, total: numberKeys.length } : null,
     checklistReady: p.checklistReady,
     hub: p.hub,
@@ -314,6 +327,7 @@ export function FundingDealView(p: {
     lost,
     renewal: step && renewalHeadline(step, who, contact?.phone && p.deal.contactId ? formatPhone(contact.phone) : null),
     renewalOf: of ? { fundedOn: of.funded_on, lender: of.lender } : null,
+    emailedOn: emailedAt ? localDate(new Date(emailedAt), timeZone) : null, // F2-H fix round 1 (EN933, 2)
   };
   const stops = routeStops(current, needs, proved);
   const lines = phaseLines(hf);
@@ -364,9 +378,11 @@ export function FundingDealView(p: {
   const conditions = (chosenSubmission?.stips ?? []).filter((t) => t.phase === "funding" && t.status !== "cleared");
   const applicationWords = signedAt
     ? signedLine(cap(who), signedAt, p.pipeline.key === "business_funding" ? (x?.agreementSignedAt ?? null) : null, timeZone)
-    : waitingSign
-      ? `Sent ${dayIn(waitingSign.sent_at ?? waitingSign.created_at, timeZone)}, waiting for ${who} to sign.`
-      : "Not sent to sign yet.";
+    : emailedAt
+      ? `Emailed ${dayIn(emailedAt, timeZone)}, waiting for ${who}.`
+      : waitingSign
+        ? `Sent ${dayIn(waitingSign.sent_at ?? waitingSign.created_at, timeZone)}, waiting for ${who} to sign.`
+        : "Not sent to sign yet.";
   const canSend = p.deal.status === "open" && p.deal.contactId !== null;
   // F2-C2: any member asks an owner on an open business funding file; a share under 20% is printed on the application only
   const askOwners = canSend && p.pipeline.key === "business_funding";
@@ -452,7 +468,7 @@ export function FundingDealView(p: {
               (copyLink ? (
                 <ApplicantLinkCopy opportunityId={p.dealId} first={first} business={p.clientName} demo={p.growth.demo} />
               ) : to ? (
-                <ApplicationSend opportunityId={p.dealId} first={first} to={to} business={p.clientName} footer={x?.footer ?? null} />
+                <ApplicationSend opportunityId={p.dealId} first={first} to={to} business={p.clientName} footer={x?.footer ?? null} again={emailedAt !== null} />
               ) : (
                 <p className="text-sm">
                   {`Add ${first ? `${first}'s` : "the client's"} email to send the application. `}

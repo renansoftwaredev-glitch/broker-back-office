@@ -204,7 +204,10 @@ export function markFundedState(d: {
   submissions: { lender_id: number; status: string; offers?: ChosenOffer[] }[]; // newest first
   lenders: { id: number; name: string; status: string }[];
 }): { state: "form" | "waiting" | "hidden"; lenders: { id: number; name: string }[]; preselected: number | null; prefill: { funded: string; net: string } | null } {
-  const chosen = d.submissions.filter((s) => s.status === "accepted" || s.status === "funded" || (s.offers ?? []).some((o) => o.client_choice === "accepted"));
+  // fix round 1 (EN933, 3): a choice counts only while its submission is not declined or withdrawn, as deal_mark_funded reads it
+  const chosen = d.submissions.filter(
+    (s) => s.status === "accepted" || s.status === "funded" || (!["declined", "withdrawn"].includes(s.status) && (s.offers ?? []).some((o) => o.client_choice === "accepted")),
+  );
   const lenders = (chosen.length > 0 ? d.lenders.filter((l) => chosen.some((s) => s.lender_id === l.id)) : d.lenders.filter((l) => l.status !== "offboarded")).map(
     ({ id, name }) => ({ id, name }),
   );
