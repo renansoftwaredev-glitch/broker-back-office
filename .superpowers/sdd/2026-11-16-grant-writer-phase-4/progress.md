@@ -46,7 +46,20 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - Task 2: fix round 1/5 (1 addressed, 0 open; commits bf39416f..f62a20bb); writer unit 68/68. Implementer kept an objectives `historical_pattern` claim `basis_only` (spec §8: a narrative never cites a pattern), pinned by a test. Re-review (sonnet): I-1 ADDRESSED, no new breakage. Spec §8 row and contract §4, §5.1 updated for T2-a, T2-b, T2-d.
 - Task 2: complete (commits 7b7b8618..f62a20bb, review clean).
 - Ruling R0-f: the stack is up, so the build follows plan order from Task 1 (Task 2 done); R0-b's pure-first order is withdrawn — cost if wrong: none.
-- Task 1: BASE f62a20bb (plus this ledger commit), implementer dispatched (opus).
+- Task 1: BASE 7f96e42c, implementer dispatched (opus).
+- Task 1: implementer DONE_WITH_CONCERNS, commit 0bb07dc4; pgTAP lists 49, writer and error-code unit 145/145, typecheck, lint; full test:db 271 files, 2 failures: `funding_f1_hq` #47 (baseline) and Phase 3's `grants_p3_lists.test.sql` #7 "watch_page is refused" (real: the literal list included `watch_page`). Concerns: `GRANT_DOC_KINDS` unchanged per T1-a; two lines added to `supabase/tests/access.test.sql`.
+- Ruling T1-b: both closed-list checks are re-created as the union of the values standing when the migration runs plus Phase 4's own (a DO block over `pg_get_constraintdef`, failing loudly on an empty parse); Phase 4 never adds `watch_page` or `reviewer_feedback` itself, and merge order keeps Phase 3's values — cost if wrong: a parse that misreads a changed constraint format, caught by the pgTAP that every Phase 3 value is still accepted.
+- Ruling T1-c: `supabase/tests/access.test.sql` joins the shared append-only test files (contract §11) — cost if wrong: none.
+- Task 1: fix (pre-review) sent for T1-b (resumed implementer).
+- Task 1: T1-b fix commit 4889c708 (migration edited in place, not a `_fix` file, since nothing has merged it); lists pgTAP P3+P4 57 pass; full test:db 271 files, 1 failure (baseline #47). Note for the S2/S3 merge: the two "refused at this base" assertions (`watch_page`, `reviewer_feedback`) flip once Phase 3's migrations add them. Review dispatched (opus).
+- Task 1 review (opus): spec ❌ (I1 `application_id` plain bigint although `grant_applications` has `unique (workspace_id, id)`), quality Needs fixes; 0 C, 1 I, 3 Minor. Reviewer's merge risk: a Phase 3 migration that re-creates a kind check literally after ours would drop Phase 4's kinds (merge order puts ours last; the S2/S3 sync runs the full lists test).
+- Ruling T1-d: drop the two "refused at this base" assertions (Phase 3's tests own those values) — cost if wrong: none.
+- Task 1: minor (deferred): M1 in-line edits on lines Phase 3 also edits (`step.ts` kind union and max-token ternary, `queue.ts`), a textual merge conflict at sync; M2 the max-token branch for writer kinds is untested; M3 two document-kind lists outside spec §7.4 do not know `platform_export` (retention policy lists in `20261114000400_grants_retention.sql`; Task 22 decides).
+- Task 1: fix round 1 sent (resumed implementer).
+- Task 1: fix round 1/5 (2 addressed, 0 open; commits 4889c708..4f34834f); lists P3+P4, access, schema, rls pgTAP pass (94 + 112). Re-review (sonnet): I1 and T1-d ADDRESSED, no new breakage.
+- Task 1: complete (commits 7f96e42c..4f34834f, review clean).
+- Task 3: BASE (next ledger commit), implementer dispatched (opus).
+- Ruling T1-a: `platform_export` (and `reviewer_feedback`) join the database check only, never `GRANT_DOC_KINDS`, which feeds the upload form; Phase 4 uses `PLATFORM_EXPORT_KIND` from `src/lib/grants/writer/kinds.ts`. Task 22's trigger must also refuse any `platform_export` insert not made by `grant_export_store` (a person must never upload a "package made here") — cost if wrong: the Documents tab shows the raw kind until a label is added.
 
 ### Pre-flight scan (pairs that share a file or interface)
 
