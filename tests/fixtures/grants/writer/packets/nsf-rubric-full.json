@@ -1,0 +1,175 @@
+{
+  "recorded": "hand-written 2026-11-16 by the Phase 4 build",
+  "fixture": true,
+  "fixtureLabel": "TEST DATA: hand-written stand-in for a Phase 3 packet",
+  "contractVersion": "writer-packet/1",
+  "origin": "fixture",
+  "dataOrigin": "fixture",
+  "takenAt": "2026-11-16T09:00:00+00:00",
+  "opportunity": {
+    "id": -1003,
+    "title": "Advanced Sensing Small Business Research, Phase I",
+    "opportunityNumber": "TEST-NSF-26-501",
+    "funderName": "National Science Foundation",
+    "officialUrl": "https://www.example.org/fixtures/nsf-rubric-full/solicitation",
+    "awardFloorCents": null,
+    "awardCeilingCents": 30500000,
+    "costSharing": false,
+    "closeAt": "2027-03-04T22:00:00+00:00",
+    "closeTz": "America/New_York",
+    "closeTimeBasis": "stated",
+    "closeDateText": "March 4, 2027",
+    "dataOrigin": "fixture"
+  },
+  "packet": {
+    "application": { "id": -1001, "workspaceId": -1002, "opportunityId": -1003 },
+    "versions": {
+      "opportunityHash": "fixture-nsf-rubric-full-opportunity-1",
+      "profileInputsHash": "fixture-nsf-rubric-full-profile-1",
+      "briefInputsHash": "fixture-nsf-rubric-full-brief-1",
+      "checkId": -1004,
+      "engineVersion": "grants-engine-1",
+      "assessVersion": "grants-assess-1"
+    },
+    "aiUse": {
+      "rule": "allowed",
+      "ruleId": -1006,
+      "citation": { "sectionId": -1703, "quote": "Proposers may use software tools to prepare proposal text and remain responsible for its accuracy.", "page": 4, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" },
+      "scope": "full_drafting",
+      "disclosureText": null
+    },
+    "eligibility": {
+      "decision": "eligible",
+      "checkedAt": "2026-11-12T14:00:00+00:00",
+      "findings": [
+        { "id": -1201, "requirementId": -1301, "kind": "for_profit", "outcome": "met", "text": "The applicant is organized for profit: its confirmed type of organization is an LLC.", "factId": -1102, "claim_type": "verified_fact" },
+        { "id": -1202, "requirementId": -1302, "kind": "max_employees", "outcome": "met", "text": "The applicant has no more than 500 employees: 14 are confirmed.", "factId": -1105, "claim_type": "verified_fact" }
+      ]
+    },
+    "requirements": {
+      "rules": [
+        { "id": -1301, "kind": "for_profit", "rule": {}, "text": "Only small business concerns organized for profit may apply.", "severity": "hard", "citation": { "sectionId": -1701, "quote": "Only small business concerns organized for profit are eligible to submit proposals.", "page": 2, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "claim_type": "official_requirement" },
+        { "id": -1302, "kind": "max_employees", "rule": { "max": 500 }, "text": "The applicant, with its affiliates, has no more than 500 employees.", "severity": "hard", "citation": { "sectionId": -1701, "quote": "The proposing firm, including its affiliates, must have no more than 500 employees.", "page": 2, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "claim_type": "official_requirement" }
+      ],
+      "submission": [
+        { "id": -1401, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Project Description may not exceed 2,500 words.", "value": { "kind": "word_limit", "number": 2500, "unit": "words", "name": "Project Description", "doc_kind": null }, "citation": { "sectionId": -1702, "quote": "The Project Description must not exceed 2,500 words", "page": 6, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -1402, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Project Summary may not exceed 4,600 characters.", "value": { "kind": "word_limit", "number": 4600, "unit": "characters", "name": "Project Summary", "doc_kind": null }, "citation": { "sectionId": -1702, "quote": "The Project Summary must not exceed 4,600 characters.", "page": 6, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -1403, "part": "submission_rule", "claim_type": "official_requirement", "text": "A letter of support from each partner must be attached.", "value": { "kind": "attachment", "number": null, "unit": null, "name": "Letter of support", "doc_kind": "support_letter" }, "citation": { "sectionId": -1702, "quote": "A letter of support from each partner must be attached.", "page": 6, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "instructions": [
+        { "id": -1404, "part": "application_instruction", "claim_type": "official_requirement", "text": "The proposal includes a Project Summary.", "value": { "name": "Project Summary" }, "citation": { "sectionId": -1702, "quote": "The proposal must contain a Project Summary, a Project Description and a Commercialization Plan.", "page": 6, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -1405, "part": "application_instruction", "claim_type": "official_requirement", "text": "The Project Description addresses the Intellectual Merit and the Broader Impacts of the proposed work.", "value": { "name": "Project Description" }, "citation": { "sectionId": -1702, "quote": "must address the Intellectual Merit and the Broader Impacts of the proposed work", "page": 6, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -1406, "part": "application_instruction", "claim_type": "official_requirement", "text": "The Commercialization Plan addresses the Commercial Impact of the innovation.", "value": { "name": "Commercialization Plan" }, "citation": { "sectionId": -1702, "quote": "The Commercialization Plan must address the Commercial Impact of the innovation.", "page": 6, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "budgetRules": [
+        { "id": -1407, "part": "budget_rule", "claim_type": "official_requirement", "text": "The total request may not exceed $305,000.", "value": { "kind": "cap", "amount_cents": 30500000, "pct": null }, "citation": { "sectionId": -1707, "quote": "Phase I awards may not exceed $305,000 in total.", "page": 8, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "deadline": { "closeAt": "2027-03-04T22:00:00+00:00", "basis": "stated", "text": "March 4, 2027, 5:00 p.m. Eastern Time" }
+    },
+    "rubric": {
+      "published": true,
+      "criteria": [
+        { "id": -1408, "part": "criterion", "claim_type": "official_requirement", "text": "Intellectual Merit: the potential of the proposed activity to advance knowledge.", "value": { "points": 50, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -1704, "quote": "Intellectual Merit (50 points): the potential of the proposed activity to advance knowledge.", "page": 7, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -1409, "part": "criterion", "claim_type": "official_requirement", "text": "Broader Impacts: the potential of the proposed activity to benefit society.", "value": { "points": 30, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -1704, "quote": "Broader Impacts (30 points): the potential of the proposed activity to benefit society.", "page": 7, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -1410, "part": "criterion", "claim_type": "official_requirement", "text": "Commercial Impact: the potential for the innovation to reach a market.", "value": { "points": 20, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -1704, "quote": "Commercial Impact (20 points): the potential for the innovation to reach a market.", "page": 7, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ]
+    },
+    "funder": {
+      "mission": [
+        { "id": -1411, "part": "mission", "claim_type": "official_requirement", "text": "The program supports small businesses that turn science into products.", "value": null, "citation": { "sectionId": -1705, "quote": "The program supports small businesses that turn fundamental science into commercial products.", "page": 1, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "priorities": [
+        { "id": -1412, "part": "priority", "claim_type": "official_requirement", "text": "This round gives priority to sensing for water and soil monitoring.", "value": null, "citation": { "sectionId": -1705, "quote": "Priority is given to sensing technologies for water and soil monitoring.", "page": 1, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "purpose": [],
+      "restrictions": [
+        { "id": -1413, "part": "restriction", "claim_type": "official_requirement", "text": "Award funds may not pay for patent costs.", "value": null, "citation": { "sectionId": -1705, "quote": "Patent costs are not allowable under this program.", "page": 1, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "reviewerGuidance": [
+        { "id": -1414, "part": "reviewer_guidance", "claim_type": "official_requirement", "text": "Reviewers judge whether the technical risks are clearly identified.", "value": { "criterion_item_id": -1408 }, "citation": { "sectionId": -1706, "quote": "Reviewers should judge whether the technical risks are clearly identified", "page": 1, "title": "Test reviewer guide: Advanced Sensing", "url": "https://www.example.org/fixtures/nsf-rubric-full/reviewer-guide", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "outcomes": [],
+      "analysis": [
+        { "id": -1415, "part": "priority", "claim_type": "reasonable_analysis", "text": "The priority on water and soil monitoring suggests leading with the field sensor use.", "value": null, "citation": null, "awardIds": [], "buildsOn": [-1412] }
+      ]
+    },
+    "awards": {
+      "comparables": [
+        { "id": -1601, "claim_type": "verified_fact", "title": "Phase I: low-power soil moisture sensor array", "recipientName": "Fixture Recipient Alpha LLC", "amountObligatedCents": 27500000, "awardDate": "2025-08-14", "officialUrl": "https://www.example.org/fixtures/awards/nsf-1601", "retrievedAt": "2026-11-09T12:00:00+00:00" },
+        { "id": -1602, "claim_type": "verified_fact", "title": "Phase I: optical nitrate probe for irrigation water", "recipientName": "Fixture Recipient Beta Inc.", "amountObligatedCents": 30500000, "awardDate": "2025-02-03", "officialUrl": "https://www.example.org/fixtures/awards/nsf-1602", "retrievedAt": "2026-11-09T12:00:00+00:00" },
+        { "id": -1603, "claim_type": "verified_fact", "title": "Phase I: wireless leaf wetness network", "recipientName": "Fixture Recipient Gamma LLC", "amountObligatedCents": 25600000, "awardDate": "2024-09-20", "officialUrl": "https://www.example.org/fixtures/awards/nsf-1603", "retrievedAt": "2026-11-09T12:00:00+00:00" }
+      ],
+      "patterns": [
+        { "id": -1416, "part": "historical_award", "claim_type": "historical_pattern", "text": "In the 3 award records retrieved (Assistance Listing 47.084, fiscal years 2024 to 2025), 3 had a recipient recorded as a small business.", "value": { "pattern_kind": "recipient_class_share", "query": { "listings": ["47.084"], "fiscal_years": [2024, 2025], "filters": {} }, "m": 3, "n": 3, "numbers": { "small_business": 3, "no_class": 0 }, "capped": false }, "citation": null, "awardIds": [-1601, -1602, -1603], "buildsOn": [] }
+      ],
+      "note": "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied."
+    },
+    "strategy": {
+      "briefId": -1005,
+      "approvedAt": "2026-11-14T16:00:00+00:00",
+      "approvedBy": "Fixture Owner",
+      "recommendation": "proceed",
+      "sections": {
+        "eligibility": [
+          { "id": -1501, "claim_type": "verified_fact", "text": "The applicant is a for-profit LLC with 14 employees, within the limit of 500.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "finding", "id": -1201 }, { "kind": "finding", "id": -1202 }], "citations": [] }
+        ],
+        "mission_fit": [
+          { "id": -1502, "claim_type": "verified_fact", "text": "The applicant builds field sensors for agriculture, which matches the program's support for turning science into products.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -1106 }, { "kind": "profile_item", "id": -1411 }], "citations": [] }
+        ],
+        "criteria": [
+          { "id": -1503, "claim_type": "official_requirement", "text": "Intellectual Merit carries 50 of the 100 published points.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -1408 }], "citations": [{ "sectionId": -1704, "quote": "Intellectual Merit (50 points): the potential of the proposed activity to advance knowledge.", "page": 7, "title": "Test solicitation: Advanced Sensing Phase I", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "licenceStatus": "public_domain_us_gov" }] }
+        ],
+        "comparable_awards": [
+          { "id": -1504, "claim_type": "historical_pattern", "text": "In the 3 award records retrieved (Assistance Listing 47.084, fiscal years 2024 to 2025), 3 had a recipient recorded as a small business.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -1416 }], "citations": [] }
+        ],
+        "strengths": [],
+        "weaknesses": [
+          { "id": -1505, "claim_type": "reasonable_analysis", "text": "The work plan does not yet say who leads the field tests.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -1414 }], "citations": [] }
+        ],
+        "missing_evidence": [
+          { "id": -1506, "claim_type": "missing_evidence", "text": "A letter of support from the field-test partner is needed.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": "support_letter", "neededOther": null, "refs": [{ "kind": "profile_item", "id": -1403 }], "citations": [] }
+        ],
+        "objectives": [
+          { "id": -1507, "claim_type": "reasonable_analysis", "text": "Build and field-test twenty sensor units during the project.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -1107 }], "citations": [], "clientConfirmed": true }
+        ],
+        "positioning": [
+          { "id": -1508, "claim_type": "reasonable_analysis", "text": "Present the sensor as a low-cost irrigation tool for small farms.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "claim", "id": -1502 }], "citations": [] }
+        ],
+        "budget": [],
+        "risks": [],
+        "recommendation": []
+      },
+      "professionalReview": "recorded"
+    },
+    "client": {
+      "facts": [
+        { "id": -1101, "claim_type": "verified_fact", "fieldKey": "legal_name", "value": "Quillfeather Robotics LLC", "claim": "Legal name: Quillfeather Robotics LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-05T10:00:00+00:00" },
+        { "id": -1102, "claim_type": "verified_fact", "fieldKey": "entity_type", "value": "llc", "claim": "Type of organization: LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-05T10:00:00+00:00" },
+        { "id": -1103, "claim_type": "verified_fact", "fieldKey": "state", "value": "KS", "claim": "State: KS", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-05T10:00:00+00:00" },
+        { "id": -1104, "claim_type": "verified_fact", "fieldKey": "project_summary", "value": "A low-power soil sensor array that tells small farms when to irrigate. CANARY-nsf-rubric-full-7f3a", "claim": "Project summary: A low-power soil sensor array that tells small farms when to irrigate. CANARY-nsf-rubric-full-7f3a", "source": "client_statement", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-05T10:00:00+00:00" },
+        { "id": -1105, "claim_type": "verified_fact", "fieldKey": "employees", "value": { "count": 14, "basis": "payroll, October 2026" }, "claim": "Employees: 14 (payroll, October 2026)", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-05T10:00:00+00:00" },
+        { "id": -1106, "claim_type": "verified_fact", "fieldKey": "activities", "value": "Designs and builds field sensors for agriculture.", "claim": "What the organization does: Designs and builds field sensors for agriculture.", "source": "document", "documentId": -1801, "location": "page 3", "quote": "Quillfeather designs and builds field sensors for agriculture.", "confirmedAt": "2026-11-06T11:30:00+00:00" },
+        { "id": -1107, "claim_type": "verified_fact", "fieldKey": "expected_outcomes", "value": "Twenty field-tested sensor units by the end of the project.", "claim": "Expected outcomes: Twenty field-tested sensor units by the end of the project.", "source": "client_statement", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-06T11:30:00+00:00" },
+        { "id": -1108, "claim_type": "verified_fact", "fieldKey": "desired_amount", "value": 27500000, "claim": "Amount wanted: $275,000.00", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-06T11:30:00+00:00" }
+      ],
+      "claimsWithoutEvidence": [
+        { "id": -1109, "claim_type": "verified_fact", "fieldKey": "annual_revenue", "value": { "cents": 41000000, "fiscal_year": 2025 }, "claim": "Annual revenue: $410,000.00 (fiscal year 2025)", "source": "document", "documentId": -1802, "location": "page 1", "quote": "[document disposed]", "confirmedAt": "2026-11-05T10:00:00+00:00" }
+      ],
+      "documents": [
+        { "id": -1801, "kind": "business_plan", "pages": 18, "docDate": "2026-09-01", "validUntil": null }
+      ],
+      "ownPastApplications": []
+    },
+    "guidance": {
+      "examples": [
+        { "sectionId": -1751, "title": "Test sample: soil probe project pitch", "heading": "Technical objectives", "licenceStatus": "link_only", "url": "https://www.example.org/fixtures/samples/soil-probe-pitch", "summaryNote": "A short public pitch; shows how technical objectives can be listed.", "maxQuoteWords": 0, "text": null },
+        { "sectionId": -1752, "title": "Agency playbook: Phase I pitches", "heading": "Writing the objectives", "licenceStatus": "agency_owned", "url": null, "summaryNote": null, "maxQuoteWords": null, "text": "State each objective as a result a reviewer can check, with the month it is due." }
+      ],
+      "sections": [
+        { "id": -1702, "title": "Test solicitation: Advanced Sensing Phase I", "heading": "Proposal preparation instructions", "licenceStatus": "public_domain_us_gov", "url": "https://www.example.org/fixtures/nsf-rubric-full/solicitation", "retrievedAt": "2026-11-10T15:00:00+00:00", "page": 6, "maxQuoteWords": null, "text": "The proposal must contain a Project Summary, a Project Description and a Commercialization Plan. The Project Summary must not exceed 4,600 characters. The Project Description must not exceed 2,500 words and must address the Intellectual Merit and the Broader Impacts of the proposed work. The Commercialization Plan must address the Commercial Impact of the innovation. A letter of support from each partner must be attached." },
+        { "id": -1706, "title": "Test reviewer guide: Advanced Sensing", "heading": "Notes for reviewers", "licenceStatus": "public_domain_us_gov", "url": "https://www.example.org/fixtures/nsf-rubric-full/reviewer-guide", "retrievedAt": "2026-11-10T15:00:00+00:00", "page": 1, "maxQuoteWords": null, "text": "Reviewers should judge whether the technical risks are clearly identified and whether the work plan can retire them within the project." }
+      ]
+    },
+    "assessments": { "id": -1901, "researchConfidence": "high", "reasons": [] }
+  }
+}

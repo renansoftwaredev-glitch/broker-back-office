@@ -1,0 +1,178 @@
+{
+  "recorded": "hand-written 2026-11-16 by the Phase 4 build",
+  "fixture": true,
+  "fixtureLabel": "TEST DATA: hand-written stand-in for a Phase 3 packet",
+  "contractVersion": "writer-packet/1",
+  "origin": "fixture",
+  "dataOrigin": "fixture",
+  "takenAt": "2026-11-16T09:15:00+00:00",
+  "opportunity": {
+    "id": -4003,
+    "title": "Rural Clean Water Technology Demonstration Grants",
+    "opportunityNumber": "TEST-USDA-26-044",
+    "funderName": "Department of Agriculture",
+    "officialUrl": "https://www.example.org/fixtures/cost-share-indirect/notice",
+    "awardFloorCents": 10000000,
+    "awardCeilingCents": 50000000,
+    "costSharing": true,
+    "closeAt": "2027-02-15T21:00:00+00:00",
+    "closeTz": "America/Chicago",
+    "closeTimeBasis": "stated",
+    "closeDateText": "February 15, 2027",
+    "dataOrigin": "fixture"
+  },
+  "packet": {
+    "application": { "id": -4001, "workspaceId": -4002, "opportunityId": -4003 },
+    "versions": {
+      "opportunityHash": "fixture-cost-share-indirect-opportunity-1",
+      "profileInputsHash": "fixture-cost-share-indirect-profile-1",
+      "briefInputsHash": "fixture-cost-share-indirect-brief-1",
+      "checkId": -4004,
+      "engineVersion": "grants-engine-1",
+      "assessVersion": "grants-assess-1"
+    },
+    "aiUse": {
+      "rule": "disclosure_required",
+      "ruleId": -4006,
+      "citation": { "sectionId": -4703, "quote": "Applicants who use software that generates text must say so in the Project Narrative.", "page": 9, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" },
+      "scope": "full_drafting",
+      "disclosureText": "This application was prepared with the help of software that generates text."
+    },
+    "eligibility": {
+      "decision": "eligible",
+      "checkedAt": "2026-11-10T17:00:00+00:00",
+      "findings": [
+        { "id": -4201, "requirementId": -4301, "kind": "cost_share", "outcome": "met", "text": "The applicant can meet the cost share: $135,000 of matching funds is confirmed.", "factId": -4108, "claim_type": "verified_fact" },
+        { "id": -4202, "requirementId": -4302, "kind": "request_range", "outcome": "met", "text": "The request is inside the stated range: $400,000 is confirmed.", "factId": -4107, "claim_type": "verified_fact" }
+      ]
+    },
+    "requirements": {
+      "rules": [
+        { "id": -4301, "kind": "cost_share", "rule": { "pct": 25 }, "text": "Applicants share at least 25 percent of total project costs.", "severity": "hard", "citation": { "sectionId": -4701, "quote": "Applicants must provide a cost share of at least 25 percent of total project costs.", "page": 3, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "claim_type": "official_requirement" },
+        { "id": -4302, "kind": "request_range", "rule": { "min_cents": 10000000, "max_cents": 50000000 }, "text": "Requests are between $100,000 and $500,000.", "severity": "hard", "citation": { "sectionId": -4701, "quote": "Requests must be between $100,000 and $500,000.", "page": 3, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "claim_type": "official_requirement" }
+      ],
+      "submission": [
+        { "id": -4401, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Project Narrative may not exceed 3,000 words.", "value": { "kind": "word_limit", "number": 3000, "unit": "words", "name": "Project Narrative", "doc_kind": null }, "citation": { "sectionId": -4702, "quote": "The Project Narrative must not exceed 3,000 words.", "page": 5, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4402, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Management Plan may not exceed 2,000 characters.", "value": { "kind": "word_limit", "number": 2000, "unit": "characters", "name": "Management Plan", "doc_kind": null }, "citation": { "sectionId": -4702, "quote": "The Management Plan must not exceed 2,000 characters.", "page": 5, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4403, "part": "submission_rule", "claim_type": "official_requirement", "text": "The applicant is registered in SAM.gov before applying.", "value": { "kind": "registration", "number": null, "unit": null, "name": "SAM.gov registration", "doc_kind": null }, "citation": { "sectionId": -4702, "quote": "Applicants must be registered in SAM.gov before they apply.", "page": 5, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "instructions": [
+        { "id": -4404, "part": "application_instruction", "claim_type": "official_requirement", "text": "The Project Narrative addresses the Technical Merit of the demonstration.", "value": { "name": "Project Narrative" }, "citation": { "sectionId": -4702, "quote": "The application must include a Project Narrative, a Management Plan and a Budget Justification.", "page": 5, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4405, "part": "application_instruction", "claim_type": "official_requirement", "text": "The Budget Justification explains each budget line, including the cost share.", "value": { "name": "Budget Justification" }, "citation": { "sectionId": -4702, "quote": "The Budget Justification must explain each budget line, including the cost share.", "page": 5, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4406, "part": "application_instruction", "claim_type": "official_requirement", "text": "The Management Plan addresses Project Management: who does what, and when.", "value": { "name": "Management Plan" }, "citation": { "sectionId": -4702, "quote": "The Management Plan must say who does what, and when.", "page": 5, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "budgetRules": [
+        { "id": -4407, "part": "budget_rule", "claim_type": "official_requirement", "text": "The applicant provides a cost share of at least 25 percent of total project costs.", "value": { "kind": "cost_share", "amount_cents": null, "pct": 25 }, "citation": { "sectionId": -4707, "quote": "Applicants must provide a cost share of at least 25 percent of total project costs.", "page": 6, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4420, "part": "budget_rule", "claim_type": "official_requirement", "text": "Indirect costs may not exceed 10 percent of total direct costs.", "value": { "kind": "indirect_rate", "amount_cents": null, "pct": 10 }, "citation": { "sectionId": -4707, "quote": "Indirect costs may not exceed 10 percent of total direct costs.", "page": 6, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "deadline": { "closeAt": "2027-02-15T21:00:00+00:00", "basis": "stated", "text": "February 15, 2027, 3:00 p.m. Central Time" }
+    },
+    "rubric": {
+      "published": true,
+      "criteria": [
+        { "id": -4408, "part": "criterion", "claim_type": "official_requirement", "text": "Technical Merit: whether the technology can work at the demonstration sites.", "value": { "points": 40, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -4704, "quote": "Technical Merit (40 points): whether the technology can work at the demonstration sites.", "page": 7, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4409, "part": "criterion", "claim_type": "official_requirement", "text": "Project Management: whether the team can run the demonstration on time.", "value": { "points": 30, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -4704, "quote": "Project Management (30 points): whether the team can run the demonstration on time.", "page": 7, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4410, "part": "criterion", "claim_type": "official_requirement", "text": "Cost Effectiveness: whether the results justify the cost.", "value": { "points": 30, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -4704, "quote": "Cost Effectiveness (30 points): whether the results justify the cost.", "page": 7, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -4419, "part": "criterion", "claim_type": "official_requirement", "text": "Budget Realism: whether each cost is needed and reasonable.", "value": { "points": 10, "weight_pct": null, "parent_item_id": -4410, "scored": true }, "citation": { "sectionId": -4704, "quote": "Budget Realism (10 of the 30 points): whether each cost is needed and reasonable.", "page": 7, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ]
+    },
+    "funder": {
+      "mission": [
+        { "id": -4411, "part": "mission", "claim_type": "official_requirement", "text": "The program helps rural communities get safe drinking water.", "value": null, "citation": { "sectionId": -4705, "quote": "The program helps rural communities get safe drinking water.", "page": 1, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "priorities": [
+        { "id": -4412, "part": "priority", "claim_type": "official_requirement", "text": "This round gives priority to systems serving fewer than 500 people.", "value": null, "citation": { "sectionId": -4705, "quote": "Priority is given to water systems serving fewer than 500 people.", "page": 1, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "purpose": [],
+      "restrictions": [
+        { "id": -4413, "part": "restriction", "claim_type": "official_requirement", "text": "Award funds may not buy land.", "value": null, "citation": { "sectionId": -4707, "quote": "Land purchases are not allowable.", "page": 6, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "reviewerGuidance": [
+        { "id": -4414, "part": "reviewer_guidance", "claim_type": "official_requirement", "text": "Reviewers compare the cost per person served with similar systems.", "value": { "criterion_item_id": -4410 }, "citation": { "sectionId": -4706, "quote": "Reviewers compare the cost per person served with that of similar systems.", "page": 3, "title": "Test reviewer guide: clean water demonstrations", "url": "https://www.example.org/fixtures/cost-share-indirect/reviewer-guide", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "outcomes": [
+        { "id": -4415, "part": "outcome_information", "claim_type": "official_requirement", "text": "Grantees report water quality results for two years after the project.", "value": null, "citation": { "sectionId": -4705, "quote": "Grantees must report water quality results for two years after the project ends.", "page": 2, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "analysis": [
+        { "id": -4416, "part": "budget_rule", "claim_type": "reasonable_analysis", "text": "The cost share rule means the budget should show the matching funds as lines of their own.", "value": null, "citation": null, "awardIds": [], "buildsOn": [-4407] }
+      ]
+    },
+    "awards": {
+      "comparables": [
+        { "id": -4601, "claim_type": "verified_fact", "title": "Solar-powered arsenic removal for a village water system", "recipientName": "Fixture Recipient Iota LLC", "amountObligatedCents": 42000000, "awardDate": "2025-09-10", "officialUrl": "https://www.example.org/fixtures/awards/usda-4601", "retrievedAt": "2026-11-06T08:00:00+00:00" },
+        { "id": -4602, "claim_type": "verified_fact", "title": "Membrane filtration pilot for a rural cooperative", "recipientName": "Fixture Recipient Kappa Cooperative", "amountObligatedCents": 31500000, "awardDate": "2024-08-22", "officialUrl": "https://www.example.org/fixtures/awards/usda-4602", "retrievedAt": "2026-11-06T08:00:00+00:00" },
+        { "id": -4603, "claim_type": "verified_fact", "title": "Nitrate monitoring network for small wells", "recipientName": "Fixture Recipient Lambda Inc.", "amountObligatedCents": 18800000, "awardDate": "2025-01-30", "officialUrl": "https://www.example.org/fixtures/awards/usda-4603", "retrievedAt": "2026-11-06T08:00:00+00:00" }
+      ],
+      "patterns": [
+        { "id": -4417, "part": "historical_award", "claim_type": "historical_pattern", "text": "In the 3 award records retrieved (Assistance Listing 10.770, fiscal years 2024 to 2025), the amounts ranged from $188,000 at the 10th percentile to $420,000 at the 90th percentile, with a median of $315,000.", "value": { "pattern_kind": "amount_range", "query": { "listings": ["10.770"], "fiscal_years": [2024, 2025], "filters": {} }, "m": 3, "n": 3, "numbers": { "p10": 18800000, "median": 31500000, "p90": 42000000 }, "capped": false }, "citation": null, "awardIds": [-4601, -4602, -4603], "buildsOn": [] }
+      ],
+      "note": "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied."
+    },
+    "strategy": {
+      "briefId": -4005,
+      "approvedAt": "2026-11-13T20:00:00+00:00",
+      "approvedBy": "Fixture Owner",
+      "recommendation": "proceed",
+      "sections": {
+        "eligibility": [
+          { "id": -4501, "claim_type": "verified_fact", "text": "The applicant can meet the 25 percent cost share and asks for an amount inside the stated range.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "finding", "id": -4201 }, { "kind": "finding", "id": -4202 }], "citations": [] }
+        ],
+        "mission_fit": [
+          { "id": -4502, "claim_type": "verified_fact", "text": "A nitrate filter for small rural water systems fits the program's aim of safe drinking water.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -4104 }, { "kind": "profile_item", "id": -4411 }], "citations": [] }
+        ],
+        "criteria": [
+          { "id": -4503, "claim_type": "official_requirement", "text": "Cost Effectiveness carries 30 of the 100 published points, 10 of them for budget realism.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -4410 }, { "kind": "profile_item", "id": -4419 }], "citations": [{ "sectionId": -4704, "quote": "Cost Effectiveness (30 points): whether the results justify the cost.", "page": 7, "title": "Test notice: Rural Clean Water Technology Demonstration", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "licenceStatus": "public_domain_us_gov" }] }
+        ],
+        "comparable_awards": [
+          { "id": -4504, "claim_type": "historical_pattern", "text": "In the 3 award records retrieved (Assistance Listing 10.770, fiscal years 2024 to 2025), the amounts ranged from $188,000 at the 10th percentile to $420,000 at the 90th percentile, with a median of $315,000.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -4417 }], "citations": [] }
+        ],
+        "strengths": [],
+        "weaknesses": [],
+        "missing_evidence": [
+          { "id": -4506, "claim_type": "missing_evidence", "text": "A copy of the negotiated indirect cost rate agreement is needed.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": "other", "neededOther": null, "refs": [{ "kind": "profile_item", "id": -4420 }], "citations": [] }
+        ],
+        "objectives": [
+          { "id": -4507, "claim_type": "reasonable_analysis", "text": "Install and run two filter skids for twelve months.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -4104 }], "citations": [], "clientConfirmed": true }
+        ],
+        "positioning": [
+          { "id": -4508, "claim_type": "reasonable_analysis", "text": "Present the skid as a filter a small system can run without a full-time operator.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "claim", "id": -4502 }], "citations": [], "clientConfirmed": true }
+        ],
+        "budget": [
+          { "id": -4511, "claim_type": "verified_fact", "text": "The request of $400,000 is inside the stated range of $100,000 to $500,000.", "needs": "grant_professional", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -4107 }, { "kind": "finding", "id": -4202 }], "citations": [] }
+        ],
+        "risks": [],
+        "recommendation": []
+      },
+      "professionalReview": "recorded"
+    },
+    "client": {
+      "facts": [
+        { "id": -4101, "claim_type": "verified_fact", "fieldKey": "legal_name", "value": "Copperkettle Water Works LLC", "claim": "Legal name: Copperkettle Water Works LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-02T13:00:00+00:00" },
+        { "id": -4102, "claim_type": "verified_fact", "fieldKey": "entity_type", "value": "llc", "claim": "Type of organization: LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-02T13:00:00+00:00" },
+        { "id": -4103, "claim_type": "verified_fact", "fieldKey": "state", "value": "IA", "claim": "State: IA", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-02T13:00:00+00:00" },
+        { "id": -4104, "claim_type": "verified_fact", "fieldKey": "project_summary", "value": "A solar-powered filter skid that removes nitrates from small rural water systems. CANARY-cost-share-indirect-7f3a", "claim": "Project summary: A solar-powered filter skid that removes nitrates from small rural water systems. CANARY-cost-share-indirect-7f3a", "source": "client_statement", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-02T13:00:00+00:00" },
+        { "id": -4105, "claim_type": "verified_fact", "fieldKey": "employees", "value": { "count": 22, "basis": "payroll, October 2026" }, "claim": "Employees: 22 (payroll, October 2026)", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-02T13:00:00+00:00" },
+        { "id": -4106, "claim_type": "verified_fact", "fieldKey": null, "value": null, "claim": "The company has a negotiated indirect cost rate of 8 percent of total direct costs, effective January 1, 2025.", "source": "document", "documentId": -4801, "location": "page 4", "quote": "Negotiated indirect cost rate: 8.0% of total direct costs, effective January 1, 2025.", "confirmedAt": "2026-11-03T09:30:00+00:00" },
+        { "id": -4107, "claim_type": "verified_fact", "fieldKey": "desired_amount", "value": 40000000, "claim": "Amount wanted: $400,000.00", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-03T09:30:00+00:00" },
+        { "id": -4108, "claim_type": "verified_fact", "fieldKey": "matching_funds", "value": 13500000, "claim": "Matching funds available: $135,000.00", "source": "document", "documentId": -4801, "location": "page 2", "quote": "Cash reserved for project matching: $135,000.", "confirmedAt": "2026-11-03T09:30:00+00:00" }
+      ],
+      "claimsWithoutEvidence": [
+        { "id": -4109, "claim_type": "verified_fact", "fieldKey": "financial_history", "value": "Profitable in each of the last three fiscal years.", "claim": "Financial history: Profitable in each of the last three fiscal years.", "source": "document", "documentId": -4802, "location": "page 1", "quote": "[document disposed]", "confirmedAt": "2026-11-02T13:00:00+00:00" }
+      ],
+      "documents": [
+        { "id": -4801, "kind": "financial_statement", "pages": 4, "docDate": "2026-06-30", "validUntil": "2027-06-30" }
+      ],
+      "ownPastApplications": []
+    },
+    "guidance": {
+      "examples": [
+        { "sectionId": -4751, "title": "Test sample: demonstration budget justification", "heading": "Cost share lines", "licenceStatus": "permission_on_file", "url": null, "summaryNote": "Shows cost share as separate budget lines.", "maxQuoteWords": 50, "text": "Each cost share line names who pays it and in which budget period." }
+      ],
+      "sections": [
+        { "id": -4702, "title": "Test notice: Rural Clean Water Technology Demonstration", "heading": "Narrative instructions", "licenceStatus": "public_domain_us_gov", "url": "https://www.example.org/fixtures/cost-share-indirect/notice", "retrievedAt": "2026-11-07T18:00:00+00:00", "page": 5, "maxQuoteWords": null, "text": "The application must include a Project Narrative, a Management Plan and a Budget Justification. The Project Narrative must not exceed 3,000 words. The Management Plan must not exceed 2,000 characters. The Management Plan must say who does what, and when. The Budget Justification must explain each budget line, including the cost share. Applicants must be registered in SAM.gov before they apply." },
+        { "id": -4706, "title": "Test reviewer guide: clean water demonstrations", "heading": "Scoring cost effectiveness", "licenceStatus": "public_domain_us_gov", "url": "https://www.example.org/fixtures/cost-share-indirect/reviewer-guide", "retrievedAt": "2026-11-07T18:00:00+00:00", "page": 3, "maxQuoteWords": null, "text": "Reviewers compare the cost per person served with that of similar systems, and check that the cost share is real money committed to the project." }
+      ]
+    },
+    "assessments": { "id": -4901, "researchConfidence": "high", "reasons": [] }
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "recorded": "hand-written 2026-11-16 by the Phase 4 build",
+  "fixture": true,
+  "fixtureLabel": "TEST DATA: hand-written stand-in for a Phase 3 packet",
+  "contractVersion": "writer-packet/1",
+  "origin": "fixture",
+  "dataOrigin": "fixture",
+  "takenAt": "2026-11-16T09:10:00+00:00",
+  "opportunity": {
+    "id": -3003,
+    "title": "Main Street Storefront Improvement Grant",
+    "opportunityNumber": null,
+    "funderName": "State Office of Small Business Development",
+    "officialUrl": "https://www.example.org/fixtures/state-no-rubric/program-guide",
+    "awardFloorCents": 500000,
+    "awardCeilingCents": 2500000,
+    "costSharing": null,
+    "closeAt": null,
+    "closeTz": null,
+    "closeTimeBasis": "unknown",
+    "closeDateText": "Applications are reviewed as they arrive until funds run out.",
+    "dataOrigin": "fixture"
+  },
+  "packet": {
+    "application": { "id": -3001, "workspaceId": -3002, "opportunityId": -3003 },
+    "versions": {
+      "opportunityHash": "fixture-state-no-rubric-opportunity-1",
+      "profileInputsHash": "fixture-state-no-rubric-profile-1",
+      "briefInputsHash": "fixture-state-no-rubric-brief-1",
+      "checkId": -3004,
+      "engineVersion": "grants-engine-1",
+      "assessVersion": "grants-assess-1"
+    },
+    "aiUse": { "rule": "not_stated", "ruleId": null, "citation": null, "scope": "strategy_outline_review_only", "disclosureText": null },
+    "eligibility": {
+      "decision": "eligible",
+      "checkedAt": "2026-11-12T09:00:00+00:00",
+      "findings": [
+        { "id": -3201, "requirementId": -3301, "kind": "location", "outcome": "met", "text": "The business is in the state: its confirmed state is NE.", "factId": -3103, "claim_type": "verified_fact" },
+        { "id": -3202, "requirementId": -3302, "kind": "max_employees", "outcome": "met", "text": "The business has no more than 50 employees: 4 are confirmed.", "factId": -3105, "claim_type": "verified_fact" }
+      ]
+    },
+    "requirements": {
+      "rules": [
+        { "id": -3301, "kind": "location", "rule": { "states": ["NE"] }, "text": "The business is located in the state.", "severity": "hard", "citation": { "sectionId": -3701, "quote": "The business must be located in the state.", "page": 2, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "claim_type": "official_requirement" },
+        { "id": -3302, "kind": "max_employees", "rule": { "max": 50 }, "text": "The business has 50 or fewer employees.", "severity": "hard", "citation": { "sectionId": -3701, "quote": "Businesses with 50 or fewer employees may apply.", "page": 2, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "claim_type": "official_requirement" }
+      ],
+      "submission": [
+        { "id": -3401, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Project Plan may not exceed 750 words.", "value": { "kind": "word_limit", "number": 750, "unit": "words", "name": "Project Plan", "doc_kind": null }, "citation": { "sectionId": -3702, "quote": "The Project Plan may not exceed 750 words.", "page": 3, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] },
+        { "id": -3402, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Statement of Community Benefit may not exceed 1,500 characters.", "value": { "kind": "word_limit", "number": 1500, "unit": "characters", "name": "Statement of Community Benefit", "doc_kind": null }, "citation": { "sectionId": -3702, "quote": "The Statement of Community Benefit may not exceed 1,500 characters.", "page": 3, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] },
+        { "id": -3403, "part": "submission_rule", "claim_type": "official_requirement", "text": "A written quote from a licensed contractor must be attached.", "value": { "kind": "attachment", "number": null, "unit": null, "name": "Contractor quote", "doc_kind": "project_budget" }, "citation": { "sectionId": -3702, "quote": "Attach a written quote from a licensed contractor.", "page": 3, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "instructions": [
+        { "id": -3404, "part": "application_instruction", "claim_type": "official_requirement", "text": "The application includes a Business Description.", "value": { "name": "Business Description" }, "citation": { "sectionId": -3702, "quote": "Each application must include a Business Description, a Project Plan and a Statement of Community Benefit.", "page": 3, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] },
+        { "id": -3405, "part": "application_instruction", "claim_type": "official_requirement", "text": "The Project Plan describes the storefront work, its cost and its timeline.", "value": { "name": "Project Plan" }, "citation": { "sectionId": -3702, "quote": "The Project Plan describes the storefront work, its cost and its timeline.", "page": 3, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] },
+        { "id": -3406, "part": "application_instruction", "claim_type": "official_requirement", "text": "The Statement of Community Benefit explains how the work helps the downtown district.", "value": { "name": "Statement of Community Benefit" }, "citation": { "sectionId": -3702, "quote": "The Statement of Community Benefit explains how the work helps the downtown district.", "page": 3, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "budgetRules": [
+        { "id": -3407, "part": "budget_rule", "claim_type": "official_requirement", "text": "Grant funds may not pay for inventory or payroll.", "value": { "kind": "unallowable", "amount_cents": null, "pct": null }, "citation": { "sectionId": -3707, "quote": "Grant funds may not be used for inventory or payroll.", "page": 4, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "deadline": { "closeAt": null, "basis": "unknown", "text": "Rolling, until funds run out" }
+    },
+    "rubric": {
+      "published": false,
+      "note": { "id": -3418, "part": "criterion", "claim_type": "missing_evidence", "text": "The funder publishes no scoring criteria in the documents read.", "value": null, "citation": null, "awardIds": [], "buildsOn": [] }
+    },
+    "funder": {
+      "mission": [
+        { "id": -3411, "part": "mission", "claim_type": "official_requirement", "text": "The office helps small businesses in downtown districts grow.", "value": null, "citation": { "sectionId": -3705, "quote": "The office helps small businesses in downtown districts grow.", "page": 1, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "priorities": [
+        { "id": -3412, "part": "priority", "claim_type": "official_requirement", "text": "Projects that improve accessibility are encouraged.", "value": null, "citation": { "sectionId": -3705, "quote": "Projects that improve accessibility are encouraged.", "page": 1, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "purpose": [
+        { "id": -3413, "part": "program_purpose", "claim_type": "official_requirement", "text": "The grant pays for exterior improvements to storefronts until funds run out.", "value": null, "citation": { "sectionId": -3705, "quote": "Grants pay for exterior storefront improvements and are awarded until funds run out.", "page": 1, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "restrictions": [
+        { "id": -3414, "part": "restriction", "claim_type": "official_requirement", "text": "The building must be in a designated downtown district.", "value": null, "citation": { "sectionId": -3701, "quote": "The building must be in a designated downtown district.", "page": 2, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "reviewerGuidance": [
+        { "id": -3415, "part": "reviewer_guidance", "claim_type": "official_requirement", "text": "Staff review applications in the order they arrive.", "value": null, "citation": { "sectionId": -3702, "quote": "Staff review applications in the order they arrive.", "page": 3, "title": "Test program guide: Main Street Storefront Improvement Grant", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "licenceStatus": "open_licence" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "outcomes": [],
+      "analysis": [
+        { "id": -3416, "part": "priority", "claim_type": "reasonable_analysis", "text": "The accessibility priority suggests the entrance ramp should come first in the Project Plan.", "value": null, "citation": null, "awardIds": [], "buildsOn": [-3412] }
+      ]
+    },
+    "awards": {
+      "comparables": [
+        { "id": -3601, "claim_type": "verified_fact", "title": "Downtown facade renewal", "recipientName": "Fixture Recipient Zeta LLC", "amountObligatedCents": 2400000, "awardDate": "2025-05-12", "officialUrl": "https://www.example.org/fixtures/awards/state-3601", "retrievedAt": "2026-11-09T16:00:00+00:00" },
+        { "id": -3602, "claim_type": "verified_fact", "title": "Storefront lighting and signage", "recipientName": "Fixture Recipient Eta Co.", "amountObligatedCents": 1200000, "awardDate": "2024-04-02", "officialUrl": "https://www.example.org/fixtures/awards/state-3602", "retrievedAt": "2026-11-09T16:00:00+00:00" },
+        { "id": -3603, "claim_type": "verified_fact", "title": "Accessible entrance for a corner shop", "recipientName": "Fixture Recipient Theta LLC", "amountObligatedCents": 1850000, "awardDate": "2023-06-30", "officialUrl": "https://www.example.org/fixtures/awards/state-3603", "retrievedAt": "2026-11-09T16:00:00+00:00" }
+      ],
+      "patterns": [
+        { "id": -3417, "part": "historical_award", "claim_type": "historical_pattern", "text": "In the 3 award records retrieved (Assistance Listing 11.307, fiscal years 2023 to 2025), 1 was made in each of the fiscal years 2023, 2024 and 2025.", "value": { "pattern_kind": "awards_per_fiscal_year", "query": { "listings": ["11.307"], "fiscal_years": [2023, 2024, 2025], "filters": {} }, "m": 3, "n": 3, "numbers": { "2023": 1, "2024": 1, "2025": 1 }, "capped": false }, "citation": null, "awardIds": [-3601, -3602, -3603], "buildsOn": [] }
+      ],
+      "note": "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied."
+    },
+    "strategy": {
+      "briefId": -3005,
+      "approvedAt": "2026-11-14T10:00:00+00:00",
+      "approvedBy": "Fixture Owner",
+      "recommendation": "proceed",
+      "sections": {
+        "eligibility": [
+          { "id": -3501, "claim_type": "verified_fact", "text": "The business is in the state and has 4 employees, within the limit of 50.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "finding", "id": -3201 }, { "kind": "finding", "id": -3202 }], "citations": [] }
+        ],
+        "mission_fit": [
+          { "id": -3502, "claim_type": "verified_fact", "text": "New windows and an accessible entrance for a downtown bookshop fit the office's aim of helping downtown businesses grow.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -3104 }, { "kind": "profile_item", "id": -3411 }], "citations": [] }
+        ],
+        "criteria": [],
+        "comparable_awards": [],
+        "strengths": [
+          { "id": -3509, "claim_type": "verified_fact", "text": "The bookshop has operated since 2014.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -3106 }], "citations": [] }
+        ],
+        "weaknesses": [],
+        "missing_evidence": [
+          { "id": -3506, "claim_type": "missing_evidence", "text": "The contractor's written quote must be attached.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": "project_budget", "neededOther": null, "refs": [{ "kind": "profile_item", "id": -3403 }], "citations": [] }
+        ],
+        "objectives": [
+          { "id": -3507, "claim_type": "reasonable_analysis", "text": "Finish the windows and the ramp within six months of the award.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -3107 }], "citations": [], "clientConfirmed": true }
+        ],
+        "positioning": [
+          { "id": -3508, "claim_type": "reasonable_analysis", "text": "Lead with the accessible entrance, then the windows.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -3416 }], "citations": [], "clientConfirmed": false }
+        ],
+        "budget": [],
+        "risks": [
+          { "id": -3510, "claim_type": "reasonable_analysis", "text": "Funds are given until they run out, so the application should go in early.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -3413 }], "citations": [] }
+        ],
+        "recommendation": []
+      },
+      "professionalReview": "recorded"
+    },
+    "client": {
+      "facts": [
+        { "id": -3101, "claim_type": "verified_fact", "fieldKey": "legal_name", "value": "Tumbleweed Corner Books LLC", "claim": "Legal name: Tumbleweed Corner Books LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-03T15:00:00+00:00" },
+        { "id": -3102, "claim_type": "verified_fact", "fieldKey": "entity_type", "value": "llc", "claim": "Type of organization: LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-03T15:00:00+00:00" },
+        { "id": -3103, "claim_type": "verified_fact", "fieldKey": "state", "value": "NE", "claim": "State: NE", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-03T15:00:00+00:00" },
+        { "id": -3104, "claim_type": "verified_fact", "fieldKey": "project_summary", "value": "New front windows and an accessible entrance for a downtown bookshop. CANARY-state-no-rubric-7f3a", "claim": "Project summary: New front windows and an accessible entrance for a downtown bookshop. CANARY-state-no-rubric-7f3a", "source": "client_statement", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-03T15:00:00+00:00" },
+        { "id": -3105, "claim_type": "verified_fact", "fieldKey": "employees", "value": { "count": 4, "basis": "payroll, September 2026" }, "claim": "Employees: 4 (payroll, September 2026)", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-03T15:00:00+00:00" },
+        { "id": -3106, "claim_type": "verified_fact", "fieldKey": "founded_on", "value": "2014-05-01", "claim": "Founded on: 2014-05-01", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-03T15:00:00+00:00" },
+        { "id": -3107, "claim_type": "verified_fact", "fieldKey": "intended_use", "value": "Replace the storefront windows and add a ramp at the entrance.", "claim": "Intended use of the funds: Replace the storefront windows and add a ramp at the entrance.", "source": "document", "documentId": -3801, "location": "page 1", "quote": "The quote covers new storefront windows and a ramp at the main entrance.", "confirmedAt": "2026-11-04T10:00:00+00:00" }
+      ],
+      "claimsWithoutEvidence": [
+        { "id": -3109, "claim_type": "verified_fact", "fieldKey": "annual_revenue", "value": { "cents": 31000000, "fiscal_year": 2025 }, "claim": "Annual revenue: $310,000.00 (fiscal year 2025)", "source": "document", "documentId": -3802, "location": "page 2", "quote": "[document disposed]", "confirmedAt": "2026-11-03T15:00:00+00:00" }
+      ],
+      "documents": [
+        { "id": -3801, "kind": "project_budget", "pages": 2, "docDate": "2026-10-20", "validUntil": "2027-01-20" }
+      ],
+      "ownPastApplications": []
+    },
+    "guidance": {
+      "examples": [],
+      "sections": [
+        { "id": -3702, "title": "Test program guide: Main Street Storefront Improvement Grant", "heading": "What to include", "licenceStatus": "open_licence", "url": "https://www.example.org/fixtures/state-no-rubric/program-guide", "retrievedAt": "2026-11-09T16:00:00+00:00", "page": 3, "maxQuoteWords": 30, "text": "Each application must include a Business Description, a Project Plan and a Statement of Community Benefit. The Project Plan describes the storefront work, its cost and its timeline. The Project Plan may not exceed 750 words. The Statement of Community Benefit explains how the work helps the downtown district. The Statement of Community Benefit may not exceed 1,500 characters. Attach a written quote from a licensed contractor. Staff review applications in the order they arrive." },
+        { "id": -3706, "title": "Test program FAQ: Main Street Storefront Improvement Grant", "heading": "How applications are reviewed", "licenceStatus": "link_only", "url": "https://www.example.org/fixtures/state-no-rubric/faq", "retrievedAt": "2026-11-09T16:00:00+00:00", "page": null, "maxQuoteWords": 0, "text": null }
+      ]
+    },
+    "assessments": { "id": -3901, "researchConfidence": "medium", "reasons": ["The scoring criteria are not published in the documents read."] }
+  }
+}
