@@ -1,4 +1,4 @@
-# Grant platform integration contracts, version 1.0
+# Grant platform integration contracts, version 1.1
 
 Date: 2026-11-16. Written by the Phase 5 session (branch `claude/grant-operations-p5`). Status: **proposed**. A contract becomes **agreed** when the owning sessions have acknowledged it; the acknowledgement is recorded in §10.
 
@@ -17,7 +17,7 @@ Owner: shared. Each phase moves only its own stages.
 | discovered ↔ eligibility_review ↔ client_information_needed | Phase 2 | `grant_check_save` |
 | any open stage → withdrawn | Phase 2 | `grant_application_withdraw` |
 | → strategy_in_progress → strategy_approval, and back | Phase 3 | `grant_application_stage_move` |
-| strategy_approval → drafting → internal_review → client_review (`prep_track` null or `platform`) | Phase 4 | Phase 4's functions |
+| strategy_approval → drafting → internal_review → client_review (`prep_track` null or `platform`), ending with an owner's or admin's "Release to the client"; and client_review → drafting on the platform track when changes are needed before the client approves (v1.1, Phase 4's R-a) | Phase 4 | Phase 4's functions |
 | eligibility stages → drafting → client_review (`prep_track = 'outside'`) | Phase 5 | `grant_application_outside_move` |
 | client_review ↔ ready_to_submit | Phase 5 | `grant_client_approval_record`, `grant_client_approval_revoke`, version triggers |
 | ready_to_submit ↔ submitted | Phase 5 | `grant_submission_record`; back only through a `rejected_technical` funder event |
@@ -26,7 +26,8 @@ Owner: shared. Each phase moves only its own stages.
 Guarantees:
 - No phase re-creates another phase's move function.
 - Phase 5's trigger `private.grant_ops_stage_guard` enforces only the invariants of the Phase 5 spec §5.8. It refuses a move into a strategy stage only when `prep_track = 'outside'`. Every other Phase 2, 3 or 4 move passes it unchanged.
-- Phase 4's functions treat `prep_track` null as `platform` and refuse `outside` applications. Phase 4 sets `prep_track = 'platform'` when it moves to `drafting` (one `update`, nullable column added by Phase 5; until the merge, Phase 4 may leave it null).
+- Phase 4's functions treat `prep_track` null as `platform` and refuse `outside` applications. Phase 4 never writes `prep_track`; it reads it as `to_jsonb(a) ->> 'prep_track'`, so its code runs before the Phase 5 column exists (v1.1, Phase 4's R-b).
+- Phase 4 never moves an application into or out of `ready_to_submit`.
 
 Test before merge: Phase 5's pgTAP drives every Phase 5 move and every refusal. A pgTAP case moves `strategy_approval → drafting` with a plain `update` as the database owner to prove the guard lets other phases' moves through.
 
@@ -46,10 +47,12 @@ registerVersion(input: {
 
 Database side: `public.grant_version_begin(p_application_id bigint, p_grant_document_id bigint, p_source text, p_export_ref text) returns bigint` (member, definer, audited), then `public.grant_version_fingerprint_set(p_version_id bigint, p_fingerprint text, p_byte_size int)` (service role only).
 
-Phase 4 must:
-- Store each export as a workspace document (vault plus `grant_documents`, company-bound) before calling `registerVersion`.
-- Call it when the application reaches `client_review`, once per export the client will see.
-- Never write `grant_application_versions` directly.
+Phase 4 does (v1.1, from Phase 4's contract `2026-11-16-grant-writer-phase-4-contract.md` §12 on `claude/grant-writer-p4`):
+- Stores each client package once as a workspace document (vault plus `grant_documents`, kind `platform_export`, never read for facts); `public.grant_exports.id` is the `export_ref` target.
+- Moves the application to `client_review` through an owner's or admin's "Release to the client".
+- Never writes `grant_application_versions` directly.
+
+Phase 5 does: because Phase 5 merges after Phase 4, the `registerVersion` call on release belongs to Phase 5's bridge task B4. A version registered from a Phase 4 release counts as approved inside the agency, since the release is already an owner's or admin's step (no second internal approval).
 
 Phase 5 guarantees:
 - A new version supersedes older ones; approvals of older versions stop counting; an application at `ready_to_submit` goes back to `client_review`.
@@ -145,9 +148,9 @@ export interface ChecklistSource {
 | Migration timestamps | `20261115NNNNNN` | `20261120NNNNNN` (reserved by Phase 4) | `20261125NNNNNN` (task × 100, fix round + 10) |
 | Error codes | GR029 to GR099 (at GR048) | GR100 to GR149 (reserved by Phase 4) | GR500 to GR599 |
 | pgTAP files | `grants_p3_*` | `grants_p4_*` (proposed) | `grants_p5_*` |
-| Supabase ports | 583xx | to be named by Phase 4 | 603xx |
-| App port | 3580 | to be named by Phase 4 | 3600 |
-| Docker project id | `AI_CRM_Platform_Grants` | to be named by Phase 4 | `AI_CRM_Platform_GrantOps` |
+| Supabase ports | 583xx | 593xx | 603xx |
+| App port | 3580 | 3590 | 3600 |
+| Docker project id | `AI_CRM_Platform_Grants` | `AI_CRM_Platform_GrantWriter` | `AI_CRM_Platform_GrantOps` |
 
 Machine rules for every phase: the machine-wide lock `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\e2e.lock` serializes full e2e runs, `supabase start`, `test:db` and `test:int`. Targeted e2e runs with 1 worker and no lock. Integration never runs beside e2e. A failure is rerun alone; passing alone means a load flake.
 
@@ -170,11 +173,14 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 
 | Contract | Phase 3 | Phase 4 |
 |---|---|---|
-| C-1 | acknowledged 2026-11-16 (Phase 3 moves only strategy stages) | pending |
-| C-2 | n/a | pending |
+| C-1 | acknowledged 2026-11-16 (Phase 3 moves only strategy stages) | acknowledged 2026-11-17 with R-a and R-b, taken into v1.1 |
+| C-2 | n/a | acknowledged 2026-11-17; register call moved to Phase 5's bridge (v1.1) |
 | C-3 | pending | n/a |
 | C-4 | pending | n/a |
-| C-5 | n/a | pending |
-| C-6 | pending | pending |
-| C-7 | acknowledged 2026-11-16 (no collision with Phase 3) | Phase 4's own reservation adopted (migrations 20261120, GR100–GR149) |
-| C-8 | pending | pending |
+| C-5 | n/a | acknowledged 2026-11-17 |
+| C-6 | pending | acknowledged 2026-11-17 |
+| C-7 | acknowledged 2026-11-16 (no collision with Phase 3) | acknowledged 2026-11-17 (migrations 20261120, GR100–GR149, ports 593xx and 3590) |
+| C-8 | pending | acknowledged 2026-11-17 |
+
+## Change log
+- 1.1 (2026-11-17): Phase 4's R-a (it also owns client_review → drafting on the platform track) and R-b (it never writes `prep_track`); Phase 4 never touches `ready_to_submit`; C-2's register call moves to Phase 5's bridge and a Phase 4 release counts as the internal approval; Phase 4 ports. Additive, so a minor version.
