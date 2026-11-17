@@ -2651,6 +2651,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_writing_runs_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
     }
                   ]
                 },"health_problems": {

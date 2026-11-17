@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(50);
+select plan(49);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -16,7 +16,7 @@ end $$;
 
 -- Grant writer Phase 4 Task 1 (spec §5.5, §7.4): the closed lists that gain values, and grant_writing_runs. Fixtures (superuser; rolled
 -- back): agency 1 with O owner, A admin, S1 and S2 staff assigned to client F (funding), U staff not assigned; companies X and Y of F,
--- workspace Wx (S1) and Wy (S2); a linked document of X. Agency 2: O2 owner of client G, company Z, workspace Wz. P: signed in with a live
+-- workspace Wx (S1) and Wy (S2); a linked document of X; an application in each workspace (Ax, Ay). Agency 2: O2 owner of client G, company Z, workspace Wz. P: signed in with a live
 -- session, member of no agency (the nearest a partner comes: partners sign in to the partner portal, never as agency members).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
   ('33333333-3333-3333-3333-333333333333'), ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555'),
@@ -46,11 +46,19 @@ insert into vault_documents (client_id, company_id, class, file_name, mime, size
   from companies where name = 'X';
 insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
   select w.client_id, w.company_id, w.id, d.id, 'other' from grant_workspaces w join vault_documents d on d.company_id = w.company_id;
+insert into grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
+  values ('grants_gov', 'p4-lists-1', 'live', 'A grant', 'https://grants.gov/search-results-detail/1', 'posted', 'h1');
+insert into grant_applications (client_id, workspace_id, opportunity_id)
+  select w.client_id, w.id, o.id from grant_workspaces w, grant_opportunities o where o.source_id = 'p4-lists-1';
 
 create temp table fx as
 select (select id from clients where name = 'F') as f, (select id from clients where name = 'G') as g,
        (select w.id from grant_workspaces w join companies k on k.id = w.company_id where k.name = 'X') as wx,
        (select w.id from grant_workspaces w join companies k on k.id = w.company_id where k.name = 'Z') as wz,
+       (select a.id from grant_applications a join grant_workspaces w on w.id = a.workspace_id join companies k on k.id = w.company_id
+        where k.name = 'X') as ax,
+       (select a.id from grant_applications a join grant_workspaces w on w.id = a.workspace_id join companies k on k.id = w.company_id
+        where k.name = 'Y') as ay,
        (select id from grant_documents) as doc;
 grant select on fx to authenticated, service_role;
 create temp table ids (name text, id bigint);
@@ -86,8 +94,6 @@ select lives_ok($$insert into grant_jobs (kind) values ('write_outline')$$, 'wri
 select lives_ok($$insert into grant_jobs (kind) values ('write_section')$$, 'write_section');
 select lives_ok($$insert into grant_jobs (kind) values ('build_budget')$$, 'build_budget');
 select lives_ok($$insert into grant_jobs (kind) values ('review_proposal')$$, 'review_proposal');
-select throws_ok($$insert into grant_jobs (kind) values ('watch_page')$$, '23514', null,
-  'watch_page is refused until Phase 3''s own migration adds it (T1-b)');
 select throws_ok($$insert into grant_jobs (kind) values ('write_everything')$$, '23514', null, 'an unknown job kind is refused');
 
 -- ---------------------------------------------------------------- grant_documents.kind: every GRANT_DOC_KINDS value and platform_export
@@ -101,8 +107,6 @@ select lives_ok($$update grant_documents set kind = 'award_notice' where id = (s
 select lives_ok($$update grant_documents set kind = 'impact_report' where id = (select doc from fx)$$, 'impact_report');
 select lives_ok($$update grant_documents set kind = 'support_letter' where id = (select doc from fx)$$, 'support_letter');
 select lives_ok($$update grant_documents set kind = 'other' where id = (select doc from fx)$$, 'other');
-select throws_ok($$update grant_documents set kind = 'reviewer_feedback' where id = (select doc from fx)$$, '23514', null,
-  'reviewer_feedback is refused until Phase 3''s Task 39 adds it (T1-b)');
 select lives_ok($$update grant_documents set kind = 'platform_export' where id = (select doc from fx)$$, 'platform_export');
 select throws_ok($$update grant_documents set kind = 'winning_application' where id = (select doc from fx)$$, '23514', null,
   'an unknown document kind is refused');
@@ -113,14 +117,15 @@ select is(has_function_privilege('authenticated', 'public.grant_writing_run_add(
           or has_function_privilege('anon', 'public.grant_writing_run_add(jsonb)', 'execute'), false,
   'neither authenticated nor anon may execute grant_writing_run_add');
 set local role service_role;
-select lives_ok($$insert into ids select 'run', grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', wx, 'application_id', 7,
+select lives_ok($$insert into ids select 'run', grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', wx, 'application_id', ax,
     'workflow', 'section_write', 'section_id', 9, 'prompt_version', 'write-1', 'model', 'claude-opus-5-5', 'input_tokens', 1200,
     'output_tokens', 800, 'cost_microcents', 2080000, 'outcome', 'ok', 'dropped', 2)) from fx$$, 'the service role adds a run');
 reset role;
 select is((select array[workflow, outcome, model, prompt_version, cost_microcents::text, dropped::text, application_id::text, section_id::text,
                         (proposal_id is null)::text, (error_code is null)::text]
            from grant_writing_runs where id = pg_temp.id('run')),
-  array['section_write', 'ok', 'claude-opus-5-5', 'write-1', '2080000', '2', '7', '9', 'true', 'true'], 'the run keeps what it was given');
+  array['section_write', 'ok', 'claude-opus-5-5', 'write-1', '2080000', '2', (select ax from fx)::text, '9', 'true', 'true'],
+  'the run keeps what it was given');
 set local role service_role;
 insert into ids select 'capped', grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', wx, 'workflow', 'plan',
   'outcome', 'cap_reached', 'error_code', 'cap_reached')) from fx;
@@ -137,6 +142,8 @@ select throws_ok($$select grant_writing_run_add(jsonb_build_object('client_id', 
     'cost_microcents', -1)) from fx$$, '23514', null, 'a negative cost is refused');
 select throws_ok($$select grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', wz, 'workflow', 'review', 'outcome', 'ok')) from fx$$,
   '23503', null, 'a workspace of another client account is refused');
+select throws_ok($$select grant_writing_run_add(jsonb_build_object('client_id', f, 'workspace_id', wx, 'application_id', ay, 'workflow', 'plan',
+    'outcome', 'ok')) from fx$$, '23503', null, 'an application of another workspace is refused');
 reset role;
 
 -- ---------------------------------------------------------------- who reads the runs: the owners and admins of the client's agency only

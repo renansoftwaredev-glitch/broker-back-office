@@ -59,9 +59,12 @@ create table public.grant_writing_runs (
   dropped int not null default 0 check (dropped >= 0), -- sentences removed because they could not be traced to a source
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  foreign key (client_id, workspace_id) references public.grant_workspaces (client_id, id) on delete cascade
+  foreign key (client_id, workspace_id) references public.grant_workspaces (client_id, id) on delete cascade,
+  -- R1: a run names only an application of its own workspace
+  foreign key (workspace_id, application_id) references public.grant_applications (workspace_id, id) on delete cascade
 );
 create index grant_writing_runs_client_workspace_idx on public.grant_writing_runs (client_id, workspace_id);
+create index grant_writing_runs_workspace_application_idx on public.grant_writing_runs (workspace_id, application_id);
 
 create trigger set_updated_at before update on public.grant_writing_runs
   for each row execute function private.set_updated_at();
@@ -75,7 +78,8 @@ create policy grant_writing_runs_select on public.grant_writing_runs for select 
 
 -- One run: p is {client_id, workspace_id, workflow, outcome, and any of application_id, proposal_id, section_id, review_id, prompt_version,
 -- model, input_tokens, output_tokens, cost_microcents, error_code, dropped}; a missing count is 0. Returns its id. 22023 for anything but an
--- object or for an unknown key (a misspelt cost would be lost); 23503 for a workspace not of that client; 23514 as the table's checks.
+-- object or for an unknown key (a misspelt cost would be lost); 23503 for a workspace not of that client or an application not of
+-- that workspace; 23514 as the table's checks.
 create function public.grant_writing_run_add(p jsonb) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
