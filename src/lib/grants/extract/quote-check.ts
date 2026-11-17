@@ -31,17 +31,18 @@ const DATE_KEYS = new Set<FactKey>(["founded_on", "project_start", "project_end"
 const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const unsep = (quote: string) => quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "");
-const numbersIn = (quote: string): number[] => [...unsep(quote).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+// Phase 4: exported for writer/draft/check.ts
+export const numbersIn = (quote: string): number[] => [...unsep(quote).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
 // a dollar key's numbers also as read with a multiplier word right after (thousand/K, million/M); other keys never use it
 const MULTIPLIER: Record<string, number> = { thousand: 1_000, k: 1_000, million: 1_000_000, m: 1_000_000 };
-const moneyIn = (quote: string): number[] =>
+export const moneyIn = (quote: string): number[] =>
   [...unsep(quote).matchAll(/(\d+(?:\.\d+)?)(?: ?(thousand|million|[km](?!-))\b)?/gi)].flatMap((m) => {
     const n = Number(m[1]);
     return m[2] ? [n, n * MULTIPLIER[m[2].toLowerCase()]!] : [n];
   });
 // the years a quote writes plus every year in a written range (2022-2024, en dash, 2022 to 2024, 2022 through 2024); both ends are
 // four-digit years 1900-2100, the end is not before the start, and the span is at most 10 years
-function yearsIn(quote: string): Set<number> {
+export function yearsIn(quote: string): Set<number> {
   const out = new Set(numbersIn(quote));
   for (const m of quote.matchAll(/(?<!\d)(\d{4})(?:\s*[-\u2013]\s*|\s+(?:to|through)\s+)(\d{4})(?!\d)/gi)) {
     const [from, to] = [Number(m[1]), Number(m[2])];
@@ -50,7 +51,7 @@ function yearsIn(quote: string): Set<number> {
   }
   return out;
 }
-function datesIn(quote: string): Set<string> {
+export function datesIn(quote: string): Set<string> {
   const text = quote.replace(/\s+/g, " ");
   const out = new Set<string>();
   const add = (y: string, m: string | number, d: string) => out.add(`${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`);

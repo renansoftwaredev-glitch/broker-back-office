@@ -3,7 +3,7 @@
 // block approval (GR105). Rules 1, 2, 5, 6 and 7 are structural: private.grant_writer_body_valid (Task 9) runs them again in every writer.
 // Rules 3 and 4 and the framing rule trace text and run here only, before every save, approval and export. The shared case table is
 // tests/fixtures/grants/writer/check-cases.json. Pure.
-import { literalIn } from "@/lib/grants/extract/quote-check";
+import { datesIn, moneyIn, numbersIn, yearsIn } from "@/lib/grants/extract/quote-check";
 import { quoteWithinLimit } from "@/lib/grants/knowledge/licence";
 import { fold } from "@/lib/grants/research/split";
 import type { Ref } from "../contract/refs";
@@ -24,15 +24,12 @@ export type CheckContext = {
   maxQuoteWords: Record<string, number | null>; // by ref key; 0 for a link_only item (P3 §7.2), null for no limit
 };
 
-// Phase 3's readers of written numbers (extract/quote-check.ts), reached through literalIn and the fact key whose test is the one needed:
-// a number as written (separators read away), an amount (also "$1.2 million", "$5k"), a date (ISO, US numeric, month names).
-const countIn = (n: number, text: string) => literalIn("employees", { count: n }, text);
-const amountIn = (cents: number, text: string) => literalIn("desired_amount", cents, text);
-const dateIn = (iso: string, text: string) => literalIn("founded_on", iso, text);
-// A year written, or inside a written range (2022-2024). No key tests a year alone, so ask average_annual_receipts, whose dollar figure
-// must also be a number the text writes: a range starts at most 10 years before the year, so one of those starts is written.
-const yearIn = (y: number, text: string) =>
-  Array.from({ length: 11 }, (_, i) => y - i).some((start) => literalIn("average_annual_receipts", { cents: start * 100, years: [y] }, text));
+// Phase 3's readers of written numbers (extract/quote-check.ts, ruling T8-a): a number as written (separators read away), an amount (also
+// "$1.2 million", "$5k"), a year written or inside a written range (2022-2024), a date (ISO, US numeric, month names).
+const countIn = (n: number, text: string) => numbersIn(text).includes(n);
+const amountIn = (cents: number, text: string) => moneyIn(text).some((n) => Math.round(n * 100) === cents);
+const yearIn = (y: number, text: string) => yearsIn(text).has(y);
+const dateIn = (iso: string, text: string) => datesIn(text).has(iso);
 // the comparison above reads numbers only, so an amount also needs money in the source, and a percentage a percentage
 const MONEY_WORD = /\$|\bdollars?\b|\bUSD\b|\bcents?\b/i;
 const PERCENT_WORD = /%|\bper ?cent\b/i;
