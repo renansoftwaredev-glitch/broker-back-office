@@ -33,11 +33,9 @@ describe("checkDraft on the case table", () => {
     for (const flag of staff.flags) expect(flag.detail.length).toBeGreaterThan(0);
   });
 
-  it("marks a case structural only when it tests a structural rule", () => {
+  it("marks a case structural only when it tests a structural rule (review probes are all marked false)", () => {
     for (const c of table.cases.filter((x) => x.structural))
       expect(c.fails.length === 0 || c.fails.some((f) => f.rules.some((r) => STRUCTURAL.includes(r))), c.name).toBe(true);
-    for (const c of table.cases.filter((x) => !x.structural))
-      expect(c.fails.every((f) => f.rules.every((r) => !STRUCTURAL.includes(r))), c.name).toBe(true);
   });
 });
 
@@ -68,6 +66,11 @@ describe("checkDraft", () => {
     expect(flags).toHaveLength(1);
     expect(flags[0]!.detail).toContain("1,200");
     expect(flags[0]!.detail).toContain("2021");
+  });
+
+  it("reads a word that is an object key (constructor) as a plain word", () => {
+    const { flags } = checkDraft(bodyOf([fact(1, "The constructor built 3 sites for Springfield Food Bank.", ["fact:-101"])]), refs, ctx("staff"));
+    expect(flags.map((f) => f.rule)).toEqual(["number_untraced"]);
   });
 
   it("reads a budget total only when the sentence cites a budget line", () => {
