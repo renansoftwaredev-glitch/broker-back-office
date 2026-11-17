@@ -243,3 +243,36 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 16: complete (57bf8367, c300a92d)
 - Ruling T17-a: Task 17 runs the project's own `scripts/grants-smoke.ts`, which loads `.env.local` itself through `process.loadEnvFile`. Its guards refuse any non-local target and any report that would hold a key-like value. The implementer must not read `.env.local`, must not change or copy that loading line, and must print no environment value. Why: the 2026-11-16 smoke run used this tool, and spec §17.6 names it. If wrong, the cost is the same exposure as that run, with no values printed.
 - Carry to Gate 18 (controller): a merge-notes item for the hosted database. Read `datcollate`, `datctype` and `datlocprovider`, then run the fold, whitespace and `[:alnum:]` boundary pgTAP cases there before relying on quote checks (T15-g, re-review of Task 15).
+- Task 17: BASE 0c9230a8; implementer a084ac691b0614a75 (sonnet).
+- Task 17 implementer: 6332b875 (DONE_WITH_CONCERNS).
+  - Tests: smoke-report 52/52; full unit 11,687 with 2 failing (the P5 baselines); typecheck and lint clean.
+  - Live smoke at 2026-11-17T06:12:25Z: 30 checks, 0 failed. 20 pass; 10 not run (Simpler and SAM keys not set). The Grants.gov check was rerun and passed. USAspending (47.084, FY2026, 100 rows), NIH R41AI188982 and NSF 2550729 all returned HTTP 200 and passed.
+- LIVE CHECK 4 (2026-11-17): the SBIR.gov API root `https://api.www.sbir.gov/` answered 200 with `{"Welcome":"The SBIR Data Backend API"}`, not the 403 seen in research. No endpoint under the root was tried. Not built either way (spec Q14).
+- LIVE CHECK 5 (2026-11-17): the Federal Audit Clearinghouse API needs a free Data.gov key, which needs a valid email, at `https://www.fac.gov/api/signup/`. The terms page was not read. Renan types the key (FAC_API_KEY) if FAC is ever used.
+- Task 17 review (sonnet): one Important finding. LIVE CHECKs 4 and 5 were in the ledger but missing from the committed smoke report. The controller added a hand-recorded section to docs/grants/smoke/2026-11-17-phase-3.md, and re-review is by the controller: the docs-only diff adds just those two findings, worded as in the ledger. Minor, parked: a second run on the same day overwrites the report file, and git keeps the history.
+- Task 17: complete (6332b875, 65bf6a2c)
+- Gate 3A (Task 18) started.
+  - Ruling G3A-a: this plan's ledger (this file) gets the gate entry, not the brief's old 2026-11-13 path, because the brief names the Phase 1-2 ledger by mistake. The full e2e runs at --workers=1 with the lock held (EN844 says the full gate runs at 1; that overrides the brief's 2). Integration runs at --maxWorkers=1 (L-1). If wrong, the gate just runs slower.
+  - Gate queries on the local DB (2026-11-17): Task 5 gate query 0; null licence_status 0 (42 items).
+  - Fixtures for USAspending (4), NIH (2) and NSF (1) all open with a `recorded:` line. pattern-set.json is synthetic and hand-counted.
+  - LIVE CHECK 1, 2, 3, 7-13 and 17 each have a ledger line.
+  - The Task 17 smoke report is committed (6332b875, 65bf6a2c).
+  - Suites (test-runner) and the milestone review (opus) are dispatched. The e2e waits for the lock, held by release-1 R10.8.
+- Gate 3A milestone review (opus): ready for 3B with fixes. No Critical; 2 Important (I-1, I-2), 9 Minor (gate-3a-review.md). Every re-created function kept its security, search_path and grants (diffed against each prior body). RLS and private-grant isolation hold, approval gating holds, the honest-number rules hold, and migrations apply in name order.
+- Ruling G3A-b: Task 18a, one dispatch like Task 13b, takes I-1, I-2 (pin test only), M-1, M-2, M-4, M-7 and M-9 (task-18a-brief.md). Why: each is small, and I-1 breaks spec §7.2. If wrong: one more hardening round.
+- Ruling G3A-c (merge order): Phase 4 drafting merges only after Tasks 32 and 43a. This covers I-2(b), I-2(c) and M-8, and is written into docs/grants/merge-notes.md "Rules to keep". Binding carries:
+  - Task 43a: the gate uses the fallback funder from program details when `grant_funder_of` finds none. It flips the "known gap until Task 43a" pgTAP case from Task 18a.
+  - Task 32: an approved `allowed` rule stops counting when its cited item is revoked, superseded or fetched again (T15-g M-7, M-8).
+  - Phase 4 is told when Renan approves sending a note. It also reads merge-notes when it merges this branch.
+- Ruling G3A-d (parked):
+  - M-3 (`public_domain_us_gov` accepted for a state or city host) moves to Task 43a as a binding carry, because state and local pages arrive in bulk there. Today only an owner or admin, attesting 17 U.S.C. 105, can record it.
+  - M-6 (a seed fixture listing holds back a real sync until 2026-12-02 on a seeded stack) is local and demo only, and goes to the backlog.
+  - M-5 is fixed by the controller: two rows in spec §4.9.
+  - The hosted collation check is written into merge-notes "Rules to keep".
+- Gate 3A suites (test-runner, 2026-11-17, before Task 18a):
+  - typecheck and lint clean.
+  - unit: 11,687 pass, 2 fail (the P5 demo-safety baselines; fail alone too).
+  - test:db: 273 files, 14,537 tests, 1 fail. grants_p3_funders #13 expects HHS descendants {2,3} but gets {2,3,853}. The Task 17 smoke run seeded the live funder us:hhs-ophs at 06:12:26Z, and its cleanup did not remove it. The test is brittle, and the defect is real; it goes to Task 18a items 8 and 9. funding_f1_hq #47 passed this run.
+  - integration at 1 worker: 1,429 pass, 1 fail. connectors-stripe-connect "a paid event that fails the same way…" timed out at 30 s, and alone it took 33.9 s.
+- Ruling G3A-e: the stripe-connect timeout is load, not grant code. This branch touches no Stripe file (only 7 added lines in test-override.ts), and the machine is running release-1's e2e gate. Rerun it alone after the gate e2e. If it still fails then, it is real and outside this branch, and goes to the owner report. If this ruling is wrong, it is an existing failure on the shared line.
+- Task 18a: BASE 65bf6a2c (uncommitted: merge-notes, spec §4.9 rows, ledger); implementer a63976a4c75ebd078 (opus).
