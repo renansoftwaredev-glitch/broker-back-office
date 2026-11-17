@@ -58,7 +58,12 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - Task 1: fix round 1 sent (resumed implementer).
 - Task 1: fix round 1/5 (2 addressed, 0 open; commits 4889c708..4f34834f); lists P3+P4, access, schema, rls pgTAP pass (94 + 112). Re-review (sonnet): I1 and T1-d ADDRESSED, no new breakage.
 - Task 1: complete (commits 7f96e42c..4f34834f, review clean).
-- Task 3: BASE (next ledger commit), implementer dispatched (opus).
+- Task 3: BASE 39bcc305, implementer dispatched (opus).
+- Task 3: implementer DONE_WITH_CONCERNS, commit 316aaefb; pgTAP inputs 51/51, rls/schema/access 150/150, unit 3/3, integration 4/4, typecheck, lint; full test:db: `grants_judgements` 25 and 27 failed, pass alone (load flake); #47 passed. Concerns: the refs equality check moved from pgTAP to the integration test (a temp table does not reach the `supabase test db` session); `grant_json_canonical` speed near 2 MB untested; seed default target is the demo funding client (integration passes `--client`); seeded applications get no events row; the GR008 guard reuses `private.grant_opportunity_origin_guard`; the take writes no audit row while it always raises GR120. Review dispatched (opus).
+- Task 3 review (opus): spec ✅ (the moved equality check accepted), quality Approved; 0 C, 0 I, 8 Minor. Only the seed path writes inputs; every key is workspace-bound; SQL walk equals `refsOf` on JS-serialized input.
+- Task 3: minor (deferred): M1 walk/hash parity relies on JS-serialized jsonb (Task 26's take must store the parsed input re-serialized); M2 size check runs after the canonical walk; M3 `fixtureSource` throws on a bad file; M4 the import guard is shallower than contract §9; M5 `superseded_by` bound to the workspace, not the application; M6 no pgTAP case pins the composite keys; M7 local-SQL runner copied from the existing seed; M8 the seed's live-data guard checks the grant's origin only.
+- Task 3: complete (commits 39bcc305..316aaefb, review clean).
+- Task 4: BASE (next ledger commit), implementer dispatched (sonnet).
 - Ruling T1-a: `platform_export` (and `reviewer_feedback`) join the database check only, never `GRANT_DOC_KINDS`, which feeds the upload form; Phase 4 uses `PLATFORM_EXPORT_KIND` from `src/lib/grants/writer/kinds.ts`. Task 22's trigger must also refuse any `platform_export` insert not made by `grant_export_store` (a person must never upload a "package made here") — cost if wrong: the Documents tab shows the raw kind until a label is added.
 
 ### Pre-flight scan (pairs that share a file or interface)
