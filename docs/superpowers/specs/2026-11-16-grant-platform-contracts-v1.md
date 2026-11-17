@@ -1,0 +1,180 @@
+# Grant platform integration contracts, version 1.0
+
+Date: 2026-11-16. Written by the Phase 5 session (branch `claude/grant-operations-p5`). Status: **proposed**. A contract becomes **agreed** when the owning sessions have acknowledged it; the acknowledgement is recorded in §10.
+
+These contracts let Phases 3, 4 and 5 be built at the same time and merged without surprises. Each contract names its owner, what it guarantees, what the other side must do, and how it is tested before the other side exists.
+
+Phase 1–2 (`2026-11-13-grant-intelligence-design.md`) and Phase 3 (`2026-11-15-grant-intelligence-phase-3-design.md` §18, the Phase 4 handoff) are existing contracts. Nothing here changes them.
+
+**Versioning.** Every contract carries a version. A change that only adds is a minor version (1.1). A change that removes, renames or tightens anything is a major version (2.0) and needs an acknowledgement from every session it touches before code relies on it. Each session records the version it builds against in its ledger.
+
+## C-1 Stage authority on `grant_applications.stage` (v1.0)
+
+Owner: shared. Each phase moves only its own stages.
+
+| From → to | Owner | Function |
+|---|---|---|
+| discovered ↔ eligibility_review ↔ client_information_needed | Phase 2 | `grant_check_save` |
+| any open stage → withdrawn | Phase 2 | `grant_application_withdraw` |
+| → strategy_in_progress → strategy_approval, and back | Phase 3 | `grant_application_stage_move` |
+| strategy_approval → drafting → internal_review → client_review (`prep_track` null or `platform`) | Phase 4 | Phase 4's functions |
+| eligibility stages → drafting → client_review (`prep_track = 'outside'`) | Phase 5 | `grant_application_outside_move` |
+| client_review ↔ ready_to_submit | Phase 5 | `grant_client_approval_record`, `grant_client_approval_revoke`, version triggers |
+| ready_to_submit ↔ submitted | Phase 5 | `grant_submission_record`; back only through a `rejected_technical` funder event |
+| submitted → awarded, declined, withdrawn | Phase 5 | `grant_outcome_record` |
+
+Guarantees:
+- No phase re-creates another phase's move function.
+- Phase 5's trigger `private.grant_ops_stage_guard` enforces only the invariants of the Phase 5 spec §5.8. It refuses a move into a strategy stage only when `prep_track = 'outside'`. Every other Phase 2, 3 or 4 move passes it unchanged.
+- Phase 4's functions treat `prep_track` null as `platform` and refuse `outside` applications. Phase 4 sets `prep_track = 'platform'` when it moves to `drafting` (one `update`, nullable column added by Phase 5; until the merge, Phase 4 may leave it null).
+
+Test before merge: Phase 5's pgTAP drives every Phase 5 move and every refusal. A pgTAP case moves `strategy_approval → drafting` with a plain `update` as the database owner to prove the guard lets other phases' moves through.
+
+## C-2 Version handoff, Phase 4 → Phase 5 (v1.0)
+
+Owner: Phase 5 (provides). Consumer: Phase 4.
+
+```ts
+// src/lib/actions/grant-versions.ts (server action; member session, then the service role for the fingerprint)
+registerVersion(input: {
+  applicationId: number;
+  grantDocumentId: number;            // a grant_documents.vault_document_id of the application's own workspace (R1)
+  source: "outside_upload" | "platform_export";
+  exportRef?: string;                 // Phase 4's export id, required when source = "platform_export"
+}): Promise<ActionResult<{ versionId: number; versionNo: number }>>
+```
+
+Database side: `public.grant_version_begin(p_application_id bigint, p_grant_document_id bigint, p_source text, p_export_ref text) returns bigint` (member, definer, audited), then `public.grant_version_fingerprint_set(p_version_id bigint, p_fingerprint text, p_byte_size int)` (service role only).
+
+Phase 4 must:
+- Store each export as a workspace document (vault plus `grant_documents`, company-bound) before calling `registerVersion`.
+- Call it when the application reaches `client_review`, once per export the client will see.
+- Never write `grant_application_versions` directly.
+
+Phase 5 guarantees:
+- A new version supersedes older ones; approvals of older versions stop counting; an application at `ready_to_submit` goes back to `client_review`.
+- Approval, submission and outcome work the same for both sources.
+- `export_ref` stays text until the bridge task adds a foreign key to Phase 4's export table, named by Phase 4.
+
+Test before merge: a seed-only fixture, `tests/fixtures/grants/phase4/export.json`, written by `scripts/seed-grants-ops.ts` under `app.grants_seed = 'on'`, registers a `platform_export` version on a fixture application with `test_data = true`. The e2e journey and pgTAP use it. A fixture version is never counted in analytics and always shows "Test data".
+
+## C-3 Phase 5 read model for other phases (v1.0)
+
+Owner: Phase 5. Consumers: Phase 3's guide (after merge), any dashboard.
+
+```ts
+// src/lib/grants/ops/contract.ts
+export const OPS_CONTRACT_VERSION = "1.0";
+
+export type OpsSnapshot = {
+  applicationId: number;
+  lead: { userId: string; name: string } | null;
+  prepTrack: "platform" | "outside" | null;
+  milestones: { id: number; kind: MilestoneKind; dueAt: string; dueTz: string; done: boolean; assigneeId: string | null }[];
+  checklist: { required: number; ready: number; missing: number; expiring: number };
+  currentVersion: { id: number; versionNo: number; status: VersionStatus; fingerprint: string | null } | null;
+  approval: { state: "none" | "waiting" | "approved" | "changes_requested"; approvalId: number | null };
+  submission: { id: number; submittedAt: string; onTime: boolean | null } | null;
+  outcome: { decision: "awarded" | "declined" | "withdrawn"; decidedOn: string; amountAwardedCents: number | null } | null;
+  closedOutOn: string | null;
+  testData: boolean;
+};
+
+export type OpsStep = {
+  key: OpsStepKey;              // "choose_lead" | "plan_dates" | "build_checklist" | "register_version" | "approve_inside"
+                                // | "get_client_approval" | "record_submission" | "record_decision" | "add_reporting_dates" | "record_closeout"
+  title: string; why: string;   // plain words
+  who: "you" | "ask_client" | "owner_or_admin";
+  href: string;
+  blockedBy: string | null;
+};
+
+getOpsSnapshot(db: Supabase, applicationId: number): Promise<OpsSnapshot | null>  // RLS of the caller; null when unreachable
+opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff"): OpsStep | null  // pure
+```
+
+Guarantee: adding a field is minor; removing or renaming one is major. Phase 3's `guideFor()` can append `opsNextStep()` after the strategy steps in a bridge task (C-4).
+
+## C-4 What Phase 5 takes from Phase 3 (v1.0)
+
+Owner: Phase 3 (provides). Consumer: Phase 5, in bridge tasks after Phase 3 merges. Phase 5 needs nothing from Phase 3 to work now.
+
+| Need | Phase 3 source | Until then |
+|---|---|---|
+| Checklist items from the funder's own rules | `grant_profile_items` with `part = 'submission_rule'` of the approved profile, its quote and `value.doc_kind` | Staff add items by hand with the funder's words and link. Tests use `FixtureChecklistSource` (`src/lib/grants/ops/sources/checklist-source.ts`) reading `tests/fixtures/grants/phase3/submission-rules.json`, marked test data |
+| Next steps on the application page | `guideFor()` in `src/lib/grants/guide/steps.ts` | Phase 5 shows its own "What happens next" line from `opsNextStep()` |
+| Required attachments in Application Readiness (`package`) | P3 §11.2 counts a workspace document of the right kind | Proposal to Phase 3, not required: after the merge, count an attachment as in hand when its Phase 5 checklist item is `accepted` or `waived` |
+
+The adapter:
+
+```ts
+export interface ChecklistSource {
+  readonly kind: "staff" | "funder_research" | "fixture";
+  items(db: Supabase, applicationId: number): Promise<{ title: string; kind: PackageKind; required: boolean;
+                                                       citationUrl: string | null; citationQuote: string | null }[]>;
+}
+```
+
+`funder_research` items require a citation URL and quote (database check). A `fixture` item needs the seed flag (GR008).
+
+## C-5 What Phase 5 takes from Phase 4 (v1.0)
+
+| Need | Phase 4 source | Until then |
+|---|---|---|
+| Platform-track versions | C-2 calls | The C-2 fixture |
+| `client_review` reached on the platform track | Phase 4's stage moves (C-1) | The fixture seed sets the stage on a fixture application |
+| A foreign key for `export_ref` | Phase 4's export table name and key | Text column |
+| Phase 4's internal review counted in analytics | Phase 4's review rows | Analytics count `internal_review` stage time from `grant_application_events` only |
+
+## C-6 Shared tables, closed lists and shared code (v1.0)
+
+| Object | Rule |
+|---|---|
+| `grant_applications` | Each phase adds only nullable columns under its own names. Phase 3: `latest_assessment_id`. Phase 5: `lead_user_id`, `prep_track`. Triggers are prefixed by phase (`grant_ops_` for Phase 5). |
+| Closed lists Phase 3 widens (P3 §4.9: `grant_jobs.kind`, `grant_documents.kind`, `vault_access_log.reason`, `grant_sources.coverage`, the AI step kinds, `SourceKey`) | Phase 5 adds no value to any of them. Phase 4 lists the closed lists it widens in its own spec. If two phases must widen the same list, the later migration re-adds the full union. |
+| `tasks`, `notifications`, `document_links`, `signing_*`, `retention` functions, `audit_log` | Phase 5 calls their existing functions. It adds no column, trigger or value to them. |
+| `private.grant_notify` | Called from SQL writers only, as Phases 1–3 do. |
+| Send gate, demo guard | Phase 5 adds no send path. Client-facing mail goes only through the signing system and the document link, which already pass them. |
+| `src/lib/nav.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/actions/common.ts` (`CODE_MESSAGES`), `supabase/tests/rls.test.sql` and `schema.test.sql` table lists | Each phase appends in its own block, headed by a comment `-- Phase N` or `// Phase N`. A merge keeps every block. |
+| `src/lib/database.types.ts` | Regenerated with `npm run gen:types` after each merge. Never hand-merged. |
+
+## C-7 Ranges and machine use (v1.0)
+
+| Item | Phase 3 | Phase 4 | Phase 5 |
+|---|---|---|---|
+| Migration timestamps | `20261115NNNNNN` | `20261117NNNNNN` (proposed) | `20261120NNNNNN` (task × 100, fix round + 10) |
+| Error codes | GR029 to GR399 | GR400 to GR499 (proposed) | GR500 to GR599 |
+| pgTAP files | `grants_p3_*` | `grants_p4_*` (proposed) | `grants_p5_*` |
+| Supabase ports | 583xx | to be named by Phase 4 | 603xx |
+| App port | 3580 | to be named by Phase 4 | 3600 |
+| Docker project id | `AI_CRM_Platform_Grants` | to be named by Phase 4 | `AI_CRM_Platform_GrantOps` |
+
+Machine rules for every phase: the machine-wide lock `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\e2e.lock` serializes full e2e runs, `supabase start`, `test:db` and `test:int`. Targeted e2e runs with 1 worker and no lock. Integration never runs beside e2e. A failure is rerun alone; passing alone means a load flake.
+
+Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last and depend only on Phase 1–2 objects. Bridge migrations that touch Phase 3 or 4 objects are written after those phases merge.
+
+## C-8 Test data (v1.0)
+
+- `test_data` on every Phase 5 row is computed by the writer from the grant's `data_origin`. No caller passes it.
+- Fixture rows for unfinished interfaces (C-2, C-4) are written only by seed scripts with `app.grants_seed = 'on'` (GR008).
+- A test-data application may take the outside track at NEEDS VERIFICATION, because fixture grants can never be ELIGIBLE (GR047). A live one needs ELIGIBLE. Every row it creates is test data.
+- Screens show `TestDataNote` on every test-data row. Analytics exclude test data and say how many rows were left out.
+- A test-data approval, submission or outcome is never shown as real. Words on those rows start with "Test data:".
+
+## C-9 Audit and errors (v1.0)
+
+- Every Phase 5 writer writes `audit_log` through `private.audit` with ids and codes only. Labels are listed in the Phase 5 spec §8.
+- Every Phase 5 error code has words in `CODE_MESSAGES` and a row in the error-code test.
+
+## 10. Acknowledgements
+
+| Contract | Phase 3 | Phase 4 |
+|---|---|---|
+| C-1 | pending | pending |
+| C-2 | n/a | pending |
+| C-3 | pending | n/a |
+| C-4 | pending | n/a |
+| C-5 | n/a | pending |
+| C-6 | pending | pending |
+| C-7 | pending | pending |
+| C-8 | pending | pending |
