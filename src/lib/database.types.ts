@@ -2249,6 +2249,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_package_items": {
+                  Row: {
+                    "accepted_at": string | null,"accepted_by": string | null,"application_id": number,"citation_quote": string | null,"citation_url": string | null,"client_id": number,"created_at": string,"created_by": string | null,"grant_document_id": number | null,"id": number,"kind": string,"request_link_id": number | null,"required": boolean,"source": string,"test_data": boolean,"title": string,"updated_at": string,"waived_by": string | null,"waived_note": string | null,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "accepted_at"?: string | null,"accepted_by"?: string | null,"application_id": number,"citation_quote"?: string | null,"citation_url"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"grant_document_id"?: number | null,"id"?: never,"kind": string,"request_link_id"?: number | null,"required": boolean,"source": string,"test_data": boolean,"title": string,"updated_at"?: string,"waived_by"?: string | null,"waived_note"?: string | null,"workspace_id": number
+                  }
+                  Update: {
+                    "accepted_at"?: string | null,"accepted_by"?: string | null,"application_id"?: number,"citation_quote"?: string | null,"citation_url"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"grant_document_id"?: number | null,"id"?: never,"kind"?: string,"request_link_id"?: number | null,"required"?: boolean,"source"?: string,"test_data"?: boolean,"title"?: string,"updated_at"?: string,"waived_by"?: string | null,"waived_note"?: string | null,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_package_items_client_id_request_link_id_fkey"
+      columns: ["client_id","request_link_id"]
+isOneToOne: false
+      referencedRelation: "document_links"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_package_items_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_package_items_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_package_items_workspace_id_grant_document_id_fkey"
+      columns: ["workspace_id","grant_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    }
+                  ]
                 },"grant_requirement_reviews": {
                   Row: {
                     "approved_at": string | null,"approved_by": string | null,"content_hash": string,"created_at": string,"deadline_at": string | null,"deadline_citation": Json | null,"deadline_tz": string | null,"eligibility_text_resolved": boolean,"id": number,"missing_sources": NonNullable<Json>,"no_requirement": NonNullable<Json>,"opportunity_id": number,"outcome": string,"outcome_note": string | null,"owner_agency_id": number,"reviewed_at": string | null,"reviewed_by": string | null,"sentences": NonNullable<Json>,"sources_read": NonNullable<Json>,"updated_at": string
@@ -6298,6 +6336,21 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: {
               "changed": (string)[],"created": boolean,"id": number
             }[]
+                           },
+"grant_package_item_accept":
+{ Args: { "p_item_id": number }; Returns: undefined
+                           },
+"grant_package_item_add":
+{ Args: { "p_application_id": number,"p_citation_quote"?: string,"p_citation_url"?: string,"p_kind": string,"p_required": boolean,"p_title": string }; Returns: number
+                           },
+"grant_package_item_set":
+{ Args: { "p_grant_document_id": number,"p_item_id": number }; Returns: undefined
+                           },
+"grant_package_item_waive":
+{ Args: { "p_item_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_package_request":
+{ Args: { "p_application_id": number,"p_due_at": string,"p_expires_at": string,"p_item_ids": (number)[] }; Returns: number
                            },
 "grant_recheck_fanout":
 { Args: { "p_opportunity_id": number }; Returns: number

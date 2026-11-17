@@ -195,6 +195,11 @@ const ALLOWED = [
   // the live tools, ai_usage_add) and the setup's knowledge pages (DS-3, DS-4)
   "src/lib/demo/**",
   "src/lib/actions/demo-*.ts",
+  // Phase 5
+  // Grants Phase 5 Task 3 (ruling T3-a, as Task 84c): "Ask the client" makes the link with the member's own session (grant_package_request
+  // checks the reach and calls document_link_create); only then is its token issued, through scopedDb, with document_link_issue_token
+  // (issueDocumentLink)
+  "src/lib/actions/grant-checklist.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

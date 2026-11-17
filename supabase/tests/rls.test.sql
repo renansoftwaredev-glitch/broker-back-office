@@ -387,6 +387,10 @@ insert into grant_eligibility_findings (workspace_id, check_id, kind, outcome, s
 insert into grant_milestones (client_id, workspace_id, application_id, task_id, kind, due_tz, test_data)
   select distinct on (a.client_id) a.client_id, a.workspace_id, a.id, t.id, 'internal', 'UTC', false
   from grant_applications a join tasks t on t.client_id = a.client_id order by a.client_id, a.id, t.id;
+-- Task 3: a checklist item on each client's first application (written by the grant_package_* functions only)
+insert into grant_package_items (client_id, workspace_id, application_id, title, kind, required, source, test_data)
+  select distinct on (a.client_id) a.client_id, a.workspace_id, a.id, 'Budget', 'budget', true, 'staff', false
+  from grant_applications a order by a.client_id, a.id;
 
 create temp table fx as
 select
@@ -728,6 +732,7 @@ select is(
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  -- Phase 5
                                  'grant_milestones', -- Task 2: written by grant_milestone_add and grant_milestone_plan only
+                                 'grant_package_items', -- Task 3: written by the grant_package_* functions only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

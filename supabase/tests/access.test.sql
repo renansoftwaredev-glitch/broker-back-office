@@ -356,6 +356,10 @@ insert into grant_eligibility_checks (client_id, workspace_id, application_id, o
 insert into grant_milestones (client_id, workspace_id, application_id, task_id, kind, due_tz, test_data)
   select distinct on (a.client_id) a.client_id, a.workspace_id, a.id, t.id, 'internal', 'UTC', false
   from grant_applications a join tasks t on t.client_id = a.client_id order by a.client_id, a.id, t.id;
+-- Task 3: a checklist item on each client's first application (written by the grant_package_* functions only)
+insert into grant_package_items (client_id, workspace_id, application_id, title, kind, required, source, test_data)
+  select distinct on (a.client_id) a.client_id, a.workspace_id, a.id, 'Budget', 'budget', true, 'staff', false
+  from grant_applications a order by a.client_id, a.id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
