@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { approvalStatement } from "@/lib/grants/ops/approval";
 import type { ApprovalMethod, VersionStatus } from "@/lib/grants/ops/contract";
 import { fingerprintStoredObject } from "@/lib/grants/ops/fingerprint";
 import { FILE_NOT_CHECKED } from "@/lib/grants/ops/words";
@@ -11,19 +12,21 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { checkPath } from "@/lib/vault/server";
 import { attempt, begin, blankText, CODE_MESSAGES, dbFailure, fail, invalid, optionalText, recordId, requiredText, timeZone, type Supabase } from "./common";
 import type { ActionResult } from "./result";
+import { sendForSignature } from "./signing";
 
 // Grant platform Phase 5 (spec §5.4, §5.5, §5.9, §9.6 to §9.8, D5-3, D5-6; contract C-2): an application's versions. Registering one is the
 // member's own grant_version_begin (reach, the workspace's document, the next number, older versions superseded); only then does the service
 // role read that document's stored object for its client (scopedDb, checkPath), hash it, discard it and record the hash
 // (grant_version_fingerprint_set). A version still being checked is checked again by checkVersionFile and before every approval (ruling T4-b),
 // so "try again" retries. Owners and admins approve a version inside the agency; staff, owners and admins withdraw one, and record or revoke
-// the client's written decision on it (grant_client_approval_record and _revoke decide every rule). Each refusal is said in the house words,
-// read by its code, never by the message text.
+// the client's written decision on it, or send it for the CRM's e-signature and record it once signed (Task 8) (grant_client_approval_record
+// and _revoke decide every rule). Each refusal is said in the house words, read by its code, never by the message text.
 
 const APPLICATION_NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
 const VERSION_NOT_FOUND = "This version was not found. Open the application again.";
 const APPROVAL_NOT_FOUND = "This approval was not found. Open the application again.";
 const WITHDRAWN = "This version was withdrawn. Use the newest version.";
+const NOT_AT_REVIEW = "This version cannot take the client's decision now. If an approval is in force, revoke it first; otherwise open the application again to see its stage.";
 // P0002 from changes requested: the lead's task goes on the workspace's primary contact (as the milestones)
 const NO_PRIMARY_CONTACT = "This customer has no primary contact, and the task for the changes goes on that contact. Choose one on the customer's workspace first.";
 
@@ -249,8 +252,131 @@ export async function recordClientApproval(input: z.input<typeof recordSchema>):
       });
     }
     // the schema checked the input: what is left is the version withdrawn or the application not at client review
-    if (error?.code === "22023") throw fail("This version cannot take the client's decision now. If an approval is in force, revoke it first; otherwise open the application again to see its stage.");
+    if (error?.code === "22023") throw fail(NOT_AT_REVIEW);
     if (error) throw dbFailure(error, "record the client's decision");
+    refresh();
+    return { ok: true, data: { approvalId } };
+  });
+}
+
+// ---------------------------------------------------------------- the CRM's e-signature (Task 8)
+
+// Spec §8: signing requests are client-wide, so the title names no grant or company (the statement inside does).
+const APPROVAL_TITLE = "Grant application approval";
+const NO_PAGES =
+  "The approval names how many pages the file has, and this file's pages have not been counted yet. Have its text read on the customer's Documents tab first, or record the client's signed form or saved email instead.";
+const NOT_THIS_REQUEST = "Choose the signing request sent for this version's approval.";
+
+const signatureSchema = z.object({
+  versionId: recordId(),
+  approverContactId: recordId("Choose the person who approves"),
+  expiresDays: z.int("Use 1 to 60 days").min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days"),
+});
+
+// Sends the approval statement of a version approved inside the agency (approval.ts, every placeholder filled) to the approver for
+// e-signature (spec §5.5): a written document titled APPROVAL_TITLE through the signing system's own send, unchanged (sendForSignature: the
+// vault's path, signing_create, the email through the send gate and its demo checks, the signing system's reminders). Refused before anything
+// is sent: GR504 superseded, WITHDRAWN, GR518 not approved inside the agency, NOT_AT_REVIEW, GR513 INELIGIBLE, GR507 an approver who is not a
+// contact at the customer's company, NO_PAGES when the file's pages are not counted. The signing system's own refusals (no email account, a
+// contact with no email address, the funding copy rules) come back in its words.
+export async function sendApprovalForSignature(input: { versionId: number; approverContactId: number; expiresDays: number }): Promise<ActionResult<{ signingRequestId: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(signatureSchema, input);
+    const { data: version, error } = await supabase
+      .from("grant_application_versions")
+      .select("client_id, workspace_id, application_id, version_no, status, fingerprint, file_name, grant_document_id")
+      .eq("id", data.versionId)
+      .maybeSingle();
+    if (error) throw dbFailure(error, "read the version");
+    if (!version) throw fail(VERSION_NOT_FOUND);
+    await requireModule(version.client_id, "grant_desk");
+    if (version.status === "superseded") throw fail(CODE_MESSAGES.GR504!);
+    if (version.status === "withdrawn") throw fail(WITHDRAWN);
+    if (version.status !== "internal_approved" || !version.fingerprint) throw fail(CODE_MESSAGES.GR518!);
+
+    const [app, workspace, contact, file, client] = await Promise.all([
+      supabase.from("grant_applications").select("stage, eligibility_decision, opportunity_id").eq("id", version.application_id).maybeSingle(),
+      supabase.from("grant_workspaces").select("company_id").eq("id", version.workspace_id).maybeSingle(),
+      supabase.from("contacts").select("company_id").eq("id", data.approverContactId).eq("client_id", version.client_id).maybeSingle(),
+      supabase.from("grant_documents").select("pages").eq("workspace_id", version.workspace_id).eq("vault_document_id", version.grant_document_id).maybeSingle(),
+      supabase.from("clients").select("agency_id").eq("id", version.client_id).maybeSingle(),
+    ]);
+    for (const read of [app, workspace, contact, file, client]) if (read.error) throw dbFailure(read.error, "read the application");
+    if (!app.data || !workspace.data || !client.data) throw fail(VERSION_NOT_FOUND);
+    if (app.data.stage !== "client_review") throw fail(NOT_AT_REVIEW);
+    if (app.data.eligibility_decision === "ineligible") throw fail(CODE_MESSAGES.GR513!);
+    if (!contact.data || contact.data.company_id !== workspace.data.company_id) throw fail(CODE_MESSAGES.GR507!);
+    const pages = file.data?.pages;
+    if (!pages) throw fail(NO_PAGES);
+
+    const [grant, company, agency] = await Promise.all([
+      supabase.from("grant_opportunities").select("title, funder_name").eq("id", app.data.opportunity_id).maybeSingle(),
+      supabase.from("companies").select("name").eq("id", workspace.data.company_id).eq("client_id", version.client_id).maybeSingle(),
+      supabase.from("agencies").select("name").eq("id", client.data.agency_id).maybeSingle(),
+    ]);
+    for (const read of [grant, company, agency]) if (read.error) throw dbFailure(read.error, "read the application");
+    if (!grant.data || !company.data || !agency.data) throw fail(VERSION_NOT_FOUND);
+
+    const sent = await sendForSignature({
+      client_id: version.client_id,
+      contact_id: data.approverContactId,
+      opportunity_id: null,
+      title: APPROVAL_TITLE,
+      source: "text",
+      body: approvalStatement({
+        versionNo: version.version_no,
+        funder: grant.data.funder_name?.trim() || "the funder",
+        grantTitle: grant.data.title,
+        fileName: version.file_name,
+        pages,
+        fingerprint: version.fingerprint,
+        company: company.data.name,
+        agencyName: agency.data.name,
+      }),
+      expires_in_days: data.expiresDays,
+      remind_every_days: 3, // the signing system's default [A]
+      not_excluded: true, // an approval of a grant application is not a document the e-sign exclusions name
+    });
+    if (!sent.ok) return sent;
+    refresh();
+    return { ok: true, data: { signingRequestId: sent.data.request_id } };
+  });
+}
+
+const signedSchema = z.object({ versionId: recordId(), signingRequestId: recordId("Choose the signing request") });
+
+// Records the client's approval of a version from its signed request (spec §5.5, §9.8). The approver is the request's contact, and the
+// statement they signed says they are authorized to approve it. The database decides every rule and records the name signed with and the
+// time it was signed: NOT_THIS_REQUEST for a request of another client account (23503); GR507 for one not sent to a contact at the
+// customer's company; GR506 for one not signed yet, sent before this version or not its approval statement; otherwise as recordClientApproval.
+// The time shows in the client's zone (F2).
+export async function recordSignedApproval(input: { versionId: number; signingRequestId: number }): Promise<ActionResult<{ approvalId: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(signedSchema, input);
+    const { data: version, error: readError } = await supabase.from("grant_application_versions").select("client_id").eq("id", data.versionId).maybeSingle();
+    if (readError) throw dbFailure(readError, "read the version");
+    if (!version) throw fail(VERSION_NOT_FOUND);
+    await requireModule(version.client_id, "grant_desk");
+    const [request, client] = await Promise.all([
+      supabase.from("signing_requests").select("contact_id").eq("id", data.signingRequestId).eq("client_id", version.client_id).maybeSingle(),
+      supabase.from("clients").select("timezone").eq("id", version.client_id).maybeSingle(),
+    ]);
+    for (const read of [request, client]) if (read.error) throw dbFailure(read.error, "read the signing request");
+    const { data: approvalId, error } = await supabase.rpc("grant_client_approval_record", {
+      p: {
+        version_id: data.versionId,
+        decision: "approved",
+        approver_contact_id: request.data?.contact_id ?? null, // none for a request of another client account: the database says 23503
+        authority_confirmed: true,
+        method: "e_signature",
+        signing_request_id: data.signingRequestId,
+        client_decided_tz: client.data?.timezone ?? "America/New_York",
+      },
+    });
+    if (error?.code === "42501") throw fail(VERSION_NOT_FOUND);
+    if (error?.code === "23503") throw invalid({ signingRequestId: NOT_THIS_REQUEST });
+    if (error?.code === "22023") throw fail(NOT_AT_REVIEW);
+    if (error) throw dbFailure(error, "record the client's approval"); // GR504, GR506, GR507, GR513, GR518, GR014 in their words
     refresh();
     return { ok: true, data: { approvalId } };
   });
