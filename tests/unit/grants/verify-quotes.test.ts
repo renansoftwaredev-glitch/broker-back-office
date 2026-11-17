@@ -1,0 +1,90 @@
+// Phase 3 Task 19 (spec §8): quote verification. Pure.
+import { describe, expect, it } from "vitest";
+import { citationHolds, verifyQuotes } from "@/lib/grants/research/verify-quotes";
+
+const LIMITS = { minChars: 30, minWords: 4, maxQuoteWords: null };
+const TEXT = "Intro words here. Awards are made for up to $50,000 per project and reviewers read each one. Applicants must be a small business located in Ohio. Later text.";
+const section = (text = TEXT, char_start = 28_500, pageStarts: number[] = [0]) => ({ text, char_start, pageStarts });
+const item = (quote: string, text = "Awards are small.") => ({ text, quote });
+
+describe("verifyQuotes", () => {
+  it("keeps an exact match and its offsets round-trip through citationHolds at char_start 28,500", () => {
+    const quote = "Awards are made for up to $50,000 per project and reviewers";
+    const s = section();
+    const out = verifyQuotes([item(quote)], s, LIMITS);
+    expect(out.kept).toHaveLength(1);
+    const k = out.kept[0]!;
+    expect(k.char_start).toBe(28_500 + TEXT.indexOf(quote));
+    expect(k.char_end - k.char_start).toBe(quote.length);
+    expect(k.occurrences).toBe(1);
+    expect(citationHolds(s, k)).toBe(true);
+    expect(citationHolds(s, { ...k, char_start: k.char_start + 1 })).toBe(false);
+  });
+  it("keeps a quote that differs only in case and whitespace", () => {
+    const out = verifyQuotes([item("AWARDS ARE made   for up to $50,000\nper project and reviewers")], section(), LIMITS);
+    expect(out.kept).toHaveLength(1);
+  });
+  it("reads a quote's curly quotes and an escaped less-than as the text writes them", () => {
+    const s = section('The "Program" funds firms with fewer than 10 staff, and a score < 5 is refused outright.');
+    const out = verifyQuotes([item("funds firms with fewer than 10 staff, and a score &lt; 5 is refused", "Firms under 10.")], s, LIMITS);
+    expect(out.kept).toHaveLength(1);
+    expect(verifyQuotes([item("funds firms with fewer than 10 staff, and a score \\u003c 5 is refused", "x")], s, LIMITS).kept).toHaveLength(1);
+    expect(verifyQuotes([item("The “Program” funds firms with fewer than 10 staff", "x")], s, LIMITS).kept).toHaveLength(1);
+  });
+  it("keeps a quote that spans two pages with the first page", () => {
+    const text = "Page one ends with these words and page two begins here with more words.";
+    const second = text.indexOf("page two");
+    const out = verifyQuotes([item("ends with these words and page two begins here")], section(text, 0, [0, second]), LIMITS);
+    expect(out.kept[0]!.page).toBe(1);
+    const late = verifyQuotes([item("page two begins here with more words")], section(text, 0, [0, second]), LIMITS);
+    expect(late.kept[0]!.page).toBe(2);
+  });
+  it("drops a quote that exists only when two sections are joined", () => {
+    const a = section("The funder supports rural water projects and");
+    const b = section("sewer upgrades in small towns each year.");
+    const quote = "supports rural water projects and sewer upgrades in small towns";
+    expect(verifyQuotes([item(quote)], a, LIMITS).dropped_unsupported).toBe(1);
+    expect(verifyQuotes([item(quote)], b, LIMITS).dropped_unsupported).toBe(1);
+  });
+  it("drops a claim of $500,000 whose quote says $50,000 (Review Focus 1)", () => {
+    const out = verifyQuotes([item("Awards are made for up to $50,000 per project and reviewers", "Awards reach $500,000.")], section(), LIMITS);
+    expect(out.kept).toHaveLength(0);
+    expect(out.dropped_unsupported).toBe(1);
+    expect(verifyQuotes([item("Awards are made for up to $50,000 per project and reviewers", "Awards reach $50,000.")], section(), LIMITS).kept).toHaveLength(1);
+  });
+  it("keeps a quote found twice with occurrences 2 and the first offset", () => {
+    const s = section("Each applicant must register first. Padding. Each applicant must register first.", 100);
+    const out = verifyQuotes([item("Each applicant must register first.")], s, LIMITS);
+    expect(out.kept[0]!.occurrences).toBe(2);
+    expect(out.kept[0]!.char_start).toBe(100);
+  });
+  it("finds a quote inside a window overlap at the same absolute offset in both windows", () => {
+    const full = `${"filler ".repeat(10)}the overlap holds this exact sentence about match funds ${"tail ".repeat(40)}`;
+    const cut = 60;
+    const w1 = { text: full.slice(0, 250), char_start: 0, pageStarts: [0] };
+    const w2 = { text: full.slice(cut), char_start: cut, pageStarts: [0] };
+    const quote = "the overlap holds this exact sentence about match funds";
+    const a = verifyQuotes([item(quote)], w1, LIMITS).kept[0]!;
+    const b = verifyQuotes([item(quote)], w2, LIMITS).kept[0]!;
+    expect(a.char_start).toBe(b.char_start);
+    expect(a.char_end).toBe(b.char_end);
+  });
+  it("drops a quote under 30 characters or under 4 words", () => {
+    expect(verifyQuotes([item("small business located in")], section(), LIMITS).dropped_unsupported).toBe(1); // 25 characters
+    expect(verifyQuotes([item("Applicants must be a small business")], section(), { ...LIMITS, minWords: 7 }).dropped_unsupported).toBe(1);
+    expect(verifyQuotes([item("Applicants must be a small business")], section(), { minChars: 10, minWords: 4, maxQuoteWords: null }).kept).toHaveLength(1);
+    expect(verifyQuotes([item("Applicants must be")], section(), { minChars: 10, minWords: 4, maxQuoteWords: null }).dropped_unsupported).toBe(1);
+  });
+  it("withholds and counts an item whose quote holds an SSN", () => {
+    const s = section("Send form 123-45-6789 with the application packet and keep a copy of it.");
+    const out = verifyQuotes([item("Send form 123-45-6789 with the application packet")], s, LIMITS);
+    expect(out).toMatchObject({ kept: [], withheld: 1, dropped_unsupported: 0 });
+  });
+  it("drops a 31-word quote when maxQuoteWords is 30, and keeps a 30-word one", () => {
+    const words = Array.from({ length: 31 }, (_, i) => `word${String.fromCharCode(97 + (i % 26))}${i}`);
+    const s = section(words.join(" "), 0);
+    const limits = { minChars: 30, minWords: 4, maxQuoteWords: 30 };
+    expect(verifyQuotes([item(words.join(" "))], s, limits).dropped_unsupported).toBe(1);
+    expect(verifyQuotes([item(words.slice(0, 30).join(" "))], s, limits).kept).toHaveLength(1);
+  });
+});
