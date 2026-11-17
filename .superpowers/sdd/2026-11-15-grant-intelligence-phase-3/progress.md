@@ -324,3 +324,28 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Ruling T19-c: the TS quote match also refuses a hit whose edge digit joins another digit through `,` or `.` ("500" inside "1,500"). The SQL twin `private.grant_ai_quote_in` lacks that rule, and Phase 1's `checkQuotes` (fact extraction) still matches a plain substring, with no word boundary. Both go to a batched hardening task at Gate 3B, Task 28a: one quote-match rule for SQL and TS, applied to `checkQuotes` too, with a shared case table. Why: two twins that drift are worse than one known gap, and Phase 1 facts feed eligibility. If wrong, AI-rule quotes and fact quotes keep the looser match until 28a.
 - Task 19 re-review (sonnet): all findings addressed; no new Critical or Important. The three reviewer cases are dropped (probe), and the 3 files pass 42 tests.
 - Task 19: complete (d361dedd, de2f505b)
+- Task 20: BASE cadd4314; implementer ab4a88d002edbc466 (opus), with the T19-b carries (rule for numbers and dates exactly as the quote writes them; number words checked as exact words).
+- Gate 3A e2e: lock taken 2026-11-17T09:30:05Z (line "grant-intelligence-8d6ac1 gate-3A 2026-11-17T09:30:05Z"). Full e2e at --workers=1 started at HEAD cadd4314. Task 20 implementer is running pure unit work beside it; no integration runs beside it.
+- Task 20 implementer: 3289c4b0 (DONE_WITH_CONCERNS).
+  - Tests: 4 files, 57/57; full unit 11,768 pass, 2 fail (the P5 baselines); typecheck and lint clean. RED was shown first.
+  - Concerns noted: the number-word check also counts quantifiers ("most", "one"); this is strict, the safe direction. The model never links a criterion to its parent (`parent_item_id`, `criterion_item_id` are null), so that carries to the task that approves rubric items (Task 22 or 23). Item ids and pattern ids share `builds_on`, so the Task 24 caller keeps them distinct. The reserve counts characters as tokens (a shortcut).
+- Task 20 review (opus): spec ✅; quality needs fixes. 3 Important and 11 Minor (task-20-review.md). The reserve arithmetic is exact, and the value forms match §4.4 and §8.3.
+- Ruling T20-a: fix round 1 takes I-1 to I-3 and M-1 to M-8.
+  - I-1: the extract rules list the number words that must appear in the quote.
+  - I-2: `share_pct` only when the notice states a percent of the request; a required cost share is eligibility kind `cost_share`.
+  - I-3: `escapeSource` also escapes the literal `\u003c`.
+  - M-1 to M-8 are prompt wording and test gaps. M-4 applies only if spec §4.4's parts hold it; otherwise the award facts are noted for Task 24.
+  - Why: the prompts set the quality of real results, and each fix is a word change or a test.
+- Carry to Task 24:
+  - M-9: a fully cached zero-cost batch is not refused when usage is already over the cap (spec §6.7 is read as "no new spend").
+  - Criteria-to-parent linking, so a sub-criterion's points are not counted twice.
+  - Item and pattern ids stay distinct in `builds_on`.
+- Accepted known deviation, M-10: `criterion.scored` defaults to true.
+- Carry to Task 28a, M-11: number words go in the shared quote case table, and the SQL twin gets them.
+- Task 20 fix round 1: 15f6e0cd (DONE_WITH_CONCERNS).
+  - Tests: 4 files, 66/66; full unit 11,777 pass, 2 fail (the P5 baselines); typecheck and lint clean. RED: 10 of 27 failed before the fix.
+  - PROMPT_VERSION is extract-2; support-1 and infer-1 are unchanged.
+  - Accepted: `share_pct` is left out rather than null, because `RULE_SCHEMAS.cost_share` refuses null. `min_years` stays as whole years completed. M-4 is skipped, because no §4.4 part holds award facts. The budget kind is renamed `cost_share_terms`.
+- Carry to Task 23 (support check and approval): every number in an item's `value_json` (`share_pct`, `points`, `max_employees`, `amount_cents`, page limits) must appear in its quote, read with `numbersOf`. An item whose value number is missing from the quote keeps its text, but its value becomes null for a person to fill. Why: otherwise the prompt is the only guard on the numbers that eligibility and scoring use.
+- Task 20 re-review (sonnet): all findings addressed; no new Critical or Important.
+- Task 20: complete (3289c4b0, 15f6e0cd)
