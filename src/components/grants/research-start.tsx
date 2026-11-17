@@ -7,17 +7,23 @@ import { useSubmit } from "@/components/use-submit";
 import { startFunderResearch } from "@/lib/actions/grant-research";
 import { AiLimitNotice, aiLimitWords } from "./ai-limit-notice";
 
-// What was queued, in words. An award listing read within the last 30 days is current, so it is not read again (the action leaves it out).
-function startedWords({ documents, listings }: { documents: boolean; listings: number }): string {
+// What was queued, in words, each source as far as it went (fix round 1, M4): one the platform owner has not approved is named, award records
+// too; a start cut short says what did start and that a second click finishes it. An award listing read within the last 30 days is current,
+// so it is not read again (the action leaves it out).
+export function startedWords({ documents, listings, awardsBlocked, incomplete }: { documents: boolean; listings: number; awardsBlocked: boolean; incomplete: boolean }): string {
   const parts = [
     documents && "the grant's documents are being fetched",
     listings > 0 && `the award records of ${listings} Assistance Listing${listings === 1 ? "" : "s"} are being read`,
   ].filter((p): p is string => Boolean(p));
   const said = parts.join(" and ");
-  const unapproved = documents ? "" : " The documents are not fetched: the platform owner has not approved that source yet.";
+  const blocked = [
+    !documents && " The documents are not fetched: the platform owner has not approved that source yet.",
+    awardsBlocked && " The award records are not read: the platform owner has not approved that source yet.",
+    incomplete && " The rest could not be queued: choose Research this funder again in a minute.",
+  ].filter(Boolean).join("");
   return parts.length > 0
-    ? `Research started. ${said.charAt(0).toUpperCase()}${said.slice(1)}; this page shows them as they arrive.${unapproved}`
-    : `Nothing new to read: the award records are current.${unapproved}`;
+    ? `Research started${incomplete ? " in part" : ""}. ${said.charAt(0).toUpperCase()}${said.slice(1)}; this page shows them as they arrive.${blocked}`
+    : `Nothing new to read: the award records are current.${blocked}`;
 }
 
 // "Research this funder" (spec §15.1): the page's primary action. Spending waits for a yes in a modal dialog (it traps focus, closes on Escape

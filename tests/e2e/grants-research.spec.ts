@@ -23,6 +23,10 @@ const FEW = "TEST DATA: Few Awards Grant (synthetic e2e)";
 const PREFIX = "https://www.grants.gov/e2e-research";
 const NOTICE = "TEST DATA: AI use notice (synthetic e2e)";
 const POLICY = "TEST DATA: Funder AI policy (synthetic e2e)";
+const SHORT = "TEST DATA: Short-quote notice (synthetic e2e)";
+const STORE_ONLY = "TEST DATA: Store-only agreement (synthetic e2e)";
+const SHORT_TEXT = "Applicants must disclose generative assistance tools in the project narrative.";
+const LICENCE_WORDS = "This document's licence does not let us quote these words. Quote fewer words, or choose another document.";
 const NOTICE_TEXT = "Use of AI tools. Applications that are substantially written by generative AI tools will not be accepted for the foundation's review.";
 const POLICY_TEXT = "Generative AI tools may not be used to write any part of an application to the foundation.";
 const SEEDED_DAY = "2026-11-02T12:00:00Z"; // the seed's award and listing dates
@@ -58,14 +62,17 @@ async function shots(page: Page, name: string) {
 
 const sql = (v: unknown) => `'${JSON.stringify(v).replaceAll("'", "''")}'::jsonb`;
 const idOf = (where: string) => localQuery<{ id: number }>(`select id from grant_opportunities where ${where}`)[0]!.id;
-// a document of the research grant (or of its funder) with its text stored, as a fetch saves it (the service role's writer)
-const document = (title: string, path: string, text: string, scope: "program" | "funder") => `
-  insert into public.grant_knowledge_items (scope, opportunity_id, funder_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label,
-                                            data_origin, retrieved_from)
-  values ('${scope}', ${scope === "program" ? "(select id from public.grant_opportunities where source_id = 'fixture-research-1')" : "null"},
+// a document of the research grant (or of its funder) with its text stored, as a fetch saves it (the service role's writer). `maxWords`: its
+// licence's quote limit; `storeOnly`: the agency's own agreement lets us store its text but not quote it (fix round 1, M1)
+const document = (title: string, path: string, text: string, scope: "program" | "funder", o: { maxWords?: number; storeOnly?: boolean } = {}) => `
+  insert into public.grant_knowledge_items (owner_agency_id, scope, opportunity_id, funder_id, doc_type, title, source_url, licence_status, licence_basis,
+                                            licence_reference, licence_scope, licence_expires_on, max_quote_words, evidence_label, data_origin, retrieved_from)
+  values (${o.storeOnly ? `(select agency_id from public.clients where name = '${CLIENT}')` : "null"}, '${scope}',
+          ${scope === "program" ? "(select id from public.grant_opportunities where source_id = 'fixture-research-1')" : "null"},
           ${scope === "funder" ? "(select id from public.grant_funders where funder_key = 'test:synthetic-science')" : "null"},
-          '${scope === "program" ? "notice" : "policy_guide"}', '${title}', '${PREFIX}/${path}', 'public_domain_us_gov', '17 U.S.C. 105; federal notice from www.grants.gov',
-          'verified', 'fixture', 'https://www.grants.gov');
+          '${scope === "program" ? "notice" : "policy_guide"}', '${title}', '${PREFIX}/${path}',
+          ${o.storeOnly ? "'licensed', 'A test agreement', 'Kept in a test', '{store}', '2099-01-01'" : "'public_domain_us_gov', '17 U.S.C. 105; federal notice from www.grants.gov', null, null, null"},
+          ${o.maxWords ?? "null"}, 'verified', 'fixture', 'https://www.grants.gov');
   perform public.grant_knowledge_version_save(${sql({
     url_fetched: `${PREFIX}/${path}`, http_status: 200, mime: "application/pdf", bytes: 100, raw_sha256: "a".repeat(64), text_hash: "b".repeat(64), text_status: "read", pages: 1,
     page_starts: [0], retrieved_from: "https://www.grants.gov", data_origin: "fixture", retrieved_at: "2026-11-03T15:00:00Z",
@@ -106,6 +113,8 @@ test.describe.serial("grant funder research", () => {
       })});
       ${document(NOTICE, "ai-notice.pdf", NOTICE_TEXT, "program")}
       ${document(POLICY, "funder-policy.pdf", POLICY_TEXT, "funder")}
+      ${document(SHORT, "short-notice.pdf", SHORT_TEXT, "program", { maxWords: 6 })}
+      ${document(STORE_ONLY, "store-only.pdf", NOTICE_TEXT, "program", { storeOnly: true })}
     end $$`);
     grantId = idOf("source_id = 'fixture-research-1'");
     fewId = idOf("source_id = 'e2e-research-few'");
@@ -188,7 +197,7 @@ test.describe.serial("grant funder research", () => {
     await axe(page);
   });
 
-  test("while USAspending fails, the page says since when, and the stored award records stay", async ({ page }) => {
+  test("while USAspending fails, the page says since when to owners and staff alike, and the stored award records stay", async ({ page }) => {
     superuser("update grant_sources set status = 'failing', status_reason = null, last_error_code = 'http_503', last_success_at = '2026-11-10T17:00:00Z' where key = 'usaspending'");
     try {
       await loginWithMfa(page, owner);
@@ -197,6 +206,11 @@ test.describe.serial("grant funder research", () => {
       await expect(awards.getByRole("note").filter({ hasText: "could not be refreshed" })).toHaveText("Award records from USAspending could not be refreshed since Nov 10, 2026.");
       await expect(awards.getByRole("region", { name: /^Awards under/ }).getByRole("listitem")).toHaveCount(12);
       await axe(page);
+      // fix round 1 (M2): staff read it too, through grant_source_state (its state and last success only)
+      await loginWithMfa(page, s1);
+      await open(page, research(grantId));
+      await expect(page.getByRole("region", { name: "Award records" }).getByRole("note").filter({ hasText: "could not be refreshed" }))
+        .toHaveText("Award records from USAspending could not be refreshed since Nov 10, 2026.");
     } finally {
       superuser(`update grant_sources s set (${SOURCE_STATE}) = (select ${SOURCE_STATE} from jsonb_populate_record(null::grant_sources, ${sql(usaBefore)}))
                  where s.key = 'usaspending'`);
@@ -228,6 +242,8 @@ test.describe.serial("grant funder research", () => {
       { kind: "fetch_official_document", payload: { opportunity_id: grantId } },
       { kind: "sync_awards", payload: { listing: "47.084", phase: "list", n: 0 } },
     ]);
+    // fix round 1 (M7): gone at once, so no other spec's worker run takes them (USAspending's address here is a port where nothing listens)
+    superuser(`delete from public.grant_jobs where client_id = ${clientId}`);
     await axe(page);
     superuser(`update grant_award_listings set detail_done_at = '${SEEDED_DAY}' where listing = '47.084' and data_origin = 'fixture'`);
   });
@@ -241,9 +257,17 @@ test.describe.serial("grant funder research", () => {
     const panel = staff.getByRole("region", { name: "Rule on AI-written text" });
     await panel.locator("summary", { hasText: "Record this funder's AI rule" }).click();
     const form = panel.getByRole("form", { name: "Record this funder's AI rule" });
-    await form.getByRole("combobox", { name: "The official document that says it" }).selectOption({ label: NOTICE });
-    await form.getByRole("radio", { name: /^No substantial AI-written text/ }).check();
+    const documents = form.getByRole("combobox", { name: "The official document that says it" });
+    await expect(documents.getByRole("option", { name: STORE_ONLY })).toHaveCount(0); // fix round 1 (M1): its licence forbids quoting, so it is not offered
     const quote = form.getByRole("textbox", { name: "The sentence that says it" });
+    // a quote over the document's 6-word limit: our own words on the quote field, never "no recorded licence" (M1)
+    await documents.selectOption({ label: SHORT });
+    await form.getByRole("radio", { name: /^Allowed, with disclosure/ }).check();
+    await quote.fill(SHORT_TEXT);
+    await form.getByRole("button", { name: "Record the rule" }).click();
+    await expect(form.getByText(LICENCE_WORDS)).toBeVisible();
+    await documents.selectOption({ label: NOTICE });
+    await form.getByRole("radio", { name: /^No substantial AI-written text/ }).check();
     await quote.fill("Applications that are substantially written by generative AI tools will not be accepted for the foundation's final review.");
     await axe(staff);
     await form.getByRole("button", { name: "Record the rule" }).click();
@@ -288,8 +312,14 @@ test.describe.serial("grant funder research", () => {
     await expect(section).toContainText("No funder's rule on AI-written text is recorded yet.");
     await section.locator("summary", { hasText: "Record a funder's AI rule" }).click();
     const form = section.getByRole("form", { name: "Record a funder's AI rule" });
-    await form.getByRole("combobox", { name: "Funder" }).selectOption({ label: FUNDER });
+    const funder = form.getByRole("combobox", { name: "Funder" });
+    await funder.selectOption({ label: FUNDER });
     await form.getByRole("combobox", { name: "The official document that says it" }).selectOption({ label: POLICY });
+    await form.getByRole("radio", { name: /^Allowed The funder/ }).check();
+    // fix round 1 (M6): another funder is another set of documents, so the chosen rule is cleared
+    await funder.selectOption({ index: (await funder.getByRole("option").allTextContents()).findIndex((n) => n !== FUNDER) });
+    await funder.selectOption({ label: FUNDER });
+    await expect(form.getByRole("radio", { checked: true })).toHaveCount(0);
     await form.getByRole("radio", { name: /^AI-written text not accepted/ }).check();
     await form.getByRole("textbox", { name: "The sentence that says it" }).fill(POLICY_TEXT);
     await axe(page);

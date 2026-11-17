@@ -12,6 +12,7 @@ import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
 import { type AiUseRule, strictest } from "./research/ai-rule";
+import { citableAs } from "./research/rule-quote";
 import type { RetentionRow } from "./retention";
 import { ENDED_STAGES } from "./status";
 
@@ -748,21 +749,19 @@ export type AwardGroup = { level: "exact" | "program"; total: number; rows: Awar
 export const AWARDS_SHOWN = 20;
 const AWARD_COLUMNS = "id, recipient_name, title, amount_obligated_cents, fiscal_year, recipient_state, recipient_classes, official_url, retrieved_at, data_origin, enriched_from";
 const SOURCE_COLUMNS =
-  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored)";
+  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored)";
 type SourceRow = {
   id: number; title: string; version_label: string | null; doc_type: string; scope: string; funder_id: number | null; source_url: string | null; licence_status: string;
-  reviewed_at: string | null; revoked_at: string | null; superseded_by: number | null; evidence_label: string; last_checked_at: string | null; last_check_code: string | null;
+  licence_scope: string[] | null; licence_expires_on: string | null; reviewed_at: string | null; revoked_at: string | null; superseded_by: number | null; evidence_label: string; last_checked_at: string | null; last_check_code: string | null;
   data_origin: string; version: { retrieved_at: string; text_stored: boolean } | { retrieved_at: string; text_stored: boolean }[] | null;
 };
-// what a rule may cite, as private.grant_ai_rule_cite takes it: not replaced, revoked, excluded, a sample or reported; link-only by an attested
-// quote; any other once its text is stored
-const sourceView = (i: SourceRow): ResearchSource => {
+// what a rule may cite it for: citableAs, the writer's own rule (fix round 1, M1: never a document whose licence forbids quoting)
+const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10)): ResearchSource => {
   const version = one(i.version);
-  const usable = i.superseded_by === null && i.revoked_at === null && i.licence_status !== "excluded" && i.doc_type !== "sample_application" && i.evidence_label !== "reported";
   return {
     id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, funderLevel: i.scope !== "program", sourceUrl: i.source_url ?? "", licenceStatus: i.licence_status,
     reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
-    citable: !usable ? null : i.licence_status === "link_only" ? "link_only" : version?.text_stored ? "text" : null,
+    citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today),
   };
 };
 
@@ -771,7 +770,7 @@ const sourceView = (i: SourceRow): ResearchSource => {
 //  * its award records by match level (each award one row: a link is exact or program, never both), newest first, AWARDS_SHOWN of each with
 //    the count; the patterns computePatterns writes from the numbers SQL computed over every linked award (none under PATTERN_MIN_AWARDS);
 //    "as of" the oldest finished pass of its listings (grant_award_pattern_numbers' own as_of); USAspending failing, with its last success
-//    (grant_sources: owners and admins only, so staff get no notice);
+//    (grant_source_state: those two values only, for every member, staff included: fix round 1, M2);
 //  * the documents read: the grant's own and its funders' (shared or the agency's), each with its licence, retrieval and last check;
 //  * the AI rules that bind it for the agency (loadAiRules); whether the caller is the platform owner; whether SAM.gov's key is set.
 export async function loadResearchPage(supabase: Supabase, clientId: number, opportunityId: number) {
@@ -805,7 +804,7 @@ export async function loadResearchPage(supabase: Supabase, clientId: number, opp
     grant.assistance_listings.length > 0
       ? supabase.from("grant_award_listings").select("listing, detail_done_at").in("listing", grant.assistance_listings).then((r) => rows(r, "load the award listings"))
       : [],
-    supabase.from("grant_sources").select("status, last_success_at").eq("key", "usaspending").maybeSingle().then((r) => row(r, "load the award source")),
+    supabase.rpc("grant_source_state", { p_key: "usaspending" }).maybeSingle().then((r) => row(r, "load the award source's state")),
     supabase.from("grant_knowledge_items").select(SOURCE_COLUMNS).not("source_url", "is", null).or(mine)
       .or([`opportunity_id.eq.${grant.id}`, ...(chain.length > 0 ? [`and(scope.eq.funder,funder_id.in.(${chain.join(",")}))`] : [])].join(","))
       .order("scope", { ascending: false }).order("id").limit(100)

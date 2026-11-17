@@ -6664,6 +6664,11 @@ isOneToOne: false
               "data_origin": string,"n": number,"source_key": string
             }[]
                            },
+"grant_source_state":
+{ Args: { "p_key": string }; Returns: {
+              "last_success_at": string,"status": string
+            }[]
+                           },
 "grant_source_usable":
 { Args: { "p_key": string }; Returns: boolean
                            },

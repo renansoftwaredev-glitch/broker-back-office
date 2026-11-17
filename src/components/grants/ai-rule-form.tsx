@@ -64,7 +64,7 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
   return (
     <form ref={formRef} aria-label={name} onSubmit={(event) => void onSubmit(event)} onKeyDown={stopEnterSubmit} noValidate className="flex max-w-2xl flex-col gap-4">
       {funders && replacing === undefined && (
-        <SelectField label="Funder" id={id("funder")} value={funderId} onChange={(e) => { setFunderId(Number(e.target.value)); setDocumentId(0); }}>
+        <SelectField label="Funder" id={id("funder")} value={funderId} onChange={(e) => { setFunderId(Number(e.target.value)); setDocumentId(0); setRule(""); }}>
           {funders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
         </SelectField>
       )}
@@ -120,7 +120,7 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
           {replacing !== undefined && <TextAreaField label="Why the rule changed (required)" id={id("note")} maxLength={1000} error={err("note")} />}
           <FocusedError id={id("error")} message={error} />
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" focusableWhenDisabled disabled={busy}>{busy ? "Saving…" : replacing ? "Replace the rule" : "Record the rule"}</Button>
+            <Button type="submit" variant="outline" focusableWhenDisabled disabled={busy}>{busy ? "Saving…" : replacing ? "Replace the rule" : "Record the rule"}</Button>
             <p role="status" className="text-sm empty:sr-only">{done}</p>
           </div>
         </>
@@ -135,7 +135,7 @@ export function ApproveRule({ clientId, ruleId, label }: { clientId: number; rul
   const { busy, error, submit } = useSubmit();
   return (
     <div className="flex flex-col gap-1.5">
-      <Button type="button" size="sm" className="w-fit" focusableWhenDisabled disabled={busy} aria-label={`Approve the rule: ${label}`}
+      <Button type="button" variant="outline" size="sm" className="w-fit" focusableWhenDisabled disabled={busy} aria-label={`Approve the rule: ${label}`}
         onClick={() => void submit(() => approveAiRule({ client_id: clientId, id: ruleId }))}>
         {busy ? "Approving…" : "Approve"}
       </Button>

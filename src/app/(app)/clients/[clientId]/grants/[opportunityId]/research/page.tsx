@@ -11,13 +11,13 @@ import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { ASSISTANCE_LISTING } from "@/lib/grants/awards/normalized";
 import { loadResearchPage } from "@/lib/grants/data";
 import { plainText, sourceName } from "@/lib/grants/search";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 const getResearch = cache(async (clientId: number, opportunityId: number) => loadResearchPage(await createServerSupabase(), clientId, opportunityId));
-const LISTING = /^\d{2}\.\d{3}$/;
 
 export async function generateMetadata({ params }: PageProps<"/clients/[clientId]/grants/[opportunityId]/research">) {
   const { clientId, opportunityId } = await params;
@@ -68,7 +68,7 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
       </Section>
 
       <Section id="award-records" title="Award records">
-        <AwardRecords data={awards} listings={grant.assistance_listings.filter((l) => LISTING.test(l))} timeZone={client.timezone} samKey={page.samKey} setup={setup} />
+        <AwardRecords data={awards} listings={grant.assistance_listings.filter((l) => ASSISTANCE_LISTING.test(l))} timeZone={client.timezone} samKey={page.samKey} setup={setup} />
       </Section>
 
       <Section id="sources-read" title="Sources read">

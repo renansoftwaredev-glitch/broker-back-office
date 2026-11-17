@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { ASSISTANCE_LISTING, AWARD_REFRESH_DAYS } from "@/lib/grants/awards/normalized";
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { AI_RULES } from "@/lib/grants/research/ai-rule";
 import { pastedQuote, quoteSection } from "@/lib/grants/research/rule-quote";
@@ -23,8 +24,8 @@ const RULE_NOT_FOUND = "This AI rule was not found. Open the page again.";
 const DOCUMENT_NOT_FOUND = "Choose one of the official documents listed.";
 const NOT_ALLOWED = "This rule cannot be recorded as given. Check each field and try again.";
 const QUEUE_FAILED = "Research could not be started. Try again in a minute.";
-const LISTING = /^\d{2}\.\d{3}$/;
-const AWARD_REFRESH_DAYS = 30; // as private.grant_research_daily: a listing's awards are read again 30 days after its last pass finished
+// GR032 from a rule writer is a licence limit on a document that has a licence (carry 5), so the house words ("no recorded licence") would mislead
+const QUOTE_LICENCE = "This document's licence does not let us quote these words. Quote fewer words, or choose another document.";
 
 // The client's agency through row-level security, with the grant desk on its plan.
 async function clientAgency(supabase: Supabase, clientId: number): Promise<number> {
@@ -51,14 +52,17 @@ const startSchema = z.strictObject({ clientId: recordId(), opportunityId: record
 // "Research this funder" (spec §15.1, §15.5), after a yes in its dialog. Each source only once the platform owner approved it (an unapproved
 // one would fail and tell owners and admins every time, ruling T13-d I-1): the grant's own page and documents are registered and fetched
 // (fetch_official_document { opportunity_id }, which queues one fetch a document), and each Assistance Listing's awards are read (sync_awards,
-// list 0) unless a pass is still going or finished within AWARD_REFRESH_DAYS. Every job is the asking client's. Neither makes a model call;
-// `limitReached` says whether the client account is already at its monthly AI limit, so the person knows reading the text will wait (§6.7).
-export async function startFunderResearch(input: z.input<typeof startSchema>): Promise<ActionResult<{ documents: boolean; listings: number; limitReached: boolean }>> {
+// list 0) unless a pass is still going or finished within AWARD_REFRESH_DAYS. Every job is the asking client's. Neither makes a model call.
+// The result says what was queued: `awardsBlocked` when the grant has listings but USAspending is not approved; `incomplete` when a job failed
+// to queue after another was queued (fix round 1, M4: the person is told what started, and a second click is safe, by the dedupe keys);
+// `limitReached` whether the client account is already at its monthly AI limit, so the person knows reading the text will wait (§6.7).
+type Started = { documents: boolean; listings: number; awardsBlocked: boolean; incomplete: boolean; limitReached: boolean };
+export async function startFunderResearch(input: z.input<typeof startSchema>): Promise<ActionResult<Started>> {
   return attempt(async () => {
     const { data, supabase } = await begin(startSchema, input);
     const agencyId = await clientAgency(supabase, data.clientId);
     const grant = await clientGrant(supabase, agencyId, data.opportunityId);
-    const listings = [...new Set(grant.assistance_listings.filter((l) => LISTING.test(l)))];
+    const listings = [...new Set(grant.assistance_listings.filter((l) => ASSISTANCE_LISTING.test(l)))];
     const { data: read, error: readError } = listings.length > 0
       ? await supabase.from("grant_award_listings").select("listing, detail_done_at").in("listing", listings)
       : { data: [], error: null };
@@ -66,6 +70,7 @@ export async function startFunderResearch(input: z.input<typeof startSchema>): P
     const fresh = new Set((read ?? []).filter((l) => l.detail_done_at && Date.now() - Date.parse(l.detail_done_at) < AWARD_REFRESH_DAYS * 86_400_000).map((l) => l.listing));
 
     const admin = createAdminSupabase();
+    const started: Started = { documents: false, listings: 0, awardsBlocked: false, incomplete: false, limitReached: false };
     try {
       const usable = async (key: string) => {
         const { data: yes, error } = await admin.rpc("grant_source_usable", { p_key: key });
@@ -85,18 +90,24 @@ export async function startFunderResearch(input: z.input<typeof startSchema>): P
       const { data: facts, error: factsError } = await admin.rpc("ai_step_facts", { p_client_id: data.clientId });
       if (factsError) throw new Error(`Could not read the AI limit (database error ${factsError.code ?? "unknown"})`);
       const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
+      started.awardsBlocked = !awards && listings.length > 0;
+      started.limitReached = (limit?.used_microcents ?? 0) >= (limit?.cap_cents ?? 0) * 1_000_000;
       if (docs) {
         await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grant.id }, clientId: data.clientId, dedupeKey: `fetch_docs:${grant.id}` });
+        started.documents = true;
       }
       for (const listing of due) {
         await enqueueGrantJob(admin, { kind: "sync_awards", payload: { listing, phase: "list", n: 0 }, clientId: data.clientId, dedupeKey: `sync_awards:${listing}:list:0` });
+        started.listings += 1;
       }
       refresh();
-      return { ok: true, data: { documents: docs, listings: due.length, limitReached: (limit?.used_microcents ?? 0) >= (limit?.cap_cents ?? 0) * 1_000_000 } };
+      return { ok: true, data: started };
     } catch (cause) {
       if (cause instanceof ActionError) throw cause;
       console.error("could not start funder research", { opportunityId: grant.id, code: failureCode(cause) });
-      throw fail(QUEUE_FAILED);
+      if (!started.documents && started.listings === 0) throw fail(QUEUE_FAILED);
+      refresh();
+      return { ok: true, data: { ...started, incomplete: true } };
     }
   });
 }
@@ -132,9 +143,11 @@ async function citation(supabase: Supabase, itemId: number, quote: string, discl
   return { section_id: section, ...words };
 }
 
-// A refusal of a rule writer in the house words; a quote that is not found, or that its licence does not let us quote, on the quote's field.
+// A refusal of a rule writer in the house words; a quote that is not found (GR031), or that its licence does not let us quote (GR032, in our own
+// words), on the quote's field.
 function ruleFailure(error: { code?: string; message: string }, what: string): never {
-  if (error.code === "GR031" || error.code === "GR032") throw invalid({ quote: CODE_MESSAGES[error.code]! });
+  if (error.code === "GR031") throw invalid({ quote: CODE_MESSAGES.GR031! });
+  if (error.code === "GR032") throw invalid({ quote: QUOTE_LICENCE });
   if (error.code === "GR021") throw fail(GRANT_NOT_FOUND);
   if (error.code === "P0002") throw fail(RULE_NOT_FOUND);
   if (error.code === "22023") throw fail(NOT_ALLOWED);
