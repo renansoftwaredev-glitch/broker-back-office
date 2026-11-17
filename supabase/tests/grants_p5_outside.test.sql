@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(21);
+select plan(26);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -62,10 +62,6 @@ create function pg_temp.rec(p_id text, p jsonb default '{}') returns jsonb langu
            'applicant_codes', array['22', '23'], 'eligibility_text', 'For-profit businesses.', 'attachments', '[]'::jsonb) || p
 $$;
 grant execute on function pg_temp.rec(text, jsonb) to service_role;
-create function pg_temp.v(p_name text) returns grant_application_versions language sql stable as $$
-  select * from grant_application_versions where id = pg_temp.id(p_name) $$;
-create function pg_temp.hex(p_char text) returns text language sql immutable as $$ select repeat(p_char, 64) $$;
-grant execute on function pg_temp.hex(text) to authenticated, service_role;
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -78,13 +74,14 @@ reset role;
 select set_config('app.grants_seed', 'on', true); -- the seed scripts write test data
 set local role service_role;
 insert into ids select 'gfix', id from grant_opportunity_upsert(pg_temp.rec('gfix', '{"data_origin": "fixture", "title": "TEST DATA: Rural business grant"}'));
-insert into ids select 'gfix2', id from grant_opportunity_upsert(pg_temp.rec('gfix2', '{"data_origin": "fixture", "title": "TEST DATA: Second grant"}'));
+insert into ids select n, id from (values ('gfix2'), ('gfix3'), ('gfix4'), ('gfix5')) v (n),
+  lateral grant_opportunity_upsert(pg_temp.rec(n, '{"data_origin": "fixture", "title": "TEST DATA: Another grant"}'));
 reset role;
 select set_config('app.grants_seed', '', true);
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select n, grant_application_start(pg_temp.id('Wx'), pg_temp.id(g))
-  from (values ('app', 'g1'), ('app_nv', 'g2'), ('app_st', 'g3'), ('app_c', 'g4'), ('app_pl', 'g5'), ('app_fx', 'gfix'), ('app_fi', 'gfix2')) v (n, g);
+  from (values ('app', 'g1'), ('app_nv', 'g2'), ('app_st', 'g3'), ('app_c', 'g4'), ('app_pl', 'g5'), ('app_fx', 'gfix'), ('app_fi', 'gfix2'), ('app_ul', 'gfix3'), ('app_la', 'gfix4'), ('app_nc', 'gfix5')) v (n, g);
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 insert into ids select 'app_y', grant_application_start(pg_temp.id('Wy'), pg_temp.id('g1'));
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -107,7 +104,21 @@ select pg_temp.chk('app_st', 'eligible', 'an-older-version');
 select pg_temp.chk('app_c', 'eligible');
 select pg_temp.chk('app_pl', 'eligible');
 select pg_temp.chk('app_y', 'eligible');
-select pg_temp.chk('app_fx', 'needs_verification');
+select pg_temp.chk('app_ul', 'needs_verification');
+select pg_temp.chk('app_la', 'needs_verification');
+-- the realistic path (M2): the engine's own save puts a test-data application at client_information_needed
+create function pg_temp.save(p_app text) returns void language sql as $f$
+  select grant_check_save(pg_temp.id(p_app), jsonb_build_object('decision', 'needs_verification', 'reasons', '["not_reviewed"]'::jsonb,
+    'opportunity_status', 'open', 'readiness', 'on_track', 'days_left', 100, 'requirement_review_id', null, 'opportunity_hash', 'h',
+    'facts_used', '[]'::jsonb, 'engine_version', 'grants-eligibility-1', 'trigger', 'manual', 'checked_by', null, 'checked_at', now(),
+    'findings', '[]'::jsonb, 'what_changed', 'checked'))
+$f$;
+grant execute on function pg_temp.save(text) to service_role;
+set local role service_role;
+select pg_temp.save('app_fx');
+reset role;
+update grant_applications set lead_user_id = '77777777-7777-7777-7777-777777777777' where id = pg_temp.id('app_ul'); -- a lead who reaches nothing here
+update grant_applications set lead_user_id = '33333333-3333-3333-3333-333333333333' where id = pg_temp.id('app_la'); -- the admin who starts it
 select pg_temp.chk('app_fi', 'ineligible');
 update grant_applications set prep_track = 'platform' where id = pg_temp.id('app_pl');
 update grant_opportunities set source_status = 'closed' where id = pg_temp.id('g4');
@@ -138,6 +149,10 @@ select throws_ok($$select grant_application_outside_move(pg_temp.id('app_pl'), '
 select throws_ok($$select grant_application_outside_move(pg_temp.id('app'), 'client_review', 'The customer prepares the file by hand.')$$, '22023', null,
   'a target other than drafting is refused (the internal approval makes the later move)');
 select throws_ok($$select grant_application_outside_move(pg_temp.id('app'), 'drafting', 'short')$$, '22023', null, 'a note needs 10 characters');
+select throws_ok($$select grant_application_outside_move(pg_temp.id('app_nc'), 'drafting', 'The customer prepares the file by hand.')$$, 'GR513', null,
+  'an application with no check saved cannot start, live or test data (GR513)');
+select throws_ok($$select grant_application_outside_move(pg_temp.id('app'), 'drafting', 'The owner SSN is 123-45-6789 for this file.')$$, 'CR020', null,
+  'a sensitive number in the note is refused (CR020)');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_application_outside_move(pg_temp.id('app'), 'drafting', 'The customer prepares the file by hand.')$$, 'GR004', null,
   'assigned staff cannot start it (GR004)');
@@ -171,12 +186,19 @@ select throws_ok($$select grant_application_outside_move(pg_temp.id('app'), 'dra
   'it starts once');
 select lives_ok($$select grant_application_outside_move(pg_temp.id('app_fx'), 'drafting', 'The customer prepares the file by hand.')$$,
   'a test-data application at NEEDS VERIFICATION starts');
+select lives_ok($$select grant_application_outside_move(pg_temp.id('app_ul'), 'drafting', 'The customer prepares the file by hand.')$$,
+  'an application whose lead no longer works on this customer starts');
+select lives_ok($$select grant_application_outside_move(pg_temp.id('app_la'), 'drafting', 'The customer prepares the file by hand.')$$,
+  'an application the lead starts themselves starts');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'vf', grant_version_begin(pg_temp.id('app_fx'), pg_temp.id('d_one'), 'outside_upload', null);
 reset role;
 select is((select row(a.stage, a.prep_track, v.test_data)::text from grant_applications a, grant_application_versions v
            where a.id = pg_temp.id('app_fx') and v.id = pg_temp.id('vf')), row('drafting', 'outside', true)::text,
   'and its next Phase 5 rows are test data (C-8)');
+select is((select count(*) from notifications where engine_key like 'gops:outside:' || pg_temp.id('app_ul') || ':%'
+                                                 or engine_key like 'gops:outside:' || pg_temp.id('app_la') || ':%'), 0::bigint,
+  'a lead who reaches nothing here is not told (T1-a), nor a lead who made the move themselves');
 select is(array[has_function_privilege('anon', 'public.grant_application_outside_move(bigint, text, text)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_application_outside_move(bigint, text, text)', 'execute')],
   array[false, true], 'members call it; anonymous callers do not');
