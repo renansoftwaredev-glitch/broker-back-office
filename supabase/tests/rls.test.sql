@@ -397,6 +397,11 @@ insert into grant_award_links (award_id, opportunity_id, match_level)
 insert into grant_award_listings (listing, data_origin, retrieved_from) values ('00.001', 'live', 'https://api.usaspending.gov');
 -- Phase 4 Task 1: a writing run in each workspace (written by grant_writing_run_add only)
 insert into grant_writing_runs (client_id, workspace_id, workflow, outcome) select client_id, id, 'plan', 'ok' from grant_workspaces;
+-- Phase 4 Task 3: a frozen input per application and a ref of it (written by grant_writer_input_seed and grant_writer_input_take only)
+insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
+  select client_id, workspace_id, id, 'writer-packet/1', 'phase3', 'live', '{}', '{}', repeat('a', 64), 'full_drafting', 'allowed' from grant_applications;
+insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind, claim_type, label, text, text_hash, usable_for)
+  select client_id, workspace_id, id, 'fact:1', 'fact', 'verified_fact', 'A fact', 'A fact', repeat('b', 64), 'fact' from grant_writer_inputs;
 
 create temp table fx as
 select
@@ -743,6 +748,7 @@ select is(
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only
+                                 'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

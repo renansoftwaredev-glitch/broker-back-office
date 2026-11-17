@@ -73,6 +73,8 @@ const CODES = [
   "grant_source.register", "grant_source.approve", // grants Phase 3 Task 3: the platform owner's source registry
   "grant_knowledge.add", "grant_knowledge.review", "grant_knowledge.exclude", "grant_knowledge.revoke", // grants Phase 3 Task 5: the knowledge store
   "grant_knowledge.playbook_save", "grant_knowledge.unexclude",
+  // Phase 4 Task 3: grant_writer_input_take
+  "grant_writing.input_take",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

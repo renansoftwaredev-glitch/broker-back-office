@@ -2633,6 +2633,64 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"grant_writer_inputs": {
+                  Row: {
+                    "ai_rule": string,"ai_rule_id": number | null,"ai_scope": string,"application_id": number,"client_id": number,"contract_version": string,"created_at": string,"data_origin": string,"id": number,"origin": string,"packet": NonNullable<Json>,"packet_hash": string,"superseded_at": string | null,"superseded_by": number | null,"taken_at": string,"taken_by": string | null,"updated_at": string,"versions": NonNullable<Json>,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "ai_rule": string,"ai_rule_id"?: number | null,"ai_scope": string,"application_id": number,"client_id": number,"contract_version": string,"created_at"?: string,"data_origin": string,"id"?: never,"origin": string,"packet": NonNullable<Json>,"packet_hash": string,"superseded_at"?: string | null,"superseded_by"?: number | null,"taken_at"?: string,"taken_by"?: string | null,"updated_at"?: string,"versions": NonNullable<Json>,"workspace_id": number
+                  }
+                  Update: {
+                    "ai_rule"?: string,"ai_rule_id"?: number | null,"ai_scope"?: string,"application_id"?: number,"client_id"?: number,"contract_version"?: string,"created_at"?: string,"data_origin"?: string,"id"?: never,"origin"?: string,"packet"?: NonNullable<Json>,"packet_hash"?: string,"superseded_at"?: string | null,"superseded_by"?: number | null,"taken_at"?: string,"taken_by"?: string | null,"updated_at"?: string,"versions"?: NonNullable<Json>,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_writer_inputs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_writer_inputs_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_writer_inputs_workspace_id_superseded_by_fkey"
+      columns: ["workspace_id","superseded_by"]
+isOneToOne: false
+      referencedRelation: "grant_writer_inputs"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
+                },"grant_writer_refs": {
+                  Row: {
+                    "claim_type": string,"client_id": number,"created_at": string,"id": number,"input_id": number,"kind": string,"label": string,"ref_key": string,"text": string,"text_hash": string,"updated_at": string,"usable_for": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "claim_type": string,"client_id": number,"created_at"?: string,"id"?: never,"input_id": number,"kind": string,"label": string,"ref_key": string,"text": string,"text_hash": string,"updated_at"?: string,"usable_for": string,"workspace_id": number
+                  }
+                  Update: {
+                    "claim_type"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"input_id"?: number,"kind"?: string,"label"?: string,"ref_key"?: string,"text"?: string,"text_hash"?: string,"updated_at"?: string,"usable_for"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_writer_refs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_writer_refs_workspace_id_input_id_fkey"
+      columns: ["workspace_id","input_id"]
+isOneToOne: false
+      referencedRelation: "grant_writer_inputs"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_writing_runs": {
                   Row: {
                     "application_id": number | null,"client_id": number,"cost_microcents": number,"created_at": string,"dropped": number,"error_code": string | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"prompt_version": string | null,"proposal_id": number | null,"review_id": number | null,"section_id": number | null,"updated_at": string,"workflow": string,"workspace_id": number
@@ -6643,6 +6701,12 @@ isOneToOne: false
                            },
 "grant_workspace_unarchive":
 { Args: { "p_workspace_id": number }; Returns: undefined
+                           },
+"grant_writer_input_seed":
+{ Args: { "p_application_id": number,"p_input": Json }; Returns: number
+                           },
+"grant_writer_input_take":
+{ Args: { "p_application_id": number,"p_input": Json }; Returns: number
                            },
 "grant_writing_run_add":
 { Args: { "p": Json }; Returns: number
