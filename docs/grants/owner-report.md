@@ -8,6 +8,8 @@ Phases 1 and 2 are built, reviewed and fixed. Two independent reviews of the who
 
 A fresh reviewer then approved that last fix round (no serious findings; three small ones fixed the same night).
 
+**Phase 3 progress (updated 2026-11-17, early morning UTC).** Tasks 1 to 14 are built, and each was checked by a fresh reviewer and fixed until the reviewer approved it. I added one extra task, 13b, to batch small fixes from earlier reviews. Task 15, the AI-use rule gate, has its code and its first fix round written, and its unit tests pass. Its database tests have not run yet: the machine's shared test lock has been held by another session (release-1) since 23:37 UTC on 2026-11-16, and our runs wait for it. 42 tasks remain, 2 of them (49 and 50) held for you. The full test run of the 3A milestone happens at Task 18.
+
 Final test run of the whole CRM, 2026-11-16 (every suite, not only the grant module):
 
 | Suite | Result |
@@ -76,6 +78,15 @@ Each line: what was decided, then what it costs if it was wrong. You can overrul
 11. **Facts confirmed from a document still count for eligibility after the document is disposed of (P3-10 note).** The staff member's confirmation is the evidence. Phase 3 scores do not count such facts. If wrong: an eligibility result rests on a confirmation whose document is gone.
 12. **Incident: a `.env.local` file was loaded.** During Task 20, one builder agent ran a command that loaded the worktree's `.env.local` (local database keys and locally generated secrets). Nothing was printed. The agent reported it itself, and the rule was restated to every later builder and reviewer. Cost: none recorded.
 
+Decisions from the Phase 3 build so far (the full list, with reasons, is in the build ledger):
+
+13. **A capped award list says so.** A grant program can have thousands of award records; we fetch the 500 most recent per Assistance Listing. Every sentence built from a capped set says "the 500 most recent award records retrieved", never "all awards". If wrong: nothing is hidden, but older awards are missing from the patterns.
+14. **Masked recipients are not counted as repeat winners.** USAspending hides individual people as "Individual Recipient". Those rows are left out of the repeat-recipient count, so thousands of private people do not read as one frequent winner. If wrong: the repeat count is slightly low.
+15. **A failing shared document fetch tells the platform agency only.** When a document that belongs to no single client fails to fetch, only Trifecta's owners and admins get the notice, never other agencies. If wrong: another agency misses a notice it could not act on anyway.
+16. **An AI rule can be recorded from a link-only document only when it limits AI.** Some documents are linked but never stored (their licence does not allow it), so a quote from them cannot be checked against stored text. From such a document, staff may record "AI-written text not accepted" or "no substantial AI use", never "AI allowed". The refusal has its own message (code GR048). If wrong: an "AI allowed" rule from a link-only document needs the document stored first.
+17. **NIH small-business codes corrected.** The plan named U41 and U42 among the codes to check for SBIR and STTR. A live check showed they are research center codes, so they are not in the list. The list is R41, R42, R43, R44, U43, U44, UT1, UT2 and SB1. If wrong: nothing; the live check is recorded.
+18. **Shared work with Phases 4 and 5.** The Phase 4 (writer) and Phase 5 (agency operations) sessions each took their own migration dates and error codes so nothing overlaps: Phase 3 keeps 2026-11-15 and codes below GR100, Phase 4 has 2026-11-20 and GR100 to GR149, Phase 5 has 2026-11-25 and GR500 to GR599.
+
 ## 6. Questions only you can answer
 
 Each question has a default the build uses until you answer. Numbers follow the Phase 3 spec, §22 (the spec has no Q12 or Q16).
@@ -113,7 +124,15 @@ How Phase 3 handles it: each funder's AI rule is its own approved record, with a
 
 ## 8. Phase 3 on one page
 
-Spec: `docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md`. Plan: `docs/superpowers/plans/2026-11-15-grant-intelligence-phase-3.md` (56 tasks). Nothing in Phase 3 is built yet.
+Spec: `docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md`. Plan: `docs/superpowers/plans/2026-11-15-grant-intelligence-phase-3.md` (56 tasks). Built so far, all in milestone 3A:
+
+- Fact reading now understands money words ("$1.2 million") and year ranges.
+- A register of data sources. The platform owner approves each source's terms before any job uses it.
+- Funders, with their parent agencies (for example NIH under HHS).
+- The knowledge base. Each official document is stored with its licence recorded. The 41 seeded items wait for the platform owner's licence review. Only `.gov`, `.mil` and `.fed.us` pages are fetched. Sample applications are never fetched or stored, only linked or excluded.
+- Award records from USAspending (the record of what was awarded), with extra fields from NIH RePORTER and NSF. They link to our grants by opportunity number or Assistance Listing, and a daily schedule refreshes them for grants with an open application.
+- Award patterns. Counts, shares and amounts are computed in the database and worded by fixed sentences, for example "In the 212 award records retrieved (Assistance Listing 47.084, fiscal years 2022 to 2026), 58 had a recipient recorded as a small business."
+- In testing: each funder's AI-use rule, recorded with a quote from its official document, and the gate that refuses AI drafting when the rule forbids it or nobody has recorded one.
 
 What it adds:
 
@@ -196,3 +215,11 @@ Watch on deployment:
 - The Retention page shows no scan labels beyond 500 documents.
 - An in-kind contribution fact, so a cost-share rule met by in-kind support can be decided.
 - An agency-wide notice is filed under one client, so another client's Review count does not show it.
+
+From the Phase 3 build so far:
+
+- Funder matching for award records uses exact agency names. NIH and NSF are checked. Before relying on award links for other funders, a live check of the top agency names is needed.
+- The daily award refresh has no daily cap on calls. It runs only for grants with an open application, which keeps it small today.
+- A pattern sentence over more than 100 rows of one kind has no test yet.
+- Some award fields can be empty (title, for example), and the award screen must show that plainly.
+- Your call: the Next.js dev server printed a notice suggesting a security upgrade command. It was not run, because it changes the framework for the whole CRM.
