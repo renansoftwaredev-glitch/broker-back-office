@@ -1975,14 +1975,14 @@ isOneToOne: false
                   ]
                 },"grant_applications": {
                   Row: {
-                    "client_id": number,"created_at": string,"created_by": string | null,"eligibility_decision": string | null,"id": number,"latest_check_id": number | null,"missing_task_id": number | null,"opportunity_id": number,"prep_days": number,"stage": string,"updated_at": string,"workspace_id": number
+                    "client_id": number,"created_at": string,"created_by": string | null,"eligibility_decision": string | null,"id": number,"latest_check_id": number | null,"lead_user_id": string | null,"missing_task_id": number | null,"opportunity_id": number,"prep_days": number,"prep_track": string | null,"stage": string,"updated_at": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id": number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id": number
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"lead_user_id"?: string | null,"missing_task_id"?: number | null,"opportunity_id": number,"prep_days"?: number,"prep_track"?: string | null,"stage"?: string,"updated_at"?: string,"workspace_id": number
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id"?: number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id"?: number
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"lead_user_id"?: string | null,"missing_task_id"?: number | null,"opportunity_id"?: number,"prep_days"?: number,"prep_track"?: string | null,"stage"?: string,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -6143,6 +6143,9 @@ isOneToOne: false
                            },
 "grant_ai_run_add":
 { Args: { "p_client_id": number,"p_cost_microcents": number,"p_error_code": string,"p_grant_document_id": number,"p_input_tokens": number,"p_model": string,"p_outcome": string,"p_output_tokens": number,"p_unsupported": number,"p_withheld": number }; Returns: number
+                           },
+"grant_application_lead_set":
+{ Args: { "p_application_id": number,"p_user_id": string }; Returns: undefined
                            },
 "grant_application_start":
 { Args: { "p_opportunity_id": number,"p_prep_days"?: number,"p_workspace_id": number }; Returns: number

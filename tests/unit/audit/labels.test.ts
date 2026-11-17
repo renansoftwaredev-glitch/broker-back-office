@@ -70,6 +70,12 @@ const CODES = [
   "grant_requirement_review.save", "grant_requirement_review.approve",
   "grant_application.start", "grant_application.withdraw", // grants Task 20
   "grant_requirement_review.reopen", // grants Task 22 fix round 1 (C-1): grant_requirement_decide's rejection reopens the grant's review
+  // Phase 5 (agency operations, spec §8): every Phase 5 writer's action, added in Task 1
+  "grant_application.lead_set", "grant_application.outside_move", "grant_milestone.add", "grant_milestone.plan",
+  "grant_package_item.add", "grant_package_item.set", "grant_package_item.accept", "grant_package_item.waive", "grant_package_item.request",
+  "grant_version.begin", "grant_version.fingerprint", "grant_version.internal_approve", "grant_version.withdraw",
+  "grant_client_approval.record", "grant_client_approval.revoke", "grant_submission.record", "grant_funder_event.record",
+  "grant_outcome.record", "grant_outcome.correct", "grant_closeout.record",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

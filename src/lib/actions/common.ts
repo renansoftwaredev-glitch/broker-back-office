@@ -427,6 +427,25 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR028: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow.",
   // residual E1: grant_check_save (service role only) refuses an Eligible check the engine could not have reached
   GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
+  // Phase 5 (agency operations, spec §5.10): every code GR501 to GR518, words exactly as the spec
+  GR501: "Choose a person who works on this customer's grants.",
+  GR502: "This grant has no fixed deadline, so dates cannot be planned from it. Add each date by hand.",
+  GR503: "This file is still being checked. Try again in a minute.",
+  GR504: "A newer version replaced this one. Use the newest version.",
+  GR505: "The client must approve this exact version in writing before it can be submitted.",
+  GR506: "Attach the client's written approval: the signed form, or their email saved as a PDF.",
+  GR507: "The person approving must be a contact at this customer's company.",
+  GR508: "Enter the funder's confirmation number or attach the receipt.",
+  GR509: "This application has not been submitted yet.",
+  GR510: "Attach the funder's notice (the award or decline letter or email).",
+  GR511: "Enter the amount awarded.",
+  GR512: "This application is being prepared outside the platform, so the strategy steps do not apply.",
+  GR513: "This customer must be eligible for the grant as it is now before writing starts. Check eligibility again.",
+  GR514: "The approver must confirm they can approve for the company.",
+  GR515: "Only a signed form, a saved email or an e-signature counts as approval.",
+  GR516: "Some required documents are not ready. Add a note saying why it can go ahead anyway.",
+  GR517: "A closeout needs the award recorded first.",
+  GR518: "Approve this version inside the agency first.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

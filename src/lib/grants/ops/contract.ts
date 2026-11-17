@@ -1,0 +1,55 @@
+// Grant platform Phase 5: the read model other phases use (contract C-3, v1.0) and the closed lists of spec §5.2 to §5.7. Adding a field
+// is a minor change; removing or renaming one is a major one.
+
+export const OPS_CONTRACT_VERSION = "1.0";
+
+export type MilestoneKind = "internal" | "client_documents" | "client_approval" | "submit_by" | "follow_up" | "report_due";
+export type PackageKind = "attachment" | "form" | "letter" | "registration" | "budget" | "narrative" | "other";
+export type VersionStatus = "fingerprinting" | "registered" | "internal_approved" | "superseded" | "withdrawn";
+export type ApprovalDecision = "approved" | "changes_requested" | "revoked";
+export type ApprovalMethod = "e_signature" | "signed_document" | "email" | "phone" | "in_person";
+export type SubmissionChannel = "grants_gov" | "funder_portal" | "email" | "mail" | "other";
+export type FunderEventKind =
+  | "received"
+  | "validated"
+  | "rejected_technical"
+  | "under_review"
+  | "information_requested"
+  | "interview_or_site_visit"
+  | "other";
+export type OutcomeDecision = "awarded" | "declined" | "withdrawn";
+
+export type OpsSnapshot = {
+  applicationId: number;
+  lead: { userId: string; name: string } | null;
+  prepTrack: "platform" | "outside" | null;
+  milestones: { id: number; kind: MilestoneKind; dueAt: string; dueTz: string; done: boolean; assigneeId: string | null }[];
+  checklist: { required: number; ready: number; missing: number; expiring: number };
+  currentVersion: { id: number; versionNo: number; status: VersionStatus; fingerprint: string | null } | null;
+  approval: { state: "none" | "waiting" | "approved" | "changes_requested"; approvalId: number | null };
+  submission: { id: number; submittedAt: string; onTime: boolean | null } | null;
+  outcome: { decision: OutcomeDecision; decidedOn: string; amountAwardedCents: number | null } | null;
+  closedOutOn: string | null;
+  testData: boolean;
+};
+
+export type OpsStepKey =
+  | "choose_lead"
+  | "plan_dates"
+  | "build_checklist"
+  | "register_version"
+  | "approve_inside"
+  | "get_client_approval"
+  | "record_submission"
+  | "record_decision"
+  | "add_reporting_dates"
+  | "record_closeout";
+
+export type OpsStep = {
+  key: OpsStepKey;
+  title: string; // plain words
+  why: string;
+  who: "you" | "ask_client" | "owner_or_admin";
+  href: string;
+  blockedBy: string | null;
+};
