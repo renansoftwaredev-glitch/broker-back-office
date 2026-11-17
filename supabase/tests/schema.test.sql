@@ -170,7 +170,8 @@ select is(
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                                  -- Phase 5
                                  'grant_milestones', -- Task 2: written by grant_milestone_add and grant_milestone_plan only, the service role included
-                                 'grant_package_items') -- Task 3: written by the grant_package_* functions only, the service role included
+                                 'grant_package_items', -- Task 3: written by the grant_package_* functions only, the service role included
+                                 'grant_application_versions') -- Task 4: written by the grant_version_* functions only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state, nothing else writes it
                 then 'authenticated:SELECT,service_role:SELECT,service_role:UPDATE'

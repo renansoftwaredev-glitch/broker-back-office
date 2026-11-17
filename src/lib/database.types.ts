@@ -1973,6 +1973,38 @@ isOneToOne: false
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_application_versions": {
+                  Row: {
+                    "application_id": number,"byte_size": number | null,"client_id": number,"created_at": string,"created_by": string | null,"export_ref": string | null,"file_name": string,"fingerprint": string | null,"grant_document_id": number,"id": number,"internal_approved_at": string | null,"internal_approved_by": string | null,"internal_note": string | null,"source": string,"status": string,"test_data": boolean,"updated_at": string,"version_no": number,"withdrawn_at": string | null,"withdrawn_by": string | null,"withdrawn_note": string | null,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"byte_size"?: number | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"export_ref"?: string | null,"file_name": string,"fingerprint"?: string | null,"grant_document_id": number,"id"?: never,"internal_approved_at"?: string | null,"internal_approved_by"?: string | null,"internal_note"?: string | null,"source": string,"status"?: string,"test_data": boolean,"updated_at"?: string,"version_no": number,"withdrawn_at"?: string | null,"withdrawn_by"?: string | null,"withdrawn_note"?: string | null,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"byte_size"?: number | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"export_ref"?: string | null,"file_name"?: string,"fingerprint"?: string | null,"grant_document_id"?: number,"id"?: never,"internal_approved_at"?: string | null,"internal_approved_by"?: string | null,"internal_note"?: string | null,"source"?: string,"status"?: string,"test_data"?: boolean,"updated_at"?: string,"version_no"?: number,"withdrawn_at"?: string | null,"withdrawn_by"?: string | null,"withdrawn_note"?: string | null,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_application_versions_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_application_versions_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_application_versions_workspace_id_grant_document_id_fkey"
+      columns: ["workspace_id","grant_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    }
+                  ]
                 },"grant_applications": {
                   Row: {
                     "client_id": number,"created_at": string,"created_by": string | null,"eligibility_decision": string | null,"id": number,"latest_check_id": number | null,"lead_user_id": string | null,"missing_task_id": number | null,"opportunity_id": number,"prep_days": number,"prep_track": string | null,"stage": string,"updated_at": string,"workspace_id": number
@@ -6399,6 +6431,18 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "data_origin": string,"n": number,"source_key": string
             }[]
+                           },
+"grant_version_begin":
+{ Args: { "p_application_id": number,"p_export_ref": string,"p_grant_document_id": number,"p_source": string }; Returns: number
+                           },
+"grant_version_fingerprint_set":
+{ Args: { "p_byte_size": number,"p_fingerprint": string,"p_version_id": number }; Returns: undefined
+                           },
+"grant_version_internal_approve":
+{ Args: { "p_note": string,"p_version_id": number }; Returns: undefined
+                           },
+"grant_version_withdraw":
+{ Args: { "p_note": string,"p_version_id": number }; Returns: undefined
                            },
 "grant_workspace_archive":
 { Args: { "p_workspace_id": number }; Returns: undefined

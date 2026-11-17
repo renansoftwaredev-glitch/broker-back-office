@@ -200,6 +200,10 @@ const ALLOWED = [
   // checks the reach and calls document_link_create); only then is its token issued, through scopedDb, with document_link_issue_token
   // (issueDocumentLink)
   "src/lib/actions/grant-checklist.ts",
+  // Grants Phase 5 Task 4 (spec D5-6, contract C-2): registerVersion runs grant_version_begin with the member's own session first (reach, the
+  // workspace's document); only then is that document's stored path read through scopedDb, checked (checkPath), its object hashed
+  // (fingerprintStoredObject) and the hash recorded for that version (grant_version_fingerprint_set, service role only)
+  "src/lib/actions/grant-versions.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -578,6 +582,9 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
+  // Phase 5
+  // Task 4 (D5-6): a version's stored object from the vault bucket, at the path registerVersion read through scopedDb and checked (checkPath)
+  "src/lib/grants/ops/fingerprint.ts: storage (not a literal name)",
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
