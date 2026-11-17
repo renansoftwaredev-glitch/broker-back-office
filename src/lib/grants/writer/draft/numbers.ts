@@ -1,4 +1,4 @@
-// Grant writer Phase 4 Task 8 (spec §10.3 rule 3; rulings T8-c to T8-j): the strict number reader of the sentence check.
+// Grant writer Phase 4 Task 8 (spec §10.3 rule 3; rulings T8-c to T8-k): the strict number reader of the sentence check.
 // One reader reads a sentence and each of its cites, so both sides type a number the same way; a sentence number traces only to a cite
 // number of the same type, value and qualifier. What the reader cannot read into one typed value is "unread" and never traces. Pure.
 //
@@ -24,6 +24,8 @@
 //   People 2030"), and a year inside a cited range;
 // - a currency or percent word that stands apart from its number when a cite uses the same word for something else;
 // - "9-5" and "9 to 5" opening hours, which read as two counts.
+// A false fail it is known to give (ruling T8-k; staff rephrase): a qualifier phrase that is the start of other words ("Grade 12 and
+// higher education", "grades 9-12 and higher education").
 import { datesIn } from "@/lib/grants/extract/quote-check";
 import type { Ref } from "../contract/refs";
 
@@ -67,7 +69,7 @@ const YEAR_RANGE = /(?<!\d)(?:\bbetween\s+(\d{4})\s+and\s+(\d{4})|(\d{4})(?:\s*[
 // capitalised word and then an integer when the word is one of NUMBERED or a cite or the name list writes the same "Word N"
 const NUMBERED = new Set("Title Section Part Chapter Phase Tier Region District Ward Grade Level Route Highway Interstate Unit Building Room".split(" "));
 const SCALES = new Set(["Grade", "Level", "Tier"]); // ordered: "above Grade 3" compares; "under Section 8" does not (ruling T8-j a)
-const PREPOSITION = /^(?:under|over|beyond|above|below)(?= … |$)/;
+const PREPOSITION = /^(?:under|over|beyond|above|below)$/;
 const HYPHEN_NAME = /(?<![\p{L}\p{N}-])\p{Lu}\p{L}*(?:-\p{L}*\d[\p{L}\d]*)+(?![\p{L}\p{N}])/gu;
 const WORD_AND_NUMBER = /(?<![\p{L}\p{N}])(\p{Lu}\p{L}*) +(\d+)(?![\p{L}\p{N}])(?![.,/:\-–]\d)(?! ?[%\p{Sc}])/gu;
 // a sign glued before a digit (not after a digit or letter: 5-10, K-12): hyphen, minus, en and em dash, other dashes; digits with comma or
@@ -123,7 +125,7 @@ const hyphenUnit = (w: string) => ["hundred", "scale", "dozen"].includes(CLASSES
 const BEFORE_Q = "(?:(?:no|not|never)\\s+)?(?:more than|less than|fewer than|greater than|up to|at least|at most|as many as|as few as|as much as|as little as|upwards? of|in excess of|north of|south of|(?:just )?shy of|short of|an estimated|estimated|just over|just under|well over|well under|over|under|above|below|beyond|exceed(?:s|ed|ing)?|surpass(?:es|ed|ing)?|topped|nearly|about|approximately|almost|roughly|around|higher than|lower than|as high as|as low as|a minimum of|a maximum of)|not to exceed|\\p{Sm}+";
 const Q_AT_START = new RegExp(`(?:^|[^\\p{L}])(${BEFORE_Q})\\s*$`, "iu");
 const Q_INSIDE = new RegExp(`[^\\p{L}](${BEFORE_Q})\\s*$`, "iu");
-const Q_AFTER = /^(?:\s*(\p{Sm}+|or (?:more|less|fewer|greater|higher|lower|above|below|over|under|older|younger)|plus|times|and (?:up|above|below|over|under|more|higher|lower|older|younger))|-(plus|or-more))(?![\p{L}])/iu;
+const Q_AFTER = /^(?:\s*(\p{Sm}+|or (?:more|less|fewer|greater|higher|lower|above|below|over|under|older|younger)|plus|times|and (?:up|above|below|over|under|more|higher|lower|older|younger))|-(plus|or-more))(?![\p{L}-])/iu; // not "and under-resourced" (ruling T8-k)
 const YEAR_CUES = new Set(["in", "since", "by", "during", "until", "through", "fiscal", "fy", "year", "early", "late", "mid"]); // rulings T8-e item 6, T8-h item 4
 
 // Words that open a sentence without being a name (ruling T8-c a); check.ts's names rule uses the same list
@@ -139,12 +141,13 @@ const NOT_A_NAME_LEAD = new RegExp(`^(?:us|usd|fy|minus|plus|times|exceeding|exc
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // whether the number that ends at `end` stands as a plain count: no decimal, date or range part, no percent or currency sign, and no unit
-// or magnitude word after it, spaced or joined by a hyphen ("per" alone is none: Section 8 per the rule; "per cent" is one)
+// or magnitude word after it ("per" alone is none: Section 8 per the rule). A percent word may be joined by a hyphen (35-percent); any
+// other letter after a hyphen leaves the count whole (Building 2-B, Form 10-K: ruling T8-k).
 function plainCount(text: string, end: number): boolean {
   const tail = text.slice(end);
-  const word = /^(?: +|-)(\p{L}+)/u.exec(tail)?.[1]?.toLowerCase() ?? "";
-  const per = word === "per" && !/^(?: +|-)per[ -]cent(?!\p{L})/iu.test(tail);
-  return !/^(?:[.,/:\-–]\d| ?[%\p{Sc}])/u.test(tail) && (per || !hyphenUnit(word));
+  if (/^(?:[.,/:\-–]\d| *[%\p{Sc}]|(?: +|-)(?:percent|pct|per[ -]cent)(?!\p{L}))/iu.test(tail)) return false;
+  const word = /^ +(\p{L}+)/u.exec(tail)?.[1]?.toLowerCase() ?? "";
+  return word === "per" || !hyphenUnit(word);
 }
 // the whole qualifier phrase next to a number, negation and symbols included; "not more than" and "no more than" are one phrase
 function qualifierOf(text: string, at: number, end: number, prepositions = true): string | null {
