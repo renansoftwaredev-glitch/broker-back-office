@@ -216,3 +216,8 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Carry to Task 16:
   - The rule writers check the item's `max_quote_words` and the licence `quote` scope on the stored-text path.
   - A test for GR021 on another agency's private grant.
+- Task 15 re-review (opus): all findings addressed, no new Critical or Important (task-15-rereview.md).
+  - Minor 1: migration 1510 does not re-verify rules recorded under 1500's plain strpos check. Parked, because 1500 never reached a shared database (nothing is pushed). Merge note: none needed while that holds.
+  - Minor 2 (coverage): two tests move to Task 16. One checks GR048 for disclosure text on a limiting link-only rule. The other checks approval of a pending stored-text rule whose item has since become link-only.
+  - Carry to Task 17 or 18: the hosted collation check also covers the ctype-dependent `[:alnum:]` boundaries in `grant_ai_quote_in`.
+- Task 15: complete (23152296, 24c8e579)
