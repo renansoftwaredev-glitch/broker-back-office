@@ -298,3 +298,29 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 18a re-review (sonnet): all findings addressed; no new Critical or Important. New Minor, parked: no pgTAP case covers a simulated award linking to a live grant (the awards integration test covers it).
 - Task 18a: complete (3d48192a, fe51381d, fdc72934)
 - Ruling G3A-f: 3B starts while Gate 3A's full e2e waits for the lock. release-1 has held it since 06:02Z for its own gate. Each grants e2e file passed in its own task. When the lock frees, the controller takes it at the next task boundary, holds back the next dispatch while the full e2e runs at --workers=1, and reruns stripe-connect alone (G3A-e). Gate 3A closes only with those counts. Why: an idle build buys nothing. If wrong, an e2e failure found later is traced by rerunning that file alone at the 3A commit (fdc72934).
+- Task 19: BASE 3cc61423. Implementer (sonnet) commit d361dedd, DONE_WITH_CONCERNS.
+  - Tests: new 36/36; full unit 11,736 pass, 2 fail (the P5 baselines); typecheck and lint clean.
+  - Process deviation: the code was written before the tests. The RED was shown by moving the source files aside (import failures).
+- Ruling T19-a: accept the deviation; the reviewer mutation-checks the key assertions instead (number mismatch, joined-sections, minimum length, ID withholding, word limit). Why: re-doing RED proves nothing more than a mutation check. If wrong, a test that cannot fail slips through.
+  - The shortcut (lower-casing changes length for U+0130 and similar) is accepted as marked.
+  - Loose strings for budget_rule.kind, refs[].kind and needed_*: carry to Task 29 (checkBrief), or the task that owns the brief, to tighten them.
+- Task 19 review (opus): spec ✅; quality needs fixes. 2 Important (I-1, I-2) and 10 Minor (task-19-review.md). The T19-a mutation check holds for the key behaviours, though three weaker mutants survive.
+- Ruling T19-b: fix round 1 takes the following.
+  - I-1: word boundaries at both ends of the quote match, mirroring `grant_ai_quote_in`.
+  - I-2: kept items return the document's own words, `section.text.slice(...)`.
+  - M-1: exact-boundary tests (30 characters and 4 words exactly; 29 characters and 3 words, as the brief says) and an ID placed only in `text`.
+  - M-3: `\bchances?\b`.
+  - M-4: `itemValue` returns the parsed `rule`.
+  - M-6: one shared `straighten()` in split.ts.
+  - M-7: the shortcut comment names the single-space assumption.
+  - M-8: rename the vacuous test.
+  - M-9: support items keyed through `canonicalJson`.
+  - Why: I-1 can reverse a claim's meaning or hide a wrong number (Review Focus 1), and the rest are one line each.
+- Carry to Task 20: the extract SYSTEM rule "write every number and date in `text` exactly as the quote writes it" (M-2 lite). Spelled-out numbers are compared as words (`NUMBER_WORDS`) in the number check. Decide in Task 20 whether verifyQuotes compares number words too; the simple default is yes, as exact words.
+- Carry to Task 23: check the strings of the `itemValue` result with `holdsId` (M-5).
+- Note for Tasks 24 and 34: `bannedWords` flags "loan guarantee" and "% ... prior approval". Applied to quoted official text, it would drop true items, so it applies to our own sentences only, never to quotes (M-3).
+- Parked: M-10 nits.
+- Task 19 fix round 1: de2f505b (DONE_WITH_CONCERNS). RED: 5 of the new tests failed before the fix. After it: full unit 11,742 pass, 2 fail (the P5 baselines); typecheck and lint clean. `straighten` lives in src/lib/grants/research/split.ts.
+- Ruling T19-c: the TS quote match also refuses a hit whose edge digit joins another digit through `,` or `.` ("500" inside "1,500"). The SQL twin `private.grant_ai_quote_in` lacks that rule, and Phase 1's `checkQuotes` (fact extraction) still matches a plain substring, with no word boundary. Both go to a batched hardening task at Gate 3B, Task 28a: one quote-match rule for SQL and TS, applied to `checkQuotes` too, with a shared case table. Why: two twins that drift are worse than one known gap, and Phase 1 facts feed eligibility. If wrong, AI-rule quotes and fact quotes keep the looser match until 28a.
+- Task 19 re-review (sonnet): all findings addressed; no new Critical or Important. The three reviewer cases are dropped (probe), and the 3 files pass 42 tests.
+- Task 19: complete (d361dedd, de2f505b)
