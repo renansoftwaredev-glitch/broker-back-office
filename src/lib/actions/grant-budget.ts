@@ -1,0 +1,154 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { z } from "zod";
+import type { Json } from "@/lib/database.types";
+import {
+  BASIS_KINDS, BUDGET_CATEGORIES, BUDGET_LINES_MAX, BUDGET_PERIODS_MAX, FUNDING_SOURCES, INDIRECT_RATE_BP_MAX, LINE_DESCRIPTION_MAX, LINE_JUSTIFICATION_MAX,
+  QUANTITY_HUNDREDTHS_MAX, UNIT_COST_CENTS_MAX,
+} from "@/lib/grants/writer/budget/lines";
+import { requireModule } from "@/lib/plans/entitlements";
+import { attempt, begin, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
+import type { ActionResult } from "./result";
+
+// Grant writer Phase 4 Task 14 (spec §5.3, §12): the budget's writers. Anyone who reaches the workspace may (row-level security here, and
+// each grant_budget_* writer again), only while the application is at drafting. The database works out every amount and total; nothing
+// here sends one. Each refusal is read by its code (SQLSTATE or GR code), never by the message text: GR107, GR108, GR117 and GR044 read in
+// their own words (CODE_MESSAGES).
+
+const NOT_FOUND = "This budget was not found. Open the application's budget again.";
+const NO_PROPOSAL = "Start the writing for this application first.";
+const CANNOT_CHANGE = "This budget cannot change now: the application is not at drafting, a newer budget replaced it, or what was sent is not in the expected form. Open the budget again.";
+const CANNOT_CONFIRM = "This budget cannot be confirmed: the application is not at drafting, a newer budget replaced it, it has no line, or a line the narrative does not explain has no note saying the budget justification explains it.";
+const LINK_ELSEWHERE = "These links cannot be saved: link sentences of this application's current text, while the application is at drafting and this budget is the current one.";
+const RESEARCH_CHANGED = "The research changed since this budget was started. Start a new budget on the new research.";
+
+// The budget through row-level security, in the client the page names, with the grant desk on that client's plan.
+async function budgetOf(supabase: Supabase, clientId: number, budgetId: number): Promise<number> {
+  const { data, error } = await supabase.from("grant_budgets").select("id").eq("id", budgetId).eq("client_id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "read the budget");
+  if (!data) throw fail(NOT_FOUND);
+  await requireModule(clientId, "grant_desk");
+  return data.id;
+}
+
+// A line's budget, likewise.
+async function lineOf(supabase: Supabase, clientId: number, lineId: number): Promise<number> {
+  const { data, error } = await supabase.from("grant_budget_lines").select("id").eq("id", lineId).eq("client_id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "read the budget line");
+  if (!data) throw fail(NOT_FOUND);
+  await requireModule(clientId, "grant_desk");
+  return data.id;
+}
+
+// The refusals every writer shares; anything else in its own words or the house's.
+function refused(error: { code?: string; message?: string } | null, what: string, words = CANNOT_CHANGE): asserts error is null {
+  if (!error) return;
+  if (error.code === "42501") throw fail(NOT_FOUND);
+  if (error.code === "22023") throw fail(words);
+  if (error.code === "GR101") throw fail(RESEARCH_CHANGED);
+  throw dbFailure(error, what);
+}
+
+const newSchema = z.object({ client_id: recordId(), application_id: recordId(), periods: z.int().min(1, "A budget has 1 to 10 periods").max(BUDGET_PERIODS_MAX, "A budget has 1 to 10 periods") });
+
+// Starts a budget of `periods` periods (usually years) on the application's research. A budget already there stays in the history.
+export async function newBudget(clientId: number, applicationId: number, periods: number): Promise<ActionResult<{ budget_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(newSchema, { client_id: clientId, application_id: applicationId, periods });
+    const { data: proposal, error } = await supabase.from("grant_proposals").select("id").eq("application_id", data.application_id).eq("client_id", data.client_id).maybeSingle();
+    if (error) throw dbFailure(error, "read the proposal");
+    if (!proposal) throw fail(NO_PROPOSAL);
+    await requireModule(data.client_id, "grant_desk");
+    const { data: id, error: newError } = await supabase.rpc("grant_budget_new", { p_proposal_id: proposal.id, p_periods: data.periods });
+    refused(newError, "start the budget");
+    refresh();
+    return { ok: true, data: { budget_id: id } };
+  });
+}
+
+const refKey = z.string().regex(/^[a-z]+:-?\d{1,18}$/, "Choose a source from the list");
+const whole = (max: number) => z.int({ error: "Use a whole number" }).min(0, "Use 0 or more").max(max, `Use ${max} or less`).nullable();
+const lineSchema = z.object({
+  id: recordId().optional(), // an existing line of the budget, replaced whole
+  position: z.int().min(1).max(BUDGET_LINES_MAX).optional(),
+  period: z.int().min(1).max(BUDGET_PERIODS_MAX),
+  category: z.enum(BUDGET_CATEGORIES),
+  description: requiredText("Say what the line pays for", LINE_DESCRIPTION_MAX),
+  quantityHundredths: whole(QUANTITY_HUNDREDTHS_MAX), // 2.5 trips is 250, 25% effort is 25
+  unitCostCents: whole(UNIT_COST_CENTS_MAX),
+  fundingSource: z.enum(FUNDING_SOURCES),
+  basisKind: z.enum(BASIS_KINDS),
+  basisRefKey: refKey.nullable(),
+  indirectBaseCategories: z.array(z.enum(BUDGET_CATEGORIES)).max(BUDGET_CATEGORIES.length).nullable(),
+  indirectRateBp: whole(INDIRECT_RATE_BP_MAX),
+  justification: z.string().trim().max(LINE_JUSTIFICATION_MAX, `Use ${LINE_JUSTIFICATION_MAX} characters or fewer`).nullable(),
+});
+export type BudgetLineInput = z.input<typeof lineSchema>;
+const lineSaveSchema = z.object({ client_id: recordId(), budget_id: recordId(), line: lineSchema });
+
+// Saves one line: a new one, or (line.id) a line of this budget replaced whole. The amount is worked out by the database from the quantity
+// and the unit cost. A fact or quote basis must be a source of the budget's research (GR117). A confirmed budget goes back to draft.
+export async function saveBudgetLine(clientId: number, budgetId: number, line: BudgetLineInput): Promise<ActionResult<{ line_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(lineSaveSchema, { client_id: clientId, budget_id: budgetId, line });
+    const id = await budgetOf(supabase, data.client_id, data.budget_id);
+    const { data: lineId, error } = await supabase.rpc("grant_budget_line_save", { p_budget_id: id, p: data.line as unknown as Json });
+    refused(error, "save the budget line");
+    refresh();
+    return { ok: true, data: { line_id: lineId } };
+  });
+}
+
+const lineIdSchema = z.object({ client_id: recordId(), line_id: recordId() });
+
+// Removes a line with its links. A confirmed budget goes back to draft.
+export async function removeBudgetLine(clientId: number, lineId: number): Promise<ActionResult<{ line_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(lineIdSchema, { client_id: clientId, line_id: lineId });
+    const id = await lineOf(supabase, data.client_id, data.line_id);
+    const { error } = await supabase.rpc("grant_budget_line_remove", { p_line_id: id });
+    refused(error, "remove the budget line");
+    refresh();
+    return { ok: true, data: { line_id: id } };
+  });
+}
+
+const linksSchema = z.object({
+  client_id: recordId(),
+  line_id: recordId(),
+  links: z.array(z.object({ sectionId: recordId(), sentenceId: recordId() })).max(50, "Link at most 50 sentences"),
+});
+
+// Sets which sentences of the narrative describe what the line pays for ([] removes them). A confirmed budget goes back to draft.
+export async function setBudgetLinks(clientId: number, lineId: number, links: { sectionId: number; sentenceId: number }[]): Promise<ActionResult<{ line_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(linksSchema, { client_id: clientId, line_id: lineId, links });
+    const id = await lineOf(supabase, data.client_id, data.line_id);
+    const { error } = await supabase.rpc("grant_budget_link_set", { p_line_id: id, p_links: data.links as unknown as Json });
+    refused(error, "link the budget line", LINK_ELSEWHERE);
+    refresh();
+    return { ok: true, data: { line_id: id } };
+  });
+}
+
+const confirmSchema = z.object({
+  client_id: recordId(),
+  budget_id: recordId(),
+  unlinked_notes: z.array(z.object({ lineId: recordId(), note: z.string().trim().min(10, "Say how the budget justification explains it, in 10 characters or more").max(1000) }))
+    .max(BUDGET_LINES_MAX),
+});
+
+// Confirms the budget (spec §12.5): refused while a line has no amount or is for the client to provide (GR107), or the request is outside
+// the award range the funder states (GR108). Each line no narrative sentence describes needs a note: "explained in the budget justification
+// only". The workspace's staff are told.
+export async function confirmBudget(clientId: number, budgetId: number, unlinkedNotes: { lineId: number; note: string }[]): Promise<ActionResult<{ budget_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(confirmSchema, { client_id: clientId, budget_id: budgetId, unlinked_notes: unlinkedNotes });
+    const id = await budgetOf(supabase, data.client_id, data.budget_id);
+    const { error } = await supabase.rpc("grant_budget_confirm", { p_budget_id: id, p_unlinked_notes: data.unlinked_notes as unknown as Json });
+    refused(error, "confirm the budget", CANNOT_CONFIRM);
+    refresh();
+    return { ok: true, data: { budget_id: id } };
+  });
+}

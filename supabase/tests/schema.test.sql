@@ -177,7 +177,8 @@ select is(
                                  'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only, the service role included
                                  'grant_proposals', -- Phase 4 Task 4: written by grant_writing_start only, the service role included
                                  'grant_proposal_sections', -- Phase 4 Task 6: written by the grant_plan_* functions only, the service role included
-                                 'grant_section_versions', 'grant_section_cites', 'grant_writer_requests') -- Phase 4 Task 9: written by grant_section_version_save and the grant_writer_request_* functions only, the service role included
+                                 'grant_section_versions', 'grant_section_cites', 'grant_writer_requests', -- Phase 4 Task 9: written by grant_section_version_save and the grant_writer_request_* functions only, the service role included
+                                 'grant_budgets', 'grant_budget_lines', 'grant_budget_links') -- Phase 4 Task 14: written by the grant_budget_* functions only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state (Phase 3 Task 3: through column
                 then 'authenticated:SELECT,service_role:SELECT' -- grants), and only grant_source_register and grant_source_approve write the rest

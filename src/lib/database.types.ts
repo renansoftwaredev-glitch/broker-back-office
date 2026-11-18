@@ -2127,6 +2127,102 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_budget_lines": {
+                  Row: {
+                    "amount_cents": number | null,"author_kind": string,"basis_kind": string,"basis_ref_key": string | null,"budget_id": number,"category": string,"client_id": number,"created_at": string,"created_by": string | null,"description": string,"funding_source": string,"id": number,"indirect_base_categories": (string)[] | null,"indirect_rate_bp": number | null,"justification": string | null,"period": number,"position": number,"quantity_hundredths": number | null,"run_id": number | null,"unit_cost_cents": number | null,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_cents"?: never,"author_kind"?: string,"basis_kind": string,"basis_ref_key"?: string | null,"budget_id": number,"category": string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"description": string,"funding_source": string,"id"?: never,"indirect_base_categories"?: (string)[] | null,"indirect_rate_bp"?: number | null,"justification"?: string | null,"period": number,"position": number,"quantity_hundredths"?: number | null,"run_id"?: number | null,"unit_cost_cents"?: number | null,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "amount_cents"?: never,"author_kind"?: string,"basis_kind"?: string,"basis_ref_key"?: string | null,"budget_id"?: number,"category"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"description"?: string,"funding_source"?: string,"id"?: never,"indirect_base_categories"?: (string)[] | null,"indirect_rate_bp"?: number | null,"justification"?: string | null,"period"?: number,"position"?: number,"quantity_hundredths"?: number | null,"run_id"?: number | null,"unit_cost_cents"?: number | null,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_budget_lines_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_budget_lines_workspace_id_budget_id_fkey"
+      columns: ["workspace_id","budget_id"]
+isOneToOne: false
+      referencedRelation: "grant_budgets"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_budget_lines_workspace_id_run_id_fkey"
+      columns: ["workspace_id","run_id"]
+isOneToOne: false
+      referencedRelation: "grant_writing_runs"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
+                },"grant_budget_links": {
+                  Row: {
+                    "client_id": number,"created_at": string,"id": number,"line_id": number,"section_id": number,"sentence_id": number,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"id"?: never,"line_id": number,"section_id": number,"sentence_id": number,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"id"?: never,"line_id"?: number,"section_id"?: number,"sentence_id"?: number,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_budget_links_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_budget_links_workspace_id_line_id_fkey"
+      columns: ["workspace_id","line_id"]
+isOneToOne: false
+      referencedRelation: "grant_budget_lines"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_budget_links_workspace_id_section_id_fkey"
+      columns: ["workspace_id","section_id"]
+isOneToOne: false
+      referencedRelation: "grant_proposal_sections"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
+                },"grant_budgets": {
+                  Row: {
+                    "client_id": number,"confirmed_at": string | null,"confirmed_by": string | null,"created_at": string,"created_by": string | null,"current": boolean,"id": number,"input_id": number,"periods": number,"proposal_id": number,"status": string,"unlinked_notes": NonNullable<Json>,"updated_at": string,"version_no": number,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"current"?: boolean,"id"?: never,"input_id": number,"periods": number,"proposal_id": number,"status"?: string,"unlinked_notes"?: NonNullable<Json>,"updated_at"?: string,"version_no": number,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"created_by"?: string | null,"current"?: boolean,"id"?: never,"input_id"?: number,"periods"?: number,"proposal_id"?: number,"status"?: string,"unlinked_notes"?: NonNullable<Json>,"updated_at"?: string,"version_no"?: number,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_budgets_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_budgets_workspace_id_input_id_fkey"
+      columns: ["workspace_id","input_id"]
+isOneToOne: false
+      referencedRelation: "grant_writer_inputs"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_budgets_workspace_id_proposal_id_fkey"
+      columns: ["workspace_id","proposal_id"]
+isOneToOne: false
+      referencedRelation: "grant_proposals"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_documents": {
                   Row: {
                     "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"retried_at": string | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
@@ -2732,6 +2828,12 @@ isOneToOne: false
                   }
                   Relationships: [
                     {
+      foreignKeyName: "grant_section_cites_budget_line_fkey"
+      columns: ["workspace_id","budget_line_id"]
+isOneToOne: false
+      referencedRelation: "grant_budget_lines"
+      referencedColumns: ["workspace_id","id"]
+    },{
       foreignKeyName: "grant_section_cites_client_id_workspace_id_fkey"
       columns: ["client_id","workspace_id"]
 isOneToOne: false
@@ -5770,7 +5872,15 @@ isOneToOne: false
                 }
           }
           Views: {
-            [_ in never]: never
+            "grant_budget_totals": {
+                  Row: {
+                    "amount_cents": number | null,"budget_id": number | null,"category": string | null,"funding_source": string | null,"period": number | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    
+                  ]
+                }
           }
           Functions: {
             "a2p_status_set":
@@ -6792,6 +6902,21 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: {
               "created": boolean,"id": number
             }[]
+                           },
+"grant_budget_confirm":
+{ Args: { "p_budget_id": number,"p_unlinked_notes": Json }; Returns: undefined
+                           },
+"grant_budget_line_remove":
+{ Args: { "p_line_id": number }; Returns: undefined
+                           },
+"grant_budget_line_save":
+{ Args: { "p": Json,"p_budget_id": number }; Returns: number
+                           },
+"grant_budget_link_set":
+{ Args: { "p_line_id": number,"p_links": Json }; Returns: undefined
+                           },
+"grant_budget_new":
+{ Args: { "p_periods": number,"p_proposal_id": number }; Returns: number
                            },
 "grant_check_save":
 { Args: { "p": Json,"p_application_id": number }; Returns: number

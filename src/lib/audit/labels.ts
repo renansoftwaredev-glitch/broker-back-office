@@ -260,6 +260,12 @@ export const AUDIT_LABELS: Record<string, string> = {
   // Phase 4 Task 12: grant_writing_input_move, grant_section_rebase
   "grant_writing.input_move": "Moved grant writing onto new research",
   "grant_section.rebase": "Moved a grant section onto new research",
+  // Phase 4 Task 14: grant_budget_new, grant_budget_line_save, grant_budget_line_remove, grant_budget_link_set, grant_budget_confirm
+  "grant_budget.new": "Started a grant budget",
+  "grant_budget.line_save": "Saved a grant budget line",
+  "grant_budget.line_remove": "Removed a grant budget line",
+  "grant_budget.link_set": "Linked a grant budget line to the narrative",
+  "grant_budget.confirm": "Confirmed a grant budget",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

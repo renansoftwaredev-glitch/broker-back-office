@@ -374,6 +374,14 @@ insert into grant_section_cites (client_id, workspace_id, version_id, input_id, 
   select client_id, workspace_id, id, input_id, 1, 'fact:1' from grant_section_versions;
 insert into grant_writer_requests (client_id, workspace_id, proposal_id, needed_fact_key, question)
   select client_id, workspace_id, id, 'employees', 'How many people work there?' from grant_proposals;
+-- Phase 4 Task 14: a budget per proposal, a line of it and a link of the line (written by the grant_budget_* functions only)
+insert into grant_budgets (client_id, workspace_id, proposal_id, version_no, input_id, periods)
+  select client_id, workspace_id, id, 1, input_id, 1 from grant_proposals;
+insert into grant_budget_lines (client_id, workspace_id, budget_id, position, period, category, description, funding_source, basis_kind)
+  select client_id, workspace_id, id, 1, 1, 'personnel', 'A line', 'request', 'client_to_provide' from grant_budgets;
+insert into grant_budget_links (client_id, workspace_id, line_id, section_id, sentence_id)
+  select l.client_id, l.workspace_id, l.id, s.id, 1
+  from grant_budget_lines l join grant_budgets b on b.id = l.budget_id join grant_proposal_sections s on s.proposal_id = b.proposal_id;
 -- Phase 3 Task 21 table, added by Phase 4 at sync S1: a strategy-brief research run in each workspace (written by grant_research_run_add only)
 insert into grant_research_runs (client_id, workspace_id, workflow, step, prompt_version, outcome)
   select client_id, id, 'strategy_brief', 'brief', 'access-1', 'ok' from grant_workspaces;

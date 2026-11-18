@@ -369,8 +369,8 @@ select throws_ok($$insert into grant_section_cites (client_id, workspace_id, ver
                    select v.client_id, (select wy from fx), v.id, (select iy from fx), 9, 'fact:-101' from v1 v$$, '23503', null,
   'a cite to another workspace''s input: 23503');
 select throws_ok($$insert into grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, ref_key, budget_line_id)
-                   select v.client_id, v.workspace_id, v.id, v.input_id, 1, null, 5 from v1 v$$, '23514', null,
-  'no budget line cite until the budget exists (Task 14): 23514');
+                   select v.client_id, v.workspace_id, v.id, v.input_id, 1, null, 5 from v1 v$$, '23503', null,
+  'a budget line cite names a line of the workspace''s budget (Task 14, T9-a: the key replaced the null check): 23503');
 
 -- ---------------------------------------------------------------- versions are never changed or deleted
 
