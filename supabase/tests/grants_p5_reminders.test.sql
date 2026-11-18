@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(47);
+select plan(51);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -340,6 +340,39 @@ select is((select substr(engine_key, 1, length(engine_key) - 37) || ' ' || text 
   'gops:deadline:' || pg_temp.id('app_late') || ':' || pg_temp.utc(pg_temp.ny(8, '23:59')) || ':0 '
     || 'The funder''s deadline for the Xylo Farms application for Rural business grant late is today.',
   'the day notice, saying it is today: days count in the deadline''s zone, not in UTC (ruling T5-a)');
+
+-- ---------------------------------------------------------------- after submission (ruling T11-a, T0 + 8 days)
+
+-- planned pre-submission milestones stop reminding once the application is submitted, awarded, declined or withdrawn; follow_up and report_due go on
+set local role service_role;
+insert into ids select 'o_' || g, id from unnest(array['zs', 'za', 'zo']) g, lateral grant_opportunity_upsert(pg_temp.rec(g, pg_temp.ny(60)));
+reset role;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into ids select 'app_' || g, grant_application_start(pg_temp.id('Wx'), pg_temp.id('o_' || g)) from unnest(array['zs', 'za', 'zo']) g;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_application_lead_set(pg_temp.id('app_' || g), '44444444-4444-4444-4444-444444444444') from unnest(array['zs', 'za', 'zo']) g;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into ids select 'm_zs_int', grant_milestone_add(pg_temp.id('app_zs'), 'internal', pg_temp.ny(4), 'America/New_York', '44444444-4444-4444-4444-444444444444');
+insert into ids select 'm_zs_fu', grant_milestone_add(pg_temp.id('app_zs'), 'follow_up', pg_temp.ny(9), 'America/New_York', '44444444-4444-4444-4444-444444444444');
+insert into ids select 'm_za_rep', grant_milestone_add(pg_temp.id('app_za'), 'report_due', pg_temp.ny(4), 'America/New_York', '44444444-4444-4444-4444-444444444444');
+insert into ids select 'm_zo_int', grant_milestone_add(pg_temp.id('app_zo'), 'internal', pg_temp.ny(4), 'America/New_York', '44444444-4444-4444-4444-444444444444');
+reset role;
+set local session_replication_role = replica;
+update grant_applications set stage = 'submitted' where id = pg_temp.id('app_zs');
+update grant_applications set stage = 'awarded' where id = pg_temp.id('app_za');
+set local session_replication_role = origin;
+select set_config('request.jwt.claims', '', true);
+set local role service_role;
+select grant_ops_daily(pg_temp.t0('8 days'));
+reset role;
+select is(pg_temp.told('gops:task_overdue:' || pg_temp.task('m_zs_int') || ':%'), null, 'a submitted application''s overdue internal milestone sends no reminder');
+select is(pg_temp.told('gops:task_due:' || pg_temp.task('m_zs_fu') || ':%'), array['44444444-4444-4444-4444-444444444444'],
+  'the same application''s due follow-up milestone still reminds');
+select is(pg_temp.told('gops:task_overdue:' || pg_temp.task('m_za_rep') || ':%'), array['44444444-4444-4444-4444-444444444444'],
+  'an awarded application''s overdue report milestone still reminds');
+select is(pg_temp.told('gops:task_overdue:' || pg_temp.task('m_zo_int') || ':%'), array['44444444-4444-4444-4444-444444444444'],
+  'an open application''s overdue internal milestone still reminds');
 
 select * from finish();
 rollback;
