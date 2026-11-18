@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import type { Supabase } from "@/lib/actions/common";
+import { PACKAGE_KINDS } from "../checklist";
 import type { PackageKind } from "../contract";
 
 // Contract C-4 (v1.0): where an application's checklist items come from. Phase 3's funder_research source (the approved profile's submission
@@ -29,5 +31,22 @@ export class StaffChecklistSource implements ChecklistSource {
       citationUrl: r.citation_url,
       citationQuote: r.citation_quote,
     }));
+  }
+}
+
+// The tests' stand-in for Phase 3 (C-4): the items of tests/fixtures/grants/phase3/submission-rules.json, the same for every application. It only
+// produces items; inserting them as source = 'fixture' needs the seed flag (GR008), so only seed scripts and tests that set it can.
+export class FixtureChecklistSource implements ChecklistSource {
+  readonly kind = "fixture";
+
+  constructor(private readonly file = "tests/fixtures/grants/phase3/submission-rules.json") {}
+
+  async items() {
+    const raw = JSON.parse(readFileSync(this.file, "utf8")) as { _note?: string; items?: unknown };
+    if (!raw._note?.startsWith("TEST DATA:") || !Array.isArray(raw.items)) throw new Error(`${this.file} is not the Phase 3 fixture`);
+    return raw.items.map((i: { title: string; kind: PackageKind; required: boolean; citationUrl: string | null; citationQuote: string | null }) => {
+      if (!PACKAGE_KINDS.includes(i.kind)) throw new Error(`${this.file}: "${i.title}" has a kind outside the PackageKind list`);
+      return { title: i.title, kind: i.kind, required: i.required, citationUrl: i.citationUrl, citationQuote: i.citationQuote };
+    });
   }
 }
