@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(55);
+select plan(58);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -329,10 +329,18 @@ select lives_ok($$select grant_section_version_save(s2, null, 'revert', (select 
   'no_substantial_ai: hand-written text is still restored');
 select lives_ok($$select grant_section_version_save(s3, pg_temp.b('short'), 'manual_edit', null, '[]') from fx$$,
   'no_substantial_ai: a version with no parent is saved');
+-- Task 13 (T10-c): "Start this section over by hand" is the empty body with no parent, saved on top of any current version
+select throws_ok($$select grant_section_version_save(s2, pg_temp.b('short'), 'manual_edit', null, '[]') from fx$$, '40001', null,
+  'text with no parent on a section that has text is refused (40001): only the empty body starts over');
+select lives_ok($$select grant_section_version_save(s1, '{"paragraphs": []}', 'manual_edit', null, '[]') from fx$$,
+  'no_substantial_ai: AI-derived text is started over by hand (the empty body, no parent)');
+select lives_ok($$select grant_section_version_save(s1, pg_temp.b('short'), 'manual_edit', (select current_version_id from grant_proposal_sections where id = s1), '[]')
+                  from fx$$, 'no_substantial_ai: hand-written text is saved on top of the start over');
 reset role;
 select is((select array_agg(s.title || ' ' || v.version_no || ' ' || v.action || ' ' || v.author_kind || ' ' || v.ai_derived order by s.position, v.version_no)
            from grant_section_versions v join grant_proposal_sections s on s.id = v.section_id),
   array['Narrative 1 draft model true', 'Narrative 2 manual_edit staff true', 'Narrative 3 revert staff true',
+        'Narrative 4 manual_edit staff false', 'Narrative 5 manual_edit staff false',
         'Summary 1 manual_edit staff false', 'Summary 2 manual_edit staff false', 'Summary 3 manual_edit staff false', 'Summary 4 revert staff false',
         'Summary 5 revert staff false', 'Other 1 manual_edit staff false'],
   'ai_derived: every model version, and every version whose parent is ai_derived; never one with no parent or a hand-written parent');

@@ -4,7 +4,7 @@
 // keys, labels and uses are refsOf's, so a chip and the database's refs agree. Pure.
 import { dayIn } from "@/lib/format";
 import { BRIEF_SECTION_KEYS, type Citation, type FactView, type WriterInputV1 } from "./contract/packet-v1";
-import { itemsOf, refsOf, type UsableFor } from "./contract/refs";
+import { itemsOf, quoteLimitsOf, refsOf, type UsableFor } from "./contract/refs";
 
 export type SourceCite = { title: string; quote: string | null; page: number | null; url: string | null; retrieved: string | null };
 export type SourceView = {
@@ -40,7 +40,15 @@ type Detail = Pick<SourceView, "kind" | "cites" | "confirmed" | "note">;
 export function sourceViews(input: WriterInputV1, timeZone: string, keys?: Iterable<string>): Record<string, SourceView> {
   const p = input.packet;
   const day = (iso: string | null) => (iso === null ? null : dayIn(iso, timeZone));
-  const cite = (c: Citation): SourceCite => ({ title: c.title, quote: c.quote.trim() || null, page: c.page, url: c.url, retrieved: day(c.retrievedAt) });
+  // Task 13 (T7 M1, P3 §7.2): a link_only source shows no quote, and a quote never runs past its knowledge section's word limit
+  const limits = quoteLimitsOf(input);
+  const quoted = (c: Citation) => {
+    const words = c.quote.split(/\s+/).filter(Boolean);
+    const max = c.licenceStatus === "link_only" ? 0 : (limits[`section:${c.sectionId}`] ?? null);
+    if (words.length === 0 || max === 0) return null;
+    return max === null || words.length <= max ? c.quote.trim() : `${words.slice(0, max).join(" ")} …`;
+  };
+  const cite = (c: Citation): SourceCite => ({ title: c.title, quote: quoted(c), page: c.page, url: c.url, retrieved: day(c.retrievedAt) });
   const details = new Map<string, Detail>();
   // first wins, as in refsOf's walk
   const put = (key: string, kind: string, cites: SourceCite[], more: Partial<Pick<Detail, "confirmed" | "note">> = {}) => {

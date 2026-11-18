@@ -7,18 +7,17 @@ import { Section } from "@/components/contact-sections";
 import { EmptyState } from "@/components/empty-state";
 import { TermTip } from "@/components/grants/term-tip";
 import { TestDataNote } from "@/components/grants/test-data-note";
+import { NotesView } from "@/components/grants/writer/plan-notes";
 import { SourceChips } from "@/components/grants/writer/source-chip";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { formatCount, formatDateTime, humanize } from "@/lib/format";
-import { DOC_KIND_LABELS } from "@/lib/grants/documents";
-import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import { formatCount, formatDateTime } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
 import { getWriting, loadPacket } from "@/lib/grants/writer/data";
-import type { PlanGap, PlanNotes } from "@/lib/grants/writer/plan/notes";
+import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { buildSkeleton, limitOf } from "@/lib/grants/writer/plan/skeleton";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -58,10 +57,6 @@ const nameOf = (refs: Readonly<Record<string, SourceView>>, key: string) => {
   const label = refs[key]?.label ?? "A criterion";
   return label.includes(":") ? label.slice(0, label.indexOf(":")) : label;
 };
-const gapWords = (g: PlanGap) =>
-  g.factKey !== undefined ? `${(FACT_CATALOGUE as Readonly<Record<string, { label: string }>>)[g.factKey]?.label ?? humanize(g.factKey)} (a fact to confirm)`
-  : g.docKind !== undefined ? `${(DOC_KIND_LABELS as Readonly<Record<string, string>>)[g.docKind] ?? humanize(g.docKind)} (a document)`
-  : (g.other ?? "");
 
 // The Plan page (grant writer Phase 4 Task 7, spec §9, §18): the sections the funder's own instructions and criteria give, each with its
 // sources, limit, criteria and word budget, its notes (asked for after the spend question of spec §7.3, or written by hand), the criteria
@@ -258,36 +253,6 @@ export default async function PlanPage({ params }: Props) {
             ))}
           </ul>
         </Section>
-      )}
-    </div>
-  );
-}
-
-// A section's notes as saved: what it must show, the criteria, evidence and brief points it rests on, what is missing, and the questions.
-function NotesView({ notes, refs, title }: { notes: PlanNotes; refs: Readonly<Record<string, SourceView>>; title: string }) {
-  const list = (heading: string, keys: string[]) => keys.length > 0 && (
-    <div className="flex flex-col gap-1.5">
-      <p className="meta">{heading}</p>
-      <SourceChips keys={keys} refs={refs} label={`${heading}: ${title}`} />
-    </div>
-  );
-  return (
-    <div className="flex flex-col gap-3">
-      {notes.purpose && <p className="max-w-[70ch] text-sm">{notes.purpose}</p>}
-      {list("Answers", notes.answers)}
-      {list("Evidence it uses", notes.evidence)}
-      {list("Points from the strategy brief", notes.carry)}
-      {notes.gaps.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <p className="meta">Still missing</p>
-          <ul className="list-disc pl-5 text-sm">{notes.gaps.map((g, i) => <li key={i}>{gapWords(g)}</li>)}</ul>
-        </div>
-      )}
-      {notes.questions.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <p className="meta">Questions for the customer</p>
-          <ul className="list-disc pl-5 text-sm">{notes.questions.map((q, i) => <li key={i} className="[overflow-wrap:anywhere]">{q}</li>)}</ul>
-        </div>
       )}
     </div>
   );

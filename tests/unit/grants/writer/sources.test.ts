@@ -52,3 +52,15 @@ it("gives the views of the keys asked for only, none for a key that is not a ref
   expect(Object.keys(sourceViews(i, UTC, ["item:-1405", "fact:-9999", "item:-1405"]))).toEqual(["item:-1405"]);
   expect(sourceViews(i, "Pacific/Kiritimati", ["fact:-1106"])["fact:-1106"]!.confirmed).toBe("Nov 7, 2026"); // 11:30 UTC is the next day there
 });
+
+it("never shows a link_only source's quote, nor more of a quote than its section's word limit (Task 13, T7 M1)", () => {
+  const i = structuredClone(input("nsf-rubric-full"));
+  i.packet.guidance.sections.find((s) => s.id === -1702)!.maxQuoteWords = 3;
+  i.packet.requirements.instructions.find((x) => x.id === -1405)!.citation!.licenceStatus = "link_only";
+  const views = sourceViews(i, UTC);
+  expect(views["item:-1405"]!.cites[0]!.quote).toBeNull();
+  expect(views["item:-1405"]!.cites[0]!.title).toBe("Test solicitation: Advanced Sensing Phase I"); // the title and link stay
+  expect(views["item:-1404"]!.cites[0]!.quote).toBe("The proposal must …");
+  expect(sourceViews(input("nsf-rubric-full"), UTC)["item:-1404"]!.cites[0]!.quote)
+    .toBe("The proposal must contain a Project Summary, a Project Description and a Commercialization Plan.");
+});

@@ -9,10 +9,12 @@ import { parseWriterInput, type WriterInputV1 } from "./contract/packet-v1";
 // reach (owners and admins every workspace of the client's, staff the ones assigned to them) reads as none, so its page is the house 404.
 
 const SECTION_COLUMNS =
-  "id, position, title, required, source_ref_keys, criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget, plan_notes, notes_requested_at, notes_error, current_version_id, updated_at";
+  "id, position, title, required, source_ref_keys, criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget, plan_notes, notes_requested_at, notes_error, current_version_id, updated_at, write_requested_at, write_error, write_error_reason";
+// Task 13: a version as the editor and the Writing page's status read it (its body and flags apart: loadVersionTexts)
+const VERSION_COLUMNS = "id, version_no, parent_version_id, input_id, action, author_kind, created_by, created_at, word_count, char_count, dropped, over_limit, ai_derived";
 
 // The application in the client the page names, its grant, its proposal (once writing started), the research it is written from (the
-// proposal's input, else the application's current one) and the plan's sections in order.
+// proposal's input, else the application's current one), the plan's sections in order and (Task 13) each section's current version.
 export async function loadWriting(supabase: Supabase, clientId: number, applicationId: number) {
   const app = row(
     await supabase.from("grant_applications").select("id, workspace_id, stage, grant_opportunities(title, funder_name)").eq("id", applicationId).eq("client_id", clientId).maybeSingle(),
@@ -30,7 +32,25 @@ export async function loadWriting(supabase: Supabase, clientId: number, applicat
     await supabase.from("grant_proposal_sections").select(SECTION_COLUMNS).eq("proposal_id", proposal.id).eq("workspace_id", app.workspace_id).order("position").order("id"),
     "load the plan",
   );
-  return { app, opportunity: one(app.grant_opportunities), proposal, input, sections };
+  const current = await loadVersionTexts(supabase, app.workspace_id, sections.flatMap((s) => s.current_version_id ?? []));
+  return { app, opportunity: one(app.grant_opportunities), proposal, input, sections, current };
+}
+
+// Task 13: the versions of `ids` with their bodies and flags, by id.
+export async function loadVersionTexts(supabase: Supabase, workspaceId: number, ids: number[]) {
+  const found = ids.length === 0 ? [] : rows(
+    await supabase.from("grant_section_versions").select(`${VERSION_COLUMNS}, body, flags`).in("id", ids).eq("workspace_id", workspaceId),
+    "load the sections' text",
+  );
+  return new Map(found.map((v) => [v.id, v]));
+}
+
+// Task 13: every version of a section, newest first, without bodies (the history).
+export async function loadVersionsOf(supabase: Supabase, workspaceId: number, sectionId: number) {
+  return rows(
+    await supabase.from("grant_section_versions").select(VERSION_COLUMNS).eq("section_id", sectionId).eq("workspace_id", workspaceId).order("version_no", { ascending: false }),
+    "load the section's history",
+  );
 }
 
 // The page and its metadata of one render share the read.
