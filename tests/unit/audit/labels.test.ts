@@ -82,6 +82,8 @@ const CODES = [
   "grant_plan.build", "grant_plan.save", "grant_plan.confirm", "grant_plan.notes_request",
   // Phase 4 Task 9: grant_section_version_save, grant_writer_request_add, grant_writer_request_set
   "grant_section.save", "grant_section.revert", "grant_writer_request.add", "grant_writer_request.set",
+  // Phase 4 Task 10: grant_section_write_request
+  "grant_section.write_request",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

@@ -41,7 +41,7 @@ export const PLAN_SYSTEM = [
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 
-const cut = (text: string) => (text.length > REF_TEXT_MAX ? `${Array.from(text).slice(0, REF_TEXT_MAX).join("")} [cut]` : text);
+export const cut = (text: string) => (text.length > REF_TEXT_MAX ? `${Array.from(text).slice(0, REF_TEXT_MAX).join("")} [cut]` : text);
 
 /** The data the model plans one section from, inside <packet> delimiters, with every "<" in it escaped. */
 export function buildPlanInput(input: WriterInputV1, section: SkeletonSection): string {

@@ -7,6 +7,7 @@ import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contra
 import { namesOf, quoteLimitsOf, refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
+import { WRITE_ACTIONS, type WriteAction } from "@/lib/grants/writer/draft/prompts/write";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { buildSkeleton, type Limit, limitOf, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
 import { requireModule } from "@/lib/plans/entitlements";
@@ -17,7 +18,8 @@ import type { ActionResult } from "./result";
 // reaches the workspace may (row-level security here, and grant_writing_start and grant_writing_stage_move again). Each refusal is read by
 // its code (SQLSTATE or GR code), never by the message text. Task 6 (spec §9): build, edit and confirm the application plan, and ask for
 // its notes (the grant_plan_* writers check reach, refs and form again). Task 9 (spec §10.3, §11): save a section by hand and go back to
-// an earlier version (grant_section_version_save runs the structural sentence rules again in SQL).
+// an earlier version (grant_section_version_save runs the structural sentence rules again in SQL). Task 10 (spec §10.5): ask for the
+// model's text of a section (grant_section_write_request asks the AI gate first).
 
 const NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
 const OUTSIDE = "This application is prepared outside the platform.";
@@ -239,14 +241,14 @@ const SECTION_CHANGED = "This section changed while you were editing. Open it ag
 const CANNOT_SAVE = "This text cannot be saved now: the application is not at drafting, or the text is not in the expected form. Open the section again.";
 
 // The section through row-level security, in the client the page names, with its proposal's input (reachable first).
-async function sectionOf(supabase: Supabase, clientId: number, sectionId: number): Promise<{ id: number; input_id: number }> {
+async function sectionOf(supabase: Supabase, clientId: number, sectionId: number): Promise<{ id: number; input_id: number; application_id: number }> {
   const { data: section, error } = await supabase.from("grant_proposal_sections").select("id, proposal_id").eq("id", sectionId).eq("client_id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the section");
   if (!section) throw fail(NOT_FOUND);
   const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("application_id, input_id").eq("id", section.proposal_id).single();
   if (proposalError) throw dbFailure(proposalError, "read the proposal");
   await reachable(supabase, clientId, proposal.application_id);
-  return { id: section.id, input_id: proposal.input_id };
+  return { id: section.id, input_id: proposal.input_id, application_id: proposal.application_id };
 }
 
 // Spec §10.3 rules 3 and 4, which need the number and name reading of checkDraft: its staff-mode flags for those two rules. The structural
@@ -301,5 +303,31 @@ export async function restoreVersion(clientId: number, versionId: number): Promi
     if (!body.success) throw fail(CANNOT_SAVE);
     const trace = traceFlags(body.data, await inputOf(supabase, section.input_id));
     return { ok: true, data: { version_id: await saveVersion(supabase, section.id, null, "revert", data.version_id, trace) } };
+  });
+}
+
+// ---------------------------------------------------------------- model drafts (Task 10, spec §10.5)
+
+const WRITING_NOW = "This section is being written. It appears here when it is ready.";
+const WRONG_ACTION = "Draft a section that has no text yet; regenerate or edit one that has text.";
+const writeSchema = z.object({ client_id: recordId(), section_id: recordId(), action: z.enum(WRITE_ACTIONS) });
+
+// Queues the model's text of a section, one write_section job (draft for a section with no text, regenerate for one with text; Task 11
+// builds the edits). The page asks "This will use part of this month's AI allowance. Continue?" (spec §7.3) before it calls this.
+// grant_section_write_request asks the funder's AI rule first, so a rule that bars AI-written text (GR043) or is not recorded (GR046)
+// is refused here, in its own words, before anything is queued or spent; GR103 before the plan is confirmed. The person who asked is
+// told when the text is ready, or why it could not be written.
+export async function requestSectionWrite(clientId: number, sectionId: number, action: WriteAction): Promise<ActionResult<{ section_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(writeSchema, { client_id: clientId, section_id: sectionId, action });
+    const section = await sectionOf(supabase, data.client_id, data.section_id);
+    await proposalOf(supabase, data.client_id, section.application_id); // off drafting or outside the platform, in words
+    const { error } = await supabase.rpc("grant_section_write_request", { p_section_id: section.id, p_action: data.action });
+    if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error?.code === "55000") throw fail(WRITING_NOW);
+    if (error?.code === "22023") throw fail(WRONG_ACTION);
+    if (error) throw dbFailure(error, "ask for the section's text");
+    refresh();
+    return { ok: true, data: { section_id: section.id } };
   });
 }

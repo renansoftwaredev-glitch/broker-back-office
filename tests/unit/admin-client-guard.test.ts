@@ -629,6 +629,12 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // workspace from the section and checks the run is that section's). Every other call of the handler goes through scopedDb.
   "src/lib/grants/jobs/write-outline.ts: rpc grant_plan_notes_save",
   "src/lib/grants/jobs/write-outline.ts: rpc grant_writing_run_add",
+  // Phase 4 Task 10: the section draft's gate question, run and save, by the section's own ids (the scope function reads the application's
+  // own agency's rules; the run and the save are service role only, and the save takes the workspace from the section and checks the run
+  // is that section's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/write-section.ts: rpc grant_ai_drafting_scope",
+  "src/lib/grants/jobs/write-section.ts: rpc grant_section_version_save_model",
+  "src/lib/grants/jobs/write-section.ts: rpc grant_writing_run_add",
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
