@@ -110,6 +110,8 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
   const outcomeIds = new Set(data.outcomes.map((o) => o.supersedes_id));
   const submissionIds = new Set(data.submissions.map((x) => x.supersedes_id));
   const closeout = data.closeout;
+  // fix round 1 (Minor 1): Task 9 decides on time or late only against a deadline instant; say why it is not decided, as the page states it
+  const noTime = s.deadline ? "The funder's deadline has no stated time, so on time or late is not decided" : "The grant has no fixed deadline, so on time or late does not apply";
 
   return (
     <>
@@ -213,7 +215,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
             submissions={[...data.submissions].reverse().map((x) => ({
               id: x.id, testData: x.test_data,
               words: `${test(x.test_data)}Version ${versionNo.get(x.version_id) ?? "?"} submitted ${zonedWords(new Date(x.submitted_at), x.submitted_tz)} by ${x.submitted_by_name} through ${CHANNEL[x.channel] ?? x.channel}`,
-              timing: x.on_time === true ? "On time" : x.on_time === false ? "Late" : "Deadline not known, so neither on time nor late",
+              timing: x.on_time === true ? "On time" : x.on_time === false ? "Late" : noTime,
               details: [
                 x.confirmation_number && `Confirmation number ${x.confirmation_number}`,
                 x.confirmation_document_id && `Receipt: ${docName(x.confirmation_document_id)}`,

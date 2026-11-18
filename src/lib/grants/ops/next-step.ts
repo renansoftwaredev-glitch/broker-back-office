@@ -72,8 +72,10 @@ export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" |
 
   const version = snapshot.currentVersion;
   if (PREPARING.has(stage) || stage === "client_review") {
-    if (PREPARING.has(stage) && snapshot.milestones.length === 0 && snapshot.deadline) return step("plan_dates");
-    if (PREPARING.has(stage) && snapshot.checklist.required === 0) return step("build_checklist");
+    // fix round 1 (I1): only before the final file is in; after it, the file's approval is next (spec §9.6)
+    const preparing = PREPARING.has(stage) && !version;
+    if (preparing && snapshot.milestones.length === 0 && snapshot.deadline) return step("plan_dates");
+    if (preparing && snapshot.checklist.required === 0) return step("build_checklist");
     if (!version && BEFORE_WRITING.has(stage)) {
       return step("register_version", {
         who: byAdmin,

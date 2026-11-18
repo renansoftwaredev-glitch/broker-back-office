@@ -56,6 +56,16 @@ describe("opsNextStep", () => {
     expect(checking?.blockedBy).toMatch(/Check again/);
   });
 
+  it("fix round 1 (I1): once the final file is in, a checklist with no required item or no dates no longer hides the agency's approval", () => {
+    const registered = { ...approved, status: "registered" as const };
+    const none = { required: 0, ready: 0, missing: 0, expiring: 0 };
+    for (const stage of ["drafting", "internal_review"] as const) {
+      expect(opsNextStep(snap({ currentVersion: registered, checklist: none }), stage, "admin")?.key).toBe("approve_inside");
+      expect(opsNextStep(snap({ currentVersion: registered, milestones: [] }), stage, "admin")?.key).toBe("approve_inside");
+    }
+    expect(opsNextStep(snap({ checklist: none }), "drafting", "admin")?.key).toBe("build_checklist"); // no file yet: still asked for
+  });
+
   it("client_review: get_client_approval from the client; changes asked for need a new file", () => {
     expect(opsNextStep(snap({ currentVersion: approved, approval: { state: "waiting", approvalId: null } }), "client_review", "staff")).toMatchObject({
       key: "get_client_approval", who: "ask_client",

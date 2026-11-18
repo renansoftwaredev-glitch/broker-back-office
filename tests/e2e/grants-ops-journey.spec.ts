@@ -199,8 +199,12 @@ test.describe.serial("grant operations journey", () => {
 
   test("the client's signed form approves the version; the submission is recorded with its confirmation number", async ({ page }) => {
     test.setTimeout(180_000);
-    // as if the version had been registered two hours ago: the client's decision must fall after it (ruling T7-a) and the form takes minutes
-    superuser(`update grant_application_versions set created_at = now() - interval '2 hours' where application_id = ${appId}`);
+    // fix round 1 (Minor 8): the times follow the real order. The form takes whole minutes and the client's decision must fall after the
+    // version (ruling T7-a), so wait for the minute after the agency's approval; the decision, submission and update then take that minute
+    // or a later one, in that order
+    const [approved] = localQuery<{ s: number }>(`select extract(epoch from greatest(created_at, internal_approved_at))::float8 as s from grant_application_versions where application_id = ${appId}`);
+    const nextMinute = Math.ceil((approved!.s * 1_000) / 60_000) * 60_000;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, nextMinute - Date.now() + 1_000)));
     await loginWithMfa(page, admin);
     await open(page);
     const versions = region(page, "Versions and client approval");
@@ -212,7 +216,7 @@ test.describe.serial("grant operations journey", () => {
     await versions.getByLabel("They confirmed they can approve for the company").check();
     await versions.getByLabel("How they decided").selectOption({ label: "Signed form" });
     await versions.getByLabel("The signed form or saved email").selectOption(String(evidenceDoc));
-    await versions.getByLabel("When they decided").fill(at(-60));
+    await versions.getByLabel("When they decided").fill(at(0));
     await versions.getByRole("button", { name: "Record the decision" }).click();
     await expect(versions.getByRole("status")).toHaveText("Recorded. The lead is told.");
     expect(stage(appId)).toBe("ready_to_submit");
@@ -226,7 +230,7 @@ test.describe.serial("grant operations journey", () => {
 
     const submission = region(page, "Submission");
     await expect(submission).toContainText(SUBMISSION_LINE);
-    await submission.getByLabel("When the funder accepted it, as the receipt shows").fill(at(-30));
+    await submission.getByLabel("When the funder accepted it, as the receipt shows").fill(at(0));
     await submission.getByLabel("The client's representative who submitted it").fill("June Ops");
     await submission.getByLabel("How it was submitted").selectOption({ label: "Grants.gov" });
     await submission.getByLabel("Confirmation number").fill("GRANT98765432");
@@ -236,8 +240,9 @@ test.describe.serial("grant operations journey", () => {
     const sent = submission.getByRole("list", { name: "Submissions" });
     await expect(sent).toContainText(/^Test data: Version 1 submitted .* ET by June Ops through Grants\.gov/);
     await expect(sent).toContainText("Confirmation number GRANT98765432");
-    // the grant states a day and no time, so the submission is neither on time nor late (Task 9: on_time needs the deadline instant)
-    await expect(sent.getByRole("button", { name: "Deadline not known, so neither on time nor late", exact: true })).toHaveAccessibleDescription(TERMS.onTime);
+    // the grant states a day and no time, so on time or late is not decided (Task 9: on_time needs the deadline instant); said as it is
+    await expect(sent.getByRole("button", { name: "The funder's deadline has no stated time, so on time or late is not decided", exact: true }))
+      .toHaveAccessibleDescription(TERMS.onTime);
     await allTest(sent);
     await expect(next).toContainText("Record the funder's decision");
     await axe(page);
@@ -250,7 +255,7 @@ test.describe.serial("grant operations journey", () => {
     const updates = region(page, "Funder updates");
     await updates.getByText("Record a funder update", { exact: true }).click();
     await updates.getByLabel("What the funder said").selectOption({ label: "More information asked for" });
-    await updates.getByLabel("When", { exact: true }).fill(at(-10));
+    await updates.getByLabel("When", { exact: true }).fill(at(0));
     await updates.getByLabel("How", { exact: true }).selectOption({ label: "Email" });
     await updates.getByLabel("Summary in your words (optional)").fill("The funder asked for the latest bank statement (synthetic).");
     await updates.getByLabel("Follow up by (optional)").fill(`${addDays(today(), 7)}T10:00`);
