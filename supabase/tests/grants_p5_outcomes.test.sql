@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(81);
+select plan(83);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -226,9 +226,14 @@ select throws_ok($$select grant_outcome_record(pg_temp.out('s_a'))$$, '22023',
 
 -- ---------------------------------------------------------------- a decline, a withdrawal, a test-data award
 
+-- app_b's lead is S2, who no longer works on this customer's grants here (still in the client account): no lead (ruling T1-a, fix M2)
+reset role;
+update grant_applications set lead_user_id = '66666666-6666-6666-6666-666666666666' where id = pg_temp.id('app_b');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$insert into ids select 'o_b1', grant_outcome_record(pg_temp.out('s_b', jsonb_build_object('decision', 'declined',
                     'notice_document_id', pg_temp.id('d_x-decline'), 'amount_awarded_cents', 9900, 'feedback_score_text', '61/100 (cut-off 75)')))$$,
-  'the lead records the decline with its letter');
+  'staff record the decline with its letter');
 reset role;
 select is((select row(decision, amount_awarded_cents, feedback_score_text)::text from grant_outcomes where id = pg_temp.id('o_b1')),
   row('declined', null::bigint, '61/100 (cut-off 75)')::text, 'a decline holds no amount awarded');
@@ -236,7 +241,8 @@ select is(array[pg_temp.stage('app_b'), pg_temp.last_event('app_b')],
   array['declined', row('submitted', 'declined', '44444444-4444-4444-4444-444444444444'::uuid, 'The funder declined the application.')::text],
   'the application is declined, with its event');
 select is(pg_temp.told('gops:outcome:' || pg_temp.id('o_b1')),
-  array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333'], 'the owners and admins are told (the lead recorded it)');
+  array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333'],
+  'the owners and admins are told; a lead who no longer works on this customer''s grants is not (T1-a), nor the recorder');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$insert into ids select 'o_c1', grant_outcome_record(jsonb_build_object('submission_id', pg_temp.id('s_c'), 'decision', 'withdrawn',
@@ -349,7 +355,12 @@ select is((select event_date from grant_retention_assignments where policy_id = 
   '2021-01-01'::date, 'another application''s assignment is untouched');
 select is((select retain_until from vault_documents where id = pg_temp.id('d_x-evidence')), null::date,
   'the keep-until stays unknown while the closeout date is');
+-- fix M1: the owner corrects the final-report date on the Retention page; recording the closeout date later leaves it as corrected
 set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select lives_ok($$select grant_retention_assign(pg_temp.id('Wx'), pg_temp.id('P_report'), null, (current_date - interval '41 months')::date, true,
+                                                pg_temp.id('app_a'))$$,
+  'the owner corrects the final-report assignment''s date on the Retention page');
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select lives_ok($$insert into ids select 'c_a2', grant_closeout_record(jsonb_build_object('application_id', pg_temp.id('app_a'),
                     'closed_out_on', (current_date - interval '39 months')::date, 'closeout_document_id', pg_temp.id('d_x-closeout')))$$,
@@ -363,16 +374,20 @@ select is((select row(c.id = pg_temp.id('c_a'), c.client_id, c.workspace_id, c.f
    from fx),
   'one closeout per application: the second record fills in the closeout date and keeps the final report date');
 select is(pg_temp.event_dates(),
-  'P_close=' || (current_date - interval '39 months')::date || ' P_custom=2020-01-01 P_report=' || (current_date - interval '40 months')::date,
-  'the closeout assignment takes its date');
+  'P_close=' || (current_date - interval '39 months')::date || ' P_custom=2020-01-01 P_report=' || (current_date - interval '41 months')::date,
+  'the closeout assignment takes its date; the final-report assignment keeps the date corrected on the Retention page (fix M1)');
 select is((select retain_until from vault_documents where id = pg_temp.id('d_x-evidence')),
-  ((current_date - interval '40 months')::date + interval '36 months')::date,
+  ((current_date - interval '41 months')::date + interval '36 months')::date,
   'the keep-until is recomputed by the existing rule: the longest one wins (36 months from the final report)');
 select is(array[pg_temp.stage('app_a'), (select count(*) from audit_log where action = 'grant_retention.assign' and before is not null)::text,
                 (select after ->> 'closed_out_on' from audit_log where action = 'grant_closeout.record' and object_id = pg_temp.id('c_a')::text
                  order by id desc limit 1)],
-  array['awarded', '2', ((current_date - interval '39 months')::date)::text],
-  'the stage stays awarded; each new date went through grant_retention_assign (audited once each) and the closeout is audited');
+  array['awarded', '3', ((current_date - interval '39 months')::date)::text],
+  'the stage stays awarded; each changed date went through grant_retention_assign (audited once each) and the closeout is audited');
+select is((select after -> 'retention_assignment_ids' from audit_log where action = 'grant_closeout.record' and object_id = pg_temp.id('c_a')::text
+           order by id desc limit 1),
+  (select jsonb_agg(a.id) from grant_retention_assignments a where a.policy_id = pg_temp.id('P_close') and a.application_id = pg_temp.id('app_a')),
+  'the closeout''s audit lists only the assignment it changed (fix M1)');
 update vault_documents set legal_hold = true where id = pg_temp.id('d_x-evidence');
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
