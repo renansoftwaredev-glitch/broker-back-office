@@ -390,3 +390,14 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Controller fix: the fixture row and the list entry, beside `grant_ai_runs`. access.test.sql PASS alone; pgtap-guard 273/273. funding_f1_hq #47 passed.
   - Integration at 1 worker: 1,422 pass, 9 fail in 5 files (calendars, connectors-resend, connectors-stripe-connect, payments-authorizenet, receptionist-voice). Each of the 5 files passes alone (12/12, 16/16, 21/21, 27/27, 22/22), so all 9 are load flakes. This settles G3A-e: stripe-connect passes alone.
   - Lesson (G3A-g cost): a new client table must also go in access.test.sql. Implementer briefs now say so.
+- **Gate 3A** (closed 2026-11-18):
+  - typecheck and lint clean; unit 11,783 pass, 2 P5 baselines.
+  - test:db 274 files, 14,588 tests, PASS after 83276a23 (access.test.sql). The grants_p3 files lists, sources, funders, knowledge, knowledge_search, awards, research_cron, patterns and ai_rules are green, with private-grant isolation and the AI-rule gate inside them.
+  - Integration 1,431 tests; the 9 failures are load flakes that pass alone.
+  - e2e 697/732: 3 fail and 31 do not run, all caused by the Next.js advisory overlay (G3A-h).
+  - Gate queries 0 and 0. Fixtures carry `recorded:` lines, and the smoke report is committed. LIVE CHECKs 1-3, 7-13 and 17 are ledgered.
+  - award-patterns, benchmark and grants_hash_content_only are untouched and pass.
+  - Milestone review: ready with fixes; fixed in Task 18a.
+  - Open: the 31 e2e that did not run (they wait on the Next upgrade); LIVE CHECK items marked `open` above.
+  - Unproven live paths: the real AI provider request (paid, waits for Renan), the hosted scheduler chain, and the hosted collation check (merge-notes).
+- Task 18: complete (gate; fixes in 18a)
