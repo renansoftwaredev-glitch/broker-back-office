@@ -393,7 +393,7 @@ describe("the review probes (rulings T11-e, T11-f)", () => {
 
 describe("the edit prompts", () => {
   it("each holds the section writer's rules and its own, under a version, naming no vendor; align's answers are bounded", () => {
-    expect([CLARITY_PROMPT_VERSION, EVIDENCE_PROMPT_VERSION, ALIGN_PROMPT_VERSION]).toEqual(["clarity-1", "evidence-1", "align-1"]);
+    expect([CLARITY_PROMPT_VERSION, EVIDENCE_PROMPT_VERSION, ALIGN_PROMPT_VERSION]).toEqual(["clarity-2", "evidence-1", "align-2"]);
     for (const system of [CLARITY_SYSTEM, EVIDENCE_SYSTEM, ALIGN_SYSTEM]) {
       expect(system.startsWith(WRITE_SYSTEM)).toBe(true);
       expect(system).toMatch(/draft/);

@@ -171,7 +171,7 @@ it("a clarity answer that changes a number saves no version and ends edit_refuse
   expect(await versions(target.id)).toEqual(before);
   // the check dropped the sentence with twelve (claim:-1507 says twenty), so the old plan sentence has nothing left to have become
   // (ruling T11-f: sentence_lost)
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-1", outcome: "bad_output", error_code: "sentence_lost", dropped: 1 });
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-2", outcome: "bad_output", error_code: "sentence_lost", dropped: 1 });
   // ruling T11-c: the run stays bad_output; the section says edit_refused and why, for the editor
   expect(await section(nsf.proposalId, "Project Description"))
     .toMatchObject({ current_version_id: target.current_version_id, write_requested_at: null, write_error: "edit_refused", write_error_reason: "sentence_lost" });
@@ -190,7 +190,7 @@ it("an align answer that maps every criterion to a paragraph, keeping every fact
   expect(await ask(target.id, "align_criteria")).toMatchObject({ ok: true });
   await work();
   expect(sentText().system).toMatch(/In answers, give each paragraph/);
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-1", outcome: "ok", dropped: 0 });
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-2", outcome: "ok", dropped: 0 });
   const edit = (await versions(target.id)).at(-1)!;
   expect(edit).toMatchObject({ action: "align_criteria", parent_version_id: target.current_version_id });
   expect((edit.body as { paragraphs: unknown[] }).paragraphs).toHaveLength(2);
