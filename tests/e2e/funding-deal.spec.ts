@@ -874,6 +874,11 @@ test.describe.serial("the funding deal page as a route", () => {
         (${clientId}, ${samLink!.id}, 'document', 1, 'Your photo ID', 'identity', 'owner_id', '{}', 'needed'),
         (${clientId}, ${samLink!.id}, 'application', 2, 'Review and sign your application', null, null, '{}', 'needed') returning id`,
     );
+    // Sam's link handed out, as the owner's email does it (a token row): F2-K (C585 (1)), a link nobody was handed asks nothing yet
+    localQuery(
+      `insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
+       values (${clientId}, ${samLink!.id}, sha256(convert_to('${deal}-co-owned-sam-token', 'UTF8')), now() + interval '14 days', 'email') returning id`,
+    );
     const [submission] = localQuery<{ id: number }>(
       `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lenderIds.active}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
     );
