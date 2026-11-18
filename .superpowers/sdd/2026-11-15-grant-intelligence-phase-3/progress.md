@@ -373,3 +373,14 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Controller re-review: the 38-line migration holds the composite key, the number check on cost and the private-grant refusal. It keeps the same definer, `search_path ''`, revokes and grants. Addressed.
 - Correction to G3A-g: while the gate e2e has seeded the stack, no committed pgTAP file can run on it, because the authorization retention guard blocks the agencies delete. Tasks in the window are therefore verified by unit tests and scratch copies only. The controller runs every committed pgTAP file in the full test:db after the e2e (with a local `supabase db reset` first if the seed still blocks it). No new DB task starts until then; the e2e is at 327/732 and needs about one more hour.
 - Task 21: complete (973145f4, 9692c71c). Its committed pgTAP file joins the post-window full test:db.
+- Gate 3A full e2e (2026-11-17, 09:30Z to about 11:10Z, HEAD cadd4314, --workers=1): 697 passed, 3 failed, 1 skipped, 31 did not run (1.6 h).
+  - Failures: design.spec:375 "dashboard: key numbers…" (Received "not a path with at most one query", on the href https://nextjs.org/docs/messages/version-staleness); loading.spec:100; navigation.spec:47 (locator.click timeout 45 s).
+  - Cause: the Next.js dev overlay. `next dev` now flags this Next version for a published security advisory. Its `<nextjs-portal>` (data-nextjs-dev-overlay) "intercepts pointer events" over the sidebar, and its link trips the design test's href check. None of the three is a grant page.
+  - The 31 that did not run sit after these failures in the same serial files.
+  - Rerun alone: the same 3 fail (27 passed, 31 did not run).
+  - A rerun with `devIndicators: false` set only for that run (never committed; the config was restored, verified by git diff) also fails the same 3. The overlay is the error and issue overlay, which that setting does not hide.
+- Ruling G3A-h: the 3 failures are environment, not this branch. The fix is the Next.js security upgrade, which is Renan's decision (the owner report says so).
+  - Gate 3A records 697/732 with these 3, plus 31 unverified. The 31 are rerun once the upgrade is made, or at Gate 3B.
+  - If wrong: a real regression in the dashboard, loading or navigation pages hides behind the overlay until the upgrade.
+- Lock: held from 2026-11-17T09:30:05Z until 2026-11-18T14:25Z. The session stopped mid-gate, so the lock stayed about 27 h. That blocked other sessions' full e2e runs. Released by this session (our own line only).
+- 2026-11-18 14:25Z: the local stack is down. Docker's engine answers HTTP 500, likely after a restart. Docker is not restarted by this session, because other sessions' containers run on it. The session waits up to 10 minutes for it to come back.
