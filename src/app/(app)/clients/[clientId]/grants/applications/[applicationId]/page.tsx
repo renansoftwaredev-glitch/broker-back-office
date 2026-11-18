@@ -20,6 +20,7 @@ import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, read
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { OpsSections } from "./ops-sections";
 
 const getApplication = cache(async (applicationId: number, agencyId: number) => loadApplication(await createServerSupabase(), applicationId, agencyId));
 
@@ -143,6 +144,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
           <ApplicationActions workspaceId={workspace.id} opportunityId={r.id} applicationId={app.id} checked={latest !== null} ended={ended} closed={closed.closed} />
         </div>
       </Section>
+      <OpsSections clientId={client.id} agencyId={client.agency_id} timeZone={client.timezone} applicationId={app.id} workspace={workspace} />
 
       {/* the table is its own card, so the findings are a plain section rather than a card around one */}
       <section aria-labelledby="findings-heading" className="flex min-w-0 flex-col gap-2">

@@ -1,0 +1,275 @@
+import { AppLink } from "@/components/app-link";
+import { Section } from "@/components/contact-sections";
+import { TestDataTag } from "@/components/grants/test-data-note";
+import { contactName } from "@/lib/contacts/phone";
+import { getAgencyRole, getUserId, row, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
+import { formatDateTime, formatMoney } from "@/lib/format";
+import type { Workspace } from "@/lib/grants/data";
+import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
+import { approvalStatement } from "@/lib/grants/ops/approval";
+import type { FunderEventKind, MilestoneKind, OpsStep, PackageKind, VersionStatus } from "@/lib/grants/ops/contract";
+import { opsNextStep, type Stage } from "@/lib/grants/ops/next-step";
+import { loadOps, type OpsData } from "@/lib/grants/ops/snapshot";
+import { httpsUrl } from "@/lib/grants/search";
+import { EVENT_WORDS, milestoneWords } from "@/lib/grants/ops/words";
+import { DEADLINE_ZONES, dateWords, isDeadlineZone, zonedWords } from "@/lib/grants/time";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { zoneWords } from "@/lib/time";
+import { ChecklistSection } from "./checklist-section";
+import { FunderUpdates } from "./funder-updates";
+import type { Option } from "./ops-form";
+import { OutcomeSection } from "./outcome-section";
+import { SubmissionSection } from "./submission-section";
+import { type MilestoneView, TeamDates } from "./team-dates";
+import { VersionsSection } from "./versions-section";
+
+// Grant platform Phase 5 Task 11 (spec §9, §10; contract C-3): the application page's operations sections, read under the caller's row-level
+// security (loadOps) and rendered in the house Section cards: "What happens next" from opsNextStep, then Team and dates, Documents checklist,
+// Versions and client approval, Submission, Funder updates, Outcome and closeout. The form of the next step is the section's primary action;
+// every other form starts closed. Times show in their own zones (F2); test-data rows say "Test data" (C-8), and an approval, submission or
+// decision of test data starts its words with it. The page renders this in one line (merge safety: Phases 3 and 4 edit that page too).
+
+const WHO: Record<OpsStep["who"], string> = {
+  you: "You can do this.",
+  ask_client: "The client does this. You record it here.",
+  owner_or_admin: "An owner or admin does this.",
+};
+const SECTION: Record<string, string> = {
+  "#ops-team": "Team and dates", "#ops-checklist": "Documents checklist", "#ops-versions": "Versions and client approval",
+  "#ops-submission": "Submission", "#ops-outcome": "Outcome and closeout",
+};
+const METHOD: Record<string, string> = { e_signature: "e-signature", signed_document: "signed form", email: "email saved as a PDF", phone: "phone call", in_person: "meeting" };
+const CHANNEL: Record<string, string> = { grants_gov: "Grants.gov", funder_portal: "the funder's portal", email: "email", mail: "mail", other: "another way", portal: "the funder's portal", letter: "letter", phone: "phone", meeting: "meeting" };
+const SIGNING: Record<string, string> = { sent: "not signed yet", viewed: "opened, not signed yet", signed: "signed", paper_requested: "a paper copy was asked for", expired: "expired" };
+const DECISION: Record<string, string> = { awarded: "Awarded", declined: "Declined", withdrawn: "Withdrawn by the client" };
+const AFTER = new Set<string>(["submitted", "awarded", "declined", "withdrawn"]);
+
+export async function OpsSections({ clientId, agencyId, timeZone, applicationId, workspace }: {
+  clientId: number; agencyId: number; timeZone: string; applicationId: number; workspace: Workspace;
+}) {
+  const supabase = await createServerSupabase();
+  const [data, team, role, me, contacts, agency] = await Promise.all([
+    loadOps(supabase, applicationId),
+    getClientTeam(clientId),
+    getAgencyRole(agencyId),
+    getUserId(),
+    supabase.from("contacts").select("id, first_name, last_name, email, phone").eq("client_id", clientId).eq("company_id", workspace.companyId).order("id").limit(200)
+      .then((r) => rows(r, "load the company's contacts")),
+    supabase.from("agencies").select("name").eq("id", agencyId).maybeSingle().then((r) => row(r, "load the agency")),
+  ]);
+  if (!data) return null;
+  const { snapshot: s, app, record, current } = data;
+  const stage = app.stage as Stage;
+  const roleKey = role === "owner" || role === "admin" ? role : "staff";
+  const admin = roleKey !== "staff";
+  const step = opsNextStep(s, stage, roleKey);
+  const primary = step?.key ?? null;
+  const now = new Date().getTime();
+  const canWrite = !workspace.archived && stage !== "withdrawn";
+  const test = (t: boolean) => (t ? "Test data: " : "");
+
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const person = (id: string | null) => (id ? (emails.get(id) ?? "a former team member") : "the automatic check");
+  const people: Option[] = data.reachable.flatMap((id) => (emails.has(id) ? [[id, emails.get(id)!] as const] : []));
+  const leadOptions: Option[] = admin ? people : s.lead ? [] : people.filter(([id]) => id === me).map(([id, email]) => [id, `Me (${email})`] as const);
+  const zone = s.deadline && isDeadlineZone(s.deadline.tz) ? s.deadline.tz : isDeadlineZone(timeZone) ? timeZone : "America/New_York";
+
+  // the workspace's stored documents; a version's own file is never evidence, a receipt or a notice (ruling T7-a)
+  const versionFiles = new Set(data.versions.map((v) => v.grant_document_id));
+  const docName = (id: number | null) => (id === null ? null : (data.documents.get(id)?.file_name ?? "a document no longer listed"));
+  const stored = [...data.documents.values()].filter((d) => d.status === "stored");
+  const docOption = (d: (typeof stored)[number]) => [String(d.vault_document_id), `${d.file_name} · ${DOC_KIND_LABELS[d.kind as GrantDocKind] ?? "Other"}`] as const;
+  const others: Option[] = stored.filter((d) => !versionFiles.has(d.vault_document_id)).map(docOption);
+
+  const milestone = (m: OpsData["milestones"][number]): MilestoneView => ({
+    id: m.id, taskId: m.task_id, title: milestoneWords(m.kind) + (m.label ? `: ${m.label}` : ""), due: zonedWords(new Date(m.due_at), m.due_tz),
+    assignee: m.assignee ? person(m.assignee) : "No one", done: m.done, overdue: !m.done && Date.parse(m.due_at) < now, testData: m.test_data,
+  });
+  const reportDue = (k: MilestoneKind) => k === "report_due";
+
+  // what the page says of the funder's deadline (F2), and of the 09:00 rule when its time is not stated (Task 2)
+  const deadline = s.deadline ? (s.deadline.at ? zonedWords(new Date(s.deadline.at), s.deadline.tz) : `${dateWords(s.deadline.date)}, time not stated`) : null;
+  const planNote = s.deadline && !s.deadline.at
+    ? `The funder states no time for the deadline, so each planned date is due at 9:00 AM, ${zoneWords(s.deadline.tz)} time, on its day.`
+    : null;
+
+  const pages = current ? data.documents.get(current.grant_document_id)?.pages : null;
+  const statement = current?.status === "internal_approved" && current.fingerprint && pages && agency
+    ? approvalStatement({
+        versionNo: current.version_no, funder: record.funder_name?.trim() || "the funder", grantTitle: record.title, fileName: current.file_name, pages,
+        fingerprint: current.fingerprint, company: workspace.company, agencyName: agency.name,
+      })
+    : null;
+  const versionNo = new Map(data.versions.map((v) => [v.id, v.version_no]));
+  const signingIds = current ? data.requests.filter((r) => r.version_id === current.id).map((r) => r.signing_request_id) : [];
+  const signing = signingIds.length === 0 ? [] : rows(await supabase.from("signing_requests").select("id, contact_id, status, sent_at, signed_at").eq("client_id", clientId).in("id", signingIds)
+    .order("id", { ascending: false }), "load the signing requests");
+  const contactNames = new Map(contacts.map((c) => [c.id, contactName(c)]));
+
+  const outcomeIds = new Set(data.outcomes.map((o) => o.supersedes_id));
+  const submissionIds = new Set(data.submissions.map((x) => x.supersedes_id));
+  const closeout = data.closeout;
+
+  return (
+    <>
+      <div id="ops-next" className="scroll-mt-24">
+        <Section id="ops-next-step" title="What happens next">
+          <p className="meta max-w-[70ch]">
+            These sections run the application: who leads it, what is due, what the client still owes, the final file and its approvals, the
+            submission and the funder&apos;s decision.
+          </p>
+          {s.testData && (
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              <TestDataTag /> Every record below belongs to a test grant, so none of it is live.
+            </p>
+          )}
+          {step ? (
+            <div className="flex flex-col gap-1">
+              <p className="font-medium">{step.title}</p>
+              <p className="max-w-[70ch] text-sm">{step.why}</p>
+              {step.blockedBy && <p className="max-w-[70ch] text-sm">{step.blockedBy}</p>}
+              <p className="meta">
+                {WHO[step.who]} <AppLink href={step.href}>Go to {SECTION[step.href] ?? "the section"}</AppLink>
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm">
+              {s.closedOutOn ? "Nothing is left to do: the award is closed out." : stage === "declined" ? "The funder declined this application. Save the reviewer feedback with the decision if it is not saved yet." : stage === "withdrawn" ? "This application was withdrawn." : "Nothing is waiting on this application."}
+            </p>
+          )}
+        </Section>
+      </div>
+
+      <div id="ops-team" className="scroll-mt-24">
+        <Section id="ops-team-section" title="Team and dates">
+          <TeamDates
+            applicationId={app.id} primary={primary} canWrite={canWrite} lead={s.lead?.name ?? null} leadOptions={leadOptions} deadline={deadline} planNote={planNote}
+            canPlan={s.deadline !== null && !AFTER.has(stage)} milestones={data.milestones.filter((m) => !reportDue(m.kind)).map(milestone)} people={people}
+            zones={DEADLINE_ZONES} zone={zone}
+          />
+        </Section>
+      </div>
+
+      <div id="ops-checklist" className="scroll-mt-24">
+        <Section id="ops-checklist-section" title="Documents checklist">
+          <ChecklistSection
+            applicationId={app.id} primary={primary} canWrite={canWrite && !AFTER.has(stage)} admin={admin} ready={s.checklist.ready} required={s.checklist.required}
+            documents={others} contact={workspace.contact?.name ?? null}
+            items={data.items.map((i) => ({
+              id: i.id, title: i.title, kind: i.kind as PackageKind, required: i.required, status: i.status, citationUrl: httpsUrl(i.citation_url), quote: i.citation_quote,
+              document: docName(i.grant_document_id), waivedNote: i.waived_note, testData: i.test_data,
+            }))}
+          />
+        </Section>
+      </div>
+
+      <div id="ops-versions" className="scroll-mt-24">
+        <Section id="ops-versions-section" title="Versions and client approval">
+          <VersionsSection
+            applicationId={app.id} primary={primary} canWrite={canWrite} admin={admin}
+            outsideStart={app.prep_track === null && ["discovered", "eligibility_review", "client_information_needed"].includes(stage)}
+            canRegister={["drafting", "internal_review", "client_review", "ready_to_submit"].includes(stage)}
+            files={stored.filter((d) => !versionFiles.has(d.vault_document_id)).map(docOption)}
+            documentsHref={`/clients/${clientId}/grants/customers/${workspace.id}/documents`}
+            versions={data.versions.map((v) => ({
+              id: v.id, no: v.version_no, source: v.source === "platform_export" ? "Platform export" : "Uploaded file", file: v.file_name,
+              fingerprint: v.fingerprint?.slice(0, 12) ?? null, status: v.status as VersionStatus, registered: `Registered ${formatDateTime(v.created_at, timeZone)}`,
+              internal: v.internal_approved_at
+                ? `Approved inside the agency by ${person(v.internal_approved_by)}, ${formatDateTime(v.internal_approved_at, timeZone)}${v.internal_note ? `: ${v.internal_note}` : ""}`
+                : null,
+              withdrawn: v.withdrawn_note ? `Withdrawn: ${v.withdrawn_note}` : null, testData: v.test_data, current: v.id === current?.id,
+            }))}
+            checklistIncomplete={s.checklist.ready < s.checklist.required}
+            statement={statement}
+            statementNote={stage === "client_review" && current?.status === "internal_approved" && !data.inForce && !statement
+              ? "The approval wording names the file's page count, which is not counted yet. Have the file read on the Documents tab before sending it for e-signature, or record the client's signed form or saved email."
+              : null}
+            canDecide={stage === "client_review" && current?.status === "internal_approved" && !data.inForce}
+            canRevoke={stage === "client_review" || stage === "ready_to_submit"}
+            approvals={[...data.approvals].reverse().map((a) => ({
+              id: a.id, inForce: a.id === data.inForce?.id, testData: a.test_data, note: a.note,
+              words: test(a.test_data) + `Version ${versionNo.get(a.version_id) ?? "?"}: ` + (a.decision === "revoked"
+                ? `Approval revoked by ${person(a.recorded_by)}, ${formatDateTime(a.recorded_at, timeZone)}`
+                : `${a.decision === "approved" ? "Approved" : "Changes asked for"} by ${a.approver_name ?? "the client"}${a.approver_title ? `, ${a.approver_title}` : ""}, on ${
+                    a.client_decided_at ? formatDateTime(a.client_decided_at, a.client_decided_tz ?? timeZone) : "a date not recorded"}, method ${METHOD[a.method ?? ""] ?? "not recorded"}${
+                    a.evidence_document_id ? ` (file ${docName(a.evidence_document_id)})` : ""}`),
+            }))}
+            contacts={contacts.map((c) => [String(c.id), contactName(c)] as const)} evidence={others}
+            signing={signing.map((r) => ({
+              requestId: r.id, signed: r.status === "signed",
+              words: `E-signature sent ${formatDateTime(r.sent_at, timeZone)} to ${contactNames.get(r.contact_id ?? 0) ?? "a contact"}: ${SIGNING[r.status] ?? r.status}${r.signed_at ? ` ${formatDateTime(r.signed_at, timeZone)}` : ""}`,
+            }))}
+            zones={DEADLINE_ZONES} zone={zone}
+          />
+        </Section>
+      </div>
+
+      <div id="ops-submission" className="scroll-mt-24">
+        <Section id="ops-submission-section" title="Submission">
+          <SubmissionSection
+            primary={primary} canWrite={canWrite} canRecord={stage === "ready_to_submit" || stage === "submitted"} correcting={data.submission !== null}
+            versionId={current?.id ?? null} supersedesId={data.submission?.id ?? null} receipts={others} zones={DEADLINE_ZONES} zone={zone}
+            submissions={[...data.submissions].reverse().map((x) => ({
+              id: x.id, testData: x.test_data,
+              words: `${test(x.test_data)}Version ${versionNo.get(x.version_id) ?? "?"} submitted ${zonedWords(new Date(x.submitted_at), x.submitted_tz)} by ${x.submitted_by_name} through ${CHANNEL[x.channel] ?? x.channel}`,
+              timing: x.on_time === true ? "On time" : x.on_time === false ? "Late" : "Deadline not known, so neither on time nor late",
+              details: [
+                x.confirmation_number && `Confirmation number ${x.confirmation_number}`,
+                x.confirmation_document_id && `Receipt: ${docName(x.confirmation_document_id)}`,
+                x.requested_cents !== null && `Asks for ${formatMoney(x.requested_cents)}`,
+                x.supersedes_id && "Corrects an earlier submission",
+                submissionIds.has(x.id) && "Replaced by a corrected submission",
+                x.note,
+              ].filter((d): d is string => typeof d === "string" && d !== ""),
+            }))}
+          />
+        </Section>
+      </div>
+
+      <div id="ops-updates" className="scroll-mt-24">
+        <Section id="ops-updates-section" title="Funder updates">
+          <FunderUpdates
+            canWrite={canWrite} submissionId={data.submission?.id ?? null} documents={others} zones={DEADLINE_ZONES} zone={zone}
+            updates={[...data.events].reverse().map((e) => ({
+              id: e.id, testData: e.test_data, summary: e.summary,
+              words: `${EVENT_WORDS[e.kind as FunderEventKind] ?? "Update"}, ${zonedWords(new Date(e.occurred_at), e.occurred_tz)}, by ${CHANNEL[e.channel] ?? e.channel}${e.document_id ? ` (file ${docName(e.document_id)})` : ""}`,
+              followUp: e.follow_up_due_at ? `Follow up by ${zonedWords(new Date(e.follow_up_due_at), e.occurred_tz)}` : null,
+            }))}
+          />
+        </Section>
+      </div>
+
+      <div id="ops-outcome" className="scroll-mt-24">
+        <Section id="ops-outcome-section" title="Outcome and closeout">
+          <OutcomeSection
+            applicationId={app.id} primary={primary} canWrite={canWrite} admin={admin} canDecide={stage === "submitted" && data.outcome === null}
+            submissionId={data.submission?.id ?? null} notices={others} awarded={stage === "awarded"} people={s.closedOutOn ? [] : people} zones={DEADLINE_ZONES} zone={zone}
+            reporting={data.milestones.filter((m) => reportDue(m.kind)).map(milestone)} canCloseout={admin && stage === "awarded" && !(closeout?.final_report_on && closeout.closed_out_on)}
+            retentionHref={`/clients/${clientId}/grants/retention`}
+            closeout={closeout ? [
+              closeout.final_report_on && `Final financial report on ${dateWords(closeout.final_report_on)}`,
+              closeout.closed_out_on && `${test(closeout.test_data)}Closed out on ${dateWords(closeout.closed_out_on)}`,
+              closeout.closeout_document_id && `Closeout letter: ${docName(closeout.closeout_document_id)}`,
+              closeout.note,
+            ].filter((d): d is string => typeof d === "string" && d !== "") : []}
+            outcomes={[...data.outcomes].reverse().map((o) => ({
+              id: o.id, testData: o.test_data, current: o.id === data.outcome?.id,
+              words: `${test(o.test_data)}${DECISION[o.decision] ?? o.decision} on ${dateWords(o.decided_on)}${o.amount_awarded_cents ? `: ${formatMoney(o.amount_awarded_cents)}` : ""}`,
+              details: [
+                o.award_number && `Award number ${o.award_number}`,
+                o.period_start && o.period_end && `Award period ${dateWords(o.period_start)} to ${dateWords(o.period_end)}`,
+                o.match_required_cents !== null && `Matching funds required: ${formatMoney(o.match_required_cents)}`,
+                o.notice_document_id && `Notice: ${docName(o.notice_document_id)}`,
+                o.feedback_score_text && `Score as the funder wrote it: ${o.feedback_score_text}`,
+                o.feedback_summary && `Reviewer feedback: ${o.feedback_summary}`,
+                o.supersedes_id && `Corrects an earlier record${o.correction_note ? `: ${o.correction_note}` : ""}`,
+                outcomeIds.has(o.id) && "Corrected by a later record",
+              ].filter((d): d is string => typeof d === "string" && d !== ""),
+            }))}
+          />
+        </Section>
+      </div>
+    </>
+  );
+}

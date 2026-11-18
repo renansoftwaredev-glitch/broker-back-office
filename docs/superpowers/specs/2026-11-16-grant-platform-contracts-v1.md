@@ -61,13 +61,13 @@ Phase 5 guarantees:
 
 Test before merge: a seed-only fixture, `tests/fixtures/grants/phase4/export.json`, written by `scripts/seed-grants-ops.ts` under `app.grants_seed = 'on'`, registers a `platform_export` version on a fixture application with `test_data = true`. The e2e journey and pgTAP use it. A fixture version is never counted in analytics and always shows "Test data".
 
-## C-3 Phase 5 read model for other phases (v1.0)
+## C-3 Phase 5 read model for other phases (v1.1)
 
 Owner: Phase 5. Consumers: Phase 3's guide (after merge), any dashboard.
 
 ```ts
 // src/lib/grants/ops/contract.ts
-export const OPS_CONTRACT_VERSION = "1.0";
+export const OPS_CONTRACT_VERSION = "1.1";
 
 export type OpsSnapshot = {
   applicationId: number;
@@ -81,6 +81,7 @@ export type OpsSnapshot = {
   outcome: { decision: "awarded" | "declined" | "withdrawn"; decidedOn: string; amountAwardedCents: number | null } | null;
   closedOutOn: string | null;
   testData: boolean;
+  deadline: { at: string | null; date: string; tz: string } | null; // v1.1: the funder's deadline (private.grant_ops_deadline); null when none
 };
 
 export type OpsStep = {
@@ -184,3 +185,4 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 
 ## Change log
 - 1.1 (2026-11-17): Phase 4's R-a (it also owns client_review → drafting on the platform track) and R-b (it never writes `prep_track`); Phase 4 never touches `ready_to_submit`; C-2's register call moves to Phase 5's bridge and a Phase 4 release counts as the internal approval; Phase 4 ports. Additive, so a minor version.
+- C-3 1.1 (2026-11-18, Phase 5 Task 11): `OpsSnapshot.deadline` added, so `opsNextStep` plans dates only when the grant has a deadline (a rolling grant goes on to the checklist). Additive, so a minor version.

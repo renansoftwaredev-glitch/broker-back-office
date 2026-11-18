@@ -1,0 +1,124 @@
+import "server-only";
+import type { Supabase } from "@/lib/actions/common";
+import { one, row, rows } from "@/lib/data/load";
+import { effectiveDeadline } from "@/lib/grants/status";
+import { getClientTeam } from "@/lib/data/team";
+import { localDate } from "@/lib/time";
+import { checklistCounts, checklistStatus, type PackageItemRow } from "./checklist";
+import type { MilestoneKind, OpsSnapshot, VersionStatus } from "./contract";
+
+// Grant platform Phase 5 (contract C-3, spec §10): an application's operations as its page and other phases read them, under the caller's
+// row-level security (an application the caller does not reach is null). loadOps reads the rows once for the application page's sections;
+// getOpsSnapshot is its C-3 shape. The funder's deadline is read as private.grant_ops_deadline gives it (ruling T2-b, effectiveDeadline):
+// the agency's approved review of the record's current version first, then close_at, then the close date; the checklist counts on its day,
+// with today in its zone (ruling T3-b). Ruling T1-a: a lead who no longer reaches the workspace (an owner or admin of the agency, or staff
+// assigned to the workspace) is no lead. The lead's name is their email, from the client's team list (getClientTeam).
+// shortcut: each list reads at most 500 rows of one application, far above a real application's; page them if one ever comes near.
+const MAX = 500;
+
+const APP = "id, client_id, workspace_id, opportunity_id, stage, lead_user_id, prep_track, eligibility_decision";
+const RECORD = "id, title, funder_name, data_origin, close_date, close_at, close_tz, close_time_basis, rolling, content_hash";
+
+export async function loadOps(db: Supabase, applicationId: number, now = new Date()) {
+  const app = row(await db.from("grant_applications").select(APP).eq("id", applicationId).maybeSingle(), "load the grant application");
+  if (!app) return null;
+  const [record, client, staff, milestones, items, versions, approvals, requests, submissions, events, outcomes, closeout, documents] = await Promise.all([
+    db.from("grant_opportunities").select(RECORD).eq("id", app.opportunity_id).maybeSingle().then((r) => row(r, "load the grant")),
+    db.from("clients").select("agency_id").eq("id", app.client_id).maybeSingle().then((r) => row(r, "load the client")),
+    db.from("grant_workspace_staff").select("user_id").eq("workspace_id", app.workspace_id).limit(MAX).then((r) => rows(r, "load the workspace's staff")),
+    db.from("grant_milestones").select("id, kind, task_id, due_tz, label, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id).order("id").limit(MAX).then((r) => rows(r, "load the milestones")),
+    db.from("grant_package_items").select("id, title, kind, required, citation_url, citation_quote, grant_document_id, accepted_at, waived_note, request_link_id, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+      .order("id").limit(MAX).then((r) => rows(r, "load the checklist")),
+    db.from("grant_application_versions").select("id, version_no, source, grant_document_id, file_name, fingerprint, status, internal_approved_by, internal_approved_at, internal_note, withdrawn_note, test_data, created_by, created_at").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+      .order("version_no", { ascending: false }).limit(MAX).then((r) => rows(r, "load the versions")),
+    db.from("grant_client_approvals").select("id, version_id, decision, revokes_id, approver_name, approver_title, method, evidence_document_id, client_decided_at, client_decided_tz, note, test_data, recorded_by, recorded_at").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+      .order("id").limit(MAX).then((r) => rows(r, "load the client approvals")),
+    db.from("grant_approval_requests").select("version_id, signing_request_id").eq("workspace_id", app.workspace_id).eq("application_id", app.id).order("id").limit(MAX).then((r) => rows(r, "load the signing requests")),
+    db.from("grant_submissions").select("id, version_id, submitted_at, submitted_tz, submitted_by_name, channel, confirmation_number, confirmation_document_id, requested_cents, on_time, deadline_at, deadline_tz, supersedes_id, note, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+      .order("id").limit(MAX).then((r) => rows(r, "load the submissions")),
+    db.from("grant_funder_events").select("id, submission_id, kind, occurred_at, occurred_tz, channel, summary, document_id, follow_up_due_at, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+      .order("id").limit(MAX).then((r) => rows(r, "load the funder updates")),
+    db.from("grant_outcomes").select("id, decision, decided_on, notice_document_id, amount_awarded_cents, award_number, period_start, period_end, match_required_cents, feedback_summary, feedback_score_text, supersedes_id, correction_note, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+      .order("id").limit(MAX).then((r) => rows(r, "load the decisions")),
+    db.from("grant_closeouts").select("final_report_on, closed_out_on, closeout_document_id, note, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id).maybeSingle().then((r) => row(r, "load the closeout")),
+    db.from("grant_documents").select("vault_document_id, kind, pages, valid_until, vault_documents(file_name, status)").eq("workspace_id", app.workspace_id)
+      .order("id").limit(MAX).then((r) => rows(r, "load the workspace's documents")),
+  ]);
+  if (!record || !client) return null;
+
+  const linkIds = items.flatMap((i) => (i.request_link_id === null ? [] : [i.request_link_id]));
+  const [review, team, tasks, links] = await Promise.all([
+    db.from("grant_requirement_reviews").select("deadline_at, deadline_tz").eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
+      .eq("content_hash", record.content_hash).not("approved_at", "is", null).not("deadline_at", "is", null).maybeSingle().then((r) => row(r, "load the grant's review")),
+    getClientTeam(app.client_id),
+    milestones.length === 0 ? [] : db.from("tasks").select("id, title, due_at, done_at, assignee_user_id").eq("client_id", app.client_id)
+      .in("id", milestones.map((m) => m.task_id)).then((r) => rows(r, "load the milestone tasks")),
+    linkIds.length === 0 ? [] : db.from("document_links").select("id, revoked_at, expires_at").eq("client_id", app.client_id).in("id", linkIds)
+      .then((r) => rows(r, "load the document links")),
+  ]);
+
+  const e = effectiveDeadline({ ...record, close_time_basis: record.close_time_basis as "stated", reviewed_deadline: review?.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null });
+  const tz = e?.tz ?? record.close_tz ?? "America/New_York";
+  const deadline = e ? { at: e.at.toISOString(), date: localDate(e.at, tz), tz } : record.close_date ? { at: null, date: record.close_date, tz } : null;
+  const today = localDate(now, tz);
+
+  const docs = new Map(documents.map((d) => [d.vault_document_id, { ...d, file_name: one(d.vault_documents)?.file_name ?? "", status: one(d.vault_documents)?.status ?? "disposed" }]));
+  const open = new Set(links.filter((l) => l.revoked_at === null && Date.parse(l.expires_at) > now.getTime()).map((l) => l.id));
+  const itemRows = items.map((i) => {
+    const r: PackageItemRow = { ...i, valid_until: i.grant_document_id === null ? null : (docs.get(i.grant_document_id)?.valid_until ?? null), request_open: i.request_link_id !== null && open.has(i.request_link_id) };
+    return { ...i, row: r, status: checklistStatus(r, deadline?.date ?? null, today) };
+  });
+
+  const taskById = new Map(tasks.map((t) => [t.id, t]));
+  const milestoneRows = milestones.flatMap((m) => {
+    const t = taskById.get(m.task_id);
+    return t?.due_at ? [{ ...m, kind: m.kind as MilestoneKind, due_at: t.due_at, done: t.done_at !== null, assignee: t.assignee_user_id }] : [];
+  });
+
+  const reachable = new Set([...team.filter((m) => m.role !== "staff").map((m) => m.userId), ...staff.map((s) => s.user_id)]);
+  const leadId = app.lead_user_id && reachable.has(app.lead_user_id) ? app.lead_user_id : null; // T1-a
+  const leadName = leadId ? (team.find((m) => m.userId === leadId)?.email || "A team member") : null;
+
+  const current = versions.find((v) => v.status !== "superseded" && v.status !== "withdrawn") ?? null;
+  const revoked = new Set(approvals.flatMap((a) => (a.decision === "revoked" && a.revokes_id !== null ? [a.revokes_id] : [])));
+  const decisions = current ? approvals.filter((a) => a.version_id === current.id && a.decision !== "revoked" && !revoked.has(a.id)) : [];
+  const inForce = decisions.find((a) => a.decision === "approved") ?? null;
+  const latest = decisions.at(-1) ?? null;
+  // the newest submission and decision: the one nothing supersedes (every later one names the one it replaces)
+  const newest = <T extends { id: number; supersedes_id: number | null }>(list: T[]) => {
+    const replaced = new Set(list.map((x) => x.supersedes_id));
+    return list.filter((x) => !replaced.has(x.id)).at(-1) ?? null;
+  };
+  const submission = newest(submissions);
+  const outcome = newest(outcomes);
+
+  const snapshot: OpsSnapshot = {
+    applicationId: app.id,
+    lead: leadId ? { userId: leadId, name: leadName! } : null,
+    prepTrack: app.prep_track as OpsSnapshot["prepTrack"],
+    milestones: milestoneRows.map((m) => ({ id: m.id, kind: m.kind, dueAt: m.due_at, dueTz: m.due_tz, done: m.done, assigneeId: m.assignee })),
+    checklist: checklistCounts(itemRows.map((i) => i.row), deadline?.date ?? null, today),
+    currentVersion: current && { id: current.id, versionNo: current.version_no, status: current.status as VersionStatus, fingerprint: current.fingerprint },
+    approval: inForce
+      ? { state: "approved", approvalId: inForce.id }
+      : latest?.decision === "changes_requested"
+        ? { state: "changes_requested", approvalId: latest.id }
+        : { state: current?.status === "internal_approved" ? "waiting" : "none", approvalId: null },
+    submission: submission && { id: submission.id, submittedAt: submission.submitted_at, onTime: submission.on_time },
+    outcome: outcome && { decision: outcome.decision as "awarded", decidedOn: outcome.decided_on, amountAwardedCents: outcome.amount_awarded_cents },
+    closedOutOn: closeout?.closed_out_on ?? null,
+    testData: record.data_origin !== "live",
+    deadline,
+  };
+  return {
+    snapshot, app, record, deadline, reachable: [...reachable], items: itemRows, milestones: milestoneRows, tasks: taskById, versions, current, approvals,
+    inForce, requests, submissions, submission, events, outcomes, outcome, closeout, documents: docs,
+  };
+}
+
+export type OpsData = NonNullable<Awaited<ReturnType<typeof loadOps>>>;
+
+// Contract C-3: the application's operations under the caller's row-level security; null when the caller does not reach it.
+export async function getOpsSnapshot(db: Supabase, applicationId: number): Promise<OpsSnapshot | null> {
+  return (await loadOps(db, applicationId))?.snapshot ?? null;
+}

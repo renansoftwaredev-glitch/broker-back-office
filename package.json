@@ -17,6 +17,7 @@
     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
     "seed:packs": "tsx scripts/seed-packs.ts",
     "seed:grants": "tsx scripts/seed-grants-fixtures.ts",
+    "seed:grants-ops": "tsx scripts/seed-grants-ops.ts",
     "add-member": "tsx scripts/add-member.ts",
     "reset-mfa": "tsx scripts/reset-mfa.ts",
     "demo:seed": "tsx scripts/seed-demo.ts",

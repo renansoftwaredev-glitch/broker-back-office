@@ -1,7 +1,7 @@
-// Grant platform Phase 5: the read model other phases use (contract C-3, v1.0) and the closed lists of spec §5.2 to §5.7. Adding a field
+// Grant platform Phase 5: the read model other phases use (contract C-3, v1.1) and the closed lists of spec §5.2 to §5.7. Adding a field
 // is a minor change; removing or renaming one is a major one.
 
-export const OPS_CONTRACT_VERSION = "1.0";
+export const OPS_CONTRACT_VERSION = "1.1"; // 1.1 (Task 11): OpsSnapshot.deadline added
 
 export type MilestoneKind = "internal" | "client_documents" | "client_approval" | "submit_by" | "follow_up" | "report_due";
 export type PackageKind = "attachment" | "form" | "letter" | "registration" | "budget" | "narrative" | "other";
@@ -31,6 +31,9 @@ export type OpsSnapshot = {
   outcome: { decision: OutcomeDecision; decidedOn: string; amountAwardedCents: number | null } | null;
   closedOutOn: string | null;
   testData: boolean;
+  // the funder's deadline as private.grant_ops_deadline gives it (ruling T2-b): the instant when its time is known, its day (YYYY-MM-DD) in
+  // its zone, the zone (America/New_York when the record names none); null when the grant states no date (rolling or none)
+  deadline: { at: string | null; date: string; tz: string } | null;
 };
 
 export type OpsStepKey =

@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+import type { OpsSnapshot } from "@/lib/grants/ops/contract";
+import { opsNextStep } from "@/lib/grants/ops/next-step";
+import { SUBMISSION_LINE } from "@/lib/grants/ops/words";
+
+// Contract C-3 (spec §9, §10): "What happens next" on the application page, one case per OpsStepKey in order.
+const DUE = { id: 1, dueAt: "2029-06-15T13:00:00.000Z", dueTz: "America/New_York", done: false, assigneeId: "u-1" };
+const base: OpsSnapshot = {
+  applicationId: 7,
+  lead: { userId: "u-1", name: "lead@example.com" },
+  prepTrack: "outside",
+  milestones: [{ ...DUE, kind: "client_documents" }],
+  checklist: { required: 2, ready: 0, missing: 2, expiring: 0 },
+  currentVersion: null,
+  approval: { state: "none", approvalId: null },
+  submission: null,
+  outcome: null,
+  closedOutOn: null,
+  testData: false,
+  deadline: { at: null, date: "2029-06-29", tz: "America/New_York" },
+};
+const snap = (over: Partial<OpsSnapshot>): OpsSnapshot => ({ ...base, ...over });
+const approved = { id: 3, versionNo: 1, status: "internal_approved" as const, fingerprint: "a".repeat(64) };
+
+describe("opsNextStep", () => {
+  it("no lead: choose_lead", () => {
+    expect(opsNextStep(snap({ lead: null }), "client_information_needed", "admin")).toMatchObject({ key: "choose_lead", who: "you", blockedBy: null });
+  });
+
+  it("no milestones and a deadline: plan_dates; no deadline skips it", () => {
+    expect(opsNextStep(snap({ milestones: [] }), "client_information_needed", "admin")).toMatchObject({ key: "plan_dates", who: "you" });
+    const empty = { required: 0, ready: 0, missing: 0, expiring: 0 };
+    expect(opsNextStep(snap({ milestones: [], deadline: null, checklist: empty }), "client_information_needed", "admin")?.key).toBe("build_checklist");
+  });
+
+  it("no checklist: build_checklist", () => {
+    expect(opsNextStep(snap({ checklist: { required: 0, ready: 0, missing: 0, expiring: 0 } }), "client_information_needed", "staff")).toMatchObject({
+      key: "build_checklist", who: "you",
+    });
+  });
+
+  it("outside drafting with no version: register_version; before writing starts it waits for an owner or admin", () => {
+    expect(opsNextStep(snap({}), "drafting", "staff")).toMatchObject({ key: "register_version", who: "you", blockedBy: null });
+    const before = opsNextStep(snap({ prepTrack: null }), "client_information_needed", "staff");
+    expect(before).toMatchObject({ key: "register_version", who: "owner_or_admin" });
+    expect(before?.blockedBy).toMatch(/Prepare it outside the platform/);
+    expect(opsNextStep(snap({ prepTrack: null }), "eligibility_review", "owner")?.who).toBe("you");
+  });
+
+  it("registered version and staff role: approve_inside by an owner or admin; a file still being checked says so", () => {
+    const registered = { ...approved, status: "registered" as const };
+    expect(opsNextStep(snap({ currentVersion: registered }), "drafting", "staff")).toMatchObject({ key: "approve_inside", who: "owner_or_admin", blockedBy: null });
+    expect(opsNextStep(snap({ currentVersion: registered }), "drafting", "admin")?.who).toBe("you");
+    const checking = opsNextStep(snap({ currentVersion: { ...registered, status: "fingerprinting", fingerprint: null } }), "drafting", "admin");
+    expect(checking).toMatchObject({ key: "approve_inside" });
+    expect(checking?.blockedBy).toMatch(/Check again/);
+  });
+
+  it("client_review: get_client_approval from the client; changes asked for need a new file", () => {
+    expect(opsNextStep(snap({ currentVersion: approved, approval: { state: "waiting", approvalId: null } }), "client_review", "staff")).toMatchObject({
+      key: "get_client_approval", who: "ask_client",
+    });
+    expect(opsNextStep(snap({ currentVersion: approved, approval: { state: "changes_requested", approvalId: null } }), "client_review", "staff")).toMatchObject({
+      key: "register_version", title: "Upload the changed file",
+    });
+  });
+
+  it("client_review without a checklist or dates still asks for the approval: those steps belong before it", () => {
+    const late = snap({ currentVersion: approved, milestones: [], checklist: { required: 0, ready: 0, missing: 0, expiring: 0 } });
+    expect(opsNextStep(late, "client_review", "staff")?.key).toBe("get_client_approval");
+  });
+
+  it("ready_to_submit: record_submission, said with the fixed line", () => {
+    const step = opsNextStep(snap({ currentVersion: approved, approval: { state: "approved", approvalId: 9 } }), "ready_to_submit", "staff");
+    expect(step).toMatchObject({ key: "record_submission", who: "you", why: SUBMISSION_LINE });
+  });
+
+  it("submitted: record_decision", () => {
+    const submitted = snap({ currentVersion: approved, approval: { state: "approved", approvalId: 9 }, submission: { id: 4, submittedAt: "2029-06-20T15:00:00Z", onTime: true } });
+    expect(opsNextStep(submitted, "submitted", "staff")).toMatchObject({ key: "record_decision", href: "#ops-outcome" });
+  });
+
+  const award = { decision: "awarded" as const, decidedOn: "2029-09-01", amountAwardedCents: 15_000_000 };
+  it("awarded with no report_due milestone: add_reporting_dates", () => {
+    expect(opsNextStep(snap({ outcome: award }), "awarded", "staff")).toMatchObject({ key: "add_reporting_dates", who: "you" });
+  });
+
+  it("awarded with the final report dated: record_closeout by an owner or admin", () => {
+    const reported = snap({ outcome: award, milestones: [{ ...DUE, id: 2, kind: "report_due" }] });
+    expect(opsNextStep(reported, "awarded", "staff")).toMatchObject({ key: "record_closeout", who: "owner_or_admin" });
+    expect(opsNextStep(reported, "awarded", "owner")?.who).toBe("you");
+  });
+
+  it("closed out, declined or withdrawn: nothing is next", () => {
+    expect(opsNextStep(snap({ outcome: award, closedOutOn: "2030-01-15" }), "awarded", "admin")).toBeNull();
+    expect(opsNextStep(snap({ lead: null }), "declined", "admin")).toBeNull();
+    expect(opsNextStep(snap({ lead: null }), "withdrawn", "admin")).toBeNull();
+  });
+
+  it("a test-data snapshot keeps the same steps", () => {
+    const cases: [Partial<OpsSnapshot>, Parameters<typeof opsNextStep>[1]][] = [
+      [{ lead: null }, "eligibility_review"], [{ milestones: [] }, "eligibility_review"], [{}, "drafting"],
+      [{ currentVersion: approved }, "client_review"], [{ outcome: award }, "awarded"],
+    ];
+    for (const [over, stage] of cases) expect(opsNextStep(snap({ ...over, testData: true }), stage, "staff")).toEqual(opsNextStep(snap(over), stage, "staff"));
+  });
+
+  it("every step has plain words and a section of the page", () => {
+    const steps = [snap({ lead: null }), snap({ milestones: [] }), snap({})].map((s) => opsNextStep(s, "drafting", "admin")!);
+    for (const s of steps) {
+      expect(s.title).toMatch(/^[A-Z]/);
+      expect(s.why.length).toBeGreaterThan(20);
+      expect(s.href).toMatch(/^#ops-[a-z]+$/);
+      expect(`${s.title} ${s.why}`).not.toMatch(/\b(promise|chance|odds|likely|guarantee|AI)\b/i);
+    }
+  });
+});
