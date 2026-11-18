@@ -1,16 +1,19 @@
 import "server-only";
-// Phase 3 Task 24 (spec §6.1 S6a and S6b, §6.6, §6.7, §8; ruling P3-12; task-24-carries.md; fix round 1, rulings T24-a to T24-c): the
-// infer_profile job writes one version of a grant's research profile (grant_profile_save) from what is stored. Payload { opportunity_id,
+// Phase 3 Task 24 (spec §6.1 S6a and S6b, §6.6, §6.7, §8; ruling P3-12; task-24-carries.md; fix rounds 1 and 2, rulings T24-a to T24-d):
+// the infer_profile job writes one version of a grant's research profile (grant_profile_save) from what is stored. Payload { opportunity_id,
 // final, requested_by, refresh? }; the job's client_id is the account that pays.
 //  * While a listing of the grant has no detail_done_at and its award sync is still queued or running, the job ends with awards_pending and
-//    its copy is queued AWARD_WAIT_MS later (grant_job_requeue: one transaction): no pattern is computed over half a set, no version written.
+//    its copy is queued AWARD_WAIT_MS later (grant_job_requeue: one transaction, the job's tries kept): no pattern is computed over half a
+//    set, no version written.
 //  * One assembly of a grant at a time (grant_infer_begin): while another has begun, the job ends with assembly_running and its copy waits
 //    BEGIN_WAIT_MS. A final or refresh that begins gives up its dedupe key, so one asked for while it runs is a job of its own, after it.
 //  * The published items are every section's stored answers, read through Task 23's helpers (carry 1) and sectionResult, of the grant's own
-//    documents and its funder chain's reviewed ones (T24-c). A grant with no section read yet writes nothing.
-//  * Patterns and analysis are computed at the first build and again only on a refresh (spec §8.3.5, T24-b): until the current version's
-//    analysis step has run (prompt_versions.infer), and on refresh: true. Every other assembly carries the current version's patterns and
-//    analysis forward unchanged, so an award sync or a new prompt version alone never voids an approval or makes a call nobody asked for.
+//    documents and its funder chain's reviewed ones (T24-c). A funder document counts once its current version is wholly read for the grant;
+//    until then the version the grant read of it stands, and the new one is NOT_READ_YET (T24-d). A grant with no section read writes nothing.
+//  * Patterns are computed at the first build and again only on a refresh (spec §8.3.5, T24-b): any other assembly keeps the current
+//    version's patterns, with or without its analysis (N-3). The analysis is computed until the current version's analysis step has run
+//    (prompt_versions.infer), and on refresh: true; otherwise it is carried forward unchanged. So an award sync or a new prompt version alone
+//    never voids an approval or makes a call nobody asked for.
 //  * When computed, the analysis is one grant_infer call over the published items and patterns, cached under their hashes (spec §6.6). A
 //    cached answer is used at no cost and whatever the limit (carry 7). Only a final or refresh job calls the model, in extract_section's
 //    order: the month's limit with the call's most, the no_time guard, the call, ai_usage_add, the run, then the answer cached. At the limit:
@@ -24,7 +27,7 @@ import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { type ComputedPattern, computePatterns, type PatternValue } from "../awards/patterns";
 import { cacheKey, canonicalJson } from "../research/cache-key";
-import { type InferItem, inferAnswerSchema } from "../research/claims";
+import { GATING_PARTS, type InferItem, inferAnswerSchema } from "../research/claims";
 import { analysisRefs, assembleProfile, checkAnalysis, mergeDuplicates } from "../research/profile";
 import * as EXTRACT from "../research/prompts/extract";
 import * as INFER from "../research/prompts/infer";
@@ -70,7 +73,7 @@ async function awardsSyncing(admin: Admin, listings: readonly string[]): Promise
  * documents of its funder and every funder above it (the sources grant_profile_save counts as the grant's, T22 M-4); shared, or the grant's
  * agency's, never another agency's note. In item order; funderLevel marks the funder's.
  */
-export async function researchVersions(admin: Admin, grant: { id: number; owner_agency_id: number | null }): Promise<{ versionId: number; funderLevel: boolean }[]> {
+export async function researchVersions(admin: Admin, grant: { id: number; owner_agency_id: number | null }): Promise<{ itemId: number; versionId: number; funderLevel: boolean }[]> {
   const columns = "id, current_version_id, owner_agency_id";
   const { data: own, error } = await admin.from("grant_knowledge_items").select(columns).eq("opportunity_id", grant.id).not("current_version_id", "is", null);
   if (error) throw dbError("read a grant's documents", error);
@@ -88,7 +91,32 @@ export async function researchVersions(admin: Admin, grant: { id: number; owner_
   return [...(own ?? []).map((i) => ({ ...i, funderLevel: false })), ...funders.map((i) => ({ ...i, funderLevel: true }))]
     .filter((i) => i.owner_agency_id === null || i.owner_agency_id === grant.owner_agency_id)
     .sort((a, b) => a.id - b.id)
-    .map((i) => ({ versionId: i.current_version_id!, funderLevel: i.funderLevel }));
+    .map((i) => ({ itemId: i.id, versionId: i.current_version_id!, funderLevel: i.funderLevel }));
+}
+
+/** The words a grant's research page shows beside a funder document whose current version is not among the profile's source versions (T24-d). */
+export const NOT_READ_YET = "Not read for this grant yet";
+
+const ROW_COLUMNS = "id, origin, part, claim_type, text, quote, value, section_id, char_start, char_end, page, occurrences, support, award_ids, builds_on, confidence";
+type Current = {
+  id: number;
+  prompt_versions: unknown;
+  as_of: string | null;
+  source_version_ids: number[];
+  unclear_items: unknown;
+  rows: { id: number; origin: string; part: string; claim_type: string; text: string; quote: string | null; value: unknown; section_id: number | null;
+    char_start: number | null; char_end: number | null; page: number | null; occurrences: number | null; support: string | null; award_ids: number[];
+    builds_on: number[]; confidence: string | null }[];
+};
+/** The grant's current ready version and its worker statements, or null before the first build. */
+async function currentVersion(admin: Admin, opportunityId: number): Promise<Current | null> {
+  const { data: current, error } = await admin.from("grant_funder_profiles").select("id, prompt_versions, as_of, source_version_ids, unclear_items")
+    .eq("opportunity_id", opportunityId).eq("status", "ready").order("version", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw dbError("read the current research", error);
+  if (!current) return null;
+  const { data: rows, error: rowsError } = await admin.from("grant_profile_items").select(ROW_COLUMNS).eq("profile_id", current.id).is("owner_agency_id", null).order("position");
+  if (rowsError) throw dbError("read the current research's statements", rowsError);
+  return { ...current, rows: rows ?? [] };
 }
 
 type Read = {
@@ -99,16 +127,28 @@ type Read = {
   total: number;
   versions: { id: number; text_hash: string; title: string; live: boolean }[]; // the versions with a section read
 };
-/** The stored answers of every section the model may read of the grant's research versions. */
-async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }): Promise<Read> {
+const isGating = (part: string) => (GATING_PARTS as readonly string[]).includes(part);
+/**
+ * The stored answers of every section the model may read of the grant's research versions. A funder-chain document counts only once every
+ * section of its current version has its extract answer, and its support answer where it has gating items (ruling T24-d). Until then its
+ * new version is not read for this grant: it adds nothing to the read and total counts and no "not found" sentence, and the version this
+ * grant's current profile read of it stands, with its statements, so a funder's scheduled refresh or late review never voids an approval.
+ */
+async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }, current: Current | null): Promise<Read> {
   const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, read: 0, total: 0, versions: [] };
-  for (const { versionId } of await researchVersions(admin, grant)) {
+  for (const { itemId, versionId, funderLevel } of await researchVersions(admin, grant)) {
     const ctx = await versionContext(admin, versionId);
     if (!ctx?.sections.length) continue;
+    const outputs: Awaited<ReturnType<typeof sectionOutputs>>[] = [];
+    for (const s of ctx.sections) outputs.push(await sectionOutputs(admin, ctx, s));
+    const whole = outputs.every((o) => o.extract !== null && (o.support !== null || !o.extract.items.some((i) => isGating(i.part))));
+    if (funderLevel && !whole) {
+      if (current) await keepRead(admin, current, itemId, { title: ctx.doc.title, live: ctx.origin === "live" }, out);
+      continue;
+    }
     out.total += ctx.sections.length;
     let read = 0;
-    for (const s of ctx.sections) {
-      const { extract, support } = await sectionOutputs(admin, ctx, s);
+    for (const { extract, support } of outputs) {
       if (!extract) continue;
       read++;
       const result = sectionResult(extract, support);
@@ -122,18 +162,34 @@ async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id:
   return out;
 }
 
+/** The versions of one funder document the current profile read, with the statements and unclear items quoted from them, kept as they were. */
+async function keepRead(admin: Admin, current: Current, itemId: number, doc: { title: string; live: boolean }, out: Read): Promise<void> {
+  if (current.source_version_ids.length === 0) return;
+  const { data: read, error } = await admin.from("grant_knowledge_versions").select("id, text_hash").eq("item_id", itemId).in("id", current.source_version_ids).order("id");
+  if (error) throw dbError("read a document's earlier versions", error);
+  if (!read?.length) return; // never read for this grant
+  const { data: sections, error: sectionsError } = await admin.from("grant_knowledge_sections").select("id").in("version_id", read.map((v) => v.id));
+  if (sectionsError) throw dbError("read a document's earlier sections", sectionsError);
+  const quoted = new Set((sections ?? []).map((s) => s.id));
+  for (const r of current.rows) {
+    if (r.origin !== "extract" || r.section_id === null || !quoted.has(r.section_id)) continue;
+    out.extracted.push({
+      section_id: r.section_id, part: r.part as ExtractedItem["part"], text: r.text, quote: r.quote!, value: r.value ?? null, char_start: r.char_start!,
+      char_end: r.char_end!, page: r.page ?? 1, occurrences: r.occurrences ?? 1, support: r.support === "code_model" ? "code_model" : "code",
+    });
+  }
+  out.unclear.push(...((current.unclear_items ?? []) as UnclearItem[]).filter((u) => quoted.has(u.section_id)));
+  for (const v of read) out.versions.push({ id: v.id, text_hash: v.text_hash, title: doc.title, live: doc.live });
+}
+
 /**
- * The current version's patterns and analysis, carried forward unchanged (T24-b): the same sentences, award ids, n and values, and the same
- * analysis with its confidence, pointed at the same statements in this build's numbering (analysisRefs). An analysis that built on a
- * statement this build no longer has is not carried: what it rests on is gone.
+ * The current version's analysis, carried forward unchanged (T24-b): the same text, part and confidence, pointed at the same statements in
+ * this build's numbering (analysisRefs over this build's items and patterns). An analysis that built on a statement this build no longer
+ * has is not carried: what it rests on is gone.
  */
-async function carriedForward(admin: Admin, profileId: number, extracted: readonly ExtractedItem[]): Promise<{ patterns: ComputedPattern[]; analysis: InferItem[] }> {
-  const { data: rows, error } = await admin.from("grant_profile_items").select("id, origin, part, claim_type, text, quote, value, award_ids, builds_on, confidence")
-    .eq("profile_id", profileId).is("owner_agency_id", null).order("position");
-  if (error) throw dbError("read the current research", error);
+function carriedAnalysis(rows: Current["rows"], extracted: readonly ExtractedItem[], patterns: readonly ComputedPattern[]): InferItem[] {
   const saysOf = (r: { claim_type: string; part: string; text: string; quote: string | null }) =>
     canonicalJson(r.claim_type === "historical_pattern" ? ["pattern", r.text] : [r.part, r.text, r.quote]);
-  const patterns = (rows ?? []).filter((r) => r.claim_type === "historical_pattern").map((r) => ({ value: r.value as PatternValue, award_ids: r.award_ids, text: r.text }));
   const refs = analysisRefs(extracted, patterns);
   const merged = mergeDuplicates(extracted);
   const idOf = new Map<string, number>(); // what a statement says, to its id in this build
@@ -143,13 +199,12 @@ async function carriedForward(admin: Admin, profileId: number, extracted: readon
     if (!idOf.has(says)) idOf.set(says, r.id);
   }
   for (const r of refs.patterns) idOf.set(canonicalJson(["pattern", r.text]), r.id);
-  const saysById = new Map((rows ?? []).map((r) => [r.id, saysOf(r)]));
-  const analysis = (rows ?? []).filter((r) => r.origin === "infer").flatMap((r): InferItem[] => {
+  const saysById = new Map(rows.map((r) => [r.id, saysOf(r)]));
+  return rows.filter((r) => r.origin === "infer").flatMap((r): InferItem[] => {
     const on = r.builds_on.map((id) => idOf.get(saysById.get(id) ?? ""));
     if (on.length === 0 || on.some((id) => id === undefined)) return [];
     return [{ claim_type: r.claim_type as InferItem["claim_type"], part: r.part as InferItem["part"], text: r.text, builds_on: on as number[], confidence: r.confidence as InferItem["confidence"] }];
   });
-  return { patterns, analysis };
 }
 
 export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) => {
@@ -170,15 +225,18 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   if (beginError) throw dbError("begin an assembly", beginError);
   if (!begun) return await requeue("assembly_running", BEGIN_WAIT_MS);
 
-  const docs = await readDocuments(admin, grant);
+  const current = await currentVersion(admin, grant.id);
+  const docs = await readDocuments(admin, grant, current);
   if (docs.read === 0) return; // nothing read yet: no statement can be written
-  const { data: current, error: currentError } = await admin.from("grant_funder_profiles").select("id, prompt_versions, as_of").eq("opportunity_id", grant.id)
-    .eq("status", "ready").order("version", { ascending: false }).limit(1).maybeSingle();
-  if (currentError) throw dbError("read the current research", currentError);
+  // T24-b, N-3: patterns are computed at the first build and on a refresh; any other assembly keeps the current version's, apart from its
+  // analysis. The analysis is computed until the current version's analysis step has run (prompt_versions.infer), and on a refresh.
   const analysedBy = (current?.prompt_versions as { infer?: unknown } | undefined)?.infer;
-  // T24-b: the first build (no version yet, or none whose analysis step ran) and a refresh compute; every other assembly carries forward
-  const carried = !p.refresh && current && typeof analysedBy === "string" ? await carriedForward(admin, current.id, docs.extracted) : null;
-  const patterns = carried ? carried.patterns : await computePatterns(admin, grant.id);
+  const pastPatterns = (current?.rows ?? []).filter((r) => r.claim_type === "historical_pattern");
+  const keepPatterns = !p.refresh && pastPatterns.length > 0;
+  const patterns: ComputedPattern[] = keepPatterns
+    ? pastPatterns.map((r) => ({ value: r.value as PatternValue, award_ids: r.award_ids, text: r.text }))
+    : await computePatterns(admin, grant.id);
+  const carried = !p.refresh && current && typeof analysedBy === "string" ? { analysis: carriedAnalysis(current.rows, docs.extracted, patterns) } : null;
   let live = docs.versions.every((v) => v.live);
   if (live && patterns.length > 0) {
     const { data: test, error } = await admin.from("grant_awards").select("id").in("id", patterns[0]!.award_ids).neq("data_origin", "live").limit(1);
@@ -186,8 +244,8 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
     live = (test ?? []).length === 0;
   }
   const origin = live ? "live" : "simulated";
-  let asOf = carried ? current!.as_of : null; // the oldest listing read: every award number is at least this fresh
-  if (!carried && grant.assistance_listings.length > 0) {
+  let asOf = keepPatterns ? current!.as_of : null; // the oldest listing read: every award number is at least this fresh
+  if (!keepPatterns && grant.assistance_listings.length > 0) {
     const { data: listed, error } = await admin.from("grant_award_listings").select("listed_at").in("listing", grant.assistance_listings).not("listed_at", "is", null);
     if (error) throw dbError("read the award listings' dates", error);
     asOf = (listed ?? []).map((l) => l.listed_at!.slice(0, 10)).sort()[0] ?? null;

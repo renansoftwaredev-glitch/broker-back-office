@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(17);
+select plan(19);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -66,8 +66,15 @@ select is((select (kind, status, dedupe_key, client_id = (select id from clients
   '(infer_profile,queued,infer:wait,t)', 'and its copy is queued under the same key, for the same client');
 select is((select payload from grant_jobs where id = (select id from j where name = 'copy')),
   (select payload - 'began' from grant_jobs where id = (select id from j where name = 'waits')), 'with the same payload, not marked as begun');
-select ok((select run_after > now() + interval '4 minutes' and attempts = 0 from grant_jobs where id = (select id from j where name = 'copy')), 'at the time asked, with its own tries');
+select ok((select run_after > now() + interval '4 minutes' and attempts = 0 from grant_jobs where id = (select id from j where name = 'copy')), 'at the time asked; the claim that only waited is not a try');
 select is(public.grant_job_requeue((select id from j where name = 'waits'), 'awards_pending', now()), null, 'a job that is not running is not queued again');
+-- fix round 2 (N-2): a job that already made tries keeps them, and its queued time, so its retry bounds never restart
+insert into j select 'tried', pg_temp.job('infer:tried', true, 'running');
+update grant_jobs set attempts = 3, created_at = now() - interval '2 hours' where id = (select id from j where name = 'tried');
+insert into j select 'tried copy', public.grant_job_requeue((select id from j where name = 'tried'), 'assembly_running', now() + interval '1 minute');
+select is((select attempts from grant_jobs where id = (select id from j where name = 'tried copy')), 2, 'a copy keeps the tries made (this claim only waited)');
+select is((select created_at from grant_jobs where id = (select id from j where name = 'tried copy')),
+  (select created_at from grant_jobs where id = (select id from j where name = 'tried')), 'and the time its job was first queued');
 select is((select count(*)::int from grant_jobs where dedupe_key = 'infer:wait'), 2, 'and nothing more is queued');
 
 -- grant_infer_begin: one assembly of a grant at a time; a final gives up its key once it begins

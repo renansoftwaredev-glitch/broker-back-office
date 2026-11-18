@@ -71,9 +71,9 @@ let hold = false; // batch 1's sections wait while true
 
 type Body = { messages?: { content?: unknown }[] };
 const contentOf = (body: Record<string, unknown>) => String((body as Body).messages?.[0]?.content ?? "");
-const message = (body: Record<string, unknown>, answer: unknown) => ({
+const message = (body: Record<string, unknown>, answer: unknown, over: Record<string, unknown> = {}) => ({
   status: 200,
-  body: { id: "msg_t24", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(answer) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 300 } },
+  body: { id: "msg_t24", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(answer) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 300 }, ...over },
 });
 // the analysis: one item on the eligibility item, one on the small-business pattern, and one that states odds (dropped by checkAnalysis)
 function inferAnswer(content: string) {
@@ -84,7 +84,7 @@ function inferAnswer(content: string) {
       { claim_type: "reasonable_analysis", part: "eligibility", text: ANALYSIS, builds_on: [Number(item)], confidence: "medium" },
       { claim_type: "reasonable_analysis", part: "historical_award", text: PATTERN_ANALYSIS, builds_on: [Number(pattern)], confidence: "low" },
       { claim_type: "reasonable_analysis", part: "eligibility", text: "A county has a good chance of an award.", builds_on: [Number(item)], confidence: "low" },
-    ],
+    ].filter((i) => i.builds_on.every(Number.isInteger)), // an item only on what the input holds (a grant with no pattern gets none on one)
   };
 }
 const standard = (body: Record<string, unknown>) => {
@@ -374,6 +374,28 @@ it("at the limit, an analysis not in the cache is not called: one cap_reached ru
   expect(notes[0]!.text).toMatch(/^Research on Rural Water \S+ paused: its next step may use up to \$\d+\.\d\d of AI, which would pass this client account's monthly AI limit\. Raise the limit, then start the research again\.$/);
 });
 
+it("an award sync after a version with no analysis, then a re-fetch: the patterns are kept and no version is written (fix round 2, N-3)", async () => {
+  const before = await current();
+  expect(before.inferred_count).toBe(0); // the limit stopped its analysis
+  const sizes = async (profileId: number) => (await itemsOf(profileId)).filter((i) => i.claim_type === "historical_pattern").map((i) => i.award_ids.length);
+  expect(await sizes(before.id)).not.toHaveLength(0);
+  addAwards(6, 6); // the award sync links one more record
+  // the analysis is refused this time, so the final assembly cannot add it either
+  claude.reply = (body) => (contentOf(body).includes("Award patterns:") ? message(body, { items: [] }, { stop_reason: "refusal", content: [] }) : standard(body));
+  const v = await saveVersion(docItem, nofo(TAG, "November 3"));
+  try {
+    expect(await batch(v, 0)).toBe("queued");
+    await work();
+  } finally {
+    claude.reply = standard;
+  }
+  const after = await current();
+  expect(after).toMatchObject({ id: before.id, version: before.version, inferred_count: 0 });
+  expect(after.source_version_ids).toEqual([v]);
+  expect(await sizes(after.id)).toEqual(await sizes(before.id)); // still over the five records, not six
+  docVersion = v;
+});
+
 it("a final requested while another is running gets its own job after it, never merged into it (fix round 1, I-2)", async () => {
   let running: number | null = null;
   let asked: number | null = null;
@@ -386,8 +408,8 @@ it("a final requested while another is running gets its own job after it, never 
   };
   const calls = inferCalls();
   try {
-    // the last version stopped at the limit, so this final asks for its analysis
-    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: true, requested_by: null }, clientId, dedupeKey: `infer:${grantId}:final` });
+    // the last version has no analysis (the limit, then a refusal), so a person's final asks for it
+    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: true, requested_by: owner.id }, clientId, dedupeKey: `infer:${grantId}:final` });
     await work();
   } finally {
     claude.reply = standard;
@@ -442,22 +464,24 @@ it("while the grant's award sync is still running the job queues itself again fo
   expect(await profiles(waiting)).toEqual([]);
 });
 
+let fundedId = 0;
+let guideId = 0;
 it("the grant's profile reads its funder's reviewed documents: a funder-scope reviewer-guidance item, with its quote (fix round 1, T24-c)", async () => {
   const code = `T24${RUN.toUpperCase()}`;
   superuserExec(`insert into public.grant_funders (funder_key, name, kind, data_origin, retrieved_from) values ('us:t24-${RUN}', 'Funder ${RUN}', 'federal_agency', 'live', 'tests')`);
   superuserExec(`insert into public.grant_funder_codes (source_key, code, funder_id) select 'grants_gov', '${code}', id from public.grant_funders where funder_key = 'us:t24-${RUN}'`);
-  const funded = ok(await admin.rpc("grant_opportunity_upsert", {
+  const funded = (fundedId = ok(await admin.rpc("grant_opportunity_upsert", {
     p: {
       source_key: "grants_gov", source_id: `t24-${RUN}-funded`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Funded ${RUN}`,
       official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-funded`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
       funder_code: code,
     } as Json,
-  }), "write the grant")[0]!.id;
+  }), "write the grant")[0]!.id);
   superuserExec(`insert into public.grant_knowledge_items (scope, funder_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, reviewed_by, reviewed_at, data_origin, retrieved_from)
                  select 'funder', id, 'reviewer_guidance', 'Reviewer guide ${RUN}', 'https://www.nsf.gov/${RUN}/reviewer-guide', 'public_domain_us_gov', '17 U.S.C. 105', 'verified',
                         gen_random_uuid(), now(), 'simulated', 'http://127.0.0.1'
                  from public.grant_funders where funder_key = 'us:t24-${RUN}'`);
-  const guide = ok(await admin.from("grant_knowledge_items").select("id").eq("source_url", `https://www.nsf.gov/${RUN}/reviewer-guide`).single(), "read the guide").id;
+  const guide = (guideId = ok(await admin.from("grant_knowledge_items").select("id").eq("source_url", `https://www.nsf.gov/${RUN}/reviewer-guide`).single(), "read the guide").id);
   await saveVersion(guide, [`Reviewer guidance ${FUNDER_TAG} ${GUIDANCE}`]);
   // "Research this funder": the grant's documents are registered, and its funder's are read for it
   await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: funded, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${funded}` });
@@ -469,6 +493,42 @@ it("the grant's profile reads its funder's reviewed documents: a funder-scope re
   const section = ok(await admin.from("grant_knowledge_sections").select("text, char_start, item_id").eq("id", item!.section_id!).single(), "read the section");
   expect(section.item_id).toBe(guide);
   expect(citationHolds({ text: section.text!, char_start: section.char_start }, { quote: item!.quote!, char_start: item!.char_start!, char_end: item!.char_end! })).toBe(true);
+});
+
+it("a funder document's new version counts only once read for the grant: the grant's re-fetch keeps its version and approval; Research this funder reads it (fix round 2, N-1)", async () => {
+  const readyOf = async () => (await profiles(fundedId)).find((p) => p.status === "ready")!;
+  const guideVersion = async () => ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("id", guideId).single(), "read the guide").current_version_id!;
+  // the grant's own NOFO, read with the funder's guidance, and approved
+  const nofoItem = await itemFor("funded-nofo.html", fundedId);
+  expect(await batch(await saveVersion(nofoItem, nofo(`fund${RUN}`)), 0, fundedId)).toBe("queued");
+  await work();
+  const approvedOne = await readyOf();
+  expect(approvedOne).toMatchObject({ sections_read: 9, sections_total: 9 }); // the NOFO's 8 and the guide's 1
+  ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: approvedOne.id, p: { removed: [], licence_checked: true } as Json }), "save the review");
+  await owner.client.rpc("grant_profile_review_approve", { p_profile_id: approvedOne.id }).then((r) => expect(r.error).toBeNull());
+  const oldGuide = await guideVersion();
+  // the funder's document is fetched again with new text, by the schedule (no client): its new version is not read for this grant yet
+  const newGuide = await saveVersion(guideId, [`Reviewer guidance ${FUNDER_TAG} ${GUIDANCE} Revised this year.`]);
+  expect(newGuide).not.toBe(oldGuide);
+  expect(await guideVersion()).toBe(newGuide);
+  // the grant's NOFO is fetched again with only its footer changed
+  const calls = record.calls.length;
+  expect(await batch(await saveVersion(nofoItem, nofo(`fund${RUN}`, "November 2")), 0, fundedId)).toBe("queued");
+  await work();
+  expect(record.calls.slice(calls).map((c) => c.kind)).toEqual(["grant_extract"]); // Section G alone; nothing of the guide
+  const after = await readyOf();
+  expect(after).toMatchObject({ id: approvedOne.id, version: approvedOne.version, sections_read: 8, sections_total: 8 });
+  expect(after.source_version_ids).toContain(oldGuide); // what was read and approved stands
+  expect(after.source_version_ids).not.toContain(newGuide); // "Not read for this grant yet"
+  expect(await approved(after.id)).toBe(true);
+  expect((await itemsOf(after.id)).some((i) => i.text.startsWith("Not found"))).toBe(false);
+  // a person's "Research this funder" reads the new version, and it counts
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: fundedId, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${fundedId}` });
+  await work();
+  const read = await readyOf();
+  expect(read.source_version_ids).toContain(newGuide);
+  expect(read).toMatchObject({ sections_read: 9, sections_total: 9 });
+  expect((await itemsOf(read.id)).find((i) => i.part === "reviewer_guidance")).toMatchObject({ quote: GUIDANCE });
 });
 
 it("no log line holds section text, a quote or model output", () => {

@@ -622,14 +622,17 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // the grant's own documents and their current versions (researchVersions)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // its funder chain's reviewed documents (researchVersions, T24-c)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_sections", // fix round 2 (T24-d): the sections of a funder document's version this grant read (keepRead)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_versions", // the versions of a funder document this grant's current profile read (keepRead)
   "src/lib/grants/jobs/infer-profile.ts: from grant_opportunities", // the job's one grant
   "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // the current version's statements, carried forward (T24-b)
   "src/lib/grants/jobs/infer-profile.ts: from grant_research_runs", // the last analysis run for these inputs, any client's (lastFailed)
   "src/lib/grants/jobs/infer-profile.ts: handed to addRun",
   "src/lib/grants/jobs/infer-profile.ts: handed to awardsSyncing",
   "src/lib/grants/jobs/infer-profile.ts: handed to cached", // the analysis answer
-  "src/lib/grants/jobs/infer-profile.ts: handed to carriedForward",
   "src/lib/grants/jobs/infer-profile.ts: handed to computePatterns", // grant_award_pattern_numbers over every linked award
+  "src/lib/grants/jobs/infer-profile.ts: handed to currentVersion",
+  "src/lib/grants/jobs/infer-profile.ts: handed to keepRead", // a funder document not wholly read for the grant yet (T24-d)
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // an answer cached when its run could not be recorded
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // an answer cached
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // the same write tried once more
