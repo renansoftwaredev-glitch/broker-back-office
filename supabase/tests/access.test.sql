@@ -335,6 +335,8 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
 -- grants Task 7: a run on each linked document (written by grant_ai_run_add only)
 insert into grant_ai_runs (client_id, workspace_id, document_id, outcome) select client_id, workspace_id, vault_document_id, 'ok' from grant_documents;
+-- grants Phase 3 Task 21: a public research run on each client (written by grant_research_run_add only)
+insert into grant_research_runs (client_id, workflow, step, prompt_version, outcome) select id, 'source_extract', 'extract', 'extract-2', 'ok' from clients;
 -- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
 insert into grant_retention_assignments (client_id, workspace_id, policy_id)
   select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
@@ -421,7 +423,8 @@ create function pg_temp.admin_only() returns text[] language sql as $$
   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
                     'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads', -- F1-3b: the vault grant's (G1)
-                    'grant_ai_runs']) t -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
+                    'grant_ai_runs', -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
+                    'grant_research_runs']) t -- grants Phase 3 Task 21: research cost by workflow, the same
   where to_regclass('public.' || t) is not null
 $$;
 
