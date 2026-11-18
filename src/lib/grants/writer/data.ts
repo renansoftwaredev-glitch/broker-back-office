@@ -45,6 +45,13 @@ export async function loadVersionTexts(supabase: Supabase, workspaceId: number, 
   return new Map(found.map((v) => [v.id, v]));
 }
 
+// Task 13: the funder's AI rule for an application as it is now, and what it allows (grant_ai_drafting_scope, the function the SQL gate
+// asks): the Writing and section pages read the same answer (fix round 1, M2). No rule recorded is not_stated.
+export async function loadAiScope(supabase: Supabase, applicationId: number): Promise<{ scope: string; rule: string }> {
+  const [found] = rows(await supabase.rpc("grant_ai_drafting_scope", { p_application_id: applicationId }), "read the funder's AI rule");
+  return found ?? { scope: "strategy_outline_review_only", rule: "not_stated" };
+}
+
 // Task 13: every version of a section, newest first, without bodies (the history).
 export async function loadVersionsOf(supabase: Supabase, workspaceId: number, sectionId: number) {
   return rows(

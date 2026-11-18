@@ -1,0 +1,28 @@
+// Grant writer Phase 4 Task 13 (spec §11; fix round 1, review I1, M3, M9): where a section stands, from its current version, the
+// proposal's research and whether the funder's rule (live, grant_ai_drafting_scope) allows AI-written text. Never "Done" while its text is
+// on earlier research, while AI-derived text stands under a rule that does not allow it (locked: only started over by hand, T10-c), or
+// while AI-derived text no person has saved since (a model draft, or one restored or rebased) waits to be checked. Pure.
+import { SectionBodySchema } from "./draft/body";
+
+export type SectionStatus = "Not started" | "Draft" | "Flagged" | "Over limit" | "Done";
+export type FlagReason = "earlier_research" | "ai_not_allowed" | "flags" | "gap";
+type Version = { word_count: number; flags: unknown; body: unknown; over_limit: boolean; action: string; ai_derived: boolean; input_id: number };
+
+export function sectionStatus(v: Version | undefined, { inputId, aiAllowed }: { inputId: number; aiAllowed: boolean }) {
+  const flags = v && Array.isArray(v.flags) ? v.flags.length : 0;
+  const body = SectionBodySchema.safeParse(v?.body);
+  const gap = body.success && body.data.paragraphs.some((p) => p.sentences.some((s) => s.kind === "gap"));
+  const locked = !!v && v.ai_derived && !aiAllowed;
+  const leftBehind = !!v && v.input_id !== inputId;
+  const reason: FlagReason | null = !v || v.word_count === 0 ? null
+    : leftBehind ? "earlier_research" : locked ? "ai_not_allowed" : flags > 0 ? "flags" : gap ? "gap" : null;
+  const status: SectionStatus = !v || v.word_count === 0 ? "Not started"
+    : reason ? "Flagged"
+    : v.over_limit ? "Over limit"
+    : v.ai_derived && v.action !== "manual_edit" ? "Draft"
+    : "Done";
+  return { status, reason, flags, gap, locked, leftBehind };
+}
+
+/** Why AI-drafted text cannot stay: "AI-drafted text cannot be kept <for this funder | until the funder's AI rule is recorded>." */
+export const aiTextKept = (rule: string) => (rule === "not_stated" ? "until the funder's AI rule is recorded" : "for this funder");

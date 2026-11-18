@@ -153,6 +153,10 @@ it("a job queued on research that newer research superseded ends stale with no c
   seedNext(CHANGED);
   expect(await currentInput()).not.toBe(first);
   expect(await proposalInput()).toBe(first); // the writing stays on the first research until it is taken
+  // Task 13 fix round 1 (review I2): nothing is restored while the new research waits to be taken
+  const [v1] = await versions(written.id);
+  expect(await as(() => restoreVersion(clientId, v1!.id))).toEqual({ ok: false, error: "The research changed. Take the new research to go on." });
+  expect(await versions(written.id)).toHaveLength(1);
 
   await work();
   expect(claude.requests).toEqual([]);

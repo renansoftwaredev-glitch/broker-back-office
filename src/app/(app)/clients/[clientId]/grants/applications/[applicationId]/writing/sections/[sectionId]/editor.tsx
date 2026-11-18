@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
-import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
 import { TermTip } from "@/components/grants/term-tip";
 import { SourceChip } from "@/components/grants/writer/source-chip";
 import { control, FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
@@ -66,12 +66,20 @@ export type EditorProps = Ids & {
   refs: Readonly<Record<string, SourceView>>; // every ref of the research
   pickable: string[]; // the refs a sentence may cite, in the research's order
   limit: { kind: string; value: number } | null;
+  planned: number; // the word budget's total (0: none), a guide shown beside the count (fix round 1, M1)
   needs: NeedOption[];
   editable: boolean;
   model: { writing: boolean } | null; // the model actions, when the funder's rule allows AI-written text and the research is current
 };
 
-export function SectionEditor({ clientId, sectionId, title, versionId, body, flags, refs, pickable, limit, needs, editable, model }: EditorProps) {
+// Fix round 1 (M8): whether the editor holds unsaved changes, for the history's Restore, which would replace them.
+const Unsaved = createContext<{ dirty: boolean; setDirty: (dirty: boolean) => void }>({ dirty: false, setDirty: () => {} });
+export function UnsavedChanges({ children }: { children: ReactNode }) {
+  const [dirty, setDirty] = useState(false);
+  return <Unsaved value={{ dirty, setDirty }}>{children}</Unsaved>;
+}
+
+export function SectionEditor({ clientId, sectionId, title, versionId, body, flags, refs, pickable, limit, planned, needs, editable, model }: EditorProps) {
   const initial = () => body.paragraphs.map((p) => p.sentences);
   const [paras, setParas] = useState<Sentence[][]>(initial);
   // a new version from the server (a save, a restore, a model draft) replaces the text
@@ -90,6 +98,8 @@ export function SectionEditor({ clientId, sectionId, title, versionId, body, fla
   const all = sentencesOf(paras);
   const savedText = new Map(body.paragraphs.flatMap((p) => p.sentences).map((s) => [s.id, JSON.stringify(s)]));
   const dirty = JSON.stringify(paras) !== JSON.stringify(initial());
+  const { setDirty } = useContext(Unsaved);
+  useEffect(() => setDirty(dirty), [dirty, setDirty]);
   const flagged = new Set(flags.map((f) => f.sentenceId)).size;
   const { words, characters } = counts({ paragraphs: paras.map((sentences) => ({ sentences })) });
 
@@ -180,6 +190,7 @@ export function SectionEditor({ clientId, sectionId, title, versionId, body, fla
         <p className="text-sm tabular-nums">
           {limit?.kind === "words" ? `${words.toLocaleString("en-US")} of ${plural(limit.value, "word")}` : plural(words, "word")} ·{" "}
           {limit?.kind === "characters" ? `${characters.toLocaleString("en-US")} of ${plural(limit.value, "character")}` : plural(characters, "character")}
+          {planned > 0 && ` · about ${planned.toLocaleString("en-US")} planned`}
           {limit?.kind === "pages" && `. The limit is ${plural(limit.value, "page")}, measured when the file is made.`}
           {limit?.kind === "words" && words > limit.value && <strong className="block text-destructive">Over the funder&apos;s limit by {plural(words - limit.value, "word")}.</strong>}
           {limit?.kind === "characters" && characters > limit.value && (
@@ -474,22 +485,27 @@ function NeedDialog({ dialogRef, busy, error, questionError, where, onSubmit, ch
   );
 }
 
-// History's "Restore this version": a revert version, checked against the current research (restoreVersion).
+// History's "Restore this version": a revert version, checked against the current research (restoreVersion). It waits while the editor
+// has unsaved changes, which the restored text would replace (fix round 1, M8).
 export function RestoreButton({ clientId, versionId, versionNo }: { clientId: number; versionId: number; versionNo: number }) {
   const { busy, error, submit } = useSubmit();
+  const { dirty } = useContext(Unsaved);
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={busy} aria-label={`Restore version ${versionNo}`}
+      <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={busy || dirty} aria-label={`Restore version ${versionNo}`}
+        aria-describedby={dirty ? `restore-${versionId}-hint` : undefined} className="data-disabled:cursor-not-allowed data-disabled:opacity-50"
         onClick={() => void submit(() => restoreVersion(clientId, versionId))}>
         {busy ? "Restoring…" : "Restore this version"}
       </Button>
+      {dirty && <p id={`restore-${versionId}-hint`} className="meta">Save your changes first.</p>}
       <FormError id={`restore-${versionId}-error`} message={error} />
     </div>
   );
 }
 
-// Ruling T10-c: AI-drafted text the funder's rule no longer allows is started over by hand: an empty, hand-written version.
-export function StartOver({ clientId, sectionId }: Ids) {
+// Ruling T10-c: AI-drafted text the funder's rule no longer allows is started over by hand: an empty, hand-written version. `kept`:
+// "for this funder", or "until the funder's AI rule is recorded" (aiTextKept, fix round 1, M9).
+export function StartOver({ clientId, sectionId, kept }: Ids & { kept: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, submit } = useSubmit();
   async function confirm() {
@@ -500,7 +516,7 @@ export function StartOver({ clientId, sectionId }: Ids) {
       <Button type="button" variant="outline" onClick={() => dialog.current?.showModal()}>Start this section over by hand</Button>
       <ConfirmDialog dialogRef={dialog} title="Start this section over by hand?" confirmLabel="Yes, start over" busy={busy} error={error} onConfirm={() => void confirm()}>
         <p className="text-sm">
-          AI-drafted text cannot be kept for this funder. The section starts empty, and you write it by hand. Every earlier version stays in the history.
+          AI-drafted text cannot be kept {kept}. The section starts empty, and you write it by hand. Every earlier version stays in the history.
         </p>
       </ConfirmDialog>
     </div>

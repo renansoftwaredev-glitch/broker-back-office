@@ -109,12 +109,14 @@ async function inputOf(supabase: Supabase, inputId: number): Promise<WriterInput
   return parsed.input;
 }
 
-// Spec §10.6: model work waits until the new research is taken (GR101); its job asks again before any spend.
-async function requireCurrent(supabase: Supabase, inputId: number): Promise<void> {
+// Spec §10.6: model work waits until the new research is taken (GR101); its job asks again before any spend. `words`: what the refusal
+// says (Task 13 fix round 1: a restore says the T12-d words).
+async function requireCurrent(supabase: Supabase, inputId: number, words = CODE_MESSAGES.GR101!): Promise<void> {
   const { data, error } = await supabase.from("grant_writer_inputs").select("origin, superseded_at").eq("id", inputId).single();
   if (error) throw dbFailure(error, "read the research");
-  if (!(await inputCurrent(supabase, data))) throw fail(CODE_MESSAGES.GR101!);
+  if (!(await inputCurrent(supabase, data))) throw fail(words);
 }
+const RESEARCH_CHANGED = "The research changed. Take the new research to go on."; // global constraints, fixed words (T12-d)
 
 const appSchema = z.object({ client_id: recordId(), application_id: recordId() });
 
@@ -308,6 +310,7 @@ const restoreSchema = z.object({ client_id: recordId(), version_id: recordId() }
 // Goes back to an earlier version: its body is saved again as a new version (a revert), checked against the proposal's current research.
 // Ruling T12-a: a version written on other research comes back rebased onto the current research (rebaseBody), its changed sources
 // taken out and flagged source_changed, as a rebase would move it (grant_section_version_save does the same in SQL and checks the flags).
+// Task 13 fix round 1 (review I2): nothing is restored while newer research waits to be taken (the T12-d words; GR101 in SQL too).
 export async function restoreVersion(clientId: number, versionId: number): Promise<ActionResult<{ version_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(restoreSchema, { client_id: clientId, version_id: versionId });
@@ -316,6 +319,7 @@ export async function restoreVersion(clientId: number, versionId: number): Promi
     if (error) throw dbFailure(error, "read the version");
     if (!version) throw fail(NOT_FOUND);
     const section = await sectionOf(supabase, data.client_id, version.section_id);
+    await requireCurrent(supabase, section.input_id, RESEARCH_CHANGED);
     const body = SectionBodySchema.safeParse(version.body);
     if (!body.success) throw fail(CANNOT_SAVE);
     const input = await inputOf(supabase, section.input_id);

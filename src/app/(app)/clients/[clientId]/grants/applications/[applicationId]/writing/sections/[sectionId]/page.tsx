@@ -11,7 +11,7 @@ import { SourceChips } from "@/components/grants/writer/source-chip";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { canManageBilling, getClient, getMemberRoles, param, parseId, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount } from "@/lib/format";
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS } from "@/lib/grants/documents";
@@ -21,13 +21,14 @@ import { refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import type { Flag } from "@/lib/grants/writer/draft/check";
 import { diffBodies } from "@/lib/grants/writer/draft/diff";
-import { getWriting, loadPacket, loadVersionsOf, loadVersionTexts } from "@/lib/grants/writer/data";
+import { getWriting, loadAiScope, loadPacket, loadVersionsOf, loadVersionTexts } from "@/lib/grants/writer/data";
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { sourceViews } from "@/lib/grants/writer/sources";
+import { aiTextKept } from "@/lib/grants/writer/status";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { type NeedOption, SectionEditor, StartOver, TakeResearch } from "./editor";
+import { type NeedOption, SectionEditor, StartOver, TakeResearch, UnsavedChanges } from "./editor";
 import { History } from "./history";
 
 type Props = PageProps<"/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]">;
@@ -95,10 +96,10 @@ export default async function SectionPage({ params, searchParams }: Props) {
   const section = sections[index]!;
   const writing = `/clients/${client.id}/grants/applications/${app.id}/writing`;
   const supabase = await createServerSupabase();
-  const [packet, versions, scopes, team, roles] = await Promise.all([
+  const [packet, versions, scope, team, roles] = await Promise.all([
     loadPacket(supabase, input.id),
     loadVersionsOf(supabase, app.workspace_id, section.id),
-    supabase.rpc("grant_ai_drafting_scope", { p_application_id: app.id }),
+    loadAiScope(supabase, app.id),
     getClientTeam(client.id),
     getMemberRoles(),
   ]);
@@ -121,13 +122,16 @@ export default async function SectionPage({ params, searchParams }: Props) {
 
   const version = section.current_version_id === null ? null : (current.get(section.current_version_id) ?? null);
   const body = bodyOf(version?.body);
-  const scope = rows(scopes, "read the funder's AI rule")[0] ?? { scope: "strategy_outline_review_only", rule: "not_stated" };
   const full = scope.scope === "full_drafting";
   const drafting = app.stage === "drafting";
   const confirmed = proposal.plan_confirmed_at !== null;
-  const researchCurrent = input.superseded_at === null && (version === null || version.input_id === proposal.input_id); // T12-d
+  const proposalCurrent = input.superseded_at === null; // no newer research waits to be taken
+  const leftBehind = proposalCurrent && version !== null && version.input_id !== proposal.input_id; // T12-d: the take left this text behind
+  const researchCurrent = proposalCurrent && !leftBehind;
   const locked = !full && (version?.ai_derived ?? false); // T10-c: only started over by hand
   const editable = drafting && confirmed && researchCurrent && !locked;
+  const kept = aiTextKept(scope.rule); // M9: "for this funder", or "until the funder's AI rule is recorded"
+  const planned = Object.values((section.word_budget ?? {}) as Record<string, number>).reduce((n, w) => n + w, 0); // M1
 
   const refs = sourceViews(packet, client.timezone);
   const pickable = refsOf(packet).filter((r) => r.usableFor === "fact" || r.usableFor === "plan").map((r) => r.key);
@@ -161,22 +165,27 @@ export default async function SectionPage({ params, searchParams }: Props) {
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
       {!drafting && note("The text can be changed only while the application is at drafting.", "info")}
       {drafting && !confirmed && note(<>{CODE_MESSAGES.GR103} <AppLink href={`${writing}/plan`}>Open the plan</AppLink></>)}
-      {!researchCurrent && note(<><p>{CHANGED}</p>{drafting && <TakeResearch clientId={client.id} applicationId={app.id} />}</>)}
+      {/* fix round 1 (I1): AI-drafted text the take could not move (GR043, GR046) goes on only by starting over; taking again cannot help */}
+      {!researchCurrent && (locked && leftBehind
+        ? note(<p>This section&apos;s AI-drafted text stayed on the earlier research: it cannot move to the new research {kept}. Start it over by hand to go on.</p>)
+        : note(<><p>{CHANGED}</p>{drafting && <TakeResearch clientId={client.id} applicationId={app.id} />}</>))}
       {!full && note(
         <>
           <p>{scope.rule === "prohibited" || scope.rule === "no_substantial_ai" ? REVIEW_ONLY : CODE_MESSAGES.GR046}</p>
-          {locked && <p>This section holds AI-drafted text, which cannot be kept for this funder. Start it over and write it by hand.</p>}
-          {locked && drafting && confirmed && researchCurrent && <StartOver clientId={client.id} sectionId={section.id} />}
+          {locked && <p>This section holds AI-drafted text, which cannot be kept {kept}. Start it over and write it by hand.</p>}
+          {locked && drafting && confirmed && proposalCurrent && <StartOver clientId={client.id} sectionId={section.id} kept={kept} />}
         </>,
       )}
       {section.write_requested_at && note("This section is being written. It appears here when it is ready, and you are told.", "info")}
       {!section.write_requested_at && writeError && note(writeError)}
       {version && version.dropped > 0 && note(removed(version.dropped), "info")}
 
+      {/* M8: Restore in the history waits while the editor has unsaved changes */}
+      <UnsavedChanges>
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <Section id="text" title="Text">
           <SectionEditor clientId={client.id} sectionId={section.id} title={section.title} versionId={section.current_version_id} body={body}
-            flags={flagsOf(version?.flags)} refs={refs} pickable={pickable} limit={limit} needs={needs} editable={editable}
+            flags={flagsOf(version?.flags)} refs={refs} pickable={pickable} limit={limit} planned={planned} needs={needs} editable={editable}
             model={full && drafting && confirmed && researchCurrent ? { writing: section.write_requested_at !== null } : null} />
         </Section>
         <Section id="plan-notes" title="Plan notes">
@@ -199,9 +208,11 @@ export default async function SectionPage({ params, searchParams }: Props) {
         </Section>
       </div>
 
+      {/* I2: nothing is restored while newer research waits to be taken (a left-behind section restores onto the new research, T12-a) */}
       <History clientId={client.id} versions={versions} currentId={section.current_version_id} timeZone={client.timezone}
-        emails={new Map(team.map((m) => [m.userId, m.email]))} compared={compared}
-        restore={drafting && confirmed ? (full ? "any" : "hand_written") : "none"} />
+        emails={new Map(team.map((m) => [m.userId, m.email]))} compared={compared} kept={kept}
+        restore={drafting && confirmed && proposalCurrent ? (full ? "any" : "hand_written") : "none"} />
+      </UnsavedChanges>
     </div>
   );
 }

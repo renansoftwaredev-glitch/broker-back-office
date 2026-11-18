@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(58);
+select plan(60);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -336,6 +336,10 @@ select lives_ok($$select grant_section_version_save(s1, '{"paragraphs": []}', 'm
   'no_substantial_ai: AI-derived text is started over by hand (the empty body, no parent)');
 select lives_ok($$select grant_section_version_save(s1, pg_temp.b('short'), 'manual_edit', (select current_version_id from grant_proposal_sections where id = s1), '[]')
                   from fx$$, 'no_substantial_ai: hand-written text is saved on top of the start over');
+-- fix round 1 (review I3): a start over from a page opened before that hand save never blanks it; the empty body with no parent
+-- replaces AI-derived text only
+select throws_ok($$select grant_section_version_save(s1, '{"paragraphs": []}', 'manual_edit', null, '[]') from fx$$, '40001', null,
+  'a start over on top of another person''s newer hand-written text is refused (40001)');
 reset role;
 select is((select array_agg(s.title || ' ' || v.version_no || ' ' || v.action || ' ' || v.author_kind || ' ' || v.ai_derived order by s.position, v.version_no)
            from grant_section_versions v join grant_proposal_sections s on s.id = v.section_id),
@@ -360,6 +364,12 @@ update grant_writer_inputs set superseded_at = now() where id = (select ix from 
 set local role service_role;
 select throws_ok($$select grant_section_version_save_model(s1, pg_temp.b('m1'), 'regenerate', (select r2 from rn), (select id from v1), '[]', 0) from fx$$,
   'GR101', null, 'research replaced since the job read it: GR101');
+reset role;
+-- Task 13 fix round 1 (review I2): nothing is restored while newer research waits to be taken
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_section_version_save(s2, null, 'revert', (select min(id) from grant_section_versions where section_id = s2), '[]') from fx$$,
+  'GR101', null, 'a restore while the proposal''s research is replaced: GR101');
 reset role;
 select is((select count(*) from grant_section_versions where author_kind = 'model'), 1::bigint, 'no refused model save wrote a version');
 

@@ -30,6 +30,7 @@ type Props = {
   emails: ReadonlyMap<string, string>;
   timeZone: string;
   restore: "any" | "hand_written" | "none"; // what may be restored now: all, only hand-written text (a strict funder rule), nothing
+  kept: string; // why AI-drafted text cannot be restored: "for this funder", or "until the funder's AI rule is recorded" (aiTextKept)
   compared: { from: number; to: number; ops: DiffOp[] } | null; // version numbers
 };
 
@@ -44,7 +45,7 @@ const ACTION: Readonly<Record<string, string>> = {
 };
 const OP: Readonly<Record<DiffOp["op"], string>> = { same: "Same", added: "Added", removed: "Removed", changed: "Changed" };
 
-export function History({ clientId, versions, currentId, emails, timeZone, restore, compared }: Props) {
+export function History({ clientId, versions, currentId, emails, timeZone, restore, kept, compared }: Props) {
   const byId = new Map(versions.map((v) => [v.id, v]));
   const what = (v: HistoryVersion) =>
     v.action === "revert" ? `Restored from version ${byId.get(v.parent_version_id ?? 0)?.version_no ?? "an earlier one"}`
@@ -72,7 +73,7 @@ export function History({ clientId, versions, currentId, emails, timeZone, resto
                 {v.id !== currentId && restore !== "none" && (
                   restore === "any" || !v.ai_derived
                     ? <RestoreButton clientId={clientId} versionId={v.id} versionNo={v.version_no} />
-                    : <p className="meta">AI-drafted text cannot be restored for this funder.</p>
+                    : <p className="meta">AI-drafted text cannot be restored {kept}.</p>
                 )}
               </li>
             ))}

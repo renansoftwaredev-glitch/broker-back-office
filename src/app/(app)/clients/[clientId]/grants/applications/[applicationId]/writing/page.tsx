@@ -15,9 +15,10 @@ import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
 import { plainText } from "@/lib/grants/search";
-import { getWriting } from "@/lib/grants/writer/data";
-import { SectionBodySchema } from "@/lib/grants/writer/draft/body";
+import { getWriting, loadAiScope } from "@/lib/grants/writer/data";
+import { type SectionStatus, sectionStatus } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
+import { createServerSupabase } from "@/lib/supabase/server";
 import { StartWriting } from "./start-writing";
 
 type Props = PageProps<"/clients/[clientId]/grants/applications/[applicationId]/writing">;
@@ -46,17 +47,9 @@ const AI_SCOPE: Readonly<Record<string, string>> = {
 const LIMIT_UNIT: Readonly<Record<string, string>> = { words: "words", characters: "characters", pages: "pages" };
 const CHANGED = "The research changed. Take the new research to go on."; // global constraints, fixed words
 
-// Task 13 (spec §11): where a section stands, from its current version. Flagged: an open flag or a sentence that says information is needed
-// (both block approval); a model's text no one has saved since is a draft; text a person saved with nothing open is done.
-type SectionState = { state: "Not started" | "Draft" | "Flagged" | "Over limit" | "Done"; flags: number; gap: boolean };
-function stateOf(v: { word_count: number; flags: unknown; body: unknown; over_limit: boolean; author_kind: string } | undefined): SectionState {
-  const flags = v && Array.isArray(v.flags) ? v.flags.length : 0;
-  const body = SectionBodySchema.safeParse(v?.body);
-  const gap = body.success && body.data.paragraphs.some((p) => p.sentences.some((s) => s.kind === "gap"));
-  const state = !v || v.word_count === 0 ? "Not started" : flags > 0 || gap ? "Flagged" : v.over_limit ? "Over limit" : v.author_kind === "model" ? "Draft" : "Done";
-  return { state, flags, gap };
-}
-const STATE_TONE: Readonly<Record<SectionState["state"], ChipTone>> = { "Not started": "neutral", Draft: "info", Flagged: "warning", "Over limit": "danger", Done: "success" };
+// Task 13 (spec §11): where each section stands (sectionStatus), as a chip of words and tone
+const STATE_TONE: Readonly<Record<SectionStatus, ChipTone>> = { "Not started": "neutral", Draft: "info", Flagged: "warning", "Over limit": "danger", Done: "success" };
+const NOT_RECORDED = "No AI rule is recorded for this funder yet."; // fix round 1 (M2): the live rule, not_stated
 
 // The Writing page (grant writer Phase 4 Task 7, spec §3, §18): the research the application is written from and its AI rule, the plan
 // and its state, the sections, and the one primary action of the current step: Start writing, then Open the plan until it is confirmed;
@@ -74,6 +67,7 @@ export default async function WritingPage({ params }: Props) {
   const workspace = await getWorkspace(found.app.workspace_id);
   if (!workspace) notFound();
   const { app, opportunity, proposal, input, sections, current } = found;
+  const ai = input ? await loadAiScope(await createServerSupabase(), app.id) : null; // fix round 1 (M2): the rule as the section page reads it
   const base = `/clients/${client.id}/grants/applications/${app.id}`;
   const planHref = `${base}/writing/plan`;
   const sectionHref = (id: number) => `${base}/writing/sections/${id}`;
@@ -86,15 +80,23 @@ export default async function WritingPage({ params }: Props) {
     const team = await getClientTeam(client.id);
     who = team.find((m) => m.userId === proposal.plan_confirmed_by)?.email ?? "a former team member";
   }
-  // Task 13 (the Flow): the next step names the first section with a flag or a gap, then one over its limit, then one not written yet
-  const states = sections.map((s) => ({ s, ...stateOf(s.current_version_id === null ? undefined : current.get(s.current_version_id)) }));
-  const flagged = states.find((x) => x.state === "Flagged");
-  const target = flagged ?? states.find((x) => x.state === "Over limit") ?? states.find((x) => x.state === "Not started") ?? states.find((x) => x.state === "Draft");
+  // Task 13 (the Flow): the next step names the first flagged section (AI-drafted text to start over by hand, text on earlier research, a
+  // flag, a gap), then one over its limit, then one not written yet, then a draft to check
+  const states = sections.map((s) => ({
+    s,
+    ...sectionStatus(s.current_version_id === null ? undefined : current.get(s.current_version_id),
+      { inputId: proposal?.input_id ?? 0, aiAllowed: ai?.scope === "full_drafting" }),
+  }));
+  const target = states.find((x) => x.status === "Flagged") ?? states.find((x) => x.status === "Over limit")
+    ?? states.find((x) => x.status === "Not started") ?? states.find((x) => x.status === "Draft");
   const link = (s: { id: number; title: string }) => <AppLink href={sectionHref(s.id)}>{s.title}</AppLink>;
   const writingNext = !target ? "Every section has text with nothing flagged. The budget comes next."
-    : target.state === "Flagged" ? <>{target.flags > 0 ? "Fix the flagged sentences in" : "Fill in the information needed in"} {link(target.s)}.</>
-    : target.state === "Over limit" ? <>Shorten {link(target.s)} to the funder&apos;s limit.</>
-    : target.state === "Draft" ? <>Check the draft of {link(target.s)}, sentence by sentence.</>
+    : target.locked ? <>Start {link(target.s)} over by hand.</>
+    : target.reason === "earlier_research" ? <>Open {link(target.s)} and take the new research.</>
+    : target.reason === "flags" ? <>Fix the flagged sentences in {link(target.s)}.</>
+    : target.reason === "gap" ? <>Fill in the information needed in {link(target.s)}.</>
+    : target.status === "Over limit" ? <>Shorten {link(target.s)} to the funder&apos;s limit.</>
+    : target.status === "Draft" ? <>Check the draft of {link(target.s)}, sentence by sentence.</>
     : "Write each section.";
   const primary = canStart ? <StartWriting clientId={client.id} applicationId={app.id} plan={planHref} />
     : proposal && !confirmed ? <Link href={planHref} className={buttonVariants()}>Open the plan</Link>
@@ -128,10 +130,11 @@ export default async function WritingPage({ params }: Props) {
               </p>
             )}
             {input?.superseded_at && <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">{CHANGED}</p>}
-            {input && (
+            {input && ai && (
               <p className="max-w-[70ch] text-sm">
                 <TermTip term="AI rule" tip="What the funder's documents say about using AI to write an application. It decides what may be done here." />:{" "}
-                {AI_RULE[input.ai_rule] ?? AI_RULE.not_stated} {AI_SCOPE[input.ai_scope] ?? AI_SCOPE.strategy_outline_review_only}
+                {ai.rule === "not_stated" ? NOT_RECORDED : (AI_RULE[ai.rule] ?? NOT_RECORDED)} {AI_SCOPE[ai.scope] ?? AI_SCOPE.strategy_outline_review_only}
+                {ai.rule !== input.ai_rule && <> When the research was taken: {AI_RULE[input.ai_rule] ?? AI_RULE.not_stated}</>}
               </p>
             )}
           </Section>
@@ -150,7 +153,7 @@ export default async function WritingPage({ params }: Props) {
           {sections.length > 0 && (
             <Section id="sections" title="Sections">
               <ul className="flex flex-col">
-                {states.map(({ s, state, flags, gap }) => {
+                {states.map(({ s, status, reason, locked, flags, gap }) => {
                   const words = s.current_version_id === null ? 0 : (current.get(s.current_version_id)?.word_count ?? 0);
                   return (
                     <li key={s.id} className="flex min-w-0 items-start justify-between gap-3 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
@@ -159,13 +162,15 @@ export default async function WritingPage({ params }: Props) {
                         <p className="meta">
                           {[s.required ? null : "Optional",
                             s.limit_kind && s.limit_value ? `Up to ${formatCount(s.limit_value)} ${LIMIT_UNIT[s.limit_kind]}` : null,
-                            state === "Not started" ? "Not written yet." : `${formatCount(words)} words`,
+                            status === "Not started" ? "Not written yet." : `${formatCount(words)} words`,
+                            reason === "earlier_research" ? (locked ? "On the earlier research: start it over by hand" : "On the earlier research: take the new research")
+                              : locked ? "AI-drafted text: start it over by hand" : null,
                             flags > 0 ? `${formatCount(flags)} ${flags === 1 ? "flag" : "flags"}` : null,
                             gap ? "Information needed" : null,
                             s.write_requested_at ? "Being written" : null].filter(Boolean).join(" · ")}
                         </p>
                       </div>
-                      <Chip tone={STATE_TONE[state]} dot>{state}</Chip>
+                      <Chip tone={STATE_TONE[status]} dot>{status}</Chip>
                     </li>
                   );
                 })}

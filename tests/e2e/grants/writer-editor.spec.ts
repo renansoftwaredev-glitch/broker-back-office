@@ -56,11 +56,12 @@ async function shots(page: Page, name: string) {
 }
 
 // The seed's own statement (scripts/seed-grant-writer.ts) over the two fixtures, run as the local superuser from a file, as the seed runs it.
-function seed() {
+// Run again for a fixture, it writes new research for that application (an input that supersedes the last).
+function seed(names = ["nsf-rubric-full", "nih-review-only"]) {
   const dir = mkdtempSync(join(tmpdir(), "e2e-writer-editor-"));
   try {
     const file = join(dir, "seed.sql");
-    writeFileSync(file, seedSql(clientId, writerFixtures().filter((f) => f.name === "nsf-rubric-full" || f.name === "nih-review-only")));
+    writeFileSync(file, seedSql(clientId, writerFixtures().filter((f) => names.includes(f.name))));
     execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "-f", file], { encoding: "utf8", stdio: "pipe" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -211,6 +212,7 @@ test.describe.serial("grant writer section editor", () => {
     await page.reload();
     await hydrated(page);
     await expect(page.getByRole("main")).toContainText("2 sentences were removed because they could not be traced to a source.");
+    await expect.soft(page.getByRole("main")).toContainText("about 2,500 planned"); // fix round 1 (M1): the word budget's total beside the count
     await expect(sentence(page, 2).getByRole("textbox")).toHaveValue("Quillfeather Robotics LLC designs and builds field sensors for agriculture.");
     await expect(sentence(page, 2).getByRole("list", { name: "Sources of sentence 2" })).toContainText("What the organization does");
     // a source opens in place, with the customer's own words and when they were confirmed
@@ -255,6 +257,9 @@ test.describe.serial("grant writer section editor", () => {
     await picker.getByRole("button", { name: /^Add Fact: Expected outcomes/ }).click();
     await picker.getByRole("button", { name: "Done" }).click();
     await expect(sentence(page, 4).getByRole("list", { name: "Sources of sentence 4" })).toContainText("Expected outcomes");
+    // fix round 1 (M8): no restore over unsaved changes
+    await expect.soft(history.getByRole("button", { name: "Restore version 1" })).toBeDisabled();
+    await expect.soft(history).toContainText("Save your changes first.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(history.getByRole("list", { name: "Versions" }).getByRole("listitem")).toHaveCount(4, { timeout: PAGE_LOAD_MS });
     await expect(sentence(page, 4).getByRole("list", { name: "Sources of sentence 4" })).toContainText("Expected outcomes");
@@ -280,13 +285,45 @@ test.describe.serial("grant writer section editor", () => {
     await axe(page);
     await shots(page, "writing-sections");
 
-    // the funder's rule tightens (T10-c): the model actions go, and AI-drafted text is started over by hand
+    // fix round 1 (M5): a guided edit refused for an unanswered criterion reads in plain words (the columns set as the database owner)
+    const description = `select s.id from public.grant_proposal_sections s join public.grant_proposals p on p.id = s.proposal_id
+      where p.application_id = ${nsfApp} and s.title = 'Project Description'`;
+    sql(`update public.grant_proposal_sections set write_error = 'edit_refused', write_error_reason = 'criterion_unanswered' where id = (${description})`);
+    await list.getByRole("link", { name: "Project Description" }).click();
+    await expect(page.getByRole("main")).toContainText("This edit left a criterion unanswered, so it was not saved. Your text is unchanged.", { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await axe(page);
+    sql(`update public.grant_proposal_sections set write_error = null, write_error_reason = null where id = (${description})`);
+
+    // the funder's rule tightens (T10-c): the Writing page reads the rule as it is now (M2) and sends S to start the AI-drafted text over
     writeRule(appOf("nsf-rubric-full").opportunity_id, "no_substantial_ai", "nsf-strict", true);
+    await open(page, writing(nsfApp));
+    const research = page.getByRole("region", { name: "Research and AI rule" });
+    await expect.soft(research).toContainText("The funder does not allow substantial AI-written text.");
+    await expect.soft(research).toContainText("When the research was taken: The funder allows AI help.");
+    await expect.soft(page.getByRole("main")).toContainText("Next step: Start Project Description over by hand.");
+
+    // new research arrives; taking it cannot move the AI-drafted text (GR043), so it stays on the earlier research, and the way on is to
+    // start it over by hand (fix round 1, I1), then write it by hand
+    seed(["nsf-rubric-full"]);
+    await open(page, writing(nsfApp));
     await list.getByRole("link", { name: "Project Description" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Project Description" })).toBeVisible({ timeout: PAGE_LOAD_MS });
     await hydrated(page);
     await expect(page.getByRole("main")).toContainText(REVIEW_ONLY);
+    await expect(page.getByRole("main")).toContainText("The research changed. Take the new research to go on.");
     await expect(page.getByRole("button", { name: MODEL_BUTTONS })).toHaveCount(0);
+    await expect(history.getByRole("button", { name: /^Restore version/ })).toHaveCount(0); // I2: nothing restored onto replaced research
+    await page.getByRole("button", { name: "Take the new research" }).click();
+    await expect(page.getByRole("main")).toContainText("stayed on the earlier research", { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("button", { name: "Take the new research" })).toHaveCount(0);
+    await axe(page);
+    await open(page, writing(nsfApp));
+    await expect.soft(list.getByRole("listitem").filter({ hasText: "Project Description" })).toContainText("On the earlier research");
+    await expect.soft(page.getByRole("main")).toContainText("Next step: Start Project Description over by hand.");
+    await list.getByRole("link", { name: "Project Description" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Project Description" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await hydrated(page);
     await page.getByRole("button", { name: "Start this section over by hand" }).click();
     const over = page.getByRole("dialog", { name: "Start this section over by hand?" });
     await expect(over).toContainText("AI-drafted text cannot be kept for this funder.");
@@ -294,7 +331,15 @@ test.describe.serial("grant writer section editor", () => {
     await expect(page.getByRole("main")).toContainText("Not written yet.", { timeout: PAGE_LOAD_MS });
     await expect(history.getByRole("list", { name: "Versions" }).getByRole("listitem")).toHaveCount(6);
     await expect(page.getByRole("button", { name: "Start this section over by hand" })).toHaveCount(0);
+    await expect(page.getByRole("main")).not.toContainText("The research changed.");
+    await page.getByRole("button", { name: "Add a sentence" }).click();
+    await sentence(page, 1).getByLabel("Kind").selectOption("framing");
+    await sentence(page, 1).getByRole("textbox").fill("This section describes the work and why it matters.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(history.getByRole("list", { name: "Versions" }).getByRole("listitem")).toHaveCount(7, { timeout: PAGE_LOAD_MS });
     await axe(page);
+    await open(page, writing(nsfApp));
+    await expect(list.getByRole("listitem").filter({ hasText: "Project Description" })).toContainText("Done");
   });
 
   test("a review-only funder: no model action, the plan notes beside an empty editor, and a hand-written save", async ({ page }) => {
