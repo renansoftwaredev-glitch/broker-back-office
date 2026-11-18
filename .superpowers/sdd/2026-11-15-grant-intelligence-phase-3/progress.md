@@ -401,3 +401,28 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Open: the 31 e2e that did not run (they wait on the Next upgrade); LIVE CHECK items marked `open` above.
   - Unproven live paths: the real AI provider request (paid, waits for Renan), the hosted scheduler chain, and the hosted collation check (merge-notes).
 - Task 18: complete (gate; fixes in 18a)
+- Task 22 implementer: e6eba3a3 (DONE_WITH_CONCERNS). The review base is dd8568ff, because the controller's docs and test commits landed while the implementer waited.
+  - Tests: profiles pgTAP RED 75/75 before the migration, GREEN 75/75 after. A mutation of four functions failed 6 tests. Full test:db 275 files, 14,663 tests PASS. Unit 11,785 pass, 2 fail (the P5 baselines). typecheck and lint clean.
+  - Decisions for review: `funder_id` may be null; staff statements stay out of `inputs_hash`, and their approval is cleared per agency; GR033 for a superseded version; `searchProfileItems` is a separate search (T10-b); test data can be approved. Search cost grows with the number of profiles (backlog).
+- Task 22 review (opus): spec ✅ apart from one guard gap; quality needs fixes. 1 Important (I-1), 9 Minor (task-22-review.md). The decisions are judged sound: staff statements stay out of the hash, test data can be approved, GR033 for a superseded version, a nullable funder, and a separate search.
+- Ruling T22-a: fix round 1 takes the following.
+  - I-1: approve takes a share lock on the profile row. It raises GR033 when the agency has a staff item created after `reviewed_at`, or its removed list changed after the save, as GR013 does for requirement reviews.
+  - M-2: drop the unused `"profile_item"` hit kind. This also records the ruling: a separate search, departing from spec §7.4 for the T10-b reason.
+  - M-4: `source_version_ids` must be non-empty and all of this grant's versions.
+  - M-5: the listed tests.
+  - M-6: order staff items by id, with no shared positions.
+  - M-9: a same-hash run tells the requester "Funder research for <grant> was checked again; nothing changed".
+  - Why: I-1 lets unreviewed text into approved research, and the rest are small.
+- Carry:
+  - M-3 to Task 28a: the matcher returns its own offset.
+  - M-1 to Task 29: `grant_claim_valid` must judge a section of an older version kept on the same-hash path as still valid, because the text is identical by hash.
+  - M-7 to Task 25: the staff-value shape check.
+  - M-8 to the backlog: search cost per profile.
+- Task 22 fix round 1: 6a549c9d (DONE_WITH_CONCERNS).
+  - Tests: RED, exactly the 6 new behaviour tests failed. GREEN, profiles pgTAP 99/99. Full test:db 275 files, 14,687 tests PASS. Unit 11,785 pass, 2 fail (the P5 baselines). typecheck and lint clean.
+  - Accepted: M-4 counts the funder's own global- and funder-scope documents as this grant's sources (the brief's mission and priority items come from the funder's own page). `changed_at` and `reviewed_at` use `clock_timestamp()`, so a save and a later change in one transaction still order.
+- Task 22 re-review (opus): all findings addressed; no new Critical or Important. Two new Minors share one root: the first review save takes no share lock (N-1, a staff add during it leaves changed_at null; N-2, a 40P01 deadlock with item_remove). Ruling T22-b: fix round 2 adds that one lock line; the controller re-reviews it.
+- Phase 4 (2026-11-18) merged this branch at 53dbf135 (its merge a439fb63). It found the access.test.sql gap that 83276a23 already fixed, and added the same lines in its own branch. Merge-notes now say to keep one copy.
+- Task 22 fix round 2: cbe2eb60. Profiles pgTAP 100/100; full test:db 275 files, 14,688 tests PASS; typecheck and lint clean. Controller re-review: the review_save body in 2220 differs from 2210 only by the two lock lines (diffed), and keeps the same definer, `search_path ''`, revokes and grants. Addressed.
+- Lock rule L-1 written into global-constraints.md: the Task 22 implementer had blocked itself on the old rule.
+- Task 22: complete (e6eba3a3, 6a549c9d, cbe2eb60)

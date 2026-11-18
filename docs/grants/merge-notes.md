@@ -15,6 +15,8 @@ For whoever merges branch `claude/grant-intelligence-8d6ac1` into the shared lin
 
 - **`grant_ai_use_rules.quote` can be null** (Task 18a). An attested rule from a link-only document stores no quote. Code that reads AI rules, including Phase 4's, treats `quote` as `string | null`.
 
+- **`access.test.sql` and `grant_research_runs`.** Phase 3 added the fixture row and the owners-and-admins list entry itself in 83276a23. Phase 4 added the same two lines in its own branch at sync S1, in a block commented "Phase 3 Task 21 table, added by Phase 4 at sync S1". When the branches meet, keep one copy of each, not two: a second entry in `pg_temp.admin_only` makes the table appear twice in the expected list.
+
 ## Merge watch: shared files and objects the grant work changed
 
 Database functions and tables shared with the funding and vault lanes (each was re-created with its full body; a later lane's version must keep the grant lines):
