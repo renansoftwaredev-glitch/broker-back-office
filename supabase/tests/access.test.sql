@@ -373,6 +373,9 @@ insert into grant_section_cites (client_id, workspace_id, version_id, input_id, 
   select client_id, workspace_id, id, input_id, 1, 'fact:1' from grant_section_versions;
 insert into grant_writer_requests (client_id, workspace_id, proposal_id, needed_fact_key, question)
   select client_id, workspace_id, id, 'employees', 'How many people work there?' from grant_proposals;
+-- Phase 3 Task 21 table, added by Phase 4 at sync S1: a strategy-brief research run in each workspace (written by grant_research_run_add only)
+insert into grant_research_runs (client_id, workspace_id, workflow, step, prompt_version, outcome)
+  select client_id, id, 'strategy_brief', 'brief', 'access-1', 'ok' from grant_workspaces;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -444,7 +447,9 @@ create function pg_temp.admin_only() returns text[] language sql as $$
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
                     'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads', -- F1-3b: the vault grant's (G1)
                     'grant_ai_runs', -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
-                    'grant_writing_runs']) t -- Phase 4 Task 1: likewise for the writer's runs
+                    'grant_writing_runs', -- Phase 4 Task 1: likewise for the writer's runs
+                    -- Phase 3 Task 21 table, added by Phase 4 at sync S1: likewise for the research runs
+                    'grant_research_runs']) t
   where to_regclass('public.' || t) is not null
 $$;
 
