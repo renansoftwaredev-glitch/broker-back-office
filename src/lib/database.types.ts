@@ -2547,14 +2547,14 @@ isOneToOne: false
                   ]
                 },"grant_profile_reviews": {
                   Row: {
-                    "approved_at": string | null,"approved_by": string | null,"created_at": string,"id": number,"inputs_hash": string,"licence_checked": boolean,"owner_agency_id": number,"profile_id": number,"removed_item_ids": (number)[],"removed_notes": NonNullable<Json>,"reviewed_at": string | null,"reviewed_by": string | null,"updated_at": string
+                    "approved_at": string | null,"approved_by": string | null,"changed_at": string | null,"created_at": string,"id": number,"inputs_hash": string,"licence_checked": boolean,"owner_agency_id": number,"profile_id": number,"removed_item_ids": (number)[],"removed_notes": NonNullable<Json>,"reviewed_at": string | null,"reviewed_by": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"id"?: never,"inputs_hash": string,"licence_checked"?: boolean,"owner_agency_id": number,"profile_id": number,"removed_item_ids"?: (number)[],"removed_notes"?: NonNullable<Json>,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"updated_at"?: string
+                    "approved_at"?: string | null,"approved_by"?: string | null,"changed_at"?: string | null,"created_at"?: string,"id"?: never,"inputs_hash": string,"licence_checked"?: boolean,"owner_agency_id": number,"profile_id": number,"removed_item_ids"?: (number)[],"removed_notes"?: NonNullable<Json>,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"id"?: never,"inputs_hash"?: string,"licence_checked"?: boolean,"owner_agency_id"?: number,"profile_id"?: number,"removed_item_ids"?: (number)[],"removed_notes"?: NonNullable<Json>,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"updated_at"?: string
+                    "approved_at"?: string | null,"approved_by"?: string | null,"changed_at"?: string | null,"created_at"?: string,"id"?: never,"inputs_hash"?: string,"licence_checked"?: boolean,"owner_agency_id"?: number,"profile_id"?: number,"removed_item_ids"?: (number)[],"removed_notes"?: NonNullable<Json>,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {

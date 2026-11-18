@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(75);
+select plan(99);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -42,6 +42,10 @@ insert into grant_funder_codes (source_key, code, funder_id) select 'grants_gov'
 select public.grant_opportunity_upsert(jsonb_build_object('source_key', 'grants_gov', 'source_id', 'pr-pub', 'data_origin', 'live',
   'retrieved_from', 'https://api.grants.gov', 'title', 'A public grant', 'funder_code', 'T-PROF',
   'official_url', 'https://grants.gov/search-results-detail/pr-pub', 'source_status', 'posted'));
+-- fix round 1: pr-loop, a public grant with no application, for a builds_on cycle and a change of origin
+select public.grant_opportunity_upsert(jsonb_build_object('source_key', 'grants_gov', 'source_id', 'pr-loop', 'data_origin', 'live',
+  'retrieved_from', 'https://api.grants.gov', 'title', 'A loop grant', 'funder_code', 'T-PROF',
+  'official_url', 'https://grants.gov/search-results-detail/pr-loop', 'source_status', 'posted'));
 insert into grant_opportunities (source_key, source_id, owner_agency_id, data_origin, retrieved_from, title, official_url, source_status, content_hash, review_state)
   select 'staff', 'pr-priv', id, 'live', 'https://example.gov', 'A private grant', 'https://example.gov/pr-priv', 'open', 'x', 'pending'
   from agencies where name = 'agency-a';
@@ -62,7 +66,8 @@ insert into grant_knowledge_items (owner_agency_id, scope, opportunity_id, doc_t
                (null, 'pr-pub', 'guidance_page', 'PR limited page', 'https://grants.gov/pr-pub/guide', 'public_domain_us_gov', null, 5),
                ('agency-a', 'pr-pub', 'guidance_page', 'PR agency A note', 'https://example.org/pr-a-note', 'permission_on_file', '{quote}', null),
                ('agency-b', 'pr-pub', 'guidance_page', 'PR agency B note', 'https://example.org/pr-b-note', 'public_domain_us_gov', null, null),
-               ('agency-a', 'pr-priv', 'nofo', 'PR private NOFO', 'https://example.gov/pr-priv/nofo', 'public_domain_us_gov', null, null)
+               ('agency-a', 'pr-priv', 'nofo', 'PR private NOFO', 'https://example.gov/pr-priv/nofo', 'public_domain_us_gov', null, null),
+               (null, 'pr-loop', 'nofo', 'PR loop NOFO', 'https://grants.gov/pr-loop/nofo', 'public_domain_us_gov', null, null)
        ) v (owner, src, doc, title, url, lic, scope, words)
   join grant_opportunities o on o.source_id = v.src;
 -- page 2 starts at offset 200; agency A's note is quotable but its text is not stored
@@ -78,7 +83,8 @@ insert into grant_knowledge_sections (version_id, item_id, owner_agency_id, sect
                ('PR limited page', 'Applicants should read every part of this guidance page before they start the application.'),
                ('PR agency A note', 'Our agency notes that the narrative should name each partner organization in full.'),
                ('PR agency B note', 'Agency B reads this program as open to every kind of applicant in every state.'),
-               ('PR private NOFO', 'Only nonprofit organizations based in the state may apply to this private program.')) t (title, body)
+               ('PR private NOFO', 'Only nonprofit organizations based in the state may apply to this private program.'),
+               ('PR loop NOFO', 'Only small firms in rural counties may apply for this loop program award.')) t (title, body)
     on t.title = i.title;
 update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title like 'PR %';
 
@@ -131,7 +137,7 @@ create function pg_temp.research(p_grant text, p_items jsonb,
   p_hashes jsonb default '["1111111111111111111111111111111111111111111111111111111111111111"]') returns jsonb
 language sql security definer as $$
   select jsonb_build_object('opportunity_id', pg_temp.grant_id(p_grant), 'data_origin', 'live', 'items', p_items,
-    'source_version_ids', jsonb_build_array(pg_temp.version(case p_grant when 'pr-pub' then 'PR NOFO' else 'PR private NOFO' end)),
+    'source_version_ids', jsonb_build_array(pg_temp.version(case p_grant when 'pr-pub' then 'PR NOFO' when 'pr-loop' then 'PR loop NOFO' else 'PR private NOFO' end)),
     'source_text_hashes', p_hashes, 'sections_read', 1, 'sections_total', 1, 'as_of', '2026-11-18', 'client_id', pg_temp.client('FA'),
     'requested_by', '55555555-5555-5555-5555-555555555555');
 $$;
@@ -236,6 +242,18 @@ select throws_ok($$select public.grant_profile_save(pg_temp.research('pr-pub', j
     'Every kind of applicant may apply.', 'PR agency B note', 'Agency B reads this program as open to every kind of applicant'))))$$,
   '22023', 'A quote must come from the grant''s own or a shared official document.',
   'shared research never quotes an agency''s private document (Review Focus 4)');
+-- fix round 1 (M-5): the unclear items' quotes are held to the same licence; (M-4) the versions read are real ones of this grant's documents
+select throws_ok($$select public.grant_profile_save(pg_temp.research('pr-pub', jsonb_build_array(pg_temp.req(0, 'submission_rule', 'Applications have a page limit.',
+    'PR NOFO', 'Applications must not exceed 15 pages in length'))) || jsonb_build_object('unclear_items', jsonb_build_array(jsonb_build_object(
+    'part', 'application_instruction', 'text', 'Read the whole guidance page first.', 'quote', 'Applicants should read every part of this guidance page',
+    'section_id', pg_temp.section('PR limited page'), 'answer', 'unclear'))))$$,
+  'GR032', null, 'an unclear item''s quote over its document''s 5-word limit is refused');
+select throws_ok($$select public.grant_profile_save(pg_temp.research('pr-pub', pg_temp.pub_items(15)) || '{"source_version_ids": []}')$$,
+  '22023', 'Funder research names the versions it read of the grant''s own and its funder''s documents.', 'research that read no document version is refused');
+select throws_ok($$select public.grant_profile_save(pg_temp.research('pr-pub', pg_temp.pub_items(15))
+    || jsonb_build_object('source_version_ids', jsonb_build_array(pg_temp.version('PR NOFO'), pg_temp.version('PR private NOFO'))))$$,
+  '22023', 'Funder research names the versions it read of the grant''s own and its funder''s documents.',
+  'a version of another grant''s document is refused');
 
 -- ---------------------------------------------------------------- version 1
 
@@ -297,6 +315,12 @@ select is(public.grant_profile_approved_for(pg_temp.profile('pr-pub', 1), pg_tem
 reset role;
 select results_eq($$select count(*)::int, min(source_text_hashes[1]) from grant_funder_profiles where opportunity_id = pg_temp.grant_id('pr-pub')$$,
   $$values (1, '2222222222222222222222222222222222222222222222222222222222222222'::text)$$, 'one version, which holds the new source hashes');
+-- fix round 1 (M-9): a run that changed nothing still tells the person who asked for it, and no one else
+select results_eq($$select n.user_id::text, c.name, n.text, n.link from notifications n join clients c on c.id = n.client_id
+                    where n.engine_key like 'grant_profile_unchanged:' || pg_temp.profile('pr-pub', 1) || ':%'$$,
+  $$values ('55555555-5555-5555-5555-555555555555'::text, 'FA'::text, 'Funder research for A public grant was checked again; nothing changed'::text,
+            '/clients/' || pg_temp.client('FA') || '/grants/' || pg_temp.grant_id('pr-pub') || '/research')$$,
+  'the requester is told the research was checked again and nothing changed');
 select pg_temp.as_service();
 set local role service_role;
 select isnt(public.grant_profile_save(pg_temp.research('pr-pub', pg_temp.pub_items(12))), pg_temp.profile('pr-pub', 1),
@@ -334,6 +358,17 @@ select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-pub'
     'text', 'The narrative must describe service to urban communities.', 'section_id', pg_temp.section('PR NOFO'),
     'quote', 'Each applicant must describe how the project serves urban communities in the narrative.'))$$,
   'GR031', null, 'a quote with one changed word raises GR031');
+-- fix round 1 (M-5): the quote minimums (QUOTE_MIN_CHARS 30, QUOTE_MIN_WORDS 4) and the document's word limit
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-pub', 2), jsonb_build_object('part', 'application_instruction',
+    'text', 'Each applicant describes the project.', 'section_id', pg_temp.section('PR NOFO'), 'quote', 'Each applicant must describe'))$$,
+  'GR031', null, 'a quote of 28 characters raises GR031');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-pub', 2), jsonb_build_object('part', 'restriction',
+    'text', 'AI-written applications are limited.', 'section_id', pg_temp.section('PR NOFO'), 'quote', 'Applications substantially written'))$$,
+  'GR031', null, 'a quote of 3 words raises GR031');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-pub', 2), jsonb_build_object('part', 'application_instruction',
+    'text', 'Read the whole guidance page first.', 'section_id', pg_temp.section('PR limited page'),
+    'quote', 'Applicants should read every part of this guidance page'))$$,
+  'GR032', null, 'a quote over its document''s 5-word limit raises GR032');
 select isnt(public.grant_profile_item_add(pg_temp.profile('pr-pub', 2), jsonb_build_object('part', 'application_instruction',
     'text', 'The narrative names each partner in full.', 'section_id', pg_temp.section('PR agency A note'),
     'quote', 'the narrative should name each partner organization in full')), null::bigint,
@@ -421,6 +456,57 @@ select is(public.grant_profile_approved_for(pg_temp.profile('pr-pub', 2), pg_tem
   'a statement added after approval clears it until an owner or admin approves again');
 reset role;
 
+-- ---------------------------------------------------------------- fix round 1 (I-1): approval sees every staff change since the save
+
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'GR033', null,
+  'approving after a statement was added since the review was saved raises GR033');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), jsonb_build_object('licence_checked', true, 'removed', jsonb_build_array(
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 1), 'note', 'The quote limits who may apply; it is a rule.'),
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 5), 'note', 'Recorded as the AI rule instead.'))))$$,
+  'staff save the review again, now with the added statement in view');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'and the admin approves it');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile('pr-pub', 2), 9), 'The page limit statement says this already.')$$,
+  'staff remove a statement after the approval');
+reset role;
+select pg_temp.as_service();
+set local role service_role;
+select is(public.grant_profile_approved_for(pg_temp.profile('pr-pub', 2), pg_temp.agency('agency-a')), false, 'removing a statement clears the approval');
+reset role;
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'GR033', null,
+  'approving after a removal since the review was saved raises GR033');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), jsonb_build_object('licence_checked', true, 'removed', jsonb_build_array(
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 1), 'note', 'The quote limits who may apply; it is a rule.'),
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 5), 'note', 'Recorded as the AI rule instead.'),
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 9), 'note', 'The page limit statement says this already.'))))$$,
+  'staff save the review again with the removal');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'the admin approves the saved review again');
+reset role;
+select pg_temp.as_service();
+set local role service_role;
+select is(public.grant_profile_approved_for(pg_temp.profile('pr-pub', 2), pg_temp.agency('agency-a')), true, 're-approval after a clear counts');
+reset role;
+
+-- ---------------------------------------------------------------- fix round 1 (M-6): each agency numbers its own statements
+
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select isnt(public.grant_profile_item_add(pg_temp.profile('pr-pub', 2), jsonb_build_object('part', 'application_instruction',
+    'text', 'The narrative must describe service to rural communities.', 'section_id', pg_temp.section('PR NOFO'),
+    'quote', 'Each applicant must describe how the project serves rural communities in the narrative.')), null::bigint,
+  'agency B adds its own statement');
+reset role;
+select is((select position from grant_profile_items where profile_id = pg_temp.profile('pr-pub', 2) and owner_agency_id = pg_temp.agency('agency-b')), 7,
+  'it takes the position after the worker''s statements, whatever agency A added, so no gap tells B what A did');
+
 -- ---------------------------------------------------------------- an agency's private grant
 
 select pg_temp.as_service();
@@ -443,7 +529,34 @@ select is(array[(select count(*)::int from grant_funder_profiles where opportuni
 select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-priv', 1), jsonb_build_object('part', 'eligibility', 'text', 'x',
     'section_id', pg_temp.section('PR private NOFO'), 'quote', 'Only nonprofit organizations based in the state may apply'))$$,
   'P0002', null, 'agency B cannot add to it');
+select throws_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-priv', 1), '{"licence_checked": true}')$$, 'P0002', null,
+  'nor review it');
+select throws_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-priv', 1))$$, 'P0002', null, 'nor approve it');
 select is(public.grant_profile_current(pg_temp.grant_id('pr-priv')), null::bigint, 'and finds no current research for it');
+reset role;
+
+-- ---------------------------------------------------------------- fix round 1 (M-5): a change of origin, and a builds_on cycle
+
+create function pg_temp.loop_items() returns jsonb language sql as $$
+  select jsonb_build_array(
+    pg_temp.req(0, 'eligibility', 'Only small firms in rural counties may apply.', 'PR loop NOFO', 'Only small firms in rural counties may apply'),
+    pg_temp.analysis(1, 'reasonable_analysis', 'priority', 'One reading of who the program serves.', '[0, 2]'),
+    pg_temp.analysis(2, 'reasonable_analysis', 'priority', 'Another reading that rests on the first.', '[1]'));
+$$;
+grant execute on function pg_temp.loop_items() to authenticated, service_role;
+select pg_temp.as_service();
+set local role service_role;
+select public.grant_profile_save(pg_temp.research('pr-loop', pg_temp.loop_items()));
+select isnt(public.grant_profile_save(pg_temp.research('pr-loop', pg_temp.loop_items()) || '{"data_origin": "simulated"}'), pg_temp.profile('pr-loop', 1),
+  'the same statements from a simulated run write a new version (they never carry a live approval)');
+select is((select data_origin from grant_funder_profiles where id = public.grant_profile_current(pg_temp.grant_id('pr-loop'))), 'simulated',
+  'and the current version is the simulated one');
+reset role;
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile('pr-loop', 2), 1), 'A reading that rests on itself.')$$,
+  'staff remove one analysis of a pair that build on each other');
+select is(pg_temp.positions(pg_temp.profile('pr-loop', 2)), array[0], 'the walk through the cycle ends, and both analyses are hidden');
 reset role;
 
 -- ---------------------------------------------------------------- supersede, and the audit trail

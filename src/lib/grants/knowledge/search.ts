@@ -25,7 +25,7 @@ export type KnowledgeFilters = {
 // heading, versionLabel and dataOrigin beyond the plan's fields: a section's own heading, the document's version, and test data (F4).
 // attribution (fix round 1, I-2): the credit line an open licence asks for, shown with any quote of it (spec §7.2).
 export type KnowledgeHit = {
-  kind: "section" | "profile_item" | "award";
+  kind: "section" | "award";
   id: number;
   title: string;
   heading: string | null;
