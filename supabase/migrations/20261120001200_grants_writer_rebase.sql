@@ -18,8 +18,9 @@
 --    changed, clears the plan's confirmation and is listed in grant_proposals.plan_changed_refs for the Plan page; keys that carry keep
 --    working. Limits are derived again from the new packet (T7-c). Confirming the plan clears the list (and refuses a key the input does
 --    not have, GR117); building it again empties it (grant_plan_confirm and grant_plan_build re-created).
---  * T12-c: a source_changed flag stays on its sentence through later saves while the sentence's text and cites are unchanged (matched by
---    sentence id against the parent version); every other flag is worked out again as before.
+--  * T12-c: a source_changed flag stays on its sentence through later saves, staff and model alike, while the sentence's text, kind and
+--    cites are unchanged; every other flag is worked out again as before. Fix round 1 (review I1): the sentence is found by its content
+--    (text with single spaces, kind, cites), not its id, since a model answer numbers its sentences afresh; every match is flagged.
 
 alter table public.grant_proposals
   -- T12-b: [{sectionId, refKey, change}] (change: changed or missing), the plan's keys the last research moves changed, until confirmed
@@ -130,7 +131,8 @@ revoke execute on function private.grant_plan_notes_told(bigint, uuid) from publ
 -- version written on other research than the proposal's is refused (GR101: the section is rebased first); a rebase moves such text, and
 -- a revert copies the version it names. p_body is checked in SQL (private.grant_writer_body_valid); the flags stored are its structural
 -- flags plus p_trace_flags, the number_untraced and name_untraced flags the caller's checkDraft found (and, on a rebase or a revert,
--- rebaseBody's source_changed flags), plus (T12-c) each source_changed flag of the parent whose sentence keeps its text and cites.
+-- rebaseBody's source_changed flags), plus (T12-c) each source_changed flag of the parent, on every sentence that repeats the flagged one's
+-- text, kind and cites.
 -- Counts and over_limit come from SQL and the section's stored limit (a page limit is measured at export, so it
 -- never sets over_limit here). Each cite of a ref of the proposal's input gets a row; each gap sentence opens a request for its need unless
 -- one is open for it on this section. The section's current_version_id moves to the new version. A model body (p_author 'model') with a
@@ -178,15 +180,22 @@ begin
      or (select count(*) <> count(distinct (f -> 'sentenceId', f ->> 'rule')) from jsonb_array_elements(v_trace) f) then
     raise exception 'These flags are not in the expected form.' using errcode = '22023';
   end if;
-  -- T12-c: the parent's source_changed flags stay on sentences whose text and cites did not change
+  -- T12-c (fix round 1): a parent's source_changed flag goes to every sentence of the new body with the flagged sentence's text (spaces
+  -- made single), kind and cites, whatever its id (a model answer numbers its sentences afresh), as verbatim in edits.ts matches (T11-d)
   v_trace := v_trace || coalesce((
-    select jsonb_agg(f)
-    from jsonb_array_elements(coalesce(v_parent.flags, '[]')) f
-    where f ->> 'rule' = 'source_changed'
-      and not exists (select 1 from jsonb_array_elements(v_trace) t where t ->> 'rule' = 'source_changed' and t -> 'sentenceId' = f -> 'sentenceId')
-      and exists (select 1 from jsonb_path_query(v_parent.body, '$.paragraphs[*].sentences[*]') o
-                  join jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') n on n -> 'id' = o -> 'id'
-                  where o -> 'id' = f -> 'sentenceId' and n -> 'text' = o -> 'text' and n -> 'cites' = o -> 'cites')), '[]');
+    select jsonb_agg(m.f order by m.id)
+    from (select distinct on ((n ->> 'id')::bigint) (n ->> 'id')::bigint as id,
+                 jsonb_build_object('sentenceId', n -> 'id', 'rule', 'source_changed', 'detail', f -> 'detail') as f
+          from jsonb_array_elements(coalesce(v_parent.flags, '[]')) f
+          join jsonb_path_query(v_parent.body, '$.paragraphs[*].sentences[*]') o on o -> 'id' = f -> 'sentenceId'
+          join jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') n
+            on btrim(regexp_replace(n ->> 'text', '[' || private.grant_js_space() || ']+', ' ', 'g'), ' ')
+               = btrim(regexp_replace(o ->> 'text', '[' || private.grant_js_space() || ']+', ' ', 'g'), ' ')
+           and n -> 'kind' = o -> 'kind'
+           and array(select jsonb_array_elements_text(n -> 'cites') order by 1) = array(select jsonb_array_elements_text(o -> 'cites') order by 1)
+          where f ->> 'rule' = 'source_changed'
+            and not exists (select 1 from jsonb_array_elements(v_trace) t where t ->> 'rule' = 'source_changed' and t -> 'sentenceId' = n -> 'id')
+          order by (n ->> 'id')::bigint, f -> 'sentenceId') m), '[]');
 
   -- the flags of both halves, sentences in order and rules in the order of check.ts's Flag
   select coalesce(jsonb_agg(f.v order by o.n, array_position(array['cite_unknown', 'basis_only_cited', 'cite_missing', 'number_untraced', 'name_untraced',

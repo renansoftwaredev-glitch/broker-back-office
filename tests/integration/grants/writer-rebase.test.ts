@@ -21,7 +21,9 @@ import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
 import { type AnthropicMock, startAnthropicMock } from "../mocks/anthropic";
 
 const admin = localAdmin();
-const ANSWER = JSON.parse(readFileSync("tests/fixtures/grants/writer/model/write-nsf-draft.json", "utf8")) as { answer: Record<string, unknown> };
+const answerOf = (name: string) =>
+  (JSON.parse(readFileSync(`tests/fixtures/grants/writer/model/${name}.json`, "utf8")) as { recorded: string; answer: Record<string, unknown> });
+const ANSWER = answerOf("write-nsf-draft");
 const QUOTE = "Applicants may use software tools to prepare any part of this application.";
 const CHANGED = "What the organization does: Designs, builds and services field sensors for agriculture.";
 const RESEARCH_CHANGED = "The research changed. Take the new research to go on.";
@@ -42,6 +44,11 @@ const as = <T>(run: () => Promise<T>) => {
   session.client = staff.client;
   return run();
 };
+const reply = (answer: Record<string, unknown>): AnthropicMock["reply"] => (body) => ({
+  status: 200,
+  body: { id: "msg_rebase", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(answer) }],
+          stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 6_000, output_tokens: 2_000 } },
+});
 const work = () => runGrantWorker({ admin, handlers: { write_section: writeSection, write_outline: writeOutline } });
 const section = async (title: string) =>
   ok(await admin.from("grant_proposal_sections").select("id, current_version_id, write_requested_at, write_error, notes_requested_at, notes_error")
@@ -122,11 +129,7 @@ end $$`);
 beforeEach(async () => {
   vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
   vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-a-real-one");
-  claude.reply = (body) => ({
-    status: 200,
-    body: { id: "msg_rebase", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(ANSWER.answer) }],
-            stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 6_000, output_tokens: 2_000 } },
-  });
+  claude.reply = reply(ANSWER.answer);
   claude.requests.length = 0;
   superuserExec(`update public.ai_usage set cost_microcents = 0 where client_id = ${clientId}`);
   // jobs another test or run left due would take the claims: set them aside (local database only)
@@ -245,4 +248,22 @@ it("AI-derived text under a funder rule that now bars it is not rebased: the sec
   // taken again once the rule allows it: only the section left behind is rebased
   expect(await as(() => takeNewResearch(clientId, nsf.applicationId))).toEqual({ ok: true, data: { input_id: next, rebased: 1, refused: [] } });
   expect((await versions(summary.id)).map((v) => [v.action, v.ai_derived, v.input_id === next])).toEqual([["draft", true, false], ["rebase", true, true]]);
+});
+
+it("a guided edit that puts a sentence before a flagged one keeps its source_changed flag on that sentence, under its new id (review I1)", async () => {
+  const written = await section("Project Description");
+  const [flagged] = ((await versions(written.id)).at(-1)!.flags as unknown as { sentenceId: number; rule: string }[]).filter((f) => f.rule === "source_changed");
+  expect(flagged).toEqual({ sentenceId: 1, rule: "source_changed", detail: "The research changed: fact:-1106 changed." });
+  const edit = answerOf("edit-nsf-evidence-rebased");
+  expect(edit.recorded).toBe("hand-written");
+  claude.reply = reply(edit.answer);
+  expect(await as(() => requestSectionWrite(clientId, written.id, "strengthen_evidence"))).toMatchObject({ ok: true });
+  await work();
+  expect(claude.requests).toHaveLength(1);
+  const saved = (await versions(written.id)).at(-1)!;
+  expect(saved).toMatchObject({ action: "strengthen_evidence", author_kind: "model" });
+  const sentences = (saved.body as unknown as SectionBody).paragraphs[0]!.sentences;
+  expect(sentences[1]).toMatchObject({ id: 2, text: "Quillfeather Robotics LLC designs and builds field sensors for agriculture.", cites: [] });
+  expect((saved.flags as unknown as { rule: string }[]).filter((f) => f.rule === "source_changed"))
+    .toEqual([{ sentenceId: 2, rule: "source_changed", detail: "The research changed: fact:-1106 changed." }]);
 });

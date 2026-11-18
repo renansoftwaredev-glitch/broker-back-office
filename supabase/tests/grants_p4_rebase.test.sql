@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(47);
+select plan(51);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -319,9 +319,44 @@ reset role;
 select is((select jsonb_path_query_array(v.flags, '$[*].rule')::text from grant_section_versions v where v.id = pg_temp.current((select s1 from fx))),
   '["cite_missing", "source_changed", "cite_unknown", "cite_missing", "source_changed"]', 'its source_changed flags come back with it');
 
+-- fix round 1 (review I1): the flag follows the sentence's content (text with single spaces, kind, cites), not its id, which a model
+-- answer gives afresh; each save below goes on top of the one before (flagged now: sentences 1 and 3, the two facts with no source)
+create function pg_temp.flagged() returns text language sql as $$
+  select jsonb_path_query_array(v.flags, '$[*] ? (@.rule == "source_changed").sentenceId')::text || ' '
+         || (select count(distinct f ->> 'detail') from jsonb_array_elements(v.flags) f where f ->> 'rule' = 'source_changed')
+  from public.grant_section_versions v, fx where v.id = pg_temp.current(fx.s1)
+$$;
+create function pg_temp.save_s1(p_sentences text) returns void language plpgsql as $$
+begin
+  set local role authenticated;
+  perform pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+  perform public.grant_section_version_save(fx.s1, ('{"paragraphs": [{"sentences": [' || p_sentences || ']}]}')::jsonb, 'manual_edit', pg_temp.current(fx.s1), '[]')
+  from fx;
+  reset role;
+end $$;
+select pg_temp.save_s1('{"id": 1, "text": "This section sets out the need.", "kind": "framing", "cites": []},
+                        {"id": 2, "text": "Springfield Food Bank served 1,020 clients in 2023.", "kind": "fact", "cites": []},
+                        {"id": 3, "text": "We will train 40 health workers.", "kind": "plan", "cites": ["claim:-301", "budget:7"]},
+                        {"id": 4, "text": "The food bank opened in 1998.", "kind": "fact", "cites": []}');
+select is(pg_temp.flagged(), '[2, 4] 1', 'a sentence put before the flagged ones: the flags move with their sentences to ids 2 and 4');
+select pg_temp.save_s1('{"id": 1, "text": "The food bank opened in 1998.", "kind": "fact", "cites": []},
+                        {"id": 2, "text": "Springfield Food Bank served 1,020 clients in 2023.", "kind": "fact", "cites": []},
+                        {"id": 3, "text": "This section sets out the need.", "kind": "framing", "cites": []},
+                        {"id": 4, "text": "We will train 40 health workers.", "kind": "plan", "cites": ["budget:7", "claim:-301"]}');
+select is(pg_temp.flagged(), '[1, 2] 1', 'the sentences reordered: the flags follow them');
+select pg_temp.save_s1('{"id": 10, "text": "Springfield  Food Bank served 1,020 clients in 2023.", "kind": "fact", "cites": []},
+                        {"id": 20, "text": "This section sets out the need.", "kind": "framing", "cites": []},
+                        {"id": 30, "text": "The food bank first opened in 1998.", "kind": "fact", "cites": []}');
+select is(pg_temp.flagged(), '[10] 1', 'ids with gaps and other spaces keep the flag; the reworded sentence loses it');
+select pg_temp.save_s1('{"id": 3, "text": "Springfield Food Bank served 1,020 clients in 2023.", "kind": "fact", "cites": []},
+                        {"id": 7, "text": "Springfield Food Bank served 1,020 clients in 2023.", "kind": "fact", "cites": []},
+                        {"id": 9, "text": "Springfield Food Bank served 1,020 clients in 2023.", "kind": "plan", "cites": []}');
+select is(pg_temp.flagged(), '[3, 7] 1', 'every sentence that repeats the flagged one is flagged; one of another kind is not');
+
 select is((select array_agg(s.title || ' ' || v.version_no || ' ' || v.action || ' ' || (v.input_id = fx.ib) order by s.position, v.version_no)
            from grant_section_versions v join grant_proposal_sections s on s.id = v.section_id, fx),
   array['Narrative 1 manual_edit false', 'Narrative 2 rebase true', 'Narrative 3 manual_edit true', 'Narrative 4 revert true', 'Narrative 5 revert true',
+        'Narrative 6 manual_edit true', 'Narrative 7 manual_edit true', 'Narrative 8 manual_edit true', 'Narrative 9 manual_edit true',
         'Summary 1 manual_edit false', 'Summary 2 rebase true', 'Summary 3 manual_edit true'],
   'every version kept; the new ones on B');
 select is((select array_agg(s.title order by s.position) from grant_proposal_sections s
