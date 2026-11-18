@@ -461,3 +461,21 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - N-2 (no index for `lastFailed`) goes to Task 28a.
   - N-4 goes to Task 24 with M-8: the cap notice says "Raise the limit, then start the research again".
 - Task 23: complete (132b0614, 1787cffe)
+- Task 23b: BASE e2b512eb; implementer a64c8c685e272133f (opus).
+- Task 23b implementer: e84ac4bf (DONE_WITH_CONCERNS).
+  - Tests: new pgTAP 28/28 (RED 11/28); full test:db 277 files, 14,726 tests PASS; check.test.ts 12/12 with agencies 2 before and after; integration grants 128/128 at 1 worker; typecheck and lint clean.
+  - Finding: whether a delete fails depends on cascade trigger name order, so it passes on some databases and fails on others. The test therefore forces each order.
+  - Changes:
+    - 9 keys made `deferrable initially deferred`.
+    - `grant_applications_opportunity_id_fkey` goes from RESTRICT to deferred NO ACTION.
+    - The shared `private.signing_written_sweep` is re-created with two `set constraints ... immediate` lines, so a fact-quoted contract file is still caught inside the sweep.
+    - 4 existing assertions moved to at-commit checks.
+  - Not checked: PostgREST returning a commit-time 23503.
+- Task 23b review (opus): spec ✅; quality approved. No Critical or Important; 8 Minor; 4 merge notes, now written into docs/grants/merge-notes.md. ⚠️ No test shows PostgREST returning a commit-time 23503 with its code; by reading, it does.
+- Ruling T23b-a: no fix round.
+  - Carry to Task 28a:
+    - one integration check that a commit-time 23503 reaches the action's code reader (the ⚠️);
+    - M-7: record a RED for the sweep change by removing the `immediate` line once;
+    - M-8: the standalone company delete with a disposed grant document, the same bug class, gets the same treatment.
+  - Parked for the final review: M-1, M-2 (the sweep's key list, written in the merge notes), M-3, M-4 (written in the merge notes), M-5 and M-6.
+- Task 23b: complete (e84ac4bf)

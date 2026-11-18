@@ -17,6 +17,13 @@ For whoever merges branch `claude/grant-intelligence-8d6ac1` into the shared lin
 
 - **`access.test.sql` and `grant_research_runs`.** Phase 3 added the fixture row and the owners-and-admins list entry itself in 83276a23. Phase 4 added the same two lines in its own branch at sync S1, in a block commented "Phase 3 Task 21 table, added by Phase 4 at sync S1". When the branches meet, keep one copy of each, not two: a second entry in `pg_temp.admin_only` makes the table appear twice in the expected list.
 
+- **Nine grant keys refuse at commit, not at the statement** (Task 23b, `20261115002330_grants_delete_cascade_fix.sql`). Deleting a client or agency with grant data used to fail on some databases, depending on cascade trigger order. Nine foreign keys are now `deferrable initially deferred`, and `grant_applications_opportunity_id_fkey` is now deferred NO ACTION instead of RESTRICT. A grant with applications still cannot be deleted on its own. Rules for any lane that touches these:
+  - `private.signing_written_sweep`, shared with the vault and funding lanes, is last re-created in that migration. A lane that re-creates it must keep its two `set constraints ... immediate` lines. Without them, a disposed contract file that a fact quotes fails the whole nightly sweep (`grants_p3_delete_paths.test.sql` tests 2-3 catch the loss).
+  - A new NO ACTION key that cites grant rows and lies on a client or agency delete path needs the same deferral (Phase 4 and 5 tables included).
+  - A key reachable from a vault document delete must join the sweep's `set constraints` list.
+  - plpgsql that catches `foreign_key_violation` from these keys no longer catches it, because the refusal now comes at commit. Callers through PostgREST still receive 23503.
+  - The comments at `20261114002000_grants_applications.sql:57` and `:711-713` describe the old RESTRICT key.
+
 ## Merge watch: shared files and objects the grant work changed
 
 Database functions and tables shared with the funding and vault lanes (each was re-created with its full body; a later lane's version must keep the grant lines):
