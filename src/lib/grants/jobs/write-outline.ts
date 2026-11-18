@@ -6,6 +6,7 @@ import "server-only";
 //  1. The section while its request is open (notes_requested_at); a section that is gone or has no open request is done.
 //  2. The runs this request already made: one that ended (anything but a failed call to try again) makes no second call, and ends the
 //     request with that run (a re-run after the lock ran out).
+//  2b. Task 12 (spec §10.6): research that is no longer current (inputCurrent) makes a stale run and no call, and ends the request with it.
 //  3. The monthly AI limit with this call's most (every character a token, the kind's max_tokens out): over it, a cap_reached run.
 //  4. The no_time guard of extract-document.ts, then one call (runAiStructured grant_outline: high effort, 150 s, no retry); its cost
 //     added with ai_usage_add first, then the run, then the checked notes (checkNotes) through grant_plan_notes_save. A refusal, a cut-off
@@ -17,6 +18,7 @@ import { neverOpened } from "@/lib/ai/statement";
 import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { type InputRow, inputCurrent } from "../writer/contract/currency";
 import { parseWriterInput } from "../writer/contract/packet-v1";
 import { refsOf } from "../writer/contract/refs";
 import { checkNotes, type PlanGap, type PlanNotes } from "../writer/plan/notes";
@@ -31,7 +33,7 @@ const TIMEOUT_MS = GRANT_WRITER_TIMEOUT_MS.grant_outline;
 const CALL_ROOM_MS = 300_000 - GRANT_WORKER_BUDGET_MS - 10_000;
 const BLIND_MAX = 2; // billed calls with no answer per request; the second ends it (extract-document.ts T7-j)
 
-type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached";
+type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached" | "stale";
 const outcomeOf = (code: string): Outcome => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 
@@ -103,8 +105,13 @@ export const writeOutline: GrantJobHandler = async (job, { admin, deadline }) =>
   if (ended) return void (await end(null, ended.id));
   const blindBefore = runs.filter((r) => r.error_code === "AI_NO_ANSWER" && r.cost_microcents > 0).length;
 
-  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet").eq("id", inputId).eq("workspace_id", workspaceId).single();
+  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
   if (inputError) throw dbError("read a writer input", inputError);
+  // spec §10.6: notes on research that changed since are never paid for
+  if (!(await inputCurrent(db, inputRow as InputRow))) {
+    await end(null, await record(null, "stale", "GR101"));
+    throw new JobError("stale", false);
+  }
   const parsed = parseWriterInput((inputRow as { packet: unknown }).packet);
   if (!parsed.ok) throw new JobError("GR100", false);
   const view: SkeletonSection = {

@@ -7,6 +7,8 @@ import "server-only";
 //  1. The section while its request is open (write_requested_at); a section that is gone or has no open request is done.
 //  2. The runs this request already made: one that ended (anything but a failed call to try again) makes no second call, and ends the
 //     request (a re-run after the lock ran out). A section whose current version is no longer the payload's parent ends it as changed.
+//  2b. Task 12 (spec §10.6): research that is no longer current (inputCurrent), or a parent version written on other research than the
+//     proposal's (not yet rebased), makes a stale run and no call, and the request ends stale with the research-changed words.
 //  3. The AI gate (grant_ai_drafting_scope) before any spend: under any scope but full_drafting, a scope_refused run and no call.
 //  4. The monthly AI limit with this call's most (every character a token, the kind's max_tokens out): over it, a cap_reached run.
 //  5. The no_time guard of extract-document.ts, then one call (runAiStructured grant_write: high effort, 240 s, no retry); its cost
@@ -24,6 +26,7 @@ import { neverOpened } from "@/lib/ai/statement";
 import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { type InputRow, inputCurrent } from "../writer/contract/currency";
 import { parseWriterInput } from "../writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "../writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "../writer/draft/body";
@@ -51,7 +54,7 @@ const PROMPTS: Record<WriteAction, { version: string; system: string }> = {
   align_criteria: { version: ALIGN_PROMPT_VERSION, system: ALIGN_SYSTEM },
 };
 
-type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached" | "scope_refused";
+type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached" | "scope_refused" | "stale";
 type EndCode = Exclude<Outcome, "ok"> | "not_saved" | "changed" | "edit_refused";
 const refusal = (code: string | null): EditRefusal | null => (EDIT_REFUSALS as readonly (string | null)[]).includes(code) ? (code as EditRefusal) : null;
 const outcomeOf = (code: string): Exclude<Outcome, "ok"> => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
@@ -123,6 +126,21 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     throw new JobError("40001", false);
   }
 
+  // spec §10.6: research that changed since is never paid for, nor text written on other research than the proposal's
+  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
+  if (inputError) throw dbError("read a writer input", inputError);
+  let parent: { body: unknown; input_id: number } | null = null;
+  if (parentVersionId !== null) {
+    const { data: version, error: versionError } = await db.select("grant_section_versions", "body, input_id").eq("id", parentVersionId).eq("workspace_id", workspaceId).single();
+    if (versionError) throw dbError("read a section version", versionError);
+    parent = version as { body: unknown; input_id: number };
+  }
+  if (!(await inputCurrent(db, inputRow as InputRow)) || (parent !== null && parent.input_id !== inputId)) {
+    await record(null, "stale", "GR101");
+    await end("stale");
+    throw new JobError("stale", false);
+  }
+
   // the gate before any spend (the save asks it again)
   const { data: scopes, error: scopeError } = await admin.rpc("grant_ai_drafting_scope", { p_application_id: applicationId });
   if (scopeError) throw dbError("read the AI rule", scopeError);
@@ -134,16 +152,12 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     throw new JobError(code, false);
   }
 
-  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet").eq("id", inputId).eq("workspace_id", workspaceId).single();
-  if (inputError) throw dbError("read a writer input", inputError);
   const parsed = parseWriterInput((inputRow as { packet: unknown }).packet);
   if (!parsed.ok) throw new JobError("GR100", false);
   // an edit's starting text: the parent version, which is the section's current one (checked above)
   let before: SectionBody | null = null;
   if (edit !== null) {
-    const { data: version, error: versionError } = await db.select("grant_section_versions", "body").eq("id", parentVersionId!).eq("workspace_id", workspaceId).single();
-    if (versionError) throw dbError("read a section version", versionError);
-    const stored = SectionBodySchema.safeParse((version as { body: unknown }).body);
+    const stored = SectionBodySchema.safeParse(parent!.body);
     if (!stored.success) throw new JobError("bad_version", false);
     before = stored.data;
   }

@@ -7009,6 +7009,9 @@ isOneToOne: false
               "document_id": number,"scan_status": string
             }[]
                            },
+"grant_section_rebase":
+{ Args: { "p_body": Json,"p_flags": Json,"p_section_id": number }; Returns: number
+                           },
 "grant_section_version_save":
 { Args: { "p_action": string,"p_body": Json,"p_parent_version_id": number,"p_section_id": number,"p_trace_flags": Json }; Returns: number
                            },
@@ -7072,6 +7075,9 @@ isOneToOne: false
                            },
 "grant_writer_request_set":
 { Args: { "p_note": string,"p_request_id": number,"p_status": string }; Returns: undefined
+                           },
+"grant_writing_input_move":
+{ Args: { "p_application_id": number }; Returns: number
                            },
 "grant_writing_run_add":
 { Args: { "p": Json }; Returns: number

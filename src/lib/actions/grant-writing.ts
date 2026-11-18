@@ -3,10 +3,13 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
+import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
-import { namesOf, quoteLimitsOf, refsOf } from "@/lib/grants/writer/contract/refs";
+import { namesOf, quoteLimitsOf, type Ref, refsOf } from "@/lib/grants/writer/contract/refs";
+import { phase3Source } from "@/lib/grants/writer/contract/source";
 import { type SectionBody, SectionBodySchema, type Sentence } from "@/lib/grants/writer/draft/body";
 import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
+import { rebaseBody } from "@/lib/grants/writer/draft/rebase";
 import { WRITE_ACTIONS, type WriteAction } from "@/lib/grants/writer/draft/prompts/write";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { gapOk, NOTE_TEXT_MAX, type PlanGap } from "@/lib/grants/writer/plan/notes";
@@ -21,7 +24,8 @@ import type { ActionResult } from "./result";
 // its notes (the grant_plan_* writers check reach, refs and form again). Task 9 (spec §10.3, §11): save a section by hand and go back to
 // an earlier version (grant_section_version_save runs the structural sentence rules again in SQL). Task 10 (spec §10.5): ask for the
 // model's text of a section (grant_section_write_request asks the AI gate first). Task 11 (spec §11): the guided edits through the same
-// request, and asking for missing information (a gap sentence saved by hand, which opens its request).
+// request, and asking for missing information (a gap sentence saved by hand, which opens its request). Task 12 (spec §10.6): model work is
+// refused (GR101) while the research is not current, and taking the new research moves the writing and rebases each section onto it.
 
 const NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
 const OUTSIDE = "This application is prepared outside the platform.";
@@ -103,6 +107,13 @@ async function inputOf(supabase: Supabase, inputId: number): Promise<WriterInput
   const parsed = parseWriterInput(data.packet);
   if (!parsed.ok) throw fail(CODE_MESSAGES.GR100!);
   return parsed.input;
+}
+
+// Spec §10.6: model work waits until the new research is taken (GR101); its job asks again before any spend.
+async function requireCurrent(supabase: Supabase, inputId: number): Promise<void> {
+  const { data, error } = await supabase.from("grant_writer_inputs").select("origin, superseded_at").eq("id", inputId).single();
+  if (error) throw dbFailure(error, "read the research");
+  if (!(await inputCurrent(supabase, data))) throw fail(CODE_MESSAGES.GR101!);
 }
 
 const appSchema = z.object({ client_id: recordId(), application_id: recordId() });
@@ -228,6 +239,7 @@ export async function requestPlanNotes(clientId: number, applicationId: number, 
   return attempt(async () => {
     const { data, supabase } = await begin(notesRequestSchema, { client_id: clientId, application_id: applicationId, section_ids: sectionIds });
     const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    await requireCurrent(supabase, proposal.input_id);
     const { data: asked, error } = await supabase.rpc("grant_plan_notes_request", { p_proposal_id: proposal.id, p_section_ids: data.section_ids });
     if (error?.code === "42501") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(STALE);
@@ -324,6 +336,7 @@ export async function requestSectionWrite(clientId: number, sectionId: number, a
     const { data, supabase } = await begin(writeSchema, { client_id: clientId, section_id: sectionId, action });
     const section = await sectionOf(supabase, data.client_id, data.section_id);
     await proposalOf(supabase, data.client_id, section.application_id); // off drafting or outside the platform, in words
+    await requireCurrent(supabase, section.input_id);
     const { error } = await supabase.rpc("grant_section_write_request", { p_section_id: section.id, p_action: data.action });
     if (error?.code === "42501") throw fail(NOT_FOUND);
     if (error?.code === "55000") throw fail(WRITING_NOW);
@@ -373,5 +386,65 @@ export async function requestMissingInformation(clientId: number, sectionId: num
     };
     const trace = traceFlags(next, await inputOf(supabase, section.input_id));
     return { ok: true, data: { version_id: await saveVersion(supabase, section.id, next, "manual_edit", section.current_version_id, trace) } };
+  });
+}
+
+// ---------------------------------------------------------------- new research (Task 12, spec §10.6)
+
+const SECTION_WRITING = "A section is being written. Take the new research when it is ready.";
+// a section whose rebase is refused keeps its text on the earlier research: AI-derived text the funder's rule no longer allows (GR043,
+// GR046; "Start this section over by hand" is the way on), or text that changed since it was read here (22023)
+const LEFT_BEHIND = ["GR043", "GR046", "22023"];
+
+// Takes the new research for an application ("Take the new research"): Phase 3's packet through phase3Source (GR120 until Task 26
+// switches the handoff on), or, for a fixture, the input the seed wrote last (tests only). The writing then moves onto it
+// (grant_writing_input_move, which waits while a section is being written, and tells the workspace's staff), and each section whose text
+// is on earlier research is rebased onto it (rebaseBody, one transaction each: a cite whose source changed is removed and its sentence
+// flagged source_changed). A section whose rebase is refused keeps its text and comes back with the code; taking again rebases it later.
+export async function takeNewResearch(clientId: number, applicationId: number)
+  : Promise<ActionResult<{ input_id: number; rebased: number; refused: { section_id: number; code: string }[] }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(appSchema, { client_id: clientId, application_id: applicationId });
+    const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    const { data: taken, error: takenError } = await supabase.from("grant_writer_inputs").select("origin").eq("id", proposal.input_id).single();
+    if (takenError) throw dbFailure(takenError, "read the research");
+    if (taken.origin === "phase3") {
+      // shortcut: phase3Source refuses (GR120) until Task 26, which writes the packet it takes here through grant_writer_input_take
+      const take = await phase3Source.take(supabase, data.application_id);
+      throw fail(CODE_MESSAGES[take.ok ? "GR120" : take.code]!);
+    }
+    const { data: inputId, error } = await supabase.rpc("grant_writing_input_move", { p_application_id: data.application_id });
+    if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error?.code === "55000") throw fail(SECTION_WRITING);
+    if (error?.code === "22023") throw fail(NOT_DRAFTING);
+    if (error) throw dbFailure(error, "take the new research");
+
+    const next = await inputOf(supabase, inputId);
+    const newRefs = refsOf(next);
+    const { data: sections, error: sectionsError } = await supabase.from("grant_proposal_sections").select("id, current_version_id")
+      .eq("proposal_id", proposal.id).not("current_version_id", "is", null).order("position");
+    if (sectionsError) throw dbFailure(sectionsError, "read the sections");
+    const { data: behind, error: versionsError } = await supabase.from("grant_section_versions").select("id, input_id, body")
+      .in("id", sections.map((s) => s.current_version_id!)).neq("input_id", inputId);
+    if (versionsError) throw dbFailure(versionsError, "read the sections' text");
+    const oldRefs = new Map<number, Ref[]>();
+    const refused: { section_id: number; code: string }[] = [];
+    let rebased = 0;
+    for (const section of sections) {
+      const version = behind.find((v) => v.id === section.current_version_id);
+      if (!version) continue; // on the new research already
+      if (!oldRefs.has(version.input_id)) oldRefs.set(version.input_id, refsOf(await inputOf(supabase, version.input_id)));
+      const stored = SectionBodySchema.safeParse(version.body);
+      if (!stored.success) throw fail(CANNOT_SAVE);
+      const { body, flags } = rebaseBody(stored.data, oldRefs.get(version.input_id)!, newRefs);
+      const { error: rebaseError } = await supabase.rpc("grant_section_rebase", {
+        p_section_id: section.id, p_body: body as unknown as Json, p_flags: [...flags, ...traceFlags(body, next)] as unknown as Json,
+      });
+      if (rebaseError && LEFT_BEHIND.includes(rebaseError.code ?? "")) refused.push({ section_id: section.id, code: rebaseError.code! });
+      else if (rebaseError) throw dbFailure(rebaseError, "move a section onto the new research");
+      else rebased += 1;
+    }
+    refresh();
+    return { ok: true, data: { input_id: inputId, rebased, refused } };
   });
 }
