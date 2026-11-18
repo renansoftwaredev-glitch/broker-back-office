@@ -1,15 +1,23 @@
 // Grant writer Phase 4 Task 11 (spec §11): what a guided edit may change. The write_section job checks the answer with checkAnswer and
 // then runs editAllowed on what is kept against the version the edit started from; a refusal saves nothing (edit_refused). Pure.
-// - Improve clarity keeps every cite, every number, date, amount and name, every qualifier next to a number (the reader's qualifier,
-//   which holds about, approximately, up to, at least, nearly, over, under, more than, less than and more) and every gap, each as a
-//   multiset, and adds none. Numbers are read by the check's own reader (numbers.ts), names are the names rule's tokens (check.ts).
-// - Strengthen evidence keeps every sentence of the current version word for word with its kind, gap and cites, and adds only fact
-//   sentences that cite a source the section did not cite.
-// - Align with criteria (ruling T11-a) keeps every one of those tokens and every gap as clarity does, but may add: new sentences passed
-//   the sentence check, and gaps for what it cannot answer. Each of the section's criteria maps to a paragraph that holds a fact, plan or
-//   gap sentence.
-// LIMIT: the multisets are of the whole body, so two numbers that the same cites hold, swapped between sentences, are not seen (checkDraft
-// already refuses a number its sentence's cites do not hold); the independent reviewer and staff own that (numbers.ts LIMITS).
+// Ruling T11-e: every fact, plan and gap sentence has a signature: its kind, its cite set, its typed number tokens with their qualifiers
+// (the check's own reader, numbers.ts; the reader's qualifiers hold about, approximately, up to, at least, nearly, over, under, more
+// than, less than and more), its names (the names rule's tokens, check.ts, compared case-insensitively), its negation and relation words
+// and, for a gap, the need it names. Wording inside a sentence may change; its signature may not. Framing sentences are free (the sentence
+// check still holds them to the framing rules).
+// - Improve clarity: the answer's signed sentences match the current version's one to one (order may change). So a merge, a split, a
+//   cite moved or swapped, a kind relabelled, a number or name moved to another sentence, a negation or relation changed all fail.
+// - Strengthen evidence: every signed sentence of the current version reappears, one to one; what is added is fact sentences citing a
+//   source the section did not cite.
+// - Align with criteria (ruling T11-a): every signed sentence of the current version reappears, one to one; anything added passed the
+//   sentence check; each of the section's criteria maps to a paragraph that holds a fact, plan or gap sentence.
+// A refusal is given the reason its whole-body tokens show (a gap's need lost: gap_lost, a number or name lost: fact_changed, a cite:
+// cite_lost, something added to a clarity edit: fact_added), and fact_changed when they show none (the tokens moved between sentences,
+// or a negation or relation changed); strengthen evidence names the old sentence's loss (evidenceLoss).
+// LIMIT: an old sentence is paired with the answer's sentence that shares the most other words with it, so a swap between two sentences
+// (of a name, a number or a cite) is seen only when their other words tell them apart (Hope Church runs the pantry / Grace Church runs
+// the kitchen); a swap between sentences of identical other words, and a paraphrase closer to another sentence than to its own (refused,
+// so safe), are the limits. The independent reviewer and staff own the rest (numbers.ts LIMITS).
 import { fold } from "@/lib/grants/research/split";
 import type { Ref } from "../contract/refs";
 import type { SectionBody, Sentence } from "./body";
@@ -37,20 +45,73 @@ const compare = (before: Bag, after: Bag) => ({
   added: [...after].some(([k, n]) => n > (before.get(k) ?? 0)),
 });
 
-// the sentences that state something: a gap sentence states a need, compared by the need it names
-const stated = (b: SectionBody) => sentencesOf(b).filter((s) => s.kind !== "gap");
-const numbersOf = (b: SectionBody) => stated(b).flatMap((s) => readNumbers(s.text, [], false).nums)
-  .map((n) => `${n.type}|${typeof n.value === "number" ? Number(n.value.toPrecision(12)) : n.value}|${n.qualifier ?? ""}`);
-// Each name either body holds, counted in each body's folded text: a capital that only opens a sentence ("Families in ..." against "In
-// ..., families") is then no name gained or lost, while a name changed, dropped or added still is.
-function nameBags(before: SectionBody, after: SectionBody): [Bag, Bag] {
-  const texts = [stated(before).map((s) => fold(s.text)), stated(after).map((s) => fold(s.text))];
-  const names = new Set([...stated(before), ...stated(after)].flatMap((s) => namesIn(readNumbers(s.text, [], false).rest).map(fold)));
-  const count = (side: string[], name: string) => {
-    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, "gu");
-    return side.reduce((n, t) => n + (t.match(pattern)?.length ?? 0), 0);
+// the signed sentences: those that state a fact, a plan or a need
+const signed = (b: SectionBody) => sentencesOf(b).filter((s) => s.kind !== "framing");
+const numberKey = (n: { type: string; value: number | string; qualifier: string | null }) =>
+  `${n.type}|${typeof n.value === "number" ? Number(n.value.toPrecision(12)) : n.value}|${n.qualifier ?? ""}`;
+const occurrences = (folded: string[], name: string) => {
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, "gu");
+  return folded.reduce((n, t) => n + (t.match(pattern)?.length ?? 0), 0);
+};
+// Names are counted in the folded text: a capital that only opens a sentence ("Families in ..." against "In ..., families") is then no
+// name gained or lost, while a name changed, dropped or added still is.
+const sameNames = (a: { folded: string; names: string[] }, b: { folded: string; names: string[] }) =>
+  [...new Set([...a.names, ...b.names])].every((n) => occurrences([a.folded], n) === occurrences([b.folded], n));
+const RELATIONS = /\b(?:not|no|never|none|neither|nor|without|cannot|before|after|since|until|by|from|through|during|prior\s+to|following|as\s+of)\b|n['’]t\b/giu;
+
+type Signed = { s: Sentence; key: string; names: string[]; folded: string; words: Set<string> };
+function signOf(s: Sentence): Signed {
+  const { nums, rest } = readNumbers(s.text, [], false);
+  const names = namesIn(rest).map(fold);
+  const relations = (s.text.match(RELATIONS) ?? []).map((w) => fold(w).replace(/’/g, "'")).sort();
+  const nameWords = new Set(names.flatMap((n) => n.split(" ")));
+  return {
+    s, names, folded: fold(s.text),
+    key: JSON.stringify([s.kind, [...s.cites].sort(), nums.map(numberKey).sort(), relations, s.kind === "gap" ? gapKey(s) : ""]),
+    words: new Set((fold(rest).match(/\p{L}+/gu) ?? []).filter((w) => !nameWords.has(w))), // the other words, which tell same-signature sentences apart
   };
-  return [new Map([...names].map((n) => [n, count(texts[0]!, n)])), new Map([...names].map((n) => [n, count(texts[1]!, n)]))];
+}
+
+// One to one. Each old signed sentence pairs with the answer's sentence that resembles it most (the most other words in common; on a
+// tie, the same signature, then the same names, then the nearest place), and the pair is a match only when their signatures and names
+// are the same. A sentence whose closest counterpart changed a cite, a number, a name or a relation is so caught even when another
+// sentence of the answer now carries that signature (a cite or a number swapped between sentences). Neither side of a pair is re-paired.
+function match(before: SectionBody, after: SectionBody): { lost: Sentence[]; added: Sentence[] } {
+  const b = signed(before).map(signOf);
+  const a = signed(after).map(signOf);
+  const pairs = b.flatMap((x, i) => a.map((y, j) => ({ i, j, shared: [...x.words].filter((w) => y.words.has(w)).length, same: x.key === y.key, named: sameNames(x, y) })))
+    .sort((p, q) => q.shared - p.shared || Number(q.same) - Number(p.same) || Number(q.named) - Number(p.named) || Math.abs(p.i - p.j) - Math.abs(q.i - q.j));
+  const taken = { b: new Set<number>(), a: new Set<number>() };
+  const lost = new Set(b.keys());
+  const added = new Set(a.keys());
+  for (const p of pairs) {
+    if (taken.b.has(p.i) || taken.a.has(p.j)) continue;
+    taken.b.add(p.i);
+    taken.a.add(p.j);
+    if (!p.same || !p.named) continue; // its closest counterpart changed it: that one stays added, and this one lost
+    lost.delete(p.i);
+    added.delete(p.j);
+  }
+  return { lost: [...lost].map((i) => b[i]!.s), added: [...added].map((j) => a[j]!.s) };
+}
+
+// The reason a refusal shows, from the whole-body tokens of the signed sentences.
+function reasonOf(action: EditAction, before: SectionBody, after: SectionBody): EditRefusal {
+  const tokens = (b: SectionBody) => signed(b).flatMap((s) => readNumbers(s.text, [], false).nums.map(numberKey));
+  const names = [...new Set([...signed(before), ...signed(after)].flatMap((s) => namesIn(readNumbers(s.text, [], false).rest).map(fold)))];
+  const folded = (b: SectionBody) => signed(b).map((s) => fold(s.text));
+  const nameBag = (b: SectionBody) => new Map(names.map((n) => [n, occurrences(folded(b), n)]));
+  const gaps = (b: SectionBody) => signed(b).filter((s) => s.kind === "gap").map(gapKey);
+  const cites = (b: SectionBody) => signed(b).flatMap((s) => s.cites);
+  const numbersCmp = compare(bag(tokens(before)), bag(tokens(after)));
+  const namesCmp = compare(nameBag(before), nameBag(after));
+  const citesCmp = compare(bag(cites(before)), bag(cites(after)));
+  const gapsCmp = compare(bag(gaps(before)), bag(gaps(after)));
+  if (gapsCmp.lost) return "gap_lost"; // first: a gap's own words count too, and "Information" reads as a name
+  if (numbersCmp.lost || namesCmp.lost) return "fact_changed";
+  if (citesCmp.lost) return "cite_lost";
+  if (action === "improve_clarity" && (numbersCmp.added || namesCmp.added || citesCmp.added || gapsCmp.added)) return "fact_added";
+  return "fact_changed";
 }
 
 /**
@@ -79,31 +140,25 @@ export function checkAnswer(answer: SectionBody, before: SectionBody | null, ref
   };
 }
 
-function evidenceKept(before: SectionBody, after: SectionBody): EditCheck {
-  const left = sentencesOf(after);
-  for (const s of sentencesOf(before)) {
-    const same = (t: Sentence) => t.kind === s.kind && t.text.trim() === s.text.trim() && gapKey(t) === gapKey(s);
-    const at = left.findIndex((t) => same(t) && s.cites.every((c) => t.cites.includes(c)));
-    if (at < 0) return no(left.some(same) ? "cite_lost" : "sentence_lost");
-    left.splice(at, 1);
-  }
-  const used = new Set(sentencesOf(before).flatMap((s) => s.cites));
-  return left.every((t) => t.kind === "fact" && t.cites.some((c) => !used.has(c))) ? OK : no("fact_added");
+// Strengthen evidence names what an old sentence lost: a sentence still in the answer word for word lost a cite (cite_lost) or gained one
+// (fact_added); a gap lost its need (gap_lost); any other sentence is gone or rewritten (sentence_lost).
+function evidenceLoss(lost: Sentence, after: SectionBody): EditRefusal {
+  if (lost.kind === "gap") return "gap_lost";
+  const same = signed(after).find((t) => t.kind === lost.kind && t.text.trim() === lost.text.trim());
+  return same === undefined ? "sentence_lost" : lost.cites.some((c) => !same.cites.includes(c)) ? "cite_lost" : "fact_added";
 }
 
-/** Spec §11: whether a guided edit's checked answer `after` may be saved on top of `before`. Align passes the section's criteria and the
- *  answer's paragraphs for them (answersIn). */
+/** Spec §11, ruling T11-e: whether a guided edit's checked answer `after` may be saved on top of `before`. Align passes the section's
+ *  criteria and the answer's paragraphs for them (answersIn). */
 export function editAllowed(action: EditAction, before: SectionBody, after: SectionBody,
                             criteria?: { criterionRefKeys: string[]; answers: CriterionAnswer[] }): EditCheck {
-  if (action === "strengthen_evidence") return evidenceKept(before, after);
-  const numbers = compare(bag(numbersOf(before)), bag(numbersOf(after)));
-  const names = compare(...nameBags(before, after));
-  const cites = compare(bag(stated(before).flatMap((s) => s.cites)), bag(stated(after).flatMap((s) => s.cites)));
-  const gaps = compare(bag(sentencesOf(before).filter((s) => s.kind === "gap").map(gapKey)), bag(sentencesOf(after).filter((s) => s.kind === "gap").map(gapKey)));
-  if (numbers.lost || names.lost) return no("fact_changed");
-  if (cites.lost) return no("cite_lost");
-  if (gaps.lost) return no("gap_lost");
-  if (action === "improve_clarity") return numbers.added || names.added || cites.added || gaps.added ? no("fact_added") : OK;
+  const { lost, added } = match(before, after);
+  if (lost.length > 0) return no(action === "strengthen_evidence" ? evidenceLoss(lost[0]!, after) : reasonOf(action, before, after));
+  if (action === "improve_clarity") return added.length > 0 ? no(reasonOf(action, before, after)) : OK;
+  if (action === "strengthen_evidence") {
+    const used = new Set(sentencesOf(before).flatMap((s) => s.cites));
+    return added.every((t) => t.kind === "fact" && t.cites.some((c) => !used.has(c))) ? OK : no("fact_added");
+  }
   const answered = (key: string) => (criteria?.answers ?? []).some((a) => a.criterionRefKeys.includes(key) &&
     (after.paragraphs[a.paragraph]?.sentences.some((s) => s.kind !== "framing") ?? false));
   return (criteria?.criterionRefKeys ?? []).every(answered) ? OK : no("criterion_unanswered");

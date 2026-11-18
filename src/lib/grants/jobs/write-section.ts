@@ -184,12 +184,8 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   const { kept, dropped, trace } = checkAnswer(body, before, refsOf(parsed.input),
     { names: namesOf(parsed.input), budgetLines: [], budgetTotals: [], maxQuoteWords: quoteLimitsOf(parsed.input) }); // no budget until Task 14
   const removed = unformed + dropped;
-  if (kept.paragraphs.length === 0) {
-    await record(usage, "bad_output", "no_sentence", removed);
-    await end("bad_output");
-    throw new JobError("no_sentence", false);
-  }
-  // spec §11: an edit that changes or adds a fact (or, aligning, leaves a criterion unanswered) is refused whole; the text stays as it was
+  // spec §11, ruling T11-e: an edit that changes or adds a fact (or, aligning, leaves a criterion unanswered) is refused whole, and the
+  // text stays as it was; it is asked before the empty-answer end, so an edit the check emptied still says what it lost (review M3)
   if (edit !== null && before !== null) {
     const criteria = edit === "align_criteria"
       ? { criterionRefKeys: criteriaOf(parsed.input, section).map((c) => `item:${c.id}`), answers: answersIn(answered.output.answers ?? [], paragraphIds, kept) }
@@ -200,6 +196,11 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
       await end("edit_refused", allowed.reason);
       throw new JobError(allowed.reason, false);
     }
+  }
+  if (kept.paragraphs.length === 0) {
+    await record(usage, "bad_output", "no_sentence", removed);
+    await end("bad_output");
+    throw new JobError("no_sentence", false);
   }
   const runId = await record(usage, "ok", null, removed);
   const { error: saveError } = await admin.rpc("grant_section_version_save_model", {

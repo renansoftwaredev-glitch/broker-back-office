@@ -47,8 +47,10 @@ describe("editAllowed: improve clarity", () => {
 
   it("reordering two sentences with the same tokens, or rewording around them, is allowed", () => {
     expect(clarity(body([pantries, served, staffGap]))).toEqual({ ok: true });
-    expect(clarity(body([s("About 1,020 clients were served by Springfield Food Bank.", ["fact:-1"]), s("In Greene County it runs 3 pantries.", ["fact:-2"])],
-      [staffGap]))).toEqual({ ok: true });
+    expect(clarity(body([s("Springfield Food Bank helped about 1,020 clients.", ["fact:-1"]), s("In Greene County it runs 3 pantries.", ["fact:-2"])],
+      [s("Information needed: the staff count.", [], "gap", { factKey: "employees" }), s("This part covers the people it serves.", [], "framing")]))).toEqual({ ok: true });
+    // a relation word added is a change (ruling T11-e): "served by" is one
+    expect(clarity(with_(before, 0, "About 1,020 clients were served by Springfield Food Bank."))).toEqual({ ok: false, reason: "fact_changed" });
     // a capital at a sentence's start is no name of its own
     const families = body([s("Families in Greene County use 3 pantries.", ["fact:-2"])]);
     expect(editAllowed("improve_clarity", families, body([s("In Greene County, families use 3 pantries.", ["fact:-2"])]))).toEqual({ ok: true });
@@ -72,15 +74,17 @@ describe("editAllowed: strengthen evidence", () => {
   const evidence = (after: SectionBody) => editAllowed("strengthen_evidence", before, after);
   const added = s("The food bank opened in 2015.", ["fact:-4"]);
 
-  it("dropping an old sentence loses it", () => {
+  it("dropping an old sentence, or changing its signature, loses it", () => {
     expect(evidence(body([served, added], [staffGap]))).toEqual({ ok: false, reason: "sentence_lost" });
-    expect(evidence(with_(before, 1, "It runs three pantries in Greene County."))).toEqual({ ok: false, reason: "sentence_lost" });
+    expect(evidence(with_(before, 1, "It runs 4 pantries in Greene County."))).toEqual({ ok: false, reason: "sentence_lost" });
+    expect(evidence(body([served, pantries, added]))).toEqual({ ok: false, reason: "gap_lost" });
   });
 
-  it("keeps every old sentence with its cites, adding fact sentences that cite a source the section did not use", () => {
+  it("keeps every old sentence's signature, adding fact sentences that cite a source the section did not use", () => {
     expect(evidence(body([served, added, pantries], [staffGap]))).toEqual({ ok: true });
-    expect(evidence(body([served, { ...pantries, cites: ["fact:-2", "fact:-4"] }, staffGap]))).toEqual({ ok: true });
+    expect(evidence(with_(before, 1, "It runs three pantries in Greene County."))).toEqual({ ok: true }); // the same count, written out
     expect(evidence(body([served, { ...pantries, cites: [] }, staffGap]))).toEqual({ ok: false, reason: "cite_lost" });
+    expect(evidence(body([served, { ...pantries, cites: ["fact:-2", "fact:-4"] }, staffGap]))).toEqual({ ok: false, reason: "fact_added" }); // a cite set is kept as it is
   });
 
   it("adds no sentence that is not a fact citing an unused source", () => {
@@ -158,6 +162,110 @@ describe("checkAnswer (ruling T11-d)", () => {
       .toEqual({ kept: body([intro]), dropped: 1, trace: [] });
     expect(checkAnswer(body([intro, flagged, { ...flagged, id: 98 }]), current, refs, ctx)).toMatchObject({ dropped: 1, trace: [{ sentenceId: flagged.id }] });
     expect(checkAnswer(current, null, refs, ctx)).toEqual({ kept: body([intro]), dropped: 1, trace: [] });
+  });
+});
+
+// Task 11 review probes (ruling T11-e), each as the job runs it: checkAnswer (the model check, T11-d), then editAllowed, which is asked
+// before the empty-answer end (review M3). "direct" probes skip the model check.
+describe("the review probes (ruling T11-e)", () => {
+  type Act = "improve_clarity" | "strengthen_evidence" | "align_criteria";
+  const ref = (key: string, text: string) => ({ key, kind: "fact", claimType: "verified_fact", label: key, text, textHash: "h", usableFor: "fact" }) as Ref;
+  const ctx = { names: ["Springfield Food Bank"], budgetLines: [], budgetTotals: [], maxQuoteWords: {} };
+  const run = (action: Act, refs: Ref[], current: SectionBody, answer: SectionBody, criteria?: { criterionRefKeys: string[]; answers: { paragraph: number; criterionRefKeys: string[] }[] }) =>
+    editAllowed(action, current, checkAnswer(answer, current, refs, ctx).kept, criteria ?? (action === "align_criteria" ? { criterionRefKeys: [], answers: [] } : undefined));
+  const direct = (action: Act, current: SectionBody, after: SectionBody) => editAllowed(action, current, after, action === "align_criteria" ? { criterionRefKeys: [], answers: [] } : undefined);
+  const changed = { ok: false, reason: "fact_changed" };
+
+  it("P1 to P3: numbers or names swapped between two sentences, with the same cite or not, are refused", () => {
+    const one = [ref("fact:-1", "Springfield Food Bank served about 1,020 clients and runs 3 pantries.")];
+    expect(run("improve_clarity", one, body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"]), s("It runs 3 pantries.", ["fact:-1"])]),
+      body([s("Springfield Food Bank served 3 clients.", ["fact:-1"]), s("It runs about 1,020 pantries.", ["fact:-1"])]))).toEqual(changed);
+    const two = [ref("fact:-1", "Springfield Food Bank served about 1,020 clients."), ref("fact:-2", "It runs 3 pantries.")];
+    expect(run("improve_clarity", two, body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"]), s("It runs 3 pantries.", ["fact:-2"])]),
+      body([s("Springfield Food Bank served 3 clients.", ["fact:-1"]), s("It runs about 1,020 pantries.", ["fact:-2"])]))).toEqual(changed);
+    const churches = [ref("fact:-3", "Hope Church runs the pantry and Grace Church runs the kitchen.")];
+    expect(run("improve_clarity", churches, body([s("Hope Church runs the pantry.", ["fact:-3"]), s("Grace Church runs the kitchen.", ["fact:-3"])]),
+      body([s("Grace Church runs the pantry.", ["fact:-3"]), s("Hope Church runs the kitchen.", ["fact:-3"])]))).toEqual(changed);
+  });
+
+  it("P4, P5: a qualifier moved to another number, or 'not more than' made 'more than', is refused", () => {
+    const current = body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"]), s("It runs 3 pantries.", ["fact:-1"])]);
+    const after = body([s("Springfield Food Bank served 1,020 clients.", ["fact:-1"]), s("It runs about 3 pantries.", ["fact:-1"])]);
+    expect(run("improve_clarity", [ref("fact:-1", "Springfield Food Bank served about 1,020 clients and runs about 3 pantries and 1,020 meals.")], current, after)).toEqual(changed);
+    expect(direct("improve_clarity", current, after)).toEqual(changed);
+    const award = body([s("The award is not more than $50,000 a year.", ["fact:-9"])]);
+    const more = body([s("The award is more than $50,000 a year.", ["fact:-9"])]);
+    expect(run("improve_clarity", [ref("fact:-9", "The award is not more than $50,000 a year.")], award, more)).toEqual(changed);
+    expect(direct("improve_clarity", award, more)).toEqual(changed);
+  });
+
+  it("P6, P7: a negation or a date relation changed is refused", () => {
+    expect(run("improve_clarity", [ref("fact:-4", "Springfield Food Bank did not receive state funding in 2023.")],
+      body([s("Springfield Food Bank did not receive state funding in 2023.", ["fact:-4"])]), body([s("Springfield Food Bank received state funding in 2023.", ["fact:-4"])])))
+      .toEqual(changed);
+    expect(run("improve_clarity", [ref("fact:-5", "Springfield Food Bank has operated since 2015. The pantry opened before 2020.")],
+      body([s("Springfield Food Bank has operated since 2015.", ["fact:-5"]), s("The pantry opened before 2020.", ["fact:-5"])]),
+      body([s("Springfield Food Bank operated until 2015.", ["fact:-5"]), s("The pantry opened after 2020.", ["fact:-5"])]))).toEqual(changed);
+    // "didn't" is a negation as "did not" is
+    expect(direct("improve_clarity", body([s("Springfield Food Bank didn't receive state funding.", ["fact:-4"])]),
+      body([s("Springfield Food Bank received state funding.", ["fact:-4"])]))).toEqual(changed);
+  });
+
+  it("P8 to P10: a merge, a cite parked on a framing sentence, and cites swapped between sentences are refused", () => {
+    expect(run("improve_clarity", [ref("fact:-1", "Springfield Food Bank served about 1,020 clients."), ref("fact:-2", "The food bank runs 3 pantries in Greene County.")],
+      body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"]), s("It runs 3 pantries in Greene County.", ["fact:-2"])]),
+      body([s("Springfield Food Bank served about 1,020 clients at its 3 pantries in Greene County.", ["fact:-1", "fact:-2"])]))).toEqual(changed);
+    expect(run("improve_clarity", [ref("fact:-1", "Springfield Food Bank served about 1,020 clients."), ref("fact:-6", "Springfield Food Bank served about 1,020 clients last year.")],
+      body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1", "fact:-6"])]),
+      body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"]), s("That is a large share of the people it reaches.", ["fact:-6"], "framing")])))
+      .toEqual({ ok: false, reason: "cite_lost" });
+    expect(run("improve_clarity", [ref("fact:-6", "The project builds a soil sensor array."), ref("fact:-7", "The company designs field sensors.")],
+      body([s("The project builds a soil sensor array.", ["fact:-6"]), s("The company designs field sensors.", ["fact:-7"])]),
+      body([s("The project builds a soil sensor array.", ["fact:-7"]), s("The company designs field sensors.", ["fact:-6"])]))).toEqual(changed);
+  });
+
+  it("P11: the same number written another way is accepted; a year changed is refused", () => {
+    const refs = [ref("fact:-1", "Springfield Food Bank served about 1,020 clients in 2024.")];
+    const current = body([s("Springfield Food Bank served about 1,020 clients in 2024.", ["fact:-1"])]);
+    expect(run("improve_clarity", refs, current, body([s("Springfield Food Bank served about 1020 clients in 2024.", ["fact:-1"])]))).toEqual({ ok: true });
+    expect(run("improve_clarity", refs, current, body([s("Springfield Food Bank served about one thousand twenty clients in 2024.", ["fact:-1"])]))).toEqual({ ok: true });
+    expect(direct("improve_clarity", current, body([s("Springfield Food Bank served about 1,020 clients in 2023.", ["fact:-1"])]))).toEqual(changed);
+    expect(direct("improve_clarity", current, body([s("Springfield Food Bank served about 1.02 thousand clients in 2024.", ["fact:-1"])]))).toEqual({ ok: true });
+  });
+
+  it("P12: a flagged sentence reworded or relabelled is refused; repeated word for word it is kept, also beside a changed copy", () => {
+    const refs = [ref("fact:-1105", "Quillfeather Robotics LLC has 14 employees.")];
+    const flagged = s("Quillfeather Robotics LLC has 41 employees.", ["fact:-1105"]);
+    const current = body([s("This section describes the company.", [], "framing"), flagged]);
+    const intro = () => s("This section is about the company.", [], "framing");
+    expect(run("improve_clarity", refs, current, body([intro(), s("Quillfeather Robotics LLC employs 41 people.", ["fact:-1105"])]))).toEqual(changed);
+    expect(run("improve_clarity", refs, current, body([intro(), { ...flagged, id: ++next, kind: "plan" }]))).toEqual(changed);
+    expect(run("improve_clarity", refs, current, body([intro(), { ...flagged, id: ++next }]))).toEqual({ ok: true });
+    expect(run("align_criteria", refs, current, body([intro(), { ...flagged, id: ++next }, s("Quillfeather Robotics LLC has 41 staff.", ["fact:-1105"])]))).toEqual({ ok: true });
+  });
+
+  it("P13: align rewriting an old sentence while its tokens come back in an added one is refused (review I2)", () => {
+    expect(run("align_criteria", [ref("fact:-8", "Springfield Food Bank served about 1,020 clients in 2023 and about 2,000 clients in 2024.")],
+      body([s("Springfield Food Bank served about 1,020 clients in 2023.", ["fact:-8"])]),
+      body([s("Springfield Food Bank served about 2,000 clients in 2023.", ["fact:-8"]), s("It served about 1,020 clients in 2024.", ["fact:-8"])]),
+      { criterionRefKeys: ["item:-1"], answers: [{ paragraph: 0, criterionRefKeys: ["item:-1"] }] })).toEqual(changed);
+  });
+
+  it("P14: a gap's text gaining a number, and a fact relabelled plan, are refused", () => {
+    const refs = [ref("fact:-1", "Springfield Food Bank served about 1,020 clients.")];
+    const current = body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"]), s("Information needed: the number of staff.", [], "gap", { factKey: "employees" })]);
+    expect(run("improve_clarity", refs, current, body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"]),
+      s("Information needed: confirm the 41 staff.", [], "gap", { factKey: "employees" })]))).toEqual({ ok: false, reason: "fact_added" });
+    expect(run("improve_clarity", refs, current, body([s("Springfield Food Bank served about 1,020 clients.", ["fact:-1"], "plan"),
+      s("Information needed: the number of staff.", [], "gap", { factKey: "employees" })]))).toEqual(changed);
+  });
+
+  it("a sentence split in two, or one that names its own relation, is refused; two same-signature sentences reordered with new words are not", () => {
+    expect(direct("improve_clarity", before, body([s("Springfield Food Bank served clients.", ["fact:-1"]), s("They numbered about 1,020.", ["fact:-1"]), pantries, staffGap])))
+      .toEqual({ ok: false, reason: "fact_added" });
+    const churches = body([s("Hope Church runs the pantry.", ["fact:-3"]), s("Grace Church runs the kitchen.", ["fact:-3"])]);
+    expect(direct("improve_clarity", churches, body([s("Grace Church manages the kitchen.", ["fact:-3"]), s("Hope Church handles the pantry.", ["fact:-3"])])))
+      .toEqual({ ok: true });
   });
 });
 
