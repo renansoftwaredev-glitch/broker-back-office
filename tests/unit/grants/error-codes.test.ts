@@ -20,7 +20,7 @@ test("every GR code the grants migrations raise has words", () => {
 test("Task 13's codes say exactly what global-constraints.md says", () => {
   expect(CODE_MESSAGES.GR007).toBe("This review cannot be approved while official documents are missing.");
   expect(CODE_MESSAGES.GR008).toBe("Test data can only be written by the seed scripts.");
-  expect(CODE_MESSAGES.GR012).toBe("Approve or reject each staff rule on this grant before approving the review.");
+  expect(CODE_MESSAGES.GR012).toBe("Approve or reject each staff or drafted rule on this grant before approving the review."); // Phase 3 Task 25
   expect(CODE_MESSAGES.GR013).toBe("This grant changed after the review was saved. Save the review again before approving it.");
 });
 

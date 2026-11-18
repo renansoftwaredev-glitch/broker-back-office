@@ -531,6 +531,50 @@ it("a funder document's new version counts only once read for the grant: the gra
   expect((await itemsOf(read.id)).find((i) => i.part === "reviewer_guidance")).toMatchObject({ quote: GUIDANCE });
 });
 
+it("a grant with 2 award records at its first build gains no pattern when a sync links a third, keeps its approval, and gets the pattern on a refresh (Task 25 carry 3)", async () => {
+  const few = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: `t24-${RUN}-few`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Few ${RUN}`,
+      official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-few`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
+    } as Json,
+  }), "write the grant")[0]!.id;
+  // award records linked to this grant only (afterAll removes them with the other t24 rows)
+  const link = (from: number, to: number) => {
+    superuserExec(`insert into public.grant_awards (source_id, recipient_name, recipient_classes, amount_obligated_cents, fiscal_year, assistance_listings, official_url, retrieved_from, data_origin, content_hash)
+                   select 't24-${RUN}-few-' || i, 'Recipient ' || i, '{small_business}', 1000000 * i, 2025, '{47.084}', 'https://www.usaspending.gov/award/t24-${RUN}-few-' || i,
+                          'https://api.usaspending.gov', 'simulated', ''
+                   from generate_series(${from}, ${to}) i`);
+    superuserExec(`insert into public.grant_award_links (award_id, opportunity_id, match_level)
+                   select id, ${few}, 'program' from public.grant_awards where source_id like 't24-${RUN}-few-%' on conflict do nothing`);
+  };
+  const patternsOf = async (profileId: number) => (await itemsOf(profileId)).filter((i) => i.claim_type === "historical_pattern");
+  const readyOf = async () => (await profiles(few)).find((p) => p.status === "ready")!;
+  link(1, 2);
+  const nofoItem = await itemFor("few-nofo.html", few);
+  expect(await batch(await saveVersion(nofoItem, nofo(`few${RUN}`)), 0, few)).toBe("queued");
+  await work();
+  const first = await readyOf();
+  expect(await patternsOf(first.id)).toEqual([]); // 2 records: below PATTERN_MIN_AWARDS
+  ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: first.id, p: { removed: [], licence_checked: true } as Json }), "save the review");
+  await owner.client.rpc("grant_profile_review_approve", { p_profile_id: first.id }).then((r) => expect(r.error).toBeNull());
+  link(3, 3); // the 30-day sync links a third record
+  expect(await batch(await saveVersion(nofoItem, nofo(`few${RUN}`, "November 2")), 0, few)).toBe("queued");
+  await work();
+  const after = await readyOf();
+  expect(after).toMatchObject({ id: first.id, version: first.version });
+  expect(await patternsOf(after.id)).toEqual([]);
+  expect(await approved(after.id)).toBe(true);
+  // a person's "Refresh analysis" computes the patterns over the three records: a new version, needing approval
+  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: few, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${few}:refresh` });
+  await work();
+  const refreshed = await readyOf();
+  expect(refreshed.version).toBe(first.version + 1);
+  const patterns = await patternsOf(refreshed.id);
+  expect(patterns.length).toBeGreaterThan(0);
+  for (const p of patterns) expect(p.award_ids).toHaveLength(3);
+  expect(await approved(refreshed.id)).toBe(false);
+});
+
 it("no log line holds section text, a quote or model output", () => {
   const secrets = [PURPOSE, ELIGIBLE, AMENDED, ANALYSIS, PATTERN_ANALYSIS, GUIDANCE, "Individuals may not apply", "good chance", RUN];
   for (const line of logged) for (const secret of secrets) expect(line).not.toContain(secret);

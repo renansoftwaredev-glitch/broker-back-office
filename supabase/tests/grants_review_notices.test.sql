@@ -53,7 +53,8 @@ create function pg_temp.told(p_key text) returns text language sql security defi
   from public.notifications n join public.clients c on c.id = n.client_id where n.engine_key like p_key || ':%';
 $$;
 grant execute on function pg_temp.told(text) to authenticated;
-create function pg_temp.counts() returns jsonb language sql as $$ select grant_review_counts((select f from fx)) $$;
+-- research_waiting (Task 25) counts public research platform-wide, so other files' rows can show; grants_p3_drafted_rules.test.sql tests it
+create function pg_temp.counts() returns jsonb language sql as $$ select grant_review_counts((select f from fx)) - 'research_waiting' $$;
 grant execute on function pg_temp.counts() to authenticated;
 create function pg_temp.rule(p_text text) returns jsonb language sql stable as $$
   select jsonb_build_object('agency_id', (select ag1 from fx), 'kind', 'location', 'rule', '{"states": ["TX"]}'::jsonb, 'requirement_text', p_text,

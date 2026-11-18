@@ -174,7 +174,7 @@ it("staff check the customer and prepare the review; approval is refused while a
   expect(await saveRequirementReview(review(["read", "read"]))).toEqual({ ok: true, data: { review_id: reviewId } }); // the same version's one review; no rule added twice
   expect(ok(await admin.from("grant_requirements").select("id").eq("opportunity_id", grantId), "read the rules")).toHaveLength(2);
   as(owner);
-  expect(await approveRequirementReview({ client_id: clientId, review_id: reviewId })).toEqual({ ok: false, error: "Approve or reject each staff rule on this grant before approving the review." });
+  expect(await approveRequirementReview({ client_id: clientId, review_id: reviewId })).toEqual({ ok: false, error: "Approve or reject each staff or drafted rule on this grant before approving the review." });
 });
 
 it("a rejected rule keeps its note for its author and reopens its sentence; once every rule is decided the approval re-checks the application to Eligible", async () => {

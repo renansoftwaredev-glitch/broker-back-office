@@ -411,7 +411,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // grants Task 13: grant_requirement_review_approve (GR007, GR012, GR013) and the test-data guard on grant_opportunities (GR008)
   GR007: "This review cannot be approved while official documents are missing.",
   GR008: "Test data can only be written by the seed scripts.",
-  GR012: "Approve or reject each staff rule on this grant before approving the review.",
+  GR012: "Approve or reject each staff or drafted rule on this grant before approving the review.", // Phase 3 Task 25: drafted rules too
   GR013: "This grant changed after the review was saved. Save the review again before approving it.",
   // grants Task 20: grant_application_start on a record that is certainly closed (Task 14's deadline rule)
   GR006: "This grant is closed.",

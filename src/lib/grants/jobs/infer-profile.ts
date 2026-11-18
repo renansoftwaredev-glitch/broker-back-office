@@ -232,7 +232,8 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   // analysis. The analysis is computed until the current version's analysis step has run (prompt_versions.infer), and on a refresh.
   const analysedBy = (current?.prompt_versions as { infer?: unknown } | undefined)?.infer;
   const pastPatterns = (current?.rows ?? []).filter((r) => r.claim_type === "historical_pattern");
-  const keepPatterns = !p.refresh && pastPatterns.length > 0;
+  // Task 25 carry 3: a version with no pattern keeps none, so a sync that reaches PATTERN_MIN_AWARDS waits for a refresh
+  const keepPatterns = !p.refresh && current !== null;
   const patterns: ComputedPattern[] = keepPatterns
     ? pastPatterns.map((r) => ({ value: r.value as PatternValue, award_ids: r.award_ids, text: r.text }))
     : await computePatterns(admin, grant.id);
