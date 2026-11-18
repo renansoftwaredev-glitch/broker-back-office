@@ -169,14 +169,15 @@ it("a clarity answer that changes a number saves no version and ends edit_refuse
   expect(claude.requests.length).toBe(1);
   expect(sentText().system).toMatch(/about, approximately, up to, at least, nearly, over, under, more than, less than/);
   expect(await versions(target.id)).toEqual(before);
-  // the check dropped the sentence with twelve (claim:-1507 says twenty), so the edit lost a number
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-1", outcome: "bad_output", error_code: "fact_changed", dropped: 1 });
+  // the check dropped the sentence with twelve (claim:-1507 says twenty), so the old plan sentence has nothing left to have become
+  // (ruling T11-f: sentence_lost)
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-1", outcome: "bad_output", error_code: "sentence_lost", dropped: 1 });
   // ruling T11-c: the run stays bad_output; the section says edit_refused and why, for the editor
   expect(await section(nsf.proposalId, "Project Description"))
-    .toMatchObject({ current_version_id: target.current_version_id, write_requested_at: null, write_error: "edit_refused", write_error_reason: "fact_changed" });
+    .toMatchObject({ current_version_id: target.current_version_id, write_requested_at: null, write_error: "edit_refused", write_error_reason: "sentence_lost" });
   expect(await told(target.id)).toEqual([UNCHANGED]);
   const [job] = (await jobs(target.id)).slice(-1);
-  expect([job!.status, job!.last_error_code]).toEqual(["failed", "fact_changed"]);
+  expect([job!.status, job!.last_error_code]).toEqual(["failed", "sentence_lost"]);
 
   // a re-run after the lock ran out finds the edit's run ended and makes no second call
   await writeSection({ id: job!.id, kind: "write_section", payload: job!.payload as Record<string, unknown>, client_id: clientId, attempts: 2 }, { admin, deadline: Date.now() + 35_000 });

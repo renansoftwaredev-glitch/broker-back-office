@@ -10,7 +10,7 @@ import { editSystem, writeAnswerSchema } from "./write";
 export const ALIGN_PROMPT_VERSION = "align-1";
 export const ALIGN_SYSTEM = editSystem([
   "Revise the current version so each of the section's criteria is answered: group and order its sentences in paragraphs by criterion, and add framing sentences that restate a criterion where that helps.",
-  "Change no fact of the current version. Keep each of its fact, plan and gap sentences as one sentence of the same kind, with the same sources, numbers, dates, amounts, names, words that qualify a number, negations and time words (before, after, since, until, by, from, through, during); you may move it, and reword the rest of it.",
+  "Change no fact of the current version. Keep each of its fact and plan sentences as one sentence of the same kind, with the same sources and every content word as it is (every word except articles, pronouns, forms of be, have and do, and small linking words such as of, in, to, for, and, also, then, which, that): you may move it, reorder its words and change only those small words. Keep each gap sentence with its need, numbers, names and time words.",
   "When the current version does not answer a criterion, you may add sentences that answer it from the sources of the data, following the section writer's rules for each kind.",
   "Keep every gap sentence and the need it names. When no source answers a criterion, add a gap sentence for what is needed in that criterion's paragraph.",
   "In answers, give each paragraph that answers a criterion by its number (the first paragraph is 1), with the keys of the criteria it answers, copied exactly. List every criterion of the section, including one answered only by a gap.",
