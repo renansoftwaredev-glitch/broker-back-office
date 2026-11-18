@@ -2131,6 +2131,38 @@ isOneToOne: false
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_closeouts": {
+                  Row: {
+                    "application_id": number,"client_id": number,"closed_out_on": string | null,"closeout_document_id": number | null,"created_at": string,"final_report_on": string | null,"id": number,"note": string | null,"recorded_at": string,"recorded_by": string | null,"test_data": boolean,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"client_id": number,"closed_out_on"?: string | null,"closeout_document_id"?: number | null,"created_at"?: string,"final_report_on"?: string | null,"id"?: never,"note"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"test_data": boolean,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"client_id"?: number,"closed_out_on"?: string | null,"closeout_document_id"?: number | null,"created_at"?: string,"final_report_on"?: string | null,"id"?: never,"note"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"test_data"?: boolean,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_closeouts_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_closeouts_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_closeouts_workspace_id_closeout_document_id_fkey"
+      columns: ["workspace_id","closeout_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    }
+                  ]
                 },"grant_documents": {
                   Row: {
                     "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"retried_at": string | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
@@ -2411,6 +2443,56 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_opportunities"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_outcomes": {
+                  Row: {
+                    "amount_awarded_cents": number | null,"application_id": number,"award_number": string | null,"client_id": number,"correction_note": string | null,"created_at": string,"decided_on": string,"decision": string,"feedback_document_id": number | null,"feedback_score_text": string | null,"feedback_summary": string | null,"id": number,"match_required_cents": number | null,"notice_document_id": number | null,"period_end": string | null,"period_start": string | null,"recorded_at": string,"recorded_by": string | null,"submission_id": number,"supersedes_id": number | null,"test_data": boolean,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_awarded_cents"?: number | null,"application_id": number,"award_number"?: string | null,"client_id": number,"correction_note"?: string | null,"created_at"?: string,"decided_on": string,"decision": string,"feedback_document_id"?: number | null,"feedback_score_text"?: string | null,"feedback_summary"?: string | null,"id"?: never,"match_required_cents"?: number | null,"notice_document_id"?: number | null,"period_end"?: string | null,"period_start"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"submission_id": number,"supersedes_id"?: number | null,"test_data": boolean,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "amount_awarded_cents"?: number | null,"application_id"?: number,"award_number"?: string | null,"client_id"?: number,"correction_note"?: string | null,"created_at"?: string,"decided_on"?: string,"decision"?: string,"feedback_document_id"?: number | null,"feedback_score_text"?: string | null,"feedback_summary"?: string | null,"id"?: never,"match_required_cents"?: number | null,"notice_document_id"?: number | null,"period_end"?: string | null,"period_start"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"submission_id"?: number,"supersedes_id"?: number | null,"test_data"?: boolean,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_outcomes_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_outcomes_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_outcomes_workspace_id_feedback_document_id_fkey"
+      columns: ["workspace_id","feedback_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    },{
+      foreignKeyName: "grant_outcomes_workspace_id_notice_document_id_fkey"
+      columns: ["workspace_id","notice_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","vault_document_id"]
+    },{
+      foreignKeyName: "grant_outcomes_workspace_id_submission_id_fkey"
+      columns: ["workspace_id","submission_id"]
+isOneToOne: false
+      referencedRelation: "grant_submissions"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_outcomes_workspace_id_supersedes_id_fkey"
+      columns: ["workspace_id","supersedes_id"]
+isOneToOne: true
+      referencedRelation: "grant_outcomes"
+      referencedColumns: ["workspace_id","id"]
     }
                   ]
                 },"grant_package_items": {
@@ -6452,6 +6534,9 @@ isOneToOne: false
 "grant_client_approval_revoke":
 { Args: { "p_approval_id": number,"p_note": string }; Returns: number
                            },
+"grant_closeout_record":
+{ Args: { "p": Json }; Returns: number
+                           },
 "grant_detail_fetches_queue":
 { Args: { "p_data_origin": string,"p_since": string }; Returns: number
                            },
@@ -6568,6 +6653,9 @@ isOneToOne: false
                            },
 "grant_ops_daily":
 { Args: { "p_now": string }; Returns: Json
+                           },
+"grant_outcome_record":
+{ Args: { "p": Json }; Returns: number
                            },
 "grant_package_item_accept":
 { Args: { "p_item_id": number }; Returns: undefined

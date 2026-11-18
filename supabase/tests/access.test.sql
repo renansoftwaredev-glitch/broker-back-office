@@ -382,6 +382,12 @@ insert into grant_submissions (client_id, workspace_id, application_id, version_
   select client_id, workspace_id, application_id, version_id, id, now(), 'UTC', 'Submitter', 'grants_gov', 'X1', false from grant_client_approvals;
 insert into grant_funder_events (client_id, workspace_id, application_id, submission_id, kind, occurred_at, occurred_tz, channel, test_data)
   select client_id, workspace_id, application_id, id, 'received', now(), 'UTC', 'portal', false from grant_submissions;
+-- Task 10: a withdrawal after each of those submissions, and a closeout of its application (written by grant_outcome_record and
+-- grant_closeout_record only)
+insert into grant_outcomes (client_id, workspace_id, application_id, submission_id, decision, decided_on, test_data)
+  select client_id, workspace_id, application_id, id, 'withdrawn', current_date, false from grant_submissions;
+insert into grant_closeouts (client_id, workspace_id, application_id, closed_out_on, test_data)
+  select distinct client_id, workspace_id, application_id, current_date, false from grant_outcomes;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

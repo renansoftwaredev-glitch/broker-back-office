@@ -413,6 +413,12 @@ insert into grant_submissions (client_id, workspace_id, application_id, version_
   select client_id, workspace_id, application_id, version_id, id, now(), 'UTC', 'Submitter', 'grants_gov', 'X1', false from grant_client_approvals;
 insert into grant_funder_events (client_id, workspace_id, application_id, submission_id, kind, occurred_at, occurred_tz, channel, test_data)
   select client_id, workspace_id, application_id, id, 'received', now(), 'UTC', 'portal', false from grant_submissions;
+-- Task 10: a withdrawal after each of those submissions, and a closeout of its application (written by grant_outcome_record and
+-- grant_closeout_record only)
+insert into grant_outcomes (client_id, workspace_id, application_id, submission_id, decision, decided_on, test_data)
+  select client_id, workspace_id, application_id, id, 'withdrawn', current_date, false from grant_submissions;
+insert into grant_closeouts (client_id, workspace_id, application_id, closed_out_on, test_data)
+  select distinct client_id, workspace_id, application_id, current_date, false from grant_outcomes;
 
 create temp table fx as
 select
@@ -759,6 +765,7 @@ select is(
                                  'grant_client_approvals', -- Task 7: written by grant_client_approval_record and grant_client_approval_revoke only
                                  'grant_approval_requests', -- Task 8 fix round 1: written by grant_approval_request_link only
                                  'grant_submissions', 'grant_funder_events', -- Task 9: written by grant_submission_record and grant_funder_event_record only
+                                 'grant_outcomes', 'grant_closeouts', -- Task 10: written by grant_outcome_record and grant_closeout_record only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

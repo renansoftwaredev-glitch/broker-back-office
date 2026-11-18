@@ -174,7 +174,8 @@ select is(
                                  'grant_application_versions', -- Task 4: written by the grant_version_* functions only, the service role included
                                  'grant_client_approvals', -- Task 7: written by grant_client_approval_record and _revoke only, the service role included
                                  'grant_approval_requests', -- Task 8 fix round 1: written by grant_approval_request_link only, the service role included
-                                 'grant_submissions', 'grant_funder_events') -- Task 9: written by grant_submission_record and grant_funder_event_record only, the service role included
+                                 'grant_submissions', 'grant_funder_events', -- Task 9: written by grant_submission_record and grant_funder_event_record only, the service role included
+                                 'grant_outcomes', 'grant_closeouts') -- Task 10: written by grant_outcome_record and grant_closeout_record only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state, nothing else writes it
                 then 'authenticated:SELECT,service_role:SELECT,service_role:UPDATE'
