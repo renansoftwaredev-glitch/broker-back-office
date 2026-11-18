@@ -17,6 +17,8 @@ const KNOWN = new Map<string, { word: string; Icon: LucideIcon; tone: string }>(
   ["past_due", { word: "Past due", Icon: TriangleAlert, tone: BAD }], // billing statuses; "active" above serves billing too
   ["paused", { word: "Paused", Icon: CirclePause, tone: OPEN }],
   ["canceled", { word: "Canceled", Icon: CircleX, tone: BAD }],
+  ["done", { word: "Done", Icon: Check, tone: GOOD }], // a grant milestone
+  ["closed", { word: "Closed", Icon: CircleCheck, tone: OPEN }], // a grant milestone the submission closed
 ]);
 
 /** The word a status shows ("past_due" is "Past due"); a status this does not know is its own text. */

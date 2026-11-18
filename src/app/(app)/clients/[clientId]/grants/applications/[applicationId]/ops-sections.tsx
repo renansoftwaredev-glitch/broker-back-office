@@ -9,7 +9,7 @@ import type { Workspace } from "@/lib/grants/data";
 import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { approvalStatement } from "@/lib/grants/ops/approval";
 import type { FunderEventKind, MilestoneKind, OpsStep, PackageKind, VersionStatus } from "@/lib/grants/ops/contract";
-import { opsNextStep, type Stage } from "@/lib/grants/ops/next-step";
+import { opsNextStep, planAhead, type Stage } from "@/lib/grants/ops/next-step";
 import { loadOps, type OpsData } from "@/lib/grants/ops/snapshot";
 import { httpsUrl } from "@/lib/grants/search";
 import { EVENT_WORDS, milestoneWords } from "@/lib/grants/ops/words";
@@ -148,7 +148,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
         <Section id="ops-team-section" title="Team and dates">
           <TeamDates
             applicationId={app.id} primary={primary} canWrite={canWrite} lead={s.lead?.name ?? null} leadOptions={leadOptions} deadline={deadline} planNote={planNote}
-            canPlan={s.deadline !== null && !AFTER.has(stage)} milestones={data.milestones.filter((m) => !reportDue(m.kind)).map(milestone)} people={people}
+            canPlan={s.deadline !== null && !AFTER.has(stage)} planAhead={s.deadline !== null && planAhead(s.deadline, new Date())} milestones={data.milestones.filter((m) => !reportDue(m.kind)).map(milestone)} people={people}
             zones={DEADLINE_ZONES} zone={zone}
           />
         </Section>

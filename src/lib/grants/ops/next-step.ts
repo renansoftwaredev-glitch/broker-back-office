@@ -62,7 +62,7 @@ const STEPS: Record<OpsStepKey, { title: string; why: string; section: string }>
 };
 
 // fix wave (T11 M3): a plan whose every date is already past makes nothing, so "Plan the dates" would never clear
-function planAhead(d: NonNullable<OpsSnapshot["deadline"]>, now: Date): boolean {
+export function planAhead(d: NonNullable<OpsSnapshot["deadline"]>, now: Date): boolean {
   const plan = milestonePlan({ closeAt: d.at, closeDate: d.date, closeTz: d.tz, basis: d.at ? "stated" : "unknown", rolling: false, now });
   return Array.isArray(plan) && plan.length > 0;
 }

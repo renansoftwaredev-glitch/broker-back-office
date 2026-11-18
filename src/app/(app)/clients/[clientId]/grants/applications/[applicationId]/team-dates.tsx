@@ -28,7 +28,7 @@ export function MilestoneList({ items, label }: { items: MilestoneView[]; label:
         <li key={m.id} className="flex min-w-0 flex-col gap-1.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium [overflow-wrap:anywhere]">{m.title}</span>
-            {m.closedBySubmission ? <StatusBadge status="Closed" /> : m.done ? <StatusBadge status="Done" /> : m.overdue ? <StatusBadge status="overdue" /> : <StatusBadge status="open" />}
+            {m.closedBySubmission ? <StatusBadge status="closed" /> : m.done ? <StatusBadge status="done" /> : m.overdue ? <StatusBadge status="overdue" /> : <StatusBadge status="open" />}
             {m.testData && <TestDataTag />}
           </div>
           <p className="meta [overflow-wrap:anywhere]">
@@ -79,6 +79,7 @@ export function TeamDates(p: {
   deadline: string | null; // "Jun 29, 2029, time not stated" or with its zone
   planNote: string | null; // the 09:00 rule when the time is not stated
   canPlan: boolean;
+  planAhead: boolean; // the plan would make at least one date that is not already past
   milestones: MilestoneView[];
   people: Option[];
   zones: readonly Option[];
@@ -115,12 +116,16 @@ export function TeamDates(p: {
       </h3>
       {p.milestones.length === 0 ? (
         <EmptyState icon={CalendarDays} title="No dates planned">
-          {p.canPlan ? "Plan the dates from the funder's deadline." : "This grant has no fixed deadline, so add each date by hand."}
+          {!p.canPlan
+            ? "This grant has no fixed deadline, so add each date by hand."
+            : p.planAhead
+              ? "Plan the dates from the funder's deadline."
+              : "Every date the plan would set is already past, so add each date by hand."}
         </EmptyState>
       ) : (
         <MilestoneList items={p.milestones} label="Milestones" />
       )}
-      {p.canWrite && p.canPlan && p.milestones.length === 0 && (
+      {p.canWrite && p.canPlan && p.planAhead && p.milestones.length === 0 && (
         <ActionButton
           label="Plan the dates"
           primary={p.primary === "plan_dates"}

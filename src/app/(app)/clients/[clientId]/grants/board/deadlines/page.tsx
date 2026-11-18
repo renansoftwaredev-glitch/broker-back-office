@@ -86,7 +86,7 @@ export default async function DeadlinesPage({ params }: PageProps<"/clients/[cli
                     <li key={`${i.kind}-${i.application_id}-${i.milestone_kind}-${i.at}`} className="flex min-w-0 flex-col gap-1 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`text-sm [overflow-wrap:anywhere] ${i.kind === "deadline" ? "font-semibold" : "font-medium"}`}>{what}</span>
-                        {i.done && <StatusBadge status="Done" />}
+                        {i.done && <StatusBadge status="done" />}
                         {i.test_data && <TestDataTag />}
                       </div>
                       <p className="meta [overflow-wrap:anywhere]">
