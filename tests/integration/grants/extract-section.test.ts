@@ -370,7 +370,7 @@ it("over the limit, zero calls: the next batch is not queued, one cap_reached ru
   const notes = ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", clientId).like("engine_key", `grant_research:${grantId}:cap_reached:%`), "read the notices");
   expect(notes.map((n) => n.user_id).sort()).toEqual([owner.id, adminMember.id].sort());
   expect(notes.map((n) => n.user_id)).not.toContain(staff.id);
-  expect(notes[0]!.text).toMatch(/^Research on Rural Water \S+ paused: its next step may use up to \$\d+\.\d\d of AI, which would pass this client account's monthly AI limit\. An owner or admin can raise it in Settings\.$/);
+  expect(notes[0]!.text).toMatch(/^Research on Rural Water \S+ paused: its next step may use up to \$\d+\.\d\d of AI, which would pass this client account's monthly AI limit\. Raise the limit, then start the research again\.$/);
   expect(notes[0]!.link).toBe(`/clients/${clientId}/settings/connections`);
   // batch 0 is read and stays in the cache; its assembly is still queued, labelled "N of M sections read" by Task 24
   const read = await outputs(version);

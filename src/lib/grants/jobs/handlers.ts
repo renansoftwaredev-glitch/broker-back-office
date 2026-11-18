@@ -5,6 +5,7 @@ import { extractDocument } from "./extract-document";
 import { extractSection } from "./extract-section";
 import { fetchDetail } from "./fetch-detail";
 import { fetchOfficialDocument } from "./fetch-official-document";
+import { inferProfile } from "./infer-profile";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
 import { syncAwards } from "./sync-awards";
@@ -28,4 +29,5 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   fetch_official_document: fetchOfficialDocument, // Phase 3 Task 7: a grant's documents registered, or one official document read
   sync_awards: syncAwards, // Phase 3 Task 13: one step of a listing's award records (list, detail or the NIH and NSF additions)
   extract_section: extractSection, // Phase 3 Task 23: one section of an official document read by the model, or its support check
+  infer_profile: inferProfile, // Phase 3 Task 24: a grant's research profile assembled, with its one analysis call when final
 };

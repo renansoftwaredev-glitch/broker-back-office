@@ -219,12 +219,12 @@ export const supportKey = (ctx: Pick<VersionContext, "origin">, s: Pick<SectionR
     items: claims.map((c) => ({ text: `${c.index}:${c.text}`, quote: c.quote })),
   });
 
-async function cached<T>(admin: Admin, key: string): Promise<T | null> {
+export async function cached<T>(admin: Admin, key: string): Promise<T | null> {
   const { data, error } = await admin.rpc("grant_research_cache_get", { p_key: key });
   if (error) throw dbError("read the research cache", error);
   return (data as T | null) ?? null;
 }
-async function put(admin: Admin, key: string, step: "extract" | "support", output: unknown, runId: number | null) {
+export async function put(admin: Admin, key: string, step: "extract" | "support" | "infer", output: unknown, runId: number | null) {
   const { error } = await admin.rpc("grant_research_cache_put", { p_key: key, p_step: step, p_output: output as Json, p_run_id: runId as number });
   if (error) throw dbError("store a research answer", error);
 }
@@ -253,7 +253,7 @@ const supportCall = (s: SectionRow, claims: readonly Claim[] | null): CallSize =
   maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_support,
 });
 
-async function addRun(admin: Admin, run: Record<string, unknown>): Promise<number> {
+export async function addRun(admin: Admin, run: Record<string, unknown>): Promise<number> {
   const { data, error } = await admin.rpc("grant_research_run_add", { p: run as Json });
   if (error || data === null) throw dbError("record a research run", error ?? {});
   return data;

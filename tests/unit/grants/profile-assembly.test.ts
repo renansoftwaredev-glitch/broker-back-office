@@ -1,0 +1,268 @@
+// Phase 3 Task 24 (spec §4.4, §6.4, §8, §9.5; task-24-carries.md): a profile assembled from the kept extract items, the computed award
+// patterns and the checked analysis. Pure: no database, no model.
+import { describe, expect, it } from "vitest";
+import { type ComputedPattern, type PatternValue, patternSentence } from "@/lib/grants/awards/patterns";
+import type { ExtractedItem } from "@/lib/grants/jobs/extract-section";
+import { bannedWords, type InferItem } from "@/lib/grants/research/claims";
+import { analysisRefs, assembleProfile, checkAnalysis, criteriaPoints, mergeDuplicates, publishedMissing } from "@/lib/grants/research/profile";
+
+const item = (over: Partial<ExtractedItem>): ExtractedItem => ({
+  section_id: 10, part: "eligibility", text: "Counties, cities and tribes may apply.", quote: "Counties, cities and tribes may apply.", value: null,
+  char_start: 100, char_end: 138, page: 1, occurrences: 1, support: "code_model", ...over,
+});
+const ELIGIBILITY = item({});
+const BUDGET = item({ part: "budget_rule", text: "Awards run up to $500,000 for two years.", quote: "Awards run up to $500,000 for a period of two years.", char_start: 200, char_end: 252, support: "code_model" });
+const MISSION = item({ part: "mission", text: "The agency supports rural communities.", quote: "The agency supports rural communities across the nation.", char_start: 300, char_end: 356, support: "code" });
+const PRIORITY = item({ part: "priority", text: "Water systems are a priority this year.", quote: "Water systems are a priority for the program this year.", char_start: 400, char_end: 455, support: "code" });
+
+const amounts: PatternValue = {
+  pattern_kind: "amount_range", query: { listings: ["47.084"], fiscal_years: [2024, 2025], filters: {} }, m: 3, n: 3,
+  numbers: { p10_cents: 1_000_000, median_cents: 2_000_000, p90_cents: 3_000_000 }, capped: false,
+};
+const classes: PatternValue = {
+  pattern_kind: "recipient_class_share", query: { listings: ["47.084"], fiscal_years: [2024, 2025], filters: { recipient_class: "small_business" } }, m: 3, n: 2,
+  numbers: { no_class: 0, with_class: 3 }, capped: false,
+};
+const pattern = (value: PatternValue): ComputedPattern => ({ value, award_ids: [7, 8, 9], text: patternSentence(value) });
+const PATTERNS = [pattern(amounts), pattern(classes)];
+const analysis = (over: Partial<InferItem>): InferItem => ({ claim_type: "reasonable_analysis", part: "eligibility", text: "Only public bodies can apply.", builds_on: [1], confidence: "medium", ...over });
+
+describe("checkAnalysis", () => {
+  // ids 1 and 2: published items (official requirements); 3: a pattern; 4: analysis
+  const ctx = {
+    ids: new Set([1, 2, 3, 4]),
+    analysisIds: new Set([4]),
+    patternIds: new Set([3]),
+    requirementIds: new Set([1, 2]),
+    numbers: new Map<number, ReadonlySet<string>>([[1, new Set()], [2, new Set(["500000", "two"])], [3, new Set(["3", "2"])], [4, new Set()]]),
+  };
+  const kept = (i: InferItem) => checkAnalysis([i], ctx).kept.length === 1;
+
+  it("drops an item that builds on no existing id, or only on analysis", () => {
+    expect(kept(analysis({ builds_on: [99] }))).toBe(false);
+    expect(kept(analysis({ builds_on: [1, 99] }))).toBe(false);
+    expect(kept(analysis({ builds_on: [4] }))).toBe(false);
+    expect(kept(analysis({ builds_on: [1, 4] }))).toBe(true);
+  });
+
+  it("drops one that builds on a pattern and holds a number or a number word", () => {
+    expect(kept(analysis({ text: "Most recipients were small firms.", builds_on: [3] }))).toBe(false);
+    expect(kept(analysis({ text: "Recipients were small firms in 3 of the records.", builds_on: [3] }))).toBe(false);
+    expect(kept(analysis({ text: "Recipients were often small firms.", builds_on: [3] }))).toBe(true);
+  });
+
+  it("drops a preference put in the funder's mouth unless it cites an official requirement", () => {
+    expect(kept(analysis({ text: "The funder prefers small firms.", builds_on: [3] }))).toBe(false);
+    expect(kept(analysis({ text: "The funder prefers small firms.", builds_on: [1] }))).toBe(true);
+    expect(kept(analysis({ text: "The funder looks for public bodies.", builds_on: [3, 1] }))).toBe(true);
+  });
+
+  it("drops a number that is in none of the items it cites", () => {
+    expect(kept(analysis({ text: "Awards reach $750,000.", builds_on: [2] }))).toBe(false);
+    expect(kept(analysis({ text: "Awards reach $500,000.", builds_on: [1] }))).toBe(false); // in item 2, which it does not cite
+    expect(kept(analysis({ text: "Awards reach $500,000 over two years.", builds_on: [2] }))).toBe(true);
+  });
+
+  it("drops promise and odds words and award wording", () => {
+    expect(kept(analysis({ text: "Public bodies have a fair chance.", builds_on: [1] }))).toBe(false);
+    expect(kept(analysis({ text: "Public bodies are the usual winners.", builds_on: [1] }))).toBe(false);
+  });
+
+  it("counts what it drops and relabels nothing it keeps", () => {
+    const missing = analysis({ claim_type: "missing_evidence", text: "The documents read do not define a public body.", builds_on: [1] });
+    const good = analysis({ text: "Only public bodies can apply.", builds_on: [1] });
+    const bad = analysis({ text: "Public bodies will win.", builds_on: [1] });
+    const out = checkAnalysis([missing, bad, good], ctx);
+    expect(out.dropped).toBe(1);
+    expect(out.kept).toEqual([missing, good]);
+    expect(out.kept[0]).toBe(missing); // the same object: never relabelled
+  });
+});
+
+describe("analysisRefs (carry 3: item ids and pattern ids never collide)", () => {
+  it("numbers items and patterns apart, the same for the same inputs in any order", () => {
+    const refs = analysisRefs([ELIGIBILITY, BUDGET, MISSION], PATTERNS);
+    const itemIds = refs.items.map((r) => r.id);
+    const patternIds = refs.patterns.map((r) => r.id);
+    expect(new Set([...itemIds, ...patternIds]).size).toBe(5);
+    expect(itemIds.some((id) => patternIds.includes(id))).toBe(false);
+    expect([...refs.context.patternIds].sort()).toEqual([...patternIds].sort());
+    expect([...refs.context.requirementIds].sort()).toEqual([...itemIds].sort());
+    const again = analysisRefs([MISSION, BUDGET, ELIGIBILITY], [...PATTERNS].reverse());
+    const idOf = (r: { items: { id: number; text: string }[] }, text: string) => r.items.find((i) => i.text === text)!.id;
+    expect(idOf(again, BUDGET.text)).toBe(idOf(refs, BUDGET.text));
+    expect(again.patterns.find((p) => p.text === PATTERNS[0]!.text)!.id).toBe(refs.patterns.find((p) => p.text === PATTERNS[0]!.text)!.id);
+  });
+
+  it("reads a pattern's id as a pattern and an item's id as an item", () => {
+    const refs = analysisRefs([ELIGIBILITY], PATTERNS);
+    const p = refs.patterns[0]!.id;
+    const i = refs.items[0]!.id;
+    const text = "Recipients were often small firms, as the funder prefers.";
+    expect(checkAnalysis([analysis({ text, builds_on: [p] })], refs.context).kept).toHaveLength(0);
+    expect(checkAnalysis([analysis({ text, builds_on: [p, i] })], refs.context).kept).toHaveLength(1);
+    expect(checkAnalysis([analysis({ text: "Most public bodies apply.", builds_on: [i] })], refs.context).kept).toHaveLength(0); // "most" is in no item
+  });
+});
+
+describe("publishedMissing", () => {
+  it("writes one code missing-evidence item for each part with nothing published", () => {
+    const drafts = publishedMissing([ELIGIBILITY], ["NOFO 24-580", "Program guide"]);
+    expect(drafts.find((d) => d.part === "criterion")).toMatchObject({
+      origin: "code", claim_type: "missing_evidence", text: "This funder publishes no scoring criteria in the documents read (NOFO 24-580, Program guide).",
+      section_id: null, quote: null, support: null, builds_on_positions: [], award_ids: [], confidence: null, value: null,
+    });
+    const parts = drafts.map((d) => d.part);
+    expect(parts).not.toContain("eligibility");
+    expect(parts).not.toContain("historical_award"); // patterns are computed, never published
+    expect(parts).not.toContain("ai_use_rule"); // its own approved record
+    expect(new Set(parts).size).toBe(parts.length);
+    for (const d of drafts) {
+      expect(d.text.length).toBeLessThanOrEqual(600);
+      expect(bannedWords(d.text)).toBeNull(); // carry 4: our own sentences are checked
+    }
+  });
+
+  it("keeps a sentence within 600 characters however many documents were read", () => {
+    const titles = Array.from({ length: 40 }, (_, i) => `A long official document title number ${i} for this funder`);
+    for (const d of publishedMissing([], titles)) {
+      expect(d.text.length).toBeLessThanOrEqual(600);
+      expect(d.text.endsWith(").")).toBe(true);
+    }
+  });
+});
+
+describe("mergeDuplicates", () => {
+  it("makes one item of a quote found in both windows of a split section (Review Focus 1)", () => {
+    const inFirst = item({ section_id: 21, char_start: 29_000, char_end: 29_038 });
+    const inSecond = item({ section_id: 22, char_start: 29_000, char_end: 29_038 });
+    expect(mergeDuplicates([inFirst, inSecond])).toEqual([inFirst]);
+    // another part, or other offsets, is another item
+    expect(mergeDuplicates([inFirst, { ...inSecond, part: "restriction" }])).toHaveLength(2);
+    expect(mergeDuplicates([inFirst, { ...inSecond, char_end: 29_039 }])).toHaveLength(2);
+  });
+});
+
+describe("assembleProfile", () => {
+  const refs = analysisRefs([ELIGIBILITY, BUDGET, MISSION, PRIORITY], PATTERNS);
+  const idOf = (text: string) => refs.items.find((r) => r.text === text)!.id;
+  const built = assembleProfile({
+    extracted: [ELIGIBILITY, BUDGET, MISSION, PRIORITY],
+    unclear: [],
+    patterns: PATTERNS,
+    analysis: [
+      analysis({ text: "Only public bodies can apply.", builds_on: [idOf(ELIGIBILITY.text)] }),
+      analysis({ claim_type: "missing_evidence", part: "budget_rule", text: "The documents read do not say which costs count.", builds_on: [idOf(BUDGET.text), refs.patterns[0]!.id] }),
+    ],
+    documents: ["NOFO 24-580"],
+  });
+
+  it("keeps published and inferred apart: each draft has one origin and its label", () => {
+    const labels = built.items.map((d) => `${d.origin}:${d.claim_type}`);
+    for (const l of labels) expect(["extract:official_requirement", "code:missing_evidence", "code:historical_pattern", "infer:reasonable_analysis", "infer:missing_evidence"]).toContain(l);
+    expect(built.published_count).toBe(4);
+    expect(built.inferred_count).toBe(2);
+    expect(built.items.filter((d) => d.origin === "extract")).toHaveLength(4);
+    expect(built.items.filter((d) => d.origin === "infer")).toHaveLength(2);
+    expect(built.items.map((d) => d.position)).toEqual(built.items.map((_, i) => i));
+    for (const d of built.items.filter((x) => x.origin === "extract")) expect(d).toMatchObject({ builds_on_positions: [], confidence: null });
+    for (const d of built.items.filter((x) => x.origin === "infer")) expect(d).toMatchObject({ section_id: null, quote: null, award_ids: [], support: null });
+  });
+
+  it("writes every pattern as code, labelled historical_pattern, with its template sentence and its whole award set", () => {
+    const patterns = built.items.filter((d) => d.claim_type === "historical_pattern");
+    expect(patterns).toHaveLength(2);
+    for (const [i, d] of patterns.entries()) {
+      expect(d).toMatchObject({ origin: "code", part: "historical_award", text: patternSentence(PATTERNS[i]!.value), award_ids: [7, 8, 9], n: PATTERNS[i]!.value.n, value: PATTERNS[i]!.value });
+    }
+  });
+
+  it("points each analysis at the positions of what it builds on", () => {
+    const [first, second] = built.items.filter((d) => d.origin === "infer");
+    const at = (pred: (d: (typeof built.items)[number]) => boolean) => built.items.find(pred)!.position;
+    expect(first!.builds_on_positions).toEqual([at((d) => d.text === ELIGIBILITY.text)]);
+    expect(second!.builds_on_positions).toEqual([at((d) => d.text === BUDGET.text), at((d) => d.text === refs.patterns[0]!.text)]);
+    expect(first).toMatchObject({ confidence: "medium", claim_type: "reasonable_analysis" });
+  });
+
+  it("says the funder publishes no scoring criteria when no criterion was read", () => {
+    expect(built.items.find((d) => d.part === "criterion")!.text).toBe("This funder publishes no scoring criteria in the documents read (NOFO 24-580).");
+  });
+
+  it("does not say a part is unpublished when its items were found but not confirmed", () => {
+    const out = assembleProfile({
+      extracted: [ELIGIBILITY], patterns: [], analysis: [], documents: ["NOFO"],
+      unclear: [{ part: "criterion", text: "Merit is 40 points.", quote: "Merit review is scored out of 40 points by a panel.", section_id: 10, answer: "unclear" }],
+    });
+    expect(out.items.some((d) => d.part === "criterion")).toBe(false);
+  });
+
+  it("puts mission and priority items on the grant's profile", () => {
+    expect(built.items.find((d) => d.part === "mission")).toMatchObject({ origin: "extract", text: MISSION.text, quote: MISSION.quote, support: "code" });
+    expect(built.items.find((d) => d.part === "priority")).toMatchObject({ origin: "extract", text: PRIORITY.text });
+  });
+
+  it("makes one draft of two items from overlapping windows with the same offsets (Review Focus 1)", () => {
+    const out = assembleProfile({ extracted: [item({ section_id: 21 }), item({ section_id: 22 })], unclear: [], patterns: [], analysis: [], documents: ["NOFO"] });
+    expect(out.items.filter((d) => d.origin === "extract")).toHaveLength(1);
+    expect(out.published_count).toBe(1);
+  });
+
+  it("never drops a published item for a promise word in the funder's own text (carry 4)", () => {
+    const loan = item({ part: "program_purpose", text: "The program offers a loan guarantee.", quote: "The program offers a loan guarantee to rural lenders.", support: "code" });
+    const out = assembleProfile({ extracted: [loan], unclear: [], patterns: [], analysis: [], documents: ["NOFO"] });
+    expect(out.items.find((d) => d.origin === "extract")).toMatchObject({ text: loan.text, quote: loan.quote });
+  });
+});
+
+describe("criteria linked to their parents (carry 2)", () => {
+  const criterion = (quote: string, points: number | null, start: number, end: number, section_id = 30) =>
+    item({ part: "criterion", text: quote, quote, section_id, char_start: start, char_end: end, value: { points, weight_pct: null, parent_item_id: null, scored: true } });
+  const parent = criterion("2. Project design is worth 30 points in total.", 30, 1000, 1047);
+  const subA = criterion("2.a The approach is worth 15 points of these.", 15, 1100, 1146);
+  const subB = criterion("2.b The team is worth 15 points of these here.", 15, 1150, 1197);
+  const other = criterion("3. The budget is worth 20 points in the review.", 20, 1200, 1248);
+  const linked = (extracted: ExtractedItem[]) => assembleProfile({ extracted, unclear: [], patterns: [], analysis: [], documents: ["NOFO"] }).items;
+
+  it("a parent of 30 points with two sub-criteria of 15 each totals 30, not 60", () => {
+    const drafts = linked([parent, subA, subB]);
+    const at = (q: string) => drafts.find((d) => d.quote === q)!;
+    expect((at(subA.quote).value as { parent_item_id: number }).parent_item_id).toBe(at(parent.quote).position);
+    expect((at(subB.quote).value as { parent_item_id: number }).parent_item_id).toBe(at(parent.quote).position);
+    expect((at(parent.quote).value as { parent_item_id: number | null }).parent_item_id).toBeNull();
+    expect(criteriaPoints(drafts)).toBe(30);
+    expect(criteriaPoints(linked([parent, subA, subB, other]))).toBe(50); // 30 + 20: each top-level criterion once
+  });
+
+  it("links a sub-criterion whose quote sits inside its parent's quote", () => {
+    const outer = criterion("Merit review is worth 40 points: the approach is worth 25 points; the team is worth 15 points.", 40, 2000, 2093);
+    const inner = criterion("the approach is worth 25 points", 25, 2033, 2064);
+    const drafts = linked([outer, inner]);
+    expect((drafts[1]!.value as { parent_item_id: number }).parent_item_id).toBe(drafts[0]!.position);
+    expect(criteriaPoints(drafts)).toBe(40);
+  });
+
+  it("never links two criteria to each other", () => {
+    const outer = criterion("2.a The approach covers this: 2. Design is worth 30 points overall.", 30, 4000, 4067);
+    const inner = criterion("2. Design is worth 30 points overall", 30, 4030, 4066);
+    const drafts = linked([outer, inner]);
+    expect((drafts[1]!.value as { parent_item_id: number }).parent_item_id).toBe(drafts[0]!.position); // inside its quote
+    expect((drafts[0]!.value as { parent_item_id: number | null }).parent_item_id).toBeNull(); // "2" is inside "2.a" here, so not its parent
+  });
+
+  it("leaves the link null and sums nothing when code cannot tell the parent", () => {
+    const drafts = linked([subA, other]); // "2.a" with no "2" read
+    expect((drafts[0]!.value as { parent_item_id: number | null }).parent_item_id).toBeNull();
+    expect(criteriaPoints(drafts)).toBeNull();
+    // a parent in another section is not linked either
+    const apart = linked([parent, criterion(subA.quote, 15, 1100, 1146, 31)]);
+    expect((apart[1]!.value as { parent_item_id: number | null }).parent_item_id).toBeNull();
+    expect(criteriaPoints(apart)).toBeNull();
+  });
+
+  it("links reviewer guidance to the criterion its numbering names", () => {
+    const guidance = item({ part: "reviewer_guidance", text: "Reviewers read the plan.", quote: "2. Reviewers will read the design plan closely.", section_id: 30, char_start: 3000, char_end: 3047, value: { criterion_item_id: null }, support: "code" });
+    const drafts = linked([parent, guidance]);
+    expect((drafts[1]!.value as { criterion_item_id: number }).criterion_item_id).toBe(drafts[0]!.position);
+  });
+});

@@ -1,0 +1,232 @@
+// Phase 3 Task 24 (spec §4.4, §6.4, §8.1, §8.2, §9.5; task-24-carries.md): one version of a grant's research profile, assembled from the
+// sections' kept extract items, the award patterns code computed and the model's analysis once checked. Published, computed and inferred
+// statements never share a draft. Patterns and "publishes no X" sentences are written here by code; the analysis may only build on items and
+// patterns by id, and an analysis that breaks a rule of §6.4 is dropped and counted, never relabelled. Pure.
+import type { ComputedPattern } from "@/lib/grants/awards/patterns";
+import type { ExtractedItem, UnclearItem } from "@/lib/grants/jobs/extract-section";
+import { canonicalJson } from "./cache-key";
+import { bannedWords, type ClaimType, hasNumberOrNumberWord, type InferItem, numbersOf, numberWordsOf, PREFERENCE_WORDS, type ProfilePart } from "./claims";
+import { fold, sha256Hex } from "./split";
+
+/** One statement as grant_profile_save takes it. builds_on_positions and a value's parent_item_id or criterion_item_id name other drafts by position; the save stores ids. */
+export type ProfileItemDraft = {
+  position: number;
+  origin: "extract" | "code" | "infer";
+  part: ProfilePart;
+  claim_type: ClaimType;
+  text: string;
+  value: unknown | null;
+  section_id: number | null;
+  quote: string | null;
+  char_start: number | null;
+  char_end: number | null;
+  page: number | null;
+  occurrences: number | null;
+  support: "code" | "code_model" | null;
+  award_ids: number[];
+  n: number | null;
+  builds_on_positions: number[];
+  confidence: "low" | "medium" | "high" | null;
+};
+type Draft = Omit<ProfileItemDraft, "position">;
+const blank = (): Omit<Draft, "origin" | "part" | "claim_type" | "text"> => ({
+  value: null, section_id: null, quote: null, char_start: null, char_end: null, page: null, occurrences: null, support: null, award_ids: [], n: null,
+  builds_on_positions: [], confidence: null,
+});
+
+// The parts a funder states in its own words (spec §8.1). historical_award is computed (§9.5); ai_use_rule is its own approved record (§4.4.1).
+const PUBLISHED_PARTS: Partial<Record<ProfilePart, string>> = {
+  mission: "mission statement",
+  priority: "stated priorities",
+  program_purpose: "statement of the program's purpose",
+  eligibility: "eligibility rules",
+  application_instruction: "application instructions",
+  submission_rule: "submission rules",
+  restriction: "restrictions",
+  criterion: "scoring criteria",
+  budget_rule: "budget rules",
+  reviewer_guidance: "reviewer guidance",
+  outcome_information: "outcome information",
+};
+const TEXT_MAX = 600;
+const TITLE_MAX = 120;
+
+/** "This funder publishes no <part> in the documents read (<titles>).", the titles cut so the sentence fits its 600 characters. */
+function missingSentence(noun: string, documents: readonly string[]): string {
+  const head = `This funder publishes no ${noun} in the documents read (`;
+  const room = TEXT_MAX - head.length - ").".length - ` and ${documents.length} more`.length;
+  const titles = documents.map((t) => (t.length > TITLE_MAX ? `${t.slice(0, TITLE_MAX - 1)}…` : t));
+  const kept: string[] = [];
+  for (const t of titles) {
+    if ([...kept, t].join(", ").length > room) break;
+    kept.push(t);
+  }
+  const rest = titles.length - kept.length;
+  return `${head}${kept.join(", ")}${rest ? ` and ${rest} more` : ""}).`;
+}
+
+/** One code missing_evidence item for each part the documents read publish nothing for (spec §8.1); positions are their order here. */
+export function publishedMissing(extracted: readonly ExtractedItem[], documents: readonly string[]): ProfileItemDraft[] {
+  const found = new Set(extracted.map((i) => i.part));
+  return Object.entries(PUBLISHED_PARTS)
+    .filter(([part]) => !found.has(part as ProfilePart))
+    .map(([part, noun], position) => ({ ...blank(), position, origin: "code", part: part as ProfilePart, claim_type: "missing_evidence", text: missingSentence(noun!, documents) }));
+}
+
+/**
+ * A quote in the 1,500-character overlap of two windows of one section is read in both (Review Focus 1): items with the same part, the same
+ * offsets and the same quote are one, the first kept. The quote is in the key too, so items of two documents that share offsets stay apart.
+ */
+export function mergeDuplicates(items: readonly ExtractedItem[]): ExtractedItem[] {
+  const seen = new Set<string>();
+  return items.filter((i) => {
+    const key = canonicalJson([i.part, i.char_start, i.char_end, fold(i.quote)]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------- criteria and their parents (carry 2)
+
+// The heading numbering a quote opens with, as its parts: "2", "2.a", "2(a)", "2.1", after an optional "Criterion" or "Factor".
+const LABEL = /^(?:(?:criterion|factor)\s+)?(\d+(?:\.\d+)*(?:\.?[a-z](?![a-z])|\([a-z0-9]{1,3}\))*)/;
+function labelOf(quote: string): string[] | null {
+  const m = fold(quote).match(LABEL);
+  return m ? m[1]!.split(/[.()]+/).filter(Boolean) : null;
+}
+
+/**
+ * Each value with its link set by code where the published text makes it plain, as a position in `published` (the model never sets one): a
+ * sub-criterion's parent is the innermost criterion of its section whose quote holds its quote, or the one its numbering names ("2" for
+ * "2.a"); reviewer guidance's criterion is one whose quote holds it, or whose numbering it opens with. Otherwise the link stays as it is (null).
+ */
+function linkedValues(published: readonly ExtractedItem[]): unknown[] {
+  return published.map((item, self) => {
+    if (item.part !== "criterion" && item.part !== "reviewer_guidance") return item.value;
+    const candidates = published.flatMap((c, at) => (at !== self && c.part === "criterion" && c.section_id === item.section_id ? [{ c, at }] : []));
+    const span = (x: ExtractedItem) => x.char_end - x.char_start;
+    const holding = candidates
+      .filter(({ c }) => c.char_start <= item.char_start && item.char_end <= c.char_end && span(c) > span(item))
+      .sort((a, b) => span(a.c) - span(b.c))[0];
+    const label = labelOf(item.quote);
+    const wanted = (item.part === "criterion" ? label?.slice(0, -1) : label)?.join(".");
+    // never one inside its own quote, so no two criteria name each other
+    const inside = (c: ExtractedItem) => item.char_start <= c.char_start && c.char_end <= item.char_end;
+    const named = wanted ? candidates.find(({ c }) => !inside(c) && labelOf(c.quote)?.join(".") === wanted) : undefined;
+    const parent = holding ?? named;
+    if (!parent) return item.value;
+    const key = item.part === "criterion" ? "parent_item_id" : "criterion_item_id";
+    if (item.value !== null && typeof item.value === "object") return { ...item.value, [key]: parent.at };
+    return item.part === "reviewer_guidance" ? { criterion_item_id: parent.at } : item.value; // a criterion whose value was cleared keeps none
+  });
+}
+
+type CriterionValue = { points?: number | null; parent_item_id?: number | null };
+/**
+ * The published points of the profile's criteria, each counted once: the criteria with no parent. Null when a criterion numbered as a
+ * sub-criterion ("2.a") states points but its parent could not be told, since they may already be inside another criterion's.
+ */
+export function criteriaPoints(items: readonly ProfileItemDraft[]): number | null {
+  const criteria = items.filter((d) => d.origin === "extract" && d.part === "criterion");
+  const v = (d: ProfileItemDraft) => (d.value ?? {}) as CriterionValue;
+  const top = criteria.filter((d) => v(d).parent_item_id == null);
+  if (top.some((d) => typeof v(d).points === "number" && (labelOf(d.quote ?? "")?.length ?? 0) > 1)) return null;
+  return top.reduce((sum, d) => sum + (v(d).points ?? 0), 0);
+}
+
+// ---------------------------------------------------------------- the analysis (spec §6.4)
+
+export type AnalysisContext = {
+  ids: ReadonlySet<number>;
+  analysisIds: ReadonlySet<number>;
+  patternIds: ReadonlySet<number>;
+  requirementIds: ReadonlySet<number>;
+  /** each id's numbers and number words, as numbersOf and numberWordsOf read its text */
+  numbers: ReadonlyMap<number, ReadonlySet<string>>;
+};
+
+const PREFERENCE = new RegExp(`\\b(?:${PREFERENCE_WORDS.join("|")})\\b`, "i");
+
+/** The analysis that stands: each id it builds on exists and one is not itself analysis; no promise, odds or award wording; on a pattern, no number at all; a preference only with an official requirement cited; every number in what it cites. */
+export function checkAnalysis(items: readonly InferItem[], ctx: AnalysisContext): { kept: InferItem[]; dropped: number } {
+  const kept = items.filter((item) => {
+    const refs = [...new Set(item.builds_on)];
+    if (refs.length === 0 || refs.some((id) => !ctx.ids.has(id)) || refs.every((id) => ctx.analysisIds.has(id))) return false;
+    if (bannedWords(item.text) !== null) return false;
+    const said = [...numbersOf(item.text), ...numberWordsOf(item.text)];
+    if (refs.some((id) => ctx.patternIds.has(id)) && (hasNumberOrNumberWord(item.text) || said.length > 0)) return false;
+    if (PREFERENCE.test(item.text) && !refs.some((id) => ctx.requirementIds.has(id))) return false;
+    const cited = new Set(refs.flatMap((id) => [...(ctx.numbers.get(id) ?? [])]));
+    return said.every((n) => cited.has(n));
+  });
+  return { kept, dropped: items.length - kept.length };
+}
+
+type Ref = { id: number; index: number; text: string; hash: string };
+// a pattern sentence is code's own: checked like any sentence we write (carry 4); the templates never trip it
+const spoken = (patterns: readonly ComputedPattern[]) => patterns.filter((p) => bannedWords(p.text) === null);
+
+/**
+ * The ids the analysis step reads and cites (carry 3): the published items (merged as assembleProfile merges them) numbered 1 to N, then the
+ * patterns N + 1 onwards, so an item id never equals a pattern id. Each list is numbered in the order of its hashes (what the model reads:
+ * part and text, a pattern's sentence), so the inputs of one cache key always get the same ids. `index` is the place in the merged list.
+ */
+export function analysisRefs(extracted: readonly ExtractedItem[], patterns: readonly ComputedPattern[]): { items: (Ref & { part: ProfilePart })[]; patterns: Ref[]; context: AnalysisContext } {
+  const byHash = <T extends { hash: string; index: number }>(list: T[]) => list.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : a.index - b.index));
+  const items = byHash(mergeDuplicates(extracted).map((i, index) => ({ index, part: i.part, text: i.text, hash: sha256Hex(canonicalJson([i.part, i.text])) })))
+    .map((r, i) => ({ ...r, id: i + 1 }));
+  const pats = byHash(spoken(patterns).map((p, index) => ({ index, text: p.text, hash: sha256Hex(p.text) }))).map((r, i) => ({ ...r, id: items.length + i + 1 }));
+  const all = [...items, ...pats];
+  return {
+    items,
+    patterns: pats,
+    context: {
+      ids: new Set(all.map((r) => r.id)),
+      analysisIds: new Set(),
+      patternIds: new Set(pats.map((r) => r.id)),
+      requirementIds: new Set(items.map((r) => r.id)),
+      numbers: new Map(all.map((r) => [r.id, new Set([...numbersOf(r.text), ...numberWordsOf(r.text)])])),
+    },
+  };
+}
+
+// ---------------------------------------------------------------- the profile
+
+/**
+ * The drafts of one version, in this order: the published items (merged, criteria linked), one "publishes no X" item for each part with
+ * nothing published (a part whose items the support check did not confirm is not called unpublished), the patterns, then the analysis
+ * (checked by checkAnalysis, its ids those of analysisRefs over the same inputs) pointed at the positions it builds on.
+ */
+export function assembleProfile(input: {
+  extracted: readonly ExtractedItem[];
+  unclear: readonly UnclearItem[];
+  patterns: readonly ComputedPattern[];
+  analysis: readonly InferItem[];
+  documents: readonly string[];
+}): { items: ProfileItemDraft[]; published_count: number; inferred_count: number } {
+  const published = mergeDuplicates(input.extracted);
+  const values = linkedValues(published);
+  const unclearParts = new Set(input.unclear.map((u) => u.part));
+  const missing: Draft[] = publishedMissing(published, input.documents).filter((d) => !unclearParts.has(d.part));
+  const patterns = spoken(input.patterns);
+  const refs = analysisRefs(input.extracted, input.patterns);
+  const positionOf = new Map<number, number>([
+    ...refs.items.map((r): [number, number] => [r.id, r.index]),
+    ...refs.patterns.map((r): [number, number] => [r.id, published.length + missing.length + r.index]),
+  ]);
+  const inferred = input.analysis.flatMap((a): Draft[] => {
+    const on = [...new Set(a.builds_on.flatMap((id) => positionOf.get(id) ?? []))];
+    return on.length ? [{ ...blank(), origin: "infer", part: a.part, claim_type: a.claim_type, text: a.text, builds_on_positions: on, confidence: a.confidence }] : [];
+  });
+  const drafts: Draft[] = [
+    ...published.map((i, at): Draft => ({
+      ...blank(), origin: "extract", part: i.part, claim_type: "official_requirement", text: i.text, value: values[at] ?? null, section_id: i.section_id,
+      quote: i.quote, char_start: i.char_start, char_end: i.char_end, page: i.page, occurrences: i.occurrences, support: i.support,
+    })),
+    ...missing,
+    ...patterns.map((p): Draft => ({ ...blank(), origin: "code", part: "historical_award", claim_type: "historical_pattern", text: p.text, value: p.value, award_ids: p.award_ids, n: p.value.n })),
+    ...inferred,
+  ];
+  return { items: drafts.map((d, position) => ({ ...d, position })), published_count: published.length, inferred_count: inferred.length };
+}

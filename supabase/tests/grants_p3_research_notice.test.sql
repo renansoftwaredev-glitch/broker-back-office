@@ -49,7 +49,7 @@ reset role;
 select is((select array_agg(user_id::text order by user_id) from pg_temp.notices()),
   array['11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222'], 'its owners and admins are told, the staff member is not');
 select is((select distinct text from pg_temp.notices()),
-  'Research on Rural Water Pilot paused: its next step may use up to $1.50 of AI, which would pass this client account''s monthly AI limit. An owner or admin can raise it in Settings.',
+  'Research on Rural Water Pilot paused: its next step may use up to $1.50 of AI, which would pass this client account''s monthly AI limit. Raise the limit, then start the research again.',
   'with the grant and the reserve figure');
 select is((select distinct link from pg_temp.notices()), '/clients/' || (select id from clients where name = 'FA') || '/settings/connections', 'and the limit setting as the link');
 
@@ -66,7 +66,7 @@ select pg_temp.run('cap_reached', '{}'::jsonb);
 reset role;
 select is((select array_agg(repeats) from pg_temp.notices()), array[2, 2], 'a stop on a later day updates the same notice');
 select is((select distinct text from pg_temp.notices()),
-  'Research on Rural Water Pilot paused: this client account has reached its monthly AI limit. An owner or admin can raise it in Settings.',
+  'Research on Rural Water Pilot paused: this client account has reached its monthly AI limit. Raise the limit, then start the research again.',
   'with no reserve figure, the limit''s own words');
 
 select * from finish();
