@@ -27,7 +27,7 @@ Every task's requirements include this section. An implementer sees only this se
 - **Fixtures.** Fixture packets live in `tests/fixtures/grants/writer/packets/`, carry `"fixture": true` and the label "TEST DATA: hand-written stand-in for a Phase 3 packet", use negative ids, and are never imported from `src/app` or `src/lib/actions`.
 
 **Step conventions**
-- Run commands: unit `npx vitest run <file>`; database `npm run test:db -- <file>`; integration `npm run test:int -- <file> --maxWorkers=2`; e2e `npx playwright test <file> --workers=1`. Only full e2e runs take the lock (ruling R0-e).
+- Run commands (typecheck as `NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck`, ruling S1-b): unit `npx vitest run <file>`; database `npm run test:db -- <file>`; integration `npm run test:int -- <file> --maxWorkers=2`; e2e `npx playwright test <file> --workers=1`. Only full e2e runs take the lock (ruling R0-e).
 - **Gate commands:** `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:int -- --maxWorkers=2`, `npm run test:db`, `npm run test:e2e -- --workers=2` (lock held), and from Task 28 `npm run eval:grants`. Known baselines that may fail: 2 unit demo-safety tests (P5) and pgTAP `funding_f1_hq` #47 (P6).
 - "FAIL" means the new assertions fail for the stated reason. "PASS" means the file passes and `npm run typecheck` and `npm run lint` are clean.
 - "Commit" means: `git add` each path in the task's Files by name (plus `src/lib/database.types.ts` after a migration), then `git commit -m "<message given>"`.
