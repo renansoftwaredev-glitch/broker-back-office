@@ -221,7 +221,8 @@ select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('need
   'a finding citing a requirement that does not exist is refused (23503)');
 select throws_ok($$select grant_check_save(pg_temp.id('appX'), pg_temp.chk('needs_verification', now(),
     jsonb_build_object('findings', jsonb_build_array(jsonb_build_object('requirement_id', null, 'kind', 'for_profit', 'outcome', 'met',
-      'severity', 'hard', 'requirement_text', 'x', 'citation_url', 'https://grants.gov/x', 'explanation', 'x', 'fact_id', pg_temp.id('fy1'))))))$$,
+      'severity', 'hard', 'requirement_text', 'x', 'citation_url', 'https://grants.gov/x', 'explanation', 'x', 'fact_id', pg_temp.id('fy1'))))));
+    set constraints all immediate$$, -- Task 23b: the key is checked at commit
   '23503', null, 'a finding citing another workspace''s fact is refused (R1)');
 select throws_ok($$select grant_check_save(999999999, pg_temp.chk('eligible', now()))$$, '22023', 'application not found', 'no such application');
 -- the first check: needs verification, an hour ago
@@ -584,7 +585,8 @@ select is((select (after ->> 'application_id')::bigint from audit_log where acti
   pg_temp.id('appX'), 'the assignment''s audit names the application');
 
 -- M-8: a record with applications is never deleted first (no product path deletes one; a stage policy must not silently stop applying)
-select throws_ok($$delete from grant_opportunities where id = pg_temp.id('open')$$, '23503', null, 'a record with applications cannot be deleted');
+select throws_ok($$delete from grant_opportunities where id = pg_temp.id('open'); set constraints all immediate$$, '23503', null, -- Task 23b: at commit
+  'a record with applications cannot be deleted');
 
 -- ---------------------------------------------------------------- the 13 stages of DIR §14 (ruling T20-a)
 
