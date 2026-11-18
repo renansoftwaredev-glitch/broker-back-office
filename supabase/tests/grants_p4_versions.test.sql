@@ -37,7 +37,8 @@ create temp table counts_t as select $counts$[
     { "name": "a no-break space and a zero-width space split words", "paragraphs": [["one\u00a0two\u200bthree"]], "words": 3, "characters": 13 },
     { "name": "ideographic numerals are numbers", "paragraphs": [["〇 and 二〇二三 and 〡〢"]], "words": 5, "characters": 17 },
     { "name": "an underscore and a curly apostrophe split words", "paragraphs": [["snake_case and it’s"]], "words": 5, "characters": 19 },
-    { "name": "a point between a letter and a digit", "paragraphs": [["Item a.5 and 5.a and 1.2.3."]], "words": 7, "characters": 27 }
+    { "name": "a point between a letter and a digit", "paragraphs": [["Item a.5 and 5.a and 1.2.3."]], "words": 7, "characters": 27 },
+    { "name": "full-width and Arabic-Indic digits are numbers, joined by a point; no-break spaces split words", "paragraphs": [["Totals １２ and ١٢ and １.５\u00a0per\u00a0site."]], "words": 8, "characters": 34 }
   ]$counts$::jsonb as j;
 create temp table chk as select $check${"refs": [
   {"key":"fact:-101","kind":"fact","claimType":"verified_fact","label":"Clients served","usableFor":"fact","text":"Clients served in 2023\nSpringfield Food Bank served 1,020 clients in 2023."},
@@ -58,6 +59,7 @@ create temp table chk as select $check${"refs": [
   {"name":"a quote longer than its item's max_quote_words","sentences":[{"id":1,"text":"The guidance says \"Reviewers look for a clear plan to reach rural families in every county served.\"","kind":"fact","cites":["section:-401"]}],"fails":[{"sentenceId":1,"rules":["quote_too_long"]}]},
   {"name":"a quote within its item's max_quote_words","sentences":[{"id":1,"text":"Reviewers look for “a clear plan to reach rural families”.","kind":"fact","cites":["section:-401"]}],"fails":[]},
   {"name":"a quote from a link_only item","sentences":[{"id":1,"text":"The state page asks for \"a plan\".","kind":"fact","cites":["fact:-101","section:-402"]}],"fails":[{"sentenceId":1,"rules":["link_only_quoted"]}]},
+  {"name":"quotes whose words no-break spaces join, one over and one within its limit (a full-width number in it)","sentences":[{"id":1,"text":"The guidance says \"Reviewers\u00a0look\u00a0for\u00a0a\u00a0clear\u00a0plan\u00a0to\u00a0reach\u00a0rural\u00a0families.\"","kind":"fact","cites":["section:-401"]},{"id":2,"text":"Reviewers look for “a\u00a0clear\u00a0plan\u00a0in\u00a0１２\u00a0counties”.","kind":"fact","cites":["section:-401"]}],"fails":[{"sentenceId":1,"rules":["quote_too_long"]}]},
   {"name":"a gap naming two needs","sentences":[{"id":1,"text":"Information needed: the staff count and the audit.","kind":"gap","cites":[],"gap":{"factKey":"employees","docKind":"financial_statement"}}],"fails":[{"sentenceId":1,"rules":["gap_shape"]}]},
   {"name":"a gap naming one need","sentences":[{"id":1,"text":"Information needed: the number of staff.","kind":"gap","cites":[],"gap":{"factKey":"employees"}}],"fails":[]},
   {"name":"a gap naming an unknown fact","sentences":[{"id":1,"text":"Information needed: the founding story.","kind":"gap","cites":[],"gap":{"factKey":"founding_story"}}],"fails":[{"sentenceId":1,"rules":["gap_shape"]}]},
@@ -223,10 +225,10 @@ select is((select array_agg(p.proname::text order by p.proname) from pg_proc p j
            where n.nspname = 'private' and p.proname in ('grant_writer_banned', 'grant_writer_counts', 'grant_writer_body_valid', 'grant_writer_gap_ok',
                                                          'grant_writer_body_form_ok', 'grant_writer_quote_limit', 'grant_writer_limit', 'grant_utf16_length',
                                                          'grant_section_versions_kept', 'grant_writer_fact_keys', 'grant_writer_doc_kinds',
-                                                         'grant_writer_banned_refuse', 'grant_writer_request_reach')
+                                                         'grant_writer_banned_refuse', 'grant_writer_request_reach', 'grant_js_space', 'grant_js_number')
              and not (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
                       or has_function_privilege('service_role', p.oid, 'execute'))),
-  array['grant_section_versions_kept', 'grant_utf16_length', 'grant_writer_banned', 'grant_writer_banned_refuse', 'grant_writer_body_form_ok',
+  array['grant_js_number', 'grant_js_space', 'grant_section_versions_kept', 'grant_utf16_length', 'grant_writer_banned', 'grant_writer_banned_refuse', 'grant_writer_body_form_ok',
         'grant_writer_body_valid', 'grant_writer_counts', 'grant_writer_doc_kinds', 'grant_writer_fact_keys', 'grant_writer_gap_ok',
         'grant_writer_limit', 'grant_writer_quote_limit', 'grant_writer_request_reach']::text[],
   'the SQL helpers exist and no API role calls them');

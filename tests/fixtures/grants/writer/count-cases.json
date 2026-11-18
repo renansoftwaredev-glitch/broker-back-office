@@ -19,6 +19,7 @@
     { "name": "a no-break space and a zero-width space split words", "paragraphs": [["one\u00a0two\u200bthree"]], "words": 3, "characters": 13 },
     { "name": "ideographic numerals are numbers", "paragraphs": [["〇 and 二〇二三 and 〡〢"]], "words": 5, "characters": 17 },
     { "name": "an underscore and a curly apostrophe split words", "paragraphs": [["snake_case and it’s"]], "words": 5, "characters": 19 },
-    { "name": "a point between a letter and a digit", "paragraphs": [["Item a.5 and 5.a and 1.2.3."]], "words": 7, "characters": 27 }
+    { "name": "a point between a letter and a digit", "paragraphs": [["Item a.5 and 5.a and 1.2.3."]], "words": 7, "characters": 27 },
+    { "name": "full-width and Arabic-Indic digits are numbers, joined by a point; no-break spaces split words", "paragraphs": [["Totals １２ and ١٢ and １.５\u00a0per\u00a0site."]], "words": 8, "characters": 34 }
   ]
 }

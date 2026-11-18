@@ -21,10 +21,19 @@ as $$
   select char_length(p) + (select count(*)::int from regexp_matches(p, '[\U00010000-\U0010FFFF]', 'g'))
 $$;
 
+-- Fix round 1: JavaScript's \p{N} (Unicode General_Category N, as the Node of this build has it) as code-point ranges for a bracket
+-- expression, generated from Node; tests/unit/grants/writer/sql-twins.test.ts generates it again and compares.
+create function private.grant_js_number() returns text
+language sql immutable set search_path = ''
+as $$
+  select '\u0030-\u0039\u00B2-\u00B3\u00B9\u00BC-\u00BE\u0660-\u0669\u06F0-\u06F9\u07C0-\u07C9\u0966-\u096F\u09E6-\u09EF\u09F4-\u09F9\u0A66-\u0A6F\u0AE6-\u0AEF\u0B66-\u0B6F\u0B72-\u0B77\u0BE6-\u0BF2\u0C66-\u0C6F\u0C78-\u0C7E\u0CE6-\u0CEF\u0D58-\u0D5E\u0D66-\u0D78\u0DE6-\u0DEF\u0E50-\u0E59\u0ED0-\u0ED9\u0F20-\u0F33\u1040-\u1049\u1090-\u1099\u1369-\u137C\u16EE-\u16F0\u17E0-\u17E9\u17F0-\u17F9\u1810-\u1819\u1946-\u194F\u19D0-\u19DA\u1A80-\u1A89\u1A90-\u1A99\u1B50-\u1B59\u1BB0-\u1BB9\u1C40-\u1C49\u1C50-\u1C59\u2070\u2074-\u2079\u2080-\u2089\u2150-\u2182\u2185-\u2189\u2460-\u249B\u24EA-\u24FF\u2776-\u2793\u2CFD\u3007\u3021-\u3029\u3038-\u303A\u3192-\u3195\u3220-\u3229\u3248-\u324F\u3251-\u325F\u3280-\u3289\u32B1-\u32BF\uA620-\uA629\uA6E6-\uA6EF\uA830-\uA835\uA8D0-\uA8D9\uA900-\uA909\uA9D0-\uA9D9\uA9F0-\uA9F9\uAA50-\uAA59\uABF0-\uABF9\uFF10-\uFF19\U00010107-\U00010133\U00010140-\U00010178\U0001018A-\U0001018B\U000102E1-\U000102FB\U00010320-\U00010323\U00010341\U0001034A\U000103D1-\U000103D5\U000104A0-\U000104A9\U00010858-\U0001085F\U00010879-\U0001087F\U000108A7-\U000108AF\U000108FB-\U000108FF\U00010916-\U0001091B\U000109BC-\U000109BD\U000109C0-\U000109CF\U000109D2-\U000109FF\U00010A40-\U00010A48\U00010A7D-\U00010A7E\U00010A9D-\U00010A9F\U00010AEB-\U00010AEF\U00010B58-\U00010B5F\U00010B78-\U00010B7F\U00010BA9-\U00010BAF\U00010CFA-\U00010CFF\U00010D30-\U00010D39\U00010D40-\U00010D49\U00010E60-\U00010E7E\U00010F1D-\U00010F26\U00010F51-\U00010F54\U00010FC5-\U00010FCB\U00011052-\U0001106F\U000110F0-\U000110F9\U00011136-\U0001113F\U000111D0-\U000111D9\U000111E1-\U000111F4\U000112F0-\U000112F9\U00011450-\U00011459\U000114D0-\U000114D9\U00011650-\U00011659\U000116C0-\U000116C9\U000116D0-\U000116E3\U00011730-\U0001173B\U000118E0-\U000118F2\U00011950-\U00011959\U00011BF0-\U00011BF9\U00011C50-\U00011C6C\U00011D50-\U00011D59\U00011DA0-\U00011DA9\U00011DE0-\U00011DE9\U00011F50-\U00011F59\U00011FC0-\U00011FD4\U00012400-\U0001246E\U00016130-\U00016139\U00016A60-\U00016A69\U00016AC0-\U00016AC9\U00016B50-\U00016B59\U00016B5B-\U00016B61\U00016D70-\U00016D79\U00016E80-\U00016E96\U00016FF4-\U00016FF6\U0001CCF0-\U0001CCF9\U0001D2C0-\U0001D2D3\U0001D2E0-\U0001D2F3\U0001D360-\U0001D378\U0001D7CE-\U0001D7FF\U0001E140-\U0001E149\U0001E2F0-\U0001E2F9\U0001E4F0-\U0001E4F9\U0001E5F1-\U0001E5FA\U0001E8C7-\U0001E8CF\U0001E950-\U0001E959\U0001EC71-\U0001ECAB\U0001ECAD-\U0001ECAF\U0001ECB1-\U0001ECB4\U0001ED01-\U0001ED2D\U0001ED2F-\U0001ED3D\U0001F100-\U0001F10C\U0001FBF0-\U0001FBF9'::text
+$$;
+
 -- A body's counts, as counts (src/lib/grants/writer/draft/counts.ts): the text is a paragraph's sentences joined by one space,
 -- paragraphs by one newline; a word is a run of letters or numbers, numbers joined by a point or comma staying one word; characters are
--- code points. The database's letters and digits plus the numbers below are \p{L} and \p{N}. shortcut: a number of a rarer script that is
--- neither a digit nor listed here (Ethiopic, Aegean, ...) splits a word here but not in counts.ts; add its range if such text comes up.
+-- code points. \p{N} is private.grant_js_number, written out (fix round 1), so numbers never follow the database's locale provider;
+-- \p{L} is [[:alpha:]], which is \p{L} under ICU (this stack). shortcut: on a libc database [[:alpha:]] may also take some marks; generate
+-- \p{L} as grant_js_number is generated if such a database ever runs the writer.
 create function private.grant_writer_counts(p_body jsonb) returns table (words int, characters int)
 language sql immutable set search_path = ''
 as $$
@@ -34,7 +43,7 @@ as $$
     from jsonb_array_elements(case when jsonb_typeof(p_body -> 'paragraphs') = 'array' then p_body -> 'paragraphs' else '[]' end) with ordinality p (v, n)
   )
   select (select count(*)::int
-          from regexp_matches(t.text, '[[:alpha:][:digit:]¹²³¼½¾⁰⁴-⁹₀-₉⅐-↉①-⒛⓪-⓿❶-➓〇〡-〩〸-〺]+(?:[.,][[:digit:]¹²³¼½¾⁰⁴-⁹₀-₉⅐-↉①-⒛⓪-⓿❶-➓〇〡-〩〸-〺]+)*', 'g')),
+          from regexp_matches(t.text, '[[:alpha:]' || private.grant_js_number() || ']+(?:[.,][' || private.grant_js_number() || ']+)*', 'g')),
          char_length(t.text)
   from t
 $$;
@@ -81,7 +90,7 @@ begin
     return false;
   end if;
   v := p_gap ->> 'other';
-  return regexp_replace(v, '[[:space:]\uFEFF]', '', 'g') <> '' and private.grant_utf16_length(v) <= 500 and private.grant_writer_banned(v) is null
+  return regexp_replace(v, '[' || private.grant_js_space() || ']', '', 'g') <> '' and private.grant_utf16_length(v) <= 500 and private.grant_writer_banned(v) is null
     and private.sensitive_kind(v) is null and v !~ '(?<![A-Za-z0-9_])[0-9]{2}[- ][0-9]{7}(?![A-Za-z0-9_])';
 end;
 $$;
@@ -150,7 +159,7 @@ begin
       end if;
       v_id := (v_s ->> 'id')::numeric;
       if v_id < 1 or v_id > 9007199254740991 or v_id <> trunc(v_id)
-         or private.grant_utf16_length(v_s ->> 'text') > 1200 or regexp_replace(v_s ->> 'text', '[[:space:]\uFEFF]', '', 'g') = ''
+         or private.grant_utf16_length(v_s ->> 'text') > 1200 or regexp_replace(v_s ->> 'text', '[' || private.grant_js_space() || ']', '', 'g') = ''
          or v_s ->> 'kind' not in ('fact', 'plan', 'framing', 'gap')
          or jsonb_array_length(v_s -> 'cites') > 30
          or exists (select 1 from jsonb_array_elements(v_s -> 'cites') c where jsonb_typeof(c) <> 'string' or c #>> '{}' !~ '^[a-z]+:-?[0-9]{1,19}$')
@@ -227,7 +236,7 @@ begin
              'The quote is longer than its source allows: ' || string_agg(c.key || ' (at most ' || c.max_words || ' words)', ', ' order by c.n) || '.'
       from c where c.max_words > 0
         and exists (select 1 from q where q.pos = c.pos
-                    and cardinality(array_remove(regexp_split_to_array(q.quote, '[[:space:]\uFEFF]+'), '')) > c.max_words)
+                    and cardinality(array_remove(regexp_split_to_array(q.quote, '[' || private.grant_js_space() || ']+'), '')) > c.max_words)
       group by c.pos
       union all
       select c.pos, 8, 'link_only_quoted', 'This source may be linked but never quoted: ' || string_agg(c.key, ', ' order by c.n) || '.'
@@ -584,7 +593,7 @@ begin
 end;
 $$;
 
-revoke execute on function private.grant_utf16_length(text), private.grant_writer_counts(jsonb), private.grant_writer_fact_keys(),
+revoke execute on function private.grant_utf16_length(text), private.grant_js_number(), private.grant_writer_counts(jsonb), private.grant_writer_fact_keys(),
   private.grant_writer_doc_kinds(), private.grant_writer_gap_ok(jsonb), private.grant_writer_quote_limit(jsonb, text),
   private.grant_writer_body_form_ok(jsonb), private.grant_writer_body_valid(jsonb, bigint, bigint), private.grant_section_versions_kept(),
   private.grant_writer_request_reach(bigint)

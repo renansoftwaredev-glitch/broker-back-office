@@ -138,6 +138,15 @@ begin
 end;
 $$;
 
+-- Task 9 fix round 1: JavaScript's \s (WhiteSpace and LineTerminator) as code-point ranges for a bracket expression, so a twin of
+-- split(/\s+/), trim() or /\S/ does not follow the database's locale provider as [[:space:]] does. tests/unit/grants/writer/sql-twins.test.ts
+-- checks it equals \s.
+create function private.grant_js_space() returns text
+language sql immutable set search_path = ''
+as $$
+  select '\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028-\u2029\u202F\u205F\u3000\uFEFF'::text
+$$;
+
 -- Task 9 (T7-c): the limit the input's item:<id> submission rule states, as limitOf (src/lib/grants/writer/plan/skeleton.ts) reads it:
 -- {kind, value} for a page_limit (pages) or a word_limit whose unit is words or characters, with a whole number of at least 1; null for
 -- any other key, kind, unit or number.
@@ -150,7 +159,7 @@ as $$
   from (select r.v -> 'value' as v,
                case when r.v #>> '{value,kind}' = 'page_limit' then 'pages'
                     when r.v #>> '{value,kind}' = 'word_limit' then
-                      case regexp_replace(lower(btrim(regexp_replace(coalesce(r.v #>> '{value,unit}', ''), '\s+', ' ', 'g'))), 's$', '')
+                      case regexp_replace(lower(btrim(regexp_replace(coalesce(r.v #>> '{value,unit}', ''), '[' || private.grant_js_space() || ']+', ' ', 'g'))), 's$', '')
                         when 'word' then 'words' when 'character' then 'characters' end end as kind
         from public.grant_writer_inputs i,
           jsonb_array_elements(case when jsonb_typeof(i.packet #> '{packet,requirements,submission}') = 'array'
@@ -271,7 +280,8 @@ as $$
     'unplaced', (select p.plan_unplaced from public.grant_proposals p where p.id = p_proposal_id))), 'UTF8')), 'hex');
 $$;
 
-revoke execute on function private.grant_writer_banned(text), private.grant_writer_banned_refuse(text[]), private.grant_writer_limit(bigint, text),
+revoke execute on function private.grant_writer_banned(text), private.grant_writer_banned_refuse(text[]), private.grant_js_space(),
+  private.grant_writer_limit(bigint, text),
   private.grant_plan_refs_require(bigint, text[]), private.grant_json_texts(jsonb, int, int),
   private.grant_plan_notes_check(bigint, jsonb), private.grant_plan_sections_check(bigint, jsonb), private.grant_plan_hash(bigint)
   from public, anon, authenticated, service_role;

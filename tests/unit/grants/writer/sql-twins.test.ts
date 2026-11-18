@@ -43,6 +43,29 @@ describe("the pgTAP copies of the case tables", () => {
     });
   });
 
+  // Fix round 1: the SQL twins take JavaScript's \s and \p{N} as written-out code-point ranges (private.grant_js_space and
+  // private.grant_js_number), not the database's locale classes; each must be exactly what this Node's regexes match.
+  it("private.grant_js_space and private.grant_js_number are \\s and \\p{N}, range for range", () => {
+    const esc = (cp: number) => (cp > 0xffff ? `\\U${cp.toString(16).toUpperCase().padStart(8, "0")}` : `\\u${cp.toString(16).toUpperCase().padStart(4, "0")}`);
+    const ranges = (re: RegExp) => {
+      const out: string[] = [];
+      let start = -1;
+      for (let cp = 0; cp <= 0x110000; cp++) {
+        const hit = cp <= 0x10ffff && re.test(String.fromCodePoint(cp));
+        if (hit && start < 0) start = cp;
+        if (!hit && start >= 0) {
+          out.push(start === cp - 1 ? esc(start) : `${esc(start)}-${esc(cp - 1)}`);
+          start = -1;
+        }
+      }
+      return out.join("");
+    };
+    const body = (file: string, fn: string) =>
+      new RegExp(`create function private\\.${fn}\\(\\) returns text[\\s\\S]*?select '([^']*)'::text`).exec(readFileSync(`supabase/migrations/${file}`, "utf8"))?.[1];
+    expect(body("20261120000600_grants_writer_plan.sql", "grant_js_space")).toBe(ranges(/^\s$/u));
+    expect(body("20261120000900_grants_writer_versions.sql", "grant_js_number")).toBe(ranges(/^\p{N}$/u));
+  });
+
   it("$words$: bannedIn gives each sample's hit, and every pattern of BANNED_WORDS is the first match of a sample", () => {
     const samples = literal("words") as { text: string; hit: string | null }[];
     for (const w of samples) expect(bannedIn(w.text), w.text).toBe(w.hit);
