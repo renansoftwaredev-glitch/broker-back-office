@@ -545,6 +545,40 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
   "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",
   "src/lib/grants/jobs/extract-document.ts: storage (not a literal name)",
+  // Phase 3 Task 23: a public research step. It reads one shared or agency-owned document version and its sections, the public research
+  // cache and the queue's own rows by dedupe key (a version's jobs, whichever client queued them), and writes through the service role's
+  // definers only; the paying client's meter and runs go through its scopedDb. The hand-offs are the file's own helpers.
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // a batch's section jobs by dedupe key (afterSection)
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // the batch's assembly already queued (afterSection)
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // the job's own row: when it was queued (blindRuns)
+  "src/lib/grants/jobs/extract-section.ts: from grant_knowledge_sections", // the version's sections (versionContext)
+  "src/lib/grants/jobs/extract-section.ts: from grant_knowledge_versions", // the version and its item's licence (versionContext)
+  "src/lib/grants/jobs/extract-section.ts: handed to addRun", // a cap_reached run (queueExtractBatch)
+  "src/lib/grants/jobs/extract-section.ts: handed to addRun", // a call's run
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // a section ended with no answer
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // an extract answer with no support check due
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // a support answer
+  "src/lib/grants/jobs/extract-section.ts: handed to cached", // a section's extract answer (readSection)
+  "src/lib/grants/jobs/extract-section.ts: handed to cached", // its support answer (readSection)
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // the final assembly
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // one extract job a section
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // a batch's assembly
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // a section's support job
+  "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached
+  "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached when its run could not be recorded
+  "src/lib/grants/jobs/extract-section.ts: handed to queueExtractBatch", // the next batch
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the reserve (queueExtractBatch)
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the batch check (afterSection)
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // sectionOutputs
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's cache
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's new answer
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the support step's cache
+  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // queueExtractBatch
+  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // the job
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_job_finish", // the job's own end, before the batch check (endFailed)
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_get",
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_put",
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_research_run_add", // its writer tells owners and admins of a cap_reached run
   // Task 18: the public grant data the syncs write. Every record goes through grant_opportunity_upsert (saveRecord, service role only); a
   // source's own row through sources.ts; the queue through enqueueGrantJob. The reads are of public records only (no client's data).
   "src/lib/grants/jobs/fetch-detail.ts: from grant_opportunities", // the job's one record: its source and source id
@@ -557,6 +591,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_opportunities", // the job's one grant: its page, attachments and linked page
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_sources", // the approved sources' allowed hosts
   "src/lib/grants/jobs/fetch-official-document.ts: handed to enqueueGrantJob", // one fetch job per registered item
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // Task 23: a read version's batch 0, for the job's client
   "src/lib/grants/jobs/fetch-official-document.ts: handed to registerDocuments", // the { opportunity_id } payload, below
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_auto",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_checked",

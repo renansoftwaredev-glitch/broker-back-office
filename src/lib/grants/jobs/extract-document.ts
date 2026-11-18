@@ -33,11 +33,12 @@ import { GRANT_WORKER_BUDGET_MS } from "./worker";
 
 export const EXTRACT_TIMEOUT_MS = 240_000; // [A] ruling T7-a: one call, never retried, inside the route's 300 s
 // After the run's deadline the route has 300 - 35 = 265 s; a call is started only when it can end 10 s before that, for the saves.
-const CALL_ROOM_MS = 300_000 - GRANT_WORKER_BUDGET_MS - 10_000;
+// (Phase 3's model-calling jobs share this guard: extract-section.ts.)
+export const CALL_ROOM_MS = 300_000 - GRANT_WORKER_BUDGET_MS - 10_000;
 const BLIND_MAX = 2; // T7-j: billed calls with no answer per document; the second ends it
 
 type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached";
-const outcomeOf = (code: string): Outcome => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
+export const outcomeOf = (code: string): Outcome => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 
 /**

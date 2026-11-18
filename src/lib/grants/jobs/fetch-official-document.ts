@@ -14,6 +14,8 @@ import "server-only";
 //    and admins (grant_job_failed). A refusal or any other failure no retry can change ends the job done with its code on the item.
 //    A link-only or excluded item is never fetched (Task 8 ruling T8-a, spec §7.2, §7.3), nor is a sample application, whatever its licence
 //    (Task 9 ruling T9-e): its job ends done with no request and no check.
+//    Task 23 (spec §6.1 S2): a read version of a grant's document starts its research at batch 0 (queueExtractBatch), paid by the job's
+//    client account. A fetch with no client (a shared document) has no account to pay, so its batch waits until a grant's research asks.
 // Fetched bytes are never executed or written to disk. Logs hold codes and ids only.
 import { createHash } from "node:crypto";
 import type { Json } from "@/lib/database.types";
@@ -23,6 +25,7 @@ import { licenceAllows, neverFetched } from "../knowledge/licence";
 import { normalizeText, sha256Hex, split } from "../research/split";
 import { sourceText } from "../search";
 import { reviewSources } from "../sentences";
+import { queueExtractBatch } from "./extract-section";
 import { type Admin, enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 
 const TRANSIENT = /^(http_5\d\d|http_408|http_429|network|timeout|unreachable)$/;
@@ -35,7 +38,7 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
   if (!isId(job.payload.item_id)) throw new JobError("bad_payload", false);
   const { data: item, error } = await admin
     .from("grant_knowledge_items")
-    .select("id, source_url, doc_type, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
+    .select("id, opportunity_id, source_url, doc_type, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
     .eq("id", job.payload.item_id)
     .maybeSingle();
   if (error) throw dbError("read a knowledge item", error);
@@ -82,7 +85,7 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
   const { text, pageStarts } = pages.status === "read" ? normalizeText(pages.pages.map((p) => p.text)) : { text: "", pageStarts: [] };
   const sections = text ? split(text, pageStarts).map((s) => ({ ...s, text: text.slice(s.char_start, s.char_end) })) : [];
   const raw = createHash("sha256").update(result.bytes).digest("hex");
-  const { error: saveError } = await admin.rpc("grant_knowledge_version_save", {
+  const { data: versionId, error: saveError } = await admin.rpc("grant_knowledge_version_save", {
     p: {
       item_id: item.id, url_fetched: item.source_url, final_url: result.finalUrl, http_status: result.httpStatus, etag: fits(result.etag, 500),
       last_modified: fits(result.lastModified, 200), mime: result.mime.slice(0, 200), bytes: result.bytes.length, raw_sha256: raw,
@@ -96,6 +99,9 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     throw dbError("save a document version", saveError);
   }
   await checked(pages.status === "read" ? "ok" : pages.code);
+  if (pages.status === "read" && job.client_id !== null && item.opportunity_id !== null) {
+    await queueExtractBatch(admin, { versionId, opportunityId: item.opportunity_id, batch: 0, clientId: job.client_id, requestedBy: null });
+  }
 };
 
 // HTML is decoded with its charset and read by sourceText up to the official character limit; a longer page is too_large, never cut short.
