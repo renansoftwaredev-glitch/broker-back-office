@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-const record = vi.hoisted(() => ({ calls: [] as { kind: string; timeoutMs: number | undefined }[] }));
+const record = vi.hoisted(() => ({ calls: [] as { kind: string; timeoutMs: number | undefined }[], inferVersion: null as string | null }));
 vi.mock("@/lib/ai/step", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/ai/step")>();
   const runAiStructured = ((step: Parameters<typeof actual.runAiStructured>[0]) => {
@@ -16,9 +16,15 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
   }) as typeof actual.runAiStructured;
   return { ...actual, runAiStructured };
 });
+// a new infer PROMPT_VERSION, set by one test
+vi.mock("@/lib/grants/research/prompts/infer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/grants/research/prompts/infer")>();
+  return { ...actual, get PROMPT_VERSION() { return record.inferVersion ?? actual.PROMPT_VERSION; } };
+});
 
 import type { Json } from "@/lib/database.types";
 import { extractSection, queueExtractBatch } from "@/lib/grants/jobs/extract-section";
+import { fetchOfficialDocument } from "@/lib/grants/jobs/fetch-official-document";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { inferProfile } from "@/lib/grants/jobs/infer-profile";
 import { enqueueGrantJob, type GrantJobHandler, JobError } from "@/lib/grants/jobs/queue";
@@ -38,6 +44,8 @@ const AMENDED = "This notice may be amended before the closing date.";
 const ELIGIBLE = "Counties, cities and tribes may apply.";
 const ANALYSIS = "Only counties, cities and tribes can apply, so a business could take part only as a partner of such an applicant.";
 const PATTERN_ANALYSIS = "The award records show recipients recorded as small businesses.";
+const GUIDANCE = "Reviewers will read the design plan closely for every applicant to this program.";
+const FUNDER_TAG = `funder${RUN}`;
 
 // eight NOFO sections (A to H); reading order is C, E, D, B, A, F, then G, H (spec §6.2). G holds the footer's date line.
 const nofo = (tag: string, revised = "November 1") => [
@@ -86,6 +94,7 @@ const standard = (body: Record<string, unknown>) => {
   if (/Section: Section C\./.test(content)) return message(body, EXTRACT_C);
   if (/Section: Section A\./.test(content)) return message(body, { items: [{ part: "program_purpose", text: PURPOSE, quote: PURPOSE, value_json: null }] });
   if (/Section: Section H\./.test(content)) return message(body, { items: [{ part: "application_instruction", text: AMENDED, quote: AMENDED, value_json: null }] });
+  if (content.includes(FUNDER_TAG)) return message(body, { items: [{ part: "reviewer_guidance", text: GUIDANCE, quote: GUIDANCE, value_json: '{"criterion_item_id":null}' }] });
   return message(body, { items: [] });
 };
 
@@ -101,7 +110,11 @@ const held: GrantJobHandler = async (job, ctx) => {
   if (hold && (job.payload as { batch?: number }).batch === 1) throw new JobError("held", true, 600_000);
   return extractSection(job, ctx);
 };
-const handlers = { extract_section: held, infer_profile: counted };
+// a grant's research request registers its documents and queues its funder's (fix round 1, T24-c); no document is fetched here
+const registerOnly: GrantJobHandler = async (job, ctx) => {
+  if (job.payload.opportunity_id !== undefined) await fetchOfficialDocument(job, ctx);
+};
+const handlers = { extract_section: held, infer_profile: counted, fetch_official_document: registerOnly };
 const work = async () => {
   for (let i = 0; i < 40; i++) if ((await runGrantWorker({ admin, handlers })).processed === 0) return;
 };
@@ -122,8 +135,8 @@ const itemsOf = async (profileId: number) =>
   ok(await admin.from("grant_profile_items").select("id, position, origin, part, claim_type, text, value, section_id, quote, char_start, char_end, page, support, award_ids, n, builds_on, confidence")
     .eq("profile_id", profileId).order("position"), "read the items");
 const current = async () => (await profiles()).find((p) => p.status === "ready")!;
-const itemFor = async (path: string) =>
-  ok(await admin.rpc("grant_knowledge_item_auto", { p: { opportunity_id: grantId, source_url: `https://www.nsf.gov/${RUN}/${path}`, title: `Notice ${path}`, data_origin: "simulated", retrieved_from: "http://127.0.0.1" } as Json }), "register an item");
+const itemFor = async (path: string, opportunityId = grantId) =>
+  ok(await admin.rpc("grant_knowledge_item_auto", { p: { opportunity_id: opportunityId, source_url: `https://www.nsf.gov/${RUN}/${path}`, title: `Notice ${path}`, data_origin: "simulated", retrieved_from: "http://127.0.0.1" } as Json }), "register an item");
 // a version saved as the fetch job saves one, from section texts (one page each); a new text is a new current version of the item
 async function saveVersion(itemId: number, pages: string[]): Promise<number> {
   const { text, pageStarts } = normalizeText(pages);
@@ -136,7 +149,8 @@ async function saveVersion(itemId: number, pages: string[]): Promise<number> {
     } as Json,
   }), "save a version");
 }
-const batch = (versionId: number, n: number) => queueExtractBatch(admin, { versionId, opportunityId: grantId, batch: n, clientId, requestedBy: null });
+const batch = (versionId: number, n: number, opportunityId = grantId) => queueExtractBatch(admin, { versionId, opportunityId, batch: n, clientId, requestedBy: null });
+const approved = async (profileId: number) => ok(await admin.rpc("grant_profile_approved_for", { p_profile_id: profileId, p_agency_id: fx.agencyId }), "read the approval");
 // award records linked to the grant, as the award sync links them
 const addAwards = (from: number, to: number) => {
   superuserExec(`insert into public.grant_awards (source_id, recipient_name, recipient_classes, amount_obligated_cents, fiscal_year, assistance_listings, official_url, retrieved_from, data_origin, content_hash)
@@ -184,8 +198,11 @@ afterAll(async () => {
   superuserExec(`delete from public.grant_jobs where kind = 'sync_awards' and payload ->> 'listing' = '98.765'`);
   superuserExec(`delete from public.grant_opportunities where source_id like 't24-${RUN}%'`); // their profiles, items, versions and sections go with them
   superuserExec(`delete from public.grant_awards where source_id like 't24-${RUN}-%'`);
+  superuserExec(`delete from public.grant_knowledge_items where source_url like 'https://www.nsf.gov/${RUN}/%'`); // the funder's document
+  superuserExec(`delete from public.grant_funder_codes where funder_id in (select id from public.grant_funders where funder_key = 'us:t24-${RUN}')`);
+  superuserExec(`delete from public.grant_funders where funder_key = 'us:t24-${RUN}'`);
   await fx?.cleanup();
-});
+}, 120_000); // a dozen superuser statements: past the 30 s default on a loaded machine
 
 it("is the handler the worker runs for infer_profile", () => {
   expect(grantJobHandlers.infer_profile).toBe(inferProfile);
@@ -212,7 +229,9 @@ it("8 sections give a ready profile after batch 0 (6 of 8 read, no model call of
   expect(partial.filter((i) => i.origin === "extract").map((i) => [i.part, i.text, i.support])).toEqual([
     ["eligibility", ELIGIBLE, "code_model"], ["eligibility", "Individuals may not apply.", "code_model"], ["program_purpose", PURPOSE, "code"],
   ]);
-  expect(partial.find((i) => i.part === "criterion")).toMatchObject({ origin: "code", claim_type: "missing_evidence", text: "This funder publishes no scoring criteria in the documents read (Notice nofo.html)." });
+  // fix round 1 (I-5): nothing is called unpublished before every section is read
+  expect(partial.find((i) => i.part === "criterion")).toMatchObject({ origin: "code", claim_type: "missing_evidence", text: "Not found in the sections read so far (6 of 8)." });
+  expect(partial.some((i) => i.text.includes("publishes no"))).toBe(false);
   const patterns = partial.filter((i) => i.claim_type === "historical_pattern");
   expect(patterns.length).toBeGreaterThan(0);
   const linked = ok(await admin.from("grant_award_links").select("award_id").eq("opportunity_id", grantId).order("award_id"), "read the links").map((l) => l.award_id);
@@ -229,6 +248,7 @@ it("8 sections give a ready profile after batch 0 (6 of 8 read, no model call of
   expect((await profiles()).map((p) => p.status)).toEqual(["superseded", "ready"]);
   const items = await itemsOf(done.id);
   expect(items.find((i) => i.part === "application_instruction")).toMatchObject({ origin: "extract", text: AMENDED });
+  expect(items.find((i) => i.part === "criterion")!.text).toBe("This funder publishes no scoring criteria in the documents read (Notice nofo.html).");
   const inferred = items.filter((i) => i.origin === "infer");
   expect(inferred.map((i) => [i.claim_type, i.text, i.confidence])).toEqual([["reasonable_analysis", ANALYSIS, "medium"], ["reasonable_analysis", PATTERN_ANALYSIS, "low"]]);
   const idOf = (pred: (i: (typeof items)[number]) => boolean) => items.find(pred)!.id;
@@ -256,7 +276,7 @@ it("every published item resolves to its quote in the stored section text", asyn
 
 it("a final job run twice makes no second analysis call when the infer cache holds the answer", async () => {
   const before = await current();
-  const final = (await jobsOf("infer_profile")).filter((j) => j.dedupe_key === `infer:${grantId}:final`).at(-1)!;
+  const final = (await jobsOf("infer_profile")).filter((j) => (j.payload as { final: boolean }).final).at(-1)!;
   const calls = inferCalls();
   superuserExec(`update public.grant_jobs set status = 'running', locked_until = now() - interval '1 minute' where id = ${final.id}`);
   await work();
@@ -281,23 +301,44 @@ it("a final job whose analysis is cached makes no call and is never refused at t
   expect((await jobsOf("infer_profile")).at(-1)).toMatchObject({ status: "done", last_error_code: null });
 });
 
-it("a re-fetch that changes only a footer date line writes no new version: the profile takes the new version's hashes", async () => {
+it("new award records linked by a sync, then a footer-only re-fetch: no new version, no model call, and the approval is kept (fix round 1, T24-b)", async () => {
   const before = await current();
+  ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: before.id, p: { removed: [], licence_checked: true } as Json }), "save the review");
+  await owner.client.rpc("grant_profile_review_approve", { p_profile_id: before.id }).then((r) => expect(r.error).toBeNull());
+  expect(await approved(before.id)).toBe(true);
+  addAwards(4, 4); // the 30-day award sync links a new record; it recomputes nothing (spec §8.3.5)
   const calls = record.calls.length;
   const v2 = await saveVersion(docItem, nofo(TAG, "November 2"));
   expect(v2).not.toBe(docVersion);
   expect(await batch(v2, 0)).toBe("queued");
   await work();
-  expect(record.calls.slice(calls).map((c) => c.kind)).toEqual(["grant_extract"]); // Section G alone was read again
+  expect(record.calls.slice(calls).map((c) => c.kind)).toEqual(["grant_extract"]); // Section G alone was read again; no analysis call
   expect((await profiles()).map((p) => p.version)).toEqual([1, 2]);
   const after = await current();
   expect(after).toMatchObject({ id: before.id, version: 2, sections_read: 8, inferred_count: 2 });
   expect(after.source_version_ids).toEqual([v2]);
+  expect(await approved(after.id)).toBe(true);
+  // the patterns are still the first build's, over its three records
+  for (const p of (await itemsOf(after.id)).filter((i) => i.claim_type === "historical_pattern")) expect(p.award_ids).toHaveLength(3);
   docVersion = v2;
 });
 
-it("refresh: true writes a new version with the award records linked since, and its analysis", async () => {
-  addAwards(4, 4);
+it("a new infer PROMPT_VERSION alone makes no call and writes no version (fix round 1, T24-b)", async () => {
+  const before = await current();
+  const calls = record.calls.length;
+  record.inferVersion = "infer-test-2";
+  try {
+    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: true, requested_by: null }, clientId, dedupeKey: `infer:${grantId}:final` });
+    await work();
+  } finally {
+    record.inferVersion = null;
+  }
+  expect(record.calls.length).toBe(calls);
+  expect(await current()).toEqual(before);
+  expect(await approved(before.id)).toBe(true);
+});
+
+it("refresh: true computes the patterns and the analysis again: the records linked since, one call, a new version", async () => {
   const before = await current();
   await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${grantId}:refresh` });
   await work();
@@ -317,7 +358,7 @@ it("at the limit, an analysis not in the cache is not called: one cap_reached ru
   usage(2_000 * 1_000_000 - 1);
   const calls = record.calls.length;
   try {
-    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: true, requested_by: null }, clientId, dedupeKey: `infer:${grantId}:final` });
+    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: false, requested_by: null, refresh: true }, clientId, dedupeKey: `infer:${grantId}:refresh` });
     await work();
   } finally {
     usage(0);
@@ -333,6 +374,51 @@ it("at the limit, an analysis not in the cache is not called: one cap_reached ru
   expect(notes[0]!.text).toMatch(/^Research on Rural Water \S+ paused: its next step may use up to \$\d+\.\d\d of AI, which would pass this client account's monthly AI limit\. Raise the limit, then start the research again\.$/);
 });
 
+it("a final requested while another is running gets its own job after it, never merged into it (fix round 1, I-2)", async () => {
+  let running: number | null = null;
+  let asked: number | null = null;
+  claude.reply = async (body) => {
+    if (contentOf(body).includes("Award patterns:") && asked === null) {
+      running = ok(await admin.from("grant_jobs").select("id").eq("kind", "infer_profile").eq("status", "running").eq("client_id", clientId), "read the running job")[0]!.id;
+      asked = await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: true, requested_by: owner.id }, clientId, dedupeKey: `infer:${grantId}:final` });
+    }
+    return standard(body);
+  };
+  const calls = inferCalls();
+  try {
+    // the last version stopped at the limit, so this final asks for its analysis
+    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: true, requested_by: null }, clientId, dedupeKey: `infer:${grantId}:final` });
+    await work();
+  } finally {
+    claude.reply = standard;
+  }
+  expect(running).not.toBeNull();
+  expect(asked).not.toBe(running);
+  const [first, second] = ok(await admin.from("grant_jobs").select("id, status, started_at, finished_at").in("id", [running!, asked!]).order("id"), "read the two jobs");
+  expect([first!.status, second!.status]).toEqual(["done", "done"]);
+  expect(Date.parse(second!.started_at!)).toBeGreaterThanOrEqual(Date.parse(first!.finished_at!));
+  expect(inferCalls()).toBe(calls + 1); // the second found the analysis done and carried it forward
+  expect((await current()).inferred_count).toBe(2);
+});
+
+it("an assembly of the grant waits while another has begun, queued again for later (fix round 1, I-2)", async () => {
+  const before = await current();
+  superuserExec(`insert into public.grant_jobs (kind, payload, client_id, status, locked_until, attempts, started_at)
+                 values ('infer_profile', '{"opportunity_id": ${grantId}, "final": true, "requested_by": null, "began": true}', ${clientId}, 'running',
+                         now() + interval '5 minutes', 1, now())`);
+  try {
+    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: false, requested_by: null }, clientId, dedupeKey: `infer:${grantId}:waits` });
+    const started = Date.now();
+    await work();
+    const jobs = (await jobsOf("infer_profile")).filter((j) => j.dedupe_key === `infer:${grantId}:waits`);
+    expect(jobs.map((j) => [j.status, j.last_error_code])).toEqual([["done", "assembly_running"], ["queued", null]]);
+    expect(Date.parse(jobs[1]!.run_after)).toBeGreaterThan(started + 30_000);
+    expect(await current()).toEqual(before);
+  } finally {
+    superuserExec(`delete from public.grant_jobs where client_id = ${clientId} and kind = 'infer_profile' and status in ('queued', 'running')`);
+  }
+});
+
 it("while the grant's award sync is still running the job queues itself again for later and writes no pattern", async () => {
   const waiting = ok(await admin.rpc("grant_opportunity_upsert", {
     p: {
@@ -343,17 +429,49 @@ it("while the grant's award sync is still running the job queues itself again fo
   }), "write the grant")[0]!.id;
   // the listing's sync is queued (not due, so this run does not take it) and has not finished its details
   await enqueueGrantJob(admin, { kind: "sync_awards", payload: { listing: "98.765", phase: "list", n: 0 }, dedupeKey: `sync_awards:98.765:list:0`, runAfter: new Date(Date.now() + 3_600_000) });
-  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: waiting, final: true, requested_by: null }, clientId, dedupeKey: `infer:${waiting}:final` });
+  // review M-5: the grant has a document read, so only the wait keeps a version from being written
+  const version = await saveVersion(await itemFor("waiting.html", waiting), nofo(`wait${RUN}`).slice(0, 1));
+  expect(await batch(version, 0, waiting)).toBe("queued");
   const started = Date.now();
   await work();
-  const jobs = (await jobsOf("infer_profile")).filter((j) => j.dedupe_key === `infer:${waiting}:final`);
-  expect(jobs.map((j) => [j.status, j.last_error_code])).toEqual([["done", "awards_pending"], ["queued", null]]);
-  expect(jobs[1]!.payload).toEqual(jobs[0]!.payload);
-  expect(Date.parse(jobs[1]!.run_after)).toBeGreaterThan(started + 4 * 60_000);
+  const jobs = (await jobsOf("infer_profile")).filter((j) => (j.payload as { opportunity_id: number }).opportunity_id === waiting);
+  expect(jobs.filter((j) => j.status === "done").map((j) => j.last_error_code)).toEqual(["awards_pending", "awards_pending"]); // the final and batch 0's
+  const again = jobs.filter((j) => j.status === "queued");
+  expect(again.map((j) => j.dedupe_key).sort()).toEqual([`infer:${waiting}:${version}:0`, `infer:${waiting}:final`].sort());
+  for (const j of again) expect(Date.parse(j.run_after)).toBeGreaterThan(started + 4 * 60_000);
   expect(await profiles(waiting)).toEqual([]);
 });
 
+it("the grant's profile reads its funder's reviewed documents: a funder-scope reviewer-guidance item, with its quote (fix round 1, T24-c)", async () => {
+  const code = `T24${RUN.toUpperCase()}`;
+  superuserExec(`insert into public.grant_funders (funder_key, name, kind, data_origin, retrieved_from) values ('us:t24-${RUN}', 'Funder ${RUN}', 'federal_agency', 'live', 'tests')`);
+  superuserExec(`insert into public.grant_funder_codes (source_key, code, funder_id) select 'grants_gov', '${code}', id from public.grant_funders where funder_key = 'us:t24-${RUN}'`);
+  const funded = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: `t24-${RUN}-funded`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Funded ${RUN}`,
+      official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-funded`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
+      funder_code: code,
+    } as Json,
+  }), "write the grant")[0]!.id;
+  superuserExec(`insert into public.grant_knowledge_items (scope, funder_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, reviewed_by, reviewed_at, data_origin, retrieved_from)
+                 select 'funder', id, 'reviewer_guidance', 'Reviewer guide ${RUN}', 'https://www.nsf.gov/${RUN}/reviewer-guide', 'public_domain_us_gov', '17 U.S.C. 105', 'verified',
+                        gen_random_uuid(), now(), 'simulated', 'http://127.0.0.1'
+                 from public.grant_funders where funder_key = 'us:t24-${RUN}'`);
+  const guide = ok(await admin.from("grant_knowledge_items").select("id").eq("source_url", `https://www.nsf.gov/${RUN}/reviewer-guide`).single(), "read the guide").id;
+  await saveVersion(guide, [`Reviewer guidance ${FUNDER_TAG} ${GUIDANCE}`]);
+  // "Research this funder": the grant's documents are registered, and its funder's are read for it
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: funded, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${funded}` });
+  await work();
+  const [profile] = (await profiles(funded)).filter((p) => p.status === "ready");
+  expect(profile).toBeDefined();
+  const item = (await itemsOf(profile!.id)).find((i) => i.part === "reviewer_guidance" && i.origin === "extract");
+  expect(item).toMatchObject({ claim_type: "official_requirement", text: GUIDANCE, quote: GUIDANCE });
+  const section = ok(await admin.from("grant_knowledge_sections").select("text, char_start, item_id").eq("id", item!.section_id!).single(), "read the section");
+  expect(section.item_id).toBe(guide);
+  expect(citationHolds({ text: section.text!, char_start: section.char_start }, { quote: item!.quote!, char_start: item!.char_start!, char_end: item!.char_end! })).toBe(true);
+});
+
 it("no log line holds section text, a quote or model output", () => {
-  const secrets = [PURPOSE, ELIGIBLE, AMENDED, ANALYSIS, PATTERN_ANALYSIS, "Individuals may not apply", "good chance", RUN];
+  const secrets = [PURPOSE, ELIGIBLE, AMENDED, ANALYSIS, PATTERN_ANALYSIS, GUIDANCE, "Individuals may not apply", "good chance", RUN];
   for (const line of logged) for (const secret of secrets) expect(line).not.toContain(secret);
 });

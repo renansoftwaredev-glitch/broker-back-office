@@ -3,7 +3,8 @@ import "server-only";
 //  * { opportunity_id }: the grant's own page, attachments and linked page become knowledge items (grant_knowledge_item_auto: a federal
 //    body's host is public domain, any other link only), each fetched by its own job (dedupe key fetch_doc:<item_id>). An address the
 //    knowledge tables would refuse has no item to record on: every other address is registered and queued first, then the registration
-//    fails once with bad_url (its job's code, and grant_job_failed tells owners and admins), never retried.
+//    fails once with bad_url (its job's code, and grant_job_failed tells owners and admins), never retried. Task 24 fix round 1 (T24-c):
+//    the grant's funder chain's reviewed documents are read for its research too, batch 0 each, paid by the client that asked.
 //  * { item_id }: the item's address fetched (fetchOfficial, conditional on the current version's ETag and Last-Modified only when that
 //    version was read and its stored text matches the licence: Task 8 fix round 1, I-1), read (PDF and DOCX through the parse worker with
 //    the official limits, HTML through sourceText), normalized and split, and saved as a version with its sections
@@ -28,6 +29,7 @@ import { normalizeText, sha256Hex, split } from "../research/split";
 import { sourceText } from "../search";
 import { reviewSources } from "../sentences";
 import { queueExtractBatch } from "./extract-section";
+import { researchVersions } from "./infer-profile";
 import { type Admin, enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 
 const TRANSIENT = /^(http_5\d\d|http_408|http_429|network|timeout|unreachable)$/;
@@ -135,7 +137,7 @@ const decoder = (charset: string | null): TextDecoder => {
 };
 
 async function registerDocuments(admin: Admin, opportunityId: number, clientId: number | null, requestedBy: string | null): Promise<void> {
-  const { data: grant, error } = await admin.from("grant_opportunities").select("official_url, additional_info_url, attachments").eq("id", opportunityId).maybeSingle();
+  const { data: grant, error } = await admin.from("grant_opportunities").select("official_url, additional_info_url, attachments, owner_agency_id").eq("id", opportunityId).maybeSingle();
   if (error) throw dbError("read a grant record", error);
   if (!grant) return;
   let skipped = 0;
@@ -151,6 +153,12 @@ async function registerDocuments(admin: Admin, opportunityId: number, clientId: 
     if (autoError) throw dbError("register a grant document", autoError);
     const payload = requestedBy === null ? { item_id: itemId } : { item_id: itemId, requested_by: requestedBy };
     await enqueueGrantJob(admin, { kind: "fetch_official_document", payload, clientId, dedupeKey: `fetch_doc:${itemId}` });
+  }
+  // T24-c: the funder chain's reviewed documents are read for this grant too (each one's own fetch is the schedule's, with no client to pay)
+  if (clientId !== null) {
+    for (const { versionId, funderLevel } of await researchVersions(admin, { id: opportunityId, owner_agency_id: grant.owner_agency_id })) {
+      if (funderLevel) await queueExtractBatch(admin, { versionId, opportunityId, batch: 0, clientId, requestedBy });
+    }
   }
   if (skipped > 0) {
     console.warn("grants fetch: addresses were skipped", { opportunityId, skipped, code: "bad_url" });

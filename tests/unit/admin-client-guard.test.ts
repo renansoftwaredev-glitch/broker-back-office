@@ -603,7 +603,9 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_sources", // the approved sources' allowed hosts
   "src/lib/grants/jobs/fetch-official-document.ts: handed to enqueueGrantJob", // one fetch job per registered item
   "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // Task 23: a read version's batch 0, for the job's client
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // fix round 1 (T24-c): its funder's documents' batch 0, for the asking client
   "src/lib/grants/jobs/fetch-official-document.ts: handed to registerDocuments", // the { opportunity_id } payload, below
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to researchVersions", // the grant's funder chain's reviewed documents
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_auto",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_checked",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_version_save",
@@ -615,26 +617,31 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: from grant_award_listings", // the grant's listings whose award details are done (awardsSyncing)
   "src/lib/grants/jobs/infer-profile.ts: from grant_award_listings", // when they were read (as_of)
   "src/lib/grants/jobs/infer-profile.ts: from grant_awards", // whether a linked award is test data (the profile's origin)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // the grant's current version, whose analysis may be carried (T24-b)
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // a listing's award sync still queued or running (awardsSyncing)
-  "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // the job's own dedupe key, to queue itself again (waitForAwards)
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
-  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // the grant's documents and their current versions (readDocuments)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // the grant's own documents and their current versions (researchVersions)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // its funder chain's reviewed documents (researchVersions, T24-c)
   "src/lib/grants/jobs/infer-profile.ts: from grant_opportunities", // the job's one grant
+  "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // the current version's statements, carried forward (T24-b)
   "src/lib/grants/jobs/infer-profile.ts: from grant_research_runs", // the last analysis run for these inputs, any client's (lastFailed)
   "src/lib/grants/jobs/infer-profile.ts: handed to addRun",
   "src/lib/grants/jobs/infer-profile.ts: handed to awardsSyncing",
   "src/lib/grants/jobs/infer-profile.ts: handed to cached", // the analysis answer
+  "src/lib/grants/jobs/infer-profile.ts: handed to carriedForward",
   "src/lib/grants/jobs/infer-profile.ts: handed to computePatterns", // grant_award_pattern_numbers over every linked award
-  "src/lib/grants/jobs/infer-profile.ts: handed to enqueueGrantJob", // the job again, later (waitForAwards)
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // an answer cached when its run could not be recorded
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // an answer cached
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // the same write tried once more
   "src/lib/grants/jobs/infer-profile.ts: handed to readDocuments",
+  "src/lib/grants/jobs/infer-profile.ts: handed to researchVersions", // readDocuments
   "src/lib/grants/jobs/infer-profile.ts: handed to sectionOutputs",
   "src/lib/grants/jobs/infer-profile.ts: handed to versionContext",
-  "src/lib/grants/jobs/infer-profile.ts: handed to waitForAwards",
-  "src/lib/grants/jobs/infer-profile.ts: rpc grant_job_finish", // the job ends done with awards_pending (waitForAwards)
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_funder_chain", // the funder and every funder above it (researchVersions)
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_funder_of",
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_infer_begin", // one assembly of a grant at a time (T24-a, I-2)
   "src/lib/grants/jobs/infer-profile.ts: rpc grant_job_finish", // the job ends done with its code (cap_reached, not_retried)
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_job_requeue", // the job ends and its copy waits, in one transaction (T24-a)
   "src/lib/grants/jobs/infer-profile.ts: rpc grant_profile_save",
   "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
   // Task 20: one application's re-check (runCheck reads that application's own rows and the public record, and saves through

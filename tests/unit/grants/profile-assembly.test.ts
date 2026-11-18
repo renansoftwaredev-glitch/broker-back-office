@@ -68,6 +68,10 @@ describe("checkAnalysis", () => {
     expect(kept(analysis({ text: "Public bodies are the usual winners.", builds_on: [1] }))).toBe(false);
   });
 
+  it("drops a blank sentence, which the save would refuse (review M-3)", () => {
+    expect(kept(analysis({ text: "   ", builds_on: [1] }))).toBe(false);
+  });
+
   it("counts what it drops and relabels nothing it keeps", () => {
     const missing = analysis({ claim_type: "missing_evidence", text: "The documents read do not define a public body.", builds_on: [1] });
     const good = analysis({ text: "Only public bodies can apply.", builds_on: [1] });
@@ -130,6 +134,16 @@ describe("publishedMissing", () => {
       expect(d.text.endsWith(").")).toBe(true);
     }
   });
+
+  it("says a part is unpublished only once every section has been read; before that, not found so far (fix round 1, I-5)", () => {
+    const partial = publishedMissing([ELIGIBILITY], ["NOFO 24-580"], { read: 6, total: 8 });
+    expect(partial.find((d) => d.part === "criterion")).toMatchObject({ origin: "code", claim_type: "missing_evidence", text: "Not found in the sections read so far (6 of 8)." });
+    expect(partial.every((d) => !d.text.includes("publishes no"))).toBe(true);
+    const whole = publishedMissing([ELIGIBILITY], ["NOFO 24-580"], { read: 8, total: 8 });
+    expect(whole.find((d) => d.part === "criterion")!.text).toBe("This funder publishes no scoring criteria in the documents read (NOFO 24-580).");
+    const built = assembleProfile({ extracted: [ELIGIBILITY], unclear: [], patterns: [], analysis: [], documents: ["NOFO"], sections: { read: 6, total: 8 } });
+    expect(built.items.find((d) => d.part === "criterion")!.text).toBe("Not found in the sections read so far (6 of 8).");
+  });
 });
 
 describe("mergeDuplicates", () => {
@@ -140,6 +154,15 @@ describe("mergeDuplicates", () => {
     // another part, or other offsets, is another item
     expect(mergeDuplicates([inFirst, { ...inSecond, part: "restriction" }])).toHaveLength(2);
     expect(mergeDuplicates([inFirst, { ...inSecond, char_end: 29_039 }])).toHaveLength(2);
+  });
+
+  it("never folds two items of one answer that quote the same sentence (fix round 1, I-3)", () => {
+    const quote = "Nonprofits and for-profit firms with fewer than 500 employees may apply.";
+    const kind = item({ section_id: 21, text: "Nonprofits and for-profit firms may apply.", quote, char_start: 500, char_end: 500 + quote.length });
+    const size = { ...kind, text: "Applicants have fewer than 500 employees." };
+    expect(mergeDuplicates([kind, size])).toEqual([kind, size]);
+    // the same two read again in the next window are its overlap copies
+    expect(mergeDuplicates([kind, size, { ...kind, section_id: 22 }, { ...size, section_id: 22 }])).toEqual([kind, size]);
   });
 });
 
@@ -232,6 +255,44 @@ describe("criteria linked to their parents (carry 2)", () => {
     expect((at(parent.quote).value as { parent_item_id: number | null }).parent_item_id).toBeNull();
     expect(criteriaPoints(drafts)).toBe(30);
     expect(criteriaPoints(linked([parent, subA, subB, other]))).toBe(50); // 30 + 20: each top-level criterion once
+  });
+
+  it("reads 2 / 2a / 2b, 2 / a. / b. and 2 / (i) / (ii) as a parent and its sub-items: 30, not 60 (fix round 1, I-4)", () => {
+    const top = criterion("2 Project design is worth 30 points in total.", 30, 1000, 1046);
+    const styles = [
+      ["2a The approach is worth 15 points of these.", "2b The team is worth 15 points of these here."],
+      ["a. The approach is worth 15 points of these.", "b. The team is worth 15 points of these here."],
+      ["(i) The approach is worth 15 points of these.", "(ii) The team is worth 15 points of these here."],
+    ];
+    for (const [a, b] of styles) {
+      const drafts = linked([top, criterion(a!, 15, 1100, 1100 + a!.length), criterion(b!, 15, 1200, 1200 + b!.length)]);
+      expect([a, (drafts[1]!.value as { parent_item_id: number }).parent_item_id, (drafts[2]!.value as { parent_item_id: number }).parent_item_id]).toEqual([a, 0, 0]);
+      expect([a, criteriaPoints(drafts)]).toEqual([a, 30]);
+    }
+    // a lettered sub-item belongs to the nearest numbered criterion before it
+    const next = criterion("3. The budget is worth 20 points in the review.", 20, 1300, 1348);
+    const c = criterion("c. The plan is worth 10 points of the budget's.", 10, 1400, 1447);
+    const drafts = linked([top, criterion(styles[1]![0]!, 15, 1100, 1146), next, c]);
+    expect((drafts[3]!.value as { parent_item_id: number }).parent_item_id).toBe(2);
+    expect(criteriaPoints(drafts)).toBe(50);
+  });
+
+  it("does not sum when the structure is unclear (fix round 1, I-4)", () => {
+    // a lettered sub-item with no numbered criterion before it
+    expect(criteriaPoints(linked([criterion("a. The approach is worth 15 points of these.", 15, 1100, 1146), other]))).toBeNull();
+    // two criteria with points, one of them with no number to place it
+    expect(criteriaPoints(linked([criterion("Merit review is worth 40 points in this program.", 40, 900, 948), other]))).toBeNull();
+    // a parent with no points of its own whose sub-items state some
+    const bare = item({ ...parent, value: { points: null, weight_pct: null, parent_item_id: null, scored: true } });
+    expect(criteriaPoints(linked([bare, subA, subB]))).toBeNull();
+  });
+
+  it("strips a link the model wrote: only code sets one (fix round 1, I-1)", () => {
+    const modelLinked = item({ ...subA, quote: "The approach is worth 15 points of these.", value: { points: 15, weight_pct: null, parent_item_id: 2, scored: true } });
+    const guidance = item({ part: "reviewer_guidance", text: "Reviewers read the plan.", quote: "Reviewers will read the design plan closely here.", section_id: 30, char_start: 3000, char_end: 3049, value: { criterion_item_id: 0 }, support: "code" });
+    const drafts = linked([parent, modelLinked, guidance]);
+    expect(drafts[1]!.value).toEqual({ points: 15, weight_pct: null, parent_item_id: null, scored: true });
+    expect(drafts[2]!.value).toEqual({ criterion_item_id: null });
   });
 
   it("links a sub-criterion whose quote sits inside its parent's quote", () => {

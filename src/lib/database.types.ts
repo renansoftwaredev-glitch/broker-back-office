@@ -6678,11 +6678,17 @@ isOneToOne: false
 "grant_funder_upsert":
 { Args: { "p": Json }; Returns: number
                            },
+"grant_infer_begin":
+{ Args: { "p_id": number }; Returns: boolean
+                           },
 "grant_job_enqueue":
 { Args: { "p_client_id": number,"p_dedupe_key": string,"p_kind": string,"p_payload": Json,"p_run_after": string }; Returns: number
                            },
 "grant_job_finish":
 { Args: { "p_error_code": string,"p_id": number,"p_run_after": string,"p_status": string }; Returns: undefined
+                           },
+"grant_job_requeue":
+{ Args: { "p_code": string,"p_id": number,"p_run_after": string }; Returns: number
                            },
 "grant_job_status":
 { Args: { "p_client_id": number }; Returns: {

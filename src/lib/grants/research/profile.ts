@@ -65,41 +65,62 @@ function missingSentence(noun: string, documents: readonly string[]): string {
   return `${head}${kept.join(", ")}${rest ? ` and ${rest} more` : ""}).`;
 }
 
-/** One code missing_evidence item for each part the documents read publish nothing for (spec §8.1); positions are their order here. */
-export function publishedMissing(extracted: readonly ExtractedItem[], documents: readonly string[]): ProfileItemDraft[] {
+/**
+ * One code missing_evidence item for each part the documents read publish nothing for (spec §8.1); positions are their order here. Until every
+ * section of every document is read (`sections`), no part is called unpublished: the item says it was not found so far (fix round 1, I-5).
+ */
+export function publishedMissing(extracted: readonly ExtractedItem[], documents: readonly string[], sections?: { read: number; total: number }): ProfileItemDraft[] {
   const found = new Set(extracted.map((i) => i.part));
+  const sentence = (noun: string) =>
+    !sections || sections.read >= sections.total ? missingSentence(noun, documents) : `Not found in the sections read so far (${sections.read} of ${sections.total}).`;
   return Object.entries(PUBLISHED_PARTS)
     .filter(([part]) => !found.has(part as ProfilePart))
-    .map(([part, noun], position) => ({ ...blank(), position, origin: "code", part: part as ProfilePart, claim_type: "missing_evidence", text: missingSentence(noun!, documents) }));
+    .map(([part, noun], position) => ({ ...blank(), position, origin: "code", part: part as ProfilePart, claim_type: "missing_evidence", text: sentence(noun!) }));
 }
 
 /**
- * A quote in the 1,500-character overlap of two windows of one section is read in both (Review Focus 1): items with the same part, the same
- * offsets and the same quote are one, the first kept. The quote is in the key too, so items of two documents that share offsets stay apart.
+ * A quote in the 1,500-character overlap of two windows of one section is read in both (Review Focus 1): an item with the same part, offsets
+ * and quote as one kept from another window (another section row) is that one, and folds. Two items of one answer that quote the same
+ * sentence are two rules, and both stay (fix round 1, I-3).
  */
 export function mergeDuplicates(items: readonly ExtractedItem[]): ExtractedItem[] {
-  const seen = new Set<string>();
+  const keptIn = new Map<string, number>(); // each key's section, as first kept
   return items.filter((i) => {
     const key = canonicalJson([i.part, i.char_start, i.char_end, fold(i.quote)]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
+    const first = keptIn.get(key);
+    if (first === undefined) keptIn.set(key, i.section_id);
+    return first === undefined || first === i.section_id;
   });
 }
 
-// ---------------------------------------------------------------- criteria and their parents (carry 2)
+// ---------------------------------------------------------------- criteria and their parents (carry 2; fix round 1, I-1 and I-4)
 
-// The heading numbering a quote opens with, as its parts: "2", "2.a", "2(a)", "2.1", after an optional "Criterion" or "Factor".
-const LABEL = /^(?:(?:criterion|factor)\s+)?(\d+(?:\.\d+)*(?:\.?[a-z](?![a-z])|\([a-z0-9]{1,3}\))*)/;
-function labelOf(quote: string): string[] | null {
-  const m = fold(quote).match(LABEL);
-  return m ? m[1]!.split(/[.()]+/).filter(Boolean) : null;
+// The numbering a quote opens with. "2", "2.a", "2a", "2(a)", "2.1", after an optional "Criterion" or "Factor", is a number, as its parts;
+// "a.", "(a)", "a)", "(i)", "iv." is a sub-item with no number of its own.
+type Label = { parts: string[] } | { lettered: true };
+const NUMBERED = /^(?:(?:criterion|factor)\s+)?(\d+(?:\.\d+)*)(?:\.?([a-z])(?![a-z])|\(([a-z0-9]{1,3})\))?/;
+const LETTERED = /^\(?(?:[a-z]|[ivx]{1,4})[.)]\s/;
+function labelOf(quote: string): Label | null {
+  const q = fold(quote);
+  const n = q.match(NUMBERED);
+  if (n) return { parts: [...n[1]!.split("."), ...[n[2] ?? n[3]].filter((x): x is string => x !== undefined)] };
+  return LETTERED.test(q) ? { lettered: true } : null;
 }
+const partsOf = (quote: string) => {
+  const label = labelOf(quote);
+  return label && "parts" in label ? label.parts.join(".") : null;
+};
+const isSub = (quote: string) => {
+  const label = labelOf(quote);
+  return label !== null && ("lettered" in label || label.parts.length > 1);
+};
 
 /**
- * Each value with its link set by code where the published text makes it plain, as a position in `published` (the model never sets one): a
- * sub-criterion's parent is the innermost criterion of its section whose quote holds its quote, or the one its numbering names ("2" for
- * "2.a"); reviewer guidance's criterion is one whose quote holds it, or whose numbering it opens with. Otherwise the link stays as it is (null).
+ * Each value with its link set by code where the published text makes it plain, as a position in `published`. A link the model wrote is
+ * never kept (carry 2): a criterion's parent_item_id and guidance's criterion_item_id are code's, or null. A sub-criterion's parent is the
+ * innermost criterion of its section whose quote holds its quote; else the one its number names ("2" for "2.a" or "2a"); else, for a
+ * lettered sub-item ("a.", "(i)"), the nearest numbered criterion before it in its section. Reviewer guidance's criterion is one whose quote
+ * holds it, or whose number it opens with.
  */
 function linkedValues(published: readonly ExtractedItem[]): unknown[] {
   return published.map((item, self) => {
@@ -110,29 +131,38 @@ function linkedValues(published: readonly ExtractedItem[]): unknown[] {
       .filter(({ c }) => c.char_start <= item.char_start && item.char_end <= c.char_end && span(c) > span(item))
       .sort((a, b) => span(a.c) - span(b.c))[0];
     const label = labelOf(item.quote);
-    const wanted = (item.part === "criterion" ? label?.slice(0, -1) : label)?.join(".");
     // never one inside its own quote, so no two criteria name each other
-    const inside = (c: ExtractedItem) => item.char_start <= c.char_start && c.char_end <= item.char_end;
-    const named = wanted ? candidates.find(({ c }) => !inside(c) && labelOf(c.quote)?.join(".") === wanted) : undefined;
-    const parent = holding ?? named;
-    if (!parent) return item.value;
+    const outside = candidates.filter(({ c }) => !(item.char_start <= c.char_start && c.char_end <= item.char_end));
+    let named: { c: ExtractedItem; at: number } | undefined;
+    if (label && "parts" in label) {
+      const wanted = (item.part === "criterion" ? label.parts.slice(0, -1) : label.parts).join(".");
+      named = wanted ? outside.find(({ c }) => partsOf(c.quote) === wanted) : undefined;
+    } else if (label && item.part === "criterion") {
+      named = outside.filter(({ c }) => c.char_start < item.char_start && partsOf(c.quote) !== null).sort((a, b) => b.c.char_start - a.c.char_start)[0];
+    }
+    const parent = (holding ?? named)?.at ?? null;
     const key = item.part === "criterion" ? "parent_item_id" : "criterion_item_id";
-    if (item.value !== null && typeof item.value === "object") return { ...item.value, [key]: parent.at };
-    return item.part === "reviewer_guidance" ? { criterion_item_id: parent.at } : item.value; // a criterion whose value was cleared keeps none
+    if (item.value !== null && typeof item.value === "object") return { ...item.value, [key]: parent };
+    return item.part === "reviewer_guidance" && parent !== null ? { criterion_item_id: parent } : item.value; // a criterion whose value was cleared keeps none
   });
 }
 
 type CriterionValue = { points?: number | null; parent_item_id?: number | null };
 /**
- * The published points of the profile's criteria, each counted once: the criteria with no parent. Null when a criterion numbered as a
- * sub-criterion ("2.a") states points but its parent could not be told, since they may already be inside another criterion's.
+ * The published points of the profile's criteria, each counted once: the criteria with no parent. Null when the structure is unclear, since
+ * points may then be counted twice: a sub-item ("2.a", "a.") that states points but whose parent could not be told; two or more criteria
+ * with points of which one has no plain number to place it; or a parent with no points of its own over sub-items that state some.
  */
 export function criteriaPoints(items: readonly ProfileItemDraft[]): number | null {
   const criteria = items.filter((d) => d.origin === "extract" && d.part === "criterion");
   const v = (d: ProfileItemDraft) => (d.value ?? {}) as CriterionValue;
+  const stated = (d: ProfileItemDraft) => typeof v(d).points === "number";
   const top = criteria.filter((d) => v(d).parent_item_id == null);
-  if (top.some((d) => typeof v(d).points === "number" && (labelOf(d.quote ?? "")?.length ?? 0) > 1)) return null;
-  return top.reduce((sum, d) => sum + (v(d).points ?? 0), 0);
+  const pointed = top.filter(stated);
+  if (pointed.some((d) => isSub(d.quote ?? ""))) return null;
+  if (pointed.length > 1 && pointed.some((d) => partsOf(d.quote ?? "") === null)) return null;
+  if (top.some((d) => !stated(d) && criteria.some((c) => v(c).parent_item_id === d.position && stated(c)))) return null;
+  return pointed.reduce((sum, d) => sum + (v(d).points ?? 0), 0);
 }
 
 // ---------------------------------------------------------------- the analysis (spec §6.4)
@@ -152,6 +182,7 @@ const PREFERENCE = new RegExp(`\\b(?:${PREFERENCE_WORDS.join("|")})\\b`, "i");
 export function checkAnalysis(items: readonly InferItem[], ctx: AnalysisContext): { kept: InferItem[]; dropped: number } {
   const kept = items.filter((item) => {
     const refs = [...new Set(item.builds_on)];
+    if (item.text.trim() === "") return false; // the save refuses a blank sentence, and the cached answer would block every save after (M-3)
     if (refs.length === 0 || refs.some((id) => !ctx.ids.has(id)) || refs.every((id) => ctx.analysisIds.has(id))) return false;
     if (bannedWords(item.text) !== null) return false;
     const said = [...numbersOf(item.text), ...numberWordsOf(item.text)];
@@ -204,11 +235,12 @@ export function assembleProfile(input: {
   patterns: readonly ComputedPattern[];
   analysis: readonly InferItem[];
   documents: readonly string[];
+  sections?: { read: number; total: number }; // the sections read of every document; none given is all of them
 }): { items: ProfileItemDraft[]; published_count: number; inferred_count: number } {
   const published = mergeDuplicates(input.extracted);
   const values = linkedValues(published);
   const unclearParts = new Set(input.unclear.map((u) => u.part));
-  const missing: Draft[] = publishedMissing(published, input.documents).filter((d) => !unclearParts.has(d.part));
+  const missing: Draft[] = publishedMissing(published, input.documents, input.sections).filter((d) => !unclearParts.has(d.part));
   const patterns = spoken(input.patterns);
   const refs = analysisRefs(input.extracted, input.patterns);
   const positionOf = new Map<number, number>([
