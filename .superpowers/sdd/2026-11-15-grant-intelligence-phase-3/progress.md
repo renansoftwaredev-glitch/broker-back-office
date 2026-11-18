@@ -426,3 +426,38 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 22 fix round 2: cbe2eb60. Profiles pgTAP 100/100; full test:db 275 files, 14,688 tests PASS; typecheck and lint clean. Controller re-review: the review_save body in 2220 differs from 2210 only by the two lock lines (diffed), and keeps the same definer, `search_path ''`, revokes and grants. Addressed.
 - Lock rule L-1 written into global-constraints.md: the Task 22 implementer had blocked itself on the old rule.
 - Task 22: complete (e6eba3a3, 6a549c9d, cbe2eb60)
+- Task 23: BASE e4bb08ea; implementer a6e2763c526942047 (opus), dispatched with task-23-carries.md.
+- Task 23b added (Phase 4 found it 2026-11-18): agency or client deletion fails with 23503 on grant_eligibility_findings (workspace_id, fact_id), a NO ACTION key from Phase 2. It likely breaks purge_deleted_clients too. It runs right after Task 23 (task-23b-brief.md). Why now: every run of check.test.ts leaves an agency behind, which breaks access.test.sql and the e2e single-agency check.
+- Task 23 implementer: 132b0614 (DONE_WITH_CONCERNS).
+  - Tests: new unit 11/11, integration 12/12, pgTAP 8/8; full test:db 276 files, 14,696 tests PASS (run before integration); integration grants 13 files, 122/122 at 1 worker; unit 11,797 pass, 2 fail (the P5 baselines); typecheck and lint clean. RED in three stages, plus 3 mutants killed.
+  - Departures: the cache holds section-relative offsets, because a hit can come from another version with the same text; `withheld` and `values_cleared` counts; a migration 2300 sends the cap notice from SQL.
+  - Concerns noted:
+    - rare stalls, which re-running research recovers;
+    - a double `cap_reached` run, still one notice;
+    - shared in-flight jobs, where the first account pays and the others get cache hits (accepted as cache reuse);
+    - "$1 million" clears a value;
+    - `requested_by` is null on the fetch path;
+    - `no_handler` failures until Task 24.
+  - Carry to Gate 3B: e2e fetches now queue extract jobs that fail with AI_BAD_OUTPUT on the e2e mock's default answer. Task 26 or 27a gives the mock an extract answer, or keeps e2e fetches clientless.
+- Task 23 review (opus): spec ❌ (carry 1 partial, spec §6.7 re-billing, spec §6.3 per-call cap); quality needs fixes. 4 Important, 12 Minor (task-23-review.md). The batch-end race holds. Licence, null-client, logs and the 2300 notice hold.
+- Ruling T23-a: fix round 1 takes the following.
+  - I-1: a worst-case cap check before every call, as extract-document.ts:121-129 does. A refused call ends the section with `cap_reached` and sends no second notice for the same grant that day.
+  - I-2: the fetch hook queues batch 0 only for a new version. A section whose last extract failed is retried only when a person asks ("Research this funder", or a staff-started research). The cron's scheduled refresh never re-bills a failed section.
+  - I-3: NAICS `prefixes` digit strings and every other string of digits in a value are checked against the quote, like numbers.
+  - I-4: the support cache key holds the extract `PROMPT_VERSION` and the claim indexes in extract order.
+  - M-3: a failed `put` after a recorded run is retried once before the job ends.
+  - M-6: a reclaimed extract job does not re-queue a support job that already failed.
+  - M-7: a `cap_reached` run records the step it reserved.
+  - Why: money and wrong rules. Each fix is local.
+  - Parked: M-1, M-2, M-4, M-5, M-9, M-11 and M-12 (backlog, final review).
+  - Carry to Task 24: M-8 (notice wording) and M-10 (test gaps); the implementer adds what is cheap.
+- Task 23 fix round 1: 1787cffe (DONE_WITH_CONCERNS). RED first for each fix (M-3 by reverting it).
+  - Tests: unit 14/14, pgTAP 37/37, integration file 18/18; full test:db 276 files, 14,698 tests PASS; integration grants 13 files, 128/128 at 1 worker; unit 11,797 pass, 5 fail (2 P5 baselines, plus 3 timeouts with test:db beside them; both files pass alone, 59/59); typecheck and lint clean.
+  - The migration it added, 20261115002310_grants_research_notice_fix.sql, took the number planned for Task 23b, so Task 23b now uses 20261115002330.
+  - The grants-research e2e spec changed; the controller runs it alone at 1 worker without the lock.
+- Controller ran grants-research.spec.ts alone at 1 worker without the lock (L-1) at 1787cffe: 6 passed (2.5 min).
+- Task 23 re-review (opus): all findings addressed; no new Critical or Important. The before-queued rule is correct, and `requested_by` adds no way to trigger refused paid work.
+  - New Minors: N-1 (a fetch that fails after its version is saved starts no research on retry) and N-3 (a request merged into a queued scheduled fetch loses `requested_by`; a second click works). Both parked.
+  - N-2 (no index for `lastFailed`) goes to Task 28a.
+  - N-4 goes to Task 24 with M-8: the cap notice says "Raise the limit, then start the research again".
+- Task 23: complete (132b0614, 1787cffe)
