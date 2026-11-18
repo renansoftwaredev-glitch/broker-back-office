@@ -10,6 +10,7 @@ import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
 import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
+import { staffTitle } from "@/lib/funding/items";
 import { renderTemplate } from "@/lib/funding/templates";
 import { LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { dollarsText, toCents } from "@/lib/money";
@@ -613,7 +614,7 @@ function RequestItem({ request, canReview }: { request: LinkRequestRow; canRevie
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
-  const title = request.title ?? "";
+  const title = staffTitle(request.title ?? ""); // F2-K (C586): staff words; the client's own link keeps "your"
   const reviewed = (done: string) => {
     setStatus(done);
     router.refresh();

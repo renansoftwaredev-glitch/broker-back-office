@@ -120,11 +120,13 @@ export const stageWords = (phase: Phase | null, stage: string): string =>
 
 // The funding deal header's words (fix round 1, EN860 I1): the phase the route marks Now (`current`, dealPhase) leads; the stage is its
 // detail, "stage still …" when the records moved the file past the stage's own phase (`stagePhase`), left out when named as the phase. A
-// lost file (no current phase) says its stage alone.
-export function whereWords(current: Phase | null, stagePhase: Phase | null, stage: string): { phase: string | null; detail: string | null } {
+// lost file (no current phase) says its stage alone. F2-K (C586): before Mark funded (`funded`), the Funded phase reads Closing, so the
+// header never says Funded while nothing is funded.
+export function whereWords(current: Phase | null, stagePhase: Phase | null, stage: string, funded: boolean): { phase: string | null; detail: string | null } {
   if (current === null) return { phase: null, detail: stage };
-  if (stagePhase !== current) return { phase: PHASE_NAMES[current], detail: `stage still ${stage}` };
-  return { phase: PHASE_NAMES[current], detail: sameName(current, stage) ? null : stage };
+  const name = current === "funded" && !funded ? "Closing" : PHASE_NAMES[current];
+  if (stagePhase !== current) return { phase: name, detail: `stage still ${stage}` };
+  return { phase: name, detail: name.toLowerCase() === stage.trim().toLowerCase() ? null : stage };
 }
 
 // The deal page's current phase: the records first, a phase they prove done handing over to the next one; a stage the staff moved further
@@ -164,16 +166,18 @@ export type Needs = Partial<Record<Phase, boolean>>;
 
 // What still needs a person in each phase, from today's records: a received file not yet accepted (Documents); a submission with no answer
 // or not yet sent, or an open condition (Lenders); an offer recorded but not on the client's link (Offers). Review's numbers to confirm and
-// Funded's conditions to fund come with the reader and the conditions (F1-6b).
+// Funded's conditions to fund come with the reader and the conditions (F1-6b). F2-K (C586): once the client chose an offer (`chosen`), a
+// lender still to answer, or a package not sent, needs nobody; an open condition on a lender's row still does.
 export function phaseNeeds(r: {
   requests: { status: string }[];
   submissions: { status: string; stips: { status: string }[]; offers: { published: boolean }[] }[];
+  chosen?: boolean;
 }): Record<Phase, boolean> {
   return {
     apply: false,
     documents: r.requests.some((q) => q.status === "received"),
     review: false,
-    lenders: r.submissions.some((s) => NO_ANSWER.includes(s.status) || (!CLOSED_STATUSES.includes(s.status) && s.stips.some((t) => t.status !== "cleared"))),
+    lenders: r.submissions.some((s) => (!r.chosen && NO_ANSWER.includes(s.status)) || (!CLOSED_STATUSES.includes(s.status) && s.stips.some((t) => t.status !== "cleared"))),
     offers: r.submissions.some((s) => !OFF_LINK_STATUSES.includes(s.status) && s.offers.some((o) => !o.published)),
     funded: false,
   };

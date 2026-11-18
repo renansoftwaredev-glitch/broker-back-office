@@ -119,7 +119,10 @@ describe("C586 (3): item names on staff screens", () => {
       }),
     );
     expect(stips).toContain("A letter from the business&#x27;s landlord");
-    expect(stips).not.toMatch(/your landlord/);
+    expect(stips).toContain("Change: A letter from the business&#x27;s landlord");
+    // only its Change form keeps the title as stored: the client reads it when asked ("The client reads this when you ask them for it.")
+    expect(stips.match(/your landlord/g)).toEqual(["your landlord"]);
+    expect(stips).toContain('value="A letter from your landlord"');
   });
 });
 

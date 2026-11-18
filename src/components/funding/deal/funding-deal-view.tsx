@@ -6,7 +6,7 @@ import { AdvancesCard } from "@/components/funding/deal/advances-card";
 import { AddOwner } from "@/components/funding/deal/add-owner";
 import { ApplicantLinkCopy, ApplicationSend } from "@/components/funding/deal/applicant-link-copy";
 import {
-  type AppRequest, applicationSignedAt, bandRequests, idsOfOthers, leftLive, missingBand, ownerLine, ownerRows, signedLine, unsentApplicantLinks, type WaitingRow, waitingApprovals,
+  type AppRequest, applicationSignedAt, bandRequests, idsOfOthers, leftLive, missingBand, ownerIdRequests, ownerLine, ownerRows, signedLine, unsentApplicantLinks, type WaitingRow, waitingApprovals,
 } from "@/components/funding/deal/band";
 import { OwnerAsk } from "@/components/funding/deal/owner-ask";
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
@@ -41,6 +41,7 @@ import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
 import { askLabel, CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { businessCreditLine, growthSteps } from "@/lib/funding/gaps";
 import { monthsInBusiness } from "@/lib/funding/intake";
+import { staffTitle } from "@/lib/funding/items";
 import { cap, consentLine, type HeadlineFacts, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import type { LenderForMatch } from "@/lib/funding/match";
 import { type FeeFigures, MONEY_WORDS } from "@/lib/funding/money";
@@ -186,15 +187,8 @@ export function FundingDealView(p: {
   const viaApply = p.pipeline.key === "business_funding" ? unsent.flatMap((l) => l.document_requests.flatMap((q) => (q.item_key ? [q.item_key] : []))) : undefined;
   const owners = ownerRows(x?.people ?? [], x?.applications ?? [], p.links, p.deal.contactId, x?.ownerAsks ?? []);
   // F2-J fix round 1 (EN944, 1): an owner's own link asks for their own photo ID, so its owner_id requests are the file's too, named by whose
-  // link they sit on (never the applicant's to upload)
-  const ownerIds = p.links
-    .filter((l) => !fileLinks.includes(l))
-    .flatMap((l) =>
-      bandRequests([{ ...l, document_requests: l.document_requests.filter((q) => q.item_key === "owner_id" && q.stip_id == null) }]).map((r) => ({
-        ...r,
-        owner: owners.find((o) => o.id === l.contact_id)?.first || "the other owner",
-      })),
-    );
+  // link they sit on (never the applicant's to upload); F2-K (C585 (1)): only once that link was handed out
+  const ownerIds = ownerIdRequests(p.links.filter((l) => !fileLinks.includes(l)), owners, x?.handedOut ?? []);
   const asked = [...bandRequests(sentLinks), ...ownerIds];
   const unsignedOthers = owners.filter((o) => !o.applicant && o.signedAt === null);
   const wanted = missingItems({
@@ -736,7 +730,7 @@ export function FundingDealView(p: {
                   <li key={t.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t py-2 text-sm first:border-t-0">
                     <span className="flex min-w-0 items-center gap-2 font-medium break-words">
                       <ClipboardCheck aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                      {t.title}
+                      {staffTitle(t.title)}
                     </span>
                     <span className="meta">{[STIP_STATUS_WORDS[t.status as keyof typeof STIP_STATUS_WORDS] ?? t.status, ...(t.due_on ? [`due ${dayWords(t.due_on)}`] : [])].join(" · ")}</span>
                   </li>
@@ -827,7 +821,7 @@ export function FundingDealView(p: {
   ].join(" · ");
   // The header leads with the phase the route marks Now, the stage as its detail (fix round 1, EN860 I1: one source with the route). The
   // next stage in the same words: its name inside that phase, its own phase too when it is another ("Move to Documents · Docs Needed").
-  const where = p.stage ? whereWords(current, fromStage, p.stage.name) : { phase: null, detail: "No stage" };
+  const where = p.stage ? whereWords(current, fromStage, p.stage.name, records.markedFunded) : { phase: null, detail: "No stage" };
   const moveTo = moveTarget(top.actions[0]?.key, current, p.pipeline.key, p.stage?.key ?? null, p.stageOrder, p.next);
   const nextPhase = moveTo && fileStagePhase(p.pipeline.key, moveTo.key, moveTo.kind, p.stageOrder);
   const next = moveTo && { id: moveTo.id, name: nextPhase === current ? moveTo.name : stageWords(nextPhase, moveTo.name) };

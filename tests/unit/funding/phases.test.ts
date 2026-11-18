@@ -148,11 +148,11 @@ describe("phaseGroups: the board's columns under their phase", () => {
 // "stage still …" when the records moved the file past the stage's phase; a stage named as its phase is not said twice
 describe("whereWords: the deal header's phase and stage", () => {
   test("the route's phase first; the stage as detail, or still behind it", () => {
-    expect(whereWords("apply", "apply", "New Application")).toEqual({ phase: "Apply", detail: "New Application" });
-    expect(whereWords("documents", "apply", "New Application")).toEqual({ phase: "Documents", detail: "stage still New Application" });
-    expect(whereWords("funded", "funded", "Funded")).toEqual({ phase: "Funded", detail: null });
-    expect(whereWords("review", "review", "In Review")).toEqual({ phase: "Review", detail: "In Review" });
-    expect(whereWords(null, null, "Changed Mind")).toEqual({ phase: null, detail: "Changed Mind" });
+    expect(whereWords("apply", "apply", "New Application", false)).toEqual({ phase: "Apply", detail: "New Application" });
+    expect(whereWords("documents", "apply", "New Application", false)).toEqual({ phase: "Documents", detail: "stage still New Application" });
+    expect(whereWords("funded", "funded", "Funded", true)).toEqual({ phase: "Funded", detail: null });
+    expect(whereWords("review", "review", "In Review", false)).toEqual({ phase: "Review", detail: "In Review" });
+    expect(whereWords(null, null, "Changed Mind", false)).toEqual({ phase: null, detail: "Changed Mind" });
   });
   test("stageWords drops a stage named as its phase", () => {
     expect(stageWords("funded", "Funded")).toBe("Funded");

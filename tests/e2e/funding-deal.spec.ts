@@ -503,7 +503,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(cards).toHaveCount(6); // F2-B: the fee agreement too
     await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
     await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
-    await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · the application's link in Apply asks for them"); // F2-H
+    await expect(cards.filter({ hasText: "Identity numbers (secure)" })).toContainText("Not asked yet · the application's link in Apply asks for them"); // F2-H
     await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
     await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
     await band.getByRole("button", { name: "Ask Dana for these 2 items" }).click();
@@ -731,6 +731,7 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Closing: the conditions to fund, and the headline asks for them", async () => {
     const page = await open("owner", deals.closing);
     await expect(page.getByRole("heading", { level: 2, name: "Dana chose Example Capital (Demo). Clear 1 closing condition next." })).toBeVisible();
+    await expect(page.getByText(/^Closing, day \d+ · Business funding · /)).toBeVisible(); // F2-K (C586): never Funded before Mark funded
     await expect(page.getByRole("link", { name: "Ask Dana" })).toHaveAttribute("href", "#missing");
     const conditions = phase(page, "Funded").getByRole("region", { name: "Conditions to fund" });
     await expect(conditions).toContainText("A voided business check");

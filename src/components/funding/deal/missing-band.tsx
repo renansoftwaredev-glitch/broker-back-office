@@ -14,6 +14,7 @@ import { approveClientMessage } from "@/lib/actions/client-messages";
 import { askFeeAgreement, createDocumentLink } from "@/lib/actions/links";
 import { askClientForStips } from "@/lib/actions/offers";
 import { FOOTER_MISSING } from "@/lib/funding/footer";
+import { staffTitle } from "@/lib/funding/items";
 import { renderTemplate } from "@/lib/funding/templates";
 
 const REMINDERS = "Remind by email on day 1, 3 and 7 until it is uploaded";
@@ -101,7 +102,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
       : sending?.kind === "stips"
         ? askStipsLabel(to?.first ?? "", askAll?.stips ?? sending.batch)
         : card
-          ? `Remind ${who}: ${card.title}`
+          ? `Remind ${who}: ${staffTitle(card.title)}`
           : "Send";
 
   function open(next: Sending) {
@@ -143,7 +144,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
         if (!done.ok) return setError(done.error);
       }
       const count = what.kind === "all" ? what.documents.length : what.kind === "stips" ? what.batch.length : 1;
-      const named = what.kind === "card" ? what.card.title : what.kind === "agreement" ? "the fee agreement" : `${count} ${count === 1 ? "item" : "items"}`;
+      const named = what.kind === "card" ? staffTitle(what.card.title) : what.kind === "agreement" ? "the fee agreement" : `${count} ${count === 1 ? "item" : "items"}`;
       // M3: the lenders' items past this press's 20 conditions stay on the band, with the press, for the next one
       const rest = what.kind === "stips" && what.left > 0 ? ` ${what.left} more lender ${what.left === 1 ? "item waits" : "items wait"}: press again to ask for ${what.left === 1 ? "it" : "them"}.` : "";
       setStatus(`${unsent ?? `Sent for ${named}. The email goes within the minute${reminders && what.kind !== "agreement" ? ", and the reminders on day 1, 3 and 7 until it is uploaded" : ""}.`}${rest}`);
@@ -206,7 +207,8 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
       <ul aria-label="Missing items" className="mt-3 grid grid-cols-3 gap-3 max-xl:grid-cols-2 max-md:grid-cols-1">
         {cards.map((c) => (
           <li key={c.id} className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3.5 shadow-xs">
-            <h3 className="font-semibold break-words">{c.title}</h3>
+            {/* F2-K (C586): the card in staff words; what the client is asked and emailed keeps their own (c.title, the asks) */}
+            <h3 className="font-semibold break-words">{staffTitle(c.title)}</h3>
             <p className="meta">
               {c.line}
               {c.apply && (
@@ -253,7 +255,7 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
               </Button>
             )}
             {c.ask?.kind === "remind" && to && (
-              <Button type="button" variant="outline" aria-label={`Remind: ${c.title}`} className="mt-auto self-start max-md:h-11 max-md:w-full" onClick={() => open({ kind: "card", card: c })}>
+              <Button type="button" variant="outline" aria-label={`Remind: ${staffTitle(c.title)}`} className="mt-auto self-start max-md:h-11 max-md:w-full" onClick={() => open({ kind: "card", card: c })}>
                 <Bell aria-hidden="true" />
                 Remind
               </Button>

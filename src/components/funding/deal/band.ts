@@ -2,7 +2,7 @@
 // one record (C433, C428). Pure: the page loads the rows; this reads them. Dates leave as the client's own calendar days.
 import { contactName } from "@/lib/contacts/phone";
 import { dayIn, dayWords } from "@/lib/format";
-import { isItemKey, itemOf } from "@/lib/funding/items";
+import { isItemKey, itemOf, staffTitle } from "@/lib/funding/items";
 import type { WantedItem } from "@/lib/funding/missing";
 import { ownerShare } from "@/lib/funding/submissions";
 import { localDate } from "@/lib/time";
@@ -78,7 +78,31 @@ export function idsOfOthers(item: Pick<WantedItem, "key" | "stipId" | "state">, 
   const hers = mine.filter((r) => r.owner === undefined);
   if (hers.some(waits) || !hers.some((r) => r.stipId === null && GIVEN.includes(r.status))) return [];
   const asked = [...new Set(mine.flatMap((r) => (r.owner !== undefined && waits(r) ? [r.owner] : [])))];
-  return asked.length > 0 ? asked : owners.filter((o) => !o.applicant).map((o) => o.first || o.name);
+  // F2-K (C585 (1)): never an owner whose own ID is in
+  const given = new Set(mine.flatMap((r) => (r.owner !== undefined && GIVEN.includes(r.status) ? [r.owner] : [])));
+  return asked.length > 0 ? asked : owners.filter((o) => !o.applicant && !given.has(ownerFirst(o))).map(ownerFirst);
+}
+const ownerFirst = (o: Pick<OwnerRow, "first" | "name">) => o.first || o.name;
+
+/**
+ * F2-J fix round 1 (EN944, 1): each other owner's own link asks for their own photo ID, so its owner_id requests are the file's too, named by
+ * whose link they sit on (`links`: the deal's links that are not the file's). F2-K (C585 (1)): only a link someone was handed (`handedOut`,
+ * deal_links_handed_out, F2-H's rule): one made and never handed out asks nothing yet.
+ */
+export function ownerIdRequests(
+  links: readonly (LinkRow & { contact_id: number | null })[],
+  owners: readonly OwnerRow[],
+  handedOut: readonly number[],
+): BandRequest[] {
+  return links
+    .filter((l) => handedOut.includes(l.id))
+    .flatMap((l) => {
+      const owner = owners.find((o) => o.id === l.contact_id);
+      return bandRequests([{ ...l, document_requests: l.document_requests.filter((q) => q.item_key === "owner_id" && q.stip_id == null) }]).map((r) => ({
+        ...r,
+        owner: owner ? ownerFirst(owner) : "the other owner",
+      }));
+    });
 }
 const SENT = ["received", "sent_to_lender"]; // a condition whose file the client sent: its request no longer waits (client_message_link_items)
 // Fix round 1 (B2): the newest link these requests sit on, as client_message_approve and stip_ask_client order links (made last, then the
@@ -247,7 +271,7 @@ export function missingBand(i: {
  */
 export function askAllLabel(first: string, items: readonly { title: string }[], noun = "items"): string {
   const who = first || "the client";
-  const only = items.length === 1 ? items[0]!.title : null;
+  const only = items.length === 1 ? staffTitle(items[0]!.title) : null; // F2-K (C586): a staff button, in staff words
   // a title's first letter in lower case, unless its first word is an abbreviation ("SBA Form 1919")
   const lower = (t: string) => (/^[A-Z]{2,}\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
   return `Ask ${who} for ${only !== null ? lower(only) : `these ${items.length} ${noun}`}`;
@@ -329,7 +353,7 @@ export function waitingApprovals(rows: WaitingRow[], timeZone: string): { id: nu
       const first = g.reduce((a, b) => (b.id < a.id ? b : a));
       const next = g.map((r) => r.due_at).sort((a, b) => Date.parse(a) - Date.parse(b))[0]!;
       const what = MESSAGE_WORDS[first.template] ?? "A message";
-      const items = first.item_keys.flatMap((key) => (isItemKey(key) ? [itemOf(key).title] : []));
+      const items = first.item_keys.flatMap((key) => (isItemKey(key) ? [staffTitle(itemOf(key).title)] : []));
       const named = first.template === "documents_missing" || first.template === "stip_requested" ? `: ${items.length > 0 ? items.join(", ") : "every item on the link"}` : "";
       return { id: first.id, next, label: `${what}${named}`, line: `${g.length} still to go, the next on ${dayWords(localDate(new Date(next), timeZone))}` };
     })

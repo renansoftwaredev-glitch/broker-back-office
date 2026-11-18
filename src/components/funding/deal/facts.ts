@@ -3,6 +3,7 @@
 // client's own calendar days.
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import type { HeadlineFacts, ReaderFacts } from "@/lib/funding/headline";
+import { staffTitle } from "@/lib/funding/items";
 import type { MissingState } from "@/lib/funding/missing";
 import type { FeeFigures } from "@/lib/funding/money";
 import { costPerDollar, netIfAddsUp, OFF_LINK_STATUSES, type OfferFigures } from "@/lib/funding/offers";
@@ -91,6 +92,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       ...phaseNeeds({
         requests: asked,
         submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
+        chosen: records.accepted, // F2-K (C586): once the client chose, a lender still to answer needs nobody
       }),
       // fix round 2 (EN731, N3): a file received on any link waits for a person, a turned-off link's too, as the band says
       documents: phaseNeeds({ requests: asked, submissions: [] }).documents || i.wanted.some((w) => w.state === "received"),
@@ -109,7 +111,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       grants: inForce.map((g) => ({ label: g.label, on: day(g.captured_at) })),
       documents: {
         received: i.wanted.filter((w) => w.state === "received").length,
-        items: i.wanted.map((w) => ({ title: w.title, accepted: w.state === "accepted", ...(w.by && { by: w.by }) })),
+        items: i.wanted.map((w) => ({ title: staffTitle(w.title), accepted: w.state === "accepted", ...(w.by && { by: w.by }) })), // F2-K (C586): staff words
       },
       numbers: i.numbers,
       hub: i.hub,
