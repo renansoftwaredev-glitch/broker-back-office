@@ -1,5 +1,5 @@
 import {
-  Archive, Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, Search, ScrollText,
+  Archive, Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Kanban, Landmark, ListChecks, ListTodo, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, Search, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -64,6 +64,10 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
             items: [
               { href: `${base}/grants`, label: "Grant Finder", icon: Search, below: true, module: "grant_desk" as const }, // a grant's page is under it (Task 21)
               { href: `${base}/grants/customers`, label: "Grant customers", icon: Briefcase, below: true, module: "grant_desk" as const },
+              // Phase 5 (spec §4.4, Task 12): the agency board with its Deadlines tab, and each person's own grant work; Grant analytics (owners
+              // and admins) comes with its page in Task 13
+              { href: `${base}/grants/board`, label: "Applications", icon: Kanban, below: true, module: "grant_desk" as const },
+              { href: `${base}/grants/my-work`, label: "My grant work", icon: ListTodo, module: "grant_desk" as const },
               ...(grantAdmin
                 ? [
                     // Task 22: its count is what waits there for an owner or admin

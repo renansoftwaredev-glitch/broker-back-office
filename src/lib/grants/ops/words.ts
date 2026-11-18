@@ -1,3 +1,4 @@
+import { dateWords, zonedWords } from "@/lib/grants/time";
 import type { FunderEventKind, MilestoneKind } from "./contract";
 import { MILESTONE_WORDS } from "./milestones";
 
@@ -21,7 +22,27 @@ export const TERMS = {
   onTime: "On time means submitted at or before the funder's deadline.",
   update: "Anything the funder says after the submission: received, a question, a technical rejection, a site visit.",
   closeout: "The funder's sign-off that the award is finished. Its dates start the keep periods of this application's documents.",
+  // Task 12: the board, Deadlines and My grant work
+  deadline: "The funder's deadline, in the funder's time zone. When the funder states no time, only the day is known.",
+  next: "The earliest milestone of the application that is not done yet. An overdue one comes first.",
+  approval: "An owner or admin approves the final file inside the agency before the client is asked to approve it.",
+  column_finding: "Found and being checked against the customer's facts, or waiting for information from the client.",
+  column_strategy: "The strategy for the application is being written or approved.",
+  column_writing: "The application is being drafted or reviewed inside the agency.",
+  column_client_review: "The client reviews the final file and approves it in writing.",
+  column_ready: "The client approved the final file. The client submits it in the funder's portal.",
+  column_submitted: "The client submitted it. The funder has not decided yet.",
+  column_decided: "The funder awarded or declined it.",
+  column_withdrawn: "Withdrawn before the funder decided. Shown only when you ask for it.",
 } as const;
+
+// Task 12 (spec §10): the board's columns in order; each title's tooltip is TERMS[`column_${key}`]. The database gives each card its key
+// (public.grant_ops_board).
+export const BOARD_COLUMNS = [
+  ["finding", "Finding and checking"], ["strategy", "Strategy"], ["writing", "Writing"], ["client_review", "Client review"],
+  ["ready", "Ready to submit"], ["submitted", "Submitted"], ["decided", "Decided"], ["withdrawn", "Withdrawn"],
+] as const;
+export type BoardColumn = (typeof BOARD_COLUMNS)[number][0];
 
 // The words of a milestone kind and of a funder update kind, read on the server and in the sections alike.
 export const milestoneWords = (kind: MilestoneKind) => MILESTONE_WORDS[kind].charAt(0).toUpperCase() + MILESTONE_WORDS[kind].slice(1);
@@ -29,3 +50,8 @@ export const EVENT_WORDS: Record<FunderEventKind, string> = {
   received: "Received", validated: "Validated", rejected_technical: "Rejected for a technical problem", under_review: "Under review",
   information_requested: "More information asked for", interview_or_site_visit: "Interview or site visit", other: "Other",
 };
+
+// Task 12: the funder's deadline as private.grant_ops_deadline gives it (ruling T2-b), in words with its zone (F2): the instant when its time
+// is known, else its day, said to have no stated time; none when the grant states no date.
+export const funderDeadlineWords = (at: string | null, tz: string | null, date: string | null): string =>
+  at ? zonedWords(new Date(at), tz ?? "America/New_York") : date ? `${dateWords(date)}, time not stated` : "No fixed deadline";

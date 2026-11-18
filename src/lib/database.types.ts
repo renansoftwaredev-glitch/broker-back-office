@@ -6651,8 +6651,23 @@ isOneToOne: false
               "changed": (string)[],"created": boolean,"id": number
             }[]
                            },
+"grant_ops_board":
+{ Args: { "p_client_id": number }; Returns: {
+              "application_id": number,"checklist_ready": number,"checklist_required": number,"close_at": string,"close_basis": string,"close_date": string,"close_tz": string,"column_key": string,"company": string,"funder_name": string,"grant_title": string,"lead_user_id": string,"next_milestone_due_at": string,"next_milestone_kind": string,"next_milestone_label": string,"next_milestone_tz": string,"opportunity_id": number,"stage": string,"test_data": boolean,"workspace_id": number
+            }[]
+                           },
 "grant_ops_daily":
 { Args: { "p_now": string }; Returns: Json
+                           },
+"grant_ops_deadlines":
+{ Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
+              "application_id": number,"assignee_user_id": string,"at": string,"basis": string,"company": string,"done": boolean,"due_date": string,"grant_title": string,"kind": string,"milestone_kind": string,"milestone_label": string,"test_data": boolean,"tz": string
+            }[]
+                           },
+"grant_ops_my_work":
+{ Args: { "p_client_id": number }; Returns: {
+              "application_id": number,"at": string,"company": string,"due_date": string,"grant_title": string,"kind": string,"milestone_kind": string,"milestone_label": string,"overdue": boolean,"stage": string,"task_id": number,"test_data": boolean,"tz": string,"version_no": number
+            }[]
                            },
 "grant_outcome_record":
 { Args: { "p": Json }; Returns: number

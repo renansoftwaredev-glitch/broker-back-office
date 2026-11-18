@@ -41,6 +41,13 @@ describe("clientMenu", () => {
     expect(clientMenu(7, { funding: false, grants: true, grantAdmin: true }).map((g) => g.label)).not.toContain("Grants");
     expect(clientMenu(7, { funding: true }).map((g) => g.label)).not.toContain("Grants");
   });
+  it("Phase 5 Task 12: Applications (the board, with Deadlines under it) and My grant work, for staff and admins alike", () => {
+    const grantItems = (grantAdmin: boolean) => clientMenu(7, { funding: true, grants: true, grantAdmin }).find((g) => g.label === "Grants")!.items.map((i) => [i.label, i.href]);
+    for (const admin of [false, true]) {
+      expect(grantItems(admin)).toEqual(expect.arrayContaining([["Applications", "/clients/7/grants/board"], ["My grant work", "/clients/7/grants/my-work"]]));
+    }
+    expect(grantItems(false).map(([label]) => label)).toEqual(["Grant Finder", "Grant customers", "Applications", "My grant work"]);
+  });
   it("never carries an agency admin item", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
     for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);
@@ -148,6 +155,8 @@ describe("menuHome", () => {
     expect(menuHome("/clients/1/grants/2", clientItems)?.label).toBe("Grant Finder");
     expect(menuHome("/clients/1/grants/customers/2/evidence", clientItems)?.label).toBe("Grant customers");
     expect(menuHome("/clients/1/grants/retention", clientItems)?.label).toBe("Retention");
+    expect(menuHome("/clients/1/grants/board/deadlines", clientItems)?.label).toBe("Applications"); // Phase 5 Task 12
+    expect(menuHome("/clients/1/grants/my-work", clientItems)?.label).toBe("My grant work");
     expect(menuHome("/clients/1/settings/tags", clientItems)?.label).toBe("Settings");
     expect(menuHome("/alerts", agencyItems)?.label).toBe("HQ");
   });
