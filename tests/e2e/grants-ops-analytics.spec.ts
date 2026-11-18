@@ -64,8 +64,12 @@ test.describe.serial("grant analytics", () => {
       await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
     }
     // test data counts nowhere, and the page says how much was left out
-    const excluded = page.getByRole("button", { name: `${testApps} test-data records not counted`, exact: true });
+    const excluded = page.getByRole("button", { name: `${testApps} test-data applications and their records not counted`, exact: true });
     await expect(excluded).toHaveAccessibleDescription(TERMS.testData);
+    await expect(page.getByText("whatever the period.")).toBeVisible(); // fix round 1 (review M2): what the count covers
+    // every term of the workload table has its tooltip (review M5), and the awards words cover withdrawals (M6)
+    await expect(page.getByRole("button", { name: "Withdrawn after submission", exact: true })).toHaveAccessibleDescription(TERMS.withdrawnAfter);
+    await expect(page.getByRole("region", { name: "Actual awards", exact: true })).toContainText("The funder's decisions and the client's withdrawals dated in the period.", { useInnerText: true });
     const awards = page.getByRole("region", { name: "Actual awards", exact: true });
     await expect(awards).toContainText(AWARDS_LINE);
     await expect(awards).toContainText("Awarded 0 of 0 decided.");
@@ -89,7 +93,7 @@ test.describe.serial("grant analytics", () => {
     await expect(page.getByText(/ to .* · days and months in /)).toBeVisible();
     await filters.getByLabel("Lead").selectOption({ label: adminEmail });
     await expect(page).toHaveURL(/lead=/);
-    await expect(page.getByRole("button", { name: "0 test-data records not counted", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "0 test-data applications and their records not counted", exact: true })).toBeVisible();
     await filters.getByRole("button", { name: "Clear filters" }).click();
     await expect(excluded).toBeVisible();
     await axe(page);

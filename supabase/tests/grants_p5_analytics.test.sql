@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(19);
+select plan(22);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -272,6 +272,29 @@ select is((select j - 'throughput' - 'submitted' from (select pg_temp.an('111111
                      'compliance', '{"on_time": 1, "late": 0, "deadline_unknown": 0, "tasks_on_time": 1, "tasks_late": 1, "tasks_open": 2, "tasks_closed_unticked": 0}'::jsonb,
                      'excluded_test_rows', 0),
   'the lead filter: only the applications A leads (a3 and a6)');
+
+-- ---------------------------------------------------------------- fix round 1 (review I1): a correction that changes the decision
+
+-- an admin corrects a2's award (8 days ago) to a decline: the stage moves to declined with an event, now
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+insert into ids select 'o_a2b', grant_outcome_record(jsonb_build_object('submission_id', pg_temp.id('s_a2'), 'decision', 'declined',
+    'decided_on', current_date - 8, 'notice_document_id', pg_temp.id('d_decline'), 'supersedes_id', pg_temp.id('o_a2'),
+    'correction_note', 'The letter is a decline; the award was recorded on the wrong application.'));
+reset role;
+drop table r;
+create temp table r as select pg_temp.an('11111111-1111-1111-1111-111111111111') as j;
+grant select on r to authenticated;
+set local role authenticated;
+select is((select j -> 'awards' from r), '{"awarded": 1, "declined": 2, "withdrawn": 1, "cents": 15000000}'::jsonb,
+  'awards: a2 counts once, as declined, at no amount');
+select is((select jsonb_object_agg(b ->> 'to', b -> 'days') from r, jsonb_array_elements(j -> 'throughput' -> 'between') b
+           where b ->> 'from' = 'submitted'),
+  '{"awarded": [30], "declined": [12, 20]}'::jsonb,
+  'days between stages: a2 counts once, under declined (20 days from its submission to the correction that moved it), never under awarded');
+select is((select sum((e ->> 'applications')::int) filter (where e ->> 'stage' = 'awarded')
+               || ',' || sum((e ->> 'applications')::int) filter (where e ->> 'stage' = 'declined')
+           from r, jsonb_array_elements(j -> 'throughput' -> 'entries') e),
+  '2,2', 'the stage entries keep the history: a2 entered awarded, then declined (the page says so)');
 reset role;
 
 select * from finish();

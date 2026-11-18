@@ -37,13 +37,18 @@ export const TERMS = {
   // Task 13: Grant analytics (spec §7)
   workload: "Counted now, whatever the period: the applications each person leads that are not awarded, declined or withdrawn, and their milestone tasks.",
   overdue: "A milestone task past its due time and not done yet.",
-  entered: "From each application's stage history. An application counts once in each stage it entered that month.",
-  between: "Calendar days from the day an application first entered the first stage to the day it first entered the second. With fewer than 3 applications, each value is shown instead of a median.",
+  entered: "From each application's stage history, on the day each move was recorded here. An application counts once in each stage it entered that month, also when a later correction moved it on.",
+  between: "Calendar days from the day an application first entered the first stage to the day it first entered the second, as recorded here. A decision counts only where it stands: a corrected one counts under the corrected decision. With fewer than 3 applications, each value is shown instead of a median.",
   deadlineUnknown: "The funder stated no time for the deadline, so whether it was in time cannot be told.",
   unticked: "Planned steps before submission that were still open when the application was submitted, decided or withdrawn. They count neither as done nor as late.",
   requested: "The amount each application asks for, from its newest submission. A corrected resubmission replaces the one before it, so each application counts once.",
-  decisions: "From the funder's notices: the newest decision of each application, so a corrected one counts once, at its corrected amount.",
-  testData: "Applications on test grants (recorded test files or a test server), with everything recorded on them. No figure on this page counts them.",
+  decisions: "From the funder's notices, and the client's withdrawals after submitting: the newest of each application, so a corrected one counts once, under its corrected decision and amount.",
+  testData: "Applications on test grants (recorded test files or a test server), with everything recorded on them. No figure on this page counts them. This count covers all dates; with a lead chosen, only the applications that person leads.",
+  // Task 13 fix round 1 (review M5): the remaining terms of the analytics page
+  openApplications: "Applications not awarded, declined or withdrawn yet.",
+  deadlinesSoon: "Funder deadlines from today to 14 days out, each in the funder's zone, of the applications this person leads that are not submitted yet.",
+  late: "Submitted after the funder's deadline.",
+  withdrawnAfter: "The client withdrew the application after submitting it: the client's choice, not a decision of the funder.",
 } as const;
 
 // Task 12 (spec §10): the board's columns in order; each title's tooltip is TERMS[`column_${key}`]. The database gives each card its key

@@ -106,7 +106,7 @@ export default async function GrantAnalyticsPage({ params, searchParams }: PageP
         </SelectField>
       </FilterForm>
       <p className="meta">
-        <Term term="testData">{plural(view.excluded_test_rows, "test-data record")} not counted</Term>
+        <Term term="testData">{plural(view.excluded_test_rows, "test-data application")} and their records not counted</Term>, whatever the period.
       </p>
 
       <Section id="workload" title="Staff workload">
@@ -120,12 +120,13 @@ export default async function GrantAnalyticsPage({ params, searchParams }: PageP
             <table className="data-table">
               <caption className="sr-only">Staff workload, by lead</caption>
               <thead>
-                <tr>
-                  <th scope="col">Lead</th>
-                  <th scope="col" className="num">Open applications</th>
-                  <th scope="col" className="num">Open milestone tasks</th>
-                  <th scope="col" className="num">Overdue tasks</th>
-                  <th scope="col" className="num">Funder deadlines in the next 14 days</th>
+                {/* a term's button lines up as its header does */}
+                <tr className="[&_button]:[text-align:inherit]">
+                  <th scope="col"><Term term="lead">Lead</Term></th>
+                  <th scope="col" className="num"><Term term="openApplications">Open applications</Term></th>
+                  <th scope="col" className="num"><Term term="milestone">Open milestone tasks</Term></th>
+                  <th scope="col" className="num"><Term term="overdue">Overdue tasks</Term></th>
+                  <th scope="col" className="num"><Term term="deadlinesSoon">Funder deadlines in the next 14 days</Term></th>
                 </tr>
               </thead>
               <tbody>
@@ -158,7 +159,7 @@ export default async function GrantAnalyticsPage({ params, searchParams }: PageP
               <thead>
                 <tr>
                   <th scope="col">Month</th>
-                  <th scope="col">Stage entered</th>
+                  <th scope="col"><Term term="entered">Stage entered</Term></th>
                   <th scope="col" className="num">Applications</th>
                 </tr>
               </thead>
@@ -193,11 +194,13 @@ export default async function GrantAnalyticsPage({ params, searchParams }: PageP
         <Figures
           items={[
             [<Term key="t" term="onTime">On time</Term>, compliance.on_time],
-            ["Late", compliance.late],
+            [<Term key="t" term="late">Late</Term>, compliance.late],
             [<Term key="t" term="deadlineUnknown">Deadline time unknown</Term>, compliance.deadline_unknown],
           ]}
         />
-        <h3 className="text-sm font-semibold">Milestone tasks due in the period: {formatCount(tasks)}</h3>
+        <h3 className="text-sm font-semibold">
+          <Term term="milestone">Milestone tasks</Term> due in the period: {formatCount(tasks)}
+        </h3>
         <Figures
           items={[
             ["Done by their due time", compliance.tasks_on_time],
@@ -264,13 +267,14 @@ export default async function GrantAnalyticsPage({ params, searchParams }: PageP
 
       <Section id="awards" title="Actual awards">
         <p className="meta max-w-[70ch]">
-          <Term term="decisions">The funder&apos;s decisions</Term> dated in the period. Awarded {formatCount(awards.awarded)} of {formatCount(decided)} decided.
+          <Term term="decisions">The funder&apos;s decisions and the client&apos;s withdrawals</Term> dated in the period. Awarded{" "}
+          {formatCount(awards.awarded)} of {formatCount(decided)} decided.
         </p>
         <Figures
           items={[
             ["Awarded", awards.awarded],
             ["Declined", awards.declined],
-            ["Withdrawn after submission", awards.withdrawn],
+            [<Term key="t" term="withdrawnAfter">Withdrawn after submission</Term>, awards.withdrawn],
             ["Total awarded", formatMoney(awards.cents)],
           ]}
         />
