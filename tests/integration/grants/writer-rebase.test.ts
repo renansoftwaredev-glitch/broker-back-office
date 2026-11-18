@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { buildPlan, confirmPlan, requestPlanNotes, requestSectionWrite, saveSection, takeNewResearch } from "@/lib/actions/grant-writing";
+import { buildPlan, confirmPlan, requestPlanNotes, requestSectionWrite, restoreVersion, saveSection, takeNewResearch } from "@/lib/actions/grant-writing";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { writeOutline } from "@/lib/grants/jobs/write-outline";
 import { writeSection } from "@/lib/grants/jobs/write-section";
@@ -196,6 +196,25 @@ it("taking the new research rebases each section with text: a cite whose text ch
     "read the audit")).toEqual([{ action: "grant_writing.input_move" }, { action: "grant_section.rebase" }]);
   expect((await told(`grant_writing_input:${nsf.proposalId}`)).map((n) => n.text))
     .toEqual(["The writing for TEST DATA: Advanced Sensing Small Business Research, Phase I now uses new research. Sentences whose source changed are marked."]);
+  // ruling T12-b: no key of the plan changed with fact:-1106, so the plan keeps its confirmation and lists nothing
+  expect(ok(await admin.from("grant_proposals").select("plan_changed_refs, plan_confirmed_at").eq("id", nsf.proposalId).single(), "read the plan"))
+    .toMatchObject({ plan_changed_refs: [], plan_confirmed_at: expect.any(String) });
+
+  // ruling T12-c: a hand save that leaves the flagged sentence as it is keeps its source_changed flag; rewording the sentence takes it away
+  const [first, second] = (v2!.body as unknown as SectionBody).paragraphs[0]!.sentences;
+  const reworded = { ...second!, text: "The National Science Foundation reviews the Intellectual Merit and the Broader Impacts of the work." };
+  const sourceFlags = async () => ((await versions(written.id)).at(-1)!.flags as unknown as { rule: string }[]).filter((f) => f.rule === "source_changed");
+  expect(await as(() => saveSection(clientId, written.id, { paragraphs: [{ sentences: [first!, reworded] }] }, v2!.id))).toMatchObject({ ok: true });
+  expect(await sourceFlags()).toEqual([{ sentenceId: 1, rule: "source_changed", detail: "The research changed: fact:-1106 changed." }]);
+  const v3 = (await versions(written.id)).at(-1)!;
+  const rewritten = { ...first!, text: "Quillfeather Robotics LLC designs field sensors for agriculture." };
+  expect(await as(() => saveSection(clientId, written.id, { paragraphs: [{ sentences: [rewritten, reworded] }] }, v3.id))).toMatchObject({ ok: true });
+  expect(await sourceFlags()).toEqual([]);
+
+  // ruling T12-a: restoring the version written on the first research brings it back on the new one, as the rebase moved it
+  expect(await as(() => restoreVersion(clientId, v1!.id))).toMatchObject({ ok: true });
+  expect((await versions(written.id)).at(-1)).toMatchObject({ action: "revert", input_id: next, parent_version_id: v1!.id, body: v2!.body, flags: v2!.flags });
+  expect(await sourceFlags()).toEqual([{ sentenceId: 1, rule: "source_changed", detail: "The research changed: fact:-1106 changed." }]);
 
   // the research is current again: a draft is written on it
   const summary = await section("Project Summary");
@@ -208,6 +227,7 @@ it("taking the new research rebases each section with text: a cite whose text ch
 it("AI-derived text under a funder rule that now bars it is not rebased: the section keeps its text and the action names the gate's code", async () => {
   const written = await section("Project Description");
   const summary = await section("Project Summary");
+  const before = await versions(written.id);
   seedNext(null);
   const next = await currentInput();
   setRule("no_substantial_ai");
@@ -217,7 +237,7 @@ it("AI-derived text under a funder rule that now bars it is not rebased: the sec
   } finally {
     setRule("allowed");
   }
-  expect((await versions(written.id)).map((v) => [v.action, v.input_id === next])).toEqual([["manual_edit", false], ["rebase", false], ["rebase", true]]);
+  expect((await versions(written.id)).map((v) => [v.action, v.input_id === next])).toEqual([...before.map((v) => [v.action, false]), ["rebase", true]]);
   expect(await section("Project Summary")).toMatchObject({ current_version_id: summary.current_version_id });
   expect((await versions(summary.id)).map((v) => [v.action, v.input_id === next])).toEqual([["draft", false]]);
   expect(CODE_MESSAGES.GR043).toBe("This funder does not accept applications written by AI. Strategy, outlines and review are available; drafting sections is not.");

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(34);
+select plan(47);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -15,9 +15,10 @@ end $$;
 
 -- Grant writer Phase 4 Task 12 (spec §10.6): new research during writing. Fixtures (superuser; rolled back): agency 1 with O owner, S staff
 -- assigned to client F (funding) and its workspace W, U staff not assigned; a fixture grant and an application at drafting with input A
--- (refs fact:-101, claim:-301, fact:-103) and a confirmed proposal P on it, sections Narrative, Summary and Other. S writes Narrative
+-- (refs fact:-101, claim:-301, fact:-103, item:-1, the Narrative's 500-word limit) and a confirmed proposal P on it, sections Narrative
+-- (source fact:-101, criterion claim:-301, limit item:-1), Summary (source claim:-301) and Other (source fact:-103). S writes Narrative
 -- (citing fact:-101, claim:-301 with budget:7, and fact:-103) and Summary (claim:-301) by hand on A. Then input B supersedes A: fact:-101
--- has a new text, claim:-301 the same, fact:-103 is gone and fact:-104 is new.
+-- has a new text, claim:-301 the same, fact:-103 is gone, fact:-104 is new, and item:-1 states 600 words.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444'),
   ('77777777-7777-7777-7777-777777777777');
 insert into agencies (name) values ('agency-1');
@@ -36,19 +37,25 @@ insert into grant_opportunities (source_key, source_id, data_origin, title, offi
 insert into grant_applications (client_id, workspace_id, opportunity_id, stage)
   select w.client_id, w.id, o.id, 'drafting' from grant_workspaces w, grant_opportunities o where o.source_id = 'p4-rebase-fixture';
 insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
-  select a.client_id, a.workspace_id, a.id, 'writer-packet/1', 'fixture', 'fixture', '{}', '{}', repeat('a', 64), 'full_drafting', 'allowed'
+  select a.client_id, a.workspace_id, a.id, 'writer-packet/1', 'fixture', 'fixture', '{}',
+         '{"packet": {"requirements": {"submission": [{"id": -1, "value": {"kind": "word_limit", "number": 500, "unit": "words"}}]}}}',
+         repeat('a', 64), 'full_drafting', 'allowed'
   from grant_applications a;
 select set_config('app.grants_seed', 'off', true);
 insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind, claim_type, label, text, text_hash, usable_for)
   select i.client_id, i.workspace_id, i.id, v.k, split_part(v.k, ':', 1), v.ct, v.t, v.t, v.h, v.u from grant_writer_inputs i,
     (values ('fact:-101', 'verified_fact', 'Springfield Food Bank served 1,020 clients in 2023.', repeat('1', 64), 'fact'),
             ('claim:-301', 'reasonable_analysis', 'We will train 40 health workers.', repeat('2', 64), 'plan'),
-            ('fact:-103', 'verified_fact', 'The food bank opened in 1998.', repeat('3', 64), 'fact')) v (k, ct, t, h, u);
+            ('fact:-103', 'verified_fact', 'The food bank opened in 1998.', repeat('3', 64), 'fact'),
+            ('item:-1', 'official_requirement', 'The Narrative may not exceed 500 words.', repeat('6', 64), 'fact')) v (k, ct, t, h, u);
 insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin, plan_confirmed_by, plan_confirmed_at, plan_hash)
   select i.client_id, i.workspace_id, i.application_id, i.id, 'fixture', '44444444-4444-4444-4444-444444444444', now(), repeat('d', 64) from grant_writer_inputs i;
-insert into grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, source_ref_keys)
-  select p.client_id, p.workspace_id, p.id, v.pos, v.k, v.t, array['fact:-101'] from grant_proposals p,
-    (values (1, 'narrative', 'Narrative'), (2, 'summary', 'Summary'), (3, 'other', 'Other')) v (pos, k, t);
+insert into grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, source_ref_keys, criterion_ref_keys, limit_kind,
+                                     limit_value, limit_ref_key)
+  select p.client_id, p.workspace_id, p.id, v.pos, v.k, v.t, v.src, v.crit, v.lk, v.lv, v.lr from grant_proposals p,
+    (values (1, 'narrative', 'Narrative', array['fact:-101'], array['claim:-301'], 'words', 500, 'item:-1'),
+            (2, 'summary', 'Summary', array['claim:-301'], '{}'::text[], null, null, null),
+            (3, 'other', 'Other', array['fact:-103'], '{}'::text[], null, null, null)) v (pos, k, t, src, crit, lk, lv, lr);
 
 create temp table fx as
 select p.id as px, p.input_id as ia, p.client_id as cx, p.application_id as ax, p.workspace_id as wx,
@@ -85,6 +92,11 @@ insert into bd values
              {"id": 1, "text": "Springfield Food Bank served 1,020 clients in 2023.", "kind": "fact", "cites": []},
              {"id": 2, "text": "We will train 41 health workers.", "kind": "plan", "cites": ["claim:-301", "budget:7"]},
              {"id": 3, "text": "The food bank opened in 1998.", "kind": "fact", "cites": []}]}]}'),
+  -- n2 with sentence 3 reworded by hand, sentence 1 left as it was
+  ('n3', '{"paragraphs": [{"sentences": [
+             {"id": 1, "text": "Springfield Food Bank served 1,020 clients in 2023.", "kind": "fact", "cites": []},
+             {"id": 2, "text": "We will train 40 health workers.", "kind": "plan", "cites": ["claim:-301", "budget:7"]},
+             {"id": 3, "text": "The food bank opened its doors in 1998.", "kind": "fact", "cites": []}]}]}'),
   ('summary', '{"paragraphs": [{"sentences": [{"id": 1, "text": "We will train 40 health workers.", "kind": "plan", "cites": ["claim:-301"]}]}]}'),
   ('short', '{"paragraphs": [{"sentences": [{"id": 1, "text": "This section describes the need.", "kind": "framing", "cites": []}]}]}');
 create function pg_temp.as_user(p_id text) returns void language sql as $$
@@ -118,10 +130,10 @@ select is(array[has_function_privilege('authenticated', 'public.grant_section_re
                 has_function_privilege('anon', 'public.grant_writing_input_move(bigint)', 'execute')],
   array[true, false, false, true, false, false], 'members move the writing and rebase sections; no other role does');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'private' and p.proname = 'grant_writer_rebase'
+           where n.nspname = 'private' and p.proname in ('grant_writer_rebase', 'grant_writer_rebase_flagged')
              and not (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
                       or has_function_privilege('service_role', p.oid, 'execute'))),
-  1::bigint, 'the rebase twin exists and no API role calls it');
+  2::bigint, 'the rebase twin and its flag check exist and no API role calls them');
 
 -- ---------------------------------------------------------------- the research is current: nothing to move
 
@@ -138,7 +150,9 @@ select is((select count(*) from audit_log where action = 'grant_writing.input_mo
 select set_config('app.grants_seed', 'on', true);
 update grant_writer_inputs set superseded_at = now() where id = (select ia from fx);
 insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
-  select client_id, workspace_id, application_id, 'writer-packet/1', 'fixture', 'fixture', '{}', '{}', repeat('b', 64), 'full_drafting', 'allowed'
+  select client_id, workspace_id, application_id, 'writer-packet/1', 'fixture', 'fixture', '{}',
+         '{"packet": {"requirements": {"submission": [{"id": -1, "value": {"kind": "word_limit", "number": 600, "unit": "words"}}]}}}',
+         repeat('b', 64), 'full_drafting', 'allowed'
   from grant_writer_inputs where id = (select ia from fx);
 select set_config('app.grants_seed', 'off', true);
 alter table fx add column ib bigint;
@@ -148,7 +162,8 @@ insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind,
   select fx.cx, fx.wx, fx.ib, v.k, split_part(v.k, ':', 1), v.ct, v.t, v.t, v.h, v.u from fx,
     (values ('fact:-101', 'verified_fact', 'Springfield Food Bank served 1,240 clients in 2024.', repeat('4', 64), 'fact'),
             ('claim:-301', 'reasonable_analysis', 'We will train 40 health workers.', repeat('2', 64), 'plan'),
-            ('fact:-104', 'verified_fact', 'The food bank has 12 staff.', repeat('5', 64), 'fact')) v (k, ct, t, h, u);
+            ('fact:-104', 'verified_fact', 'The food bank has 12 staff.', repeat('5', 64), 'fact'),
+            ('item:-1', 'official_requirement', 'The Narrative may not exceed 600 words.', repeat('7', 64), 'fact')) v (k, ct, t, h, u);
 
 -- ---------------------------------------------------------------- stale requests end with the research-changed words
 
@@ -185,24 +200,32 @@ select is((select grant_writing_input_move(ax) from fx), (select ib from fx), 'a
 select is((select grant_writing_input_move(ax) from fx), (select ib from fx), 'the same call again returns it');
 reset role;
 select is((select array[(p.input_id = fx.ib)::text, (select count(*) from audit_log a where a.action = 'grant_writing.input_move')::text,
-                        (select a.before ->> 'input_id' = fx.ia::text and a.after ->> 'input_id' = fx.ib::text from audit_log a where a.action = 'grant_writing.input_move')::text]
+                        (select (a.before ->> 'input_id' = fx.ia::text and a.after ->> 'input_id' = fx.ib::text)::text || ' ' || (a.after - 'input_id')::text
+                         from audit_log a where a.action = 'grant_writing.input_move')]
            from grant_proposals p, fx where p.id = fx.px),
-  array['true', '1', 'true'], 'the proposal is on B, audited once from A to B');
+  array['true', '1', 'true {"limits": 1, "plan_changed_refs": 3, "confirmation_cleared": true}'], 'the proposal is on B, audited once from A to B');
 select is((select array_agg(n.user_id::text || ' ' || n.text || ' ' || n.link) from notifications n where n.engine_key like 'grant_writing_input:%'),
   (select array['44444444-4444-4444-4444-444444444444 The writing for TEST DATA: A grant now uses new research. Sentences whose source changed are marked. '
-                || '/clients/' || cx || '/grants/applications/' || ax || '/writing'] from fx),
-  'the workspace''s staff are told, with a link to the Writing page');
+                || 'Some sources of the plan changed: check the plan and confirm it again. /clients/' || cx || '/grants/applications/' || ax || '/writing'] from fx),
+  'the workspace''s staff are told, with the plan to check and a link to the Writing page');
 
--- text still on A: no hand edit on top of it until it is rebased (GR101); a section with no text is written as before
+-- ruling T12-b: the plan's keys B dropped or changed are listed and its confirmation goes; the limit follows B; keys that carry stay
+select is((select p.plan_changed_refs from grant_proposals p, fx where p.id = fx.px),
+  (select jsonb_build_array(jsonb_build_object('sectionId', s1, 'refKey', 'fact:-101', 'change', 'changed'),
+                            jsonb_build_object('sectionId', s1, 'refKey', 'item:-1', 'change', 'changed'),
+                            jsonb_build_object('sectionId', s3, 'refKey', 'fact:-103', 'change', 'missing')) from fx),
+  'changed and missing keys listed for the Plan page, in plan order; claim:-301 carried and is not');
+select is((select array[(p.plan_confirmed_at is null and p.plan_confirmed_by is null and p.plan_hash is null)::text,
+                        (select string_agg(s.title || ' ' || coalesce(s.limit_kind || ' ' || s.limit_value || ' ' || s.limit_ref_key, '-') || ' '
+                                           || array_to_string(s.source_ref_keys || s.criterion_ref_keys, ','), '; ' order by s.position)
+                         from grant_proposal_sections s where s.proposal_id = p.id)]
+           from grant_proposals p, fx where p.id = fx.px),
+  array['true', 'Narrative words 600 item:-1 fact:-101,claim:-301; Summary - claim:-301; Other - fact:-103'],
+  'the plan is no longer confirmed, the limit is B''s 600 words, and every key stays for staff to check');
+
+-- ---------------------------------------------------------------- rebasing (whatever the plan's confirmation)
+
 set local role authenticated;
-select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_section_version_save(s2, pg_temp.b('short'), 'manual_edit', pg_temp.current(s2), '[]') from fx$$, 'GR101',
-  'The research changed since this text was written. Take the new research before going on.', 'a hand edit on text written on old research: GR101');
-select throws_ok($$select grant_section_version_save(s3, pg_temp.b('short'), 'manual_edit', null, pg_temp.changed('{1}')) from fx$$, '22023',
-  'These flags are not in the expected form.', 'a source_changed flag on anything but a rebase: 22023');
-
--- ---------------------------------------------------------------- rebasing
-
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
 select throws_ok($$select grant_section_rebase(s1, pg_temp.b('n2'), pg_temp.changed('{1,3}')) from fx$$, '42501', null, 'unassigned staff cannot rebase: 42501');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -217,7 +240,8 @@ select throws_ok($$select grant_section_rebase(s1, pg_temp.b('n2'), pg_temp.chan
   'This is not the section''s current text with its changed sources taken out. Open it again.', 'a sentence that lost a cite with no source_changed flag: 22023');
 select throws_ok($$select grant_section_rebase(s1, pg_temp.b('n2'), pg_temp.changed('{1,2,3}')) from fx$$, '22023',
   'This is not the section''s current text with its changed sources taken out. Open it again.', 'a source_changed flag on a sentence that lost none: 22023');
-select lives_ok($$select grant_section_rebase(s1, pg_temp.b('n2'), pg_temp.changed('{1,3}')) from fx$$, 'rebaseBody''s body and flags: saved');
+select lives_ok($$select grant_section_rebase(s1, pg_temp.b('n2'), pg_temp.changed('{1,3}')) from fx$$,
+  'rebaseBody''s body and flags: saved, with the plan not yet confirmed again');
 reset role;
 create temp table v2 as select v.* from grant_section_versions v where v.id = pg_temp.current((select s1 from fx));
 grant select on v2 to authenticated, service_role;
@@ -235,16 +259,70 @@ select is((select array_agg(c.sentence_id || ':' || c.ref_key || ':' || (c.input
 select is((select array[(a.before ->> 'input_id' = fx.ia::text)::text, (a.after ->> 'input_id' = fx.ib::text)::text, a.after ->> 'version_no', a.after ->> 'flags']
            from audit_log a, fx where a.action = 'grant_section.rebase'),
   array['true', 'true', '2', '5'], 'the rebase is audited from A to B');
+
+-- ---------------------------------------------------------------- confirming the plan again (T12-b)
+
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_plan_confirm(px) from fx$$, 'GR117', null, 'a source B dropped (Other''s fact:-103) still named: the plan is not confirmed (GR117)');
+select lives_ok($$select grant_plan_save(px, jsonb_build_array(jsonb_build_object('id', s3, 'sourceRefKeys', jsonb_build_array('fact:-104')))) from fx$$,
+  'staff point Other at a source of B');
+select lives_ok($$select grant_plan_confirm(px) from fx$$, 'the plan is confirmed again');
+reset role;
+select is((select array[(p.plan_confirmed_at is not null)::text, p.plan_changed_refs::text] from grant_proposals p, fx where p.id = fx.px),
+  array['true', '[]'], 'confirming clears the list');
+
+-- text still on A: no hand edit on top of it until it is rebased (GR101); a section with no text is written as before
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_section_version_save(s2, pg_temp.b('short'), 'manual_edit', pg_temp.current(s2), '[]') from fx$$, 'GR101',
+  'The research changed since this text was written. Take the new research before going on.', 'a hand edit on text written on old research: GR101');
+select throws_ok($$select grant_section_version_save(s3, pg_temp.b('short'), 'manual_edit', null, pg_temp.changed('{1}')) from fx$$, '22023',
+  'These flags are not in the expected form.', 'a source_changed flag on a hand edit: 22023');
 select throws_ok($$select grant_section_rebase(s1, pg_temp.b('n2'), '[]') from fx$$, '22023', 'This section has no text on earlier research to move.', 'a section already on B: 22023');
 select lives_ok($$select grant_section_rebase(s2, pg_temp.b('summary'), '[]') from fx$$, 'a section whose sources all carry: rebased with no flag');
 select lives_ok($$select grant_section_version_save(s2, pg_temp.b('short'), 'manual_edit', pg_temp.current(s2), '[]') from fx$$,
   'once rebased, hand edits go on as before');
+
+-- ---------------------------------------------------------------- source_changed through later saves (T12-c)
+
+select lives_ok($$select grant_section_version_save(s1, pg_temp.b('n3'), 'manual_edit', pg_temp.current(s1), '[]') from fx$$,
+  'a hand edit rewording sentence 3 only');
 reset role;
+select is((select jsonb_path_query_array(v.flags, '$[*].sentenceId')::text || ' ' || jsonb_path_query_array(v.flags, '$[*].rule')::text
+                  || ' ' || (v.flags -> 1 = (select x.flags -> 1 from v2 x))::text
+           from grant_section_versions v where v.id = pg_temp.current((select s1 from fx))),
+  '[1, 1, 2, 3] ["cite_missing", "source_changed", "cite_unknown", "cite_missing"] true',
+  'the untouched sentence 1 keeps its source_changed flag as it was; the edited sentence 3 loses it, and the other flags are worked out again');
+
+-- ---------------------------------------------------------------- restoring a version written on A (T12-a)
+
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_section_version_save(s1, null, 'revert', (select id from v1 where section_id = s1), '[]') from fx$$, '22023',
+  'These flags are not in the expected form.', 'a revert of text on A without rebaseBody''s flags: 22023');
+select lives_ok($$select grant_section_version_save(s1, null, 'revert', (select id from v1 where section_id = s1), pg_temp.changed('{1,3}')) from fx$$,
+  'a revert of text on A with rebaseBody''s flags');
+reset role;
+create temp table v4 as select v.* from grant_section_versions v where v.id = pg_temp.current((select s1 from fx));
+grant select on v4 to authenticated, service_role;
+select is((select array[v.action, (v.input_id = fx.ib)::text, (v.parent_version_id = (select id from v1 where section_id = fx.s1))::text, (v.body = pg_temp.b('n2'))::text,
+                        jsonb_path_query_array(v.flags, '$[*].sentenceId')::text || ' ' || jsonb_path_query_array(v.flags, '$[*].rule')::text,
+                        (select string_agg(c.ref_key, ',') from grant_section_cites c where c.version_id = v.id)]
+           from v4 v, fx),
+  array['revert', 'true', 'true', 'true', '[1, 1, 2, 3, 3] ["cite_missing", "source_changed", "cite_unknown", "cite_missing", "source_changed"]', 'claim:-301'],
+  'the restored text comes back on B with fact:-101 and fact:-103 taken out and flagged, as a rebase would');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_section_version_save(s1, null, 'revert', (select id from v2), '[]') from fx$$, 'a revert of the rebase, on B already');
+reset role;
+select is((select jsonb_path_query_array(v.flags, '$[*].rule')::text from grant_section_versions v where v.id = pg_temp.current((select s1 from fx))),
+  '["cite_missing", "source_changed", "cite_unknown", "cite_missing", "source_changed"]', 'its source_changed flags come back with it');
+
 select is((select array_agg(s.title || ' ' || v.version_no || ' ' || v.action || ' ' || (v.input_id = fx.ib) order by s.position, v.version_no)
            from grant_section_versions v join grant_proposal_sections s on s.id = v.section_id, fx),
-  array['Narrative 1 manual_edit false', 'Narrative 2 rebase true', 'Summary 1 manual_edit false', 'Summary 2 rebase true', 'Summary 3 manual_edit true'],
+  array['Narrative 1 manual_edit false', 'Narrative 2 rebase true', 'Narrative 3 manual_edit true', 'Narrative 4 revert true', 'Narrative 5 revert true',
+        'Summary 1 manual_edit false', 'Summary 2 rebase true', 'Summary 3 manual_edit true'],
   'every version kept; the new ones on B');
 select is((select array_agg(s.title order by s.position) from grant_proposal_sections s
            where s.proposal_id = (select px from fx) and s.current_version_id is not null

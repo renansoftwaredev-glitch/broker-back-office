@@ -306,16 +306,22 @@ export async function saveSection(clientId: number, sectionId: number, body: Sec
 const restoreSchema = z.object({ client_id: recordId(), version_id: recordId() });
 
 // Goes back to an earlier version: its body is saved again as a new version (a revert), checked against the proposal's current research.
+// Ruling T12-a: a version written on other research comes back rebased onto the current research (rebaseBody), its changed sources
+// taken out and flagged source_changed, as a rebase would move it (grant_section_version_save does the same in SQL and checks the flags).
 export async function restoreVersion(clientId: number, versionId: number): Promise<ActionResult<{ version_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(restoreSchema, { client_id: clientId, version_id: versionId });
-    const { data: version, error } = await supabase.from("grant_section_versions").select("section_id, body").eq("id", data.version_id).eq("client_id", data.client_id).maybeSingle();
+    const { data: version, error } = await supabase.from("grant_section_versions").select("section_id, body, input_id").eq("id", data.version_id)
+      .eq("client_id", data.client_id).maybeSingle();
     if (error) throw dbFailure(error, "read the version");
     if (!version) throw fail(NOT_FOUND);
     const section = await sectionOf(supabase, data.client_id, version.section_id);
     const body = SectionBodySchema.safeParse(version.body);
     if (!body.success) throw fail(CANNOT_SAVE);
-    const trace = traceFlags(body.data, await inputOf(supabase, section.input_id));
+    const input = await inputOf(supabase, section.input_id);
+    const restored = version.input_id === section.input_id ? { body: body.data, flags: [] }
+      : rebaseBody(body.data, refsOf(await inputOf(supabase, version.input_id)), refsOf(input));
+    const trace = [...restored.flags, ...traceFlags(restored.body, input)];
     return { ok: true, data: { version_id: await saveVersion(supabase, section.id, null, "revert", data.version_id, trace) } };
   });
 }

@@ -2515,14 +2515,14 @@ isOneToOne: false
                   ]
                 },"grant_proposals": {
                   Row: {
-                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"data_origin": string,"id": number,"input_id": number,"plan_confirmed_at": string | null,"plan_confirmed_by": string | null,"plan_hand_checks": NonNullable<Json>,"plan_hash": string | null,"plan_unplaced": NonNullable<Json>,"updated_at": string,"workspace_id": number
+                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"data_origin": string,"id": number,"input_id": number,"plan_changed_refs": NonNullable<Json>,"plan_confirmed_at": string | null,"plan_confirmed_by": string | null,"plan_hand_checks": NonNullable<Json>,"plan_hash": string | null,"plan_unplaced": NonNullable<Json>,"updated_at": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"id"?: never,"input_id": number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hand_checks"?: NonNullable<Json>,"plan_hash"?: string | null,"plan_unplaced"?: NonNullable<Json>,"updated_at"?: string,"workspace_id": number
+                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"id"?: never,"input_id": number,"plan_changed_refs"?: NonNullable<Json>,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hand_checks"?: NonNullable<Json>,"plan_hash"?: string | null,"plan_unplaced"?: NonNullable<Json>,"updated_at"?: string,"workspace_id": number
                   }
                   Update: {
-                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"id"?: never,"input_id"?: number,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hand_checks"?: NonNullable<Json>,"plan_hash"?: string | null,"plan_unplaced"?: NonNullable<Json>,"updated_at"?: string,"workspace_id"?: number
+                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"id"?: never,"input_id"?: number,"plan_changed_refs"?: NonNullable<Json>,"plan_confirmed_at"?: string | null,"plan_confirmed_by"?: string | null,"plan_hand_checks"?: NonNullable<Json>,"plan_hash"?: string | null,"plan_unplaced"?: NonNullable<Json>,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
