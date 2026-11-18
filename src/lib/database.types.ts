@@ -6651,6 +6651,9 @@ isOneToOne: false
               "changed": (string)[],"created": boolean,"id": number
             }[]
                            },
+"grant_ops_analytics":
+{ Args: { "p_client_id": number,"p_from": string,"p_lead"?: string,"p_to": string }; Returns: Json
+                           },
 "grant_ops_board":
 { Args: { "p_client_id": number }; Returns: {
               "application_id": number,"checklist_ready": number,"checklist_required": number,"close_at": string,"close_basis": string,"close_date": string,"close_tz": string,"column_key": string,"company": string,"funder_name": string,"grant_title": string,"lead_user_id": string,"next_milestone_due_at": string,"next_milestone_kind": string,"next_milestone_label": string,"next_milestone_tz": string,"opportunity_id": number,"stage": string,"test_data": boolean,"workspace_id": number

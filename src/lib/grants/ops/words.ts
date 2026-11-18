@@ -34,6 +34,16 @@ export const TERMS = {
   column_submitted: "The client submitted it. The funder has not decided yet.",
   column_decided: "The funder awarded or declined it.",
   column_withdrawn: "Withdrawn before the funder decided. Shown only when you ask for it.",
+  // Task 13: Grant analytics (spec §7)
+  workload: "Counted now, whatever the period: the applications each person leads that are not awarded, declined or withdrawn, and their milestone tasks.",
+  overdue: "A milestone task past its due time and not done yet.",
+  entered: "From each application's stage history. An application counts once in each stage it entered that month.",
+  between: "Calendar days from the day an application first entered the first stage to the day it first entered the second. With fewer than 3 applications, each value is shown instead of a median.",
+  deadlineUnknown: "The funder stated no time for the deadline, so whether it was in time cannot be told.",
+  unticked: "Planned steps before submission that were still open when the application was submitted, decided or withdrawn. They count neither as done nor as late.",
+  requested: "The amount each application asks for, from its newest submission. A corrected resubmission replaces the one before it, so each application counts once.",
+  decisions: "From the funder's notices: the newest decision of each application, so a corrected one counts once, at its corrected amount.",
+  testData: "Applications on test grants (recorded test files or a test server), with everything recorded on them. No figure on this page counts them.",
 } as const;
 
 // Task 12 (spec §10): the board's columns in order; each title's tooltip is TERMS[`column_${key}`]. The database gives each card its key

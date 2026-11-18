@@ -64,10 +64,11 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
             items: [
               { href: `${base}/grants`, label: "Grant Finder", icon: Search, below: true, module: "grant_desk" as const }, // a grant's page is under it (Task 21)
               { href: `${base}/grants/customers`, label: "Grant customers", icon: Briefcase, below: true, module: "grant_desk" as const },
-              // Phase 5 (spec §4.4, Task 12): the agency board with its Deadlines tab, and each person's own grant work; Grant analytics (owners
-              // and admins) comes with its page in Task 13
+              // Phase 5 (spec §4.4, Tasks 12 and 13): the agency board with its Deadlines tab, each person's own grant work, and Grant analytics
+              // (owners and admins only)
               { href: `${base}/grants/board`, label: "Applications", icon: Kanban, below: true, module: "grant_desk" as const },
               { href: `${base}/grants/my-work`, label: "My grant work", icon: ListTodo, module: "grant_desk" as const },
+              ...(grantAdmin ? [{ href: `${base}/grants/analytics`, label: "Grant analytics", icon: ChartNoAxesColumn, module: "grant_desk" as const }] : []),
               ...(grantAdmin
                 ? [
                     // Task 22: its count is what waits there for an owner or admin

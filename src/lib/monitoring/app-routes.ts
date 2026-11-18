@@ -71,7 +71,8 @@ export const APP_ROUTES: readonly string[] = [
   "/clients/[clientId]/grants/retention",
   "/clients/[clientId]/grants/review",
   "/clients/[clientId]/grants/sources",
-  // Phase 5 (Task 12): the agency board, its Deadlines tab and My grant work
+  // Phase 5 (Tasks 12 and 13): the agency board, its Deadlines tab, My grant work and Grant analytics
+  "/clients/[clientId]/grants/analytics",
   "/clients/[clientId]/grants/board",
   "/clients/[clientId]/grants/board/deadlines",
   "/clients/[clientId]/grants/my-work",
