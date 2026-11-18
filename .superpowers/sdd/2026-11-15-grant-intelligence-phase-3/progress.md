@@ -384,3 +384,9 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - If wrong: a real regression in the dashboard, loading or navigation pages hides behind the overlay until the upgrade.
 - Lock: held from 2026-11-17T09:30:05Z until 2026-11-18T14:25Z. The session stopped mid-gate, so the lock stayed about 27 h. That blocked other sessions' full e2e runs. Released by this session (our own line only).
 - 2026-11-18 14:25Z: the local stack is down. Docker's engine answers HTTP 500, likely after a restart. Docker is not restarted by this session, because other sessions' containers run on it. The session waits up to 10 minutes for it to come back.
+- Task 22: BASE 53dbf135. Implementer dispatched (opus) with task-22-carries.md. It holds back its DB runs until the post-window integration run ends (no two DB runs on one stack).
+- Post-window suites (2026-11-18, HEAD 53dbf135, test-runner):
+  - test:db: 274 files, 14,588 tests, 4 failed, all in access.test.sql (tests 5, 7, 10, 12). The same 4 fail alone. Cause: Task 21's `grant_research_runs` had no fixture row and no place in the owners-and-admins list (`pg_temp.admin_only`).
+  - Controller fix: the fixture row and the list entry, beside `grant_ai_runs`. access.test.sql PASS alone; pgtap-guard 273/273. funding_f1_hq #47 passed.
+  - Integration at 1 worker: 1,422 pass, 9 fail in 5 files (calendars, connectors-resend, connectors-stripe-connect, payments-authorizenet, receptionist-voice). Each of the 5 files passes alone (12/12, 16/16, 21/21, 27/27, 22/22), so all 9 are load flakes. This settles G3A-e: stripe-connect passes alone.
+  - Lesson (G3A-g cost): a new client table must also go in access.test.sql. Implementer briefs now say so.
