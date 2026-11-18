@@ -239,7 +239,7 @@ test.describe.serial("grant funder research", () => {
       "Research started. The grant's documents are being fetched and the award records of 1 Assistance Listing are being read; this page shows them as they arrive.",
     );
     expect(jobs()).toEqual([
-      { kind: "fetch_official_document", payload: { opportunity_id: grantId } },
+      { kind: "fetch_official_document", payload: { opportunity_id: grantId, requested_by: expect.any(String) } }, // the person who asked (Task 23 fix round 1)
       { kind: "sync_awards", payload: { listing: "47.084", phase: "list", n: 0 } },
     ]);
     // fix round 1 (M7): gone at once, so no other spec's worker run takes them (USAspending's address here is a port where nothing listens)

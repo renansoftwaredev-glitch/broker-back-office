@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkedItems, type ExtractOutput, placed, sectionResult } from "@/lib/grants/jobs/extract-section";
+import { checkedItems, type ExtractOutput, placed, sectionResult, supportKey } from "@/lib/grants/jobs/extract-section";
 
 // Phase 3 Task 23 (spec §6.1 S4 and S5, §8): what one section's model answers keep. checkedItems is the code check after the extract call
 // (verifyQuotes, then the value: ruling T20 carry, numbers in a value must be in its quote; T19-b M-5, no ID number stored from a value);
@@ -58,6 +58,24 @@ describe("checkedItems", () => {
     expect(out).toMatchObject({ items: [], withheld: 1, dropped_unsupported: 0 });
   });
 
+  // fix round 1, I-3: a value's digit strings are numbers the quote must write, as its number leaves are
+  it("a NAICS prefix the quote does not write clears the value; one it writes is kept", () => {
+    const quote = "Applicants must operate under NAICS code 336411 in the aircraft industry.";
+    const naics = (prefixes: string[]) => item("eligibility", quote, quote, { kind: "naics", rule: { prefixes } });
+    expect(checkedItems([naics(["3364"])], `Section C. Eligibility ${quote}`, null)).toMatchObject({ values_cleared: 1, items: [{ value: null }] });
+    expect(checkedItems([naics(["336411"])], `Section C. Eligibility ${quote}`, null)).toMatchObject({ values_cleared: 0, items: [{ value: { kind: "naics", rule: { prefixes: ["336411"] } } }] });
+  });
+
+  it("digits inside a value's words count too (a form number), and applicant codes, the prompt's code table, are left out", () => {
+    const form = "Applicants must submit Form 425 with the application package.";
+    const attachment = (name: string) => item("submission_rule", form, form, { kind: "attachment", number: null, unit: null, name, doc_kind: null });
+    expect(checkedItems([attachment("Form 424")], `Section D. Contents ${form}`, null).values_cleared).toBe(1);
+    expect(checkedItems([attachment("Form 425")], `Section D. Contents ${form}`, null).values_cleared).toBe(0);
+    const who = "Counties, cities and tribes may apply.";
+    const out = checkedItems([item("eligibility", who, who, { kind: "applicant_type", rule: { codes: ["01", "02", "07"] } })], `Section C. Eligibility ${who}`, null);
+    expect(out).toMatchObject({ values_cleared: 0, items: [{ value: { kind: "applicant_type", rule: { codes: ["01", "02", "07"] } } }] });
+  });
+
   it("drops a quote over the source's word limit", () => {
     const out = checkedItems([item("submission_rule", "The project narrative must not exceed 12 pages in total.", "The project narrative must not exceed 12 pages in total.")], SECTION, 5);
     expect(out.dropped_unsupported).toBe(1);
@@ -71,6 +89,19 @@ describe("placed", () => {
     const at = SECTION.indexOf("Applicants must submit");
     expect(out.items).toEqual([expect.objectContaining({ section_id: 41, char_start: 1_000 + at, char_end: 1_000 + at + "Applicants must submit a letter from the county board.".length, page: 3, occurrences: 1 })]);
     expect(out.items[0]).not.toHaveProperty("start");
+  });
+});
+
+// fix round 1, I-4: support answers are numbered by the claim's place in the extract answer, so the key holds those places
+describe("supportKey", () => {
+  const ctx = { origin: "live" as const };
+  const s = { section_hash: "h" };
+  const a = { index: 0, text: "Counties may apply.", quote: "Counties, cities and tribes may apply." };
+  const b = { index: 1, text: "Individuals may not apply.", quote: "Individuals may not apply." };
+  it("is the same for the same claims at the same places, and another when the same claims sit at other places", () => {
+    expect(supportKey(ctx, s, [a, b])).toBe(supportKey(ctx, s, [a, b]));
+    expect(supportKey(ctx, s, [{ ...b, index: 0 }, { ...a, index: 1 }])).not.toBe(supportKey(ctx, s, [a, b]));
+    expect(supportKey(ctx, s, [a, { ...b, index: 2 }])).not.toBe(supportKey(ctx, s, [a, b])); // a non-gating item put before b
   });
 });
 

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-const record = vi.hoisted(() => ({ calls: [] as { kind: string; timeoutMs: number | undefined }[], supportVersion: null as string | null }));
+const record = vi.hoisted(() => ({ calls: [] as { kind: string; timeoutMs: number | undefined }[], supportVersion: null as string | null, extractVersion: null as string | null }));
 vi.mock("@/lib/ai/step", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/ai/step")>();
   const runAiStructured = ((step: Parameters<typeof actual.runAiStructured>[0]) => {
@@ -16,10 +16,14 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
   }) as typeof actual.runAiStructured;
   return { ...actual, runAiStructured };
 });
-// a new support PROMPT_VERSION, set by one test
+// a new support or extract PROMPT_VERSION, set by one test each
 vi.mock("@/lib/grants/research/prompts/support", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/grants/research/prompts/support")>();
   return { ...actual, get PROMPT_VERSION() { return record.supportVersion ?? actual.PROMPT_VERSION; } };
+});
+vi.mock("@/lib/grants/research/prompts/extract", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/grants/research/prompts/extract")>();
+  return { ...actual, get PROMPT_VERSION() { return record.extractVersion ?? actual.PROMPT_VERSION; } };
 });
 
 import { aiCostMicrocents } from "@/lib/ai/prices";
@@ -251,19 +255,28 @@ it("an item whose quote is not in the section is dropped and counted; the gating
   expect(a.support).toBeNull(); // no gating item: no support job and no support output
 });
 
-it("a second run over the unchanged document makes 0 model calls and writes no run row", async () => {
+it("a second run over the unchanged document makes 0 model calls and writes no run row; a scheduled refresh of it queues no batch (fix round 1, I-2)", async () => {
   const calls = record.calls.length;
   const requests = claude.requests.length;
   const runCount = (await runs()).length;
+  const jobCount = (await jobsOf("extract_section")).length + (await jobsOf("infer_profile")).length;
   await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: docItem }, clientId, dedupeKey: `fetch_doc:${docItem}` });
   await work();
   expect(ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("id", docItem).single(), "read the item").current_version_id).toBe(docVersion);
   expect(record.calls.length).toBe(calls);
   expect(claude.requests.length).toBe(requests);
   expect(await runs()).toHaveLength(runCount);
-  // the batches still ran through, on cache hits: each batch's assembly is queued again
+  expect((await jobsOf("extract_section")).length + (await jobsOf("infer_profile")).length).toBe(jobCount);
+  // a person asking again runs the batches through, on cache hits: each batch's assembly is queued again, with no call
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: docItem, requested_by: owner.id }, clientId, dedupeKey: `fetch_doc:${docItem}` });
+  await work();
+  expect(record.calls.length).toBe(calls);
+  expect(await runs()).toHaveLength(runCount);
   const infers = await jobsOf("infer_profile");
-  expect(infers.filter((j) => j.dedupe_key === `infer:${grantId}:${docVersion}:0`)).toHaveLength(2);
+  expect(infers.filter((j) => j.dedupe_key === `infer:${grantId}:${docVersion}:0`).map((j) => j.payload)).toEqual([
+    { opportunity_id: grantId, final: false, requested_by: null },
+    { opportunity_id: grantId, final: false, requested_by: owner.id },
+  ]);
   expect(infers.filter((j) => j.dedupe_key === `infer:${grantId}:${docVersion}:1`)).toHaveLength(2);
 });
 
@@ -296,6 +309,27 @@ it("a new support PROMPT_VERSION re-runs the support check only: one call, store
   }
 });
 
+it("a new extract PROMPT_VERSION that gives the same claims at other places misses the support cache (fix round 1, I-4)", async () => {
+  const calls = record.calls.length;
+  const [first, second, invented] = (EXTRACT_C as { items: unknown[] }).items;
+  record.extractVersion = "extract-test-3";
+  claude.reply = (body) => {
+    const content = contentOf(body);
+    if (!content.includes("Claims to check:") && /Section: Section C\./.test(content)) return message(body, { items: [second, first, invented] });
+    return standard(body);
+  };
+  try {
+    expect(await batch(docVersion, 0)).toBe("queued");
+    await work();
+    expect(record.calls.slice(calls).filter((c) => c.kind === "grant_support")).toHaveLength(1);
+    const c = (await outputs(docVersion)).find((r) => r.section.section_kind === "eligibility")!;
+    expect(sectionResult(c.extract!, c.support).kept.map((i) => i.text)).toEqual(["Individuals may not apply.", "Counties, cities and tribes may apply."]);
+  } finally {
+    record.extractVersion = null;
+    claude.reply = standard;
+  }
+});
+
 it("a fetch with no paying client (a shared document) queues no extract batch", async () => {
   const shared = await itemFor("shared.html");
   docs.pages.set(`/${RUN}/shared.html`, { type: "text/html; charset=utf-8", body: `<html><body>${nofo(`shared${RUN}`).map((s) => `<p>${s}</p>`).join("")}</body></html>` });
@@ -312,12 +346,21 @@ it("a fetch with no paying client (a shared document) queues no extract batch", 
 // ---------------------------------------------------------------- the batch reserve
 it("over the limit, zero calls: the next batch is not queued, one cap_reached run is recorded, owners and admins get one notice; earlier sections stay", async () => {
   usage(0);
+  const tag = `cap${RUN}`;
   const item = await itemFor("capped.html");
-  const version = await saveVersion(item, nofo(`cap${RUN}`));
+  const version = await saveVersion(item, nofo(tag));
   expect(await batch(version, 0)).toBe("queued");
-  usage(2_000 * 1_000_000 - 1); // a microcent of headroom under the $20.00 default: batch 1's reserve passes it
+  // batch 0's last call (Section C's support check) is answered as the month reaches a microcent under the $20.00 default: batch 1's reserve passes it
+  claude.reply = (body) => {
+    if (contentOf(body).includes("Claims to check:") && contentOf(body).includes(tag)) usage(2_000 * 1_000_000 - 1);
+    return standard(body);
+  };
   const calls = record.calls.length;
-  await work();
+  try {
+    await work();
+  } finally {
+    claude.reply = standard;
+  }
   expect(record.calls.length - calls).toBe(7); // batch 0's six sections and Section C's support check; batch 1 made none
 
   const extracts = (await jobsOf("extract_section")).filter((j) => (j.payload as { version_id: number }).version_id === version);
@@ -341,7 +384,134 @@ it("over the limit, zero calls: the next batch is not queued, one cap_reached ru
   await work();
   expect(record.calls.length - calls).toBe(7);
   expect((await runs()).filter((r) => r.outcome === "cap_reached")).toHaveLength(2); // batch 1 is refused again, with no call
+  // fix round 1 (T23-a): no second notice for the grant that day
+  const again = ok(await admin.from("notifications").select("user_id, repeats").eq("client_id", clientId).like("engine_key", `grant_research:${grantId}:cap_reached:%`), "read the notices");
+  expect(again.map((n) => n.repeats)).toEqual([1, 1]);
   usage(0);
+});
+
+it("a cap check before every call: a batch admitted under the limit makes no call for a section run after the month passed it (fix round 1, I-1)", async () => {
+  usage(0);
+  const item = await itemFor("late.html");
+  const version = await saveVersion(item, nofo(`late${RUN}`).slice(0, 3)); // A to C: one batch
+  expect(await batch(version, 0)).toBe("queued");
+  usage(2_000 * 1_000_000 - 1); // other AI work used the month up before the jobs ran
+  const calls = record.calls.length;
+  const requests = claude.requests.length;
+  const notesBefore = ok(await admin.from("notifications").select("user_id, repeats, last_at").eq("client_id", clientId).like("engine_key", `grant_research:${grantId}:cap_reached:%`).order("user_id"), "read the notices");
+  await work();
+  expect(record.calls.length).toBe(calls);
+  expect(claude.requests.length).toBe(requests);
+  const sections = await sectionsOf(version);
+  for (const s of sections) {
+    expect(ok(await admin.from("grant_jobs").select("status, last_error_code").eq("dedupe_key", `extract:${version}:${s.id}`).single(), "read the job"))
+      .toEqual({ status: "done", last_error_code: "cap_reached" });
+    expect((await runs()).filter((r) => r.source_hash === s.section_hash).map((r) => [r.workflow, r.step, r.outcome, r.model, r.cost_microcents]))
+      .toEqual([["source_extract", "extract", "cap_reached", null, 0]]);
+  }
+  // the batch still ends, and the grant's notice is not sent again that day
+  expect((await jobsOf("infer_profile")).some((j) => j.dedupe_key === `infer:${grantId}:${version}:0`)).toBe(true);
+  expect(ok(await admin.from("notifications").select("user_id, repeats, last_at").eq("client_id", clientId).like("engine_key", `grant_research:${grantId}:cap_reached:%`).order("user_id"), "read the notices"))
+    .toEqual(notesBefore);
+  usage(0);
+});
+
+it("a cap_reached run records the step it reserved for: a batch that needs only support checks stops as support (fix round 1, M-7)", async () => {
+  usage(2_000 * 1_000_000 - 1);
+  record.supportVersion = "support-capped"; // every extract answer of the document is cached; Section C's support answer is not
+  try {
+    expect(await batch(docVersion, 0)).toBe("cap_reached");
+  } finally {
+    record.supportVersion = null;
+    usage(0);
+  }
+  expect((await runs()).at(-1)).toMatchObject({ workflow: "support_check", step: "support", prompt_version: "support-capped", outcome: "cap_reached", model: null });
+});
+
+it("a cache write that fails after its run was recorded is tried once more, so the answer is kept and never paid for again (fix round 1, M-3)", async () => {
+  usage(0);
+  const version = await saveVersion(await itemFor("put.html"), nofo(`put${RUN}`).slice(0, 3)); // A to C; C has gating items
+  expect(await batch(version, 0)).toBe("queued");
+  let failures = 1;
+  // the job's client, with one failed cache write
+  const flaky: GrantJobHandler = (job, ctx) =>
+    counted(job, {
+      ...ctx,
+      admin: new Proxy(ctx.admin, {
+        get: (target, key, receiver) =>
+          key !== "rpc" ? Reflect.get(target, key, receiver)
+            : (name: string, args: unknown) => (name === "grant_research_cache_put" && failures-- > 0
+              ? Promise.resolve({ data: null, error: { code: "XX000" } })
+              : target.rpc(name as never, args as never)),
+      }),
+    });
+  const calls = record.calls.length;
+  for (let i = 0; i < 25; i++) if ((await runGrantWorker({ admin, handlers: { ...handlers, extract_section: flaky } })).processed === 0) break;
+  expect(failures).toBeLessThan(1); // the failure was met
+  expect(record.calls.length - calls).toBe(4); // three extract calls and C's support check, each once
+  const read = await outputs(version);
+  expect(read.every((r) => r.extract !== null)).toBe(true);
+  const hashes = new Set((await sectionsOf(version)).map((s) => s.section_hash));
+  expect((await runs()).filter((r) => hashes.has(r.source_hash!) && r.workflow === "source_extract").map((r) => r.outcome)).toEqual(["ok", "ok", "ok"]);
+});
+
+it("no automatic re-billing: failed steps are not called again on a scheduled refresh, an amendment re-reads only the changed section, and a person asking tries each once more (fix round 1, I-2, M-6)", async () => {
+  usage(0);
+  const tag = `rb${RUN}`;
+  const pages = (amended: string) => nofo(tag).slice(0, 4).map((s, i) => (i === 0 ? `${s}${amended}` : s)); // A to D: one batch
+  const serve = (amended = "") =>
+    docs.pages.set(`/${RUN}/rebill.html`, { type: "text/html; charset=utf-8", body: `<html><body>${pages(amended).map((s) => `<p>${s}</p>`).join("")}</body></html>` });
+  const item = await itemFor("rebill.html");
+  const fetchDoc = async (requestedBy?: string) => {
+    await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: item, ...(requestedBy ? { requested_by: requestedBy } : {}) }, clientId, dedupeKey: `fetch_doc:${item}` });
+    await work();
+  };
+  const current = async () => ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("id", item).single(), "read the item").current_version_id!;
+  const since = (n: number) => record.calls.slice(n).map((c) => c.kind).sort();
+  // Section C's support check and Section D's extract are refused, every time
+  claude.reply = (body) => {
+    const content = contentOf(body);
+    if (content.includes(tag) && (content.includes("Claims to check:") || /Section: Section D\./.test(content))) return message(body, { items: [] }, { stop_reason: "refusal", content: [] });
+    return standard(body);
+  };
+  try {
+    serve();
+    let calls = record.calls.length;
+    await fetchDoc(owner.id);
+    expect(since(calls)).toEqual([...Array(4).fill("grant_extract"), "grant_support"]);
+    const v1 = await current();
+    const c = (await sectionsOf(v1)).find((s) => s.section_no === 3)!;
+
+    // M-6: C's extract job run again after its lock ran out queues no second support check, whose job failed
+    const cJob = (await jobsOf("extract_section")).filter((j) => j.dedupe_key === `extract:${v1}:${c.id}`).at(-1)!;
+    superuserExec(`update public.grant_jobs set status = 'running', locked_until = now() - interval '1 minute' where id = ${cJob.id}`);
+    calls = record.calls.length;
+    await work();
+    expect(record.calls.length).toBe(calls);
+    expect((await jobsOf("extract_section")).filter((j) => j.dedupe_key === `support:${v1}:${c.id}`).map((j) => j.status)).toEqual(["failed"]);
+
+    // a scheduled refresh (no person asked) of the unchanged document: no batch, no call
+    const jobCount = (await jobsOf("extract_section")).length;
+    await fetchDoc();
+    expect(record.calls.length).toBe(calls);
+    expect((await jobsOf("extract_section")).length).toBe(jobCount);
+
+    // a scheduled refresh of an amended document: only Section A, whose text changed, is read again; C's support and D's extract are not called
+    serve(" This notice was amended.");
+    await fetchDoc();
+    const v2 = await current();
+    expect(v2).not.toBe(v1);
+    expect(since(calls)).toEqual(["grant_extract"]);
+    expect((await jobsOf("infer_profile")).some((j) => j.dedupe_key === `infer:${grantId}:${v2}:0`)).toBe(true); // the batch still ended
+
+    // a person asks: each failed step is tried once more, and refused again
+    calls = record.calls.length;
+    await fetchDoc(owner.id);
+    expect(await current()).toBe(v2);
+    expect(since(calls)).toEqual(["grant_extract", "grant_support"]);
+  } finally {
+    claude.reply = standard;
+  }
 });
 
 // ---------------------------------------------------------------- failures
@@ -421,6 +591,41 @@ it("a section of a link-only item, or of an item whose licence does not allow mo
   expect(record.calls.length).toBe(calls);
   const queued = ok(await admin.from("grant_jobs").select("status").eq("kind", "extract_section").in("payload->>version_id", [String(version), String(stored)]), "read the jobs");
   expect(queued.map((j) => j.status)).toEqual(["done", "done"]);
+
+  // fix round 1 (M-10): excluded, revoked, a sample application and an open licence that allows nothing are never sent either
+  const states = [
+    ["excluded.html", "licence_status = 'excluded', excluded_reason = 'Not a source we may use'"],
+    ["revoked.html", "revoked_at = now()"],
+    ["sample.html", "doc_type = 'sample_application'"],
+    ["open.html", "licence_status = 'open_licence', licence_scope = '{}'"],
+  ] as const;
+  for (const [path, change] of states) {
+    const other = await itemFor(path);
+    const saved = await saveVersion(other, nofo(`${path.split(".")[0]}${RUN}`).slice(0, 3));
+    superuserExec(`update public.grant_knowledge_items set ${change} where id = ${other}`);
+    expect([path, await batch(saved, 0)]).toEqual([path, "done"]);
+  }
+  expect(record.calls.length).toBe(calls);
+});
+
+it("the support step checks the licence again: a support job of a document that became link only makes no call (fix round 1, M-10)", async () => {
+  usage(0);
+  const item = await itemFor("support-licence.html");
+  const version = await saveVersion(item, nofo(`sl${RUN}`).slice(0, 3)); // A to C; C has gating items
+  expect(await batch(version, 0)).toBe("queued");
+  await work();
+  const c = (await sectionsOf(version)).find((s) => s.section_no === 3)!;
+  superuserExec(`update public.grant_knowledge_items set licence_status = 'link_only', licence_basis = 'Not a federal work', max_quote_words = 30 where id = ${item}`);
+  const calls = record.calls.length;
+  record.supportVersion = "support-licence"; // its answer is not cached under this version, so only the licence stops the call
+  try {
+    await enqueueGrantJob(admin, { kind: "extract_section", payload: { version_id: version, section_id: c.id, opportunity_id: grantId, batch: 0, requested_by: null, step: "support" }, clientId, dedupeKey: `support:${version}:${c.id}` });
+    await work();
+  } finally {
+    record.supportVersion = null;
+  }
+  expect(record.calls.length).toBe(calls);
+  expect((await jobsOf("extract_section")).filter((j) => j.dedupe_key === `support:${version}:${c.id}`).at(-1)!.status).toBe("done");
 });
 
 it("a cached answer from a simulated run is not served to a live run of the same section (the key holds the origin)", async () => {

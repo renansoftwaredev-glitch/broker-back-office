@@ -51,15 +51,16 @@ const startSchema = z.strictObject({ clientId: recordId(), opportunityId: record
 
 // "Research this funder" (spec §15.1, §15.5), after a yes in its dialog. Each source only once the platform owner approved it (an unapproved
 // one would fail and tell owners and admins every time, ruling T13-d I-1): the grant's own page and documents are registered and fetched
-// (fetch_official_document { opportunity_id }, which queues one fetch a document), and each Assistance Listing's awards are read (sync_awards,
-// list 0) unless a pass is still going or finished within AWARD_REFRESH_DAYS. Every job is the asking client's. Neither makes a model call.
+// (fetch_official_document { opportunity_id, requested_by }, which queues one fetch a document), and each Assistance Listing's awards are read
+// (sync_awards, list 0) unless a pass is still going or finished within AWARD_REFRESH_DAYS. Every job is the asking client's. Neither makes a
+// model call; requested_by marks the documents' research as a person's (Task 23 fix round 1, I-2), so it reads them even unchanged.
 // The result says what was queued: `awardsBlocked` when the grant has listings but USAspending is not approved; `incomplete` when a job failed
 // to queue after another was queued (fix round 1, M4: the person is told what started, and a second click is safe, by the dedupe keys);
 // `limitReached` whether the client account is already at its monthly AI limit, so the person knows reading the text will wait (§6.7).
 type Started = { documents: boolean; listings: number; awardsBlocked: boolean; incomplete: boolean; limitReached: boolean };
 export async function startFunderResearch(input: z.input<typeof startSchema>): Promise<ActionResult<Started>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(startSchema, input);
+    const { data, supabase, userId } = await begin(startSchema, input);
     const agencyId = await clientAgency(supabase, data.clientId);
     const grant = await clientGrant(supabase, agencyId, data.opportunityId);
     const listings = [...new Set(grant.assistance_listings.filter((l) => ASSISTANCE_LISTING.test(l)))];
@@ -93,7 +94,7 @@ export async function startFunderResearch(input: z.input<typeof startSchema>): P
       started.awardsBlocked = !awards && listings.length > 0;
       started.limitReached = (limit?.used_microcents ?? 0) >= (limit?.cap_cents ?? 0) * 1_000_000;
       if (docs) {
-        await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grant.id }, clientId: data.clientId, dedupeKey: `fetch_docs:${grant.id}` });
+        await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grant.id, requested_by: userId }, clientId: data.clientId, dedupeKey: `fetch_docs:${grant.id}` });
         started.documents = true;
       }
       for (const listing of due) {

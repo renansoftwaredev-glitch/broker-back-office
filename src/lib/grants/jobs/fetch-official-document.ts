@@ -14,8 +14,10 @@ import "server-only";
 //    and admins (grant_job_failed). A refusal or any other failure no retry can change ends the job done with its code on the item.
 //    A link-only or excluded item is never fetched (Task 8 ruling T8-a, spec §7.2, §7.3), nor is a sample application, whatever its licence
 //    (Task 9 ruling T9-e): its job ends done with no request and no check.
-//    Task 23 (spec §6.1 S2): a read version of a grant's document starts its research at batch 0 (queueExtractBatch), paid by the job's
-//    client account. A fetch with no client (a shared document) has no account to pay, so its batch waits until a grant's research asks.
+//    Task 23 (spec §6.1 S2): a version starts its research at batch 0 (queueExtractBatch), paid by the job's client account, when the fetch
+//    saved a new version, or when a person asked (requested_by, from "Research this funder", carried by registerDocuments) even for an
+//    unchanged one or a 304. A scheduled refresh of an unchanged document reads nothing again (fix round 1, I-2: spec §6.7, no automatic
+//    re-billing). A fetch with no client (a shared document) has no account to pay, so its batch waits until a grant's research asks.
 // Fetched bytes are never executed or written to disk. Logs hold codes and ids only.
 import { createHash } from "node:crypto";
 import type { Json } from "@/lib/database.types";
@@ -34,11 +36,12 @@ const dbError = (what: string, error: { code?: string }) => new Error(`Could not
 const fits = (value: string | null, max: number) => (value !== null && value.length <= max ? value : null);
 
 export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => {
-  if (isId(job.payload.opportunity_id)) return registerDocuments(admin, job.payload.opportunity_id, job.client_id);
+  const requestedBy = typeof job.payload.requested_by === "string" ? job.payload.requested_by : null; // a person's request, not the schedule's
+  if (isId(job.payload.opportunity_id)) return registerDocuments(admin, job.payload.opportunity_id, job.client_id, requestedBy);
   if (!isId(job.payload.item_id)) throw new JobError("bad_payload", false);
   const { data: item, error } = await admin
     .from("grant_knowledge_items")
-    .select("id, opportunity_id, source_url, doc_type, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
+    .select("id, opportunity_id, current_version_id, source_url, doc_type, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
     .eq("id", job.payload.item_id)
     .maybeSingle();
   if (error) throw dbError("read a knowledge item", error);
@@ -74,7 +77,16 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     etag: read ? item.version?.etag : null,
     lastModified: read ? item.version?.last_modified : null,
   });
-  if (result.status === "not_modified") return checked("not_modified");
+  const research = async (versionId: number | null) => {
+    if (versionId !== null && job.client_id !== null && item.opportunity_id !== null) {
+      await queueExtractBatch(admin, { versionId, opportunityId: item.opportunity_id, batch: 0, clientId: job.client_id, requestedBy });
+    }
+  };
+  if (result.status === "not_modified") {
+    await checked("not_modified");
+    if (requestedBy !== null) await research(item.current_version_id);
+    return;
+  }
   if (result.status !== "ok") {
     await checked(result.code);
     if (TRANSIENT.test(result.code)) throw new JobError(result.code, true);
@@ -99,9 +111,8 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     throw dbError("save a document version", saveError);
   }
   await checked(pages.status === "read" ? "ok" : pages.code);
-  if (pages.status === "read" && job.client_id !== null && item.opportunity_id !== null) {
-    await queueExtractBatch(admin, { versionId, opportunityId: item.opportunity_id, batch: 0, clientId: job.client_id, requestedBy: null });
-  }
+  // the same text reuses its version (grant_knowledge_version_save), so an unchanged id is a document that did not change
+  if (pages.status === "read" && (requestedBy !== null || versionId !== item.current_version_id)) await research(versionId);
 };
 
 // HTML is decoded with its charset and read by sourceText up to the official character limit; a longer page is too_large, never cut short.
@@ -123,7 +134,7 @@ const decoder = (charset: string | null): TextDecoder => {
   }
 };
 
-async function registerDocuments(admin: Admin, opportunityId: number, clientId: number | null): Promise<void> {
+async function registerDocuments(admin: Admin, opportunityId: number, clientId: number | null, requestedBy: string | null): Promise<void> {
   const { data: grant, error } = await admin.from("grant_opportunities").select("official_url, additional_info_url, attachments").eq("id", opportunityId).maybeSingle();
   if (error) throw dbError("read a grant record", error);
   if (!grant) return;
@@ -138,7 +149,8 @@ async function registerDocuments(admin: Admin, opportunityId: number, clientId: 
       p: { opportunity_id: opportunityId, source_url: url, title: source.name.slice(0, 1000), ...docsOrigin(url) } as Json,
     });
     if (autoError) throw dbError("register a grant document", autoError);
-    await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: itemId }, clientId, dedupeKey: `fetch_doc:${itemId}` });
+    const payload = requestedBy === null ? { item_id: itemId } : { item_id: itemId, requested_by: requestedBy };
+    await enqueueGrantJob(admin, { kind: "fetch_official_document", payload, clientId, dedupeKey: `fetch_doc:${itemId}` });
   }
   if (skipped > 0) {
     console.warn("grants fetch: addresses were skipped", { opportunityId, skipped, code: "bad_url" });

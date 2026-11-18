@@ -5,10 +5,11 @@ import "server-only";
 //    section. Over the limit: one cap_reached run, whose writer tells owners and admins, and nothing queued. With no section left: the
 //    profile's final assembly (infer_profile, Task 24). A version the model may not read (licence, link only, no stored text, superseded)
 //    queues nothing.
-//  * extractSection, step "extract": the cached answer, or one call (the no_time guard, the call, ai_usage_add, the run, then the checked
-//    items cached). A section with decision-gating items ends by queuing its support check, always its own job (plan fix round 2); step
-//    "support" makes that one call and caches its answers. A refusal or a bad answer ends the section with its code and saves nothing; a
-//    call with no answer is billed at its most and retried at most twice (T7-j). When every section of the batch has ended, the batch's
+//  * extractSection, step "extract": the cached answer, or one call (the month's limit with the call's most, the no_time guard, the call,
+//    ai_usage_add, the run, then the checked items cached). A section with decision-gating items ends by queuing its support check, always
+//    its own job (plan fix round 2); step "support" makes that one call and caches its answers. A refusal or a bad answer ends the section
+//    with its code and saves nothing; a call with no answer is billed at its most and retried at most twice (T7-j). A step whose last call
+//    gave no answer is called again only when a person asks (fix round 1, I-2). When every section of the batch has ended, the batch's
 //    assembly is queued and the next batch with it, once per batch run.
 //  * The cache is shared across versions and items (§6.6), so an extract answer is stored with offsets in its section's own text and placed
 //    on the section that reads it (placed). The key holds the origin: only a live source read by the real model is live.
@@ -66,8 +67,10 @@ const dbError = (what: string, error: { code?: string }) => new Error(`Could not
 
 // ---------------------------------------------------------------- the code checks (pure)
 
-// T20 carry: every number of a value is one its quote writes. An amount in cents is read as dollars; a "fewer than" limit the extract
-// prompt writes one under ("fewer than 500" is 499) also matches the number the quote states.
+// T20 carry: every number of a value is one its quote writes, and so is every run of digits in its strings (fix round 1, I-3: a NAICS
+// prefix, a form number). An amount in cents is read as dollars; a "fewer than" limit the extract prompt writes one under ("fewer than
+// 500" is 499) also matches the number the quote states. Applicant codes are left out: they are the prompt's code table, which the quote's
+// words are mapped onto ("Counties may apply" is "01"), never written in a quote.
 const CENTS = /(^|_)cents$/;
 const BELOW = new Set(["max", "max_employees", "max_receipts_cents"]);
 function valueInQuote(value: unknown, quote: string): boolean {
@@ -78,6 +81,7 @@ function valueInQuote(value: unknown, quote: string): boolean {
   };
   const walk = (v: unknown, key: string): boolean =>
     typeof v === "number" ? fits(key, v)
+      : typeof v === "string" ? key === "codes" || numbersOf(v).every((n) => fits(key, Number(n)))
       : Array.isArray(v) ? v.every((x) => walk(x, key))
         : v !== null && typeof v === "object" ? Object.entries(v).every(([k, x]) => walk(x, k)) : true;
   return walk(value, "");
@@ -206,10 +210,13 @@ export async function versionContext(admin: Admin, versionId: number): Promise<V
 
 const extractKey = (ctx: VersionContext, s: SectionRow) =>
   cacheKey({ step: "extract", prompt_version: EXTRACT.PROMPT_VERSION, schema_version: EXTRACT.SCHEMA_VERSION, model: AI_MODELS.grant_extract, effort: EXTRACT.EFFORT, section_hash: s.section_hash, origin: ctx.origin });
-const supportKey = (ctx: VersionContext, s: SectionRow, claims: readonly { text: string; quote: string }[]) =>
+// fix round 1 (I-4): the answers are numbered by each claim's place in the extract answer, so the key holds those places and the extract
+// prompt that set them; a claim at another place is another key, never another claim's answer
+export const supportKey = (ctx: Pick<VersionContext, "origin">, s: Pick<SectionRow, "section_hash">, claims: readonly { index: number; text: string; quote: string }[]) =>
   cacheKey({
     step: "support", prompt_version: SUPPORT.PROMPT_VERSION, schema_version: SUPPORT.SCHEMA_VERSION, model: AI_MODELS.grant_support, effort: SUPPORT.EFFORT,
-    section_hash: s.section_hash, origin: ctx.origin, items: claims.map((c) => ({ text: c.text, quote: c.quote })),
+    section_hash: s.section_hash, origin: ctx.origin, extract_prompt_version: EXTRACT.PROMPT_VERSION,
+    items: claims.map((c) => ({ text: `${c.index}:${c.text}`, quote: c.quote })),
   });
 
 async function cached<T>(admin: Admin, key: string): Promise<T | null> {
@@ -252,6 +259,19 @@ async function addRun(admin: Admin, run: Record<string, unknown>): Promise<numbe
   return data;
 }
 
+// fix round 1 (I-2, spec §6.7 "no automatic re-billing"): a step whose last call under its prompt for this text gave no answer (refused, cut
+// off, a schema miss, its timeouts used up) is called again only when a person asks (a batch with requested_by). A stop at the limit made
+// no call, so it does not count. Any client's run counts: the same text and prompt fail the same way whoever pays. `before`: a job's own
+// retries are its own (a timeout is retried twice), so only runs from before it was queued count.
+async function lastFailed(admin: Admin, step: "extract" | "support", s: SectionRow, before?: string): Promise<boolean> {
+  let runs = admin.from("grant_research_runs").select("outcome").eq("step", step).eq("source_hash", s.section_hash)
+    .eq("prompt_version", step === "extract" ? EXTRACT.PROMPT_VERSION : SUPPORT.PROMPT_VERSION).neq("outcome", "cap_reached");
+  if (before) runs = runs.lt("created_at", before);
+  const { data, error } = await runs.order("id", { ascending: false }).limit(1);
+  if (error) throw dbError("read a section's last run", error);
+  return (data?.[0]?.outcome ?? "ok") !== "ok";
+}
+
 // ---------------------------------------------------------------- batches
 
 type BatchInput = { versionId: number; opportunityId: number; batch: number; clientId: number; requestedBy: string | null };
@@ -268,15 +288,18 @@ export async function queueExtractBatch(admin: Admin, input: BatchInput): Promis
     return "done";
   }
 
-  // the most every call not in the cache can cost: an extract call each, and its support check, whose claims are not known yet
+  // the most every call not in the cache can cost: an extract call each, and its support check, whose claims are not known yet; a step that
+  // will not be called again without a person (lastFailed) reserves nothing
+  const person = input.requestedBy !== null;
   const extracts: CallSize[] = [];
   const supports: CallSize[] = [];
   for (const s of sections) {
     const read = await readSection(admin, ctx, s);
     if (!read.cached) {
+      if (!person && (await lastFailed(admin, "extract", s))) continue;
       extracts.push(extractCall(ctx, s));
       supports.push(supportCall(s, null));
-    } else if (read.claims.length && !read.support) supports.push(supportCall(s, read.claims));
+    } else if (read.claims.length && !read.support && (person || !(await lastFailed(admin, "support", s)))) supports.push(supportCall(s, read.claims));
   }
   const reserve = batchReserve(extracts, AI_MODELS.grant_extract) + batchReserve(supports, AI_MODELS.grant_support);
   if (reserve > 0) {
@@ -284,8 +307,10 @@ export async function queueExtractBatch(admin: Admin, input: BatchInput): Promis
     if (error) throw dbError("read the AI limit", error);
     const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
     if (!capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, reserve)) {
+      const step = extracts.length ? "extract" : "support"; // M-7: the step the reserve was for
       await addRun(admin, {
-        client_id: input.clientId, workflow: "source_extract", step: "extract", prompt_version: EXTRACT.PROMPT_VERSION, source_hash: ctx.version.text_hash,
+        client_id: input.clientId, workflow: step === "extract" ? "source_extract" : "support_check", step,
+        prompt_version: step === "extract" ? EXTRACT.PROMPT_VERSION : SUPPORT.PROMPT_VERSION, source_hash: ctx.version.text_hash,
         opportunity_id: input.opportunityId, model: null, cost_microcents: 0, outcome: "cap_reached", error_code: "cap_reached", reserve_microcents: reserve,
       });
       return "cap_reached";
@@ -330,7 +355,9 @@ async function afterSection(admin: Admin, ctx: VersionContext, p: Payload, clien
       if (!extract || !ENDED.has(extract.status)) return; // still to be read
     } else if (read.claims.length && !read.support) {
       const support = latest.get(`support:${p.version_id}:${s.id}`);
-      if (!extract || !support || support.id < extract.id || !ENDED.has(support.status)) return; // its support check is still to come
+      if (extract && support && support.id > extract.id) {
+        if (!ENDED.has(support.status)) return; // its support check is still to come
+      } else if (p.requested_by !== null || !(await lastFailed(admin, "support", s))) return; // to be queued, unless it waits for a person (I-2)
     }
   }
   const marker = `infer:${p.opportunity_id}:${p.version_id}:${p.batch}`;
@@ -360,15 +387,17 @@ export const extractSection: GrantJobHandler = async (job, { admin, deadline }) 
     const { error } = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
     if (error) console.error("grant research cost not counted", { jobId: job.id, code: error.code });
   };
-  const run = (usage: AiUsage | null, outcome: string, code: string | null, dropped: { dropped_unsupported?: number; dropped_unclear?: number } = {}) =>
+  // extra: the dropped counts of an answer, or the reserve figure of a stop at the limit (its notice's words; not stored)
+  const run = (usage: AiUsage | null, outcome: string, code: string | null, extra: Record<string, number> = {}) =>
     addRun(admin, {
       client_id: clientId, workflow: p.step === "extract" ? "source_extract" : "support_check", step: p.step,
       prompt_version: p.step === "extract" ? EXTRACT.PROMPT_VERSION : SUPPORT.PROMPT_VERSION, source_hash: s.section_hash, opportunity_id: p.opportunity_id,
       model: usage?.model ?? null, input_tokens: usage?.tokens.input ?? 0, output_tokens: usage?.tokens.output ?? 0, cost_microcents: usage?.costMicrocents ?? 0,
-      outcome, error_code: code, ...dropped,
+      outcome, error_code: code, ...extra,
     });
-  // the run, then the answer in the cache; an answer whose run cannot be recorded is cached all the same, so a retry never pays for it twice
-  const save = async (key: string, output: unknown, usage: AiUsage, dropped: { dropped_unsupported?: number; dropped_unclear?: number }) => {
+  // the run, then the answer in the cache; an answer whose run cannot be recorded is cached all the same, and a failed cache write is tried
+  // once more (M-3), so a retry never pays for an answer twice
+  const save = async (key: string, output: unknown, usage: AiUsage, dropped: Record<string, number>) => {
     let runId: number;
     try {
       runId = await run(usage, "ok", null, dropped);
@@ -376,28 +405,44 @@ export const extractSection: GrantJobHandler = async (job, { admin, deadline }) 
       await put(admin, key, p.step, output, null);
       throw error;
     }
-    await put(admin, key, p.step, output, runId);
+    await put(admin, key, p.step, output, runId).catch(() => put(admin, key, p.step, output, runId));
   };
   let ended = false;
-  // a section that ends with no answer: its job is finished first (the mark the batch check reads), then the batch is checked
-  const endFailed = async (code: string) => {
+  // a section that ends with no answer: its job is finished first (the mark the batch check reads), then the batch is checked. "done" with a
+  // code for a section stopped at the limit or left for a person, so grant_job_failed sends no notice of its own; "failed" for a failure.
+  const endSection = async (status: "done" | "failed", code: string) => {
     ended = true;
-    const { error } = await admin.rpc("grant_job_finish", { p_id: job.id, p_status: "failed", p_error_code: code, p_run_after: null as unknown as string });
+    const { error } = await admin.rpc("grant_job_finish", { p_id: job.id, p_status: status, p_error_code: code, p_run_after: null as unknown as string });
     if (error) throw dbError("end a section job", error);
     await afterSection(admin, ctx, p, clientId);
   };
-  const blindRuns = async () => {
+  const queuedAt = async () => {
     const { data: row, error } = await admin.from("grant_jobs").select("created_at").eq("id", job.id).single();
     if (error) throw dbError("read a section job", error);
+    return row.created_at;
+  };
+  const blindRuns = async () => {
     const { data: blind, error: blindError } = await db.select("grant_research_runs", "id")
-      .eq("step", p.step).eq("source_hash", s.section_hash).eq("error_code", "AI_NO_ANSWER").gt("cost_microcents", 0).gte("created_at", row.created_at);
+      .eq("step", p.step).eq("source_hash", s.section_hash).eq("error_code", "AI_NO_ANSWER").gt("cost_microcents", 0).gte("created_at", await queuedAt());
     if (blindError) throw dbError("count a section's runs", blindError);
     return (blind ?? []).length;
   };
 
-  // one call (P3-12): the no_time guard, the call, its cost first, then the caller records the run (extract-document's order)
+  // one call (P3-12) in extract-document's order: the month's limit with this call's most (fix round 1, I-1: the batch's reserve is checked
+  // once when it is queued, and other work can spend before a job runs), the no_time guard, the call, its cost first, then the caller
+  // records the run. At the limit: a cap_reached run (its writer tells owners and admins once a grant a day), no call, the section ended.
   async function call<T>(kind: "grant_extract" | "grant_support", system: string, input: string, schema: z.ZodType<T>, effort: "low" | "medium") {
     const timeoutMs = GRANT_RESEARCH_TIMEOUT_MS[kind];
+    const size = { systemChars: system.length, inputChars: input.length, maxTokens: GRANT_RESEARCH_MAX_TOKENS[kind] };
+    const most = worstCaseMicrocents(size, AI_MODELS[kind]);
+    const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
+    if (factsError) throw dbError("read the AI limit", factsError);
+    const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
+    if (!capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, most)) {
+      await run(null, "cap_reached", "cap_reached", { reserve_microcents: most });
+      await endSection("done", "cap_reached");
+      throw new JobError("cap_reached", false);
+    }
     if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
     try {
       const answered = await runAiStructured({ kind, system, input, schema, effort, timeoutMs });
@@ -408,14 +453,13 @@ export const extractSection: GrantJobHandler = async (job, { admin, deadline }) 
       if (!(caught instanceof AiError)) throw caught;
       // T7-j: a call with no answer (a timeout) is billed but reports no usage, so it counts its most; one whose connection never opened counts nothing
       const blind = caught.code === "AI_NO_ANSWER" && !neverOpened(caught.cause);
-      const size = { systemChars: system.length, inputChars: input.length, maxTokens: GRANT_RESEARCH_MAX_TOKENS[kind] };
       const usage: AiUsage | null = blind
-        ? { model: AI_MODELS[kind], tokens: { input: size.systemChars + size.inputChars, output: size.maxTokens }, costMicrocents: worstCaseMicrocents(size, AI_MODELS[kind]) }
+        ? { model: AI_MODELS[kind], tokens: { input: size.systemChars + size.inputChars, output: size.maxTokens }, costMicrocents: most }
         : caught.usage;
       await spend(usage);
       await run(usage, outcomeOf(caught.code), caught.code);
       if (caught.retryable && job.attempts <= JOB_MAX_ATTEMPTS && (!blind || (await blindRuns()) < BLIND_MAX)) throw new JobError(caught.code, true, caught.retryAfterMs);
-      await endFailed(caught.code);
+      await endSection("failed", caught.code);
       throw new JobError(caught.code, false);
     }
   }
@@ -424,13 +468,20 @@ export const extractSection: GrantJobHandler = async (job, { admin, deadline }) 
     if (p.step === "extract") {
       let read = await readSection(admin, ctx, s);
       if (!read.cached) {
+        if (p.requested_by === null && (await lastFailed(admin, "extract", s, await queuedAt()))) return await endSection("done", "not_retried"); // I-2: waits for a person
         const { output, usage } = await call("grant_extract", EXTRACT.SYSTEM, EXTRACT.extractInput(s, ctx.doc), extractAnswerSchema, EXTRACT.EFFORT);
         const result = checkedItems(output.items, s.text, ctx.maxQuoteWords);
         await save(extractKey(ctx, s), result, usage, { dropped_unsupported: result.dropped_unsupported });
         read = await readSection(admin, ctx, s, result);
       }
       if (read.claims.length && !read.support) {
-        await enqueueGrantJob(admin, { kind: "extract_section", payload: { ...p, step: "support" }, clientId, dedupeKey: `support:${p.version_id}:${p.section_id}` });
+        if (p.requested_by === null && (await lastFailed(admin, "support", s))) return await afterSection(admin, ctx, p, clientId); // I-2
+        // M-6: a run whose lock ran out finds the support job it queued already ended, and never queues (or pays for) it again
+        const supportJobKey = `support:${p.version_id}:${p.section_id}`;
+        const { data: queued, error } = await admin.from("grant_jobs").select("status").eq("dedupe_key", supportJobKey).gt("id", job.id).order("id", { ascending: false }).limit(1);
+        if (error) throw dbError("read a section's support job", error);
+        if (queued?.[0] && ENDED.has(queued[0].status)) return await afterSection(admin, ctx, p, clientId);
+        await enqueueGrantJob(admin, { kind: "extract_section", payload: { ...p, step: "support" }, clientId, dedupeKey: supportJobKey });
         return; // the support job ends the section
       }
       return await afterSection(admin, ctx, p, clientId);
@@ -448,7 +499,7 @@ export const extractSection: GrantJobHandler = async (job, { admin, deadline }) 
     await afterSection(admin, ctx, p, clientId);
   } catch (error) {
     // T7-m: on the last try whatever failed ends the section (best effort), so its batch never waits for a job that will not run again
-    if (job.attempts > JOB_MAX_ATTEMPTS && !ended) await endFailed(error instanceof JobError ? error.code : failureCode(error)).catch(() => undefined);
+    if (job.attempts > JOB_MAX_ATTEMPTS && !ended) await endSection("failed", error instanceof JobError ? error.code : failureCode(error)).catch(() => undefined);
     throw error;
   }
 };

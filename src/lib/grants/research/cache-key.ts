@@ -6,7 +6,8 @@ import { sha256Hex } from "@/lib/grants/research/split";
 type Common = { prompt_version: string; schema_version: string; model: string; effort: string };
 type Origin = { origin: "live" | "simulated" };
 export type ExtractKey = Common & Origin & { step: "extract"; section_hash: string };
-export type SupportKey = Common & Origin & { step: "support"; section_hash: string; items: readonly { text: string; quote: string }[] };
+// extract_prompt_version (Task 23 fix round 1, I-4): the support answers are numbered by the extract answer's order, which a new extract prompt can change
+export type SupportKey = Common & Origin & { step: "support"; section_hash: string; items: readonly { text: string; quote: string }[]; extract_prompt_version?: string };
 export type InferKey = Common & Origin & { step: "infer"; item_hashes: readonly string[]; pattern_hashes: readonly string[] };
 export type BriefKey = Common & {
   step: "brief";

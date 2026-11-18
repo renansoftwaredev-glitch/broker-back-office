@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(8);
+select plan(10);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -53,10 +53,18 @@ select is((select distinct text from pg_temp.notices()),
   'with the grant and the reserve figure');
 select is((select distinct link from pg_temp.notices()), '/clients/' || (select id from clients where name = 'FA') || '/settings/connections', 'and the limit setting as the link');
 
+-- Task 23 fix round 1 (T23-a): one notice a grant a day (the client's day), however many sections stop
 set local role service_role;
 select pg_temp.run('cap_reached', '{}'::jsonb);
 reset role;
-select is((select array_agg(repeats) from pg_temp.notices()), array[2, 2], 'a second stop on the grant updates the same notice');
+select is((select array_agg(repeats) from pg_temp.notices()), array[1, 1], 'a second stop on the grant the same day sends no second notice');
+select alike((select distinct text from pg_temp.notices()), '%up to $1.50 of AI%', 'and leaves the first one as it was');
+
+update notifications set last_at = now() - interval '1 day' where engine_key like 'grant_research:%';
+set local role service_role;
+select pg_temp.run('cap_reached', '{}'::jsonb);
+reset role;
+select is((select array_agg(repeats) from pg_temp.notices()), array[2, 2], 'a stop on a later day updates the same notice');
 select is((select distinct text from pg_temp.notices()),
   'Research on Rural Water Pilot paused: this client account has reached its monthly AI limit. An owner or admin can raise it in Settings.',
   'with no reserve figure, the limit''s own words');

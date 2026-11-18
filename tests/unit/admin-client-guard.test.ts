@@ -550,21 +550,32 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // definers only; the paying client's meter and runs go through its scopedDb. The hand-offs are the file's own helpers.
   "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // a batch's section jobs by dedupe key (afterSection)
   "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // the batch's assembly already queued (afterSection)
-  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // the job's own row: when it was queued (blindRuns)
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // fix round 1 (M-6): the section's support job queued after this one
   "src/lib/grants/jobs/extract-section.ts: from grant_knowledge_sections", // the version's sections (versionContext)
   "src/lib/grants/jobs/extract-section.ts: from grant_knowledge_versions", // the version and its item's licence (versionContext)
+  "src/lib/grants/jobs/extract-section.ts: from grant_research_runs", // fix round 1 (I-2): a section's last run for its text and prompt, any client's (lastFailed)
   "src/lib/grants/jobs/extract-section.ts: handed to addRun", // a cap_reached run (queueExtractBatch)
   "src/lib/grants/jobs/extract-section.ts: handed to addRun", // a call's run
   "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // a section ended with no answer
   "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // an extract answer with no support check due
   "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // a support answer
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // fix round 1: a support check that waits for a person (I-2)
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // fix round 1: a support job that already ended (M-6)
   "src/lib/grants/jobs/extract-section.ts: handed to cached", // a section's extract answer (readSection)
   "src/lib/grants/jobs/extract-section.ts: handed to cached", // its support answer (readSection)
   "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // the final assembly
   "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // one extract job a section
   "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // a batch's assembly
   "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // a section's support job
+  // fix round 1 (I-2): whether a step waits for a person: the reserve's extract and support, the job's extract and support, the batch check
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
   "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached
+  "src/lib/grants/jobs/extract-section.ts: handed to put", // the same write tried once more (fix round 1, M-3)
   "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached when its run could not be recorded
   "src/lib/grants/jobs/extract-section.ts: handed to queueExtractBatch", // the next batch
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the reserve (queueExtractBatch)
