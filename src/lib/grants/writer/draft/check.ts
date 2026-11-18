@@ -35,10 +35,11 @@ function traced(q: Num, cites: Num[][], lines: number[], totals: number[]): bool
 
 // Names (rule 4): runs of capitalised words with only spaces between them, a possessive ending its run. Months, weekdays and number words
 // are not names, and neither is a first word from the list of common openers (ruling T8-c a). It reads the text left after the numbers,
-// where only the digits of a name are left (COVID-19, Section 8 Housing, ruling T8-g item 1): those continue the name.
+// where only the digits of a name are left (COVID-19, Section 8 Housing, ruling T8-g item 1): those continue the name. The guided edits
+// (edits.ts) read names with it too.
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu;
 const WEEKDAY = /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/g;
-function namesIn(text: string): string[] {
+export function namesIn(text: string): string[] {
   const names: string[] = [];
   let run: string[] = [];
   let end = 0;

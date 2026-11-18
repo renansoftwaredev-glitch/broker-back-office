@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(48);
+select plan(50);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -272,6 +272,26 @@ update grant_jobs set status = 'failed', last_error_code = 'lock_expired' where 
 select is((select array[(write_requested_at is null)::text, write_error] from grant_proposal_sections where id = (select s1 from fx)),
   array['true', 'failed'], 'a job that failed for good ends its request as failed');
 select is(pg_temp.told(), 'Section Narrative could not be written. Open it to try again, or write it by hand.', 'and the requester is told');
+
+-- Task 11 (spec §11): a guided edit refused because it changed or added a fact is told in the edit's own words; any other bad answer of
+-- an edit in the usual ones. The job records its run before it ends the request; here the owner writes it.
+create function pg_temp.edit_ends(p_code text) returns text language plpgsql as $$
+begin
+  set local role authenticated;
+  perform pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+  perform public.grant_section_write_request(fx.s1, 'improve_clarity') from fx;
+  reset role;
+  insert into public.grant_writing_runs (client_id, workspace_id, application_id, proposal_id, section_id, workflow, prompt_version, outcome, error_code)
+    select p.client_id, p.workspace_id, p.application_id, p.id, fx.s1, 'section_edit', 'clarity-1', 'bad_output', p_code from public.grant_proposals p, fx;
+  set local role service_role;
+  perform public.grant_section_write_end(fx.cx, fx.s1, 'bad_output') from fx;
+  reset role;
+  return pg_temp.told();
+end $$;
+select is(pg_temp.edit_ends('fact_changed'), 'Section Narrative: This edit changed or added a fact, so it was not saved. Your text is unchanged.',
+  'an edit that changed a fact: the requester is told nothing was saved');
+select is(pg_temp.edit_ends('AI_BAD_OUTPUT'), 'Section Narrative could not be written. Open it to try again, or write it by hand.',
+  'an edit cut off: the usual words');
 
 -- ---------------------------------------------------------------- AI-derived text carries the gate (fix round 1, ruling T10-c)
 

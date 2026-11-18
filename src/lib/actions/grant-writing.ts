@@ -5,10 +5,11 @@ import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "@/lib/grants/writer/contract/refs";
-import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
+import { type SectionBody, SectionBodySchema, type Sentence } from "@/lib/grants/writer/draft/body";
 import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
 import { WRITE_ACTIONS, type WriteAction } from "@/lib/grants/writer/draft/prompts/write";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
+import { gapOk, NOTE_TEXT_MAX, type PlanGap } from "@/lib/grants/writer/plan/notes";
 import { buildSkeleton, type Limit, limitOf, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
@@ -19,7 +20,8 @@ import type { ActionResult } from "./result";
 // its code (SQLSTATE or GR code), never by the message text. Task 6 (spec §9): build, edit and confirm the application plan, and ask for
 // its notes (the grant_plan_* writers check reach, refs and form again). Task 9 (spec §10.3, §11): save a section by hand and go back to
 // an earlier version (grant_section_version_save runs the structural sentence rules again in SQL). Task 10 (spec §10.5): ask for the
-// model's text of a section (grant_section_write_request asks the AI gate first).
+// model's text of a section (grant_section_write_request asks the AI gate first). Task 11 (spec §11): the guided edits through the same
+// request, and asking for missing information (a gap sentence saved by hand, which opens its request).
 
 const NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
 const OUTSIDE = "This application is prepared outside the platform.";
@@ -241,14 +243,14 @@ const SECTION_CHANGED = "This section changed while you were editing. Open it ag
 const CANNOT_SAVE = "This text cannot be saved now: the application is not at drafting, or the text is not in the expected form. Open the section again.";
 
 // The section through row-level security, in the client the page names, with its proposal's input (reachable first).
-async function sectionOf(supabase: Supabase, clientId: number, sectionId: number): Promise<{ id: number; input_id: number; application_id: number }> {
-  const { data: section, error } = await supabase.from("grant_proposal_sections").select("id, proposal_id").eq("id", sectionId).eq("client_id", clientId).maybeSingle();
+async function sectionOf(supabase: Supabase, clientId: number, sectionId: number): Promise<{ id: number; input_id: number; application_id: number; current_version_id: number | null }> {
+  const { data: section, error } = await supabase.from("grant_proposal_sections").select("id, proposal_id, current_version_id").eq("id", sectionId).eq("client_id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the section");
   if (!section) throw fail(NOT_FOUND);
   const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("application_id, input_id").eq("id", section.proposal_id).single();
   if (proposalError) throw dbFailure(proposalError, "read the proposal");
   await reachable(supabase, clientId, proposal.application_id);
-  return { id: section.id, input_id: proposal.input_id, application_id: proposal.application_id };
+  return { id: section.id, input_id: proposal.input_id, application_id: proposal.application_id, current_version_id: section.current_version_id };
 }
 
 // Spec §10.3 rules 3 and 4, which need the number and name reading of checkDraft: its staff-mode flags for those two rules. The structural
@@ -312,11 +314,11 @@ const WRITING_NOW = "This section is being written. It appears here when it is r
 const WRONG_ACTION = "Draft a section that has no text yet; regenerate or edit one that has text.";
 const writeSchema = z.object({ client_id: recordId(), section_id: recordId(), action: z.enum(WRITE_ACTIONS) });
 
-// Queues the model's text of a section, one write_section job (draft for a section with no text, regenerate for one with text; Task 11
-// builds the edits). The page asks "This will use part of this month's AI allowance. Continue?" (spec §7.3) before it calls this.
-// grant_section_write_request asks the funder's AI rule first, so a rule that bars AI-written text (GR043) or is not recorded (GR046)
-// is refused here, in its own words, before anything is queued or spent; GR103 before the plan is confirmed. The person who asked is
-// told when the text is ready, or why it could not be written.
+// Queues the model's text of a section, one write_section job (draft for a section with no text; regenerate, improve_clarity,
+// strengthen_evidence or align_criteria for one with text). The page asks "This will use part of this month's AI allowance. Continue?"
+// (spec §7.3) before it calls this. grant_section_write_request asks the funder's AI rule first, so a rule that bars AI-written text
+// (GR043) or is not recorded (GR046) is refused here, in its own words, before anything is queued or spent; GR103 before the plan is
+// confirmed. The person who asked is told when the text is ready, or why it could not be written.
 export async function requestSectionWrite(clientId: number, sectionId: number, action: WriteAction): Promise<ActionResult<{ section_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(writeSchema, { client_id: clientId, section_id: sectionId, action });
@@ -329,5 +331,47 @@ export async function requestSectionWrite(clientId: number, sectionId: number, a
     if (error) throw dbFailure(error, "ask for the section's text");
     refresh();
     return { ok: true, data: { section_id: section.id } };
+  });
+}
+
+// ---------------------------------------------------------------- missing information (Task 11, spec §10.2, §11)
+
+const GAP_LEAD = "Information needed: ";
+const missingSchema = z.object({
+  client_id: recordId(),
+  section_id: recordId(),
+  need: z.strictObject({ factKey: z.string().optional(), docKind: z.string().optional(), other: z.string().trim().optional() })
+    .refine(gapOk, "Name one fact to confirm, one document to give, or what else is needed"),
+  question: staffText(NOTE_TEXT_MAX - GAP_LEAD.length), // the request keeps a gap sentence's first 500 characters: all of this one
+  after_sentence_id: recordId().nullable(),
+});
+
+// Requests missing information on a section (spec §11): the gap sentence "Information needed: <question>", naming the one need, is saved
+// by hand on top of the section's current version, right after the sentence the cursor is on (afterSentenceId) or as a paragraph of its
+// own at the end. The save opens the request for that need (unless one is open for it on this section), and the sentence shows
+// highlighted and blocks approval (GR106) until it is filled in or removed. A cursor on a sentence the current version does not have
+// means the page is out of date.
+export async function requestMissingInformation(clientId: number, sectionId: number, need: PlanGap, question: string,
+                                                afterSentenceId: number | null = null): Promise<ActionResult<{ version_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(missingSchema, { client_id: clientId, section_id: sectionId, need, question, after_sentence_id: afterSentenceId });
+    const section = await sectionOf(supabase, data.client_id, data.section_id);
+    let body: SectionBody = { paragraphs: [] };
+    if (section.current_version_id !== null) {
+      const { data: version, error } = await supabase.from("grant_section_versions").select("body").eq("id", section.current_version_id).single();
+      if (error) throw dbFailure(error, "read the section's text");
+      const stored = SectionBodySchema.safeParse(version.body);
+      if (!stored.success) throw fail(CANNOT_SAVE);
+      body = stored.data;
+    }
+    const gap: Sentence = { id: Math.max(0, ...body.paragraphs.flatMap((p) => p.sentences.map((s) => s.id))) + 1, text: GAP_LEAD + data.question, kind: "gap", cites: [], gap: data.need };
+    const at = body.paragraphs.findIndex((p) => p.sentences.some((s) => s.id === data.after_sentence_id));
+    if (data.after_sentence_id !== null && at < 0) throw fail(SECTION_CHANGED);
+    const next: SectionBody = {
+      paragraphs: at < 0 ? [...body.paragraphs, { sentences: [gap] }]
+        : body.paragraphs.map((p, i) => (i !== at ? p : { sentences: p.sentences.flatMap((s) => (s.id === data.after_sentence_id ? [s, gap] : [s])) })),
+    };
+    const trace = traceFlags(next, await inputOf(supabase, section.input_id));
+    return { ok: true, data: { version_id: await saveVersion(supabase, section.id, next, "manual_edit", section.current_version_id, trace) } };
   });
 }

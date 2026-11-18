@@ -15,7 +15,14 @@ import { type SectionBody, type Sentence, SENTENCE_MAX_CHARS } from "../body";
 
 export const WRITE_PROMPT_VERSION = "write-1";
 export const WRITE_ACTIONS = ["draft", "regenerate", "improve_clarity", "strengthen_evidence", "align_criteria"] as const;
-export type WriteAction = (typeof WRITE_ACTIONS)[number]; // Task 11 builds the last three
+export type WriteAction = (typeof WRITE_ACTIONS)[number]; // the last three are the guided edits (Task 11: edits.ts, clarity, evidence, align)
+const TASKS: Record<WriteAction, string> = {
+  draft: "Write the first draft of this section.",
+  regenerate: "Write a new draft of this section from its plan.",
+  improve_clarity: "Improve the clarity of the current version of this section, changing no fact.",
+  strengthen_evidence: "Strengthen the evidence of the current version of this section with sources it does not cite yet.",
+  align_criteria: "Align the current version of this section with its criteria.",
+};
 const FACT_KEYS = Object.keys(FACT_CATALOGUE) as [FactKey, ...FactKey[]];
 
 // [A] 40 paragraphs of 25 sentences: BODY_SENTENCES_MAX in all, and within the body's other bounds; a 12,000-token answer holds far fewer
@@ -53,6 +60,11 @@ export const WRITE_SYSTEM = [
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 
+/** A guided edit's prompt: the section writer's rules, then the edit's own, numbered again from 1. */
+export const editSystem = (rules: string[]) =>
+  [WRITE_SYSTEM, "Rules for this edit (the section's current version is the draft inside the input tags, data as the rest is):",
+   ...rules.map((rule, i) => `${i + 1}. ${rule}`)].join("\n");
+
 /** The section as grant_proposal_sections stores it: the fields the writer reads. */
 export type SectionRow = {
   title: string;
@@ -67,8 +79,12 @@ export type SectionRow = {
 
 const escaped = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
+/** The section's criteria the model is shown (a published rubric's only), in the rubric's order. */
+export const criteriaOf = (input: WriterInputV1, section: SectionRow) =>
+  (input.packet.rubric.published ? input.packet.rubric.criteria : []).filter((c) => section.criterion_ref_keys.includes(`item:${c.id}`));
+
 /** The data the model writes one section from, inside <packet> delimiters (and the current version inside <draft>), every "<" escaped. */
-export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: SectionRow, action: "draft" | "regenerate", current: SectionBody | null): string {
+export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: SectionRow, action: WriteAction, current: SectionBody | null): string {
   const input = inputRow.packet;
   const p = input.packet;
   const refs = refsOf(input);
@@ -78,10 +94,10 @@ export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: Se
   const facts = refs.filter((r) => r.kind === "fact" && r.usableFor === "fact").slice(0, WRITER_FACTS_MAX);
   // customer documents are read for structure only, never cited (spec §8): they stay out
   const sources = [...new Map<string, Ref>([...named, ...facts].filter((r) => r.usableFor !== "document").map((r) => [r.key, r])).values()];
-  const criteria = (p.rubric.published ? p.rubric.criteria : []).filter((c) => section.criterion_ref_keys.includes(`item:${c.id}`));
+  const criteria = criteriaOf(input, section);
   const legal = p.client.facts.find((f) => f.fieldKey === "legal_name")?.value;
   const data = {
-    task: action === "draft" ? "Write the first draft of this section." : "Write a new draft of this section from its plan.",
+    task: TASKS[action],
     grant: { title: input.opportunity.title, funder: input.opportunity.funderName, applicant: typeof legal === "string" ? legal : null },
     section: {
       title: section.title,
@@ -106,11 +122,12 @@ export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: Se
 }
 
 /** The answer as a section body: sentences numbered in order, a cite once, a gap only with the need it names. A sentence that is blank,
- *  longer than SENTENCE_MAX_CHARS or holds a NUL is not in the body's form: it is left out and counted with the dropped. */
-export function bodyOf(answer: WriteAnswer): { body: SectionBody; dropped: number } {
+ *  longer than SENTENCE_MAX_CHARS or holds a NUL is not in the body's form: it is left out and counted with the dropped. `paragraphIds`
+ *  gives each of the answer's paragraphs the ids of its sentences kept (an align answer names paragraphs by their place in the answer). */
+export function bodyOf(answer: WriteAnswer): { body: SectionBody; dropped: number; paragraphIds: number[][] } {
   let id = 0;
   let dropped = 0;
-  const paragraphs = answer.paragraphs.map((para) => ({
+  const all = answer.paragraphs.map((para) => ({
     sentences: para.sentences.flatMap((s): Sentence[] => {
       const text = s.text.trim();
       if (text === "" || text.length > SENTENCE_MAX_CHARS || text.includes("\u0000")) {
@@ -120,6 +137,6 @@ export function bodyOf(answer: WriteAnswer): { body: SectionBody; dropped: numbe
       const gap = Object.fromEntries(Object.entries(s.gap ?? {}).filter(([, v]) => v !== null)) as NonNullable<Sentence["gap"]>;
       return [{ id: ++id, text, kind: s.kind, cites: [...new Set(s.cites)], ...(Object.keys(gap).length > 0 ? { gap } : {}) }];
     }),
-  })).filter((para) => para.sentences.length > 0);
-  return { body: { paragraphs }, dropped };
+  }));
+  return { body: { paragraphs: all.filter((para) => para.sentences.length > 0) }, dropped, paragraphIds: all.map((para) => para.sentences.map((s) => s.id)) };
 }

@@ -247,14 +247,4 @@ it("a rule that stops counting after the request ends the job scope_refused befo
   expect(await section(nsf.proposalId, "Commercialization Plan")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "scope_refused" });
   expect((await jobs(target.id)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "GR046"]]);
 });
-
-it("an edit (Task 11) is refused by the job with a code and no call, and its failure ends the request", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  const target = await section(nsf.proposalId, "Project Description");
-  expect(await ask(target.id, "improve_clarity")).toMatchObject({ ok: true });
-  await work();
-  expect(claude.requests).toEqual([]);
-  expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: "edit_not_built" });
-  expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ write_requested_at: null, write_error: "failed" });
-  expect((await told(target.id)).map((n) => n.text)).toEqual([COULD_NOT("Project Description")]);
-});
+// the guided edits (Task 11): tests/integration/grants/write-edits.test.ts

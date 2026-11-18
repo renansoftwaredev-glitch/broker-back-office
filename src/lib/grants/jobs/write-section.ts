@@ -2,7 +2,8 @@ import "server-only";
 // Grant writer Phase 4 Task 10 (spec §7.1 to §7.3, §10.5; contract §8.1): the write_section job, queued by grant_section_write_request,
 // one per request (payload: the proposal's and section's ids, the action and the version its text goes on top of). It runs with the
 // service role the worker hands it; the section's own client's rows go through scopedDb, and it reads only that section, its proposal and
-// the proposal's input row. A draft and a new draft are built here; the three edits wait for Task 11 (refused with edit_not_built).
+// the proposal's input row. A draft and a new draft are section_write runs; the three guided edits (Task 11, spec §11) are section_edit
+// runs, each with its own prompt, given the parent version's text, and their checked answer must pass editAllowed (edits.ts) against it.
 //  1. The section while its request is open (write_requested_at); a section that is gone or has no open request is done.
 //  2. The runs this request already made: one that ended (anything but a failed call to try again) makes no second call, and ends the
 //     request (a re-run after the lock ran out). A section whose current version is no longer the payload's parent ends it as changed.
@@ -10,11 +11,12 @@ import "server-only";
 //  4. The monthly AI limit with this call's most (every character a token, the kind's max_tokens out): over it, a cap_reached run.
 //  5. The no_time guard of extract-document.ts, then one call (runAiStructured grant_write: high effort, 240 s, no retry); its cost
 //     added with ai_usage_add first, then the run, then the checked body (checkDraft in model mode drops and counts every sentence that
-//     fails a rule) through grant_section_version_save_model, which asks the gate again. A refusal, a cut-off answer, a schema miss or an
-//     answer with no sentence left saves no version; a failed call is tried again later, unless it was the last try or the second billed
-//     call with no answer.
+//     fails a rule) through grant_section_version_save_model, which asks the gate again. A refusal, a cut-off answer, a schema miss, an
+//     answer with no sentence left or an edit editAllowed refuses (bad_output, its reason the run's code) saves no version; a failed call
+//     is tried again later, unless it was the last try or the second billed call with no answer.
 // Every end tells the person who asked (grant_section_version_save_model, grant_section_write_end, or the job-failed trigger for a job
 // that fails before an end). Logs and codes carry no text.
+import type { z } from "zod";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { neverOpened } from "@/lib/ai/statement";
 import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
@@ -22,8 +24,15 @@ import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { parseWriterInput } from "../writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "../writer/contract/refs";
+import { type SectionBody, SectionBodySchema } from "../writer/draft/body";
 import { checkDraft } from "../writer/draft/check";
-import { bodyOf, buildWriteInput, type SectionRow, WRITE_ACTIONS, WRITE_PROMPT_VERSION, WRITE_SYSTEM, type WriteAction, writeAnswerSchema } from "../writer/draft/prompts/write";
+import { editAllowed } from "../writer/draft/edits";
+import { ALIGN_PROMPT_VERSION, ALIGN_SYSTEM, type AlignAnswer, alignAnswerSchema, answersIn } from "../writer/draft/prompts/align";
+import { CLARITY_PROMPT_VERSION, CLARITY_SYSTEM } from "../writer/draft/prompts/clarity";
+import { EVIDENCE_PROMPT_VERSION, EVIDENCE_SYSTEM } from "../writer/draft/prompts/evidence";
+import {
+  bodyOf, buildWriteInput, criteriaOf, type SectionRow, WRITE_ACTIONS, WRITE_PROMPT_VERSION, WRITE_SYSTEM, type WriteAction, type WriteAnswer, writeAnswerSchema,
+} from "../writer/draft/prompts/write";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { type GrantJobHandler, JobError } from "./queue";
 import { GRANT_WORKER_BUDGET_MS } from "./worker";
@@ -32,6 +41,14 @@ const TIMEOUT_MS = GRANT_WRITER_TIMEOUT_MS.grant_write;
 // as extract-document.ts: after the run's deadline the route has 300 - 35 = 265 s; a call starts only when it can end 10 s before that
 const CALL_ROOM_MS = 300_000 - GRANT_WORKER_BUDGET_MS - 10_000;
 const BLIND_MAX = 2; // billed calls with no answer per request; the second ends it (extract-document.ts T7-j)
+// each action's prompt: its system text, and the version its runs record
+const PROMPTS: Record<WriteAction, { version: string; system: string }> = {
+  draft: { version: WRITE_PROMPT_VERSION, system: WRITE_SYSTEM },
+  regenerate: { version: WRITE_PROMPT_VERSION, system: WRITE_SYSTEM },
+  improve_clarity: { version: CLARITY_PROMPT_VERSION, system: CLARITY_SYSTEM },
+  strengthen_evidence: { version: EVIDENCE_PROMPT_VERSION, system: EVIDENCE_SYSTEM },
+  align_criteria: { version: ALIGN_PROMPT_VERSION, system: ALIGN_SYSTEM },
+};
 
 type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached" | "scope_refused";
 type EndCode = Exclude<Outcome, "ok"> | "not_saved" | "changed";
@@ -46,9 +63,12 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   const sectionId = id(job.payload.sectionId);
   const action = job.payload.action as WriteAction;
   const parentVersionId = job.payload.parentVersionId === null ? null : id(job.payload.parentVersionId);
-  if (proposalId === null || sectionId === null || !WRITE_ACTIONS.includes(action) || job.client_id === null || (job.payload.parentVersionId !== null && parentVersionId === null))
+  const edit = action === "draft" || action === "regenerate" ? null : action;
+  if (proposalId === null || sectionId === null || !WRITE_ACTIONS.includes(action) || job.client_id === null || (job.payload.parentVersionId !== null && parentVersionId === null) ||
+      (edit !== null && parentVersionId === null)) // an edit goes on top of text (grant_section_write_request)
     throw new JobError("bad_payload", false);
-  if (action !== "draft" && action !== "regenerate") throw new JobError("edit_not_built", false); // Task 11
+  const prompt = PROMPTS[action];
+  const workflow = edit === null ? "section_write" : "section_edit";
   const clientId = job.client_id;
   const db = scopedDb(admin, clientId);
 
@@ -67,8 +87,8 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   const record = async (usage: AiUsage | null, outcome: Outcome, code: string | null, dropped = 0): Promise<number> => {
     const { data, error } = await admin.rpc("grant_writing_run_add", {
       p: {
-        client_id: clientId, workspace_id: workspaceId, application_id: applicationId, proposal_id: proposalId, section_id: sectionId, workflow: "section_write",
-        prompt_version: WRITE_PROMPT_VERSION, model: usage?.model ?? null, input_tokens: usage?.tokens.input ?? 0, output_tokens: usage?.tokens.output ?? 0,
+        client_id: clientId, workspace_id: workspaceId, application_id: applicationId, proposal_id: proposalId, section_id: sectionId, workflow,
+        prompt_version: prompt.version, model: usage?.model ?? null, input_tokens: usage?.tokens.input ?? 0, output_tokens: usage?.tokens.output ?? 0,
         cost_microcents: usage?.costMicrocents ?? 0, outcome, error_code: code, dropped,
       },
     });
@@ -87,7 +107,7 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
 
   // what this request already ran: an ended run makes no second call
   const { data: made, error: runsError } = await db.select("grant_writing_runs", "id, outcome, error_code, cost_microcents")
-    .eq("workspace_id", workspaceId).eq("section_id", sectionId).eq("workflow", "section_write").eq("prompt_version", WRITE_PROMPT_VERSION)
+    .eq("workspace_id", workspaceId).eq("section_id", sectionId).eq("workflow", workflow).eq("prompt_version", prompt.version)
     .gte("created_at", section.write_requested_at).order("id");
   if (runsError) throw dbError("read a section's writing runs", runsError);
   const runs = (made ?? []) as RunRow[];
@@ -115,10 +135,19 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   if (inputError) throw dbError("read a writer input", inputError);
   const parsed = parseWriterInput((inputRow as { packet: unknown }).packet);
   if (!parsed.ok) throw new JobError("GR100", false);
-  const input = buildWriteInput({ packet: parsed.input }, section, action, null);
+  // an edit's starting text: the parent version, which is the section's current one (checked above)
+  let before: SectionBody | null = null;
+  if (edit !== null) {
+    const { data: version, error: versionError } = await db.select("grant_section_versions", "body").eq("id", parentVersionId!).eq("workspace_id", workspaceId).single();
+    if (versionError) throw dbError("read a section version", versionError);
+    const stored = SectionBodySchema.safeParse((version as { body: unknown }).body);
+    if (!stored.success) throw new JobError("bad_version", false);
+    before = stored.data;
+  }
+  const input = buildWriteInput({ packet: parsed.input }, section, action, before);
 
   // the month's AI limit with this call's most; a call with no answer is billed at the same most
-  const tokens = { input: WRITE_SYSTEM.length + input.length, output: GRANT_WRITER_MAX_TOKENS.grant_write };
+  const tokens = { input: prompt.system.length + input.length, output: GRANT_WRITER_MAX_TOKENS.grant_write };
   const most: AiUsage = { model: AI_MODELS.grant_write, tokens, costMicrocents: aiCostMicrocents(AI_MODELS.grant_write, tokens) };
   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
   if (factsError) throw dbError("read the AI limit", factsError);
@@ -133,7 +162,8 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
 
   let answered;
   try {
-    answered = await runAiStructured({ kind: "grant_write", system: WRITE_SYSTEM, input, schema: writeAnswerSchema, effort: "high", timeoutMs: TIMEOUT_MS });
+    const schema: z.ZodType<WriteAnswer & Partial<Pick<AlignAnswer, "answers">>> = edit === "align_criteria" ? alignAnswerSchema : writeAnswerSchema;
+    answered = await runAiStructured({ kind: "grant_write", system: prompt.system, input, schema, effort: "high", timeoutMs: TIMEOUT_MS });
   } catch (caught) {
     if (!(caught instanceof AiError)) throw caught;
     const blind = caught.code === "AI_NO_ANSWER" && !neverOpened(caught.cause);
@@ -147,7 +177,7 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   const usage: AiUsage = { model: answered.model, tokens: answered.tokens, costMicrocents: answered.costMicrocents };
   await spend(usage); // the cost first, before the run or the version
 
-  const { body, dropped: unformed } = bodyOf(answered.output);
+  const { body, dropped: unformed, paragraphIds } = bodyOf(answered.output);
   const { kept, dropped } = checkDraft(body, refsOf(parsed.input),
     { mode: "model", names: namesOf(parsed.input), budgetLines: [], budgetTotals: [], maxQuoteWords: quoteLimitsOf(parsed.input) }); // no budget until Task 14
   const removed = unformed + dropped.length;
@@ -155,6 +185,18 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     await record(usage, "bad_output", "no_sentence", removed);
     await end("bad_output");
     throw new JobError("no_sentence", false);
+  }
+  // spec §11: an edit that changes or adds a fact (or, aligning, leaves a criterion unanswered) is refused whole; the text stays as it was
+  if (edit !== null && before !== null) {
+    const criteria = edit === "align_criteria"
+      ? { criterionRefKeys: criteriaOf(parsed.input, section).map((c) => `item:${c.id}`), answers: answersIn(answered.output.answers ?? [], paragraphIds, kept) }
+      : undefined;
+    const allowed = editAllowed(edit, before, kept, criteria);
+    if (!allowed.ok) {
+      await record(usage, "bad_output", allowed.reason, removed);
+      await end("bad_output");
+      throw new JobError(allowed.reason, false);
+    }
   }
   const runId = await record(usage, "ok", null, removed);
   const { error: saveError } = await admin.rpc("grant_section_version_save_model", {

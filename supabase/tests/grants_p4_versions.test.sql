@@ -140,7 +140,7 @@ insert into grant_opportunities (source_key, source_id, data_origin, title, offi
   values ('grants_gov', 'p4-versions-fixture', 'fixture', 'TEST DATA: A grant', 'https://example.org/test-data/1', 'posted', 'h1');
 insert into grant_applications (client_id, workspace_id, opportunity_id, stage)
   select w.client_id, w.id, o.id, 'drafting' from grant_workspaces w join companies k on k.id = w.company_id, grant_opportunities o
-  where k.name in ('X', 'Y');
+  where k.name in ('X', 'Y') and o.source_id = 'p4-versions-fixture'; -- only this test's grant: an integration run may leave seeded ones
 -- Ix's packet carries the guidance sections whose quote limits the structural cases use: a limit of 0 is a link_only section
 insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
   select a.client_id, a.workspace_id, a.id, 'writer-packet/1', 'fixture', 'fixture', '{}',
