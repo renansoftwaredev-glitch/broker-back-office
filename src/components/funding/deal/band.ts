@@ -9,7 +9,8 @@ import { localDate } from "@/lib/time";
 import type { VaultClass } from "@/lib/vault/files";
 
 // `open`: on a link still open (Task F1-11 part B: the requests an email sent now lists); `linkId`, `linkMade`: that link and when it was made
-// (fix round 1, B2: an email reads one link, the newest that asks)
+// (fix round 1, B2: an email reads one link, the newest that asks). F2-J fix round 1 (EN944, 1): `owner`, the first name of the other owner
+// whose own link it is on (their photo ID): never the applicant's to upload, and no email of the applicant's reads it
 export type BandRequest = {
   itemKey: string | null;
   stipId: number | null;
@@ -19,6 +20,7 @@ export type BandRequest = {
   open: boolean;
   linkId: number;
   linkMade: string;
+  owner?: string;
 };
 // the deal's stips not cleared; `ended`: its submission ended (submissionEnded): never asked, and the email leaves it out (EN747, N1, N3);
 // `lender`: the lender that asked it, by name (F1-11 part B, M1: the card names a lender whose ask is not on the link)
@@ -63,6 +65,21 @@ export const bandRequests = (links: LinkRow[]): BandRequest[] =>
 
 const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 const waits = (r: BandRequest) => r.status === "needed" || r.status === "replace";
+
+/**
+ * F2-J fix round 1 (ruling EN944, 1): once the applicant's own photo ID is in (received or accepted on a link of hers) and nothing of the
+ * key waits on her links (a lender's condition of it asked of her included), the item waits on the other owners who sign, each asked on
+ * their own link with their signature: their first names (the ones asked there, else every other owner). Never the applicant's to upload
+ * or be reminded of. [] for any other item, or while a person has a file to accept.
+ */
+export function idsOfOthers(item: Pick<WantedItem, "key" | "stipId" | "state">, requests: readonly BandRequest[], owners: readonly OwnerRow[]): string[] {
+  if (item.key !== "owner_id" || item.stipId !== null || !["not_asked", "asked", "replace"].includes(item.state)) return [];
+  const mine = requests.filter((r) => r.itemKey === "owner_id");
+  const hers = mine.filter((r) => r.owner === undefined);
+  if (hers.some(waits) || !hers.some((r) => r.stipId === null && GIVEN.includes(r.status))) return [];
+  const asked = [...new Set(mine.flatMap((r) => (r.owner !== undefined && waits(r) ? [r.owner] : [])))];
+  return asked.length > 0 ? asked : owners.filter((o) => !o.applicant).map((o) => o.first || o.name);
+}
 const SENT = ["received", "sent_to_lender"]; // a condition whose file the client sent: its request no longer waits (client_message_link_items)
 // Fix round 1 (B2): the newest link these requests sit on, as client_message_approve and stip_ask_client order links (made last, then the
 // higher id); null with none
@@ -126,13 +143,14 @@ export function missingBand(i: {
     // Task F1-11 part B (C480, F1-2j's review M2): the key's requests on an open link, as the send reads them (client_message_link_items): a
     // lender's only while its condition is live and not cleared; one is open while it waits and its condition's file was not sent in
     const liveStip = (id: number | null) => i.stips.find((s) => s.id === id && !s.ended);
-    const onLink = i.requests.filter((r) => r.open && r.itemKey === item.key && (r.stipId === null || liveStip(r.stipId) !== undefined));
+    // EN944 (1): an owner's own link is never the one an email of the applicant's reads
+    const onLink = i.requests.filter((r) => r.open && r.owner === undefined && r.itemKey === item.key && (r.stipId === null || liveStip(r.stipId) !== undefined));
     const isOpen = (r: BandRequest) => waits(r) && !SENT.includes(liveStip(r.stipId)?.status ?? "");
     const asLender = onLink.filter((r) => r.stipId !== null);
-    // Task F1-11 (C480, F1-8's review M3): a catalogue request makes the item read asked (F1-2i's "Photo ID, owner 2 of 2"), but a lender's
-    // condition of it not on an open link goes in the lenders' press too, as its own request (F1-2h keeps them apart): one still Requested,
-    // and (part B, F1-11's review M3) one asked on a link no longer open while no lender's request of the key waits on an open link. By key,
-    // not by condition: C474's shared request carries only its first condition's id
+    // Task F1-11 (C480, F1-8's review M3): a catalogue request makes the item read asked (since F2-J, another owner's "Your photo ID" on
+    // their own link), but a lender's condition of it not on an open link goes in the lenders' press too, as its own request (F1-2h keeps
+    // them apart): one still Requested, and (part B, F1-11's review M3) one asked on a link no longer open while no lender's request of the
+    // key waits on an open link. By key, not by condition: C474's shared request carries only its first condition's id
     const offLink =
       item.state === "asked" || item.state === "replace" ? live.filter((s) => s.status === "requested" || (s.status === "asked_of_client" && !asLender.some(isOpen))) : []; // fix round 1 (B5): open, not raw waits
     // F1-11's review M1: the card names as asked only those whose ask is on the link, and says which lender's is not yet
@@ -145,8 +163,15 @@ export function missingBand(i: {
       ...(notYet.length > 0 ? [`not asked yet for ${list(notYet)}`] : []),
       ...(deadLink.length > 0 ? [`asked for ${list(deadLink)} on a link that is no longer open`] : []),
     ];
+    // EN944 (1): an item only the other owners give now (their own photo IDs): where it is asked, and no ask or Remind of the applicant's
+    const others = idsOfOthers(item, i.requests, i.owners ?? []);
+    const ownerAsked = mine.filter((r) => r.owner !== undefined && waits(r)).flatMap((r) => (r.createdAt ? [r.createdAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
     const state =
-      item.state === "received"
+      others.length > 0
+        ? item.state === "not_asked"
+          ? `Not asked yet · on ${list(others)}'s own link, with the signature`
+          : `Asked of ${list(others)} on their own link${ownerAsked ? ` ${day(ownerAsked)}` : ""}`
+        : item.state === "received"
         ? `Received ${lastIn ? `${day(lastIn)} ` : ""}· accept it in Documents`
         : item.state === "replace"
           ? "Asked to replace"
@@ -190,6 +215,10 @@ export function missingBand(i: {
         : null
       : !i.canAsk || item.state === "received" || apply
         ? null
+        : others.length > 0 // a lender's condition of it is still the applicant's, asked through the press
+          ? toAsk.length > 0
+            ? { kind: "stip", stipIds: toAsk, key: item.key }
+            : null
         : item.state === "asked" || item.state === "replace"
           ? { kind: "remind", template, key: item.key, values }
           : toAsk.length > 0

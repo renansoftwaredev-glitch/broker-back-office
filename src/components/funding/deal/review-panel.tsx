@@ -42,6 +42,15 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
   const toConfirm = seenAt === null ? [] : cards.flatMap((c) => c.numbers).filter((n) => n.state.kind === "check" && n.proposed !== null);
   const [confirming, setConfirming] = useState(false);
   const [allError, setAllError] = useState<string | null>(null);
+  // EN944 (7): the numbers with Correct open; Confirm all waits for them, so a correction being typed is never confirmed as read
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const correcting = (key: string, on: boolean) =>
+    setOpen((was) => {
+      const next = new Set(was);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
   async function confirmAll() {
     setConfirming(true);
     setAllError(null);
@@ -143,11 +152,22 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
         <div className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3 text-sm shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="min-w-0">{`${toConfirm.length} numbers wait for your check. Correct any that are wrong, then confirm the rest at once.`}</p>
-            <Button type="button" disabled={confirming} aria-describedby={allError ? "confirm-all-error" : undefined} onClick={() => void confirmAll()} className="max-md:h-11 max-md:w-full">
+            <Button
+              type="button"
+              disabled={confirming || open.size > 0}
+              aria-describedby={[allError ? "confirm-all-error" : null, open.size > 0 ? "confirm-all-wait" : null].filter(Boolean).join(" ") || undefined}
+              onClick={() => void confirmAll()}
+              className="max-md:h-11 max-md:w-full"
+            >
               <CircleCheck aria-hidden="true" />
               Confirm all
             </Button>
           </div>
+          {open.size > 0 && (
+            <p id="confirm-all-wait" className="meta">
+              Save or close the open correction first.
+            </p>
+          )}
           <FormError id="confirm-all-error" message={allError} />
         </div>
       )}
@@ -156,7 +176,7 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
           <li key={card.id} className="flex flex-col gap-3 rounded-lg border bg-card px-4 py-3.5 shadow-xs">
             <h3 className="font-heading text-lg leading-6 font-semibold">{card.title}</h3>
             {card.numbers.map((n) => (
-              <FigureRow key={n.key} n={n} opportunityId={opportunityId} seenAt={seenAt} />
+              <FigureRow key={n.key} n={n} opportunityId={opportunityId} seenAt={seenAt} onCorrecting={(on) => correcting(n.key, on)} />
             ))}
           </li>
         ))}
@@ -230,9 +250,13 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
 // statements' number) and Keep (the value kept, with its note, stamped against the new read; offered only when it differs), so
 // Review is never left with only Correct to press and a stale correction is never stamped unseen.
 // Fix round 2 (EN747, N2): each button names the number it takes ("Confirm $84,200", "Keep $82,000"), its name starting with those words.
-function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityId: number; seenAt: string | null }) {
+function FigureRow({ n, opportunityId, seenAt, onCorrecting }: { n: ReviewNumber; opportunityId: number; seenAt: string | null; onCorrecting: (on: boolean) => void }) {
   const router = useRouter();
-  const [correcting, setCorrecting] = useState(false);
+  const [correcting, setOpen] = useState(false);
+  const setCorrecting = (on: boolean) => {
+    setOpen(on);
+    onCorrecting(on);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);

@@ -36,7 +36,8 @@ export type HeadlineFacts = {
   hasEmail: boolean;
   signedOn: string | null; // the application authorization in force
   grants: { label: string; on: string }[]; // the authorizations in force, newest first
-  documents: { received: number; items: { title: string; accepted: boolean }[] }; // asked on the links still on, offers left out
+  // asked on the links still on, offers left out; `by` (F2-J fix round 1, EN944): the other owners who give the item now (their own photo IDs)
+  documents: { received: number; items: { title: string; accepted: boolean; by?: string }[] };
   numbers: { typed: number; total: number } | null; // the statement numbers typed in; null on personal funding (its checklist)
   hub: boolean; // the lender hub is on the client's plan
   fits: string[]; // the joined lenders this file fits with no decline and no open submission here, best first
@@ -176,7 +177,8 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const reviewed: [string[], HeadlineAction[]] =
     f.hub && f.fits.length > 0 ? fitRow(f) : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
   const numbersIn = f.statements?.proposed ? f.statements.toCheck === 0 : f.numbers !== null && f.numbers.total > 0 && f.numbers.typed >= f.numbers.total;
-  if (f.phase === "documents" && numbersIn && f.hub && f.fits.length > 0) return fitRow(f);
+  // EN944 (4): files in to accept stay first: a person accepts them before the lenders lead
+  if (f.phase === "documents" && numbersIn && f.hub && f.fits.length > 0) return f.documents.received > 0 ? acceptRow(f.documents.received) : fitRow(f);
 
   if (f.phase === "review") {
     if (f.statements?.proposed)
@@ -196,8 +198,11 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     const d = counts(f.documents);
     const missing = d.asked - d.accepted - d.received;
     if (d.asked === 0) return [["No documents asked yet.", "Request them next."], [{ key: "documents", label: "Request documents" }]];
-    if (missing > 0) return [[`${counted(missing, "document")} to go.`, `${Who} uploads next.`], [{ key: "missing", label: `Ask ${who}` }]];
-    if (d.received > 0) return [[`${counted(d.received, "document")} in.`, "Accept them next."], [{ key: "documents", label: "Check the documents" }]];
+    // EN944 (1): when every item still to go is another owner's own photo ID, that owner uploads next, never the applicant
+    const others = f.documents.items.filter((x) => !x.accepted && x.by);
+    const by = missing > 0 && others.length >= missing ? [...new Set(others.map((x) => x.by!))].join(" and ") : null;
+    if (missing > 0) return [[`${counted(missing, "document")} to go.`, `${by ?? Who} ${by?.includes(" and ") ? "upload" : "uploads"} next.`], [{ key: "missing", label: `Ask ${by ?? who}` }]];
+    if (d.received > 0) return acceptRow(d.received);
     return [["The documents are in.", "Review the file next."], [{ key: "review", label: "Open the review" }]];
   }
 
@@ -211,6 +216,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   return [[f.emailedOn ? `Application emailed ${dayWords(f.emailedOn)}.` : "Application started.", `${Who} signs next.`], send];
 }
 
+const acceptRow = (received: number): [string[], HeadlineAction[]] => [[`${counted(received, "document")} in.`, "Accept them next."], [{ key: "documents", label: "Check the documents" }]];
 const fitRow = (f: HeadlineFacts): [string[], HeadlineAction[]] => [
   [`${counted(f.fits.length, "lender")} ${f.fits.length === 1 ? "fits" : "fit"}.`, "Send the file next."],
   [{ key: "lenders", label: `Package for ${f.fits[0]}` }],

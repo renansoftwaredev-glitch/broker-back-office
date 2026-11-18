@@ -38,7 +38,8 @@ export type RouteInput = {
   checklistReady: boolean | null; // personal funding's readiness checklist, every lane ready; null without it
   hub: boolean;
   application: { signedAt: string | null }; // F1-6b C433: the deal's contact signed the application request (band.ts applicationSignedAt)
-  wanted: { title: string; state: MissingState }[]; // F1-6b: what the file needs (missingItems' items, §14.3)
+  // F1-6b: what the file needs (missingItems' items, §14.3); `by` (F2-J fix round 1, EN944): the other owners who give it now, by first name
+  wanted: { title: string; state: MissingState; by?: string }[];
   statements: ReaderFacts | null; // F1-6b: the reader's numbers; null for a person who cannot read them, or no statement on the deal
   lenders: { name: string; fits: boolean; declined: boolean; open: boolean }[]; // the joined lenders, best first
   submissions: RouteSubmission[]; // newest first
@@ -108,7 +109,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       grants: inForce.map((g) => ({ label: g.label, on: day(g.captured_at) })),
       documents: {
         received: i.wanted.filter((w) => w.state === "received").length,
-        items: i.wanted.map((w) => ({ title: w.title, accepted: w.state === "accepted" })),
+        items: i.wanted.map((w) => ({ title: w.title, accepted: w.state === "accepted", ...(w.by && { by: w.by }) })),
       },
       numbers: i.numbers,
       hub: i.hub,

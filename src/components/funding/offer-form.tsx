@@ -187,14 +187,17 @@ export function OfferForm({ submissionId, offer, advances = [] }: { submissionId
       apr_basis: text("apr_basis") as "stated" | "estimate" | "",
       holdback_percent: text("holdback_percent"),
     };
-    if (!(await submit(() => saveOffer(input)))) return;
+    const saved = await submit(() => saveOffer(input));
+    if (!saved) return;
     if (!offer) {
       form.reset();
       setWarn(false);
     }
+    router.refresh();
+    // EN944 (3): the offer is saved; when the answer did not move with it, the form stays open (emptied, so nothing is saved twice) to say so
+    if (saved.note) return setStatus(saved.note);
     setStatus(W.saved);
     close();
-    router.refresh();
   }
 
   const net = field("net_disbursed");

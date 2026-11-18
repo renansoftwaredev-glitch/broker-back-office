@@ -10,9 +10,10 @@
 // Task F1-2g (C463): `held`, the items the deal's vault holds (deal_items_held for the deal page, link_items_held for the portal; the send
 // reads the same rule in SQL), each accepted whatever its links say: staff never ask a client for what they already hold. Optional, so a
 // caller without it reads only the links, as before.
-// Task F1-2i (C476): with `held`, a photo ID is counted against the owners the application names (held's rule): one owner's accepted ID
-// on the link does not make the item accepted while held lacks it; the next owner's request decides ("Photo ID, owner 2 of 2", which the
-// link gains on that acceptance), so the deal page, the portal and the email agree. A lender's own condition keeps its state.
+// Task F1-2i (C476): with `held`, a photo ID is counted against the owners who need one (held's rule: F2-J fix round 1, EN944, the
+// applicant and each other owner who signs): one owner's accepted ID does not make the item accepted while held lacks it; the next owner's
+// own request decides (F2-J: "Your photo ID" on that owner's own link, which the deal page passes in with the file's), so the deal page and
+// the portal agree. A lender's own condition keeps its state.
 import { ITEMS, type ItemKey, type ItemPhase, itemOf, itemsFor } from "./items";
 
 export type MissingState = "not_asked" | "asked" | "received" | "accepted" | "replace";

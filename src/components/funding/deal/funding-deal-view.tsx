@@ -6,7 +6,7 @@ import { AdvancesCard } from "@/components/funding/deal/advances-card";
 import { AddOwner } from "@/components/funding/deal/add-owner";
 import { ApplicantLinkCopy, ApplicationSend } from "@/components/funding/deal/applicant-link-copy";
 import {
-  type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, ownerLine, ownerRows, signedLine, unsentApplicantLinks, type WaitingRow, waitingApprovals,
+  type AppRequest, applicationSignedAt, bandRequests, idsOfOthers, leftLive, missingBand, ownerLine, ownerRows, signedLine, unsentApplicantLinks, type WaitingRow, waitingApprovals,
 } from "@/components/funding/deal/band";
 import { OwnerAsk } from "@/components/funding/deal/owner-ask";
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
@@ -183,9 +183,19 @@ export function FundingDealView(p: {
   // Send the application or Copy link hands a token out; on a business file their cards point at Apply
   const unsent = unsentApplicantLinks(fileLinks, p.deal.contactId, x?.handedOut ?? []);
   const sentLinks = fileLinks.filter((l) => !unsent.includes(l));
-  const asked = bandRequests(sentLinks);
   const viaApply = p.pipeline.key === "business_funding" ? unsent.flatMap((l) => l.document_requests.flatMap((q) => (q.item_key ? [q.item_key] : []))) : undefined;
   const owners = ownerRows(x?.people ?? [], x?.applications ?? [], p.links, p.deal.contactId, x?.ownerAsks ?? []);
+  // F2-J fix round 1 (EN944, 1): an owner's own link asks for their own photo ID, so its owner_id requests are the file's too, named by whose
+  // link they sit on (never the applicant's to upload)
+  const ownerIds = p.links
+    .filter((l) => !fileLinks.includes(l))
+    .flatMap((l) =>
+      bandRequests([{ ...l, document_requests: l.document_requests.filter((q) => q.item_key === "owner_id" && q.stip_id == null) }]).map((r) => ({
+        ...r,
+        owner: owners.find((o) => o.id === l.contact_id)?.first || "the other owner",
+      })),
+    );
+  const asked = [...bandRequests(sentLinks), ...ownerIds];
   const unsignedOthers = owners.filter((o) => !o.applicant && o.signedAt === null);
   const wanted = missingItems({
     product: typeof custom.product === "string" ? custom.product : null,
@@ -279,7 +289,10 @@ export function FundingDealView(p: {
     hub: p.hub,
     application: { signedAt },
     // F2-B: the fee agreement is signed with the application, not a document; F2-C2: so is each owner's own copy (never a gate)
-    wanted: wanted.items.filter((w) => w.key !== "fee_agreement" && w.key !== "owner_sign"),
+    // EN944 (1): an item only the other owners give now is theirs to upload, by name
+    wanted: wanted.items
+      .filter((w) => w.key !== "fee_agreement" && w.key !== "owner_sign")
+      .map((w) => ({ ...w, by: idsOfOthers(w, asked, owners).join(" and ") || undefined })),
     statements,
     lenders: joined.map((m) => ({ name: m.name, fits: m.result.kind === "fits", declined: m.declined, open: m.openStatus !== null })),
     submissions: p.submissions,

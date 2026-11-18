@@ -17,7 +17,8 @@ import { cleanFigure } from "@/lib/proposals/figure";
 import { checklistRequests, LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
 
 export type LinkRequestRow = { id: number; kind: string; title: string | null; status: string; reason: string | null };
-export type LinkRow = { id: number; made: string; expires: string; state: "active" | "off" | "expired"; requests: LinkRequestRow[] };
+// `who` (F2-J fix round 1, EN944, 5): the link's contact by name, so the applicant's and an owner's own link are told apart; null: unknown
+export type LinkRow = { id: number; made: string; expires: string; state: "active" | "off" | "expired"; requests: LinkRequestRow[]; who?: string | null };
 export type GrantRow = { id: number; kind: AuthKind; given: string; inForce: boolean };
 type Figure = "monthly_revenue_stated" | "annual_income_stated" | "monthly_debt_stated";
 type Lender = { id: number; name: string };
@@ -568,7 +569,7 @@ function LinkItem({ link, canReview }: { link: LinkRow; canReview: boolean }) {
   return (
     <li className="flex flex-col gap-3 rounded-md border p-3">
       <div>
-        <h4 className="text-sm font-medium">Link made {link.made}</h4>
+        <h4 className="text-sm font-medium">{link.who ? `Link for ${link.who}, made ${link.made}` : `Link made ${link.made}`}</h4>
         <p className="meta">{link.state === "active" ? `Works until ${link.expires}` : link.state === "off" ? "Turned off" : `Expired ${link.expires}`}</p>
       </div>
       {documents.length > 0 && (

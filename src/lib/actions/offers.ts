@@ -26,6 +26,8 @@ import type { ActionResult } from "./result";
 // Each needs the lender hub on the client's plan (plans spec §9.4: requireModule, PL001); a row the plan hides reads as not found.
 
 const PACK_ONLY = "Lender submissions are for deals of clients on the funding pack.";
+// the answers before an offer that submission_set_status moves on to Offer received (its chain)
+const BEFORE_OFFER = ["submitted", "acknowledged", "in_underwriting", "stips_requested"];
 
 async function submissionOf(supabase: Supabase, id: number) {
   const { data, error } = await supabase.from("submissions").select("client_id, opportunity_id, status").eq("id", id).maybeSingle();
@@ -324,7 +326,7 @@ const offerSchema = z.object({
 export type OfferInput = { [K in keyof z.input<typeof offerSchema>]: z.input<typeof offerSchema>[K] };
 
 // Records an offer's figures as the lender states them, or saves an offer's figures while it is unpublished.
-export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: number }>> {
+export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: number; note?: string }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(offerSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
@@ -362,11 +364,13 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
         : await supabase.from("offers").update(figures).eq("id", data.id).eq("submission_id", data.submission_id).select("id");
     // a published offer is not the member's to change: the update matches no row
     const saved = writtenId(rows, error, "save the offer", "This offer is published: its figures no longer change.");
-    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row; a new offer on a submission still at Submitted is the lender's answer
-    // too (Offer received), so nobody records the answer first
-    if (data.id === undefined && sub.status === "submitted") {
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row; a new offer on a submission whose answer comes before an offer is the
+    // lender's answer too (Offer received), so nobody records the answer first. Fix round 1 (EN944, 3): every such answer, as
+    // submission_set_status allows; the offer is saved first, so when only the move fails it stays saved and the note says so (no error:
+    // nothing invites a second offer)
+    if (data.id === undefined && BEFORE_OFFER.includes(sub.status)) {
       const { error: moved } = await supabase.rpc("submission_set_status", { p_submission_id: data.submission_id, p_status: "offer", p_decline_code: null as unknown as string });
-      if (moved) throw dbFailure(moved, "record the lender's answer");
+      if (moved) return { ok: true, data: { id: saved.data.id, note: OFFER_WORDS.answerNotMoved } };
     }
     return saved;
   });

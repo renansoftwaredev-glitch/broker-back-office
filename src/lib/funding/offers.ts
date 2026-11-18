@@ -309,6 +309,8 @@ export const OFFER_WORDS = {
   offers: "Offers",
   offersEmpty: "No offers yet.",
   offersWhere: "Record one on the lender's row in Who got the file.", // F2-J (ruling EN941, 3)
+  // F2-J fix round 1 (EN944, 3): the offer saved, the lender's answer not moved with it
+  answerNotMoved: "Saved the offer. The lender's answer did not change with it: record it under Answer, conditions, withdraw.",
   addOffer: "Record an offer",
   editOffer: "Edit the figures",
   saveOffer: "Save the offer",

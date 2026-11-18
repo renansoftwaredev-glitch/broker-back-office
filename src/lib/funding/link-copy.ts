@@ -245,8 +245,9 @@ export const LINK_COPY = {
   applyHintSign: "About 2 minutes",
   // Task F2-C2 (funding F-2 spec §6.4, §6.5): an owner's own link: the lead, then three stops
   ownerTitle: "Your part of the funding application",
-  ownerLead: "You are listed as an owner on this application. Add your details, then read it and sign.",
-  ownerLeadNamed: "{applicant} listed you as an owner on {business}'s application. Add your details, then read it and sign.", // EN908 M5
+  // F2-J fix round 1 (EN944, 8): the lead names the photo ID their own link asks for
+  ownerLead: "You are listed as an owner on this application. Add your details and a photo of your ID, then read it and sign.",
+  ownerLeadNamed: "{applicant} listed you as an owner on {business}'s application. Add your details and a photo of your ID, then read it and sign.", // EN908 M5
   // EN908 (I2): an owner's end states
   ownerSigned: "You signed your copy on {date}. Nothing more is needed from you.",
   ownerSignedUpload: "You signed your copy on {date}. One thing is left: a photo of your ID.", // F2-J (ruling EN941, 7)
@@ -255,11 +256,11 @@ export const LINK_COPY = {
   ownerStepDetails: "Your details",
   ownerHintDetails: "Your home address",
   ownerStepNumbers: "Your identity numbers (secure)",
-  ownerHintNumbers: "SSN or ITIN, and date of birth",
+  ownerHintNumbers: "SSN or ITIN, date of birth, a photo of your ID",
   ownerStepSign: "Review and sign",
   ownerHintSign: "Your own copy",
   ownerDetailsLead: "Where you live, for the lenders. It goes only to this application.",
-  ownerNumbersLead: "Lenders check each owner. Save them here, then continue.",
+  ownerNumbersLead: "Lenders check each owner. Save your numbers and add a photo of your ID here, then continue.",
   ownerDocuments: "Your photo ID", // F2-J (ruling EN941, 7): what an owner's own link asks them to upload
   aboutLead: "Who we write to about this application. We email you a link to go on from there.",
   firstName: "First name",

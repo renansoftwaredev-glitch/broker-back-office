@@ -562,6 +562,11 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       )}
     </>
   );
+  // F2-J fix round 1 (EN944, 5): each link's contact by name: the deal's own, or an owner of its company
+  const linkWho = (contactId: number) => {
+    const person = contactId === deal.contact_id ? contact : funding?.people.find((x) => x.id === contactId);
+    return person ? contactName({ ...person, phone: person.phone ?? null }) : null;
+  };
   const linkPanel = vault && link && (
     <LinkPanel
       clientId={clientId}
@@ -585,6 +590,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         expires: when(l.expires_at),
         state: l.state,
         requests: l.document_requests,
+        who: linkWho(l.contact_id), // EN944 (5)
       }))}
       grants={link.grants.map((grant) => ({ ...grant, given: when(grant.captured_at) }))}
       lenders={lenders.filter((l) => l.status !== "offboarded").map((l) => ({ id: l.id, name: l.name }))}
