@@ -12,6 +12,20 @@
 --  * grant_section_write_end (service role) and the trigger grant_writer_section_failed: a request that ends without a version (refused,
 --    a bad or cut-off answer, the monthly limit, the gate, a section changed meanwhile, a job that failed for good) is closed and the
 --    person who asked is told what to do next.
+--  * Fix round 1 (review I1, ruling T10-c; edited in place, nothing has merged this migration): grant_section_versions gains ai_derived,
+--    true for every model version and for a version whose parent (for a revert, the version it copies) is ai_derived, so a person editing
+--    or restoring AI-drafted text does not make it hand-written. Only a version with no parent, or whose parent is not ai_derived, is
+--    hand-written. Every save of an ai_derived version, staff or model, asks the AI gate first (GR043, GR046), so under a strict rule
+--    staff may still edit or restore hand-written text only.
+
+-- ---------------------------------------------------------------- AI-derived versions (ruling T10-c)
+
+-- Every version before this migration is a staff version with no model ancestor, so the default fills them correctly; it is then dropped,
+-- so each insert says what it is.
+alter table public.grant_section_versions
+  add column ai_derived boolean not null default false,
+  add constraint grant_section_versions_ai_derived_check check (author_kind <> 'model' or ai_derived);
+alter table public.grant_section_versions alter column ai_derived drop default;
 
 -- ---------------------------------------------------------------- the open write request
 
@@ -25,7 +39,9 @@ alter table public.grant_proposal_sections
 
 -- ---------------------------------------------------------------- the shared version write
 
--- A version of p_s (spec §5.2, §10.3, §10.4), with p_p its proposal, both locked by the caller: p_body is checked in SQL
+-- A version of p_s (spec §5.2, §10.3, §10.4), with p_p its proposal, both locked by the caller. Ruling T10-c: the version is ai_derived
+-- when p_author is 'model' or its parent p_parent_version_id (a version of this section) is ai_derived, and an ai_derived version asks
+-- the AI gate (private.grant_ai_drafting_require: GR043, GR046) before anything else. p_body is checked in SQL
 -- (private.grant_writer_body_valid); the flags stored are its structural flags plus p_trace_flags, the number_untraced and name_untraced
 -- flags the caller's checkDraft found. Counts and over_limit come from SQL and the section's stored limit (a page limit is measured at
 -- export, so it never sets over_limit here). Each cite of a ref of the proposal's input gets a row; each gap sentence opens a request for
@@ -43,7 +59,12 @@ declare
   v_flags jsonb;
   v_words int;
   v_chars int;
+  v_ai boolean := p_author = 'model'
+    or coalesce((select v.ai_derived from public.grant_section_versions v where v.id = p_parent_version_id and v.section_id = p_s.id), false);
 begin
+  if v_ai then
+    perform private.grant_ai_drafting_require(p_p.application_id);
+  end if;
   v_flags := private.grant_writer_body_valid(p_body, p_p.input_id, p_p.id);
   if p_author = 'model' and exists (select 1 from jsonb_array_elements(v_flags) f where f ->> 'rule' = 'cite_unknown') then
     raise exception 'This source is not part of the research this text was written from.' using errcode = 'GR117';
@@ -75,9 +96,9 @@ begin
   o_over := case p_s.limit_kind when 'words' then v_words > p_s.limit_value when 'characters' then v_chars > p_s.limit_value else false end;
   select coalesce(max(v.version_no), 0) + 1 into o_no from public.grant_section_versions v where v.section_id = p_s.id;
   insert into public.grant_section_versions (client_id, workspace_id, section_id, version_no, parent_version_id, input_id, action, author_kind,
-                                             run_id, created_by, body, body_hash, word_count, char_count, dropped, flags, over_limit)
+                                             run_id, created_by, body, body_hash, word_count, char_count, dropped, flags, over_limit, ai_derived)
   values (p_s.client_id, p_s.workspace_id, p_s.id, o_no, p_parent_version_id, p_p.input_id, p_action, p_author, p_run_id, p_by, p_body,
-          encode(sha256(convert_to(private.grant_json_canonical(p_body), 'UTF8')), 'hex'), v_words, v_chars, p_dropped, v_flags, o_over)
+          encode(sha256(convert_to(private.grant_json_canonical(p_body), 'UTF8')), 'hex'), v_words, v_chars, p_dropped, v_flags, o_over, v_ai)
   returning id into o_id;
 
   insert into public.grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, ref_key)
@@ -111,10 +132,12 @@ revoke execute on function private.grant_section_version_write(public.grant_prop
 -- the section's current version (null for its first); revert copies the body of p_parent_version_id, a version of this section, as a new
 -- number (p_body null). The body is checked and written by private.grant_section_version_write: the flags stored are its structural flags
 -- plus p_trace_flags, the number_untraced and name_untraced flags the server action's checkDraft found; counts, over_limit, cites, the
--- current version and gap requests as that helper says. Staff text calls no AI gate. Returns the version's id. 42501 for a section the
+-- current version and gap requests as that helper says. Hand-written text calls no AI gate; a hand edit on top of an ai_derived version,
+-- or a revert to one, is ai_derived too and asks the gate first (ruling T10-c). Returns the version's id. 42501 for a section the
 -- caller does not reach; 22023 off drafting or outside the platform, for another action, a body or trace flags in another form, a revert
--- with a body or to another section's version; GR103 before the plan is confirmed; GR044 for a sentence or need with a promise, odds or
--- AI-tool word; 40001 when the section changed since the page read it. Audited.
+-- with a body or to another section's version; GR103 before the plan is confirmed; GR043 or GR046 for AI-derived text the funder's rule
+-- does not allow now; GR044 for a sentence or need with a promise, odds or AI-tool word; 40001 when the section changed since the page
+-- read it. Audited.
 create or replace function public.grant_section_version_save(p_section_id bigint, p_body jsonb, p_action text, p_parent_version_id bigint,
                                                              p_trace_flags jsonb) returns bigint
 language plpgsql security definer set search_path = ''

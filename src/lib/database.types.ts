@@ -2759,14 +2759,14 @@ isOneToOne: false
                   ]
                 },"grant_section_versions": {
                   Row: {
-                    "action": string,"author_kind": string,"body": NonNullable<Json>,"body_hash": string,"char_count": number,"client_id": number,"created_at": string,"created_by": string | null,"dropped": number,"flags": NonNullable<Json>,"id": number,"input_id": number,"over_limit": boolean,"parent_version_id": number | null,"run_id": number | null,"section_id": number,"updated_at": string,"version_no": number,"word_count": number,"workspace_id": number
+                    "action": string,"ai_derived": boolean,"author_kind": string,"body": NonNullable<Json>,"body_hash": string,"char_count": number,"client_id": number,"created_at": string,"created_by": string | null,"dropped": number,"flags": NonNullable<Json>,"id": number,"input_id": number,"over_limit": boolean,"parent_version_id": number | null,"run_id": number | null,"section_id": number,"updated_at": string,"version_no": number,"word_count": number,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "action": string,"author_kind": string,"body": NonNullable<Json>,"body_hash": string,"char_count": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"dropped"?: number,"flags"?: NonNullable<Json>,"id"?: never,"input_id": number,"over_limit"?: boolean,"parent_version_id"?: number | null,"run_id"?: number | null,"section_id": number,"updated_at"?: string,"version_no": number,"word_count": number,"workspace_id": number
+                    "action": string,"ai_derived": boolean,"author_kind": string,"body": NonNullable<Json>,"body_hash": string,"char_count": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"dropped"?: number,"flags"?: NonNullable<Json>,"id"?: never,"input_id": number,"over_limit"?: boolean,"parent_version_id"?: number | null,"run_id"?: number | null,"section_id": number,"updated_at"?: string,"version_no": number,"word_count": number,"workspace_id": number
                   }
                   Update: {
-                    "action"?: string,"author_kind"?: string,"body"?: NonNullable<Json>,"body_hash"?: string,"char_count"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"dropped"?: number,"flags"?: NonNullable<Json>,"id"?: never,"input_id"?: number,"over_limit"?: boolean,"parent_version_id"?: number | null,"run_id"?: number | null,"section_id"?: number,"updated_at"?: string,"version_no"?: number,"word_count"?: number,"workspace_id"?: number
+                    "action"?: string,"ai_derived"?: boolean,"author_kind"?: string,"body"?: NonNullable<Json>,"body_hash"?: string,"char_count"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"dropped"?: number,"flags"?: NonNullable<Json>,"id"?: never,"input_id"?: number,"over_limit"?: boolean,"parent_version_id"?: number | null,"run_id"?: number | null,"section_id"?: number,"updated_at"?: string,"version_no"?: number,"word_count"?: number,"workspace_id"?: number
                   }
                   Relationships: [
                     {

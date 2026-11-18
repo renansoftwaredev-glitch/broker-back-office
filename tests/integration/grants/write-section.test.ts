@@ -58,7 +58,7 @@ const section = async (proposalId: number, title: string) =>
   ok(await admin.from("grant_proposal_sections").select("id, title, current_version_id, write_requested_at, write_requested_by, write_error")
     .eq("proposal_id", proposalId).eq("title", title).single(), `read the section ${title}`);
 const versions = async (sectionId: number) =>
-  ok(await admin.from("grant_section_versions").select("id, version_no, action, author_kind, run_id, parent_version_id, created_by, dropped, flags, body")
+  ok(await admin.from("grant_section_versions").select("id, version_no, action, author_kind, run_id, parent_version_id, created_by, dropped, flags, body, ai_derived")
     .eq("section_id", sectionId).order("version_no"), "read the versions");
 const runs = async (sectionId: number) =>
   ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, dropped")
@@ -165,7 +165,7 @@ it("drafts a section: one high-effort call and one run, the traced sentences kep
   expect(run).toMatchObject({ workflow: "section_write", prompt_version: "write-1", model: "claude-opus-5-5", input_tokens: 6_000, output_tokens: 2_000,
                               cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
   const [version] = await versions(target.id);
-  expect(version).toMatchObject({ version_no: 1, action: "draft", author_kind: "model", run_id: run!.id, parent_version_id: null, created_by: staff.id, dropped: 2, flags: [], body: KEPT });
+  expect(version).toMatchObject({ version_no: 1, action: "draft", author_kind: "model", ai_derived: true, run_id: run!.id, parent_version_id: null, created_by: staff.id, dropped: 2, flags: [], body: KEPT });
   expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ current_version_id: version!.id, write_requested_at: null, write_error: null });
   expect(ok(await admin.from("grant_writer_requests").select("needed_fact_key, status").eq("section_id", target.id), "read the requests"))
     .toEqual([{ needed_fact_key: "staff_experience", status: "open" }]);
@@ -189,7 +189,7 @@ it("a new draft goes on top of the current version", async () => {
   expect((await jobs(target.id)).at(-1)?.payload).toEqual({ proposalId: nsf.proposalId, sectionId: target.id, action: "regenerate", parentVersionId: target.current_version_id });
   await work();
   const [first, second] = await versions(target.id);
-  expect(second).toMatchObject({ version_no: 2, action: "regenerate", author_kind: "model", parent_version_id: first!.id, dropped: 2 });
+  expect(second).toMatchObject({ version_no: 2, action: "regenerate", author_kind: "model", ai_derived: true, parent_version_id: first!.id, dropped: 2 });
   expect((await section(nsf.proposalId, "Project Description")).current_version_id).toBe(second!.id);
 });
 

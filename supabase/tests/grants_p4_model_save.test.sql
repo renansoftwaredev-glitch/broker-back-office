@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(40);
+select plan(48);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -51,7 +51,8 @@ insert into grant_proposals (client_id, workspace_id, application_id, input_id, 
   select i.client_id, i.workspace_id, i.application_id, i.id, 'fixture', '44444444-4444-4444-4444-444444444444', now(), repeat('d', 64) from grant_writer_inputs i;
 insert into grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, source_ref_keys, limit_kind, limit_value, limit_ref_key)
   select p.client_id, p.workspace_id, p.id, v.pos, v.k, v.t, array['fact:-101'], v.lk, v.lv, v.lr from grant_proposals p,
-    (values (1, 'narrative', 'Narrative', 'words', 50, 'item:-1'), (2, 'summary', 'Summary', null, null, null)) v (pos, k, t, lk, lv, lr);
+    (values (1, 'narrative', 'Narrative', 'words', 50, 'item:-1'), (2, 'summary', 'Summary', null, null, null), (3, 'other', 'Other', null, null, null))
+      v (pos, k, t, lk, lv, lr);
 -- the funder's notice an AI rule cites: live, public domain, with stored text
 insert into grant_knowledge_items (scope, funder_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
   select 'funder', id, 'notice', 'P4M AI notice', 'https://example.org/p4m/ai-notice', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'tests'
@@ -67,6 +68,7 @@ create temp table fx as
 select p.id as px, p.input_id as ix, p.client_id as cx, p.application_id as ax,
        (select s.id from grant_proposal_sections s where s.proposal_id = p.id and s.position = 1) as s1,
        (select s.id from grant_proposal_sections s where s.proposal_id = p.id and s.position = 2) as s2,
+       (select s.id from grant_proposal_sections s where s.proposal_id = p.id and s.position = 3) as s3,
        (select s.id from grant_knowledge_sections s join grant_knowledge_items i on i.id = s.item_id where i.title = 'P4M AI notice') as ks,
        (select id from grant_funders where funder_key = 'us:t-p4m') as fu
 from grant_proposals p;
@@ -270,6 +272,41 @@ update grant_jobs set status = 'failed', last_error_code = 'lock_expired' where 
 select is((select array[(write_requested_at is null)::text, write_error] from grant_proposal_sections where id = (select s1 from fx)),
   array['true', 'failed'], 'a job that failed for good ends its request as failed');
 select is(pg_temp.told(), 'Section Narrative could not be written. Open it to try again, or write it by hand.', 'and the requester is told');
+
+-- ---------------------------------------------------------------- AI-derived text carries the gate (fix round 1, ruling T10-c)
+
+-- allowed: a hand edit on top of the model's draft and a restore of it are AI-derived; a restore of hand-written text is not
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_section_version_save(s1, pg_temp.b('short'), 'manual_edit', (select id from v1), '[]') from fx$$,
+  'allowed: staff edit the model''s draft by hand');
+select lives_ok($$select grant_section_version_save(s1, null, 'revert', (select id from v1), '[]') from fx$$, 'allowed: staff restore the model''s draft');
+select lives_ok($$select grant_section_version_save(s2, null, 'revert', (select min(id) from grant_section_versions where section_id = s2), '[]') from fx$$,
+  'allowed: staff restore hand-written text');
+reset role;
+-- the rule tightened: only hand-written text may be saved
+update grant_ai_use_rules set superseded_by = pg_temp.rule('no_substantial_ai'), superseded_at = now(), superseded_note = 'Tightened in a test'
+  where rule = 'allowed' and superseded_at is null;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_section_version_save(s1, null, 'revert', (select id from v1), '[]') from fx$$, 'GR043', null,
+  'no_substantial_ai: restoring the model''s draft is refused (GR043)');
+select throws_ok($$select grant_section_version_save(s1, pg_temp.b('short'), 'manual_edit', (select current_version_id from grant_proposal_sections where id = s1), '[]')
+                   from fx$$, 'GR043', null, 'no_substantial_ai: a hand edit on top of AI-derived text is refused (GR043)');
+select lives_ok($$select grant_section_version_save(s2, null, 'revert', (select min(id) from grant_section_versions where section_id = s2), '[]') from fx$$,
+  'no_substantial_ai: hand-written text is still restored');
+select lives_ok($$select grant_section_version_save(s3, pg_temp.b('short'), 'manual_edit', null, '[]') from fx$$,
+  'no_substantial_ai: a version with no parent is saved');
+reset role;
+select is((select array_agg(s.title || ' ' || v.version_no || ' ' || v.action || ' ' || v.author_kind || ' ' || v.ai_derived order by s.position, v.version_no)
+           from grant_section_versions v join grant_proposal_sections s on s.id = v.section_id),
+  array['Narrative 1 draft model true', 'Narrative 2 manual_edit staff true', 'Narrative 3 revert staff true',
+        'Summary 1 manual_edit staff false', 'Summary 2 manual_edit staff false', 'Summary 3 manual_edit staff false', 'Summary 4 revert staff false',
+        'Summary 5 revert staff false', 'Other 1 manual_edit staff false'],
+  'ai_derived: every model version, and every version whose parent is ai_derived; never one with no parent or a hand-written parent');
+-- allowed again for the checks below
+update grant_ai_use_rules set superseded_by = pg_temp.rule('allowed'), superseded_at = now(), superseded_note = 'Restored in a test'
+  where rule = 'no_substantial_ai' and superseded_at is null;
 
 -- ---------------------------------------------------------------- the plan and the research
 

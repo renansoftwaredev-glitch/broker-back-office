@@ -354,8 +354,9 @@ select is((select p.plan_hand_checks from grant_proposals p where p.id = (select
 -- a section with text keeps the plan; without, a rebuild drops the sections and their runs keep their cost (Task 9: a real version, as
 -- current_version_id now has its key)
 with v as (
-  insert into grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count)
-  select s.client_id, s.workspace_id, s.id, 1, p.input_id, 'manual_edit', 'staff', '{"paragraphs": []}', repeat('c', 64), 0, 0
+  insert into grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count,
+                                      ai_derived)
+  select s.client_id, s.workspace_id, s.id, 1, p.input_id, 'manual_edit', 'staff', '{"paragraphs": []}', repeat('c', 64), 0, 0, false
   from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id where p.id = (select px from fx) and s.position = 2
   returning id, section_id)
 update grant_proposal_sections s set current_version_id = v.id from v where s.id = v.section_id;
