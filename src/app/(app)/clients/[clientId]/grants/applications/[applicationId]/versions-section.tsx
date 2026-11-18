@@ -37,7 +37,7 @@ const METHODS: Option[] = [
 ];
 
 export function VersionsSection(p: {
-  applicationId: number; primary: OpsStepKey | null; canWrite: boolean; admin: boolean; outsideStart: boolean; canRegister: boolean; files: Option[];
+  applicationId: number; primary: OpsStepKey | null; canWrite: boolean; admin: boolean; canWithdraw: boolean; outsideStart: boolean; canRegister: boolean; files: Option[];
   documentsHref: string; versions: VersionView[]; checklistIncomplete: boolean; statement: string | null; statementNote: string | null;
   canDecide: boolean; canRevoke: boolean; approvals: ApprovalView[]; contacts: Option[]; evidence: Option[]; signing: SigningView[];
   zones: readonly Option[]; zone: string;
@@ -110,7 +110,7 @@ export function VersionsSection(p: {
                   />
                 </Disclose>
               )}
-              {p.canWrite && v.current && (
+              {p.canWrite && p.canWithdraw && v.current && (
                 <Collapsible title="Withdraw this version" label={`Withdraw version ${v.no}`} flat>
                   <OpsForm
                     label={`Withdraw version ${v.no}`}

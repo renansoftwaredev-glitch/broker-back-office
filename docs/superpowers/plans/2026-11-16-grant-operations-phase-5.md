@@ -353,5 +353,5 @@ Each gets its own brief when its phase merges. They add to stage 1 and change no
 - **B1** `FunderResearchChecklistSource` from approved `submission_rule` profile items (C-4), with citations required.
 - **B2** Phase 5 steps appended to Phase 3's `guideFor()` (C-3); remove the standalone next-step line where the guide shows.
 - **B3** Proposal to Phase 3: Application Readiness counts the Phase 5 checklist (Phase 3 owns the change).
-- **B4** Phase 4 exports call `registerVersion`; `export_ref` becomes a foreign key; the C-2 fixture stays for tests.
+- **B4** Phase 4 exports call `registerVersion`; `export_ref` becomes a foreign key; the C-2 fixture stays for tests. Before the key is added, the bridge first finds every live `platform_export` version row (today any member can register one by RPC) and refuses or converts each, so the foreign key migration cannot fail on them.
 - **B5** Analytics add strategy and writing durations from Phase 3 and 4 rows.

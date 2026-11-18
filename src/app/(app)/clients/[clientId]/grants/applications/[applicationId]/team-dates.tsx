@@ -15,7 +15,10 @@ import { ActionButton, Disclose, type Field, instant, Noticed, type Option, OpsF
 // Team and dates (spec §9.1, §9.2; ruling T1-a): the lead, and the milestones with their due times in their zones. Each milestone is a CRM
 // task, so it is also on the CRM task list and is marked done there or here. Plan the dates counts back from the funder's deadline.
 
-export type MilestoneView = { id: number; taskId: number; title: string; due: string; assignee: string; done: boolean; overdue: boolean; testData: boolean };
+export type MilestoneView = {
+  id: number; taskId: number; title: string; due: string; assignee: string; done: boolean; overdue: boolean; testData: boolean;
+  closedBySubmission: boolean; // ruling F-1: done because the application was submitted, not ticked
+};
 
 export function MilestoneList({ items, label }: { items: MilestoneView[]; label: string }) {
   return (
@@ -25,12 +28,13 @@ export function MilestoneList({ items, label }: { items: MilestoneView[]; label:
         <li key={m.id} className="flex min-w-0 flex-col gap-1.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium [overflow-wrap:anywhere]">{m.title}</span>
-            {m.done ? <StatusBadge status="Done" /> : m.overdue ? <StatusBadge status="overdue" /> : <StatusBadge status="open" />}
+            {m.closedBySubmission ? <StatusBadge status="Closed" /> : m.done ? <StatusBadge status="Done" /> : m.overdue ? <StatusBadge status="overdue" /> : <StatusBadge status="open" />}
             {m.testData && <TestDataTag />}
           </div>
           <p className="meta [overflow-wrap:anywhere]">
             Due {m.due} · {m.assignee}
           </p>
+          {m.closedBySubmission && <p className="meta">Closed when the application was submitted</p>}
           {!m.done && (
             <div>
               <DoneButton taskId={m.taskId} title={m.title} />

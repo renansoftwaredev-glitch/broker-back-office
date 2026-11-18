@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(26);
+select plan(27);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -199,6 +199,11 @@ select is((select row(a.stage, a.prep_track, v.test_data)::text from grant_appli
 select is((select count(*) from notifications where engine_key like 'gops:outside:' || pg_temp.id('app_ul') || ':%'
                                                  or engine_key like 'gops:outside:' || pg_temp.id('app_la') || ':%'), 0::bigint,
   'a lead who reaches nothing here is not told (T1-a), nor a lead who made the move themselves');
+select is(array[(select text from notifications where engine_key like 'gops:outside:' || pg_temp.id('app') || ':%'),
+                (select text from notifications where engine_key like 'gops:outside:' || pg_temp.id('app_fx') || ':%')],
+  array['Preparing the Xylo Farms application for Rural business grant g1 outside the platform has started. Upload the final file.',
+        'Test data: Preparing the Xylo Farms application for TEST DATA: Rural business grant outside the platform has started. Upload the final file.'],
+  'the live notice is plain; the test-data one starts with "Test data: "');
 select is(array[has_function_privilege('anon', 'public.grant_application_outside_move(bigint, text, text)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_application_outside_move(bigint, text, text)', 'execute')],
   array[false, true], 'members call it; anonymous callers do not');

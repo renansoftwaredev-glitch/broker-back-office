@@ -1,5 +1,6 @@
 import type { GrantStage } from "@/lib/grants/retention";
 import type { OpsSnapshot, OpsStep, OpsStepKey } from "./contract";
+import { milestonePlan } from "./milestones";
 import { SUBMISSION_LINE } from "./words";
 
 // Grant platform Phase 5 (contract C-3, spec §9, §10): what happens next on an application, and who does it. Pure. The application page
@@ -60,7 +61,13 @@ const STEPS: Record<OpsStepKey, { title: string; why: string; section: string }>
   },
 };
 
-export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff"): OpsStep | null {
+// fix wave (T11 M3): a plan whose every date is already past makes nothing, so "Plan the dates" would never clear
+function planAhead(d: NonNullable<OpsSnapshot["deadline"]>, now: Date): boolean {
+  const plan = milestonePlan({ closeAt: d.at, closeDate: d.date, closeTz: d.tz, basis: d.at ? "stated" : "unknown", rolling: false, now });
+  return Array.isArray(plan) && plan.length > 0;
+}
+
+export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff", now = new Date()): OpsStep | null {
   const step = (key: OpsStepKey, over: Partial<Pick<OpsStep, "title" | "why" | "who" | "blockedBy">> = {}): OpsStep => {
     const { title, why, section } = STEPS[key];
     return { key, title, why, who: "you", href: `#ops-${section}`, blockedBy: null, ...over };
@@ -74,7 +81,7 @@ export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" |
   if (PREPARING.has(stage) || stage === "client_review") {
     // fix round 1 (I1): only before the final file is in; after it, the file's approval is next (spec §9.6)
     const preparing = PREPARING.has(stage) && !version;
-    if (preparing && snapshot.milestones.length === 0 && snapshot.deadline) return step("plan_dates");
+    if (preparing && snapshot.milestones.length === 0 && snapshot.deadline && planAhead(snapshot.deadline, now)) return step("plan_dates");
     if (preparing && snapshot.checklist.required === 0) return step("build_checklist");
     if (!version && BEFORE_WRITING.has(stage)) {
       return step("register_version", {

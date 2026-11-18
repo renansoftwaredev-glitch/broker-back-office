@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(78);
+select plan(82);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -122,7 +122,8 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
 insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, y, pg_temp.id('Wy'), pg_temp.id('d_y-receipt'), 'other' from fx;
 
 -- Each application on the outside track with a version registered three days ago and approved inside the agency (client_review); then the
--- client's signed form two days ago (ready_to_submit), except app_n's. Two of app_a's milestones: submit by, and internal review.
+-- client's signed form two days ago (ready_to_submit), except app_n's. Three of app_a's milestones: submit by, internal review, and client
+-- documents (ticked three days ago).
 update grant_applications set prep_track = 'outside', stage = 'drafting' where id in (select id from ids where name like 'app\_%');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -149,7 +150,13 @@ insert into ids select 'm_submit', grant_milestone_add(pg_temp.id('app_a'), 'sub
   '44444444-4444-4444-4444-444444444444');
 insert into ids select 'm_internal', grant_milestone_add(pg_temp.id('app_a'), 'internal', pg_temp.d('-7 days'), 'America/New_York',
   '44444444-4444-4444-4444-444444444444');
+insert into ids select 'm_docs', grant_milestone_add(pg_temp.id('app_a'), 'client_documents', pg_temp.d('-14 days'), 'America/New_York',
+  '44444444-4444-4444-4444-444444444444');
 reset role;
+update tasks t set done_at = now() - interval '3 days' from grant_milestones m where m.id = pg_temp.id('m_docs') and t.client_id = m.client_id and t.id = m.task_id;
+create function pg_temp.ms(p_milestone text) returns text language sql stable as $$
+  select row(t.done_at, m.closed_by_submission_id)::text from grant_milestones m join tasks t on t.client_id = m.client_id and t.id = m.task_id
+  where m.id = pg_temp.id(p_milestone) $$;
 -- ga, gb and gd closed a day ago at a stated time in New York; gc's time is unknown (ruling T2-b: the deadline is private.grant_ops_deadline's)
 update grant_opportunities o set close_at = t.d, close_tz = 'America/New_York', close_time_basis = 'stated',
                                  close_date = (t.d at time zone 'America/New_York')::date
@@ -217,9 +224,11 @@ select is((select row(client_id, workspace_id, application_id, version_id, appro
 select is(pg_temp.stage('app_a'), 'submitted', 'the application is submitted');
 select is(pg_temp.last_event('app_a'),
   row('ready_to_submit', 'submitted', '44444444-4444-4444-4444-444444444444'::uuid, 'Version 1 submitted by the client.')::text, 'with its event');
-select is((select array_agg(t.done_at is not null order by m.kind desc) from grant_milestones m join tasks t on t.client_id = m.client_id and t.id = m.task_id
-           where m.application_id = pg_temp.id('app_a')),
-  array[true, false], 'the open "Submit by" task is done; the other milestone stays open');
+select is(pg_temp.ms('m_submit'), row(pg_temp.d('-2 hours'), null::bigint)::text,
+  'the open "Submit by" task is done at the client''s submission time, not when it was recorded (final review Minor 2); the submission ticks it');
+select is(pg_temp.ms('m_internal'), row(now(), pg_temp.id('s_a1'))::text,
+  'the open internal review task is closed with the submission, and its milestone says the submission closed it (ruling F-1)');
+select is(pg_temp.ms('m_docs'), row(now() - interval '3 days', null::bigint)::text, 'a milestone already done stays as it was');
 select is(pg_temp.told('gops:submitted:' || pg_temp.id('s_a1')),
   array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333'], 'the owners and admins are told');
 select is((select text from notifications where engine_key = 'gops:submitted:' || pg_temp.id('s_a1') || ':11111111-1111-1111-1111-111111111111'),
@@ -227,7 +236,8 @@ select is((select text from notifications where engine_key = 'gops:submitted:' |
 select is((select after from audit_log where action = 'grant_submission.record' and object_id = pg_temp.id('s_a1')::text),
   jsonb_build_object('version_id', pg_temp.id('v_a'), 'approval_id', pg_temp.id('ap_a'), 'supersedes_id', null, 'channel', 'grants_gov',
                      'confirmation_document_id', null, 'on_time', true, 'stage', 'submitted',
-                     'completed_task_ids', jsonb_build_array((select task_id from grant_milestones where id = pg_temp.id('m_submit')))),
+                     'completed_task_ids', jsonb_build_array((select task_id from grant_milestones where id = pg_temp.id('m_submit'))),
+                     'closed_milestones', 1),
   'audited, ids only');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -405,6 +415,15 @@ select is(array[has_function_privilege('anon', 'public.grant_submission_record(j
                 has_function_privilege('authenticated', 'public.grant_funder_event_record(jsonb)', 'execute'),
                 has_function_privilege('authenticated', 'private.grant_ops_stage_guard()', 'execute')],
   array[false, true, false, true, false], 'members record submissions and funder updates; the guard is the trigger''s only');
+
+-- ---------------------------------------------------------------- deleting the client (baseline B2: no key that blocks a cascade)
+
+select is(pg_temp.ms('m_internal'), row(now(), pg_temp.id('s_a1'))::text, 'the corrected and repeated submissions left the closed milestone as it was');
+-- the kept-documents guard (F5) is tested in grants_retention.test.sql; here only the keys of the cascade are
+select set_config('app.grant_disposing', 'on', true);
+select lives_ok($$delete from clients where id = (select f from fx)$$,
+  'deleting the client whose application has submissions and a milestone closed by one works');
+select set_config('app.grant_disposing', '', true);
 
 select * from finish();
 rollback;

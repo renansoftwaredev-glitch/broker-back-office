@@ -94,7 +94,7 @@ export type OpsStep = {
 };
 
 getOpsSnapshot(db: Supabase, applicationId: number): Promise<OpsSnapshot | null>  // RLS of the caller; null when unreachable
-opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff"): OpsStep | null  // pure
+opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff", now?: Date): OpsStep | null  // pure given now (default: the current time)
 ```
 
 Guarantee: adding a field is minor; removing or renaming one is major. Phase 3's `guideFor()` can append `opsNextStep()` after the strategy steps in a bridge task (C-4).
@@ -186,3 +186,4 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 ## Change log
 - 1.1 (2026-11-17): Phase 4's R-a (it also owns client_review → drafting on the platform track) and R-b (it never writes `prep_track`); Phase 4 never touches `ready_to_submit`; C-2's register call moves to Phase 5's bridge and a Phase 4 release counts as the internal approval; Phase 4 ports. Additive, so a minor version.
 - C-3 1.1 (2026-11-18, Phase 5 Task 11): `OpsSnapshot.deadline` added, so `opsNextStep` plans dates only when the grant has a deadline (a rolling grant goes on to the checklist). Additive, so a minor version.
+- C-3 1.1, Task 15 note (2026-11-18): `opsNextStep` takes an optional `now`, so "Plan the dates" is not offered when every planned date is already past. A call with three arguments is unchanged and no field changed, so the version stays 1.1.

@@ -85,6 +85,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
   const milestone = (m: OpsData["milestones"][number]): MilestoneView => ({
     id: m.id, taskId: m.task_id, title: milestoneWords(m.kind) + (m.label ? `: ${m.label}` : ""), due: zonedWords(new Date(m.due_at), m.due_tz),
     assignee: m.assignee ? person(m.assignee) : "No one", done: m.done, overdue: !m.done && Date.parse(m.due_at) < now, testData: m.test_data,
+    closedBySubmission: m.done && m.closed_by_submission_id !== null, // ruling F-1: the submission closed it, nobody ticked it
   });
   const reportDue = (k: MilestoneKind) => k === "report_due";
 
@@ -169,7 +170,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
       <div id="ops-versions" className="scroll-mt-24">
         <Section id="ops-versions-section" title="Versions and client approval">
           <VersionsSection
-            applicationId={app.id} primary={primary} canWrite={canWrite} admin={admin}
+            applicationId={app.id} primary={primary} canWrite={canWrite} admin={admin} canWithdraw={!AFTER.has(stage)}
             outsideStart={app.prep_track === null && ["discovered", "eligibility_review", "client_information_needed"].includes(stage)}
             canRegister={["drafting", "internal_review", "client_review", "ready_to_submit"].includes(stage)}
             files={stored.filter((d) => !versionFiles.has(d.vault_document_id)).map(docOption)}
@@ -248,9 +249,9 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
             applicationId={app.id} primary={primary} canWrite={canWrite} admin={admin} canDecide={stage === "submitted" && data.outcome === null}
             submissionId={data.submission?.id ?? null} notices={others} awarded={stage === "awarded"} people={s.closedOutOn ? [] : people} zones={DEADLINE_ZONES} zone={zone}
             reporting={data.milestones.filter((m) => reportDue(m.kind)).map(milestone)} canCloseout={admin && stage === "awarded" && !(closeout?.final_report_on && closeout.closed_out_on)}
-            retentionHref={`/clients/${clientId}/grants/retention`}
+            retentionHref={`/clients/${clientId}/grants/retention`} closeoutTestData={closeout?.test_data ?? false}
             closeout={closeout ? [
-              closeout.final_report_on && `Final financial report on ${dateWords(closeout.final_report_on)}`,
+              closeout.final_report_on && `${test(closeout.test_data)}Final financial report on ${dateWords(closeout.final_report_on)}`,
               closeout.closed_out_on && `${test(closeout.test_data)}Closed out on ${dateWords(closeout.closed_out_on)}`,
               closeout.closeout_document_id && `Closeout letter: ${docName(closeout.closeout_document_id)}`,
               closeout.note,

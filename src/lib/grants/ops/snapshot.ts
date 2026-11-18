@@ -26,7 +26,7 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
     db.from("grant_opportunities").select(RECORD).eq("id", app.opportunity_id).maybeSingle().then((r) => row(r, "load the grant")),
     db.from("clients").select("agency_id").eq("id", app.client_id).maybeSingle().then((r) => row(r, "load the client")),
     db.from("grant_workspace_staff").select("user_id").eq("workspace_id", app.workspace_id).limit(MAX).then((r) => rows(r, "load the workspace's staff")),
-    db.from("grant_milestones").select("id, kind, task_id, due_tz, label, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id).order("id").limit(MAX).then((r) => rows(r, "load the milestones")),
+    db.from("grant_milestones").select("id, kind, task_id, due_tz, label, test_data, closed_by_submission_id").eq("workspace_id", app.workspace_id).eq("application_id", app.id).order("id").limit(MAX).then((r) => rows(r, "load the milestones")),
     db.from("grant_package_items").select("id, title, kind, required, citation_url, citation_quote, grant_document_id, accepted_at, waived_note, request_link_id, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
       .order("id").limit(MAX).then((r) => rows(r, "load the checklist")),
     db.from("grant_application_versions").select("id, version_no, source, grant_document_id, file_name, fingerprint, status, internal_approved_by, internal_approved_at, internal_note, withdrawn_note, test_data, created_by, created_at").eq("workspace_id", app.workspace_id).eq("application_id", app.id)

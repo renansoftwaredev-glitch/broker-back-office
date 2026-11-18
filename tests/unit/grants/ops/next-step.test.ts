@@ -33,6 +33,19 @@ describe("opsNextStep", () => {
     expect(opsNextStep(snap({ milestones: [], deadline: null, checklist: empty }), "client_information_needed", "admin")?.key).toBe("build_checklist");
   });
 
+  it("fix wave (T11 M3): when every planned date is already past, Plan the dates does not stick; the checklist or the upload is next", () => {
+    const none = { required: 0, ready: 0, missing: 0, expiring: 0 };
+    const stated = { at: "2029-06-29T21:00:00.000Z", date: "2029-06-29", tz: "America/New_York" }; // 5:00 PM EDT; submit by is Jun 27, 5:00 PM
+    const dayBefore = new Date("2029-06-28T12:00:00Z");
+    expect(opsNextStep(snap({ milestones: [], deadline: stated }), "drafting", "admin", dayBefore)?.key).toBe("register_version");
+    expect(opsNextStep(snap({ milestones: [], deadline: stated, checklist: none }), "drafting", "admin", dayBefore)?.key).toBe("build_checklist");
+    expect(opsNextStep(snap({ milestones: [], deadline: stated }), "drafting", "admin", new Date("2029-06-27T20:00:00Z"))?.key).toBe("plan_dates");
+    // a deadline with no stated time plans at 9:00 AM on each day: submit by is Jun 27, 9:00 AM EDT (13:00 UTC)
+    const dayOnly = { at: null, date: "2029-06-29", tz: "America/New_York" };
+    expect(opsNextStep(snap({ milestones: [], deadline: dayOnly }), "client_information_needed", "admin", new Date("2029-06-27T13:01:00Z"))?.key).not.toBe("plan_dates");
+    expect(opsNextStep(snap({ milestones: [], deadline: dayOnly }), "client_information_needed", "admin", new Date("2029-06-27T12:59:00Z"))?.key).toBe("plan_dates");
+  });
+
   it("no checklist: build_checklist", () => {
     expect(opsNextStep(snap({ checklist: { required: 0, ready: 0, missing: 0, expiring: 0 } }), "client_information_needed", "staff")).toMatchObject({
       key: "build_checklist", who: "you",

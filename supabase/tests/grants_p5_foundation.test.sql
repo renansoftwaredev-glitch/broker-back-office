@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(28);
+select plan(30);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -67,10 +67,14 @@ set local role service_role;
 insert into ids select 'g1', id from grant_opportunity_upsert(pg_temp.rec('p1'));
 insert into ids select 'g2', id from grant_opportunity_upsert(pg_temp.rec('p2'));
 reset role;
+select set_config('app.grants_seed', 'on', true); -- the seed scripts write test data
+insert into ids select 'gf', id from grant_opportunity_upsert(pg_temp.rec('pf') || '{"data_origin": "fixture", "title": "TEST DATA: Rural business grant"}');
+select set_config('app.grants_seed', '', true);
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'appX', grant_application_start(pg_temp.id('Wx'), pg_temp.id('g1'));
 insert into ids select 'appX2', grant_application_start(pg_temp.id('Wx'), pg_temp.id('g2'));
+insert into ids select 'appF', grant_application_start(pg_temp.id('Wx'), pg_temp.id('gf'));
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 insert into ids select 'appY', grant_application_start(pg_temp.id('Wy'), pg_temp.id('g1'));
 reset role;
@@ -95,6 +99,12 @@ select is((select array_agg(row(user_id, text, link)::text) from notifications w
   array[row('44444444-4444-4444-4444-444444444444'::uuid, 'You lead the Xylo Farms application for Rural business grant p1.',
             '/clients/' || (select f from fx) || '/grants/applications/' || pg_temp.id('appX'))::text],
   'the new lead is told, once');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_application_lead_set(pg_temp.id('appF'), '44444444-4444-4444-4444-444444444444');
+reset role;
+select is((select text from notifications where engine_key like 'gops:lead:' || pg_temp.id('appF') || ':%'),
+  'Test data: You lead the Xylo Farms application for TEST DATA: Rural business grant.', 'a lead of a test-data application is told it is test data');
 
 set local role authenticated;
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
@@ -132,8 +142,13 @@ select is((select array_agg(lead_user_id order by id) from grant_applications wh
 select is((select array_agg(user_id order by user_id) from notifications where engine_key like 'gops:lead_cleared:' || pg_temp.id('appX') || ':%'),
   array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333']::uuid[], 'and the owners and admins are told');
 delete from grant_workspaces where id = pg_temp.id('Wy');
-select is((select count(*) from notifications where engine_key like 'gops:lead_cleared:%'), 2::bigint,
-  'a workspace that is deleted with its staff tells no one about its leads');
+select is(array[(select text from notifications where engine_key = 'gops:lead_cleared:' || pg_temp.id('appX') || ':11111111-1111-1111-1111-111111111111'),
+                (select text from notifications where engine_key = 'gops:lead_cleared:' || pg_temp.id('appF') || ':11111111-1111-1111-1111-111111111111')],
+  array['No one leads the Xylo Farms application for Rural business grant p1 now. Choose a new lead.',
+        'Test data: No one leads the Xylo Farms application for TEST DATA: Rural business grant now. Choose a new lead.'],
+  'the live notice is plain; the test-data one starts with "Test data: "');
+select is((select count(*) from notifications where engine_key like 'gops:lead_cleared:%'), 4::bigint,
+  'a workspace that is deleted with its staff tells no one about its leads (appX and appF told the owner and the admin)');
 
 -- ---------------------------------------------------------------- the preparation track (spec §5.1) and the stage guard (§5.8, C-1)
 

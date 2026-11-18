@@ -40,7 +40,7 @@ export const TERMS = {
   entered: "From each application's stage history, on the day each move was recorded here. An application counts once in each stage it entered that month, also when a later correction moved it on.",
   between: "Calendar days from the day an application first entered the first stage to the day it first entered the second, as recorded here. A decision counts only where it stands: a corrected one counts under the corrected decision. With fewer than 3 applications, each value is shown instead of a median.",
   deadlineUnknown: "The funder stated no time for the deadline, so whether it was in time cannot be told.",
-  unticked: "Planned steps before submission that were still open when the application was submitted, decided or withdrawn. They count neither as done nor as late.",
+  unticked: "Planned steps before submission that no one ticked: the submission closed them, or they were still open when the application was decided or withdrawn. They count neither as on time nor as late.",
   requested: "The amount each application asks for, from its newest submission. A corrected resubmission replaces the one before it, so each application counts once.",
   decisions: "From the funder's notices, and the client's withdrawals after submitting: the newest of each application, so a corrected one counts once, under its corrected decision and amount.",
   testData: "Applications on test grants (recorded test files or a test server), with everything recorded on them. No figure on this page counts them. This count covers all dates; with a lead chosen, only the applications that person leads.",

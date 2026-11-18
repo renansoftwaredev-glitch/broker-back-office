@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(82);
+select plan(84);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -215,6 +215,9 @@ select is((select row(status, internal_approved_by, internal_approved_at is not 
 select is((select stage from grant_applications where id = pg_temp.id('app')), 'eligibility_review', 'a platform-track application stays where it is');
 select is((select array_agg(user_id::text) from notifications where engine_key like 'gops:version_approved:' || pg_temp.id('v3') || ':%'),
   array['44444444-4444-4444-4444-444444444444'], 'the lead is told');
+select is((select text from notifications where engine_key = 'gops:version_approved:' || pg_temp.id('v3') || ':44444444-4444-4444-4444-444444444444'),
+  'Version 3 of the Xylo Farms application for Rural business grant g1 is approved inside the agency. Get the client''s written approval next.',
+  'in plain words, live data with no test-data prefix');
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$select grant_version_internal_approve(pg_temp.id('v3'), null)$$, 'approving it again changes nothing');
@@ -269,6 +272,9 @@ select is((pg_temp.v('vo')).test_data, true, 'a version of a test-data grant is 
 set local role service_role;
 select grant_version_fingerprint_set(pg_temp.id('vo'), pg_temp.hex('f'), 777);
 reset role;
+select is((select text from notifications where engine_key = 'gops:version_ready:' || pg_temp.id('vo') || ':11111111-1111-1111-1111-111111111111'),
+  'Test data: Version 1 of the Xylo Farms application for TEST DATA: Rural business grant is waiting for your approval.',
+  'a test-data version waiting for approval says so (C-8)');
 set local role authenticated;
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select lives_ok($$select grant_version_internal_approve(pg_temp.id('vo'), null)$$, 'an admin approves the outside-track version (no checklist items)');
@@ -278,8 +284,8 @@ select is((select row(from_stage, to_stage, actor, note)::text from grant_applic
            where application_id = pg_temp.id('app_out') order by id desc limit 1),
   row('drafting', 'client_review', '33333333-3333-3333-3333-333333333333'::uuid, 'Version 1 approved inside the agency.')::text, 'with its event');
 select is((select text from notifications where engine_key = 'gops:version_approved:' || pg_temp.id('vo') || ':44444444-4444-4444-4444-444444444444'),
-  'Version 1 of the Xylo Farms application for TEST DATA: Rural business grant is approved inside the agency. Get the client''s written approval next.',
-  'and the lead is told the next step');
+  'Test data: Version 1 of the Xylo Farms application for TEST DATA: Rural business grant is approved inside the agency. Get the client''s written approval next.',
+  'and the lead is told the next step, as test data');
 
 -- ---------------------------------------------------------------- a new version on a ready_to_submit application (spec §5.4)
 

@@ -2369,14 +2369,14 @@ isOneToOne: false
                   ]
                 },"grant_milestones": {
                   Row: {
-                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"due_tz": string,"id": number,"kind": string,"label": string | null,"offset_days": number | null,"planned_from_close_at": string | null,"task_id": number,"test_data": boolean,"updated_at": string,"workspace_id": number
+                    "application_id": number,"client_id": number,"closed_by_submission_id": number | null,"created_at": string,"created_by": string | null,"due_tz": string,"id": number,"kind": string,"label": string | null,"offset_days": number | null,"planned_from_close_at": string | null,"task_id": number,"test_data": boolean,"updated_at": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"due_tz": string,"id"?: never,"kind": string,"label"?: string | null,"offset_days"?: number | null,"planned_from_close_at"?: string | null,"task_id": number,"test_data": boolean,"updated_at"?: string,"workspace_id": number
+                    "application_id": number,"client_id": number,"closed_by_submission_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"due_tz": string,"id"?: never,"kind": string,"label"?: string | null,"offset_days"?: number | null,"planned_from_close_at"?: string | null,"task_id": number,"test_data": boolean,"updated_at"?: string,"workspace_id": number
                   }
                   Update: {
-                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"due_tz"?: string,"id"?: never,"kind"?: string,"label"?: string | null,"offset_days"?: number | null,"planned_from_close_at"?: string | null,"task_id"?: number,"test_data"?: boolean,"updated_at"?: string,"workspace_id"?: number
+                    "application_id"?: number,"client_id"?: number,"closed_by_submission_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"due_tz"?: string,"id"?: never,"kind"?: string,"label"?: string | null,"offset_days"?: number | null,"planned_from_close_at"?: string | null,"task_id"?: number,"test_data"?: boolean,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -2391,6 +2391,12 @@ isOneToOne: true
 isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_milestones_closed_by_submission_fkey"
+      columns: ["workspace_id","closed_by_submission_id"]
+isOneToOne: false
+      referencedRelation: "grant_submissions"
+      referencedColumns: ["workspace_id","id"]
     },{
       foreignKeyName: "grant_milestones_workspace_id_application_id_fkey"
       columns: ["workspace_id","application_id"]

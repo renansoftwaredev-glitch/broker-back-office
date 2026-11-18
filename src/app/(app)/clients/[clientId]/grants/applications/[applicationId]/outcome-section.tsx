@@ -41,7 +41,7 @@ const outcomeInput = (submissionId: number, v: Values) => ({
 export function OutcomeSection(p: {
   applicationId: number; primary: OpsStepKey | null; canWrite: boolean; admin: boolean; canDecide: boolean; submissionId: number | null;
   outcomes: OutcomeView[]; notices: Option[]; awarded: boolean; reporting: MilestoneView[]; people: Option[]; zones: readonly Option[]; zone: string;
-  closeout: string[]; canCloseout: boolean; retentionHref: string;
+  closeout: string[]; closeoutTestData: boolean; canCloseout: boolean; retentionHref: string;
 }) {
   const current = p.outcomes.find((o) => o.current) ?? null;
   return (
@@ -105,9 +105,12 @@ export function OutcomeSection(p: {
             </Disclose>
           )}
 
-          <h3 className="font-medium">
-            <Term term="closeout">Closeout</Term>
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-medium">
+              <Term term="closeout">Closeout</Term>
+            </h3>
+            {p.closeoutTestData && <TestDataTag />}
+          </div>
           {p.closeout.length > 0 ? (
             p.closeout.map((line) => (
               <p key={line} className="text-sm [overflow-wrap:anywhere]">

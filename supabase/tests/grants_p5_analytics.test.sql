@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(22);
+select plan(23);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -112,8 +112,8 @@ reset role;
 update grant_applications set prep_track = 'outside', stage = 'drafting' where id in (select id from ids where name like 'app\_%');
 
 -- milestones, while every application is still being written: on a6 one open (due in 5 days), one done on time, one done late and one
--- overdue; on a5 a planned one never ticked before the submission (T11-a: closed without being ticked) and a funder follow-up due in 2 days;
--- on test-data t2 an overdue one
+-- overdue; on a5 two planned ones never ticked before the submission, one past due and one due in 3 days (the submission closes them:
+-- ruling F-1, closed without being ticked) and a funder follow-up due in 2 days; on test-data t2 an overdue one
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'm_' || v.n, grant_milestone_add(pg_temp.id(v.app), v.kind, now() + v.due * interval '1 day', 'America/New_York', v.who::uuid)
@@ -122,6 +122,7 @@ insert into ids select 'm_' || v.n, grant_milestone_add(pg_temp.id(v.app), v.kin
                ('late', 'app_a6', 'internal', -6, '33333333-3333-3333-3333-333333333333'),
                ('over', 'app_a6', 'client_approval', -2, '33333333-3333-3333-3333-333333333333'),
                ('unticked', 'app_a5', 'client_approval', -10, '44444444-4444-4444-4444-444444444444'),
+               ('unticked2', 'app_a5', 'client_documents', 3, '44444444-4444-4444-4444-444444444444'),
                ('follow', 'app_a5', 'follow_up', 2, '44444444-4444-4444-4444-444444444444'),
                ('t2', 'app_t2', 'internal', -1, '44444444-4444-4444-4444-444444444444')) v (n, app, kind, due, who);
 reset role;
@@ -187,6 +188,12 @@ select pg_temp.entered(v.a, v.s, v.ago)
   from (values ('app_a1', 'submitted', 40), ('app_a1', 'awarded', 10), ('app_a2', 'submitted', 20), ('app_a2', 'awarded', 8),
                ('app_a3', 'submitted', 15), ('app_a3', 'declined', 3), ('app_a4', 'submitted', 14), ('app_a4', 'withdrawn', 2),
                ('app_a5', 'submitted', 5), ('app_t1', 'submitted', 6), ('app_t1', 'awarded', 1)) v (a, s, ago);
+-- after a5's submission, a planned step added by hand and never ticked: no submission closed it, but T11-a still counts it closed unticked
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into ids select 'm_after', grant_milestone_add(pg_temp.id('app_a5'), 'client_approval', now() - interval '1 day', 'America/New_York',
+  '44444444-4444-4444-4444-444444444444');
+reset role;
 
 -- ---------------------------------------------------------------- the set as built
 
@@ -197,7 +204,12 @@ select is((select array_agg(a.stage || ':' || (o.data_origin <> 'live') order by
 select is((select array[count(*) filter (where s.test_data), count(*) filter (where not s.test_data)] from grant_submissions s)
           || (select array[count(*) filter (where o.test_data), count(*) filter (where not o.test_data)] from grant_outcomes o)
           || (select array[count(*) filter (where m.test_data), count(*) filter (where not m.test_data)] from grant_milestones m),
-  array[1, 6, 1, 5, 1, 6]::bigint[], 'live and test-data submissions, outcomes and milestones all exist');
+  array[1, 6, 1, 5, 1, 8]::bigint[], 'live and test-data submissions, outcomes and milestones all exist');
+select is((select array_agg(row(ids.name, t.done_at is not null, m.closed_by_submission_id = pg_temp.id('s_a5'))::text order by ids.name)
+           from ids join grant_milestones m on m.id = ids.id join tasks t on t.client_id = m.client_id and t.id = m.task_id
+           where ids.name in ('m_unticked', 'm_unticked2', 'm_after')),
+  array[row('m_after', false, null::boolean)::text, row('m_unticked', true, true)::text, row('m_unticked2', true, true)::text],
+  'a5''s submission closed its two open planned steps and says so (ruling F-1); the one added after it is still open');
 
 -- ---------------------------------------------------------------- who may call it
 
@@ -237,8 +249,9 @@ select is((select j -> 'submitted' -> 'by_month' from r),
 select is((select j -> 'awards' from r), '{"awarded": 2, "declined": 1, "withdrawn": 1, "cents": 19000000}'::jsonb,
   'awards: 2 awarded (a1 at its corrected 150,000.00, once, and 40,000.00), 1 declined, 1 withdrawn; t1''s award is test data');
 select is((select j -> 'compliance' from r),
-  '{"on_time": 3, "late": 1, "deadline_unknown": 1, "tasks_on_time": 1, "tasks_late": 1, "tasks_open": 3, "tasks_closed_unticked": 1}'::jsonb,
-  'compliance: the stored on_time of each newest submission; milestone tasks done by their due time, late, open, and closed without being ticked (T11-a)');
+  '{"on_time": 3, "late": 1, "deadline_unknown": 1, "tasks_on_time": 1, "tasks_late": 1, "tasks_open": 3, "tasks_closed_unticked": 3}'::jsonb,
+  'compliance: the stored on_time of each newest submission; milestone tasks done by their due time, late, open, and closed without being ticked: '
+  || 'the two the submission closed count neither on time nor late (ruling F-1), and the one open after it (T11-a)');
 select is((select jsonb_agg(jsonb_build_object('month', e ->> 'month', 'applications', (e ->> 'applications')::int) order by e ->> 'month')
            from r, jsonb_array_elements(j -> 'throughput' -> 'entries') e where e ->> 'stage' = 'submitted'),
   (select jsonb_agg(jsonb_build_object('month', m, 'applications', n) order by m)
