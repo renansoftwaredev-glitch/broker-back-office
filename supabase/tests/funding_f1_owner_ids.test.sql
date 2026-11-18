@@ -12,9 +12,9 @@ do $$ begin
 end $$;
 
 -- Task F1-2h, C466 (ruling EN746; funding spec §14.1; task-f1-2g-review.md choice 3): "A photo ID for each owner" is held only with one
--- photo ID per owner the application names: the applicant (the deal's contact) and the company's other contacts with a share, as
--- applicationAnswers counts them (application-pdf.ts; the twin's unit test holds this file's literal to tests/fixtures/funding/
--- owner-shares.json). A two-owner deal with one ID still asks for the second.
+-- photo ID per owner: F2-J fix round 1 (ruling EN944, 2) made them the applicant (the deal's contact) and the company's other contacts who
+-- sign (private.owner_signs; the twin's unit test holds this file's literal to tests/fixtures/funding/owner-sign-shares.json). A two-owner
+-- deal with one ID still asks for the second.
 -- Fixtures (superuser; rolled back at the end): client A (funding). Each deal is named for its case; IDs are staff's, stored on the deal.
 insert into agencies (name) values ('agency-1');
 insert into clients (agency_id, name, pack_key, timezone) select id, 'A', 'funding', 'America/Chicago' from agencies;
@@ -42,25 +42,28 @@ create function pg_temp.held(p_deal text) returns boolean language sql stable as
   select 'owner_id' = any (private.funding_items_held(pg_temp.a(), (select id from public.opportunities where name = p_deal)))
 $$;
 
--- the owner shares
+-- the owner-sign shares
+-- (F2-J fix round 1, EN944 (2): a photo ID is needed of each owner who signs, tests/fixtures/funding/owner-sign-shares.json)
 create temp table shares as select * from (values
-  (1, '{"ownership_percent": 50}', true),
-  (2, '{"ownership_percent": 0}', true),
-  (3, '{"ownership_percent": 50.0}', true),
-  (4, '{"ownership_percent": 50.5}', false),
-  (5, '{"ownership_percent": "50"}', false),
-  (6, '{"ownership_percent": "fifty"}', false),
-  (7, '{"ownership_percent": null}', false),
-  (8, '{"ownership_percent": 1e20}', false),
-  (9, '{}', false)
-) v (n, custom, owner);
+  (1, '{"ownership_percent": 40}', true),
+  (2, '{"ownership_percent": 20}', true),
+  (3, '{"ownership_percent": 20.0}', true),
+  (4, '{"ownership_percent": 100}', true),
+  (5, '{"ownership_percent": 19}', false),
+  (6, '{"ownership_percent": 20.5}', false),
+  (7, '{"ownership_percent": 101}', false),
+  (8, '{"ownership_percent": 0}', false),
+  (9, '{"ownership_percent": "40"}', false),
+  (10, '{"ownership_percent": null}', false),
+  (11, '{}', false)
+) v (n, custom, signs);
 
 -- one deal per share case: the applicant and one other contact of the company, with that custom; one photo ID on the deal
 select pg_temp.deal('Share' || s.n, pg_temp.person('Applicant' || s.n, c.id)), pg_temp.person('Other' || s.n, c.id, s.custom::jsonb)
 from shares s cross join lateral (select pg_temp.company('Co' || s.n) as id) c;
 select pg_temp.id_file('Share' || n) from shares;
-select is(array(select pg_temp.held('Share' || n) from shares order by n), array(select not owner from shares order by n),
-  'one photo ID holds the item only when the company''s other contact has no share; a whole-number share, 0 included, makes an owner, as applicationAnswers counts');
+select is(array(select pg_temp.held('Share' || n) from shares order by n), array(select not signs from shares order by n),
+  'one photo ID holds the item only when the company''s other contact does not sign; a whole share from 20 to 100 signs, as private.owner_signs reads it');
 
 -- Two: the applicant and a 50% co-owner
 select pg_temp.deal('Two', pg_temp.person('Dana', pg_temp.company('Two Co')));

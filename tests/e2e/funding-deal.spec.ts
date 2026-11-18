@@ -847,25 +847,31 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByText(/^Status updates may also go by text/)).toHaveCount(0);
   });
 
-  // Task F1-11 (C480, lane 2's part; F1-8's review M3): on a co-owner deal F1-2i's "Photo ID, owner 2 of 2" is open on the link, so the photo
-  // ID reads asked; Harbor's photo ID condition, still Requested, is not on the link, and the band's lenders' press asks it (F1-2h keeps base
-  // items and conditions as separate requests). The card keeps its Remind for the link's own request. Task F1-11 part B (C480's rest, F1-2j's
-  // review M2; F1-11's review M1): the card says the lender's item is not asked yet; Remind previews and queues the email that goes, the
-  // documents email (1 of the link's 2 photo IDs) before the press, the stip email naming the condition after it
-  test("C480: a lender's photo ID condition behind owner 2 of 2's open request is asked from the band", async () => {
+  // Task F1-11 (C480, lane 2's part; F1-8's review M3), as F2-J fix round 1 (EN944, 1) left it: on a co-owner deal Dana's own photo ID is in,
+  // and Sam's is asked on his own link (owner_link_ask's "Your photo ID"), so the photo ID reads asked of Sam, with no Remind of Dana's;
+  // the lender's photo ID condition, still Requested, is Dana's, and the band's lenders' press asks it (F1-2h keeps base items and
+  // conditions as separate requests). Task F1-11 part B (C480's rest, F1-2j's review M2; F1-11's review M1): the card says the lender's item
+  // is not asked yet; after the press, Remind previews and queues the stip email naming the condition
+  test("C480: a lender's photo ID condition, while the co-owner's own ID waits on his link, is asked from the band", async () => {
     const deal = await seedDeal(clientId, { name: "Brightline co-owned", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
     const own = `from public.opportunities o join public.contacts c on c.id = o.contact_id where o.id = ${deal}`;
     localQuery(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
     // the co-owner, as step 2 records one: another contact of the business with a share
-    localQuery(`insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) select c.client_id, 'Sam', 'Partner', 'sam.partner@example.com', c.company_id, '{"ownership_percent": 40}'::jsonb ${own} returning id`);
-    // Dana's photo ID accepted on the link, which then asked for the second owner's (F1-2i's trigger words it so)
-    const [link] = localQuery<{ id: number }>(
-      `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at) select o.client_id, o.contact_id, o.id, sha256(convert_to('${deal}-co-owned', 'UTF8')), now() + interval '14 days', now() ${own} returning id`,
+    const [sam] = localQuery<{ id: number }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) select c.client_id, 'Sam', 'Partner', 'sam.partner@example.com', c.company_id, '{"ownership_percent": 40}'::jsonb ${own} returning id`,
+    );
+    // Dana's photo ID accepted on her link; Sam's own link, as owner_link_ask makes it: his photo ID and his signature
+    const [link, samLink] = localQuery<{ id: number }>(
+      `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at)
+       select o.client_id, v.contact, o.id, sha256(convert_to('${deal}-co-owned-' || v.contact, 'UTF8')), now() + interval '14 days', now()
+       from public.opportunities o cross join (values (1, (select contact_id from public.opportunities where id = ${deal})), (2, ${sam!.id})) v (n, contact)
+       where o.id = ${deal} order by v.n returning id`,
     );
     localQuery(
       `insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key, scope, status) values
-        (${clientId}, ${link!.id}, 'document', 1, 'A photo ID for each owner', 'identity', 'owner_id', '{}', 'accepted'),
-        (${clientId}, ${link!.id}, 'document', 2, 'Photo ID, owner 2 of 2', 'identity', 'owner_id', '{}', 'needed') returning id`,
+        (${clientId}, ${link!.id}, 'document', 1, 'Your photo ID', 'identity', 'owner_id', '{}', 'accepted'),
+        (${clientId}, ${samLink!.id}, 'document', 1, 'Your photo ID', 'identity', 'owner_id', '{}', 'needed'),
+        (${clientId}, ${samLink!.id}, 'application', 2, 'Review and sign your application', null, null, '{}', 'needed') returning id`,
     );
     const [submission] = localQuery<{ id: number }>(
       `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lenderIds.active}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
@@ -876,11 +882,10 @@ test.describe.serial("the funding deal page as a route", () => {
     const page = await open("owner", deal);
     const missing = page.getByRole("region", { name: /^Missing · / });
     const card = missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "A photo ID for each owner" });
-    await expect(card).toContainText("Asked on Dana's link");
+    await expect(card).toContainText("Asked of Sam on their own link");
     await expect(card).toContainText(" · for the application · not asked yet for Example Capital (Demo)"); // M1
-    await expect(card.getByRole("button", { name: /^Remind: / })).toBeVisible();
+    await expect(card.getByRole("button", { name: /^Remind: / })).toHaveCount(0); // Sam's own ID is never Dana's to be reminded of
     await shot11(page, "deal-condition-behind-request-1440");
-    // C480's rest: before the press Remind is the documents email, as the approval sends it, counting the link's two photo IDs
     const queued = (template: string) =>
       localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deal} and template = '${template}' and status = 'queued'`)[0]!.n;
     const remind = async (subject: string) => {
@@ -892,8 +897,6 @@ test.describe.serial("the funding deal page as a route", () => {
       await expect(sendDialog).toBeHidden();
       await expect(missing.getByRole("status")).toContainText("Sent for A photo ID for each owner");
     };
-    await remind("Documents still missing: 1 of 2");
-    expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 0]);
     await missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" }).click();
     const dialog = page.getByRole("dialog", { name: "Ask Dana for a photo ID for each owner" });
     // fix round 1 (EN771, B1): the press lists the condition by its own title, as stip_ask_client writes its request and the email says it
@@ -918,7 +921,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(card).toContainText(" · for the application and Example Capital (Demo)");
     await expect(card).not.toContainText("not asked yet");
     await remind(`${CLIENT} needs one more item: A photo ID`);
-    expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 8]);
+    expect([queued("documents_missing"), queued("stip_requested")]).toEqual([0, 8]);
   });
 
   // Fix round 1 (EN771, B2): a lender's title-only items on two open links (each press makes a link). The approval sends on the newest open

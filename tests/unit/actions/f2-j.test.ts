@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }))
 
 import { saveOffer, saveStip } from "@/lib/actions/offers";
 import { lendersAwaitingConsent, packageSubmissions } from "@/lib/actions/submissions";
+import { OFFER_WORDS } from "@/lib/funding/offers";
 import { fake } from "./fake-supabase";
 
 // Task F2-J (ruling EN941): the walk-through's friction, the actions' part. (1) a condition added once the client chose this lender's offer is
@@ -110,6 +111,27 @@ describe("(3) an offer recorded on its row", () => {
     fake.ok("offers.insert", [{ id: 9 }]);
     expect(await saveOffer(blank)).toEqual({ ok: true, data: { id: 9 } });
     expect(fake.one("rpc.submission_set_status").payload).toEqual({ p_submission_id: 61, p_status: "offer", p_decline_code: null });
+  });
+
+  // F2-J fix round 1 (ruling EN944, 3): every answer before an offer moves, as submission_set_status allows
+  test("from Acknowledged, In underwriting and Conditions requested too", async () => {
+    for (const status of ["acknowledged", "in_underwriting", "stips_requested"]) {
+      fake.reset();
+      fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status });
+      funding();
+      fake.ok("offers.insert", [{ id: 9 }]);
+      expect(await saveOffer(blank), status).toEqual({ ok: true, data: { id: 9 } });
+      expect(fake.one("rpc.submission_set_status").payload, status).toMatchObject({ p_status: "offer" });
+    }
+  });
+
+  test("when only the answer's move fails, the offer stays saved and the note says so: no error, so nothing invites a second offer", async () => {
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "submitted" });
+    funding();
+    fake.ok("offers.insert", [{ id: 9 }]);
+    fake.fail("rpc.submission_set_status", { code: "22023", message: "A submission cannot go from submitted to offer." });
+    expect(await saveOffer(blank)).toEqual({ ok: true, data: { id: 9, note: OFFER_WORDS.answerNotMoved } });
+    expect(fake.all("offers.insert")).toHaveLength(1);
   });
 
   test("an edit, or a submission already past Submitted, keeps its status", async () => {

@@ -557,7 +557,7 @@ test.describe.serial("the client's funding file", () => {
       const page = await open(browser, owner2.token, width);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.ownerTitle);
       // EN908 (M5): who listed him, on which business's application
-      await expect(page.getByText("Robin Linkmore listed you as an owner on Linkmore Plumbing LLC's application. Add your details, then read it and sign.")).toBeVisible();
+      await expect(page.getByText("Robin Linkmore listed you as an owner on Linkmore Plumbing LLC's application. Add your details and a photo of your ID, then read it and sign.")).toBeVisible();
       await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepDetails })).toBeVisible();
       if (width === 1440) {
         const stops = page.getByRole("list", { name: LINK_COPY.applySteps }).getByRole("listitem");

@@ -190,10 +190,16 @@ for (const width of WIDTHS) {
         await hydrated(page);
         await expect(page.getByRole("heading", { level: 1 })).toHaveText(BUSINESS);
         await expect(page.getByRole("heading", { level: 2, name: "Application started. Dana signs next." })).toBeVisible();
-        // W-1 (c), EN942 (3): the headline's step is the page's one primary button; on a copy-link client it reads Get the link (F2-J 7)
-        const primary = deal(page).locator("a.bg-primary:visible, button.bg-primary:visible");
-        await expect(primary).toHaveCount(1);
-        await expect(primary).toHaveText("Get the link");
+        // W-1 (c), EN942 (3): the headline's step is the page's one primary button; on a copy-link client it reads Get the link (F2-J 7).
+        // EN944 (9): found by role and name; no other button or link in main is painted with its fill
+        const primary = page.getByRole("region", { name: "Application started. Dana signs next." }).getByRole("link", { name: "Get the link" });
+        await expect(primary).toBeVisible();
+        const fill = await primary.evaluate((e) => getComputedStyle(e).backgroundColor);
+        const filled = await deal(page)
+          .getByRole("button")
+          .or(deal(page).getByRole("link"))
+          .evaluateAll((all, paint) => all.filter((e) => e.checkVisibility() && getComputedStyle(e).backgroundColor === paint).length, fill);
+        expect(filled).toBe(1);
         await seen(page, width, "01-new-file");
       });
     });
@@ -320,7 +326,7 @@ for (const width of WIDTHS) {
       await step(width, "04-review", async () => {
         const documents = await openPhase(page, "Documents");
         const accept = documents.getByRole("button", { name: /^Accept / });
-        await expect(accept).not.toHaveCount(0);
+        await expect(accept).toHaveCount(3); // the statements, Dana's photo ID, and Luis's own from his link (EN944 (9))
         for (let left = await accept.count(); left > 0; left -= 1) {
           await accept.first().click();
           await expect(accept).toHaveCount(left - 1, { timeout: PAGE_LOAD_MS });
@@ -364,10 +370,7 @@ for (const width of WIDTHS) {
         // tick each lender's Send to, then one press for the three
         const press = async () => {
           const lenders = await openPhase(page, "Lenders");
-          for (const name of LENDERS) {
-            const box = lenders.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${name}` });
-            if (!(await box.isChecked())) await box.check();
-          }
+          for (const name of LENDERS) await lenders.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${name}` }).check();
           await lenders.getByRole("button", { name: SEND_WORDS.press(3) }).click();
           const dialog = page.getByRole("dialog", { name: SEND_WORDS.press(3) });
           await expect(dialog).toBeVisible();
@@ -424,15 +427,15 @@ for (const width of WIDTHS) {
         for (const [name, amount, net, payback, payment] of figures) {
           await reload(page);
           const lenders = await openPhase(page, "Lenders");
-          const record = lenders.getByLabel(`${OFFER_WORDS.addOffer}: ${name}`, { exact: true });
-          await record.click();
-          const add = record.locator("xpath=.."); // its <details>
+          await lenders.getByLabel(`${OFFER_WORDS.addOffer}: ${name}`, { exact: true }).click();
+          // the opened form: the one visible "What the lender offers" group, and its Save (the folded forms' are hidden)
+          const add = lenders.getByRole("group", { name: OFFER_WORDS.lenderOffers });
           await add.getByLabel("Amount", { exact: true }).fill(amount);
           await add.getByLabel(MONEY_WORDS.net, { exact: true }).fill(net);
           await add.getByLabel("Total payback", { exact: true }).fill(payback);
           await add.getByLabel("Payment amount", { exact: true }).fill(payment);
           await add.getByLabel(OFFER_WORDS.howOften).selectOption({ label: "Weekly" });
-          await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
+          await lenders.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
           await expect(page.getByRole("article", { name: `Offer from ${name}` })).toContainText(OFFER_WORDS.draft, { timeout: PAGE_LOAD_MS });
         }
         await reload(page);
