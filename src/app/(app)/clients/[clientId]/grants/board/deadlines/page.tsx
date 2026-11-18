@@ -44,7 +44,8 @@ export default async function DeadlinesPage({ params }: PageProps<"/clients/[cli
     getClientTeam(client.id),
   ]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
-  const weeks = Map.groupBy(items, (i) => monday(i.due_date));
+  const weeks = new Map<string, typeof items>(); // not Map.groupBy: Next 16 still runs on Node 20 (review M7)
+  for (const i of items) weeks.set(monday(i.due_date), [...(weeks.get(monday(i.due_date)) ?? []), i]);
   const base = `/clients/${client.id}/grants/board`;
 
   return (

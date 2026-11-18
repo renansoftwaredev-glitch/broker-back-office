@@ -72,6 +72,8 @@ test.describe.serial("grant board, deadlines and my grant work", () => {
     staff = { ...made2, totpSecret: await enrollTotp(made2.email, made2.password) };
   });
   test.afterAll(async () => {
+    // the milestones' CRM tasks first: the milestones go with the application, their tasks would stay (review M10)
+    superuser(`delete from public.tasks t using public.grant_milestones m where m.application_id = ${soonAppId} and t.client_id = m.client_id and t.id = m.task_id`);
     superuser(`delete from public.grant_applications where id = ${soonAppId}`);
     superuser(`delete from public.grant_opportunities where source_key = 'grants_gov' and source_id = '${SOON_ID}'`);
     for (const email of [staffEmail, adminEmail]) await deleteUserByEmail(email);

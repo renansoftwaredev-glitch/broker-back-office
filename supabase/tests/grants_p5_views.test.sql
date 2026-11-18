@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(29);
+select plan(31);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -23,8 +23,8 @@ end $$;
 
 -- Grant platform Phase 5 Task 12 (spec §8, §10; rulings T11-c, T1-a, T2-b, T3-b, T11-a, C-8): the board, the deadlines and my grant work,
 -- each one set-based read of only what the caller reaches. Every date counts from now() (ruling T5-b). Fixtures (superuser; rolled
--- back): agency 1: O owner, A admin, S1 staff on workspace Wx (Xylo Farms), S2 staff on Wy (Yew Mills) and, until the end of the set-up, on
--- Wx too; both assigned to client F. Agency 2: O2 owner of client G (Zinnia Foods, workspace Wg). Grants g1 to g13 state their deadlines at
+-- back): agency 1: O owner, A admin, S1 staff on workspace Wx (Xylo Farms) and on Ww (Willow Farms, archived at the end of the set-up),
+-- S2 staff on Wy (Yew Mills) and, until the end of the set-up, on Wx too; both assigned to client F. Agency 2: O2 owner of client G (Zinnia Foods, workspace Wg). Grants g1 to g13 state their deadlines at
 -- 17:00 New York 3, 6, ... 39 days from today; gu states its day (20 days out) and no time; gfx is a fixture (test data), 50 days out.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
   ('33333333-3333-3333-3333-333333333333'), ('44444444-4444-4444-4444-444444444444'), ('88888888-8888-8888-8888-888888888888');
@@ -41,15 +41,15 @@ insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, v.u::uuid from clients c,
     (values ('44444444-4444-4444-4444-444444444444'), ('88888888-8888-8888-8888-888888888888')) v (u) where c.name = 'F';
 insert into companies (client_id, name)
-  select c.id, v.n from clients c join (values ('F', 'Xylo Farms'), ('F', 'Yew Mills'), ('G', 'Zinnia Foods')) v (c, n) on v.c = c.name;
+  select c.id, v.n from clients c join (values ('F', 'Xylo Farms'), ('F', 'Yew Mills'), ('F', 'Willow Farms'), ('G', 'Zinnia Foods')) v (c, n) on v.c = c.name;
 insert into contacts (client_id, company_id, first_name) select client_id, id, 'c' || left(name, 1) from companies;
 
 create temp table fx as
 select (select id from clients where name = 'F') as f, (select id from clients where name = 'G') as g,
        (select id from companies where name = 'Xylo Farms') as x, (select id from companies where name = 'Yew Mills') as y,
-       (select id from companies where name = 'Zinnia Foods') as z,
+       (select id from companies where name = 'Zinnia Foods') as z, (select id from companies where name = 'Willow Farms') as w,
        (select id from contacts where first_name = 'cX') as cx, (select id from contacts where first_name = 'cY') as cy,
-       (select id from contacts where first_name = 'cZ') as cz;
+       (select id from contacts where first_name = 'cZ') as cz, (select id from contacts where first_name = 'cW') as cw;
 grant select on fx to authenticated, service_role;
 create temp table ids (name text, id bigint);
 grant select, insert on ids to authenticated, service_role;
@@ -98,6 +98,7 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 insert into ids select 'Wx', grant_workspace_create(f, x, cx,
   array['44444444-4444-4444-4444-444444444444', '88888888-8888-8888-8888-888888888888']::uuid[]) from fx;
 insert into ids select 'Wy', grant_workspace_create(f, y, cy, array['88888888-8888-8888-8888-888888888888']::uuid[]) from fx;
+insert into ids select 'Ww', grant_workspace_create(f, w, cw, array['44444444-4444-4444-4444-444444444444']::uuid[]) from fx;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 insert into ids select 'Wg', grant_workspace_create(g, z, cz, '{}'::uuid[]) from fx;
 reset role;
@@ -110,20 +111,21 @@ insert into ids select 'gfx', id from grant_opportunity_upsert(pg_temp.rec('gfx'
   || '{"data_origin": "fixture", "title": "TEST DATA: Rural business grant gfx"}'));
 select set_config('app.grants_seed', '', true);
 
--- applications: s1 to s13 and su in Wx; ay and afx in Wy; ag in Wg
+-- applications: s1 to s13 and su in Wx; aw in Ww; ay and afx in Wy; ag in Wg
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 insert into ids select 'app_s' || n, grant_application_start(pg_temp.id('Wx'), pg_temp.id('g' || n)) from generate_series(1, 13) n;
 insert into ids select 'app_su', grant_application_start(pg_temp.id('Wx'), pg_temp.id('gu'));
+insert into ids select 'app_aw', grant_application_start(pg_temp.id('Ww'), pg_temp.id('g1'));
 select pg_temp.as_user('88888888-8888-8888-8888-888888888888');
 insert into ids select 'app_ay', grant_application_start(pg_temp.id('Wy'), pg_temp.id('g1'));
 insert into ids select 'app_afx', grant_application_start(pg_temp.id('Wy'), pg_temp.id('gfx'));
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 insert into ids select 'app_ag', grant_application_start(pg_temp.id('Wg'), pg_temp.id('g1'));
--- leads: A leads s1, S1 leads s2
+-- leads: A leads s1, S1 leads s2 and aw
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select grant_application_lead_set(pg_temp.id('app_s1'), '33333333-3333-3333-3333-333333333333');
-select grant_application_lead_set(pg_temp.id('app_s2'), '44444444-4444-4444-4444-444444444444');
+select grant_application_lead_set(pg_temp.id(a), '44444444-4444-4444-4444-444444444444') from unnest(array['app_s2', 'app_aw']) a;
 
 -- milestones on s1: one 2 days overdue, one due in 5 days, one due tomorrow and done (S1's), one due in 4 days (A's); on s10, which is
 -- submitted below, a planned kind due in 2 days (left out after the submission, ruling T11-a) and a funder follow-up due in 3 days (S1's);
@@ -136,7 +138,8 @@ insert into ids select 'm_' || v.n, grant_milestone_add(pg_temp.id(v.app), v.kin
                ('a', 'app_s1', 'submit_by', interval '4 days', '33333333-3333-3333-3333-333333333333'),
                ('after', 'app_s10', 'internal', interval '2 days', '44444444-4444-4444-4444-444444444444'),
                ('follow', 'app_s10', 'follow_up', interval '3 days', '44444444-4444-4444-4444-444444444444'),
-               ('x2', 'app_s2', 'internal', interval '2 days', '88888888-8888-8888-8888-888888888888')) v (n, app, kind, due, who);
+               ('x2', 'app_s2', 'internal', interval '2 days', '88888888-8888-8888-8888-888888888888'),
+               ('w', 'app_aw', 'internal', interval '2 days', '44444444-4444-4444-4444-444444444444')) v (n, app, kind, due, who);
 select pg_temp.as_user('88888888-8888-8888-8888-888888888888');
 insert into ids select 'm_y', grant_milestone_add(pg_temp.id('app_ay'), 'internal', now() + interval '3 days', 'America/New_York',
   '88888888-8888-8888-8888-888888888888');
@@ -151,6 +154,22 @@ select grant_workspace_staff_set(pg_temp.id('Wx'), array['44444444-4444-4444-444
 reset role;
 update tasks set done_at = now() where id = pg_temp.task('m_done');
 
+-- the final files of s6, s13 (withdrawn below) and aw, each registered and waiting for the agency's approval
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select f, v.company, 'business_document', v.name, 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid()
+  from fx, lateral (values (x, 'x-six-1.pdf'), (x, 'x-thirteen-1.pdf'), (w, 'w-aw-1.pdf')) v (company, name);
+insert into ids select 'd_' || regexp_replace(file_name, '-1.pdf$', ''), id from vault_documents;
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select f, d.company_id, case when d.company_id = fx.x then pg_temp.id('Wx') else pg_temp.id('Ww') end, d.id, 'other' from fx, vault_documents d;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into ids select 'v_' || v.a, grant_version_begin(pg_temp.id('app_' || v.a), pg_temp.id('d_' || v.d), 'outside_upload', null)
+  from (values ('s6', 'x-six'), ('s13', 'x-thirteen'), ('aw', 'w-aw')) v (a, d);
+reset role;
+set local role service_role;
+select grant_version_fingerprint_set(pg_temp.id('v_' || a), repeat('a', 64), 100) from unnest(array['s6', 's13', 'aw']) a;
+reset role;
+
 -- the 13 stages, one per application s1 to s13, set past every trigger, as a fixture; s6 is prepared outside the platform
 set local session_replication_role = replica;
 update grant_applications a set stage = v.stage, prep_track = case when v.n = 6 then 'outside' end
@@ -160,17 +179,10 @@ from (select n::int, s from unnest(array['discovered', 'eligibility_review', 'cl
 where a.id = pg_temp.id('app_s' || v.n);
 set local session_replication_role = origin;
 
--- s6's final file, registered and waiting for the agency's approval
-insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
-  select f, x, 'business_document', 'x-final-1.pdf', 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid() from fx;
-insert into ids select 'd_final', id from vault_documents where file_name = 'x-final-1.pdf';
-insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), pg_temp.id('d_final'), 'other' from fx;
+-- Ww is archived: its customer is no longer worked on (the daily reminders skip it too)
 set local role authenticated;
-select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-insert into ids select 'v_s6', grant_version_begin(pg_temp.id('app_s6'), pg_temp.id('d_final'), 'outside_upload', null);
-reset role;
-set local role service_role;
-select grant_version_fingerprint_set(pg_temp.id('v_s6'), repeat('a', 64), 100);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_workspace_archive(pg_temp.id('Ww'));
 reset role;
 
 -- ---------------------------------------------------------------- who may call them
@@ -253,6 +265,13 @@ select is((select array_agg(w.kind || ':' || pg_temp.name(w.application_id) orde
   array['lead:app_s2'], 'the applications I lead; no approvals wait on staff');
 select is((select array_agg(w.kind || ':' || pg_temp.name(w.application_id) order by w.kind) from pg_temp.work('33333333-3333-3333-3333-333333333333') w),
   array['approval:app_s6', 'lead:app_s1', 'task:app_s1'], 'an admin: their task, the application they lead and the version waiting for the agency''s approval');
+select is((select count(*) from pg_temp.work('33333333-3333-3333-3333-333333333333') w where w.application_id = pg_temp.id('app_s13')), 0::bigint,
+  'a version of a withdrawn application waits for no one (the application page offers no approval there)');
+select is((select count(*) from pg_temp.work('44444444-4444-4444-4444-444444444444') w where w.application_id = pg_temp.id('app_aw'))
+          + (select count(*) from pg_temp.work('33333333-3333-3333-3333-333333333333') w where w.application_id = pg_temp.id('app_aw'))
+          + (select count(*) from b where b.application_id = pg_temp.id('app_aw'))
+          + (select count(*) from unnest(pg_temp.deadlines('11111111-1111-1111-1111-111111111111', '-10 days', '60 days')) k where k like '%app\_aw%'),
+  0::bigint, 'an archived customer''s task, lead, waiting version, card and dates are left out (as the daily reminders skip it)');
 select is((select array_agg(w.task_id) from pg_temp.work('88888888-8888-8888-8888-888888888888') w), array[pg_temp.task('m_y')],
   'staff taken off a workspace no longer see its tasks here, though the CRM task is still theirs');
 select is((select count(*) from pg_temp.work('22222222-2222-2222-2222-222222222222')), 0::bigint, 'a member of another agency has no work here');
