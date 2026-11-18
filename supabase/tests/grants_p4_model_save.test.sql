@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(50);
+select plan(55);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -118,18 +118,20 @@ grant execute on function pg_temp.as_user(text), pg_temp.b(text), pg_temp.staff_
 select is(array[has_function_privilege('service_role', 'public.grant_section_version_save_model(bigint, jsonb, text, bigint, bigint, jsonb, int)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_section_version_save_model(bigint, jsonb, text, bigint, bigint, jsonb, int)', 'execute'),
                 has_function_privilege('anon', 'public.grant_section_version_save_model(bigint, jsonb, text, bigint, bigint, jsonb, int)', 'execute'),
-                has_function_privilege('service_role', 'public.grant_section_write_end(bigint, bigint, text)', 'execute'),
-                has_function_privilege('authenticated', 'public.grant_section_write_end(bigint, bigint, text)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_section_write_end(bigint, bigint, text, text)', 'execute'),
+                has_function_privilege('authenticated', 'public.grant_section_write_end(bigint, bigint, text, text)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_section_write_request(bigint, text)', 'execute'),
                 has_function_privilege('service_role', 'public.grant_section_write_request(bigint, text)', 'execute'),
                 has_function_privilege('anon', 'public.grant_section_write_request(bigint, text)', 'execute')],
   array[true, false, false, true, false, true, false, false],
   'the model save and the request end are the service role''s only; members ask for a draft');
 select is((select array_agg(p.proname::text order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'private' and p.proname in ('grant_section_version_write', 'grant_section_write_ended', 'grant_writer_section_failed')
+           where n.nspname = 'private' and p.proname in ('grant_section_version_write', 'grant_section_write_ended', 'grant_writer_section_failed',
+                                                          'grant_section_write_reason_clear')
              and not (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
                       or has_function_privilege('service_role', p.oid, 'execute'))),
-  array['grant_section_version_write', 'grant_section_write_ended', 'grant_writer_section_failed']::text[], 'the SQL helpers exist and no API role calls them');
+  array['grant_section_version_write', 'grant_section_write_ended', 'grant_section_write_reason_clear', 'grant_writer_section_failed']::text[],
+  'the SQL helpers exist and no API role calls them');
 
 -- ---------------------------------------------------------------- no rule recorded: GR046
 
@@ -273,25 +275,35 @@ select is((select array[(write_requested_at is null)::text, write_error] from gr
   array['true', 'failed'], 'a job that failed for good ends its request as failed');
 select is(pg_temp.told(), 'Section Narrative could not be written. Open it to try again, or write it by hand.', 'and the requester is told');
 
--- Task 11 (spec §11): a guided edit refused because it changed or added a fact is told in the edit's own words; any other bad answer of
--- an edit in the usual ones. The job records its run before it ends the request; here the owner writes it.
-create function pg_temp.edit_ends(p_code text) returns text language plpgsql as $$
+-- Task 11 (spec §11; rulings T11-b, T11-c): a guided edit editAllowed refused ends edit_refused with its reason, which the section keeps
+-- for the editor, and the requester is told in the edit's own words; any other end of an edit in the usual ones, and the reason goes.
+create function pg_temp.edit_ends(p_error text, p_reason text) returns text language plpgsql as $$
 begin
   set local role authenticated;
   perform pg_temp.as_user('44444444-4444-4444-4444-444444444444');
   perform public.grant_section_write_request(fx.s1, 'improve_clarity') from fx;
   reset role;
-  insert into public.grant_writing_runs (client_id, workspace_id, application_id, proposal_id, section_id, workflow, prompt_version, outcome, error_code)
-    select p.client_id, p.workspace_id, p.application_id, p.id, fx.s1, 'section_edit', 'clarity-1', 'bad_output', p_code from public.grant_proposals p, fx;
   set local role service_role;
-  perform public.grant_section_write_end(fx.cx, fx.s1, 'bad_output') from fx;
+  perform public.grant_section_write_end(fx.cx, fx.s1, p_error, p_reason) from fx;
   reset role;
-  return pg_temp.told();
+  return pg_temp.told() || ' | ' || (select coalesce(s.write_error, 'none') || ' ' || coalesce(s.write_error_reason, 'none')
+                                    from public.grant_proposal_sections s, fx where s.id = fx.s1);
 end $$;
-select is(pg_temp.edit_ends('fact_changed'), 'Section Narrative: This edit changed or added a fact, so it was not saved. Your text is unchanged.',
-  'an edit that changed a fact: the requester is told nothing was saved');
-select is(pg_temp.edit_ends('AI_BAD_OUTPUT'), 'Section Narrative could not be written. Open it to try again, or write it by hand.',
-  'an edit cut off: the usual words');
+select is(pg_temp.edit_ends('edit_refused', 'fact_changed'),
+  'Section Narrative: This edit changed or added a fact, so it was not saved. Your text is unchanged. | edit_refused fact_changed',
+  'an edit that changed a fact: edit_refused with its reason, and the requester is told nothing was saved');
+select is(pg_temp.edit_ends('edit_refused', 'criterion_unanswered'),
+  'Section Narrative: This edit left a criterion unanswered, so it was not saved. Your text is unchanged. | edit_refused criterion_unanswered',
+  'an align that left a criterion unanswered: its own words');
+select is(pg_temp.edit_ends('bad_output', null), 'Section Narrative could not be written. Open it to try again, or write it by hand. | bad_output none',
+  'an edit cut off: the usual words, and the new request took the old reason away');
+set local role service_role;
+select throws_ok($$select grant_section_write_end(cx, s1, 'edit_refused', null) from fx$$, '22023', null, 'edit_refused with no reason: 22023');
+select throws_ok($$select grant_section_write_end(cx, s1, 'bad_output', 'fact_changed') from fx$$, '22023', null, 'a reason with another end: 22023');
+select throws_ok($$select grant_section_write_end(cx, s1, 'edit_refused', 'too_long') from fx$$, '22023', null, 'a reason that is not editAllowed''s: 22023');
+reset role;
+select throws_ok($$update grant_proposal_sections set write_error_reason = 'fact_changed' where id = (select s1 from fx)$$, '23514', null,
+  'a reason stands only with edit_refused');
 
 -- ---------------------------------------------------------------- AI-derived text carries the gate (fix round 1, ruling T10-c)
 

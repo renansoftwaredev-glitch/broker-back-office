@@ -2483,14 +2483,14 @@ isOneToOne: false
                   ]
                 },"grant_proposal_sections": {
                   Row: {
-                    "client_id": number,"created_at": string,"criterion_ref_keys": (string)[],"current_version_id": number | null,"id": number,"limit_kind": string | null,"limit_ref_key": string | null,"limit_value": number | null,"notes_error": string | null,"notes_requested_at": string | null,"notes_requested_by": string | null,"plan_notes": Json | null,"position": number,"proposal_id": number,"required": boolean,"section_key": string,"source_ref_keys": (string)[],"title": string,"updated_at": string,"word_budget": Json | null,"workspace_id": number,"write_error": string | null,"write_requested_at": string | null,"write_requested_by": string | null
+                    "client_id": number,"created_at": string,"criterion_ref_keys": (string)[],"current_version_id": number | null,"id": number,"limit_kind": string | null,"limit_ref_key": string | null,"limit_value": number | null,"notes_error": string | null,"notes_requested_at": string | null,"notes_requested_by": string | null,"plan_notes": Json | null,"position": number,"proposal_id": number,"required": boolean,"section_key": string,"source_ref_keys": (string)[],"title": string,"updated_at": string,"word_budget": Json | null,"workspace_id": number,"write_error": string | null,"write_error_reason": string | null,"write_requested_at": string | null,"write_requested_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"criterion_ref_keys"?: (string)[],"current_version_id"?: number | null,"id"?: never,"limit_kind"?: string | null,"limit_ref_key"?: string | null,"limit_value"?: number | null,"notes_error"?: string | null,"notes_requested_at"?: string | null,"notes_requested_by"?: string | null,"plan_notes"?: Json | null,"position": number,"proposal_id": number,"required"?: boolean,"section_key": string,"source_ref_keys": (string)[],"title": string,"updated_at"?: string,"word_budget"?: Json | null,"workspace_id": number,"write_error"?: string | null,"write_requested_at"?: string | null,"write_requested_by"?: string | null
+                    "client_id": number,"created_at"?: string,"criterion_ref_keys"?: (string)[],"current_version_id"?: number | null,"id"?: never,"limit_kind"?: string | null,"limit_ref_key"?: string | null,"limit_value"?: number | null,"notes_error"?: string | null,"notes_requested_at"?: string | null,"notes_requested_by"?: string | null,"plan_notes"?: Json | null,"position": number,"proposal_id": number,"required"?: boolean,"section_key": string,"source_ref_keys": (string)[],"title": string,"updated_at"?: string,"word_budget"?: Json | null,"workspace_id": number,"write_error"?: string | null,"write_error_reason"?: string | null,"write_requested_at"?: string | null,"write_requested_by"?: string | null
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"criterion_ref_keys"?: (string)[],"current_version_id"?: number | null,"id"?: never,"limit_kind"?: string | null,"limit_ref_key"?: string | null,"limit_value"?: number | null,"notes_error"?: string | null,"notes_requested_at"?: string | null,"notes_requested_by"?: string | null,"plan_notes"?: Json | null,"position"?: number,"proposal_id"?: number,"required"?: boolean,"section_key"?: string,"source_ref_keys"?: (string)[],"title"?: string,"updated_at"?: string,"word_budget"?: Json | null,"workspace_id"?: number,"write_error"?: string | null,"write_requested_at"?: string | null,"write_requested_by"?: string | null
+                    "client_id"?: number,"created_at"?: string,"criterion_ref_keys"?: (string)[],"current_version_id"?: number | null,"id"?: never,"limit_kind"?: string | null,"limit_ref_key"?: string | null,"limit_value"?: number | null,"notes_error"?: string | null,"notes_requested_at"?: string | null,"notes_requested_by"?: string | null,"plan_notes"?: Json | null,"position"?: number,"proposal_id"?: number,"required"?: boolean,"section_key"?: string,"source_ref_keys"?: (string)[],"title"?: string,"updated_at"?: string,"word_budget"?: Json | null,"workspace_id"?: number,"write_error"?: string | null,"write_error_reason"?: string | null,"write_requested_at"?: string | null,"write_requested_by"?: string | null
                   }
                   Relationships: [
                     {
@@ -7016,7 +7016,7 @@ isOneToOne: false
 { Args: { "p_action": string,"p_body": Json,"p_dropped": number,"p_parent_version_id": number,"p_run_id": number,"p_section_id": number,"p_trace_flags": Json }; Returns: number
                            },
 "grant_section_write_end":
-{ Args: { "p_client_id": number,"p_error": string,"p_section_id": number }; Returns: undefined
+{ Args: { "p_client_id": number,"p_error": string,"p_reason"?: string,"p_section_id": number }; Returns: undefined
                            },
 "grant_section_write_request":
 { Args: { "p_action": string,"p_section_id": number }; Returns: undefined

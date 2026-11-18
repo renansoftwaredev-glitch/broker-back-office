@@ -1,21 +1,24 @@
-// Grant writer Phase 4 Task 11 (spec §11): what a guided edit may change. The write_section job runs it on the checked answer (after
-// checkDraft dropped what fails a rule) against the version the edit started from; a refusal saves nothing (bad_output). Pure.
+// Grant writer Phase 4 Task 11 (spec §11): what a guided edit may change. The write_section job checks the answer with checkAnswer and
+// then runs editAllowed on what is kept against the version the edit started from; a refusal saves nothing (edit_refused). Pure.
 // - Improve clarity keeps every cite, every number, date, amount and name, every qualifier next to a number (the reader's qualifier,
 //   which holds about, approximately, up to, at least, nearly, over, under, more than, less than and more) and every gap, each as a
 //   multiset, and adds none. Numbers are read by the check's own reader (numbers.ts), names are the names rule's tokens (check.ts).
 // - Strengthen evidence keeps every sentence of the current version word for word with its kind, gap and cites, and adds only fact
 //   sentences that cite a source the section did not cite.
-// - Align with criteria keeps every fact as clarity does and may add gap sentences; each of the section's criteria maps to a paragraph
-//   that holds a fact, plan or gap sentence.
+// - Align with criteria (ruling T11-a) keeps every one of those tokens and every gap as clarity does, but may add: new sentences passed
+//   the sentence check, and gaps for what it cannot answer. Each of the section's criteria maps to a paragraph that holds a fact, plan or
+//   gap sentence.
 // LIMIT: the multisets are of the whole body, so two numbers that the same cites hold, swapped between sentences, are not seen (checkDraft
 // already refuses a number its sentence's cites do not hold); the independent reviewer and staff own that (numbers.ts LIMITS).
 import { fold } from "@/lib/grants/research/split";
+import type { Ref } from "../contract/refs";
 import type { SectionBody, Sentence } from "./body";
-import { namesIn } from "./check";
+import { type CheckContext, checkDraft, type Flag, namesIn } from "./check";
 import { readNumbers } from "./numbers";
 
 export type EditAction = "improve_clarity" | "strengthen_evidence" | "align_criteria";
-export type EditRefusal = "cite_lost" | "fact_changed" | "fact_added" | "gap_lost" | "sentence_lost" | "criterion_unanswered";
+export const EDIT_REFUSALS = ["cite_lost", "fact_changed", "fact_added", "gap_lost", "sentence_lost", "criterion_unanswered"] as const;
+export type EditRefusal = (typeof EDIT_REFUSALS)[number];
 /** Which criteria a paragraph answers: `paragraph` is an index into the body checked (-1 for none). */
 export type CriterionAnswer = { paragraph: number; criterionRefKeys: string[] };
 type EditCheck = { ok: true } | { ok: false; reason: EditRefusal };
@@ -50,6 +53,32 @@ function nameBags(before: SectionBody, after: SectionBody): [Bag, Bag] {
   return [new Map([...names].map((n) => [n, count(texts[0]!, n)])), new Map([...names].map((n) => [n, count(texts[1]!, n)]))];
 }
 
+/**
+ * The sentence check of a model answer (checkDraft in model mode: a sentence that fails a rule is dropped and counted). For an edit
+ * (ruling T11-d), a sentence that repeats one of `before` word for word (text, kind, cites and need; each sentence of `before` matched
+ * once) is kept whatever it fails, and its number and name flags (`trace`) go with it to the save, so a flagged staff sentence the model
+ * left alone stays flagged and still blocks approval. Only new or changed sentences can be dropped.
+ */
+export function checkAnswer(answer: SectionBody, before: SectionBody | null, refs: Ref[], ctx: Omit<CheckContext, "mode">): { kept: SectionBody; dropped: number; trace: Flag[] } {
+  const key = (s: Sentence) => JSON.stringify([s.text.trim(), s.kind, [...s.cites].sort(), gapKey(s)]);
+  const left = before === null ? [] : sentencesOf(before).map(key);
+  const unchanged = new Set<number>();
+  for (const s of sentencesOf(answer)) {
+    const at = left.indexOf(key(s));
+    if (at < 0) continue;
+    unchanged.add(s.id);
+    left.splice(at, 1);
+  }
+  const { flags } = checkDraft(answer, refs, { ...ctx, mode: "staff" });
+  const failed = new Set(flags.map((f) => f.sentenceId));
+  const keep = (s: Sentence) => unchanged.has(s.id) || !failed.has(s.id);
+  return {
+    kept: { paragraphs: answer.paragraphs.map((p) => ({ sentences: p.sentences.filter(keep) })).filter((p) => p.sentences.length > 0) },
+    dropped: sentencesOf(answer).filter((s) => !keep(s)).length,
+    trace: flags.filter((f) => unchanged.has(f.sentenceId) && (f.rule === "number_untraced" || f.rule === "name_untraced")),
+  };
+}
+
 function evidenceKept(before: SectionBody, after: SectionBody): EditCheck {
   const left = sentencesOf(after);
   for (const s of sentencesOf(before)) {
@@ -74,8 +103,7 @@ export function editAllowed(action: EditAction, before: SectionBody, after: Sect
   if (numbers.lost || names.lost) return no("fact_changed");
   if (cites.lost) return no("cite_lost");
   if (gaps.lost) return no("gap_lost");
-  if (numbers.added || names.added || cites.added || (action === "improve_clarity" && gaps.added)) return no("fact_added");
-  if (action === "improve_clarity") return OK;
+  if (action === "improve_clarity") return numbers.added || names.added || cites.added || gaps.added ? no("fact_added") : OK;
   const answered = (key: string) => (criteria?.answers ?? []).some((a) => a.criterionRefKeys.includes(key) &&
     (after.paragraphs[a.paragraph]?.sentences.some((s) => s.kind !== "framing") ?? false));
   return (criteria?.criterionRefKeys ?? []).every(answered) ? OK : no("criterion_unanswered");

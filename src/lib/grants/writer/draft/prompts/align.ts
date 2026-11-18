@@ -1,6 +1,7 @@
 // Grant writer Phase 4 Task 11 (spec §11): the align-with-criteria edit's prompt and answer, the section writer's rules (write.ts) and
-// its own. The answer says which paragraph answers which of the section's criteria; a criterion the current version cannot answer gets a
-// gap sentence. editAllowed (edits.ts) refuses an answer that changes or adds a fact or leaves a criterion unanswered. Pure.
+// its own. The answer says which paragraph answers which of the section's criteria; it may add sentences from the sources (ruling T11-a),
+// and a criterion no source answers gets a gap sentence. editAllowed (edits.ts) refuses an answer that changes or drops a fact of the
+// current version or leaves a criterion unanswered. Pure.
 import { z } from "zod";
 import type { SectionBody } from "../body";
 import type { CriterionAnswer } from "../edits";
@@ -9,8 +10,9 @@ import { editSystem, writeAnswerSchema } from "./write";
 export const ALIGN_PROMPT_VERSION = "align-1";
 export const ALIGN_SYSTEM = editSystem([
   "Revise the current version so each of the section's criteria is answered: group and order its sentences in paragraphs by criterion, and add framing sentences that restate a criterion where that helps.",
-  "Change no fact. Keep every number, date, amount and name, every word that qualifies a number, and every source each sentence cites; add no fact, plan or source.",
-  "Keep every gap sentence and the need it names. When the current version holds nothing that answers a criterion, add a gap sentence for what is needed in that criterion's paragraph.",
+  "Change no fact of the current version. Keep every number, date, amount and name, every word that qualifies a number, and every source each sentence cites.",
+  "When the current version does not answer a criterion, you may add sentences that answer it from the sources of the data, following the section writer's rules for each kind.",
+  "Keep every gap sentence and the need it names. When no source answers a criterion, add a gap sentence for what is needed in that criterion's paragraph.",
   "In answers, give each paragraph that answers a criterion by its number (the first paragraph is 1), with the keys of the criteria it answers, copied exactly. List every criterion of the section, including one answered only by a gap.",
 ]);
 

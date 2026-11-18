@@ -10,10 +10,12 @@ import "server-only";
 //  3. The AI gate (grant_ai_drafting_scope) before any spend: under any scope but full_drafting, a scope_refused run and no call.
 //  4. The monthly AI limit with this call's most (every character a token, the kind's max_tokens out): over it, a cap_reached run.
 //  5. The no_time guard of extract-document.ts, then one call (runAiStructured grant_write: high effort, 240 s, no retry); its cost
-//     added with ai_usage_add first, then the run, then the checked body (checkDraft in model mode drops and counts every sentence that
-//     fails a rule) through grant_section_version_save_model, which asks the gate again. A refusal, a cut-off answer, a schema miss, an
-//     answer with no sentence left or an edit editAllowed refuses (bad_output, its reason the run's code) saves no version; a failed call
-//     is tried again later, unless it was the last try or the second billed call with no answer.
+//     added with ai_usage_add first, then the run, then the checked body (checkAnswer: checkDraft in model mode drops and counts every
+//     sentence that fails a rule, except that an edit keeps a sentence of the current version repeated word for word, with its number and
+//     name flags, ruling T11-d) through grant_section_version_save_model, which asks the gate again. A refusal, a cut-off answer, a schema
+//     miss, an answer with no sentence left or an edit editAllowed refuses saves no version; the last is a bad_output run with the reason
+//     as its code, and the request ends edit_refused with the reason (ruling T11-c). A failed call is tried again later, unless it was
+//     the last try or the second billed call with no answer.
 // Every end tells the person who asked (grant_section_version_save_model, grant_section_write_end, or the job-failed trigger for a job
 // that fails before an end). Logs and codes carry no text.
 import type { z } from "zod";
@@ -25,8 +27,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { parseWriterInput } from "../writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "../writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "../writer/draft/body";
-import { checkDraft } from "../writer/draft/check";
-import { editAllowed } from "../writer/draft/edits";
+import { checkAnswer, EDIT_REFUSALS, type EditRefusal, editAllowed } from "../writer/draft/edits";
 import { ALIGN_PROMPT_VERSION, ALIGN_SYSTEM, type AlignAnswer, alignAnswerSchema, answersIn } from "../writer/draft/prompts/align";
 import { CLARITY_PROMPT_VERSION, CLARITY_SYSTEM } from "../writer/draft/prompts/clarity";
 import { EVIDENCE_PROMPT_VERSION, EVIDENCE_SYSTEM } from "../writer/draft/prompts/evidence";
@@ -51,7 +52,8 @@ const PROMPTS: Record<WriteAction, { version: string; system: string }> = {
 };
 
 type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached" | "scope_refused";
-type EndCode = Exclude<Outcome, "ok"> | "not_saved" | "changed";
+type EndCode = Exclude<Outcome, "ok"> | "not_saved" | "changed" | "edit_refused";
+const refusal = (code: string | null): EditRefusal | null => (EDIT_REFUSALS as readonly (string | null)[]).includes(code) ? (code as EditRefusal) : null;
 const outcomeOf = (code: string): Exclude<Outcome, "ok"> => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 const id = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 1 ? v : null);
@@ -95,8 +97,8 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     if (error || data === null) throw dbError("record a writing run", error ?? {});
     return data;
   };
-  const end = async (code: EndCode) => {
-    const { error } = await db.rpc("grant_section_write_end", { p_section_id: sectionId, p_error: code });
+  const end = async (code: EndCode, reason?: EditRefusal) => {
+    const { error } = await db.rpc("grant_section_write_end", { p_section_id: sectionId, p_error: code, p_reason: reason });
     if (error) throw dbError("end a section's write request", error);
   };
   const spend = async (usage: AiUsage | null) => {
@@ -112,7 +114,8 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   if (runsError) throw dbError("read a section's writing runs", runsError);
   const runs = (made ?? []) as RunRow[];
   const ended = runs.find((r) => r.outcome !== "http_error");
-  if (ended) return void (await end(ended.outcome === "ok" ? "not_saved" : (ended.outcome as EndCode)));
+  const refused = refusal(ended?.error_code ?? null);
+  if (ended) return void (await (refused ? end("edit_refused", refused) : end(ended.outcome === "ok" ? "not_saved" : (ended.outcome as EndCode))));
   const blindBefore = runs.filter((r) => r.error_code === "AI_NO_ANSWER" && r.cost_microcents > 0).length;
   // staff saved the section since the request: the text would not go on top of it, so no call is paid for
   if (section.current_version_id !== parentVersionId) {
@@ -178,9 +181,9 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   await spend(usage); // the cost first, before the run or the version
 
   const { body, dropped: unformed, paragraphIds } = bodyOf(answered.output);
-  const { kept, dropped } = checkDraft(body, refsOf(parsed.input),
-    { mode: "model", names: namesOf(parsed.input), budgetLines: [], budgetTotals: [], maxQuoteWords: quoteLimitsOf(parsed.input) }); // no budget until Task 14
-  const removed = unformed + dropped.length;
+  const { kept, dropped, trace } = checkAnswer(body, before, refsOf(parsed.input),
+    { names: namesOf(parsed.input), budgetLines: [], budgetTotals: [], maxQuoteWords: quoteLimitsOf(parsed.input) }); // no budget until Task 14
+  const removed = unformed + dropped;
   if (kept.paragraphs.length === 0) {
     await record(usage, "bad_output", "no_sentence", removed);
     await end("bad_output");
@@ -194,14 +197,14 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     const allowed = editAllowed(edit, before, kept, criteria);
     if (!allowed.ok) {
       await record(usage, "bad_output", allowed.reason, removed);
-      await end("bad_output");
+      await end("edit_refused", allowed.reason);
       throw new JobError(allowed.reason, false);
     }
   }
   const runId = await record(usage, "ok", null, removed);
   const { error: saveError } = await admin.rpc("grant_section_version_save_model", {
     p_section_id: sectionId, p_body: kept as unknown as Json, p_action: action, p_run_id: runId, p_parent_version_id: parentVersionId as number,
-    p_trace_flags: [], p_dropped: removed,
+    p_trace_flags: trace as unknown as Json, p_dropped: removed,
   });
   if (saveError) {
     // the answer is not kept, so trying again could not save it: the request ends, and the code says why

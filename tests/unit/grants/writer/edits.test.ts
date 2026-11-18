@@ -1,13 +1,15 @@
 // Grant writer Phase 4 Task 11 (spec §11): what each guided edit may change. Improve clarity keeps every cite, every number, date, amount
 // and name, every qualifier next to a number and every gap, read by the check's own number reader, and adds none; strengthen evidence
 // keeps every sentence of the current version with its cites and adds only fact sentences citing a source the section did not use;
-// align with criteria keeps every fact as clarity does, may add gaps, and maps every criterion of the section to a paragraph.
+// align with criteria loses no fact as clarity does, may add checked sentences and gaps (ruling T11-a), and maps every criterion of the
+// section to a paragraph. checkAnswer keeps a sentence an edit repeats word for word, with its flags (ruling T11-d).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { parseWriterInput } from "@/lib/grants/writer/contract/packet-v1";
+import type { Ref } from "@/lib/grants/writer/contract/refs";
 import type { SectionBody, Sentence } from "@/lib/grants/writer/draft/body";
-import { editAllowed } from "@/lib/grants/writer/draft/edits";
+import { checkAnswer, editAllowed } from "@/lib/grants/writer/draft/edits";
 import { ALIGN_PROMPT_VERSION, ALIGN_SYSTEM, alignAnswerSchema, answersIn } from "@/lib/grants/writer/draft/prompts/align";
 import { CLARITY_PROMPT_VERSION, CLARITY_SYSTEM } from "@/lib/grants/writer/draft/prompts/clarity";
 import { EVIDENCE_PROMPT_VERSION, EVIDENCE_SYSTEM } from "@/lib/grants/writer/draft/prompts/evidence";
@@ -109,6 +111,12 @@ describe("editAllowed: align with criteria", () => {
       .toEqual({ ok: false, reason: "criterion_unanswered" });
   });
 
+  it("may add sentences the check passed, new cites, numbers and names included (ruling T11-a)", () => {
+    const added = body([served, pantries, s("Springfield Food Bank opened its first pantry in 2015.", ["fact:-4"])], [staffGap]);
+    expect(editAllowed("align_criteria", before, added, { criterionRefKeys: ["item:-11"], answers: [{ paragraph: 0, criterionRefKeys: ["item:-11"] }] }))
+      .toEqual({ ok: true });
+  });
+
   it("changes no fact and loses no gap", () => {
     const answers = [{ paragraph: 0, criterionRefKeys: criteria }];
     expect(editAllowed("align_criteria", before, with_(before, 0, "Springfield Food Bank served 1,020 clients."), { criterionRefKeys: criteria, answers }))
@@ -127,6 +135,29 @@ describe("editAllowed: align with criteria", () => {
     const { paragraphIds } = bodyOf(answer);
     const kept = body([{ id: 2, text: "Kept.", kind: "framing", cites: [] }]); // the first paragraph's one sentence dropped
     expect(answersIn(answer.answers, paragraphIds, kept).map((a) => a.paragraph)).toEqual([-1, 0, -1]);
+  });
+});
+
+describe("checkAnswer (ruling T11-d)", () => {
+  const refs = [{ key: "fact:-1", kind: "fact", claimType: "verified_fact", label: "Clients", text: "Springfield Food Bank served about 1,020 clients.", textHash: "h",
+                  usableFor: "fact" }] as Ref[];
+  const ctx = { names: [], budgetLines: [], budgetTotals: [], maxQuoteWords: {} };
+  const intro = s("This section describes the need.", [], "framing");
+  const flagged = s("Springfield Food Bank served 2,000 clients.", ["fact:-1"]); // staff text its cite does not hold: kept and flagged
+  const current = body([intro, flagged]);
+
+  it("a sentence the edit repeats word for word is kept with its number flag; a new one goes through the model check", () => {
+    const answer = body([s("This section sets out the need.", [], "framing"), { ...flagged, id: 99, text: ` ${flagged.text}` }]);
+    expect(checkAnswer(answer, current, refs, ctx)).toEqual({
+      kept: answer, dropped: 0, trace: [{ sentenceId: 99, rule: "number_untraced", detail: expect.stringContaining("2,000") }],
+    });
+  });
+
+  it("a changed sentence, a second copy of an old one, and every failing sentence of a draft are dropped", () => {
+    expect(checkAnswer(body([intro, s("Springfield Food Bank served 3,000 clients.", ["fact:-1"])]), current, refs, ctx))
+      .toEqual({ kept: body([intro]), dropped: 1, trace: [] });
+    expect(checkAnswer(body([intro, flagged, { ...flagged, id: 98 }]), current, refs, ctx)).toMatchObject({ dropped: 1, trace: [{ sentenceId: flagged.id }] });
+    expect(checkAnswer(current, null, refs, ctx)).toEqual({ kept: body([intro]), dropped: 1, trace: [] });
   });
 });
 

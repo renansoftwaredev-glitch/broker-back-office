@@ -42,10 +42,10 @@ const reply = (answer: Record<string, unknown>) => (body: Record<string, unknown
 });
 const work = () => runGrantWorker({ admin, handlers: { write_section: writeSection } });
 const section = async (proposalId: number, title: string) =>
-  ok(await admin.from("grant_proposal_sections").select("id, current_version_id, write_requested_at, write_error").eq("proposal_id", proposalId).eq("title", title).single(),
-    `read the section ${title}`);
+  ok(await admin.from("grant_proposal_sections").select("id, current_version_id, write_requested_at, write_error, write_error_reason").eq("proposal_id", proposalId)
+    .eq("title", title).single(), `read the section ${title}`);
 const versions = async (sectionId: number) =>
-  ok(await admin.from("grant_section_versions").select("id, version_no, action, author_kind, ai_derived, run_id, parent_version_id, dropped, body")
+  ok(await admin.from("grant_section_versions").select("id, version_no, action, author_kind, ai_derived, run_id, parent_version_id, dropped, body, flags")
     .eq("section_id", sectionId).order("version_no"), "read the versions");
 const runs = async (sectionId: number) =>
   ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, outcome, error_code, dropped").eq("section_id", sectionId).order("id"), "read the runs");
@@ -158,7 +158,7 @@ it("a good strengthen answer saves a version on top of the draft with its new ci
   expect(await told(target.id)).toEqual(["Section Project Description is ready to review."]);
 });
 
-it("a clarity answer that changes a number saves no version and ends bad_output, and the requester is told the text is unchanged", async () => {
+it("a clarity answer that changes a number saves no version and ends edit_refused with its reason, and the requester is told the text is unchanged", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const target = await section(nsf.proposalId, "Project Description");
   const before = await versions(target.id);
@@ -171,7 +171,9 @@ it("a clarity answer that changes a number saves no version and ends bad_output,
   expect(await versions(target.id)).toEqual(before);
   // the check dropped the sentence with twelve (claim:-1507 says twenty), so the edit lost a number
   expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "clarity-1", outcome: "bad_output", error_code: "fact_changed", dropped: 1 });
-  expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ current_version_id: target.current_version_id, write_requested_at: null, write_error: "bad_output" });
+  // ruling T11-c: the run stays bad_output; the section says edit_refused and why, for the editor
+  expect(await section(nsf.proposalId, "Project Description"))
+    .toMatchObject({ current_version_id: target.current_version_id, write_requested_at: null, write_error: "edit_refused", write_error_reason: "fact_changed" });
   expect(await told(target.id)).toEqual([UNCHANGED]);
   const [job] = (await jobs(target.id)).slice(-1);
   expect([job!.status, job!.last_error_code]).toEqual(["failed", "fact_changed"]);
@@ -181,16 +183,30 @@ it("a clarity answer that changes a number saves no version and ends bad_output,
   expect([claude.requests.length, (await versions(target.id)).length]).toEqual([1, before.length]);
 });
 
-it("an align answer that maps every criterion to a paragraph, keeping every fact, saves a version", async () => {
+it("an align answer that maps every criterion to a paragraph, keeping every fact and adding a cited one, saves a version", async () => {
   const target = await section(nsf.proposalId, "Project Description");
   claude.reply = reply(answerOf("edit-nsf-align"));
   expect(await ask(target.id, "align_criteria")).toMatchObject({ ok: true });
   await work();
   expect(sentText().system).toMatch(/In answers, give each paragraph/);
-  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-1", outcome: "ok" });
+  expect((await runs(target.id)).at(-1)).toMatchObject({ workflow: "section_edit", prompt_version: "align-1", outcome: "ok", dropped: 0 });
   const edit = (await versions(target.id)).at(-1)!;
   expect(edit).toMatchObject({ action: "align_criteria", parent_version_id: target.current_version_id });
   expect((edit.body as { paragraphs: unknown[] }).paragraphs).toHaveLength(2);
+  expect(await cites(edit.id)).toContain("fact:-1107"); // ruling T11-a: a sentence the check passed, from a source the section did not cite
+});
+
+it("an align answer that leaves a criterion unanswered saves nothing and says so (rulings T11-b, T11-c)", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const target = await section(nsf.proposalId, "Project Description");
+  const before = await versions(target.id);
+  claude.reply = reply({ ...answerOf("edit-nsf-align"), answers: [{ paragraph: 1, criterionRefKeys: ["item:-1408"] }] });
+  expect(await ask(target.id, "align_criteria")).toMatchObject({ ok: true });
+  await work();
+  expect(await versions(target.id)).toEqual(before);
+  expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "bad_output", error_code: "criterion_unanswered" });
+  expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ write_error: "edit_refused", write_error_reason: "criterion_unanswered" });
+  expect(await told(target.id)).toEqual(["Section Project Description: This edit left a criterion unanswered, so it was not saved. Your text is unchanged."]);
 });
 
 it("every edit under the review-only rule (nih-review-only) is refused GR043 before anything is queued, and no call is made", async () => {
@@ -223,4 +239,37 @@ it("requesting missing information saves a gap sentence after the cursor's sente
   expect(ok(await admin.from("grant_writer_requests").select("needed_other, question, status, created_by").eq("section_id", target.id).eq("needed_other", need.other), "read the request"))
     .toEqual([{ needed_other: need.other, question: "Information needed: Which farms host the field tests?", status: "open", created_by: staff.id }]);
   expect(await requestMissingInformation(clientId, target.id, { other: "x", factKey: "employees" }, "Who?")).toMatchObject({ ok: false });
+});
+
+it("a flagged staff sentence an edit repeats word for word is kept with its flag, not dropped (ruling T11-d)", async () => {
+  type Stored = { paragraphs: { sentences: { id: number; text: string; kind: "fact" | "plan" | "framing" | "gap"; cites: string[]; gap?: Record<string, string> }[] }[] };
+  const target = await section(nsf.proposalId, "Project Description");
+  const current = (await versions(target.id)).at(-1)!;
+  const body = current.body as Stored;
+  // staff add a sentence its cite does not hold (fact:-1105 says 14): kept and flagged
+  const untraced = { id: 1_000, text: "Quillfeather Robotics LLC has 41 employees.", kind: "fact" as const, cites: ["fact:-1105"] };
+  session.client = staff.client;
+  expect(await saveSection(clientId, target.id, { paragraphs: [...body.paragraphs, { sentences: [untraced] }] }, current.id)).toMatchObject({ ok: true });
+  const flagged = (await versions(target.id)).at(-1)!;
+  expect(flagged.flags).toContainEqual(expect.objectContaining({ sentenceId: 1_000, rule: "number_untraced" }));
+
+  // a clarity answer that rewords one framing sentence and repeats every other sentence, the flagged one included
+  const answer = {
+    paragraphs: (flagged.body as Stored).paragraphs.map((p) => ({
+      sentences: p.sentences.map((s) => ({
+        text: s.text === "This section describes the proposed work and why it matters." ? "This section sets out the proposed work and why it matters." : s.text,
+        kind: s.kind, cites: s.cites, gap: s.gap ? { factKey: s.gap.factKey ?? null, docKind: s.gap.docKind ?? null, other: s.gap.other ?? null } : null,
+      })),
+    })),
+  };
+  claude.reply = reply(answer);
+  expect(await ask(target.id, "improve_clarity")).toMatchObject({ ok: true });
+  await work();
+  const edit = (await versions(target.id)).at(-1)!;
+  expect(edit).toMatchObject({ action: "improve_clarity", author_kind: "model", parent_version_id: flagged.id, dropped: 0 });
+  const kept = (edit.body as Stored).paragraphs.flatMap((p) => p.sentences);
+  expect(kept.map((s) => s.text)).toContain("This section sets out the proposed work and why it matters.");
+  const again = kept.find((s) => s.text === untraced.text)!;
+  expect(edit.flags).toContainEqual(expect.objectContaining({ sentenceId: again.id, rule: "number_untraced" }));
+  expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ current_version_id: edit.id, write_error: null, write_error_reason: null });
 });
