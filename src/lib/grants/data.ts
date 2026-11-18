@@ -5,11 +5,14 @@ import { contactName } from "@/lib/contacts/phone";
 import { allRows, one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
+import { computePatterns } from "./awards/patterns";
 import { chunked } from "./bulk";
-import { loadMonthCosts } from "./costs";
+import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
+import { type AiUseRule, strictest } from "./research/ai-rule";
+import { citableAs } from "./research/rule-quote";
 import type { RetentionRow } from "./retention";
 import { ENDED_STAGES } from "./status";
 
@@ -549,13 +552,15 @@ const keySet = (value: string | undefined) => (value?.trim() ?? "") !== "";
 // admins only: the page checks the role before calling this, and grant_sources and grant_failed_jobs refuse anyone else. `operator`: the
 // caller owns the platform's own agency (public.is_platform_owner(), as Agency HQ's System health), the one person who can take the setup
 // steps (ruling T24-d); every other owner or admin sees no setup.
-export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number) {
+// `isAdmin`: whether the caller is an owner or admin of the client's agency; with false no cost row is read or returned (Phase 3 Task 21, spec §14).
+export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number, isAdmin: boolean) {
   const keys: Readonly<Record<string, boolean>> = {
     grants_gov: keySet(process.env.SIMPLER_GRANTS_API_KEY),
     sam_listings: keySet(process.env.SAM_API_KEY),
     // shortcut: FAC_API_KEY is not read (always "Not set") while no connector uses it (spec §20 item 4); read it here with its connector
   };
-  const [sources, counts, failedJobs, costs, workspaces, policy, operator] = await Promise.all([
+  const onlyAdmin = <T,>(load: () => Promise<T[]>): Promise<T[]> => (isAdmin ? load() : Promise.resolve([]));
+  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator] = await Promise.all([
     supabase
       .from("grant_sources")
       .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note")
@@ -563,7 +568,8 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
       .then((r) => rows(r, "load the grant sources")),
     supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
     supabase.rpc("grant_failed_jobs", { p_client_id: clientId }).then((r) => rows(r, "load the failed grant jobs")),
-    loadMonthCosts(supabase, clientId),
+    onlyAdmin(() => loadMonthCosts(supabase, clientId)),
+    onlyAdmin(() => loadResearchCosts(supabase, clientId, monthKey(new Date()))),
     loadWorkspaceNames(supabase, clientId),
     loadUnscannedPolicy(supabase, agencyId),
     supabase.rpc("is_platform_owner").then(({ data, error }) => {
@@ -584,6 +590,7 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     })),
     failedJobs: failedJobs as FailedJobRow[], // finished_at and last_error_code: null for a job that never ran (the generated types say string)
     costs: costs.map((c) => ({ ...c, company: company.get(c.workspaceId) ?? "" })),
+    workflowCosts,
     policy,
     operator,
   };
@@ -603,6 +610,7 @@ export type KnowledgeItemView = {
   mirrorUrl: string | null;
   summaryNote: string | null;
   licenceStatus: string;
+  licenceScope: string[] | null; // an open licence with none is link only (neverFetched)
   reviewed: boolean;
   revoked: boolean;
   expired: boolean;
@@ -617,7 +625,7 @@ export type KnowledgeItemView = {
 export const KNOWLEDGE_LIST_MAX = 100;
 
 const KNOWLEDGE_COLUMNS =
-  "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)";
+  "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_scope, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)";
 
 // Spec §16.1: the client's agency's items and the shared ones (fix round 1, M-7: never another agency of the caller's; row-level security
 // as well), those without a licence check first, then the newest reviewed, then the excluded ones (M-9: nobody acts on them), at most
@@ -645,7 +653,7 @@ export async function loadKnowledgeView(supabase: Supabase, agencyId: number, to
   return {
     items: found.items.map((i): KnowledgeItemView => ({
       id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, scope: i.scope, funder: one(i.funder)?.name ?? null, publisher: i.publisher,
-      sourceUrl: i.source_url, mirrorUrl: i.mirror_url, summaryNote: i.summary_note, licenceStatus: i.licence_status, reviewed: i.reviewed_at !== null,
+      sourceUrl: i.source_url, mirrorUrl: i.mirror_url, summaryNote: i.summary_note, licenceStatus: i.licence_status, licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null,
       revoked: i.revoked_at !== null, expired: i.licence_expires_on !== null && i.licence_expires_on < today, supersededBy: one(i.replacement)?.title ?? null,
       ownerAgencyId: i.owner_agency_id, retrievedAt: one(i.version)?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code,
       dataOrigin: i.data_origin,
@@ -654,4 +662,202 @@ export async function loadKnowledgeView(supabase: Supabase, agencyId: number, to
     funders,
     operator,
   };
+}
+
+// ---------------------------------------------------------------- Phase 3 Task 16: the Funder research page and the AI rules
+
+export type AiRuleView = {
+  id: number;
+  level: "funder" | "grant"; // a funder-level rule binds every grant of the funder and of the bodies under it; a grant-level one, this agency's work
+  funderId: number | null; // a funder-level rule's funder
+  funder: string | null;
+  rule: AiUseRule;
+  quote: string | null; // none for a rule from a link-only document (Gate 3A I-1)
+  attested: boolean; // from a link-only document: the recorder confirmed the quote, no code checked it
+  sourceUrl: string;
+  disclosureText: string | null;
+  recordedAt: string;
+  approvedAt: string | null;
+};
+const RULE_COLUMNS = "id, funder_id, rule, quote, attested, source_url, disclosure_text, recorded_at, approved_at, funder:grant_funders(name)";
+type RuleRow = {
+  id: number; funder_id: number | null; rule: string; quote: string | null; attested: boolean; source_url: string; disclosure_text: string | null; recorded_at: string;
+  approved_at: string | null; funder: { name: string } | { name: string }[] | null;
+};
+const ruleView = (r: RuleRow): AiRuleView => ({
+  id: r.id, level: r.funder_id === null ? "grant" : "funder", funderId: r.funder_id, funder: one(r.funder)?.name ?? null, rule: r.rule as AiUseRule, quote: r.quote, attested: r.attested,
+  sourceUrl: r.source_url, disclosureText: r.disclosure_text, recordedAt: r.recorded_at, approvedAt: r.approved_at,
+});
+
+// The AI rules that bind one grant for one agency (spec §4.4.1, §8.4): every funder-level rule of its funder and the funders above it, and the
+// agency's own grant-level rules (the gate's own filter, written here too, so a member of two agencies never sees the other's), none replaced;
+// those in force (approved) and those waiting, newest first, and the strictest in force (rule check is the table's own list). Display only:
+// grant_ai_drafting_scope decides.
+export async function loadAiRules(supabase: Supabase, opportunityId: number, agencyId: number, funderChain: readonly number[]) {
+  const targets = [`and(opportunity_id.eq.${opportunityId},owner_agency_id.eq.${agencyId})`, ...(funderChain.length > 0 ? [`funder_id.in.(${funderChain.join(",")})`] : [])];
+  const found = rows(
+    await supabase.from("grant_ai_use_rules").select(RULE_COLUMNS).is("superseded_at", null).or(targets.join(","))
+      .order("recorded_at", { ascending: false }).order("id", { ascending: false }).limit(100),
+    "load the AI rules",
+  ).map((r) => ruleView(r as RuleRow));
+  const inForce = found.filter((r) => r.approvedAt !== null);
+  return { inForce, waiting: found.filter((r) => r.approvedAt === null), effective: strictest(inForce.map((r) => r.rule)) };
+}
+
+// The grant's funder and every funder above it, nearest first (none when no funder code maps it); grant_funder_of and grant_funder_chain read
+// what the caller reads.
+async function funderChainOf(supabase: Supabase, opportunityId: number): Promise<number[]> {
+  const { data: funderId, error } = await supabase.rpc("grant_funder_of", { p_opportunity_id: opportunityId });
+  if (error) throw new Error(`Could not read the grant's funder (database error ${error.code ?? "unknown"})`);
+  if (!funderId) return [];
+  const { data: chain, error: chainError } = await supabase.rpc("grant_funder_chain", { p_funder_id: funderId });
+  if (chainError) throw new Error(`Could not read the funder's parents (database error ${chainError.code ?? "unknown"})`);
+  return chain ?? [];
+}
+
+// "Rule on AI-written text" on a grant's page (spec §15.10: the rule shows there too), for the client's agency.
+export async function loadGrantAiRule(supabase: Supabase, opportunityId: number, agencyId: number) {
+  return (await loadAiRules(supabase, opportunityId, agencyId, await funderChainOf(supabase, opportunityId))).effective;
+}
+
+export type ResearchSource = {
+  id: number;
+  title: string;
+  versionLabel: string | null;
+  docType: string;
+  funderLevel: boolean; // the funder's own document, not this grant's
+  sourceUrl: string;
+  licenceStatus: string;
+  licenceScope: string[] | null; // an open licence with none is link only (neverFetched)
+  reviewed: boolean;
+  retrievedAt: string | null; // the current version's
+  lastCheckedAt: string | null;
+  lastCheckCode: string | null;
+  dataOrigin: string;
+  citable: "text" | "link_only" | null; // what an AI rule may cite it for: its stored text, a quote its recorder confirms (link only), or nothing yet
+};
+export type AwardRow = {
+  id: number;
+  recipient: string | null;
+  title: string | null;
+  amountCents: number | null;
+  fiscalYear: number | null;
+  state: string | null;
+  classes: string[];
+  officialUrl: string;
+  retrievedAt: string;
+  dataOrigin: string;
+  enrichedFrom: string[];
+};
+export type AwardGroup = { level: "exact" | "program"; total: number; rows: AwardRow[] };
+
+/** Award rows shown per match level, newest first; the count says how many there are. */
+export const AWARDS_SHOWN = 20;
+const AWARD_COLUMNS = "id, recipient_name, title, amount_obligated_cents, fiscal_year, recipient_state, recipient_classes, official_url, retrieved_at, data_origin, enriched_from";
+const SOURCE_COLUMNS =
+  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored)";
+type SourceRow = {
+  id: number; title: string; version_label: string | null; doc_type: string; scope: string; funder_id: number | null; source_url: string | null; licence_status: string;
+  licence_scope: string[] | null; licence_expires_on: string | null; reviewed_at: string | null; revoked_at: string | null; superseded_by: number | null; evidence_label: string; last_checked_at: string | null; last_check_code: string | null;
+  data_origin: string; version: { retrieved_at: string; text_stored: boolean } | { retrieved_at: string; text_stored: boolean }[] | null;
+};
+// what a rule may cite it for: citableAs, the writer's own rule (fix round 1, M1: never a document whose licence forbids quoting)
+const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10)): ResearchSource => {
+  const version = one(i.version);
+  return {
+    id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, funderLevel: i.scope !== "program", sourceUrl: i.source_url ?? "", licenceStatus: i.licence_status,
+    licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
+    citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today),
+  };
+};
+
+// The Funder research page (spec §9.1, §9.2, §9.4, §16.1), or null when the caller does not read the client or the grant (the house 404):
+//  * the grant (public, or the client's agency's own);
+//  * its award records by match level (each award one row: a link is exact or program, never both), newest first, AWARDS_SHOWN of each with
+//    the count; the patterns computePatterns writes from the numbers SQL computed over every linked award (none under PATTERN_MIN_AWARDS);
+//    "as of" the oldest finished pass of its listings (grant_award_pattern_numbers' own as_of); USAspending failing, with its last success
+//    (grant_source_state: those two values only, for every member, staff included: fix round 1, M2);
+//  * the documents read: the grant's own and its funders' (shared or the agency's), each with its licence, retrieval and last check;
+//  * the AI rules that bind it for the agency (loadAiRules); whether the caller is the platform owner; whether SAM.gov's key is set.
+export async function loadResearchPage(supabase: Supabase, clientId: number, opportunityId: number) {
+  const client = row(await supabase.from("clients").select("agency_id").eq("id", clientId).maybeSingle(), "load the client");
+  if (!client) return null;
+  const agencyId = client.agency_id;
+  const mine = `owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`;
+  const grant = row(
+    await supabase.from("grant_opportunities").select("id, title, funder_name, opportunity_number, assistance_listings, data_origin, source_key")
+      .eq("id", opportunityId).or(mine).maybeSingle(),
+    "load the grant",
+  );
+  if (!grant) return null;
+  const chain = await funderChainOf(supabase, grant.id);
+  const awardsAt = (level: "exact" | "program") =>
+    supabase.from("grant_awards").select(`${AWARD_COLUMNS}, grant_award_links!inner(match_level)`, { count: "exact" })
+      .eq("grant_award_links.opportunity_id", grant.id).eq("grant_award_links.match_level", level)
+      .order("award_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(AWARDS_SHOWN)
+      .then((r): AwardGroup => ({
+        level,
+        total: r.count ?? 0,
+        rows: rows(r, "load the award records").map((a) => ({
+          id: a.id, recipient: a.recipient_name, title: a.title, amountCents: a.amount_obligated_cents, fiscalYear: a.fiscal_year, state: a.recipient_state,
+          classes: a.recipient_classes, officialUrl: a.official_url, retrievedAt: a.retrieved_at, dataOrigin: a.data_origin, enrichedFrom: a.enriched_from,
+        })),
+      }));
+  const [exact, program, patterns, listings, usaspending, sources, rules, operator] = await Promise.all([
+    awardsAt("exact"),
+    awardsAt("program"),
+    computePatterns(supabase, grant.id),
+    grant.assistance_listings.length > 0
+      ? supabase.from("grant_award_listings").select("listing, detail_done_at").in("listing", grant.assistance_listings).then((r) => rows(r, "load the award listings"))
+      : [],
+    supabase.rpc("grant_source_state", { p_key: "usaspending" }).maybeSingle().then((r) => row(r, "load the award source's state")),
+    supabase.from("grant_knowledge_items").select(SOURCE_COLUMNS).not("source_url", "is", null).or(mine)
+      .or([`opportunity_id.eq.${grant.id}`, ...(chain.length > 0 ? [`and(scope.eq.funder,funder_id.in.(${chain.join(",")}))`] : [])].join(","))
+      .order("scope", { ascending: false }).order("id").limit(100)
+      .then((r) => rows(r, "load the documents read").map((i) => sourceView(i as SourceRow))),
+    loadAiRules(supabase, grant.id, agencyId, chain),
+    supabase.rpc("is_platform_owner").then(({ data, error }) => {
+      if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);
+      return data === true;
+    }),
+  ]);
+  const done = listings.flatMap((l) => (l.detail_done_at ? [l.detail_done_at] : [])).sort();
+  return {
+    agencyId,
+    grant,
+    awards: {
+      exact, program, m: exact.total + program.total, patterns, asOf: done[0] ?? null,
+      failing: usaspending?.status === "failing" ? { since: usaspending.last_success_at } : null,
+    },
+    sources,
+    rules,
+    operator,
+    samKey: keySet(process.env.SAM_API_KEY),
+  };
+}
+
+// The Sources page (spec §16.1): every funder-level AI rule (any agency member reads them; none replaced), newest first; and, for the platform
+// owner's form, the funders with the funders above each one, and the shared documents a funder-level rule may cite (global or funder scope,
+// naming a funder: private.grant_ai_rule_cite's own rule), with what each may be cited for.
+export async function loadFunderAiRules(supabase: Supabase) {
+  const [rules, funders, documents] = await Promise.all([
+    supabase.from("grant_ai_use_rules").select(RULE_COLUMNS).not("funder_id", "is", null).is("superseded_at", null)
+      .order("recorded_at", { ascending: false }).order("id", { ascending: false }).limit(200)
+      .then((r) => rows(r, "load the funders' AI rules").map((x) => ruleView(x as RuleRow))),
+    supabase.from("grant_funders").select("id, name, parent_funder_id").order("name").order("id").then((r) => rows(r, "load the funders")),
+    supabase.from("grant_knowledge_items").select(SOURCE_COLUMNS).is("owner_agency_id", null).is("opportunity_id", null).in("scope", ["global", "funder"])
+      .not("funder_id", "is", null).not("source_url", "is", null).order("title").order("id").limit(500)
+      .then((r) => rows(r, "load the funders' documents").flatMap((i) => {
+        const view = sourceView(i as SourceRow);
+        return view.citable && i.funder_id !== null ? [{ id: view.id, title: view.title, funderId: i.funder_id, linkOnly: view.citable === "link_only" }] : [];
+      })),
+  ]);
+  const parent = new Map(funders.map((f) => [f.id, f.parent_funder_id]));
+  // the funder and those above it (grant_funder_chain's walk; the cycle trigger keeps it finite, the bound guards it anyway)
+  const chainOf = (id: number) => {
+    const chain: number[] = [];
+    for (let at: number | null | undefined = id; at != null && chain.length < 20 && !chain.includes(at); at = parent.get(at)) chain.push(at);
+    return chain;
+  };
+  return { rules, funders: funders.map((f) => ({ id: f.id, name: f.name, chain: chainOf(f.id) })), documents };
 }

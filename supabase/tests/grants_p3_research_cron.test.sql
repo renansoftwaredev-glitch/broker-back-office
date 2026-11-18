@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(50);
+select plan(51);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -36,7 +36,10 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name, pack_key)
   select a.id, v.n, 'funding' from agencies a join (values ('agency-a', 'C1'), ('agency-a', 'C2'), ('agency-b', 'CB')) v (a, n) on v.a = a.name;
 insert into companies (client_id, name) select c.id, v.n from clients c join (values ('C1', 'k1'), ('C1', 'k3'), ('C2', 'k2'), ('CB', 'kb')) v (c, n) on v.c = c.name;
-update grant_sources set approved_at = null, approved_by = null where key in ('usaspending', 'official_documents');
+-- Gate 3A M-4: the award writers check their source's approval, so USAspending and NIH RePORTER are approved while the fixtures are written;
+-- USAspending is unapproved again before the first daily run below
+update grant_sources set approved_at = null, approved_by = null where key = 'official_documents';
+update grant_sources set approved_at = now(), approved_by = gen_random_uuid() where key in ('usaspending', 'nih_reporter');
 insert into grant_workspaces (client_id, company_id) select client_id, id from companies;
 create temp table ids (name text, id bigint);
 grant select, insert on ids to authenticated, service_role;
@@ -204,9 +207,15 @@ select pg_temp.item('global-other', 'global', 'other');                  -- a sh
 select pg_temp.item('g-due', 'global', 'regulation');                    -- reviewed, its next check passed (T13-b)
 select pg_temp.item('g-link', 'global', 'regulation', 'link_only');      -- reviewed, link only, its next check passed
 select pg_temp.item('f-later', 'funder', 'policy_guide');                -- reviewed, its next check still ahead
-update grant_knowledge_items set reviewed_by = gen_random_uuid(), reviewed_at = now() where id in (pg_temp.id('g-due'), pg_temp.id('g-link'), pg_temp.id('f-later'));
+-- Gate 3A M-2: an open licence that allows nothing (no scope, or an empty one) is link only, so neither branch fetches it
+select pg_temp.item('open-null', 'program', 'nofo', 'open_licence');
+select pg_temp.item('open-empty', 'program', 'nofo', 'open_licence');
+select pg_temp.item('g-open-empty', 'global', 'regulation', 'open_licence'); -- reviewed, its next check passed
+update grant_knowledge_items set licence_scope = '{}' where id in (pg_temp.id('open-empty'), pg_temp.id('g-open-empty'));
+update grant_knowledge_items set reviewed_by = gen_random_uuid(), reviewed_at = now()
+  where id in (pg_temp.id('g-due'), pg_temp.id('g-link'), pg_temp.id('f-later'), pg_temp.id('g-open-empty'));
 update grant_knowledge_items set last_checked_at = now() - interval '200 days', last_check_code = 'ok', next_check_at = now() - interval '1 day'
-  where id in (pg_temp.id('g-due'), pg_temp.id('g-link'));
+  where id in (pg_temp.id('g-due'), pg_temp.id('g-link'), pg_temp.id('g-open-empty'));
 update grant_knowledge_items set last_checked_at = now() - interval '10 days', last_check_code = 'ok', next_check_at = now() + interval '80 days'
   where id = pg_temp.id('f-later');
 update grant_knowledge_items set last_checked_at = now(), last_check_code = 'ok', next_check_at = now() + interval '7 days' where id = pg_temp.id('fresh');
@@ -252,6 +261,7 @@ select pg_temp.stored('lic-ok');
 -- ---------------------------------------------------------------- the daily research run
 
 select is((select schedule from cron.job where jobname = 'grants-research-daily'), '0 8 * * *', 'the research run is scheduled daily at 08:00 UTC');
+update grant_sources set approved_at = null, approved_by = null where key = 'usaspending';
 delete from grant_jobs;
 select private.grant_research_daily();
 select is((select count(*)::int from grant_jobs), 0, 'nothing is queued while neither source is approved (I-1)');
@@ -276,6 +286,9 @@ select is((select client_id from grant_jobs where dedupe_key = 'fetch_doc:' || p
   'a shared item past its next check is fetched with no client (T13-b)');
 select ok(not exists (select 1 from grant_jobs where dedupe_key in ('fetch_doc:' || pg_temp.id('g-link'), 'fetch_doc:' || pg_temp.id('f-later'))),
   'never a link-only shared item, nor one whose next check is still ahead');
+select ok(not exists (select 1 from grant_jobs where dedupe_key in ('fetch_doc:' || pg_temp.id('open-null'), 'fetch_doc:' || pg_temp.id('open-empty'),
+                                                                     'fetch_doc:' || pg_temp.id('g-open-empty'))),
+  'M-2: never an open licence that allows nothing, a grant''s own (no scope or an empty one) or a shared one');
 select is(pg_temp.queued('sync_awards'), array['sync_awards:97.301:list:0 C2', 'sync_awards:97.302:list:0 C2'],
   'one award sync per listing never read or read over 30 days ago, charged to the client of the oldest open application');
 select is((select array_agg(payload order by dedupe_key) from grant_jobs where kind = 'sync_awards'),

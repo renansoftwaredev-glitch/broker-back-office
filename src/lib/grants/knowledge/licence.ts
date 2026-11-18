@@ -83,9 +83,11 @@ export function freshnessDays(docType: string, pursued: boolean, scope?: string)
 // link and our note only, so the fetch job ends on it without a request, a licence check that leaves it link only queues none, and Check again
 // is neither offered nor taken for it. Task 9 fix round 1 (ruling T9-e, spec §7.3): nor is a sample application, whatever its licence says
 // (grant_knowledge_item_review keeps one link only; the job is given the document type as well). Task 13b: every caller passes the item's
-// document type (null only where there is no item, as for the search's licence filter).
-export const neverFetched = (licenceStatus: string, docType: string | null): boolean =>
-  licenceStatus === "link_only" || licenceStatus === "excluded" || docType === "sample_application";
+// document type (null only where there is no item, as for the search's licence filter). Gate 3A M-2 (spec §7.2): an open licence that allows
+// nothing (no commercial use or derivatives, which the form records as an empty scope) is link only too; grant_knowledge_version_save and
+// both branches of private.grant_research_daily hold the same rule.
+export const neverFetched = (licenceStatus: string, docType: string | null, licenceScope: readonly string[] | null): boolean =>
+  licenceStatus === "link_only" || licenceStatus === "excluded" || docType === "sample_application" || (licenceStatus === "open_licence" && !licenceScope?.length);
 
 export const REVIEW_STATUSES = ["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "link_only", "excluded"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
@@ -108,5 +110,5 @@ export function reviewChoices(item: { host: string | null; docType: string; shar
 }
 
 /** "Check again" (review M-6): a document with an address whose licence check is recorded and in force, and that may be fetched at all. */
-export const mayFetchAgain = (d: { hasUrl: boolean; reviewed: boolean; licenceStatus: string; docType: string; revoked: boolean; expired: boolean }): boolean =>
-  d.hasUrl && d.reviewed && !neverFetched(d.licenceStatus, d.docType) && !d.revoked && !d.expired;
+export const mayFetchAgain = (d: { hasUrl: boolean; reviewed: boolean; licenceStatus: string; licenceScope: readonly string[] | null; docType: string; revoked: boolean; expired: boolean }): boolean =>
+  d.hasUrl && d.reviewed && !neverFetched(d.licenceStatus, d.docType, d.licenceScope) && !d.revoked && !d.expired;

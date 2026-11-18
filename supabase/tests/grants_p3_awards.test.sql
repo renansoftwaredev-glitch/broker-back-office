@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(103);
+select plan(115);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -59,6 +59,8 @@ insert into grant_opportunities (source_key, source_id, owner_agency_id, data_or
   from agencies where name = 'agency-a';
 -- the agency name maps to HHS, so the NIH award below shows the sub-agency is tried first
 select public.grant_funder_code_set('usaspending', 'Department of Health and Human Services', pg_temp.f('us:hhs'));
+-- Gate 3A M-4: each award writer needs its source approved (refused while not: the end of this file)
+update grant_sources set approved_at = now(), approved_by = gen_random_uuid() where key in ('usaspending', 'nih_reporter', 'nsf_awards');
 
 -- ---------------------------------------------------------------- T10-a: the opportunity number, normalized as Task 11's normalizeOpportunityNumber
 
@@ -363,6 +365,71 @@ select is((select array_agg(o.source_id || ' ' || a.source_id || ' ' || l.match_
 set local role service_role;
 select is(public.grant_award_links_rebuild(pg_temp.g('p3a-private')), 0, 'a rebuild applies the same rule: the private grant''s exact link stays gone');
 reset role;
+
+-- ---------------------------------------------------------------- Gate 3A M-4: each writer checks its own source's approval (GR029)
+
+update grant_sources set approved_at = null, approved_by = null where key in ('usaspending', 'nih_reporter', 'nsf_awards');
+set local role service_role;
+select throws_ok($$select * from public.grant_award_upsert('{"source_id": "ASST_G3A_1", "award_number": "G3A1", "official_url": "https://www.usaspending.gov/award/G3A1",
+  "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb)$$, 'GR029', null,
+  'M-4: grant_award_upsert refuses a USAspending award while USAspending is not approved');
+select throws_ok($$select * from public.grant_award_upsert('{"source_id": "ASST_NON_4", "detail": true, "opportunity_number": "NSF 24-580"}'::jsonb)$$, 'GR029', null,
+  'M-4: and its detail call');
+select throws_ok($$select pg_temp.done('47.084', false, now() - interval '1 minute')$$, 'GR029', null,
+  'M-4: grant_award_listing_done refuses while USAspending is not approved');
+reset role;
+update grant_sources set approved_at = now(), approved_by = gen_random_uuid() where key in ('usaspending', 'nsf_awards');
+set local role service_role;
+select throws_ok($$select public.grant_award_enrich('{"award_number": "R01AI000001", "source": "nih_reporter", "data_origin": "live", "activity_code": "R01"}'::jsonb)$$,
+  'GR029', null, 'M-4: grant_award_enrich refuses an NIH RePORTER addition while NIH RePORTER is not approved, whatever else is');
+select lives_ok($$select public.grant_award_enrich('{"award_number": "2400004", "source": "nsf_awards", "data_origin": "live", "program_element": "1610"}'::jsonb)$$,
+  'M-4: and takes an NSF Award Search addition once NSF Award Search is approved (each addition checks its own source)');
+reset role;
+update grant_sources set approved_at = null, approved_by = null where key = 'nsf_awards';
+set local role service_role;
+select throws_ok($$select public.grant_award_enrich('{"award_number": "2400004", "source": "nsf_awards", "data_origin": "live", "program_element": "1610"}'::jsonb)$$,
+  'GR029', null, 'M-4: an NSF Award Search addition is refused while NSF Award Search is not approved');
+reset role;
+-- a seed's fixture award comes from no source, so it is written while USAspending is not approved (the seed runs before any approval)
+update grant_sources set approved_at = null, approved_by = null where key = 'usaspending';
+select set_config('app.grants_seed', 'on', true);
+select lives_ok($$select * from public.grant_award_upsert('{"source_id": "fixture-g3a-1", "award_number": "G3AF1", "official_url": "https://example.org/test-data/awards/g3a",
+  "data_origin": "fixture", "retrieved_from": "scripts/seed-grants-fixtures.ts"}'::jsonb)$$,
+  'M-4: a seed''s fixture award is written while USAspending is not approved (it comes from no source)');
+-- Task 18a fix round 1 (review Minor 5): the seed's other fixture writes, each while its source is not approved
+select lives_ok($$select * from public.grant_award_upsert('{"source_id": "fixture-g3a-1", "detail": true, "recipient_classes": ["nonprofit"]}'::jsonb)$$,
+  'M-4: its detail call too (the stored row is a fixture)');
+select lives_ok($$select public.grant_award_enrich('{"award_number": "G3AF1", "source": "nih_reporter", "data_origin": "fixture", "activity_code": "R01"}'::jsonb)$$,
+  'M-4: a fixture addition while NIH RePORTER is not approved');
+select lives_ok($$select pg_temp.done('47.999', false, now() - interval '1 minute', 'fixture')$$,
+  'M-4: and a fixture listing row while USAspending is not approved');
+select set_config('app.grants_seed', 'off', true);
+
+-- ---------------------------------------------------------------- Task 18a fix round 1 (ruling T18a-a): test data links only to test data
+
+-- On listing 47.555, a live grant and a fixture grant (the seed's), a live award and a fixture award, all of NSF: a fixture award links only
+-- to a fixture grant, and any other award never to a fixture grant, so the seed's awards never feed a live grant's patterns
+update grant_sources set approved_at = now(), approved_by = gen_random_uuid() where key = 'usaspending';
+select public.grant_opportunity_upsert('{"source_key": "grants_gov", "source_id": "p3a-g3a-live", "data_origin": "live", "retrieved_from": "https://api.grants.gov",
+  "title": "A live grant on 47.555", "funder_code": "NSF", "assistance_listings": ["47.555"], "official_url": "https://grants.gov/search-results-detail/555",
+  "source_status": "posted"}'::jsonb);
+select public.grant_award_upsert('{"source_id": "ASST_G3A_555", "award_number": "G3A555", "awarding_agency": "National Science Foundation",
+  "assistance_listings": ["47.555"], "official_url": "https://www.usaspending.gov/award/G3A555", "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb);
+select set_config('app.grants_seed', 'on', true);
+select public.grant_opportunity_upsert('{"source_key": "grants_gov", "source_id": "fixture-g3a-555", "data_origin": "fixture", "retrieved_from": "scripts/seed-grants-fixtures.ts",
+  "title": "A fixture grant on 47.555", "funder_code": "NSF", "assistance_listings": ["47.555"], "official_url": "https://grants.gov/search-results-detail/fixture-555",
+  "source_status": "posted"}'::jsonb);
+select public.grant_award_upsert('{"source_id": "fixture-g3a-award-555", "award_number": "G3AF555", "awarding_agency": "National Science Foundation",
+  "assistance_listings": ["47.555"], "official_url": "https://example.org/test-data/awards/g3a-555", "data_origin": "fixture",
+  "retrieved_from": "scripts/seed-grants-fixtures.ts"}'::jsonb);
+select set_config('app.grants_seed', 'off', true);
+select pg_temp.done('47.555', false, now() - interval '1 minute');
+select is((select array_agg(a.source_id order by a.source_id) from grant_award_links l join grant_awards a on a.id = l.award_id
+           where l.opportunity_id = pg_temp.g('p3a-g3a-live')), array['ASST_G3A_555'],
+  'fix round 1: a live grant links the live award on its listing and never the fixture one');
+select is((select array_agg(a.source_id order by a.source_id) from grant_award_links l join grant_awards a on a.id = l.award_id
+           where l.opportunity_id = pg_temp.g('fixture-g3a-555')), array['fixture-g3a-award-555'],
+  'fix round 1: a fixture grant links only the fixture award on its listing');
 
 select * from finish();
 rollback;

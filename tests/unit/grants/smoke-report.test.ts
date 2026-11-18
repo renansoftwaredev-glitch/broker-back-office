@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, deleteSql, fieldCoverage, keyOf, opportunityFields, ownJobs, refusedOverrides,
-  renderReport, secretValues, superuserDelete, writtenRows, type Run, type SyncRow,
+  allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, createdFunders, deleteSql, fieldCoverage, funderDeleteSql, funderOutcomes,
+  keyedSourceRows, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport, secretValues, superuserDelete, writtenRows, type Run, type SourceRow, type SyncRow,
 } from "../../../scripts/grants-smoke";
 
 // Grant intelligence Task 26 (spec §13.1; R5, F4): the smoke run's pure parts. The live run itself is never part of a test.
@@ -35,6 +35,9 @@ describe("the guards", () => {
     "https://api.simpler.grants.gov/v1/opportunities/357305",
     "https://api.sam.gov/assistance-listings/v1/search?pageSize=10&status=Active",
     "https://sam.gov/fal/0123456789abcdef0123456789abcdef/view",
+    "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+    "https://api.reporter.nih.gov/v2/projects/search",
+    "https://api.nsf.gov/services/v1/awards.json?id=2550729",
     `${LOCAL}/rest/v1/grant_opportunities?select=source_id`,
   ])("allows %s", (url) => {
     expect(allowedRequest(url, LOCAL)).toBe(true);
@@ -49,6 +52,9 @@ describe("the guards", () => {
     "https://grants.gov/search-results-detail/abc",
     "https://api.simpler.grants.gov/v1/opportunities/357305/attachments",
     "https://sam.gov/api/prod/fh/v1/programs",
+    "https://api.usaspending.gov/api/v2/awards/ASST_NON_R41AI188982_075/download/",
+    "https://api.reporter.nih.gov/v2/projects/export",
+    "https://api.nsf.gov/services/v1/awards/2550729/projectoutcomes.json",
     "https://example.org/test-data/grants/fixture-grant-1", // a fixture's page
     "http://127.0.0.1:58322/", // the database port, not the API
     "not a url",
@@ -198,6 +204,55 @@ describe("what the run removes afterwards (ruling T26-a)", () => {
   });
 });
 
+// Gate 3A (the Task 17 run left us:hhs-ophs behind): the funders the sync's seedFunders created are the run's rows too
+describe("the funders the run's sync created", () => {
+  // each Grants.gov code the page named, and whether a funder had it before the page wrote
+  const codes = new Map([["HHS-OPHS", false], ["HHS", true], ["DOE-OCED", false]]);
+
+  it("are the funders of a code that was new, made after the run started; never one that was already there", () => {
+    expect(createdFunders(codes, 852, [
+      { code: "HHS-OPHS", funder_id: 853, funder_key: "us:hhs-ophs" },
+      { code: "HHS", funder_id: 2, funder_key: "us:hhs" }, // its code was there before the page wrote
+      { code: "DOE-OCED", funder_id: 41, funder_key: "us:doe-oced" }, // a new code on a funder that was already there (its key matched)
+      { code: "NSF-NEW", funder_id: 860, funder_key: "us:nsf-new" }, // a code the page never named
+    ])).toEqual([{ id: 853, funder_key: "us:hhs-ophs" }]);
+    expect(createdFunders(new Map(), 852, [])).toEqual([]);
+  });
+
+  it("deletes them with their codes, as one statement, and only those nothing else refers to", () => {
+    expect(funderDeleteSql([853, 854])).toBe(
+      "with held as (select f.id from public.grant_funders f where f.id = any('{853,854}'::bigint[]) and ("
+      + "exists (select 1 from public.grant_knowledge_items i where i.funder_id = f.id) or exists (select 1 from public.grant_awards a where a.funder_id = f.id) "
+      + "or exists (select 1 from public.grant_ai_use_rules r where r.funder_id = f.id) "
+      + "or exists (select 1 from public.grant_funder_codes c where c.funder_id = f.id and c.source_key <> 'grants_gov') "
+      + "or exists (select 1 from public.grant_funders c where c.parent_funder_id = f.id and c.id <> all('{853,854}'::bigint[])))), "
+      + "gone as (select f.id from public.grant_funders f where f.id = any('{853,854}'::bigint[]) and f.id not in (select id from held) "
+      + "and not exists (select 1 from public.grant_funders c join held h on h.id = c.id where c.parent_funder_id = f.id)), "
+      + "codes as (delete from public.grant_funder_codes c where c.funder_id in (select id from gone)) "
+      + "delete from public.grant_funders f where f.id in (select id from gone);",
+    );
+    expect(() => funderDeleteSql([])).toThrow(RangeError);
+    expect(() => funderDeleteSql([1.5])).toThrow(RangeError);
+  });
+
+  // Task 18a fix round 1 (review Minor 4): "another record refers to it" only when a reference was found; a funder still there without one
+  // was not deleted, which the check counts as a failure
+  it("are listed under Rows this run wrote, each with what became of it, and a reference is claimed only when one was found", () => {
+    const created = [{ id: 853, funder_key: "us:hhs-ophs" }, { id: 854, funder_key: "us:doe-new" }, { id: 855, funder_key: "us:doe-odd" }];
+    expect(funderOutcomes(created, new Set([854, 855]), new Set([854]))).toEqual([
+      { source_id: "funder us:hhs-ophs", before: null, outcome: "deleted, with its funder codes" },
+      { source_id: "funder us:doe-new", before: null, outcome: "kept: another record refers to it" },
+      { source_id: "funder us:doe-odd", before: null, outcome: "not deleted" },
+    ]);
+    const run: Run = { date: "2026-11-17", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, sources: [],
+      cleanup: funderOutcomes(created, new Set([854, 855]), new Set([854])) };
+    const report = renderReport(run);
+    expect(report).toContain("| funder us:hhs-ophs | none (new) | deleted, with its funder codes |");
+    expect(report).toContain("| funder us:doe-new | none (new) | kept: another record refers to it |");
+    expect(report).toContain("| funder us:doe-odd | none (new) | not deleted |");
+  });
+});
+
 describe("the report", () => {
   const run: Run = {
     date: "2026-11-15",
@@ -213,6 +268,11 @@ describe("the report", () => {
     coverage: [
       { id: "103313", from: "fetchOpportunity", present: ["title", "close_date"], missing: ["award_floor_cents"] },
       { id: "357305", from: "search2 hit", present: ["title"], missing: [] },
+    ],
+    sources: [
+      { source: "usaspending", endpoint: "https://api.usaspending.gov/api/v2/search/spending_by_award/", at: "2026-11-15T12:01:00.000Z", status: 200, present: ["source_id", "award_number"], missing: ["title"], result: "pass", detail: "100 records, 0 skipped" },
+      { source: "nsf_awards", endpoint: "https://api.nsf.gov/services/v1/awards.json", at: "2026-11-15T12:01:02.000Z", status: 200, present: ["program_element"], missing: ["amount_total_cents"], result: "fail", detail: "no award" },
+      ...keyedSourceRows({ sam: null, simpler: null, fac: null }, []),
     ],
     notes: ["The sync queued page 2; this run removed that job."],
     keep: false,
@@ -246,6 +306,20 @@ describe("the report", () => {
     expect(report).toContain("- The sync queued page 2; this run removed that job.");
   });
 
+  it("writes one row per new source with endpoint, UTC time, fields present and missing, and pass or fail", () => {
+    expect(report).toContain("| usaspending | https://api.usaspending.gov/api/v2/search/spending_by_award/ | 2026-11-15T12:01:00.000Z | 200 | source_id, award_number | title | pass |");
+    expect(report).toContain("| nsf_awards | https://api.nsf.gov/services/v1/awards.json | 2026-11-15T12:01:02.000Z | 200 | program_element | amount_total_cents | FAIL: no award |");
+  });
+
+  it("says not run: key not set for sam_listings, simpler and fac with no key, and writes no key value", () => {
+    for (const source of ["sam_listings", "simpler", "fac"]) expect(report).toContain(`| ${source} | none | none | none | none | none | not run: key not set |`);
+    const rows = keyedSourceRows({ sam: "sam-key-value-123", simpler: "simpler-key-value-456", fac: "fac-key-value-789" }, [{ name: "SAM.gov listing page", result: "pass", detail: "ok" }]);
+    const text = renderReport({ ...run, sources: rows });
+    for (const k of ["sam-key-value-123", "simpler-key-value-456", "fac-key-value-789"]) expect(text).not.toContain(k);
+    expect(rows.map((r: SourceRow) => `${r.source}:${r.result}`)).toEqual(["sam_listings:pass", "simpler:not run", "fac:not run"]);
+    expect(rows[2]!.detail).toBe("no connector yet");
+  });
+
   it("says so when no endpoint was called", () => {
     expect(renderReport({ ...run, calls: [] })).toContain("No endpoint was called.");
   });
@@ -276,14 +350,14 @@ describe("the report", () => {
 describe("the superuser delete", () => {
   it("runs the CLI with --local and the delete, and reports a failure without its message", () => {
     const seen: string[][] = [];
-    superuserDelete([7, 9], (_file, args) => void seen.push([...args]));
+    superuserDelete(deleteSql([7, 9]), (_file, args) => void seen.push([...args]));
     expect(seen).toEqual([["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", deleteSql([7, 9])]]);
     const failing = () => {
       throw Object.assign(new Error("Command failed: postgresql://postgres:postgres@127.0.0.1:58322/postgres refused"), { status: 3 });
     };
-    expect(() => superuserDelete([7], failing)).toThrow("The local superuser delete failed (exit status 3). Nothing else was read from it.");
+    expect(() => superuserDelete(deleteSql([7]), failing)).toThrow("The local superuser delete failed (exit status 3). Nothing else was read from it.");
     try {
-      superuserDelete([7], failing);
+      superuserDelete(funderDeleteSql([7]), failing);
     } catch (error) {
       expect(String(error)).not.toMatch(/postgres|127\.0\.0\.1|refused/);
     }
@@ -293,8 +367,8 @@ describe("the superuser delete", () => {
 // fix wave C (Task 26 review Minor 2): a run whose sync named no row still says the cleanup had nothing to do
 describe("the cleanup", () => {
   it("records a pass, 'no row was named', when the sync page named no id", async () => {
-    const run: Run = { date: "2026-11-15", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, cleanup: [] };
-    await cleanup({ run, touched: new Map(), jobsBefore: 0, nextKey: "", step: "", tap: null, refused: [], onTap: null }, {} as never);
+    const run: Run = { date: "2026-11-15", startedAt: "", finishedAt: "", checks: [], calls: [], coverage: [], notes: [], keep: false, cleanup: [], sources: [] };
+    await cleanup({ run, touched: new Map(), jobsBefore: 0, nextKey: "", step: "", tap: null, refused: [], onTap: null, codes: new Map(), fundersBefore: 0 }, {} as never);
     expect(run.checks).toEqual([{ name: "the run removed the rows it wrote (T26-a)", result: "pass", detail: "no row was named" }]);
   });
 });

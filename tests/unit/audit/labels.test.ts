@@ -73,6 +73,7 @@ const CODES = [
   "grant_source.register", "grant_source.approve", // grants Phase 3 Task 3: the platform owner's source registry
   "grant_knowledge.add", "grant_knowledge.review", "grant_knowledge.exclude", "grant_knowledge.revoke", // grants Phase 3 Task 5: the knowledge store
   "grant_knowledge.playbook_save", "grant_knowledge.unexclude",
+  "grant_ai_rule.record", "grant_ai_rule.approve", "grant_ai_rule.supersede", // grants Phase 3 Task 15: AI-use rules
   // Phase 4 Task 3: grant_writer_input_take
   "grant_writing.input_take",
   // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move

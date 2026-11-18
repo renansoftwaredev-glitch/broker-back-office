@@ -4,9 +4,9 @@ import "server-only";
 // T7-a). Being fetched is not being public domain: the licence comes from
 // autoLicence and grant_knowledge_item_auto. Each hop waits its host's turn, resolves the host once, refuses unless every address is
 // public, and connects only to the checked addresses (Host header and TLS server name the original host); at most 3 redirects, each
-// checked as the first request; a host a manual_only source lists is blocked_terms on any hop, under the .gov and .mil rule too; one 30 s
-// deadline covers the lookups and every hop. The body streams up to 25 MB and is only ever returned as bytes: never executed, never
-// written to disk. Failures are codes, never a URL.
+// checked as the first request and kept on the address's own site (registrableDomain, Gate 3A M-7); a host a manual_only source lists
+// is blocked_terms on any hop, under the .gov and .mil rule too; one 30 s deadline covers the lookups and every hop. The body streams up
+// to 25 MB and is only ever returned as bytes: never executed, never written to disk. Failures are codes, never a URL.
 import dns from "node:dns";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
@@ -42,6 +42,17 @@ export const isPublicAddress = (ip: string): boolean => !isBlockedAddress(ip);
 // Task 13b: every host the licence treats as federal (federalHost: .fed.us too) is allowed, so the two never disagree.
 export const hostAllowed = (host: string, allowedHosts: readonly string[]): boolean =>
   /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(gov|mil)$/.test(host.toLowerCase()) || federalHost(host) || allowedHosts.some((h) => h.toLowerCase() === host.toLowerCase());
+
+/**
+ * The site a host belongs to (its registrable domain), the one a redirect may stay within (Gate 3A M-7): grants.nih.gov and www.nih.gov are
+ * nih.gov, unblock.federalregister.gov is federalregister.gov. shortcut: the last two labels (three under fed.us), the rule for .gov, .mil
+ * and .fed.us; no public suffix list, so a host under a two-part suffix such as co.uk reads as that suffix. Add the list before a source on
+ * such a host is ever allowed.
+ */
+export function registrableDomain(host: string): string {
+  const labels = host.toLowerCase().split(".");
+  return labels.slice(host.toLowerCase().endsWith(".fed.us") ? -3 : -2).join(".");
+}
 
 // private.grant_knowledge_url_ok (migration 20261115000520): an ASCII host name with no empty label or trailing dot, no user info, then
 // printable ASCII. The URL parser keeps a trailing dot and user info, so its href is checked too.
@@ -79,11 +90,13 @@ function refusal(url: URL | null, opts: FetchOptions): string | null {
 export async function fetchOfficial(url: string, opts: FetchOptions): Promise<FetchResult> {
   const base = testBase("GRANT_DOCS_BASE_URL");
   let target = URL.canParse(url) ? new URL(url) : null;
+  const site = target ? registrableDomain(target.hostname) : "";
   const deadline = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     for (let redirects = 0; ; redirects++) {
-      const refused = refusal(target, opts);
+      // Gate 3A M-7: a redirect to another site (a bot check, say) is never saved as the document
+      const refused = refusal(target, opts) ?? (registrableDomain(target!.hostname) === site ? null : "redirect_not_allowed");
       // a source's terms refuse automated reads on any hop; any other refusal of a redirect is redirect_not_allowed
       if (refused === "blocked_terms") return { status: "blocked_terms", code: "blocked_terms" };
       if (refused) return failed(redirects === 0 ? refused : "redirect_not_allowed");

@@ -236,6 +236,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_knowledge.revoke": "Revoked the licence of a knowledge item",
   "grant_knowledge.unexclude": "Took a knowledge item off the excluded list", // Task 5 fix round 1 (M4)
   "grant_knowledge.playbook_save": "Saved a grant playbook",
+  // grants Phase 3 Task 15: the grant_ai_rule_* writers (a funder-level rule's on the platform's own agency)
+  "grant_ai_rule.record": "Recorded a funder's AI-use rule",
+  "grant_ai_rule.approve": "Approved a funder's AI-use rule",
+  "grant_ai_rule.supersede": "Replaced a funder's AI-use rule",
   // Phase 4 Task 3: grant_writer_input_take (written from Task 26, when the take is switched on)
   "grant_writing.input_take": "Took the research for grant writing",
   // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move

@@ -1,14 +1,18 @@
 // Phase 3 Task 8 (spec §7.2, §15.6): the Knowledge page's actions. Each refusal is read by its code; a recorded licence check and Check again
 // queue the item's fetch (fetch_official_document, dedupe fetch_doc:<id>) only after the member's own session wrote or read it.
 import { beforeEach, expect, test, vi } from "vitest";
+import { FakeSupabase } from "./fake-supabase";
 
+// the service role: Gate 3A M-1 asks it whether official documents is approved before a fetch is queued
+const admin = new FakeSupabase();
+const service = admin.client();
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 vi.mock("@/lib/grants/jobs/queue", () => ({ enqueueGrantJob: vi.fn(async () => 41) }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: vi.fn(() => "service-role") }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: vi.fn(() => service) }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { addKnowledgeItem, recheckKnowledgeItem, reviewKnowledgeItem } from "@/lib/actions/grant-knowledge";
@@ -21,6 +25,8 @@ const PUBLIC_DOMAIN = { client_id: 7, id: 5, licence_status: "public_domain_us_g
 
 beforeEach(() => {
   fake.reset();
+  admin.reset();
+  admin.ok("rpc.grant_source_usable", true);
   queue.mockClear();
   queue.mockResolvedValue(41);
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -31,7 +37,9 @@ beforeEach(() => {
 
 // the item as the member's own session reads it: the client's agency's (3), reviewed and public domain
 const ITEM = { id: 5, owner_agency_id: 3, source_url: "https://www.ecfr.gov/current/title-2", doc_type: "regulation", licence_status: "public_domain_us_gov",
-  reviewed_at: "2026-11-15T10:00:00Z", revoked_at: null, licence_expires_on: null };
+  licence_scope: null, reviewed_at: "2026-11-15T10:00:00Z", revoked_at: null, licence_expires_on: null };
+const OPEN = { client_id: 7, id: 5, licence_status: "open_licence" as const, evidence_label: "verified" as const, licence_basis: "CC BY-NC 4.0",
+  licence_reference: "https://creativecommons.org/licenses/by-nc/4.0/", attribution_text: "By the foundation, CC BY-NC 4.0" };
 
 test("addKnowledgeItem: the client's agency, the address as the tables store it, and its re-check interval", async () => {
   fake.ok("rpc.grant_knowledge_item_add", 5);
@@ -76,7 +84,33 @@ test("reviewKnowledgeItem: records the licence check, then queues the document's
       licence_scope: [], licence_expires_on: null, third_party_flags: [], attribution_text: null,
     },
   });
-  expect(queue).toHaveBeenCalledWith("service-role", { kind: "fetch_official_document", payload: { item_id: 5 }, clientId: 7, dedupeKey: "fetch_doc:5" });
+  expect(queue).toHaveBeenCalledWith(service, { kind: "fetch_official_document", payload: { item_id: 5 }, clientId: 7, dedupeKey: "fetch_doc:5" });
+  expect(admin.one("rpc.grant_source_usable").payload).toEqual({ p_key: "official_documents" });
+});
+
+// Gate 3A M-1: a fetch queued while the source is unapproved only fails and tells owners and admins of a failure they cannot act on. Fix
+// round 1 (ruling T18a-a): the item is marked as the fetch job marks it (source_not_approved, so the page says it waits and the daily run
+// fetches it once the source is approved), and the saved check is a success
+test("reviewKnowledgeItem: while official documents is not approved, the check is saved, the item marked waiting for the source, and nothing queued", async () => {
+  admin.ok("rpc.grant_source_usable", false);
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.all("rpc.grant_knowledge_item_review")).toHaveLength(1);
+  expect(admin.one("rpc.grant_knowledge_item_checked").payload).toEqual({ p_item_id: 5, p_code: "source_not_approved" });
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("reviewKnowledgeItem: a mark that cannot be written says the fetch could not be queued", async () => {
+  admin.ok("rpc.grant_source_usable", false);
+  admin.fail("rpc.grant_knowledge_item_checked", failure("57014"));
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The licence check was saved, but the document's fetch could not be queued. Choose Check again." });
+  expect(queue).not.toHaveBeenCalled();
+});
+
+test("reviewKnowledgeItem: an open licence that allows nothing (an empty scope) is link only, so no fetch is queued (Gate 3A M-2)", async () => {
+  expect(await reviewKnowledgeItem({ ...OPEN, licence_scope: [] })).toEqual({ ok: true, data: { id: 5 } });
+  expect(queue).not.toHaveBeenCalled();
+  expect(await reviewKnowledgeItem({ ...OPEN, licence_scope: ["store", "quote", "summarize", "model_processing"] })).toEqual({ ok: true, data: { id: 5 } });
+  expect(queue).toHaveBeenCalledOnce();
 });
 
 test("reviewKnowledgeItem: each status's Needs are field errors, before any call", async () => {
@@ -135,7 +169,7 @@ test("recheckKnowledgeItem: owners and admins only, and never an excluded item",
   expect(queue).not.toHaveBeenCalled();
   fake.ok("agency_members.select", { role: "admin" });
   expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: true, data: { id: 5 } });
-  expect(queue).toHaveBeenCalledWith("service-role", { kind: "fetch_official_document", payload: { item_id: 5 }, clientId: 7, dedupeKey: "fetch_doc:5" });
+  expect(queue).toHaveBeenCalledWith(service, { kind: "fetch_official_document", payload: { item_id: 5 }, clientId: 7, dedupeKey: "fetch_doc:5" });
   queue.mockClear();
   fake.ok("grant_knowledge_items.select", null);
   expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "This knowledge item was not found. Open Knowledge again." });
@@ -149,11 +183,21 @@ test("recheckKnowledgeItem: only a reviewed document whose licence is in force a
   const refused = "Only a document whose licence check is recorded and in force, and that is not link only, is fetched again.";
   for (const item of [{ ...ITEM, licence_status: "link_only" }, { ...ITEM, licence_status: "excluded", reviewed_at: null }, { ...ITEM, reviewed_at: null },
     { ...ITEM, revoked_at: "2026-11-15T10:00:00Z" }, { ...ITEM, licence_status: "licensed", licence_expires_on: "2020-01-01" }, { ...ITEM, source_url: null },
-    { ...ITEM, doc_type: "sample_application" }]) { // Task 13b: a sample application, whatever its licence (T9-e)
+    { ...ITEM, doc_type: "sample_application" }, // Task 13b: a sample application, whatever its licence (T9-e)
+    { ...ITEM, licence_status: "open_licence", licence_scope: [] }]) { // Gate 3A M-2: an open licence that allows nothing is link only
     fake.ok("grant_knowledge_items.select", item);
     expect(await recheckKnowledgeItem({ client_id: 7, id: 5 }), JSON.stringify(item)).toEqual({ ok: false, error: refused });
   }
   expect(queue).not.toHaveBeenCalled();
   fake.ok("grant_knowledge_items.select", { ...ITEM, owner_agency_id: null }); // a shared document is every agency's to check again
   expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+});
+
+test("recheckKnowledgeItem: while official documents is not approved, nothing is queued, in GR029's words (Gate 3A M-1)", async () => {
+  fake.ok("agency_members.select", { role: "admin" });
+  admin.ok("rpc.grant_source_usable", false);
+  expect(await recheckKnowledgeItem({ client_id: 7, id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR029 });
+  expect(admin.one("rpc.grant_source_usable").payload).toEqual({ p_key: "official_documents" });
+  expect(admin.one("rpc.grant_knowledge_item_checked").payload).toEqual({ p_item_id: 5, p_code: "source_not_approved" }); // fix round 1: it waits
+  expect(queue).not.toHaveBeenCalled();
 });

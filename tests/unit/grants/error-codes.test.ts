@@ -52,8 +52,10 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR045: "This item was reported by another site. Check it on the official page before it is used.",
     GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
     GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
+    GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.", // T15-h
   };
   for (const [code, text] of Object.entries(words)) expect(CODE_MESSAGES[code], code).toBe(text);
+  expect(raised).toContain("GR048"); // T15-h: the AI-rule writers raise it for a link-only document
 });
 
 // Phase 4 (writer spec §16.6): GR100 to GR120, each with its exact words

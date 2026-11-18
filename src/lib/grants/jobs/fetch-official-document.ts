@@ -40,7 +40,8 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     .maybeSingle();
   if (error) throw dbError("read a knowledge item", error);
   if (!item?.source_url) return; // gone, or a playbook: nothing to fetch
-  if (neverFetched(item.licence_status, item.doc_type)) return; // link only, excluded or a sample: its title, link and note only (T8-a, T9-e)
+  // link only, excluded, an open licence that allows nothing, or a sample: its title, link and note only (T8-a, T9-e, Gate 3A M-2)
+  if (neverFetched(item.licence_status, item.doc_type, item.licence_scope)) return;
 
   const checked = async (code: string) => {
     const { error: e } = await admin.rpc("grant_knowledge_item_checked", { p_item_id: item.id, p_code: code });

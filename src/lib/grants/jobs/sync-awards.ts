@@ -24,7 +24,7 @@ import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import { nihReporter } from "../awards/nih-reporter";
-import { AWARD_LIST_MAX, type NormalizedAward } from "../awards/normalized";
+import { ASSISTANCE_LISTING as LISTING, AWARD_LIST_MAX, type NormalizedAward } from "../awards/normalized";
 import { nsfAwards, nsfDown } from "../awards/nsf-awards";
 import { type AwardDetail, usaspending } from "../awards/usaspending";
 import { type Origin, originFor, setSourceState, sourceFailed } from "../sources";
@@ -37,7 +37,6 @@ const PAGE_SIZE = 100; // usaspending.ts's page
 const BATCH = 25; // details or additions a job
 const GAP_MS = 1_000; // one USAspending request a second (spec §5.1)
 const ROOM_MS = 5_000; // no request is started with less than this left before the run's deadline: the step goes on in the next job
-const LISTING = /^\d{2}\.\d{3}$/;
 const PHASES = ["list", "detail", "enrich"] as const;
 type Step = { listing: string; phase: (typeof PHASES)[number]; n: number; listed_at?: string; capped?: boolean; after?: number };
 type Addition = "nih_reporter" | "nsf_awards";

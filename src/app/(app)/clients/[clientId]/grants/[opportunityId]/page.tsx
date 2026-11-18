@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { after } from "next/server";
 import { cache } from "react";
@@ -9,14 +10,16 @@ import { StatusBadge } from "@/components/grants/status-badge";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
+import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { dayIn, formatCount, formatMoneyShort, humanize } from "@/lib/format";
 import { whatChanged } from "@/lib/grants/check-service";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
-import { loadGrant, loadWorkspaceNames } from "@/lib/grants/data";
+import { loadGrant, loadGrantAiRule, loadWorkspaceNames } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { awardWords, deadlineSourceWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
 import { effectiveDeadline, grantStatus, type StatusInput } from "@/lib/grants/status";
+import { RULE_WORDS } from "@/lib/grants/research/ai-rule";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -52,7 +55,8 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   const { record: r, requirements, changes, review, applications, related } = grant;
   const now = new Date();
   if (detailDue(r, now)) after(() => queueDetailFetch(r.id, now));
-  const workspaces = await loadWorkspaceNames(await createServerSupabase(), client.id);
+  const supabase = await createServerSupabase();
+  const [workspaces, aiRule] = await Promise.all([loadWorkspaceNames(supabase, client.id), loadGrantAiRule(supabase, r.id, client.agency_id)]);
 
   const reviewed = review?.approved_at && review.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null;
   const citation = reviewed ? (review?.deadline_citation ?? null) as { quote?: unknown; url?: unknown } | null : null;
@@ -84,6 +88,8 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         title={plainText(r.title)}
         intro={[plainText(r.funder_name), r.opportunity_number && `Opportunity ${r.opportunity_number}`].filter(Boolean).join(" · ") || undefined}
         meta={<SourceLine sourceKey={r.source_key} dataOrigin={r.data_origin} retrievedAt={r.retrieved_at} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />}
+        // Phase 3 Task 16: the funder's documents, its AI rule and its past awards (spec §16.1)
+        actions={<Link href={`${base}/${r.id}/research`} className={buttonVariants({ variant: "outline" })}>Funder research</Link>}
       />
       <TestDataNote dataOrigin={r.data_origin} source={source} />
 
@@ -154,6 +160,11 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
             ["Assistance Listings", r.assistance_listings.length > 0 ? r.assistance_listings.join(", ") : "None listed"],
           ]}
         />
+        {/* Phase 3 Task 16 (spec §15.10): the strictest AI rule in force for this agency's work on the grant; Funder research records it */}
+        <p className="text-sm">
+          Rule on AI-written text: {RULE_WORDS[aiRule].label}
+          {aiRule === "not_stated" && <span className="text-muted-foreground"> (record it on Funder research before any section is drafted)</span>}
+        </p>
         {description.length > 0 && <Paragraphs title="Description" lines={description} />}
         {attachments.length > 0 && (
           <div className="flex flex-col gap-1.5">

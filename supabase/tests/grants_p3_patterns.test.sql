@@ -11,6 +11,12 @@ do $$ begin
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
+end $$;
+-- award rows belong to no agency, so the agencies delete leaves them; they get the same guard
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
   delete from public.grant_awards;
   delete from public.grant_award_listings;
 end $$;

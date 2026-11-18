@@ -22,7 +22,7 @@ const VALUE_MAX = 16_000; // grant_facts.value is at most 16,384 bytes; well und
 // or digits, both kinds), or any 8 or more digits in a row. Fix wave C (F-C1): also the house detector's spaced or dashed SSNs and card
 // numbers (findSensitive, the twin of private.sensitive_kind, which grant_facts' triggers run).
 const ID_NUMBER = [/\b\d{3}-\d{2}-\d{4}\b/, /\b\d{2}[- ]\d{7}\b/, /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{12}\b/, /\d{8,}/];
-const holdsId = (text: string) => ID_NUMBER.some((pattern) => pattern.test(text)) || findSensitive(text) !== null;
+export const holdsId =(text: string) => ID_NUMBER.some((pattern) => pattern.test(text)) || findSensitive(text) !== null;
 
 // Fix wave C (L4): a number, date or code value is kept only when the quote writes it, as the document writes it. Thousands separators
 // (commas, spaces) are read away; dates are read in ISO, US numeric (month first) and month-name forms. Amounts are cents written as dollars.
@@ -30,7 +30,7 @@ const DOLLAR_KEYS = new Set<FactKey>(["affiliate_receipts", "matching_funds", "d
 const DATE_KEYS = new Set<FactKey>(["founded_on", "project_start", "project_end"]);
 const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const unsep = (quote: string) => quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "");
+export const unsep = (quote: string) => quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "");
 const numbersIn = (quote: string): number[] => [...unsep(quote).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
 // a dollar key's numbers also as read with a multiplier word right after (thousand/K, million/M); other keys never use it
 const MULTIPLIER: Record<string, number> = { thousand: 1_000, k: 1_000, million: 1_000_000, m: 1_000_000 };

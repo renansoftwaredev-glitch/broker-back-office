@@ -1,7 +1,8 @@
 // A stand-in for the official hosts a grant's documents live on (Phase 3 Task 7), so no test reaches a real site. With GRANT_DOCS_BASE_URL
 // set to its url (tests only; refused in production), the fetcher sends each document's path and query here, whatever its host. `pages`
 // answers by path and query: a page's body with its type, ETag and Last-Modified (a request whose If-None-Match is the page's ETag gets a
-// 304), or `status` alone (a 404, say); a path with no page is a 404. `requests` keeps each request's path and conditional headers.
+// 304), or `status` alone (a 404, say); a path with no page is a 404. `requests` keeps each request's path and conditional headers. `port`: the
+// e2e run's fixed one (tests/e2e/global-setup.ts, Phase 3 Task 16); any free port otherwise.
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -13,7 +14,7 @@ export type OfficialDocsMock = {
   close(): Promise<void>;
 };
 
-export async function startOfficialDocsMock(): Promise<OfficialDocsMock> {
+export async function startOfficialDocsMock({ port = 0 }: { port?: number } = {}): Promise<OfficialDocsMock> {
   const holder: { server?: Server } = {};
   const mock: OfficialDocsMock = {
     url: "",
@@ -41,7 +42,8 @@ export async function startOfficialDocsMock(): Promise<OfficialDocsMock> {
     response.writeHead(200, { "content-type": page.type ?? "application/pdf", ...headers });
     response.end(page.body ?? "");
   });
-  await new Promise<void>((resolve) => holder.server!.listen(0, "127.0.0.1", resolve));
+  // a fixed port already taken fails here, named, instead of waiting forever
+  await new Promise<void>((resolve, reject) => holder.server!.once("error", reject).listen(port, "127.0.0.1", resolve));
   mock.url = `http://127.0.0.1:${(holder.server.address() as AddressInfo).port}`;
   return mock;
 }

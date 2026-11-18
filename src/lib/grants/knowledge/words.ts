@@ -96,7 +96,7 @@ export const CHECK_WORDS: Readonly<Record<string, readonly [fetchFailed: boolean
   bad_url: [true, "its address is not a plain https address"],
   port_not_allowed: [true, "its address names a port"],
   host_not_allowed: [true, "its site is not a government site or an approved source"],
-  redirect_not_allowed: [true, "the page sent us to an address we do not fetch"],
+  redirect_not_allowed: [true, "the page sent us to another site. Check it by hand"], // Gate 3A M-7: another site, or an address we do not fetch
   too_many_redirects: [true, "the page redirected too many times"],
   private_address: [true, "its site points to a private network"],
   unreachable: [true, "the site could not be reached"],

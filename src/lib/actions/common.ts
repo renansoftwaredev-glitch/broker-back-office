@@ -425,7 +425,6 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR027: "This grant application was not found. Open Retention again.",
   // fix wave C (L5): staff's fourth Try again on one document in a UTC day (grant_document_retry); owners and admins are not capped
   GR028: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow.",
-  // residual E1: grant_check_save (service role only) refuses an Eligible check the engine could not have reached
   // grant intelligence Phase 3 (ruling P3-12)
   GR029: "This source has not been approved for use yet. The platform owner approves it on the Sources page.",
   GR030: "Only the platform owner can do this.",
@@ -445,7 +444,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR044: "Remove the promise or the odds. We never promise an award or state a chance of winning.",
   GR045: "This item was reported by another site. Check it on the official page before it is used.",
   GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
+  // residual E1: grant_check_save (service role only) refuses an Eligible check the engine could not have reached
   GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
+  // Phase 3 Task 15 fix round 1 (ruling T15-h): an allowed or disclosure rule cited from a link_only document, whose text is never stored
+  GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.",
   // Phase 4: the grant writer (writer spec §16.6; GR100 to GR149 reserved)
   GR100: "The research for this application is not ready for writing. Open the Strategy page to see what is missing.",
   GR101: "The research changed since this text was written. Take the new research before going on.",

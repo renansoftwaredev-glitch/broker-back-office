@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, AUDIT_SITE_MOCK_URL, CALENDLY_MOCK_URL, DNS_MOCK_URL, PLACES_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
+import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, AUDIT_SITE_MOCK_URL, CALENDLY_MOCK_URL, DNS_MOCK_URL, PLACES_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, OFFICIAL_DOCS_MOCK_URL, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
 import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
@@ -78,7 +78,8 @@ export default defineConfig({
       NIH_REPORTER_BASE_URL: "http://127.0.0.1:9",
       NSF_AWARDS_BASE_URL: "http://127.0.0.1:9",
       CA_GRANTS_BASE_URL: "http://127.0.0.1:9",
-      GRANT_DOCS_BASE_URL: "http://127.0.0.1:9",
+      // grants Phase 3 Task 16: official documents from the official-docs mock that global setup starts (the seed's attachment), never a real site
+      GRANT_DOCS_BASE_URL: OFFICIAL_DOCS_MOCK_URL,
       // Task R6c-2: an outreach domain's records are the DNS stand-in's (outreach-sending.spec.ts), and the outreach workspace's own app is the
       // Google mock's test-only client too, never real keys
       DNS_BASE_URL: DNS_MOCK_URL,

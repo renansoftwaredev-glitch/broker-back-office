@@ -166,10 +166,12 @@ select is(
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only, the service role included
                                  'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only, the service role included
                                  'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only, the service role included
+                                 'grant_research_runs', -- grants P3 Task 21: written by grant_research_run_add only, the service role included
                                  'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements', 'grant_requirement_reviews', -- grants Task 13: written by grant_opportunity_upsert and the agency's grant_opportunity_* and grant_requirement_* functions only, the service role included
                                  'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
                                  'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
                                  'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: written by the grant_award_* functions only
+                                 'grant_ai_use_rules', -- grants P3 Task 15: written by the grant_ai_rule_* functions only; nothing deletes a rule
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                                  'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only, the service role included
                                  'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only, the service role included
@@ -209,6 +211,7 @@ select is(
                                  'appointment_statuses', -- R5d-4: a client's own statuses and names, written by its definers only
                                  'appointments') -- R5a-3 (C181, fix round 1 I1): members change appointments only through the calendar functions
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+              when c.relname = 'grant_research_cache' then '' -- grants P3 Task 21: no privilege for any role; grant_research_cache_get and _put reach it
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries',
                                  'grant_jobs') -- grants Task 5: the job queue, the service role's only (members read codes through grant_job_status)
                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'

@@ -4,6 +4,10 @@
 
 /** The newest awards read per Assistance Listing (spec §5.1); more than this and the listing is capped. */
 export const AWARD_LIST_MAX = 500;
+/** A listing's awards are read again this many days after its last pass finished (spec §25; private.grant_research_daily holds the same 30). */
+export const AWARD_REFRESH_DAYS = 30;
+/** An Assistance Listing number as the award sync and grant_award_listings write it: NN.NNN. */
+export const ASSISTANCE_LISTING = /^\d{2}\.\d{3}$/;
 
 export type RecipientClass = "small_business" | "for_profit" | "nonprofit" | "higher_education" | "government" | "tribal" | "individual";
 

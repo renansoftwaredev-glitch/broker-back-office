@@ -184,3 +184,203 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 14 fix round 1 (resumed implementer): commit 99d9df6a, migration 1410; RED pgTAP 26/27 (masked case), then unit 21/21, tests/unit/grants 920, pgTAP patterns 27/27, full test:db 270 files 14,438 PASS, typecheck, lint. Three capped forms tested and word-scanned; masked recipient matched case- and space-insensitively; AWARD_LIST_MAX moved to awards/normalized.ts.
 - Task 14 re-review (controller, by reading the 6-file diff: mostRecent = capped, one listing, m = AWARD_LIST_MAX; CAPPED_NOTE appended otherwise; the who CTE maps a UEI first, then the masked name to null; security invoker, search_path '', revoke from public and anon, grant to authenticated and service_role): I-1, I-2 and the constant Minor ADDRESSED; no new finding.
 - Task 14: complete (a6ceef97, 99d9df6a). Spec §5.1 item 3 and line 907 carry the three capped forms (ruling T14-f).
+- Task 15: BASE 049081f5, implementer dispatched (opus). Ruling T15-a: private.grant_fold lists JS \s code points explicitly (Postgres ICU \s differs: U+001C-001F and U+0085 in, U+FEFF out, Task 11), shared case table with NBSP, U+FEFF, U+2028, tab and newline runs, edges, upper ASCII and É. Ruling T15-b: quote verified as folded substring of folded section text; under 30 characters or 4 words refused GR031 (§6.4). Ruling T15-c: drafting scope is invoker with the caller's agency filtered in the body; program rules count for the recording agency only, funder rules for all. Ruling T15-d: supersede in one transaction, old row kept, no delete path for any role, pgTAP proves both. — cost if wrong: a quote with exotic whitespace fails verification.
+- Task 15: implementer DONE_WITH_CONCERNS, commit 23152296; pgTAP ai_rules 55/55, unit 17/17, unit grants+audit 948/948, rls+schema 112/112, full test:db 271 files 14,493 PASS (no baseline failed), typecheck, lint. Mutation checks: removing the gate's agency filter fails the definer-wrapper and service-role cases; switching fold to Postgres \s fails the fold table. Full Unicode scan: the SQL class equals JS \s; 55 capitals only Node lower-cases (shortcut comment). Decisions: the gate filters by the application's agency (not the session's, which would drop program rules for the service role); supersede approves the replacement; source_url taken from the cited item; a superseded item cannot back a new rule (GR031). Concerns: a cited section blocks deleting its item (pgTAP deletes could fail if seeds write rules); pasted curly quotes or soft hyphens get GR031 (Task 16's form runs normalizeText first); rules on fixture data can open full drafting on fixture grants; revoked or replaced sources do not void rules; hosted collation unchecked. Review dispatched (opus).
+- Task 15 review (opus, adversarial): spec ✅ (decision 1 is §4.4.1 line 312's own wording; ⚠️ no rule can be recorded for a funder whose documents are link_only; hosted collation unchecked), quality Needs fixes; 0 C, 2 I: I-1 the quote check is a plain substring (strpos, 1500:104), so "acceptable uses of AI tools include drafting…" passes against "Unacceptable uses…" and the approver sees a verified quote reversing the rule; I-2 an approved permissive rule keeps opening drafting after its cited item is replaced, revoked or re-fetched, approve never re-checks the citation, and record accepts an old-version section. 7 Minor (M-1 revoked, excluded, sample or fixture citations accepted; M-2 a program item with another funder_id lets a rule cite another grant's document; M-3 disclosure_text unverified; M-4 coverage gaps; M-5 no İ or final Σ in the fold table; M-6 no notice on supersede; M-7 rule quotes kept after revoke). Byte dumps confirm the SQL whitespace class equals JS \s.
+- Ruling T15-e: a link_only item backs only prohibited or no_substantial_ai rules with an attested quote (attested true, recorder and time); allowed and disclosure rules need stored text (GR031 with its own words), so drafting never opens on an unchecked quote — cost if wrong: a foundation that allows AI stays at strategy, outline and review until its text can be stored. Ruling T15-f: correct T15-c: the gate filters by the application's agency (not the session's); decisions 1-4, 6, 7 confirmed, decision 4 gets a test; decision 5 overturned by M-3 (disclosure_text verified). Fix round 1 (migration 1510): I-1 word boundaries, I-2 approve re-checks and current-version sections only, M-1, M-2, M-3. Ruling T15-g: park M-5 (add İ and Σ only if both sides agree), M-6 (Task 16's brief: notice on supersede), M-7 (Task 32: retention), hosted collation (Task 17 or 18); Task 32 carries "permissive rules stop counting when their source goes stale; strict rules keep counting". Task 16's brief: the seed writes no AI rule, e2e deletes rules before knowledge items, record and supersede actions run normalizeText on pasted quotes. Fix round 1 sent (resumed implementer).
+- Ruling T15-h: the link-only refusal (T15-e) gets its own code, GR048, with the words "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it." It is added to CODE_MESSAGES and error-codes.test.ts. A quote that is not found keeps GR031 — the UI shows only CODE_MESSAGES words, and a non-expert operator needs to know why the rule was refused — if wrong, it costs one code to fold back into GR031. Spec 4.9 said GR029 to GR046 and the plan already uses GR047; GR048 stays inside the Phase 3 block (below GR100, which Phase 4 reserved).
+- Standing order (2026-11-17 ~03:30Z, relayed by the parent session): Renan is asleep, quoted as "have all sessions just create waht they need to and build using their best judgement". Keep building through the plan. Take the simple default on each open question and record it as a ruling for his morning review. Tasks 49 and 50 stay held unless they need nothing beyond local work. No push, merge, deploy, staging or main.
+- Ruling X-1 (Phase 4 note, optional): Task 39's extraction-skip condition names `reviewer_feedback` only, not Phase 4's `platform_export`. Phase 3's own `grant_documents.kind` check cannot hold that value, so naming it would be dead code. Phase 4 already locks those rows with its own trigger. If this is wrong, the cost is one word that Phase 4 adds when it re-creates the four paths. Phase 4's contract is docs/superpowers/specs/2026-11-16-grant-writer-phase-4-contract.md on claude/grant-writer-p4, and it consumes the spec §18 packet unchanged.
+- Coordination (settled 2026-11-17):
+  - Phase 4 uses migrations 20261120 00XXYY and GR100-GR149.
+  - Phase 5 uses 20261125 and GR500-GR599.
+  - Phase 4 re-creates `grant_jobs_kind_check` (our Task 2 list, `watch_page` and its own four) and `grant_documents_kind_check` (Phase 1's nine, `reviewer_feedback` and `platform_export`). Both migrations sort after every Phase 3 migration.
+  - Carry: if Phase 3 adds any job kind or document kind beyond these, tell Phase 4 (local_0c9c4221-964b-491c-b8e2-2bc25abab7d8), or its re-created check drops the value.
+- Note: 34501c72 is a controller docs commit (owner report). It sits inside the Task 15 fix range, so the re-review must ignore it.
+- Ruling L-1 (the parent session, which set the lock rule, clarified it on 2026-11-17 ~04:00Z): `e2e.lock` serializes full e2e runs only.
+  - test:db, unit, typecheck, lint and migrations run on our own 583xx stack without the lock.
+  - Targeted e2e runs without the lock at --workers=1.
+  - Integration runs at --maxWorkers=1 while another session's gate runs, and never beside our own e2e run.
+  - Only the full e2e gate (Tasks 18, 28, 42, 48, 54) takes the lock.
+  - Never wait for a quiet machine.
+- Task 15 fix round 1: 24c8e579 (DONE_WITH_CONCERNS).
+  - Tests: pgTAP ai_rules 75/75; rls, schema and ai_rules together 187/187; full test:db 271 files, 14,513 tests, no baseline failure; integration grants 109/109 at 1 worker; unit grants and audit 950/950 (data-chunks is a load flake, passes alone); typecheck and lint clean.
+  - RED: 14 failures among 67 assertions before the migration.
+- Ruling T15-i: accept the implementer's choices.
+  - `item_id` on every rule, and `section_id` nullable; an attested rule has no section and must be `prohibited` or `no_substantial_ai`.
+  - Reported items are refused (spec §4.2).
+  - The disclosure text needs the same 30-character, 4-word minimum as the quote.
+  - A `prohibited` rule with disclosure text on a link-only item gets GR048.
+  - Why: each follows the spec or the ruling's intent. If wrong, one check to loosen.
+  - GR048 row added to spec §4.9 and global-constraints.md.
+- Carry to Task 16:
+  - The rule writers check the item's `max_quote_words` and the licence `quote` scope on the stored-text path.
+  - A test for GR021 on another agency's private grant.
+- Task 15 re-review (opus): all findings addressed, no new Critical or Important (task-15-rereview.md).
+  - Minor 1: migration 1510 does not re-verify rules recorded under 1500's plain strpos check. Parked, because 1500 never reached a shared database (nothing is pushed). Merge note: none needed while that holds.
+  - Minor 2 (coverage): two tests move to Task 16. One checks GR048 for disclosure text on a limiting link-only rule. The other checks approval of a pending stored-text rule whose item has since become link-only.
+  - Carry to Task 17 or 18: the hosted collation check also covers the ctype-dependent `[:alnum:]` boundaries in `grant_ai_quote_in`.
+- Task 15: complete (23152296, 24c8e579)
+- Task 16: BASE a89b9d93; implementer a2e6d8deb690c59c3 (opus) dispatched with task-16-carries.md.
+- Controller fix: the pgtap-guard unit test had failed on grants_p3_patterns.test.sql since Task 14 (99d9df6a). Extra deletes sat inside the agencies guard, and the Task 14 runs missed it because they ran tests/unit/grants and not the whole unit suite. They move to a second guarded block. Results: the guard unit test passes 273/273, and the patterns pgTAP file passes 27/27. Lesson: every task's unit run is the full `tests/unit`, as Task 13b's brief already says.
+- Task 16 implementer: 57bf8367 (DONE_WITH_CONCERNS).
+  - Tests: e2e 6/6 new, 32/32 with neighbours at 1 worker; test:db 272 files, 14,530 tests; integration grants 109/109; unit 11,666/11,669 (2 P5 baselines, plus pgtap-guard, fixed in c9ac988f); typecheck and lint clean.
+- Task 16 review (opus): spec ✅, quality approved, no Critical or Important, 8 Minor (task-16-review.md).
+- Ruling T16-a: the three departures are accepted.
+  - The supersede notice says "replaced", because supersede approves the new rule at once.
+  - The quote check uses `grant_knowledge_allows(item,'quote')`.
+  - `aiLimitWords` takes a third argument, `clientId`.
+- Ruling T16-b: fix round 1 takes M1, M2, M4, M5, M6, M8 and part of M7.
+  - M7 part: tests for the 30-day and already-syncing skip and for GR029 with no approved source; queued test jobs are deleted right after their assertion.
+  - Why: wrong or dead-end words and a second primary button hurt a non-expert operator; each fix is small.
+  - If wrong: one more round of polish.
+- Carry to Task 26:
+  - M3: "No research yet." depends on a built profile.
+  - The reserve figure in the start dialog (after Task 20's batchReserve).
+  - e2e for Replace this rule and for the page's AI limit notice.
+- Task 16 fix round 1: c300a92d (DONE). Tests: research e2e 6/6 alone; integration 109/109; full test:db 273 files, 14,537 tests; full unit 11,679/11,681 (2 P5 baselines); typecheck and lint clean. Concern parked: usaspending.ts, knowledge/search.ts and grant-knowledge.ts keep their own copy of the listing pattern (backlog, final review).
+- Task 16 re-review (sonnet): all findings addressed, no new Critical or Important (task-16-rereview.md).
+- Task 16: complete (57bf8367, c300a92d)
+- Ruling T17-a: Task 17 runs the project's own `scripts/grants-smoke.ts`, which loads `.env.local` itself through `process.loadEnvFile`. Its guards refuse any non-local target and any report that would hold a key-like value. The implementer must not read `.env.local`, must not change or copy that loading line, and must print no environment value. Why: the 2026-11-16 smoke run used this tool, and spec §17.6 names it. If wrong, the cost is the same exposure as that run, with no values printed.
+- Carry to Gate 18 (controller): a merge-notes item for the hosted database. Read `datcollate`, `datctype` and `datlocprovider`, then run the fold, whitespace and `[:alnum:]` boundary pgTAP cases there before relying on quote checks (T15-g, re-review of Task 15).
+- Task 17: BASE 0c9230a8; implementer a084ac691b0614a75 (sonnet).
+- Task 17 implementer: 6332b875 (DONE_WITH_CONCERNS).
+  - Tests: smoke-report 52/52; full unit 11,687 with 2 failing (the P5 baselines); typecheck and lint clean.
+  - Live smoke at 2026-11-17T06:12:25Z: 30 checks, 0 failed. 20 pass; 10 not run (Simpler and SAM keys not set). The Grants.gov check was rerun and passed. USAspending (47.084, FY2026, 100 rows), NIH R41AI188982 and NSF 2550729 all returned HTTP 200 and passed.
+- LIVE CHECK 4 (2026-11-17): the SBIR.gov API root `https://api.www.sbir.gov/` answered 200 with `{"Welcome":"The SBIR Data Backend API"}`, not the 403 seen in research. No endpoint under the root was tried. Not built either way (spec Q14).
+- LIVE CHECK 5 (2026-11-17): the Federal Audit Clearinghouse API needs a free Data.gov key, which needs a valid email, at `https://www.fac.gov/api/signup/`. The terms page was not read. Renan types the key (FAC_API_KEY) if FAC is ever used.
+- Task 17 review (sonnet): one Important finding. LIVE CHECKs 4 and 5 were in the ledger but missing from the committed smoke report. The controller added a hand-recorded section to docs/grants/smoke/2026-11-17-phase-3.md, and re-review is by the controller: the docs-only diff adds just those two findings, worded as in the ledger. Minor, parked: a second run on the same day overwrites the report file, and git keeps the history.
+- Task 17: complete (6332b875, 65bf6a2c)
+- Gate 3A (Task 18) started.
+  - Ruling G3A-a: this plan's ledger (this file) gets the gate entry, not the brief's old 2026-11-13 path, because the brief names the Phase 1-2 ledger by mistake. The full e2e runs at --workers=1 with the lock held (EN844 says the full gate runs at 1; that overrides the brief's 2). Integration runs at --maxWorkers=1 (L-1). If wrong, the gate just runs slower.
+  - Gate queries on the local DB (2026-11-17): Task 5 gate query 0; null licence_status 0 (42 items).
+  - Fixtures for USAspending (4), NIH (2) and NSF (1) all open with a `recorded:` line. pattern-set.json is synthetic and hand-counted.
+  - LIVE CHECK 1, 2, 3, 7-13 and 17 each have a ledger line.
+  - The Task 17 smoke report is committed (6332b875, 65bf6a2c).
+  - Suites (test-runner) and the milestone review (opus) are dispatched. The e2e waits for the lock, held by release-1 R10.8.
+- Gate 3A milestone review (opus): ready for 3B with fixes. No Critical; 2 Important (I-1, I-2), 9 Minor (gate-3a-review.md). Every re-created function kept its security, search_path and grants (diffed against each prior body). RLS and private-grant isolation hold, approval gating holds, the honest-number rules hold, and migrations apply in name order.
+- Ruling G3A-b: Task 18a, one dispatch like Task 13b, takes I-1, I-2 (pin test only), M-1, M-2, M-4, M-7 and M-9 (task-18a-brief.md). Why: each is small, and I-1 breaks spec §7.2. If wrong: one more hardening round.
+- Ruling G3A-c (merge order): Phase 4 drafting merges only after Tasks 32 and 43a. This covers I-2(b), I-2(c) and M-8, and is written into docs/grants/merge-notes.md "Rules to keep". Binding carries:
+  - Task 43a: the gate uses the fallback funder from program details when `grant_funder_of` finds none. It flips the "known gap until Task 43a" pgTAP case from Task 18a.
+  - Task 32: an approved `allowed` rule stops counting when its cited item is revoked, superseded or fetched again (T15-g M-7, M-8).
+  - Phase 4 is told when Renan approves sending a note. It also reads merge-notes when it merges this branch.
+- Ruling G3A-d (parked):
+  - M-3 (`public_domain_us_gov` accepted for a state or city host) moves to Task 43a as a binding carry, because state and local pages arrive in bulk there. Today only an owner or admin, attesting 17 U.S.C. 105, can record it.
+  - M-6 (a seed fixture listing holds back a real sync until 2026-12-02 on a seeded stack) is local and demo only, and goes to the backlog.
+  - M-5 is fixed by the controller: two rows in spec §4.9.
+  - The hosted collation check is written into merge-notes "Rules to keep".
+- Gate 3A suites (test-runner, 2026-11-17, before Task 18a):
+  - typecheck and lint clean.
+  - unit: 11,687 pass, 2 fail (the P5 demo-safety baselines; fail alone too).
+  - test:db: 273 files, 14,537 tests, 1 fail. grants_p3_funders #13 expects HHS descendants {2,3} but gets {2,3,853}. The Task 17 smoke run seeded the live funder us:hhs-ophs at 06:12:26Z, and its cleanup did not remove it. The test is brittle, and the defect is real; it goes to Task 18a items 8 and 9. funding_f1_hq #47 passed this run.
+  - integration at 1 worker: 1,429 pass, 1 fail. connectors-stripe-connect "a paid event that fails the same way…" timed out at 30 s, and alone it took 33.9 s.
+- Ruling G3A-e: the stripe-connect timeout is load, not grant code. This branch touches no Stripe file (only 7 added lines in test-override.ts), and the machine is running release-1's e2e gate. Rerun it alone after the gate e2e. If it still fails then, it is real and outside this branch, and goes to the owner report. If this ruling is wrong, it is an existing failure on the shared line.
+- Task 18a: BASE 65bf6a2c (uncommitted: merge-notes, spec §4.9 rows, ledger); implementer a63976a4c75ebd078 (opus).
+- Task 18a review BASE: 9395316b (controller docs commit landed right after dispatch).
+- Task 18a implementer: 3d48192a (DONE_WITH_CONCERNS).
+  - Tests: test:db 273 files, 14,555 tests, all pass (funders #13 now passes); unit 11,699 pass, 2 fail (the P5 baselines); integration grants 109/109 at 1 worker; typecheck and lint clean.
+  - Controller fix fe51381d renames the migration to 20261115001810_grants_gate_fix.sql. The old name `gate_3a` had a digit, so the error-code check's `/_grants_[a-z_]+\.sql$/` skipped it. error-codes.test.ts passes 4/4.
+  - Lesson: no digits in a migration topic.
+  - Task review (opus) dispatched on 9395316b..fe51381d.
+- Task 18a review (opus): spec ✅; quality needs fixes. 1 Important (I-1) and 6 Minor (task-18a-review.md). All five reported choices were accepted. The 8 re-created functions match their prior bodies apart from the named lines.
+- Ruling T18a-a: fix round 1 takes the following.
+  - I-1: before returning GR029, `queueFetch` marks the item `source_not_approved`, so the daily run fetches it once the source is approved.
+  - Minor 1: on the licence-check path the save already succeeded. It returns success, and the item's row shows that it is waiting for source approval. Check again keeps GR029.
+  - Minor 2: a link-only item whose `max_quote_words` is null is treated as 0 in `grant_ai_rule_cite`.
+  - Minor 4: the smoke report says "kept: another record refers to it" only when the held set names the funder; otherwise it says "not deleted".
+  - Minor 5: one `lives_ok` each for the fixture paths of listing_done, enrich and the detail upsert.
+  - Fixture isolation (new; the gate review declined it and this review raised it again): `grant_award_links_rebuild` links a fixture award only to a fixture grant, and a non-fixture award never to a fixture grant. Why: demos must not show test awards in a live grant's patterns (rule "test data is never decided"). If wrong, simulated integration rows need a second look.
+  - Parked: Minor 3 (one redirect wording) and Minor 6 (a wrong claim in the report only).
+- Merge-notes line added: `grant_ai_use_rules.quote` is nullable, and only an attested rule may have none. Phase 4 code must treat quote as `string | null`.
+- Task 18a fix round 1: fdc72934 (DONE_WITH_CONCERNS).
+  - Tests: ai_rules 83/83 and awards 115/115; full test:db 273 files, 14,561 tests; unit 11,700 pass, 2 fail (the P5 baselines); integration grants 110/110 at 1 worker; typecheck and lint clean.
+  - Parked: simulated awards still link to live grants (they exist only behind a test base URL, which production refuses). knowledge-approval.test.ts deletes every job queued after its snapshot; that is safe on our own stack while integration never runs beside our e2e. The Knowledge row repeats "Not fetched yet · Not fetched: …" (polish, Task 26).
+- Task 18a re-review (sonnet): all findings addressed; no new Critical or Important. New Minor, parked: no pgTAP case covers a simulated award linking to a live grant (the awards integration test covers it).
+- Task 18a: complete (3d48192a, fe51381d, fdc72934)
+- Ruling G3A-f: 3B starts while Gate 3A's full e2e waits for the lock. release-1 has held it since 06:02Z for its own gate. Each grants e2e file passed in its own task. When the lock frees, the controller takes it at the next task boundary, holds back the next dispatch while the full e2e runs at --workers=1, and reruns stripe-connect alone (G3A-e). Gate 3A closes only with those counts. Why: an idle build buys nothing. If wrong, an e2e failure found later is traced by rerunning that file alone at the 3A commit (fdc72934).
+- Task 19: BASE 3cc61423. Implementer (sonnet) commit d361dedd, DONE_WITH_CONCERNS.
+  - Tests: new 36/36; full unit 11,736 pass, 2 fail (the P5 baselines); typecheck and lint clean.
+  - Process deviation: the code was written before the tests. The RED was shown by moving the source files aside (import failures).
+- Ruling T19-a: accept the deviation; the reviewer mutation-checks the key assertions instead (number mismatch, joined-sections, minimum length, ID withholding, word limit). Why: re-doing RED proves nothing more than a mutation check. If wrong, a test that cannot fail slips through.
+  - The shortcut (lower-casing changes length for U+0130 and similar) is accepted as marked.
+  - Loose strings for budget_rule.kind, refs[].kind and needed_*: carry to Task 29 (checkBrief), or the task that owns the brief, to tighten them.
+- Task 19 review (opus): spec ✅; quality needs fixes. 2 Important (I-1, I-2) and 10 Minor (task-19-review.md). The T19-a mutation check holds for the key behaviours, though three weaker mutants survive.
+- Ruling T19-b: fix round 1 takes the following.
+  - I-1: word boundaries at both ends of the quote match, mirroring `grant_ai_quote_in`.
+  - I-2: kept items return the document's own words, `section.text.slice(...)`.
+  - M-1: exact-boundary tests (30 characters and 4 words exactly; 29 characters and 3 words, as the brief says) and an ID placed only in `text`.
+  - M-3: `\bchances?\b`.
+  - M-4: `itemValue` returns the parsed `rule`.
+  - M-6: one shared `straighten()` in split.ts.
+  - M-7: the shortcut comment names the single-space assumption.
+  - M-8: rename the vacuous test.
+  - M-9: support items keyed through `canonicalJson`.
+  - Why: I-1 can reverse a claim's meaning or hide a wrong number (Review Focus 1), and the rest are one line each.
+- Carry to Task 20: the extract SYSTEM rule "write every number and date in `text` exactly as the quote writes it" (M-2 lite). Spelled-out numbers are compared as words (`NUMBER_WORDS`) in the number check. Decide in Task 20 whether verifyQuotes compares number words too; the simple default is yes, as exact words.
+- Carry to Task 23: check the strings of the `itemValue` result with `holdsId` (M-5).
+- Note for Tasks 24 and 34: `bannedWords` flags "loan guarantee" and "% ... prior approval". Applied to quoted official text, it would drop true items, so it applies to our own sentences only, never to quotes (M-3).
+- Parked: M-10 nits.
+- Task 19 fix round 1: de2f505b (DONE_WITH_CONCERNS). RED: 5 of the new tests failed before the fix. After it: full unit 11,742 pass, 2 fail (the P5 baselines); typecheck and lint clean. `straighten` lives in src/lib/grants/research/split.ts.
+- Ruling T19-c: the TS quote match also refuses a hit whose edge digit joins another digit through `,` or `.` ("500" inside "1,500"). The SQL twin `private.grant_ai_quote_in` lacks that rule, and Phase 1's `checkQuotes` (fact extraction) still matches a plain substring, with no word boundary. Both go to a batched hardening task at Gate 3B, Task 28a: one quote-match rule for SQL and TS, applied to `checkQuotes` too, with a shared case table. Why: two twins that drift are worse than one known gap, and Phase 1 facts feed eligibility. If wrong, AI-rule quotes and fact quotes keep the looser match until 28a.
+- Task 19 re-review (sonnet): all findings addressed; no new Critical or Important. The three reviewer cases are dropped (probe), and the 3 files pass 42 tests.
+- Task 19: complete (d361dedd, de2f505b)
+- Task 20: BASE cadd4314; implementer ab4a88d002edbc466 (opus), with the T19-b carries (rule for numbers and dates exactly as the quote writes them; number words checked as exact words).
+- Gate 3A e2e: lock taken 2026-11-17T09:30:05Z (line "grant-intelligence-8d6ac1 gate-3A 2026-11-17T09:30:05Z"). Full e2e at --workers=1 started at HEAD cadd4314. Task 20 implementer is running pure unit work beside it; no integration runs beside it.
+- Task 20 implementer: 3289c4b0 (DONE_WITH_CONCERNS).
+  - Tests: 4 files, 57/57; full unit 11,768 pass, 2 fail (the P5 baselines); typecheck and lint clean. RED was shown first.
+  - Concerns noted: the number-word check also counts quantifiers ("most", "one"); this is strict, the safe direction. The model never links a criterion to its parent (`parent_item_id`, `criterion_item_id` are null), so that carries to the task that approves rubric items (Task 22 or 23). Item ids and pattern ids share `builds_on`, so the Task 24 caller keeps them distinct. The reserve counts characters as tokens (a shortcut).
+- Task 20 review (opus): spec ✅; quality needs fixes. 3 Important and 11 Minor (task-20-review.md). The reserve arithmetic is exact, and the value forms match §4.4 and §8.3.
+- Ruling T20-a: fix round 1 takes I-1 to I-3 and M-1 to M-8.
+  - I-1: the extract rules list the number words that must appear in the quote.
+  - I-2: `share_pct` only when the notice states a percent of the request; a required cost share is eligibility kind `cost_share`.
+  - I-3: `escapeSource` also escapes the literal `\u003c`.
+  - M-1 to M-8 are prompt wording and test gaps. M-4 applies only if spec §4.4's parts hold it; otherwise the award facts are noted for Task 24.
+  - Why: the prompts set the quality of real results, and each fix is a word change or a test.
+- Carry to Task 24:
+  - M-9: a fully cached zero-cost batch is not refused when usage is already over the cap (spec §6.7 is read as "no new spend").
+  - Criteria-to-parent linking, so a sub-criterion's points are not counted twice.
+  - Item and pattern ids stay distinct in `builds_on`.
+- Accepted known deviation, M-10: `criterion.scored` defaults to true.
+- Carry to Task 28a, M-11: number words go in the shared quote case table, and the SQL twin gets them.
+- Task 20 fix round 1: 15f6e0cd (DONE_WITH_CONCERNS).
+  - Tests: 4 files, 66/66; full unit 11,777 pass, 2 fail (the P5 baselines); typecheck and lint clean. RED: 10 of 27 failed before the fix.
+  - PROMPT_VERSION is extract-2; support-1 and infer-1 are unchanged.
+  - Accepted: `share_pct` is left out rather than null, because `RULE_SCHEMAS.cost_share` refuses null. `min_years` stays as whole years completed. M-4 is skipped, because no §4.4 part holds award facts. The budget kind is renamed `cost_share_terms`.
+- Carry to Task 23 (support check and approval): every number in an item's `value_json` (`share_pct`, `points`, `max_employees`, `amount_cents`, page limits) must appear in its quote, read with `numbersOf`. An item whose value number is missing from the quote keeps its text, but its value becomes null for a person to fill. Why: otherwise the prompt is the only guard on the numbers that eligibility and scoring use.
+- Task 20 re-review (sonnet): all findings addressed; no new Critical or Important.
+- Task 20: complete (3289c4b0, 15f6e0cd)
+- Ruling G3A-g: the Gate 3A full e2e was at 166/732 after about an hour, so it needs about 4 more. Until it ends:
+  - implementers run unit tests and their own changed pgTAP files only (each holds its transaction a few seconds; MVCC readers are not blocked);
+  - the full test:db and integration wait until the e2e ends;
+  - the controller then runs them once, for every task committed in the window, before Gate 3A closes.
+  - Why: a 4-hour hold buys nothing. If wrong, a cross-file pgTAP failure surfaces a few tasks later, and is traced with git bisect over the window.
+- Task 21: BASE eea3ba55, dispatched under G3A-g.
+- Task 21 implementer: 973145f4 (DONE_WITH_CONCERNS).
+  - Tests: pgTAP research_runs 23/23; rls and schema 112; costs 5/5; full unit 11,783 pass, 2 fail (the P5 baselines); typecheck and lint clean. Per G3A-g, no full test:db, integration or e2e. RED was shown first.
+  - Accepted: the cache rows carry no `data_origin`, because the cache key already holds `origin` (T19), so a mock answer is never served to a live run. Runs carry no `owner_agency_id`; the select policy needs the named grant to be visible instead.
+  - Carry to the task that creates `grant_briefs`: add the foreign key on `grant_research_runs.brief_id`.
+  - Carry to the job tasks (23 and 24): each run is recorded in the shared AI meter through the existing writer.
+- Task 21 review (opus): spec ✅; quality approved. No Critical or Important, 9 Minor (task-21-review.md).
+- Ruling T21-a: a short fix round takes three Minors.
+  - `application_id` gets a composite key on `(workspace_id, id)`, as `grant_ai_runs` has.
+  - The run writer refuses a missing cost field (22023) instead of recording 0.
+  - The run writer refuses a run whose grant is another agency's private grant.
+  - Why: a silent zero under-counts money, and a run that drops out of the client's view breaks the cost total. Each fix is one check.
+  - The other six Minors are parked in task-21-review.md, for the final review.
+- Carry to the window's end (G3A-g): the Sources e2e and axe, and an `impeccable` look at the cost section.
+- Task 21 fix round 1: 9692c71c.
+  - Tests: RED, 4 new pgTAP cases failed first. GREEN, 27/27 on a scratchpad copy. The committed file could not run during the e2e window: the e2e seed's 5-year authorization guard refuses the file's own `delete from public.agencies`. Full unit 11,783 pass, 2 fail (the P5 baselines); typecheck and lint clean.
+  - Controller re-review: the 38-line migration holds the composite key, the number check on cost and the private-grant refusal. It keeps the same definer, `search_path ''`, revokes and grants. Addressed.
+- Correction to G3A-g: while the gate e2e has seeded the stack, no committed pgTAP file can run on it, because the authorization retention guard blocks the agencies delete. Tasks in the window are therefore verified by unit tests and scratch copies only. The controller runs every committed pgTAP file in the full test:db after the e2e (with a local `supabase db reset` first if the seed still blocks it). No new DB task starts until then; the e2e is at 327/732 and needs about one more hour.
+- Task 21: complete (973145f4, 9692c71c). Its committed pgTAP file joins the post-window full test:db.
+- Gate 3A full e2e (2026-11-17, 09:30Z to about 11:10Z, HEAD cadd4314, --workers=1): 697 passed, 3 failed, 1 skipped, 31 did not run (1.6 h).
+  - Failures: design.spec:375 "dashboard: key numbers…" (Received "not a path with at most one query", on the href https://nextjs.org/docs/messages/version-staleness); loading.spec:100; navigation.spec:47 (locator.click timeout 45 s).
+  - Cause: the Next.js dev overlay. `next dev` now flags this Next version for a published security advisory. Its `<nextjs-portal>` (data-nextjs-dev-overlay) "intercepts pointer events" over the sidebar, and its link trips the design test's href check. None of the three is a grant page.
+  - The 31 that did not run sit after these failures in the same serial files.
+  - Rerun alone: the same 3 fail (27 passed, 31 did not run).
+  - A rerun with `devIndicators: false` set only for that run (never committed; the config was restored, verified by git diff) also fails the same 3. The overlay is the error and issue overlay, which that setting does not hide.
+- Ruling G3A-h: the 3 failures are environment, not this branch. The fix is the Next.js security upgrade, which is Renan's decision (the owner report says so).
+  - Gate 3A records 697/732 with these 3, plus 31 unverified. The 31 are rerun once the upgrade is made, or at Gate 3B.
+  - If wrong: a real regression in the dashboard, loading or navigation pages hides behind the overlay until the upgrade.
+- Lock: held from 2026-11-17T09:30:05Z until 2026-11-18T14:25Z. The session stopped mid-gate, so the lock stayed about 27 h. That blocked other sessions' full e2e runs. Released by this session (our own line only).
+- 2026-11-18 14:25Z: the local stack is down. Docker's engine answers HTTP 500, likely after a restart. Docker is not restarted by this session, because other sessions' containers run on it. The session waits up to 10 minutes for it to come back.

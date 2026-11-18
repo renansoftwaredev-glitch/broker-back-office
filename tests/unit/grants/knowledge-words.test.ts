@@ -27,6 +27,8 @@ describe("checkWords", () => {
     expect(checkWords("http_502", DAY, true)).toBe("Could not re-check on Nov 16, 2026 (the site had a server error)");
     expect(checkWords("tls_error", DAY, false)).toBe("Could not fetch on Nov 16, 2026 (the site's security certificate was refused)");
     expect(checkWords("host_not_allowed", DAY, true)).toBe("Could not re-check on Nov 16, 2026 (its site is not a government site or an approved source)");
+    // Gate 3A M-7: a redirect to another site is refused, and the person is told to check the page by hand
+    expect(checkWords("redirect_not_allowed", DAY, false)).toBe("Could not fetch on Nov 16, 2026 (the page sent us to another site. Check it by hand)");
   });
 
   it("blocked_terms, save_failed and the parse codes are not failed fetches", () => {
