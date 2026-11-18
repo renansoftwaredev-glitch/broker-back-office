@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(99);
+select plan(100);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -195,6 +195,11 @@ select is(array[
     has_function_privilege('anon', 'public.grant_profile_visible_items(bigint, bigint)', 'execute')],
   array[true, false, true, false, true, false, true, false, true, true, true, true, true, true, true, true, false],
   'the worker''s writers and grant_profile_approved_for are the service role''s, the review writers are members'', the readers both''s');
+-- fix round 2 (re-review N-1, N-2): the review save locks the profile before it writes, so an add or a removal cannot interleave with it (a
+-- concurrency test is not practical here; the lock is read from the body)
+select ok(pg_get_functiondef('public.grant_profile_review_save(bigint, jsonb)'::regprocedure)
+            ~ 'perform 1 from public\.grant_funder_profiles f where f\.id = v_prof\.id for share;[^$]*insert into public\.grant_profile_reviews',
+  'the review save takes a share lock on the profile before it inserts or updates the review');
 
 -- ---------------------------------------------------------------- what the save refuses (service role)
 
