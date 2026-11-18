@@ -8,7 +8,11 @@ Phases 1 and 2 are built, reviewed and fixed. Two independent reviews of the who
 
 A fresh reviewer then approved that last fix round (no serious findings; three small ones fixed the same night).
 
-**Phase 3 progress (updated 2026-11-17, early morning UTC).** Tasks 1 to 14 are built, and each was checked by a fresh reviewer and fixed until the reviewer approved it. I added one extra task, 13b, to batch small fixes from earlier reviews. Task 15, the AI-use rule gate, has its code and its first fix round written, and its unit tests pass. Its database tests have not run yet: the machine's shared test lock has been held by another session (release-1) since 23:37 UTC on 2026-11-16, and our runs wait for it. 42 tasks remain, 2 of them (49 and 50) held for you. The full test run of the 3A milestone happens at Task 18.
+**Phase 3 progress (updated 2026-11-18).** Milestone 3A (Tasks 1 to 18) is built, plus two extra fix tasks, 13b and 18a. Each task was checked by a fresh reviewer and fixed until the reviewer approved it. A separate reviewer then read all of 3A together; its two real findings were fixed in Task 18a. Milestone 3B has started: Tasks 19, 20 and 21 are done (claim checks, the reading instructions and the cost reserve, the research cache and run log).
+
+The 3A browser test run passed 697 of 732. 3 tests failed and 31 did not run behind them, all on pages outside the grant module. The cause is the Next.js warning overlay described in the backlog: `next dev` now flags this Next.js version for a security advisory, and its overlay covers the sidebar so clicks time out. The fix is the Next.js security upgrade, which is your call.
+
+One process note: on 2026-11-17 this session stopped partway through the 3A test run and held the shared test lock for about 27 hours, which blocked other sessions' browser runs. It was released on 2026-11-18. 36 tasks remain, 2 of them (49 and 50) held for you. That count includes the 3A checkpoint itself (Task 18), which closes once the full database and integration runs owed for Tasks 19 to 21 pass.
 
 Final test run of the whole CRM, 2026-11-16 (every suite, not only the grant module):
 
@@ -86,6 +90,9 @@ Decisions from the Phase 3 build so far (the full list, with reasons, is in the 
 16. **An AI rule can be recorded from a link-only document only when it limits AI.** Some documents are linked but never stored (their licence does not allow it), so a quote from them cannot be checked against stored text. From such a document, staff may record "AI-written text not accepted" or "no substantial AI use", never "AI allowed". The refusal has its own message (code GR048). If wrong: an "AI allowed" rule from a link-only document needs the document stored first.
 17. **NIH small-business codes corrected.** The plan named U41 and U42 among the codes to check for SBIR and STTR. A live check showed they are research center codes, so they are not in the list. The list is R41, R42, R43, R44, U43, U44, UT1, UT2 and SB1. If wrong: nothing; the live check is recorded.
 18. **Shared work with Phases 4 and 5.** The Phase 4 (writer) and Phase 5 (agency operations) sessions each took their own migration dates and error codes so nothing overlaps: Phase 3 keeps 2026-11-15 and codes below GR100, Phase 4 has 2026-11-20 and GR100 to GR149, Phase 5 has 2026-11-25 and GR500 to GR599.
+19. **Phase 4's drafting must not ship before Phase 3 Tasks 32 and 43a.** The milestone review found two gaps in the AI drafting gate. Neither matters until something drafts. First, a grant staff enter by hand has no funder, so the funder's own AI rule is skipped: an approved grant-level "AI allowed" rule alone would open drafting, even for an NIH grant. Second, an approved "allowed" rule keeps counting after its source document is withdrawn. Tasks 43a and 32 close them, and the rule is in the merge notes. If wrong: nothing ships, because nothing is merged without you.
+20. **Test data never mixes with real grants.** Test award records link only to test grants, so a demo never shows test numbers on a real grant. If wrong: nothing for live use; test data exists only on local and demo databases.
+21. **Quotes must match whole words and whole numbers.** A quote is accepted only where it starts and ends on a word boundary, and "500" no longer matches inside "1,500". The older fact-reading check from Phase 1 still matches anywhere in the text. Task 28a brings all three quote checks onto one rule. If wrong: until then, a fact quote could match part of a word.
 
 ## 6. Questions only you can answer
 
@@ -132,7 +139,10 @@ Spec: `docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md`. 
 - The knowledge base. Each official document is stored with its licence recorded. The 41 seeded items wait for the platform owner's licence review. Only `.gov`, `.mil` and `.fed.us` pages are fetched. Sample applications are never fetched or stored, only linked or excluded.
 - Award records from USAspending (the record of what was awarded), with extra fields from NIH RePORTER and NSF. They link to our grants by opportunity number or Assistance Listing, and a daily schedule refreshes them for grants with an open application.
 - Award patterns. Counts, shares and amounts are computed in the database and worded by fixed sentences, for example "In the 212 award records retrieved (Assistance Listing 47.084, fiscal years 2022 to 2026), 58 had a recipient recorded as a small business."
-- In testing: each funder's AI-use rule, recorded with a quote from its official document, and the gate that refuses AI drafting when the rule forbids it or nobody has recorded one.
+- Each funder's AI-use rule, recorded with a quote from its official document, and the gate that refuses AI drafting when the rule forbids it or nobody has recorded one.
+- The Funder research page, first part: award records with their source and date, the documents read, and the AI rule panel.
+- A live check of the three award sources (2026-11-17): USAspending, NIH and NSF all answered and passed, and Grants.gov passed again.
+- Milestone 3B so far: the claim and quote checks, the reading instructions for the AI steps, the cost reserve that refuses a research batch whose worst case would pass the client's monthly AI limit, the research cache and the cost-by-workflow view (owners and admins only).
 
 What it adds:
 
@@ -222,4 +232,4 @@ From the Phase 3 build so far:
 - The daily award refresh has no daily cap on calls. It runs only for grants with an open application, which keeps it small today.
 - A pattern sentence over more than 100 rows of one kind has no test yet.
 - Some award fields can be empty (title, for example), and the award screen must show that plainly.
-- Your call: the Next.js dev server printed a notice suggesting a security upgrade command. It was not run, because it changes the framework for the whole CRM.
+- **Your call, and now blocking a clean browser test run: the Next.js security upgrade.** `next dev` says this Next.js version is affected by a published security advisory, and it suggests running `next upgrade --agent=security`. That was not run, because it changes the framework for the whole CRM and every lane. Since 2026-11-17 the dev server's warning overlay also covers the sidebar, so 3 browser tests outside the grant module fail and 31 behind them do not run. Upgrading fixes both. A production build is not affected by the overlay.
