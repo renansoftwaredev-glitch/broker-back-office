@@ -157,6 +157,7 @@ afterAll(async () => {
 });
 
 let signingRequestId = 0;
+let danaToken = ""; // the signer link of the request tied to the version
 
 it("sends the approval statement of the version to the approver, through the signing system's own send", async () => {
   expect(statement).toContain(`fingerprint ${fingerprint.slice(0, 12)})`);
@@ -174,24 +175,36 @@ it("sends the approval statement of the version to the approver, through the sig
   expect(row.original_sha256).toBe(`\\x${createHash("sha256").update(await textToPdf(TITLE, statement, CLIENT)).digest("hex")}`);
   expect(mail.sent).toHaveLength(1);
   expect(mail.sent[0]).toMatchObject({ to: "dana@juniper.example", subject: `Please sign: ${TITLE}` });
+  danaToken = lastToken();
+  // fix round 1 (I1): the request is tied to the version it was sent for
+  expect(ok(await admin.from("grant_approval_requests").select("version_id, application_id").eq("signing_request_id", signingRequestId), "read the link")).toEqual([
+    { version_id: versionId, application_id: applicationId },
+  ]);
   // the send gate let it go (signing_message_begin): the stored copy, its link masked
   const stored = ok(await admin.from("messages").select("status, contact_id").eq("client_id", clientId).eq("kind", "signing_request"), "read the message");
   expect(stored).toEqual([{ status: "sent", contact_id: dana }]);
 });
 
-it("refuses to record it before it is signed (GR506), from another contact (GR507) or of another client account (23503)", async () => {
+it("refuses to record it before it is signed (GR506), a send never tied to the version (GR506), another contact (GR507) or another client account (23503)", async () => {
   as(staff);
   expect(await recordSignedApproval({ versionId, signingRequestId })).toEqual({ ok: false, error: CODE_MESSAGES.GR506 });
 
-  // the same statement, sent through the signing system to a contact at another company and signed by them
-  const other = await sendForSignature({
-    client_id: clientId, contact_id: yuri, opportunity_id: null, title: TITLE, source: "text", body: statement, expires_in_days: 14,
+  // fix round 1 (I1): the same title and statement sent to Dana through the generic signing send, signed by her, was never tied to the version
+  const generic = await sendForSignature({
+    client_id: clientId, contact_id: dana, opportunity_id: null, title: TITLE, source: "text", body: statement, expires_in_days: 14,
     remind_every_days: 3, not_excluded: true,
   });
-  if (!other.ok) throw new Error(other.error);
-  await signAs(lastToken(), "Yuri Yarrow");
-  expect((await request(other.data.request_id)).status).toBe("signed");
-  expect(await recordSignedApproval({ versionId, signingRequestId: other.data.request_id })).toEqual({ ok: false, error: CODE_MESSAGES.GR507 });
+  if (!generic.ok) throw new Error(generic.error);
+  await signAs(lastToken(), "Dana Juniper");
+  expect((await request(generic.data.request_id)).status).toBe("signed");
+  expect(await recordSignedApproval({ versionId, signingRequestId: generic.data.request_id })).toEqual({ ok: false, error: CODE_MESSAGES.GR506 });
+
+  // the tied request with another approver than the contact it was sent to
+  const otherApprover = await staff.client.rpc("grant_client_approval_record", {
+    p: { version_id: versionId, decision: "approved", approver_contact_id: yuri, authority_confirmed: true, method: "e_signature",
+         signing_request_id: signingRequestId, client_decided_tz: "America/Chicago" },
+  });
+  expect(otherApprover.error?.code).toBe("GR507");
 
   // a request of another client account the owner also reaches
   as(owner);
@@ -212,7 +225,7 @@ it("refuses to record it before it is signed (GR506), from another contact (GR50
 });
 
 it("records the signed approval with method e_signature and the request, and the application is ready to submit", async () => {
-  await signAs(lastSentTo("dana@juniper.example"), "Dana Juniper");
+  await signAs(danaToken, "Dana Juniper");
   const signed = await request(signingRequestId);
   expect(signed.status).toBe("signed");
   as(staff);
@@ -229,9 +242,3 @@ it("records the signed approval with method e_signature and the request, and the
   });
   expect(ok(await admin.from("grant_applications").select("stage").eq("id", applicationId).single(), "read the application").stage).toBe("ready_to_submit");
 });
-
-// The newest email to `to`: its signer link's token.
-function lastSentTo(to: string) {
-  const body = mail.sent.findLast((m) => m.to === to)!.body;
-  return /\/s\/([A-Za-z0-9_-]{43})/.exec(body)?.[1] ?? "";
-}

@@ -76,6 +76,7 @@ const CODES = [
   "grant_version.begin", "grant_version.fingerprint", "grant_version.internal_approve", "grant_version.withdraw",
   "grant_client_approval.record", "grant_client_approval.revoke", "grant_submission.record", "grant_funder_event.record",
   "grant_outcome.record", "grant_outcome.correct", "grant_closeout.record",
+  "grant_client_approval.send", // Task 8 fix round 1: grant_approval_request_link
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

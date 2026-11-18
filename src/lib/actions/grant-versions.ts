@@ -266,6 +266,8 @@ const APPROVAL_TITLE = "Grant application approval";
 const NO_PAGES =
   "The approval names how many pages the file has, and this file's pages have not been counted yet. Have its text read on the customer's Documents tab first, or record the client's signed form or saved email instead.";
 const NOT_THIS_REQUEST = "Choose the signing request sent for this version's approval.";
+const NOT_TIED =
+  "The request for e-signature was sent, but it could not be tied to this version, so its signature cannot be recorded. Send this version's approval for e-signature again.";
 
 const signatureSchema = z.object({
   versionId: recordId(),
@@ -278,7 +280,8 @@ const signatureSchema = z.object({
 // vault's path, signing_create, the email through the send gate and its demo checks, the signing system's reminders). Refused before anything
 // is sent: GR504 superseded, WITHDRAWN, GR518 not approved inside the agency, NOT_AT_REVIEW, GR513 INELIGIBLE, GR507 an approver who is not a
 // contact at the customer's company, NO_PAGES when the file's pages are not counted. The signing system's own refusals (no email account, a
-// contact with no email address, the funding copy rules) come back in its words.
+// contact with no email address, the funding copy rules) come back in its words. Once sent, the request is tied to the version
+// (grant_approval_request_link); if that fails the request can never be recorded, and NOT_TIED says to send again (fails safe).
 export async function sendApprovalForSignature(input: { versionId: number; approverContactId: number; expiresDays: number }): Promise<ActionResult<{ signingRequestId: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(signatureSchema, input);
@@ -338,7 +341,13 @@ export async function sendApprovalForSignature(input: { versionId: number; appro
       not_excluded: true, // an approval of a grant application is not a document the e-sign exclusions name
     });
     if (!sent.ok) return sent;
-    refresh();
+    refresh(); // the request exists from here, tied to the version or not
+    // fix round 1 (I1, ruling T8-a): the request is tied to the version it was sent for; only a tied request can be recorded
+    const { error: linkError } = await supabase.rpc("grant_approval_request_link", { p_version_id: data.versionId, p_request_id: sent.data.request_id });
+    if (linkError) {
+      console.error("grant approval: could not tie the signing request to its version", { versionId: data.versionId, requestId: sent.data.request_id, code: linkError.code });
+      throw fail(NOT_TIED);
+    }
     return { ok: true, data: { signingRequestId: sent.data.request_id } };
   });
 }
@@ -348,7 +357,7 @@ const signedSchema = z.object({ versionId: recordId(), signingRequestId: recordI
 // Records the client's approval of a version from its signed request (spec §5.5, §9.8). The approver is the request's contact, and the
 // statement they signed says they are authorized to approve it. The database decides every rule and records the name signed with and the
 // time it was signed: NOT_THIS_REQUEST for a request of another client account (23503); GR507 for one not sent to a contact at the
-// customer's company; GR506 for one not signed yet, sent before this version or not its approval statement; otherwise as recordClientApproval.
+// customer's company; GR506 for one not signed yet or not sent for this version (fix round 1, I1); otherwise as recordClientApproval.
 // The time shows in the client's zone (F2).
 export async function recordSignedApproval(input: { versionId: number; signingRequestId: number }): Promise<ActionResult<{ approvalId: number }>> {
   return attempt(async () => {

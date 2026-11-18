@@ -242,6 +242,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_version.withdraw": "Withdrew a version of a grant application",
   "grant_client_approval.record": "Recorded the client's decision on a grant application",
   "grant_client_approval.revoke": "Revoked a client approval of a grant application",
+  "grant_client_approval.send": "Sent a grant application version for the client's e-signature", // Task 8 fix round 1
   "grant_submission.record": "Recorded a grant application submission",
   "grant_funder_event.record": "Recorded word from a grant funder",
   "grant_outcome.record": "Recorded a grant decision",

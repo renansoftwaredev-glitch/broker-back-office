@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(107);
+select plan(131);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -348,36 +348,37 @@ select is((select count(*) from notifications where engine_key like 'gops:client
 
 -- ---------------------------------------------------------------- the CRM's e-signature (Task 8)
 
--- Signing requests as the signing system leaves them (superuser): the approval statement sent to Dana after app_e's version was registered,
--- signed (sr_ok) and not yet signed (sr_unsigned); one signed by cY of Yarrow Mills; one sent an hour before the version; a signed one of
--- another title; and client G's own.
+-- Signing requests as the signing system leaves them (superuser), sent: the approval statement to Dana after app_e's version was registered
+-- (sr_ok, sr_unsigned, sr_e2, sr_generic, sr_late), one to cY of Yarrow Mills, one sent an hour before the version, one of another title,
+-- and client G's own. pg_temp.sign then completes a signature as the sign route does.
 insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select c.id, 'contract', 'contract-1.pdf', 'application/pdf', 10, 'stored', 'signing', c.id || '/' || gen_random_uuid() from clients c;
-create function pg_temp.sr(p_name text, p_client text, p_contact bigint, p_title text, p_signed boolean, p_created timestamptz)
+create function pg_temp.sr(p_name text, p_client text, p_contact bigint, p_title text, p_created timestamptz)
 returns void language plpgsql as $$
 declare
   v_client bigint := (select id from clients where name = p_client);
-  v_doc bigint := (select id from vault_documents where client_id = v_client and class = 'contract');
-  v_status text := case when p_signed then 'signed' else 'sent' end;
   v_id bigint;
 begin
-  insert into signing_requests (client_id, contact_id, title, source, original_document_id, original_sha256, page_count, status, signed_at,
-                                signed_document_id, signed_sha256, created_at)
-  values (v_client, p_contact, p_title, 'text', v_doc, sha256(convert_to(p_name, 'UTF8')), 1, v_status, case when p_signed then now() end,
-          case when p_signed then v_doc end, case when p_signed then sha256(convert_to('signed ' || p_name, 'UTF8')) end, p_created)
+  insert into signing_requests (client_id, contact_id, title, source, original_document_id, original_sha256, page_count, created_at)
+  select v_client, p_contact, p_title, 'text', d.id, sha256(convert_to(p_name, 'UTF8')), 1, p_created
+  from vault_documents d where d.client_id = v_client and d.class = 'contract'
   returning id into v_id;
-  insert into signing_signers (client_id, request_id, contact_id, email, status, signed_name, method, signed_at)
-  values (v_client, v_id, p_contact, 'signer@example.com', v_status, case when p_signed then 'Dana Q. Xylo' end, case when p_signed then 'typed' end,
-          case when p_signed then now() end);
+  insert into signing_signers (client_id, request_id, contact_id, email) values (v_client, v_id, p_contact, 'signer@example.com');
   insert into ids values (p_name, v_id);
 end $$;
-select pg_temp.sr('sr_ok', 'F', dana, 'Grant application approval', true, now()) from fx;
-select pg_temp.sr('sr_unsigned', 'F', dana, 'Grant application approval', false, now()) from fx;
-select pg_temp.sr('sr_cy', 'F', cy, 'Grant application approval', true, now()) from fx;
-select pg_temp.sr('sr_early', 'F', dana, 'Grant application approval', true, now() - interval '1 hour') from fx;
-select pg_temp.sr('sr_other', 'F', dana, 'Service agreement', true, now()) from fx;
+create function pg_temp.sign(p_name text) returns void language sql as $$
+  update signing_signers set status = 'signed', signed_name = 'Dana Q. Xylo', method = 'typed', signed_at = now() where request_id = pg_temp.id(p_name);
+  update signing_requests r set status = 'signed', signed_at = now(), signed_document_id = r.original_document_id,
+                                signed_sha256 = sha256(convert_to('signed ' || p_name, 'UTF8'))
+  where r.id = pg_temp.id(p_name);
+$$;
+select pg_temp.sr(n, 'F', dana, 'Grant application approval', now()) from fx, unnest(array['sr_ok', 'sr_unsigned', 'sr_e2', 'sr_generic', 'sr_late']) n;
+select pg_temp.sr('sr_cy', 'F', cy, 'Grant application approval', now()) from fx;
+select pg_temp.sr('sr_early', 'F', dana, 'Grant application approval', now() - interval '1 hour') from fx;
+select pg_temp.sr('sr_other', 'F', dana, 'Service agreement', now()) from fx;
 insert into contacts (client_id, first_name) select id, 'Gus' from clients where name = 'G';
-select pg_temp.sr('sr_g', 'G', (select id from contacts where first_name = 'Gus'), 'Grant application approval', true, now());
+select pg_temp.sr('sr_g', 'G', (select id from contacts where first_name = 'Gus'), 'Grant application approval', now());
+select pg_temp.sign('sr_late'); -- opened and signed before it was tied to a version
 -- Dana's e-signature of app_e's version, recorded from the request; p overrides any key
 create function pg_temp.es(p_request text, p jsonb default '{}') returns jsonb language sql stable as $$
   select jsonb_build_object('version_id', pg_temp.id('v_e'), 'decision', 'approved', 'approver_contact_id', fx.dana, 'authority_confirmed', true,
@@ -385,17 +386,56 @@ create function pg_temp.es(p_request text, p jsonb default '{}') returns jsonb l
   from fx
 $$;
 grant execute on function pg_temp.es(text, jsonb) to authenticated;
+create function pg_temp.link(p_version text, p_request text) returns bigint language sql as $$
+  select grant_approval_request_link(pg_temp.id(p_version), pg_temp.id(p_request))
+$$;
+grant execute on function pg_temp.link(text, text) to authenticated;
 
+-- tying a sent request to the version it was sent for (fix round 1, I1)
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select pg_temp.link('v_e', 'sr_ok')$$, '42501', null, 'unassigned staff cannot tie a request to a version');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$insert into ids select 'lk_ok', pg_temp.link('v_e', 'sr_ok')$$, 'the lead ties Dana''s request to app_e''s version');
+select is(pg_temp.link('v_e', 'sr_ok'), pg_temp.id('lk_ok'), 'tying it again changes nothing');
+select lives_ok($$select pg_temp.link('v_e', a) from unnest(array['sr_unsigned', 'sr_e2']) a$$, 'two more of Dana''s requests for app_e');
+select throws_ok($$select pg_temp.link('v_d', 'sr_ok')$$, '22023', null, 'a request tied to one version is never tied to another');
+select throws_ok($$select pg_temp.link('v_e', 'sr_g')$$, '23503', null, 'a request of another client account: 23503');
+select throws_ok($$select pg_temp.link('v_e', 'sr_cy')$$, 'GR507', null, 'a request to a contact at another company: GR507');
+select throws_ok($$select pg_temp.link('v_e', 'sr_early')$$, '22023', null, 'a request sent before the version was registered');
+select throws_ok($$select pg_temp.link('v_e', 'sr_other')$$, '22023', null, 'a request of another title');
+select throws_ok($$select pg_temp.link('v_e', 'sr_late')$$, '22023', null, 'a request already signed (no longer just sent)');
+select throws_ok($$select pg_temp.link('v_b', 'sr_generic')$$, 'GR504', null, 'a version a newer one replaced: GR504');
+select throws_ok($$select pg_temp.link('v_b2', 'sr_generic')$$, 'GR518', null, 'a version not approved inside the agency: GR518');
+reset role;
+select is((select row(client_id, workspace_id, application_id, version_id, signing_request_id, test_data, created_by)::text
+           from grant_approval_requests where id = pg_temp.id('lk_ok')),
+  (select row(f, pg_temp.id('Wx'), pg_temp.id('app_e'), pg_temp.id('v_e'), pg_temp.id('sr_ok'), false,
+              '44444444-4444-4444-4444-444444444444'::uuid)::text from fx),
+  'the link: the version, its application and workspace, the request, live data, who sent it');
+select is((select after from audit_log where action = 'grant_client_approval.send' and object_id = pg_temp.id('lk_ok')::text),
+  jsonb_build_object('version_id', pg_temp.id('v_e'), 'signing_request_id', pg_temp.id('sr_ok'), 'contact_id', (select dana from fx)),
+  'audited once, ids only');
+
+-- recording the signed request
+select pg_temp.sign(n) from unnest(array['sr_ok', 'sr_e2', 'sr_generic', 'sr_cy', 'sr_early', 'sr_other', 'sr_g']) n;
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_g'))$$, '23503', null, 'a signing request of another client account: 23503');
 select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_cy'))$$, 'GR507', null,
   'a request addressed to another contact (cY, of Yarrow Mills): GR507');
 select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_unsigned'))$$, 'GR506', null, 'a request not signed yet: GR506');
+select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_e2', jsonb_build_object('version_id', pg_temp.id('v_d'))))$$, 'GR506', null,
+  'a request signed for v_e does not approve v_d, before any use (fix round 1, I1)');
+select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_generic'))$$, 'GR506', null,
+  'nor does a send of the same title never tied to the version');
 select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_early'))$$, 'GR506', null,
-  'a request sent before the version was registered is about another file: GR506');
-select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_other'))$$, 'GR506', null,
-  'a signed document that is not the approval statement: GR506');
+  'nor one sent before the version was registered');
+select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_other'))$$, 'GR506', null, 'nor a signed document of another title');
+select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_ok', jsonb_build_object('evidence_document_id', pg_temp.id('d_x-form'))))$$,
+  '22023', 'An e-signature''s evidence is its signed copy. Attach no file.', 'an e-signature carries no evidence document (fix round 1, M4)');
+select throws_ok($$select grant_client_approval_record(pg_temp.es('sr_ok', '{"decision": "changes_requested"}'))$$, '22023',
+  'An e-signature records an approval.', 'an e-signature records an approval only');
 select lives_ok($$insert into ids select 'ap_e', grant_client_approval_record(pg_temp.es('sr_ok',
                     '{"approver_name": "Someone Else", "client_decided_at": "2020-01-01T00:00:00Z"}'))$$,
   'Dana''s signed request records the approval');
@@ -485,13 +525,33 @@ set local role anon;
 select throws_ok($$select count(*) from grant_client_approvals$$, '42501', null, 'anonymous callers read nothing');
 reset role;
 
+-- the approval requests tied to versions (fix round 1, I1): app_e's three, all in Wx
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is((select count(*) from grant_approval_requests), 3::bigint, 'staff on the workspace read its approval requests');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select is((select count(*) from grant_approval_requests), 0::bigint, 'unassigned staff of the agency read none');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select is((select count(*) from grant_approval_requests), 0::bigint, 'staff of another workspace in the same client account read none');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select is((select count(*) from grant_approval_requests), 0::bigint, 'a member of another agency reads none');
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+select is((select count(*) from grant_approval_requests), 0::bigint, 'a signed-in person of no agency (a partner) reads none');
+reset role;
+set local role anon;
+select throws_ok($$select count(*) from grant_approval_requests$$, '42501', null, 'anonymous callers read none');
+reset role;
+
 select is(array[has_function_privilege('anon', 'public.grant_client_approval_record(jsonb)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_client_approval_record(jsonb)', 'execute'),
                 has_function_privilege('authenticated', 'public.grant_client_approval_revoke(bigint, text)', 'execute'),
                 has_function_privilege('anon', 'public.grant_client_approval_revoke(bigint, text)', 'execute'),
                 has_function_privilege('authenticated', 'private.grant_version_approved(bigint)', 'execute'),
-                has_function_privilege('service_role', 'private.grant_version_approved(bigint)', 'execute')],
-  array[false, true, true, false, false, false], 'members record and revoke; the approval in force is SQL''s only');
+                has_function_privilege('service_role', 'private.grant_version_approved(bigint)', 'execute'),
+                has_function_privilege('anon', 'public.grant_approval_request_link(bigint, bigint)', 'execute'),
+                has_function_privilege('authenticated', 'public.grant_approval_request_link(bigint, bigint)', 'execute')],
+  array[false, true, true, false, false, false, false, true],
+  'members record, revoke and tie a request to its version; the approval in force is SQL''s only');
 
 -- ---------------------------------------------------------------- a purge takes the approvals with what they hang on
 

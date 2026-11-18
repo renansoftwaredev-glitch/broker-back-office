@@ -402,6 +402,10 @@ insert into grant_client_approvals (client_id, workspace_id, application_id, ver
   select v.client_id, v.workspace_id, v.application_id, v.id, 'changes_requested', coalesce(w.primary_contact_id, 1), 'Approver', false, 'phone',
          repeat('a', 64), 'p5-approval-1', now(), 'UTC', false
   from grant_application_versions v join grant_workspaces w on w.id = v.workspace_id;
+-- Task 8 fix round 1: each of those versions tied to a signing request of its client (written by grant_approval_request_link only)
+insert into grant_approval_requests (client_id, workspace_id, application_id, version_id, signing_request_id, test_data)
+  select distinct on (v.id) v.client_id, v.workspace_id, v.application_id, v.id, r.id, false
+  from grant_application_versions v join signing_requests r on r.client_id = v.client_id order by v.id, r.id;
 
 create temp table fx as
 select
@@ -746,6 +750,7 @@ select is(
                                  'grant_package_items', -- Task 3: written by the grant_package_* functions only
                                  'grant_application_versions', -- Task 4: written by the grant_version_* functions only
                                  'grant_client_approvals', -- Task 7: written by grant_client_approval_record and grant_client_approval_revoke only
+                                 'grant_approval_requests', -- Task 8 fix round 1: written by grant_approval_request_link only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

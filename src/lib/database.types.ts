@@ -2043,6 +2043,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_approval_requests": {
+                  Row: {
+                    "application_id": number,"client_id": number,"created_at": string,"created_by": string | null,"id": number,"signing_request_id": number,"test_data": boolean,"updated_at": string,"version_id": number,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"signing_request_id": number,"test_data": boolean,"updated_at"?: string,"version_id": number,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"signing_request_id"?: number,"test_data"?: boolean,"updated_at"?: string,"version_id"?: number,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_approval_requests_client_id_signing_request_id_fkey"
+      columns: ["client_id","signing_request_id"]
+isOneToOne: true
+      referencedRelation: "signing_requests"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_approval_requests_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_approval_requests_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_approval_requests_workspace_id_version_id_fkey"
+      columns: ["workspace_id","version_id"]
+isOneToOne: false
+      referencedRelation: "grant_application_versions"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_client_approvals": {
                   Row: {
                     "application_id": number,"approver_contact_id": number | null,"approver_name": string | null,"approver_title": string | null,"authority_confirmed": boolean | null,"client_decided_at": string | null,"client_decided_tz": string | null,"client_id": number,"created_at": string,"decision": string,"evidence_document_id": number | null,"fingerprint_approved": string | null,"id": number,"method": string | null,"note": string | null,"recorded_at": string,"recorded_by": string | null,"revokes_id": number | null,"signing_request_id": number | null,"statement_version": string | null,"test_data": boolean,"updated_at": string,"version_id": number,"workspace_id": number
@@ -6307,6 +6345,9 @@ isOneToOne: false
                            },
 "grant_application_withdraw":
 { Args: { "p_application_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_approval_request_link":
+{ Args: { "p_request_id": number,"p_version_id": number }; Returns: number
                            },
 "grant_check_save":
 { Args: { "p": Json,"p_application_id": number }; Returns: number

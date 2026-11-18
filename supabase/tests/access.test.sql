@@ -371,6 +371,10 @@ insert into grant_client_approvals (client_id, workspace_id, application_id, ver
   select v.client_id, v.workspace_id, v.application_id, v.id, 'changes_requested', coalesce(w.primary_contact_id, 1), 'Approver', false, 'phone',
          repeat('a', 64), 'p5-approval-1', now(), 'UTC', false
   from grant_application_versions v join grant_workspaces w on w.id = v.workspace_id;
+-- Task 8 fix round 1: each of those versions tied to a signing request of its client (written by grant_approval_request_link only)
+insert into grant_approval_requests (client_id, workspace_id, application_id, version_id, signing_request_id, test_data)
+  select distinct on (v.id) v.client_id, v.workspace_id, v.application_id, v.id, r.id, false
+  from grant_application_versions v join signing_requests r on r.client_id = v.client_id order by v.id, r.id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
