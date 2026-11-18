@@ -406,6 +406,13 @@ insert into grant_client_approvals (client_id, workspace_id, application_id, ver
 insert into grant_approval_requests (client_id, workspace_id, application_id, version_id, signing_request_id, test_data)
   select distinct on (v.id) v.client_id, v.workspace_id, v.application_id, v.id, r.id, false
   from grant_application_versions v join signing_requests r on r.client_id = v.client_id order by v.id, r.id;
+-- Task 9: a submission of each of those versions on its client's decision, and a funder update on it (written by grant_submission_record and
+-- grant_funder_event_record only)
+insert into grant_submissions (client_id, workspace_id, application_id, version_id, approval_id, submitted_at, submitted_tz, submitted_by_name,
+                               channel, confirmation_number, test_data)
+  select client_id, workspace_id, application_id, version_id, id, now(), 'UTC', 'Submitter', 'grants_gov', 'X1', false from grant_client_approvals;
+insert into grant_funder_events (client_id, workspace_id, application_id, submission_id, kind, occurred_at, occurred_tz, channel, test_data)
+  select client_id, workspace_id, application_id, id, 'received', now(), 'UTC', 'portal', false from grant_submissions;
 
 create temp table fx as
 select
@@ -751,6 +758,7 @@ select is(
                                  'grant_application_versions', -- Task 4: written by the grant_version_* functions only
                                  'grant_client_approvals', -- Task 7: written by grant_client_approval_record and grant_client_approval_revoke only
                                  'grant_approval_requests', -- Task 8 fix round 1: written by grant_approval_request_link only
+                                 'grant_submissions', 'grant_funder_events', -- Task 9: written by grant_submission_record and grant_funder_event_record only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

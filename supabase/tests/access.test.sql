@@ -375,6 +375,13 @@ insert into grant_client_approvals (client_id, workspace_id, application_id, ver
 insert into grant_approval_requests (client_id, workspace_id, application_id, version_id, signing_request_id, test_data)
   select distinct on (v.id) v.client_id, v.workspace_id, v.application_id, v.id, r.id, false
   from grant_application_versions v join signing_requests r on r.client_id = v.client_id order by v.id, r.id;
+-- Task 9: a submission of each of those versions on its client's decision, and a funder update on it (written by grant_submission_record and
+-- grant_funder_event_record only)
+insert into grant_submissions (client_id, workspace_id, application_id, version_id, approval_id, submitted_at, submitted_tz, submitted_by_name,
+                               channel, confirmation_number, test_data)
+  select client_id, workspace_id, application_id, version_id, id, now(), 'UTC', 'Submitter', 'grants_gov', 'X1', false from grant_client_approvals;
+insert into grant_funder_events (client_id, workspace_id, application_id, submission_id, kind, occurred_at, occurred_tz, channel, test_data)
+  select client_id, workspace_id, application_id, id, 'received', now(), 'UTC', 'portal', false from grant_submissions;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

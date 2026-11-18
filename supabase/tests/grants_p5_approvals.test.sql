@@ -473,7 +473,8 @@ reset role;
 select throws_ok($$update grant_client_approvals set note = 'Changed afterwards, quietly.' where id = pg_temp.id('ap_a')$$, '42501', null,
   'nor the database owner the API runs as');
 select throws_ok($$delete from grant_client_approvals where id = pg_temp.id('ap_a')$$, '42501', null, 'who cannot delete one either');
-select throws_ok($$truncate grant_client_approvals$$, '42501', null, 'nor truncate the table (fix M7)');
+-- with cascade: since Task 9, grant_submissions refers to it, so a plain truncate stops at that foreign key (0A000) before the trigger
+select throws_ok($$truncate grant_client_approvals cascade$$, '42501', null, 'nor truncate the table (fix M7)');
 select is((select count(*) from grant_client_approvals where id = pg_temp.id('ap_a') and note is null), 1::bigint, 'the approval is as it was');
 
 -- ---------------------------------------------------------------- the "client approval waiting" reminder (spec §6, ruling PF-4)
