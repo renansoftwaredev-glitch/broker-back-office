@@ -479,3 +479,49 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
     - M-8: the standalone company delete with a disposed grant document, the same bug class, gets the same treatment.
   - Parked for the final review: M-1, M-2 (the sweep's key list, written in the merge notes), M-3, M-4 (written in the merge notes), M-5 and M-6.
 - Task 23b: complete (e84ac4bf)
+- Task 24: BASE 1544f534; carries in task-24-carries.md.
+- Task 24 implementer: 6c5418ab (DONE_WITH_CONCERNS).
+  - Tests: unit 24/24, integration 10/10, pgTAP 12/12 (122/122 with research_notice and profiles); full test:db 278 files, 14,738 tests PASS; full unit only the 2 P5 baselines; typecheck and lint clean.
+  - Integration grants 134/138 at 1 worker, at 100% CPU. extract-section passes alone 18/18. documents.test.ts T11-h times out at 30 s even alone, and passes 6/6 with a longer timeout; it is untouched here (load).
+  - Departures:
+    - migration 2400 turns position links into item ids at save, and the hash reads them back as positions;
+    - the notice ends "Raise the limit, then start the research again.";
+    - `checkAnalysis` takes a number map per cited id (spec §6.4);
+    - earlier assemblies reuse a cached analysis answer with no call.
+  - Concerns: a new infer prompt version voids approved profiles at the next re-fetch (by design); a crash between ending the job and re-queuing it during the award-sync wait loses the job; e2e was not run.
+- Task 24 review (opus): spec ❌ (carry 2 partly met, mergeDuplicates, "publishes no" on a partial read); quality needs fixes. 5 Important, 9+ Minor (task-24-review.md). Migration 2400 is whole and safe; reusing the cached analysis is correct.
+- Ruling T24-a: fix round 1 takes the following.
+  - I-1: model-set `parent_item_id` and `criterion_item_id` are stripped; only code sets links.
+  - I-2: a final or refresh request made while one is running is queued after it, never merged into it. Use a dedupe key that excludes running jobs, or a follow-on flag.
+  - I-3: `mergeDuplicates` folds only items from different windows with the same offsets. Items from one answer are never folded.
+  - I-4: `criteriaPoints` parses "2a", "a." and "(a)" as sub-items of the nearest numbered parent, and never sums when the structure is unclear.
+  - I-5: "publishes no X" is written only once every section has been read; until then it says "not found in the sections read so far (6 of 8)".
+  - The crash window: one SQL function ends the job and queues its copy in one transaction.
+- Ruling T24-b (spec over brief, §8.3.5): patterns and analysis are computed at the first build and again only on a refresh (`refresh: true`, "Refresh analysis").
+  - Every other assembly carries the current version's pattern and analysis items forward unchanged. The save accepts a pattern whose `award_ids` equal a pattern of the current version; the whole-linked-set check applies only when patterns are recomputed.
+  - So an award sync, or a new infer prompt version alone, never voids an approval or makes a paid call nobody asked for.
+  - Why: spec §8.3.5 is binding, and Review Focus 5. If wrong, patterns show an older award set until someone refreshes; their "as of" date says so.
+- Ruling T24-c (spec §8.1, and T22 M-4's reading): the grant's profile also reads the reviewed, usable global- and funder-scope knowledge items of the grant's funder chain (reviewer guidance, mission, priorities). The cache shares their sections across grants, keyed by section text.
+- Carry to Gate 3B / Task 26: e2e mock answers for extract, support and infer.
+- Task 24 fix round 1: d8a72972 (DONE_WITH_CONCERNS).
+  - Tests: RED for each fix (T24-b against a never-carry-forward mutant); new unit 30/30, integration 14/14, pgTAP 129/129 across the 3 profile files; full test:db 279 files, 14,755 tests PASS.
+  - Integration grants 140/142 at 100% CPU; official-documents, awards and documents T11-h pass alone (load).
+  - Unit: only the P5 baselines, plus 2 deadline files that pass alone (52/52).
+  - Migration 2410: ending the job and queuing its copy happen in one transaction, one assembly runs per grant, and a started final gives up its dedupe key.
+- Carry to Task 26:
+  - the partial-read sentence names its part ("No scoring criteria found in the sections read so far (6 of 8)");
+  - the removed-statements figure on a carried-forward version also counts analysis items removed at the original build;
+  - review Minors M-2, M-4, M-7, M-8 and M-9 go to the final review.
+- Task 24 re-review (opus): I-1 to I-5 and the crash window addressed. No deadlock: a crashed assembly frees the grant when the 6-minute lock lapses. Open: N-1 (Important), N-2 and N-3 (Minor).
+- Ruling T24-d (N-1): a funder-chain document counts in the grant's profile only once every section of its current version has a cached extract answer, and a support answer where it has gating items.
+  - Until then it is listed under documents as "Not read for this grant yet". It adds nothing to the read and total counts, and no "not found" sentence comes from it.
+  - So a funder document's scheduled refresh or late review never voids an approval or makes a partial profile. It is read when a person starts research. No payer is invented for shared documents (carry 4, since Task 13).
+  - If wrong, new funder guidance waits for a person's click, which the page can show.
+- N-2: the re-queued copy keeps the job's attempt count.
+- N-3: patterns carry forward whenever the current version has patterns, apart from analysis. A version without analysis no longer recomputes its patterns.
+- Task 24 fix round 2: b62dee9e (DONE_WITH_CONCERNS). All three fixes were RED first. infer_fix pgTAP 19/19; profile-build 16/16; full test:db 279 files, 14,757 tests PASS; integration grants 144/144 at 1 worker with no flakes; unit 11,833/11,835 (2 P5 baselines); typecheck and lint clean. N-2 keeps the tries minus the waiting claim, so a long award wait does not use up retries.
+- Task 24 re-review 2 (sonnet): all findings addressed; no new Critical or Important. The last-read version stays in `source_version_ids`, so no stale citation goes unmarked.
+- Carry to Task 25:
+  - a grant whose current version has no pattern rows must not gain patterns on a non-refresh assembly (spec §8.3.5: only the first build or a refresh computes them). infer-profile.ts:238;
+  - the page shows "Not read for this grant yet" for each funder document not yet read.
+- Task 24: complete (6c5418ab, d8a72972, b62dee9e)
