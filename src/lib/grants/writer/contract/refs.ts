@@ -68,6 +68,19 @@ export function refsOf(input: WriterInputV1): Ref[] {
   return [...refs.values()];
 }
 
+// Task 9 (spec §10.3 rule 6, P3 §7.2): the quote limit of each knowledge section of the input, by ref key: 0 for a link_only one (never
+// quoted), else its maxQuoteWords (null: no limit). An example's sectionId is met first, as in refsOf. private.grant_writer_quote_limit
+// is the SQL twin.
+export function quoteLimitsOf(input: WriterInputV1): Record<string, number | null> {
+  const limits: Record<string, number | null> = {};
+  const g = input.packet.guidance;
+  for (const [id, s] of [...g.examples.map((e) => [e.sectionId, e] as const), ...g.sections.map((s) => [s.id, s] as const)]) {
+    const key = `section:${id}`;
+    if (!Object.hasOwn(limits, key)) limits[key] = s.licenceStatus === "link_only" ? 0 : s.maxQuoteWords;
+  }
+  return limits;
+}
+
 // The names a fact sentence may use without a cite holding them (spec §10.3 rule 4): the grant's title, the funder's name and the
 // applicant's confirmed legal name, each where known.
 export function namesOf(input: WriterInputV1): string[] {

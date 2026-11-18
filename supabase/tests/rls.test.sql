@@ -408,6 +408,15 @@ insert into grant_proposals (client_id, workspace_id, application_id, input_id, 
 -- Phase 4 Task 6: a plan section per proposal (written by the grant_plan_* functions only)
 insert into grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, source_ref_keys)
   select client_id, workspace_id, id, 1, 'narrative', 'Narrative', array['fact:1'] from grant_proposals;
+-- Phase 4 Task 9: a version of each section, a cite of it and an information request (written by grant_section_version_save and the
+-- grant_writer_request_* functions only)
+insert into grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count)
+  select s.client_id, s.workspace_id, s.id, 1, p.input_id, 'manual_edit', 'staff', '{"paragraphs": []}', repeat('c', 64), 0, 0
+  from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id;
+insert into grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, ref_key)
+  select client_id, workspace_id, id, input_id, 1, 'fact:1' from grant_section_versions;
+insert into grant_writer_requests (client_id, workspace_id, proposal_id, needed_fact_key, question)
+  select client_id, workspace_id, id, 'employees', 'How many people work there?' from grant_proposals;
 
 create temp table fx as
 select
@@ -757,6 +766,7 @@ select is(
                                  'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only
                                  'grant_proposals', -- Phase 4 Task 4: written by grant_writing_start only
                                  'grant_proposal_sections', -- Phase 4 Task 6: written by the grant_plan_* functions only
+                                 'grant_section_versions', 'grant_section_cites', 'grant_writer_requests', -- Phase 4 Task 9: written by grant_section_version_save and the grant_writer_request_* functions only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

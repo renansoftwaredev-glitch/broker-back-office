@@ -246,6 +246,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_plan.save": "Edited a grant application plan",
   "grant_plan.confirm": "Confirmed a grant application plan",
   "grant_plan.notes_request": "Asked for grant plan notes",
+  // Phase 4 Task 9: grant_section_version_save, grant_writer_request_add, grant_writer_request_set
+  "grant_section.save": "Saved a grant application section",
+  "grant_section.revert": "Restored an earlier version of a grant section",
+  "grant_writer_request.add": "Asked for missing grant information",
+  "grant_writer_request.set": "Updated a request for missing grant information",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

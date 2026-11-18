@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
-import { namesOf, REF_LABEL_MAX, refsOf, textHash } from "@/lib/grants/writer/contract/refs";
+import { namesOf, quoteLimitsOf, REF_LABEL_MAX, refsOf, textHash } from "@/lib/grants/writer/contract/refs";
 
 const NAMES = ["cost-share-indirect", "nih-review-only", "no-parts", "nsf-rubric-full", "state-no-rubric"];
 const input = (name: string): WriterInputV1 => {
@@ -167,5 +167,20 @@ describe("namesOf", () => {
     i.opportunity.funderName = null;
     i.packet.client.facts = i.packet.client.facts.filter((f) => f.fieldKey !== "legal_name");
     expect(namesOf(i)).toEqual([i.opportunity.title]);
+  });
+});
+
+// Task 9: the ctx quote limits of checkDraft; private.grant_writer_quote_limit reads the stored packet the same way
+describe("quoteLimitsOf", () => {
+  it("gives a link_only section 0, another its max_quote_words, keyed as its ref", () => {
+    expect(quoteLimitsOf(input("nsf-rubric-full"))).toEqual({ "section:-1751": 0, "section:-1752": null, "section:-1702": null, "section:-1706": null });
+  });
+
+  it("keeps an example's limit when a guidance section has its id, as refsOf keeps its first ref", () => {
+    const i = input("nsf-rubric-full");
+    i.packet.guidance.sections[0]!.id = -1751;
+    expect(quoteLimitsOf(i)["section:-1751"]).toBe(0);
+    i.packet.guidance.sections[1]!.maxQuoteWords = 12;
+    expect(quoteLimitsOf(i)["section:-1706"]).toBe(12);
   });
 });

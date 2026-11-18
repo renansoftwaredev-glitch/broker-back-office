@@ -12,6 +12,10 @@
 --    the write_outline job). The plan is allowed under every AI rule (spec §7.1, P3 §8.4): no gate call.
 --  * Fix round 1 (I1): a write_outline job that ends failed ends its section's open request (trigger grant_writer_outline_failed), so no
 --    request waits for a job that will not run again, and the requester is still told.
+--  * Task 9 (rulings T6-M9, T7-c; edited in place, nothing has merged this migration): private.grant_writer_banned is the one SQL word
+--    check, the twin of bannedIn (src/lib/grants/writer/draft/words.ts); every plan writer refuses a title, a note or an unplaced note
+--    holding a promise, odds or AI-tool word (GR044). A section's limit is named by its submission item only: private.grant_writer_limit
+--    reads the kind and number from the input's packet, as limitOf does, and a limit no item states is refused (22023).
 
 -- ---------------------------------------------------------------- the sections
 
@@ -95,6 +99,66 @@ begin
 end;
 $$;
 
+-- Task 9 (T6-M9): the first promise, odds or AI-tool phrase in p_text, as bannedIn (src/lib/grants/writer/draft/words.ts) finds it:
+-- BANNED_WORDS in its order, then a percent beside "success" or "approv". JavaScript's \b (an ASCII word edge) is written out as the
+-- lookarounds below. supabase/tests/grants_p4_versions.test.sql runs a sample of every TypeScript pattern through it. Null for none.
+create function private.grant_writer_banned(p_text text) returns text
+language sql immutable set search_path = ''
+as $$
+  select coalesce(
+    (select (regexp_match(p_text, w.re, 'i'))[1]
+     from unnest(array[
+       '(?<![A-Za-z0-9_])guarantee',
+       '(?<![A-Za-z0-9_])will win(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])likely to win(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])chances?(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])odds(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])probabilit(?:y|ies)(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])winning applications?(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])successful proposals?(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])winners?(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])(?:claude|anthropic|openai|chatgpt|gpt|gemini|co-?pilot)(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])AI[- ](?:generated|written)(?![A-Za-z0-9_])',
+       '(?<![A-Za-z0-9_])(?:written|generated) by (?:an )?AI(?![A-Za-z0-9_])']) with ordinality w (re, n)
+     where p_text ~* w.re
+     order by w.n
+     limit 1),
+    case when p_text ~* '%|(?<![A-Za-z0-9_])per ?cent(?![A-Za-z0-9_])' and p_text ~* '(?<![A-Za-z0-9_])(?:success|approv)'
+         then (regexp_match(p_text, '%|(?<![A-Za-z0-9_])per ?cent(?![A-Za-z0-9_])', 'i'))[1] end)
+$$;
+
+-- GR044 when any of p_texts holds a promise, odds or AI-tool phrase (nulls pass).
+create function private.grant_writer_banned_refuse(p_texts text[]) returns void
+language plpgsql immutable set search_path = ''
+as $$
+begin
+  if exists (select 1 from unnest(p_texts) t where private.grant_writer_banned(t) is not null) then
+    raise exception 'Remove the promise or the odds.' using errcode = 'GR044';
+  end if;
+end;
+$$;
+
+-- Task 9 (T7-c): the limit the input's item:<id> submission rule states, as limitOf (src/lib/grants/writer/plan/skeleton.ts) reads it:
+-- {kind, value} for a page_limit (pages) or a word_limit whose unit is words or characters, with a whole number of at least 1; null for
+-- any other key, kind, unit or number.
+create function private.grant_writer_limit(p_input_id bigint, p_ref_key text) returns jsonb
+language sql stable set search_path = ''
+as $$
+  select case when x.kind is null or jsonb_typeof(x.v -> 'number') is distinct from 'number' then null
+              when (x.v ->> 'number')::numeric between 1 and 2147483647 and (x.v ->> 'number')::numeric = trunc((x.v ->> 'number')::numeric)
+                then jsonb_build_object('kind', x.kind, 'value', (x.v ->> 'number')::int) end
+  from (select r.v -> 'value' as v,
+               case when r.v #>> '{value,kind}' = 'page_limit' then 'pages'
+                    when r.v #>> '{value,kind}' = 'word_limit' then
+                      case regexp_replace(lower(btrim(regexp_replace(coalesce(r.v #>> '{value,unit}', ''), '\s+', ' ', 'g'))), 's$', '')
+                        when 'word' then 'words' when 'character' then 'characters' end end as kind
+        from public.grant_writer_inputs i,
+          jsonb_array_elements(case when jsonb_typeof(i.packet #> '{packet,requirements,submission}') = 'array'
+                                    then i.packet #> '{packet,requirements,submission}' else '[]' end) r (v)
+        where i.id = p_input_id and 'item:' || (r.v ->> 'id') = p_ref_key
+        limit 1) x
+$$;
+
 -- Whether p is a JSON array of at most p_max strings of 1 to p_len characters.
 create function private.grant_json_texts(p jsonb, p_max int, p_len int) returns boolean
 language plpgsql immutable set search_path = ''
@@ -110,7 +174,8 @@ $$;
 
 -- Plan notes as PlanNotes (src/lib/grants/writer/plan/notes.ts) has them: exactly purpose (at most 600 characters), answers, evidence and
 -- carry (ref keys of the input), gaps (each exactly one of factKey, docKind or other) and questions, each list at most 50, each string of
--- 1 to 500 characters. 22023 for any other form; GR117 for a key that is not a ref of the input. Null passes.
+-- 1 to 500 characters. 22023 for any other form; GR044 for a purpose, question or gap with a promise, odds or AI-tool word (T6-M9); GR117
+-- for a key that is not a ref of the input. Null passes.
 create function private.grant_plan_notes_check(p_input_id bigint, p_notes jsonb) returns void
 language plpgsql stable set search_path = ''
 as $$
@@ -144,14 +209,18 @@ begin
   if v_bad then
     raise exception 'These plan notes are not in the expected form.' using errcode = '22023';
   end if;
+  perform private.grant_writer_banned_refuse(array[p_notes ->> 'purpose'] || array(select jsonb_array_elements_text(p_notes -> 'questions'))
+                                             || array(select g ->> 'other' from jsonb_array_elements(p_notes -> 'gaps') g));
   perform private.grant_plan_refs_require(p_input_id,
     array(select jsonb_array_elements_text(p_notes -> f) from unnest(array['answers', 'evidence', 'carry']) f));
 end;
 $$;
 
 -- The sections of a plan as a plan writer takes them (the skeleton's SkeletonSection fields): 22023 unless p is an array of at most 50
--- objects whose limit is null or {kind, value (a whole number), refKey} and whose wordBudget is null or an object of the section's own
--- criteria to whole numbers; GR117 unless every source, criterion and limit key is a ref of the input. The table's checks do the rest.
+-- objects whose limit is null or {refKey} (with, as the skeleton gives them, the kind and value its item states) and whose wordBudget is
+-- null or an object of the section's own criteria to whole numbers; GR044 for a title with a promise, odds or AI-tool word (T6-M9); GR117
+-- unless every source, criterion and limit key is a ref of the input; 22023 for a limit its submission item does not state (T7-c:
+-- private.grant_writer_limit, the writers store that item's kind and number). The table's checks do the rest.
 create function private.grant_plan_sections_check(p_input_id bigint, p jsonb) returns void
 language plpgsql stable set search_path = ''
 as $$
@@ -162,7 +231,10 @@ begin
   end if;
   if exists (select 1 from jsonb_to_recordset(p) s ("criterionRefKeys" text[], "limit" jsonb, "wordBudget" jsonb)
              where coalesce(jsonb_typeof(s."limit"), 'null') not in ('null', 'object')
-                or jsonb_typeof(s."limit") = 'object' and coalesce(s."limit" ->> 'value', '') !~ '^[1-9][0-9]{0,8}$'
+                or case when jsonb_typeof(s."limit") = 'object'
+                        then jsonb_typeof(s."limit" -> 'refKey') is distinct from 'string'
+                             or exists (select 1 from jsonb_object_keys(s."limit") k where k not in ('kind', 'value', 'refKey'))
+                        else false end
                 or coalesce(jsonb_typeof(s."wordBudget"), 'null') not in ('null', 'object')
                 or jsonb_typeof(s."wordBudget") = 'object'
                    and exists (select 1 from jsonb_each(s."wordBudget") x
@@ -170,10 +242,18 @@ begin
                                   or (x.value #>> '{}') !~ '^[0-9]{1,9}$')) then
     raise exception 'This plan is not in the expected form.' using errcode = '22023';
   end if;
+  perform private.grant_writer_banned_refuse(array(select e ->> 'title' from jsonb_array_elements(p) e));
   perform private.grant_plan_refs_require(p_input_id,
     array(select k from jsonb_to_recordset(p) s ("sourceRefKeys" text[], "criterionRefKeys" text[], "limit" jsonb),
             unnest(coalesce(s."sourceRefKeys", '{}') || coalesce(s."criterionRefKeys", '{}')
                    || case when jsonb_typeof(s."limit") = 'object' then array[s."limit" ->> 'refKey'] else '{}' end) k));
+  -- T7-c: a limit is the one its submission item states; a kind or value given with it must be that item's
+  if exists (select 1 from jsonb_to_recordset(p) s ("limit" jsonb), lateral (select private.grant_writer_limit(p_input_id, s."limit" ->> 'refKey') as l) d
+             where jsonb_typeof(s."limit") = 'object'
+               and (d.l is null or s."limit" ? 'kind' and s."limit" -> 'kind' <> d.l -> 'kind'
+                    or s."limit" ? 'value' and s."limit" -> 'value' <> d.l -> 'value')) then
+    raise exception 'This limit is not one the funder''s documents state.' using errcode = '22023';
+  end if;
 end;
 $$;
 
@@ -191,7 +271,8 @@ as $$
     'unplaced', (select p.plan_unplaced from public.grant_proposals p where p.id = p_proposal_id))), 'UTF8')), 'hex');
 $$;
 
-revoke execute on function private.grant_plan_refs_require(bigint, text[]), private.grant_json_texts(jsonb, int, int),
+revoke execute on function private.grant_writer_banned(text), private.grant_writer_banned_refuse(text[]), private.grant_writer_limit(bigint, text),
+  private.grant_plan_refs_require(bigint, text[]), private.grant_json_texts(jsonb, int, int),
   private.grant_plan_notes_check(bigint, jsonb), private.grant_plan_sections_check(bigint, jsonb), private.grant_plan_hash(bigint)
   from public, anon, authenticated, service_role;
 
@@ -256,7 +337,8 @@ begin
   insert into public.grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, required, source_ref_keys,
                                               criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget)
   select v_p.client_id, v_p.workspace_id, v_p.id, e.n::int, s."sectionKey", s.title, coalesce(s.required, true), s."sourceRefKeys",
-         coalesce(s."criterionRefKeys", '{}'), s."limit" ->> 'kind', (s."limit" ->> 'value')::int, s."limit" ->> 'refKey', nullif(s."wordBudget", 'null')
+         coalesce(s."criterionRefKeys", '{}'), private.grant_writer_limit(v_p.input_id, s."limit" ->> 'refKey') ->> 'kind',
+         (private.grant_writer_limit(v_p.input_id, s."limit" ->> 'refKey') ->> 'value')::int, s."limit" ->> 'refKey', nullif(s."wordBudget", 'null')
   from jsonb_array_elements(p_skeleton -> 'sections') with ordinality e (v, n),
     jsonb_to_record(e.v) s ("sectionKey" text, title text, required boolean, "sourceRefKeys" text[], "criterionRefKeys" text[], "limit" jsonb,
                             "wordBudget" jsonb);
@@ -285,7 +367,8 @@ $$;
 -- ("answered across sections"); it never touches a section's notes, and p_sections may then be empty. A limit applied to a section leaves
 -- the hand checks; a limit no section applies any more goes back to them (reason not_applied). A confirmed plan whose sections, sources,
 -- limits or unplaced notes change (its plan_hash) is no longer confirmed. 42501 for a proposal the caller does not reach; 22023 off
--- drafting or outside the platform (T6-d); 22023 for another form or another proposal's section; GR117 for a key that is not a ref of the
+-- drafting or outside the platform (T6-d); 22023 for another form or another proposal's section, or a limit no submission item states
+-- (T7-c); GR044 for a title, note or unplaced note with a promise, odds or AI-tool word (T6-M9); GR117 for a key that is not a ref of the
 -- proposal's input. Audited.
 create function public.grant_plan_save(p_proposal_id bigint, p_sections jsonb, p_unplaced jsonb default null) returns void
 language plpgsql security definer set search_path = ''
@@ -333,8 +416,9 @@ begin
       source_ref_keys = case when e ? 'sourceRefKeys' then array(select jsonb_array_elements_text(e -> 'sourceRefKeys')) else x.source_ref_keys end,
       criterion_ref_keys = case when e ? 'criterionRefKeys' then array(select jsonb_array_elements_text(e -> 'criterionRefKeys'))
                                 else x.criterion_ref_keys end,
-      limit_kind = case when e ? 'limit' then e -> 'limit' ->> 'kind' else x.limit_kind end,
-      limit_value = case when e ? 'limit' then (e -> 'limit' ->> 'value')::int else x.limit_value end,
+      limit_kind = case when e ? 'limit' then private.grant_writer_limit(v_p.input_id, e -> 'limit' ->> 'refKey') ->> 'kind' else x.limit_kind end,
+      limit_value = case when e ? 'limit' then (private.grant_writer_limit(v_p.input_id, e -> 'limit' ->> 'refKey') ->> 'value')::int
+                         else x.limit_value end,
       limit_ref_key = case when e ? 'limit' then e -> 'limit' ->> 'refKey' else x.limit_ref_key end,
       word_budget = case when e ? 'wordBudget' then nullif(e -> 'wordBudget', 'null') else x.word_budget end,
       plan_notes = case when e ? 'planNotes' then nullif(e -> 'planNotes', 'null') else x.plan_notes end
@@ -362,6 +446,7 @@ begin
           <> array(select u ->> 'refKey' from jsonb_array_elements(v_p.plan_unplaced) u order by 1) then
       raise exception 'Say how the sections answer each criterion not yet placed, in 10 to 1,000 characters.' using errcode = '22023';
     end if;
+    perform private.grant_writer_banned_refuse(array(select u ->> 'note' from jsonb_array_elements(p_unplaced) u));
     update public.grant_proposals p
     set plan_unplaced = coalesce((select jsonb_agg(jsonb_build_object('refKey', o.u ->> 'refKey',
                                                                       'note', (select btrim(n ->> 'note') from jsonb_array_elements(p_unplaced) n

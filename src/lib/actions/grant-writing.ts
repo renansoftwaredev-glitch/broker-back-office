@@ -4,6 +4,9 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
+import { namesOf, quoteLimitsOf, refsOf } from "@/lib/grants/writer/contract/refs";
+import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
+import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { buildSkeleton, type Limit, limitOf, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
 import { requireModule } from "@/lib/plans/entitlements";
@@ -13,7 +16,8 @@ import type { ActionResult } from "./result";
 // Grant writer Phase 4 Task 4 (spec §16.1; ruling P7): start the writing for an application, or send its text back to drafting. Anyone who
 // reaches the workspace may (row-level security here, and grant_writing_start and grant_writing_stage_move again). Each refusal is read by
 // its code (SQLSTATE or GR code), never by the message text. Task 6 (spec §9): build, edit and confirm the application plan, and ask for
-// its notes (the grant_plan_* writers check reach, refs and form again).
+// its notes (the grant_plan_* writers check reach, refs and form again). Task 9 (spec §10.3, §11): save a section by hand and go back to
+// an earlier version (grant_section_version_save runs the structural sentence rules again in SQL).
 
 const NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
 const OUTSIDE = "This application is prepared outside the platform.";
@@ -226,5 +230,76 @@ export async function requestPlanNotes(clientId: number, applicationId: number, 
     if (error) throw dbFailure(error, "ask for plan notes");
     refresh();
     return { ok: true, data: { asked: asked ?? 0 } };
+  });
+}
+
+// ---------------------------------------------------------------- section versions (Task 9, spec §10.3, §11)
+
+const SECTION_CHANGED = "This section changed while you were editing. Open it again.";
+const CANNOT_SAVE = "This text cannot be saved now: the application is not at drafting, or the text is not in the expected form. Open the section again.";
+
+// The section through row-level security, in the client the page names, with its proposal's input (reachable first).
+async function sectionOf(supabase: Supabase, clientId: number, sectionId: number): Promise<{ id: number; input_id: number }> {
+  const { data: section, error } = await supabase.from("grant_proposal_sections").select("id, proposal_id").eq("id", sectionId).eq("client_id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "read the section");
+  if (!section) throw fail(NOT_FOUND);
+  const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("application_id, input_id").eq("id", section.proposal_id).single();
+  if (proposalError) throw dbFailure(proposalError, "read the proposal");
+  await reachable(supabase, clientId, proposal.application_id);
+  return { id: section.id, input_id: proposal.input_id };
+}
+
+// Spec §10.3 rules 3 and 4, which need the number and name reading of checkDraft: its staff-mode flags for those two rules. The structural
+// flags are set again in SQL, which takes only these from here.
+function traceFlags(body: SectionBody, input: WriterInputV1): Flag[] {
+  // shortcut: no budget until Task 14, so no budget line or total traces a number yet; Task 14 passes the proposal's budget here
+  const { flags } = checkDraft(body, refsOf(input), { mode: "staff", names: namesOf(input), budgetLines: [], budgetTotals: [], maxQuoteWords: quoteLimitsOf(input) });
+  return flags.filter((f) => f.rule === "number_untraced" || f.rule === "name_untraced");
+}
+
+async function saveVersion(supabase: Supabase, sectionId: number, body: SectionBody | null, action: "manual_edit" | "revert", parentVersionId: number | null,
+                           trace: Flag[]): Promise<number> {
+  const { data: id, error } = await supabase.rpc("grant_section_version_save", {
+    p_section_id: sectionId,
+    p_body: body as unknown as Json,
+    p_action: action,
+    p_parent_version_id: parentVersionId as number, // null for a section's first version
+    p_trace_flags: trace as unknown as Json,
+  });
+  if (error?.code === "42501") throw fail(NOT_FOUND);
+  if (error?.code === "40001") throw fail(SECTION_CHANGED);
+  if (error?.code === "22023") throw fail(CANNOT_SAVE);
+  if (error) throw dbFailure(error, "save the section");
+  refresh();
+  return id;
+}
+
+const saveSectionSchema = z.object({ client_id: recordId(), section_id: recordId(), body: SectionBodySchema, parent_version_id: recordId().nullable() });
+
+// Saves staff's text of a section as a new version on top of parentVersionId (the version the page opened; null for the first). Every
+// sentence is kept: a sentence that breaks a rule is flagged, and flags block approval (GR105). A promise or odds word is refused (GR044).
+export async function saveSection(clientId: number, sectionId: number, body: SectionBody, parentVersionId: number | null): Promise<ActionResult<{ version_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(saveSectionSchema, { client_id: clientId, section_id: sectionId, body, parent_version_id: parentVersionId });
+    const section = await sectionOf(supabase, data.client_id, data.section_id);
+    const trace = traceFlags(data.body, await inputOf(supabase, section.input_id));
+    return { ok: true, data: { version_id: await saveVersion(supabase, section.id, data.body, "manual_edit", data.parent_version_id, trace) } };
+  });
+}
+
+const restoreSchema = z.object({ client_id: recordId(), version_id: recordId() });
+
+// Goes back to an earlier version: its body is saved again as a new version (a revert), checked against the proposal's current research.
+export async function restoreVersion(clientId: number, versionId: number): Promise<ActionResult<{ version_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(restoreSchema, { client_id: clientId, version_id: versionId });
+    const { data: version, error } = await supabase.from("grant_section_versions").select("section_id, body").eq("id", data.version_id).eq("client_id", data.client_id).maybeSingle();
+    if (error) throw dbFailure(error, "read the version");
+    if (!version) throw fail(NOT_FOUND);
+    const section = await sectionOf(supabase, data.client_id, version.section_id);
+    const body = SectionBodySchema.safeParse(version.body);
+    if (!body.success) throw fail(CANNOT_SAVE);
+    const trace = traceFlags(body.data, await inputOf(supabase, section.input_id));
+    return { ok: true, data: { version_id: await saveVersion(supabase, section.id, null, "revert", data.version_id, trace) } };
   });
 }

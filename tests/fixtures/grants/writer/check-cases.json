@@ -5,9 +5,9 @@
   "about": [
     "One table for both halves of the sentence check (spec §10.3). Every case runs in both modes: in model mode each sentence with a fail is dropped with its first rule, in staff mode it is kept and flagged once per rule.",
     "fails lists, in rule order, every rule a sentence fails. Sentences not listed pass.",
-    "structural: true marks a case that tests a structural rule. private.grant_writer_body_valid must give exactly its fails whose rule is cite_unknown, basis_only_cited, cite_missing, banned_word, quote_too_long, link_only_quoted or gap_shape; number_untraced and name_untraced run in TypeScript only.",
+    "structural: true marks a case that tests a structural rule. private.grant_writer_body_valid must give exactly its fails whose rule is cite_unknown, basis_only_cited, cite_missing, banned_word, quote_too_long, link_only_quoted or gap_shape; number_untraced and name_untraced run in TypeScript only. supabase/tests/grants_p4_versions.test.sql holds these cases with the refs they cite (tests/unit/grants/writer/sql-twins.test.ts checks its copy equals this file).",
     "refs are shared by every case; textHash is sha-256 of the text (textHash in contract/refs.ts). ctx is shared too; a case's ctx replaces the named fields.",
-    "counts: the words and characters of each body (counts in draft/counts.ts and private.grant_writer_counts)."
+    "The counts of a body have their own table, count-cases.json."
   ],
   "refs": [
     { "key": "fact:-101", "kind": "fact", "claimType": "verified_fact", "label": "Clients served", "usableFor": "fact", "text": "Clients served in 2023\nSpringfield Food Bank served 1,020 clients in 2023." },
@@ -1047,10 +1047,5 @@
       "fails": [{ "sentenceId": 1, "rules": ["number_untraced"] }, { "sentenceId": 2, "rules": ["number_untraced"] }, { "sentenceId": 3, "rules": ["number_untraced"] },
                 { "sentenceId": 4, "rules": ["number_untraced"] }, { "sentenceId": 5, "rules": ["name_untraced"] }, { "sentenceId": 6, "rules": ["cite_missing"] },
                 { "sentenceId": 7, "rules": ["number_untraced"] }, { "sentenceId": 8, "rules": ["number_untraced"] }] }
-  ],
-  "counts": [
-    { "name": "a decimal is one word", "paragraphs": [["It is 3.5 percent."]], "words": 4, "characters": 18 },
-    { "name": "one space between sentences, one newline between paragraphs", "paragraphs": [["Springfield Food Bank served 1,020 clients.", "It is open."], ["We will train 40 workers."]], "words": 14, "characters": 81 },
-    { "name": "an apostrophe splits a word; a symbol is a character but no word", "paragraphs": [["We don't stop.", "Families 👪 served."]], "words": 6, "characters": 33 }
   ]
 }

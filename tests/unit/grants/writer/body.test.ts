@@ -1,5 +1,5 @@
-// Grant writer Phase 4 Task 8 (spec §10.1, §10.6, §11): the section body's schema, its counts (on the shared case table, which
-// private.grant_writer_counts must equal), rebasing a body onto new research, and the sentence-level history compare.
+// Grant writer Phase 4 Task 8 (spec §10.1, §10.6, §11): the section body's schema, its counts (on the shared count table, which
+// private.grant_writer_counts must equal, Task 9), rebasing a body onto new research, and the sentence-level history compare.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type Ref, textHash } from "@/lib/grants/writer/contract/refs";
@@ -8,8 +8,8 @@ import { counts } from "@/lib/grants/writer/draft/counts";
 import { diffBodies } from "@/lib/grants/writer/draft/diff";
 import { rebaseBody } from "@/lib/grants/writer/draft/rebase";
 
-const table = JSON.parse(readFileSync("tests/fixtures/grants/writer/check-cases.json", "utf8")) as {
-  counts: { name: string; paragraphs: string[][]; words: number; characters: number }[];
+const table = JSON.parse(readFileSync("tests/fixtures/grants/writer/count-cases.json", "utf8")) as {
+  cases: { name: string; paragraphs: string[][]; words: number; characters: number }[];
 };
 let nextId = 1;
 const s = (text: string, cites: string[] = [], kind: Sentence["kind"] = "fact"): Sentence => ({ id: nextId++, text, kind, cites });
@@ -52,8 +52,8 @@ describe("SectionBodySchema", () => {
   });
 });
 
-describe("counts on the case table", () => {
-  it.each(table.counts)("$name", (c) => {
+describe("counts on the count table", () => {
+  it.each(table.cases)("$name", (c) => {
     const b = body(...c.paragraphs.map((texts) => texts.map((t) => s(t))));
     expect(counts(b)).toEqual({ words: c.words, characters: c.characters });
     // characters are the joined text's characters: one space between sentences, one newline between paragraphs

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(86);
+select plan(92);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -50,7 +50,13 @@ insert into grant_writer_inputs (client_id, workspace_id, application_id, contra
   from grant_applications a;
 select set_config('app.grants_seed', 'off', true);
 -- Px's input: an instruction (item:1), two criteria (item:2 placed, item:3 not), a word limit (item:4), a claim, a fact, a second
--- instruction (item:7) and a limit for the hand checks (item:8). Py's input: one instruction (item:90).
+-- instruction (item:7), a limit for the hand checks (item:8) and a page limit (item:9). Py's input: one instruction (item:90). Task 9
+-- (T7-c): the limits are submission items of Px's packet, where the writers read their kind and number.
+update grant_writer_inputs i set packet = '{"packet": {"requirements": {"submission": [
+    {"id": 4, "value": {"kind": "word_limit", "number": 2500, "unit": "words"}},
+    {"id": 8, "value": {"kind": "word_limit", "number": 300, "unit": "Words"}},
+    {"id": 9, "value": {"kind": "page_limit", "number": 10, "unit": null}}]}}}'
+from grant_workspaces w join companies c on c.id = w.company_id where w.id = i.workspace_id and c.name = 'X';
 insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind, claim_type, label, text, text_hash, usable_for)
   select i.client_id, i.workspace_id, i.id, v.k, split_part(v.k, ':', 1), v.t, 'A ref', 'A ref', repeat('b', 64), v.u
   from grant_writer_inputs i join grant_workspaces w on w.id = i.workspace_id join companies c on c.id = w.company_id
@@ -58,7 +64,7 @@ insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind,
                ('X', 'item:3', 'official_requirement', 'fact'), ('X', 'item:4', 'official_requirement', 'fact'),
                ('X', 'claim:5', 'historical_pattern', 'basis_only'), ('X', 'fact:6', 'verified_fact', 'fact'),
                ('X', 'item:7', 'official_requirement', 'fact'), ('X', 'item:8', 'official_requirement', 'fact'),
-               ('Y', 'item:90', 'official_requirement', 'fact')) v (n, k, t, u) on v.n = c.name;
+               ('X', 'item:9', 'official_requirement', 'fact'), ('Y', 'item:90', 'official_requirement', 'fact')) v (n, k, t, u) on v.n = c.name;
 insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin)
   select client_id, workspace_id, application_id, id, 'fixture' from grant_writer_inputs;
 
@@ -75,7 +81,7 @@ insert into sk values
             "criterionRefKeys": ["item:2"], "limit": {"kind": "words", "value": 2500, "refKey": "item:4"}, "wordBudget": null},
            {"sectionKey": "budget-justification", "title": "Budget Justification", "required": true, "sourceRefKeys": ["item:7"],
             "criterionRefKeys": [], "limit": null, "wordBudget": null}],
-         "unplacedCriteria": ["item:3"], "handChecks": [{"refKey": "item:8", "reason": "unknown_unit"}], "attachments": ["Letter of support"],
+         "unplacedCriteria": ["item:3"], "handChecks": [{"refKey": "item:8", "reason": "second_limit"}], "attachments": ["Letter of support"],
          "budgetNeeded": true}'),
   ('y', '{"sections": [{"sectionKey": "narrative", "title": "Narrative", "required": true, "sourceRefKeys": ["item:90"], "criterionRefKeys": [],
                        "limit": null, "wordBudget": null}], "unplacedCriteria": [], "handChecks": [], "attachments": [], "budgetNeeded": false}'),
@@ -135,9 +141,13 @@ select throws_ok($$select grant_plan_build(px, pg_temp.sk_with('{sections,0,limi
 select throws_ok($$select grant_plan_build(px, pg_temp.sk_with('{unplacedCriteria}', '["item:90"]')) from fx$$, 'GR117', null,
   'an unplaced criterion from another input: GR117');
 select throws_ok($$select grant_plan_build(px, pg_temp.sk_with('{sections,0,limit,value}', '2.5')) from fx$$, '22023', null,
-  'a limit that is not a whole number: 22023');
+  'a limit value its submission item does not state: 22023 (T7-c)');
+select throws_ok($$select grant_plan_build(px, pg_temp.sk_with('{sections,0,limit}', '{"refKey": "item:1"}')) from fx$$, '22023',
+  'This limit is not one the funder''s documents state.', 'a limit naming an item that states no word or page limit: 22023 (T7-c)');
 select throws_ok($$select grant_plan_build(px, pg_temp.sk_with('{sections,0,title}', '"Call 123-45-6789"')) from fx$$, 'CR020', null,
   'a title holding an ID number: CR020');
+select throws_ok($$select grant_plan_build(px, pg_temp.sk_with('{sections,0,title}', '"Guaranteed results"')) from fx$$, 'GR044', null,
+  'a title with a promise word: GR044 (T6-M9)');
 reset role;
 select is((select count(*) from grant_proposal_sections), 0::bigint, 'no refused build wrote a section');
 
@@ -155,7 +165,7 @@ select is((select array_agg(array[s.position::text, s.section_key, s.title, arra
 select is((select array[s.limit_kind, s.limit_value::text, s.limit_ref_key] from grant_proposal_sections s
            where s.proposal_id = (select px from fx) and s.position = 1), array['words', '2500', 'item:4'], 'with the limit');
 select is((select array[p.plan_unplaced, p.plan_hand_checks] from grant_proposals p where p.id = (select px from fx)),
-  array['[{"note": null, "refKey": "item:3"}]', '[{"reason": "unknown_unit", "refKey": "item:8"}]']::jsonb[],
+  array['[{"note": null, "refKey": "item:3"}]', '[{"reason": "second_limit", "refKey": "item:8"}]']::jsonb[],
   'the unplaced criteria and the hand checks go on the proposal');
 select is((select count(*) from audit_log where action = 'grant_plan.build' and object_id = (select px from fx)::text), 1::bigint, 'one audit row');
 create temp table ysec as select id from grant_proposal_sections where proposal_id = (select py from fx); -- Py's section, for the save below
@@ -218,11 +228,20 @@ select throws_ok($$select grant_plan_save(px, jsonb_set(pg_temp.sections_of(px),
   '22023', null, 'a gap naming two needs: 22023');
 select throws_ok($$select grant_plan_save(px, jsonb_set(pg_temp.sections_of(px), '{0,id}', (select to_jsonb(min(id)) from ysec))) from fx$$, '22023',
   'A section in this list is not part of this plan.', 'a section of another plan: 22023');
-select lives_ok($$select grant_plan_save(px, jsonb_set(pg_temp.sections_of(px), '{0,limit,value}', '2000')) from fx$$, 'staff change a limit');
+select throws_ok($$select grant_plan_save(px, jsonb_set(pg_temp.sections_of(px), '{0,title}', '"A winning application"')) from fx$$, 'GR044', null,
+  'save refuses a title with an award-as-application phrase: GR044 (T6-M9)');
+select throws_ok($$select grant_plan_save(px, jsonb_set(pg_temp.sections_of(px), '{0,planNotes,purpose}', '"Show our odds."')) from fx$$, 'GR044', null,
+  'and notes with an odds word: GR044');
+select throws_ok($$select grant_plan_save(px, '[]', '[{"refKey": "item:3", "note": "Drafted with ChatGPT for every section."}]') from fx$$, 'GR044', null,
+  'and an unplaced note naming an AI tool: GR044');
+select throws_ok($$select grant_plan_save(px, jsonb_set(pg_temp.sections_of(px), '{0,limit,value}', '2000')) from fx$$, '22023',
+  'This limit is not one the funder''s documents state.', 'a limit whose number the caller changed: 22023 (T7-c)');
+select lives_ok($$select grant_plan_save(px, jsonb_set(pg_temp.sections_of(px), '{0,limit}', '{"refKey": "item:9"}')) from fx$$,
+  'staff change a limit by naming another submission item');
 reset role;
-select is((select array[(p.plan_confirmed_at is null)::text, (p.plan_hash is null)::text, s.limit_value::text]
+select is((select array[(p.plan_confirmed_at is null)::text, (p.plan_hash is null)::text, s.limit_kind, s.limit_value::text, s.limit_ref_key]
            from grant_proposals p join grant_proposal_sections s on s.proposal_id = p.id and s.position = 1 where p.id = (select px from fx)),
-  array['true', 'true', '2000'], 'a confirmed plan''s limit edit clears the confirmation');
+  array['true', 'true', 'pages', '10', 'item:9'], 'the item''s kind and number are stored, and the confirmed plan''s limit edit clears the confirmation');
 
 -- ---------------------------------------------------------------- notes
 
@@ -321,17 +340,25 @@ select lives_ok($$select grant_plan_save(px, jsonb_build_array(jsonb_build_objec
 reset role;
 select is((select array[p.plan_hand_checks::text, s.limit_value::text] from grant_proposals p
            join grant_proposal_sections s on s.proposal_id = p.id and s.position = 2 where p.id = (select px from fx)),
-  array['[]', '300'], 'an applied limit is no longer checked by hand');
+  array['[{"reason": "not_applied", "refKey": "item:4"}]', '300'],
+  'an applied limit is no longer checked by hand (item:4, which the limit change above took off its section, still is)');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$select grant_plan_save(px, jsonb_build_array(jsonb_build_object('id', s.id, 'limit', null)))
                   from fx, grant_proposal_sections s where s.proposal_id = px and s.position = 2$$, 'staff take the limit off the section');
 reset role;
-select is((select p.plan_hand_checks from grant_proposals p where p.id = (select px from fx)), '[{"refKey": "item:8", "reason": "not_applied"}]'::jsonb,
+select is((select p.plan_hand_checks from grant_proposals p where p.id = (select px from fx)),
+  '[{"refKey": "item:4", "reason": "not_applied"}, {"refKey": "item:8", "reason": "not_applied"}]'::jsonb,
   'a limit no section applies is checked by hand again');
 
--- a section with text keeps the plan; without, a rebuild drops the sections and their runs keep their cost
-update grant_proposal_sections set current_version_id = 1 where proposal_id = (select px from fx) and position = 2;
+-- a section with text keeps the plan; without, a rebuild drops the sections and their runs keep their cost (Task 9: a real version, as
+-- current_version_id now has its key)
+with v as (
+  insert into grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count)
+  select s.client_id, s.workspace_id, s.id, 1, p.input_id, 'manual_edit', 'staff', '{"paragraphs": []}', repeat('c', 64), 0, 0
+  from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id where p.id = (select px from fx) and s.position = 2
+  returning id, section_id)
+update grant_proposal_sections s set current_version_id = v.id from v where s.id = v.section_id;
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_plan_build(px, (select j from sk where name = 'x')) from fx$$, '22023', null,
