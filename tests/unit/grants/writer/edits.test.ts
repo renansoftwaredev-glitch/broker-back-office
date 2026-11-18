@@ -45,9 +45,9 @@ describe("editAllowed: improve clarity", () => {
     expect(clarity(with_(before, 0, "Springfield Food Bank served about 1,020 clients in 2024."))).toEqual({ ok: false, reason: "fact_added" });
   });
 
-  it("reordering sentences, reordering words, changing only function words, a reworded gap and a new framing sentence are allowed", () => {
+  it("reordering sentences, reordering words, an article added, a reworded gap and a new framing sentence are allowed", () => {
     expect(clarity(body([pantries, served, staffGap]))).toEqual({ ok: true });
-    expect(clarity(body([s("The Springfield Food Bank served about 1,020 of its clients.", ["fact:-1"]), s("In Greene County it runs 3 pantries.", ["fact:-2"])],
+    expect(clarity(body([s("The Springfield Food Bank served about 1,020 clients.", ["fact:-1"]), s("In Greene County it runs 3 pantries.", ["fact:-2"])],
       [s("Information needed: the staff count.", [], "gap", { factKey: "employees" }), s("This part covers the people it serves.", [], "framing")]))).toEqual({ ok: true });
     // ruling T11-f: a content word changed is a change ("served" made "helped"), and so is a relation word added ("served by")
     expect(clarity(with_(before, 0, "Springfield Food Bank helped about 1,020 clients."))).toEqual({ ok: false, reason: "fact_changed" });
@@ -264,12 +264,17 @@ describe("the review probes (rulings T11-e, T11-f)", () => {
       s("Information needed: the number of staff.", [], "gap", { factKey: "employees" })]))).toEqual(changed);
   });
 
-  it("a sentence split in two is refused; reordered sentences with only function words changed are not, new verbs are (ruling T11-f)", () => {
+  it("a sentence split in two is refused; reordered sentences with an article changed are not, new verbs are (rulings T11-f, T11-g)", () => {
     expect(direct("improve_clarity", before, body([s("Springfield Food Bank served clients.", ["fact:-1"]), s("They numbered about 1,020.", ["fact:-1"]), pantries, staffGap])))
       .toEqual({ ok: false, reason: "fact_added" });
     const churches = body([s("Hope Church runs the pantry.", ["fact:-3"]), s("Grace Church runs the kitchen.", ["fact:-3"])]);
-    expect(direct("improve_clarity", churches, body([s("It is Grace Church that runs the kitchen.", ["fact:-3"]), s("Hope Church runs the pantry.", ["fact:-3"])])))
+    expect(direct("improve_clarity", churches, body([s("Grace Church runs a kitchen.", ["fact:-3"]), s("Hope Church runs the pantry of the church.", ["fact:-3"])])))
+      .toEqual({ ok: false, reason: "fact_changed" }); // "church" is a content word: added, it changes the sentence
+    expect(direct("improve_clarity", churches, body([s("Grace Church runs a kitchen.", ["fact:-3"]), s("Hope Church runs the pantry.", ["fact:-3"])])))
       .toEqual({ ok: true });
+    // ruling T11-g: a pronoun, a form of be and "it is ... that" are content words now
+    expect(direct("improve_clarity", churches, body([s("It is Grace Church that runs the kitchen.", ["fact:-3"]), s("Hope Church runs the pantry.", ["fact:-3"])])))
+      .toEqual({ ok: false, reason: "fact_changed" });
     expect(direct("improve_clarity", churches, body([s("Grace Church manages the kitchen.", ["fact:-3"]), s("Hope Church handles the pantry.", ["fact:-3"])])))
       .toEqual(changed);
   });
@@ -343,6 +348,46 @@ describe("the review probes (rulings T11-e, T11-f)", () => {
     // word order inside a sentence is free (edits.ts LIMIT): the same content words in another order keep the key
     expect(run("improve_clarity", [ref("fact:-3", "The clinic offers dental care instead of eye care.")], body([s("The clinic offers dental care instead of eye care.", ["fact:-3"])]),
       body([s("The clinic offers eye care instead of dental care.", ["fact:-3"])]))).toEqual({ ok: true });
+  });
+
+  // re-review 2 (probe-t11-rr2.ts), ruling T11-g: only a, an, the, of, that, which, who, whom and whose may change in a fact sentence
+  const oneSentence = (from: string, to: string, action: Act = "improve_clarity") => {
+    const current = body([s(from, ["fact:-1"])]);
+    const ctx2 = { names: ["Springfield Food Bank", "Greene County"], budgetLines: [], budgetTotals: [], maxQuoteWords: {} };
+    return editAllowed(action, current, checkAnswer(body([s(to, ["fact:-1"])]), current, [ref("fact:-1", from)], ctx2).kept,
+      action === "align_criteria" ? { criterionRefKeys: [], answers: [] } : undefined);
+  };
+  it.each([
+    ["J1 for / against", "The county board voted for the shelter plan.", "The county board voted against the shelter plan."],
+    ["J2 up / down", "Enrollment went up by 20% in 2024.", "Enrollment went down by 20% in 2024."],
+    ["J3 under / over, no number next to it", "The pantry project came in under budget.", "The pantry project came in over budget."],
+    ["J4 in / out", "The program serves in-state students.", "The program serves out-of-state students."],
+    ["J5 within / beyond", "The clinic serves families within Greene County.", "The clinic serves families beyond Greene County."],
+    ["J6 behind / on", "The building project is behind schedule.", "The building project is on schedule."],
+    ["J7 above / below, no number next to it", "Wait times stayed above the state average.", "Wait times stayed below the state average."],
+    ["J8 pronouns: who acts", "We train their volunteers.", "They train our volunteers."],
+    ["J9 is / was", "The pantry is open on Saturdays.", "The pantry was open on Saturdays."],
+    ["J10 has / had", "The clinic has a dental program.", "The clinic had a dental program."],
+    ["J11 a cause added with so", "Enrollment rose 20% and the clinic hired 3 staff.", "Enrollment rose 20%, so the clinic hired 3 staff."],
+    ["J12 than dropped", "The clinic served more clients than last year.", "The clinic served more clients last year."],
+    ["J13 with / against", "Hope Church runs the pantry with Grace Church.", "Hope Church runs the pantry against Grace Church."],
+  ])("%s is refused under improve clarity (ruling T11-g)", (_, from, to) => {
+    expect(oneSentence(from, to)).toEqual(changed);
+  });
+
+  it("J14 under align, J15 under strengthen evidence, and the controls K1, K2, L1, L2 are refused", () => {
+    expect(oneSentence("The county board voted for the shelter plan.", "The county board voted against the shelter plan.", "align_criteria")).toEqual(changed);
+    expect(oneSentence("The county board voted for the shelter plan.", "The county board voted against the shelter plan.", "strengthen_evidence")).toEqual(lost);
+    expect(oneSentence("The county board voted for the shelter plan.", "The county board rejected the shelter plan.")).toEqual(changed);
+    expect(oneSentence("Wait times stayed above 50% of the state average.", "Wait times stayed below 50% of the state average.")).toEqual(lost); // a qualifier: the check drops it
+    expect(oneSentence("Springfield Food Bank partners with Our House.", "Springfield Food Bank partners with Their House.")).toEqual(lost); // the check drops the untraced name
+    expect(direct("improve_clarity", body([s("Springfield Food Bank partners with Our House.", ["fact:-1"])]),
+      body([s("Springfield Food Bank partners with Their House.", ["fact:-1"])]))).toEqual(changed);
+  });
+
+  it("an article or 'of' added or dropped is still accepted", () => {
+    expect(oneSentence("The county board voted for the shelter plan.", "County board voted for a shelter plan.")).toEqual({ ok: true });
+    expect(oneSentence("Wait times stayed above 50% of the state average.", "Wait times stayed above 50% of state average.")).toEqual({ ok: true });
   });
 });
 

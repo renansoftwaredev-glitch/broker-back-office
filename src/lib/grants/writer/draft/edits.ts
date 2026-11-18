@@ -6,7 +6,7 @@
 // words, names and the need it names, so a gap may be reworded. Framing sentences have none (the sentence check still holds them to the
 // framing rules).
 // - Improve clarity: the answer's fact, plan and gap sentences are the current version's, key for key (a multiset: order may change).
-//   Inside a fact or plan sentence only function words may change, and words may be reordered.
+//   Inside a fact or plan sentence only a, an, the, of, that, which, who, whom and whose may change, and words may be reordered.
 // - Align with criteria (ruling T11-a): every fact, plan and gap sentence of the current version is in the answer, key for key; what is
 //   added passed the sentence check; each of the section's criteria maps to a paragraph that holds a fact, plan or gap sentence.
 // - Strengthen evidence (ruling T11-f, spec §11): every sentence of the current version comes back word for word (text with its spaces
@@ -14,9 +14,9 @@
 // A refusal is given the reason the whole-body tokens show (a gap's need lost: gap_lost; an old fact or plan sentence with no new one
 // left to have become: sentence_lost; a number or name lost: fact_changed; a cite lost: cite_lost; something added to a clarity edit:
 // fact_added), else fact_changed (a word changed, or a token moved between sentences); strengthen evidence names the old sentence's loss.
-// LIMIT: clarity cannot reword the content words of a fact or plan sentence (a person edits those by hand); word order inside a sentence
-// is free, so a sentence whose content words trade places ("dental care instead of eye care" against "eye care instead of dental care")
-// keeps its key. The independent reviewer and staff own that and the numbers.ts LIMITS.
+// LIMIT: clarity cannot reword a fact or plan sentence beyond its articles, "of" and relativizers (a person edits the rest by hand); word
+// order inside a sentence is free, so a sentence whose words trade places ("dental care instead of eye care" against "eye care instead of
+// dental care") keeps its key. The independent reviewer and staff own that and the numbers.ts LIMITS.
 import { fold } from "@/lib/grants/research/split";
 import type { Ref } from "../contract/refs";
 import type { SectionBody, Sentence } from "./body";
@@ -56,15 +56,10 @@ const occurrences = (folded: string[], name: string) => {
   return folded.reduce((n, t) => n + (t.match(pattern)?.length ?? 0), 0);
 };
 const RELATIONS = /\b(?:not|no|never|none|neither|nor|without|cannot|before|after|since|until|by|from|through|during|prior\s+to|following|as\s+of)\b|n['’]t\b/giu;
-// Ruling T11-f's function words: articles, pronouns, the auxiliaries be, have and do, prepositions that are no relation word, and a few
-// conjunctions and connectives. Kept short on purpose: a word that can change a claim (or, but, if, unless, because, while, will, may,
-// can, must, each, all, some, more, less) stays a content word, and a false refusal saves nothing, so it is safe.
-const FUNCTION_WORDS = new Set((
-  "a an the i me my mine we us our ours you your yours he him his she her hers it its they them their theirs itself themselves ourselves " +
-  "this these those who whom whose what which that there here be is are was were been being am have has had having do does did " +
-  "of in on at to for with into onto about above below over under across along among around beside besides between beyond near per " +
-  "toward towards upon via within against behind like off out up down and as than so both also then thus however moreover furthermore " +
-  "additionally therefore").split(" "));
+// Ruling T11-g's function words, exactly: the articles, "of" and the relativizers, which cannot flip a claim. Every other word is a
+// content word: a preposition (for/against, up/down, within/beyond), a pronoun (who acts), be, have and do (the tense), "so" or "than"
+// can each change what a sentence says, and a false refusal saves nothing, so it is safe.
+const FUNCTION_WORDS = new Set(["a", "an", "the", "of", "that", "which", "who", "whom", "whose"]);
 
 // A sentence's key (see the head of this file). A fact or plan sentence's content words hold its names, folded, so a capital that only
 // opens a sentence ("Families in ..." against "In ..., families") changes nothing.
