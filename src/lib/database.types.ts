@@ -2293,6 +2293,38 @@ isOneToOne: false
       referencedColumns: ["key"]
     }
                   ]
+                },"grant_funder_profiles": {
+                  Row: {
+                    "as_of": string | null,"built_at": string,"created_at": string,"data_origin": string,"dropped_unclear": number,"dropped_unsupported": number,"funder_id": number | null,"id": number,"inferred_count": number,"inputs_hash": string,"opportunity_hash": string | null,"opportunity_id": number | null,"owner_agency_id": number | null,"prompt_versions": NonNullable<Json>,"published_count": number,"sections_read": number,"sections_total": number,"source_text_hashes": (string)[],"source_version_ids": (number)[],"status": string,"unclear_items": NonNullable<Json>,"updated_at": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "as_of"?: string | null,"built_at"?: string,"created_at"?: string,"data_origin": string,"dropped_unclear"?: number,"dropped_unsupported"?: number,"funder_id"?: number | null,"id"?: never,"inferred_count"?: number,"inputs_hash": string,"opportunity_hash"?: string | null,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"prompt_versions"?: NonNullable<Json>,"published_count"?: number,"sections_read"?: number,"sections_total"?: number,"source_text_hashes"?: (string)[],"source_version_ids": (number)[],"status": string,"unclear_items"?: NonNullable<Json>,"updated_at"?: string,"version": number
+                  }
+                  Update: {
+                    "as_of"?: string | null,"built_at"?: string,"created_at"?: string,"data_origin"?: string,"dropped_unclear"?: number,"dropped_unsupported"?: number,"funder_id"?: number | null,"id"?: never,"inferred_count"?: number,"inputs_hash"?: string,"opportunity_hash"?: string | null,"opportunity_id"?: number | null,"owner_agency_id"?: number | null,"prompt_versions"?: NonNullable<Json>,"published_count"?: number,"sections_read"?: number,"sections_total"?: number,"source_text_hashes"?: (string)[],"source_version_ids"?: (number)[],"status"?: string,"unclear_items"?: NonNullable<Json>,"updated_at"?: string,"version"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_funder_profiles_funder_id_fkey"
+      columns: ["funder_id"]
+isOneToOne: false
+      referencedRelation: "grant_funders"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_funder_profiles_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_funder_profiles_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_funders": {
                   Row: {
                     "created_at": string,"created_by": string | null,"data_origin": string,"funder_key": string,"id": number,"jurisdiction": string | null,"kind": string,"name": string,"parent_funder_id": number | null,"retrieved_from": string,"updated_at": string,"website_url": string | null
@@ -2478,6 +2510,64 @@ isOneToOne: false
       columns: ["opportunity_id"]
 isOneToOne: false
       referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_profile_items": {
+                  Row: {
+                    "award_ids": (number)[],"builds_on": (number)[],"char_end": number | null,"char_start": number | null,"claim_type": string,"confidence": string | null,"created_at": string,"id": number,"n": number | null,"occurrences": number | null,"origin": string,"owner_agency_id": number | null,"page": number | null,"part": string,"position": number,"profile_id": number,"quote": string | null,"search": unknown,"section_id": number | null,"support": string | null,"text": string,"updated_at": string,"value": Json | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "award_ids"?: (number)[],"builds_on"?: (number)[],"char_end"?: number | null,"char_start"?: number | null,"claim_type": string,"confidence"?: string | null,"created_at"?: string,"id"?: never,"n"?: number | null,"occurrences"?: number | null,"origin": string,"owner_agency_id"?: number | null,"page"?: number | null,"part": string,"position": number,"profile_id": number,"quote"?: string | null,"search"?: never,"section_id"?: number | null,"support"?: string | null,"text": string,"updated_at"?: string,"value"?: Json | null
+                  }
+                  Update: {
+                    "award_ids"?: (number)[],"builds_on"?: (number)[],"char_end"?: number | null,"char_start"?: number | null,"claim_type"?: string,"confidence"?: string | null,"created_at"?: string,"id"?: never,"n"?: number | null,"occurrences"?: number | null,"origin"?: string,"owner_agency_id"?: number | null,"page"?: number | null,"part"?: string,"position"?: number,"profile_id"?: number,"quote"?: string | null,"search"?: never,"section_id"?: number | null,"support"?: string | null,"text"?: string,"updated_at"?: string,"value"?: Json | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_profile_items_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_profile_items_profile_id_fkey"
+      columns: ["profile_id"]
+isOneToOne: false
+      referencedRelation: "grant_funder_profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_profile_items_section_id_fkey"
+      columns: ["section_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_sections"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_profile_reviews": {
+                  Row: {
+                    "approved_at": string | null,"approved_by": string | null,"created_at": string,"id": number,"inputs_hash": string,"licence_checked": boolean,"owner_agency_id": number,"profile_id": number,"removed_item_ids": (number)[],"removed_notes": NonNullable<Json>,"reviewed_at": string | null,"reviewed_by": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"id"?: never,"inputs_hash": string,"licence_checked"?: boolean,"owner_agency_id": number,"profile_id": number,"removed_item_ids"?: (number)[],"removed_notes"?: NonNullable<Json>,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"id"?: never,"inputs_hash"?: string,"licence_checked"?: boolean,"owner_agency_id"?: number,"profile_id"?: number,"removed_item_ids"?: (number)[],"removed_notes"?: NonNullable<Json>,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_profile_reviews_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_profile_reviews_profile_id_fkey"
+      columns: ["profile_id"]
+isOneToOne: false
+      referencedRelation: "grant_funder_profiles"
       referencedColumns: ["id"]
     }
                   ]
@@ -6674,6 +6764,67 @@ isOneToOne: false
               "changed": (string)[],"created": boolean,"id": number
             }[]
                            },
+"grant_profile_approved_for":
+{ Args: { "p_agency_id": number,"p_profile_id": number }; Returns: boolean
+                           },
+"grant_profile_current":
+{ Args: { "p_opportunity_id": number }; Returns: number
+                           },
+"grant_profile_item_add":
+{ Args: { "p": Json,"p_profile_id": number }; Returns: number
+                           },
+"grant_profile_item_remove":
+{ Args: { "p_item_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_profile_item_search":
+{ Args: { "p_filters"?: Json,"p_limit"?: number,"p_query": string }; Returns: {
+              "attribution_text": string,"claim_type": string,"data_origin": string,"heading": string,"headline": string,"item_id": number,"licence_status": string,"opportunity_id": number,"part": string,"profile_id": number,"quote": string,"retrieved_at": string,"section_id": number,"source_url": string,"statement": string,"title": string
+            }[]
+                           },
+"grant_profile_review_approve":
+{ Args: { "p_profile_id": number }; Returns: undefined
+                           },
+"grant_profile_review_save":
+{ Args: { "p": Json,"p_profile_id": number }; Returns: number
+                           },
+"grant_profile_save":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_profile_supersede":
+{ Args: { "p_profile_id": number }; Returns: undefined
+                           },
+"grant_profile_visible_items":
+{ Args: { "p_agency_id"?: number,"p_profile_id": number }; Returns: {
+              "award_ids": (number)[],
+"builds_on": (number)[],
+"char_end": number | null,
+"char_start": number | null,
+"claim_type": string,
+"confidence": string | null,
+"created_at": string,
+"id": number,
+"n": number | null,
+"occurrences": number | null,
+"origin": string,
+"owner_agency_id": number | null,
+"page": number | null,
+"part": string,
+"position": number,
+"profile_id": number,
+"quote": string | null,
+"search": unknown,
+"section_id": number | null,
+"support": string | null,
+"text": string,
+"updated_at": string,
+"value": Json | null
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "grant_profile_items"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "grant_recheck_fanout":
 { Args: { "p_opportunity_id": number }; Returns: number
                            },

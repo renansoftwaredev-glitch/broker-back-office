@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import type { Database } from "@/lib/database.types";
-import { knowledgeQuery, searchAwards, searchKnowledge } from "@/lib/grants/knowledge/search";
+import { knowledgeQuery, searchAwards, searchKnowledge, searchProfileItems } from "@/lib/grants/knowledge/search";
 
 // Phase 3 Task 8 (spec §7.4): searchKnowledge sends the typed filters as grant_knowledge_search's keys and reads its rows as section hits;
 // knowledgeQuery reads the Knowledge page's address. The database's rules are supabase/tests/grants_p3_knowledge_search.test.sql's.
@@ -77,6 +77,25 @@ describe("searchAwards", () => {
     expect(calls).toHaveLength(1);
     const failing = db({ data: null, error: { code: "42501" } });
     await expect(searchAwards(failing.client, "ocean")).rejects.toThrow("Could not search the award records (database error 42501)");
+  });
+});
+
+// Phase 3 Task 22: searchProfileItems sends the typed filters as grant_profile_item_search's keys, with the same cap. The database's rules
+// (approved research only, removals hidden) are supabase/tests/grants_p3_profiles.test.sql's.
+describe("searchProfileItems", () => {
+  it("sends only the filters given, as the function's keys, and returns the rows; a blank query asks nothing; an error says its code only", async () => {
+    const ROW_ITEM = { item_id: 5, profile_id: 2, statement: "Applications have a page limit.", headline: null, part: "submission_rule" };
+    const { client, calls } = db({ data: [ROW_ITEM], error: null });
+    expect(await searchProfileItems(client, "  page limit ", { agencyId: 3, opportunityId: 9, parts: ["submission_rule"], claimTypes: [], limit: 5 }))
+      .toEqual([ROW_ITEM]);
+    await searchProfileItems(client, "a".repeat(250), { funderId: 4, claimTypes: ["official_requirement"] });
+    expect(await searchProfileItems(client, "   ")).toEqual([]);
+    expect(calls).toEqual([
+      { fn: "grant_profile_item_search", args: { p_query: "page limit", p_limit: 5, p_filters: { agency_id: 3, opportunity_id: 9, part: ["submission_rule"] } } },
+      { fn: "grant_profile_item_search", args: { p_query: "a".repeat(200), p_limit: 20, p_filters: { funder_id: 4, claim_type: ["official_requirement"] } } },
+    ]);
+    const failing = db({ data: null, error: { code: "42501" } });
+    await expect(searchProfileItems(failing.client, "page")).rejects.toThrow("Could not search the funder research (database error 42501)");
   });
 });
 

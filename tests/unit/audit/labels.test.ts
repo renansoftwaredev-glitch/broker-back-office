@@ -74,6 +74,7 @@ const CODES = [
   "grant_knowledge.add", "grant_knowledge.review", "grant_knowledge.exclude", "grant_knowledge.revoke", // grants Phase 3 Task 5: the knowledge store
   "grant_knowledge.playbook_save", "grant_knowledge.unexclude",
   "grant_ai_rule.record", "grant_ai_rule.approve", "grant_ai_rule.supersede", // grants Phase 3 Task 15: AI-use rules
+  "grant_profile_review.save", "grant_profile_review.approve", "grant_profile_item.add", "grant_profile_item.remove", // grants Phase 3 Task 22
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

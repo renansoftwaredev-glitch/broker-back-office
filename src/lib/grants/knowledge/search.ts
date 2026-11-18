@@ -1,10 +1,12 @@
 import "server-only";
-// Phase 3 Task 8 (spec §7.4, §18): the knowledge search in one typed call, for the Knowledge page and Phase 4. Sections now, through
-// public.grant_knowledge_search (security invoker: the caller's own session decides what it reads); Task 22 adds profile-item hits behind the
-// same call. Award records have their own call, searchAwards (Task 10, ruling T10-b). A hit's headline is null unless its licence allows quoting; its matched words sit between HEADLINE_START and
+// Phase 3 Task 8 (spec §7.4, §18): the knowledge search in one typed call, for the Knowledge page and Phase 4. Sections, through
+// public.grant_knowledge_search (security invoker: the caller's own session decides what it reads). Award records have their own call,
+// searchAwards (Task 10, ruling T10-b), and so do funder research statements, searchProfileItems (Task 22, as T10-b: our sentences are never
+// shown as a document's text). A hit's headline is null unless its licence allows quoting; its matched words sit between HEADLINE_START and
 // HEADLINE_STOP (words.ts, headlineParts).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/database.types";
+import type { ClaimType, ProfilePart } from "@/lib/grants/research/claims";
 import { DOC_TYPE_WORDS, LICENCE_WORDS, SECTION_KIND_WORDS } from "./words";
 
 export type KnowledgeFilters = {
@@ -92,6 +94,34 @@ export async function searchAwards(db: SupabaseClient<Database>, query: string, 
   );
   const { data, error } = await db.rpc("grant_award_search", { p_query: q, p_filters: p as Json, p_limit: f.limit ?? 20 });
   if (error) throw new Error(`Could not search the award records (database error ${error.code ?? "unknown"})`);
+  return data ?? [];
+}
+
+// Phase 3 Task 22: statements of funder research through public.grant_profile_item_search (security invoker), with the same query cap. Only
+// research the caller's agency approved, as that agency sees it (its removed statements hidden). Rows as the database gives them: our
+// sentence (statement, headline) beside the funder's quote and its document.
+export type ProfileItemFilters = {
+  agencyId?: number | null; // one of the caller's agencies: the client's
+  funderId?: number | null; // the funder and its parents
+  opportunityId?: number | null;
+  parts?: readonly ProfilePart[];
+  claimTypes?: readonly ClaimType[];
+  limit?: number; // 20 by default, at most 100
+};
+export type ProfileItemHit = Database["public"]["Functions"]["grant_profile_item_search"]["Returns"][number];
+
+export async function searchProfileItems(db: SupabaseClient<Database>, query: string, filters: ProfileItemFilters = {}): Promise<ProfileItemHit[]> {
+  const q = query.trim().slice(0, QUERY_MAX);
+  if (!q) return [];
+  const f = filters;
+  const p = Object.fromEntries(
+    Object.entries({
+      agency_id: f.agencyId, funder_id: f.funderId, opportunity_id: f.opportunityId, part: f.parts?.length ? f.parts : null,
+      claim_type: f.claimTypes?.length ? f.claimTypes : null,
+    }).filter(([, v]) => v !== null && v !== undefined),
+  );
+  const { data, error } = await db.rpc("grant_profile_item_search", { p_query: q, p_filters: p as Json, p_limit: f.limit ?? 20 });
+  if (error) throw new Error(`Could not search the funder research (database error ${error.code ?? "unknown"})`);
   return data ?? [];
 }
 

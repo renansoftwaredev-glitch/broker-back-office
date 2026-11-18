@@ -240,6 +240,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_ai_rule.record": "Recorded a funder's AI-use rule",
   "grant_ai_rule.approve": "Approved a funder's AI-use rule",
   "grant_ai_rule.supersede": "Replaced a funder's AI-use rule",
+  // grants Phase 3 Task 22: the funder research review writers (grant_profile_review_* and grant_profile_item_*)
+  "grant_profile_review.save": "Saved a review of funder research",
+  "grant_profile_review.approve": "Approved funder research",
+  "grant_profile_item.add": "Added a statement to funder research",
+  "grant_profile_item.remove": "Removed a statement from funder research",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),
