@@ -168,7 +168,7 @@ Writers:
 
 **`grant_section_versions`**: every revision, never updated or deleted.
 - `section_id`, `version_no` (per section), `parent_version_id`, `input_id` (the research it was written against).
-- `action` (`draft`, `regenerate`, `improve_clarity`, `strengthen_evidence`, `align_criteria`, `manual_edit`, `revert`, `rebase`), `author_kind` (`model`, `staff`), `run_id` (model versions), `created_by`.
+- `action` (`draft`, `regenerate`, `improve_clarity`, `strengthen_evidence`, `align_criteria`, `manual_edit`, `revert`, `rebase`), `author_kind` (`model`, `staff`), `run_id` (model versions), `created_by`; `ai_derived` (true for model versions and inherited by a revert, rebase or manual edit of AI-derived text; only a version with no AI-derived parent is hand-written; every save of AI-derived text asks the AI gate, ruling T10-c).
 - `body jsonb` (§10.1), `body_hash`, `word_count`, `char_count` (computed in SQL by `private.grant_writer_counts(body)`; its TypeScript twin is tested on the same cases), `dropped` (model sentences removed by the check), `flags jsonb` (open problems per sentence, §10.4), `over_limit` boolean.
 - `unique (section_id, version_no)`.
 
@@ -522,7 +522,7 @@ No exported file names an AI tool, vendor or model, promises an award, or states
 |---|---|---|
 | `strategy_approval` → `drafting` (through `grant_writing_start`) | Assigned staff | A current input exists for the application: a Phase 3 packet that returned no block, or a fixture seeded for it. Starting writes the proposal. |
 | `drafting` → `internal_review` | Assigned staff | Plan confirmed (GR103); every required section has a current version (GR105 lists the missing); no flag (GR105), gap (GR106) or limit breach (GR104); budget confirmed where one is needed (GR107); input current (GR101) |
-| `internal_review` → `client_review` ("Release to the client") | Owner or admin | Everything of the row above still holds; a review round over the current versions (GR109); no open `critical` finding (GR110); every `human_judgement` finding `noted`; professional review or waiver covers every point (GR112); `hand_checks_done` covers every "Check by hand" item (GR119); live data (GR102); the AI rule still allows every model-authored current version (GR114); the input is current (GR101); a `client_package` built from the current versions passed its integrity report and is stored (GR111). The same call records `internal_review_passed` and `client_release_approved`. |
+| `internal_review` → `client_review` ("Release to the client") | Owner or admin | Everything of the row above still holds; a review round over the current versions (GR109); no open `critical` finding (GR110); every `human_judgement` finding `noted`; professional review or waiver covers every point (GR112); `hand_checks_done` covers every "Check by hand" item (GR119); live data (GR102); the AI rule still allows every AI-derived current version (GR114); the input is current (GR101); a `client_package` built from the current versions passed its integrity report and is stored (GR111). The same call records `internal_review_passed` and `client_release_approved`. |
 | `internal_review` or `client_review` → `drafting` | Assigned staff | A note. Sign-offs stay recorded and stop counting because the versions change. From `client_review` this is the platform track's "changes needed" path (CONTRACT §12 asks Phase 5 to confirm it). |
 | Any Phase 4 stage → `withdrawn` | The existing Phase 2 withdraw | Unchanged |
 
