@@ -19,7 +19,7 @@ const cite = (c: Citation) => [c.title, c.page === null ? null : `page ${c.page}
 const headed = (title: string, heading: string | null) => (heading === null ? title : `${title}: ${heading}`);
 
 /** Each ref key of the input, and each budget line as budget:<id>, with its source lines. The first place a key is met wins, as in refsOf. */
-export function sourcesOf(rows: ExportRows): Map<string, string[]> {
+export function sourcesOf(rows: Pick<ExportRows, "input" | "budget">): Map<string, string[]> {
   const p = rows.input.packet;
   const out = new Map<string, string[]>();
   const put = (key: string, lines: string[]) => {

@@ -38,6 +38,11 @@ export const BLOCKING_DRAFTS: ReadonlySet<string> = new Set([
 
 /** "→ (U+2192), 中 (U+4E2D)": each character with its code point (ruling T20-b). */
 export const codePoints = (chars: string[]) => chars.map((c) => `${c} (U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")})`).join(", ");
+/** A failure in words, led by its section's title when its words do not name it already (Task 22; Task 23 shares it with the release). */
+export const failureWords = (titles: Map<number, string>, f: IntegrityFailure) => {
+  const title = f.sectionId === undefined ? undefined : titles.get(f.sectionId);
+  return title && !f.detail.includes(`"${title}"`) ? `"${title}": ${f.detail}` : f.detail;
+};
 export const textsOf = (blocks: DocBlock[]) => blocks.flatMap((b) => (b.kind === "table" ? [...b.header, ...b.rows.flat()] : [b.text]));
 const sentencesOf = (v: ExportVersion) => v.body.paragraphs.flatMap((p) => p.sentences);
 

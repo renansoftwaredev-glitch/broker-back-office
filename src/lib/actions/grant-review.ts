@@ -2,20 +2,18 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { one } from "@/lib/data/load";
 import type { Json } from "@/lib/database.types";
 import { budgetCheckOf } from "@/lib/grants/writer/budget/reconcile";
 import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "@/lib/grants/writer/contract/refs";
+import { loadComplianceState } from "@/lib/grants/writer/data";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { checkAnswer } from "@/lib/grants/writer/draft/edits";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
-import type { Limit } from "@/lib/grants/writer/plan/skeleton";
-import { compliance, documentsOf } from "@/lib/grants/writer/review/compliance";
+import { compliance } from "@/lib/grants/writer/review/compliance";
 import { REVIEW_NOT_FOUND, REVIEW_RESEARCH_CHANGED, reviewRequestRefusal } from "@/lib/grants/writer/review/refusals";
 import { requireModule } from "@/lib/plans/entitlements";
-import { localDate } from "@/lib/time";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
@@ -68,30 +66,11 @@ export async function requestReview(clientId: number, applicationId: number): Pr
     const input = await currentInput(supabase, proposal.input_id);
     const { data: client, error: clientError } = await supabase.from("clients").select("timezone").eq("id", data.client_id).single();
     if (clientError) throw dbFailure(clientError, "read the client");
-    const { data: sections, error: sectionsError } = await supabase.from("grant_proposal_sections")
-      .select("id, title, required, source_ref_keys, limit_kind, limit_value, limit_ref_key, current_version_id").eq("proposal_id", proposal.id).order("position").order("id");
-    if (sectionsError) throw dbFailure(sectionsError, "read the sections");
-    const ids = sections.flatMap((s) => s.current_version_id ?? []);
-    const { data: versions, error: versionsError } = ids.length === 0 ? { data: [], error: null }
-      : await supabase.from("grant_section_versions").select("id, body, input_id").in("id", ids);
-    if (versionsError) throw dbFailure(versionsError, "read the sections' text");
-    const { data: documents, error: documentsError } = await supabase.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)")
-      .eq("workspace_id", proposal.workspace_id);
-    if (documentsError) throw dbFailure(documentsError, "read the documents");
-    const findings = compliance(input, {
-      today: localDate(new Date(), client.timezone),
-      inputId: proposal.input_id,
-      sections: sections.map((s) => {
-        const v = versions.find((x) => x.id === s.current_version_id);
-        const body = SectionBodySchema.safeParse(v?.body);
-        const limit: Limit | null = s.limit_kind && s.limit_value && s.limit_ref_key ? { kind: s.limit_kind as Limit["kind"], value: s.limit_value, refKey: s.limit_ref_key } : null;
-        return { id: s.id, title: s.title, required: s.required, sourceRefKeys: s.source_ref_keys, limit, current: v && body.success ? { body: body.data, inputId: v.input_id } : null };
-      }),
-      documents: documentsOf(documents.map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
-    });
+    const { state, versionIds } = await loadComplianceState(supabase, proposal, client.timezone); // Task 23: shared with the release's pass
+    const findings = compliance(input, state);
     // fix round 1 (M3): the versions the pass read; the database refuses (40001) when a section was saved since
     const { data: id, error } = await supabase.rpc("grant_review_request", {
-      p_proposal_id: proposal.id, p_code_findings: findings as unknown as Json, p_version_ids: [...ids].sort((a, b) => a - b),
+      p_proposal_id: proposal.id, p_code_findings: findings as unknown as Json, p_version_ids: versionIds,
     });
     const refused = error && reviewRequestRefusal(error);
     if (refused) throw fail(refused);

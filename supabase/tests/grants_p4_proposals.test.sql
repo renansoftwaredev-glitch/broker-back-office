@@ -216,7 +216,8 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_writing_stage_move(ax, 'strategy_approval', 'Needs another pass') from fx$$, '22023', null, 'strategy_approval is refused as a target');
 select throws_ok($$select grant_writing_stage_move(ax, 'submitted', 'Needs another pass') from fx$$, '22023', null, 'submitted is refused as a target');
 select throws_ok($$select grant_writing_stage_move(ax, 'ready_to_submit', 'Needs another pass') from fx$$, '22023', null, 'ready_to_submit too');
-select throws_ok($$select grant_writing_stage_move(ax, 'client_review', 'Needs another pass') from fx$$, '22023', null, 'so is every forward move, for now');
+select throws_ok($$select grant_writing_stage_move(ax, 'client_review', 'Needs another pass') from fx$$, 'GR113', null,
+  'the release is an owner''s or admin''s (Task 23: grants_p4_approvals.test.sql tests every move)');
 select throws_ok($$select grant_writing_stage_move(ax, 'drafting', 'Too short') from fx$$, '22023', null, 'a note under 10 characters is refused');
 select throws_ok($$select grant_writing_stage_move(al, 'drafting', 'Needs another pass') from fx$$, '22023', null, 'a move from strategy_approval is refused');
 select lives_ok($$select grant_writing_stage_move(ax, 'drafting', 'Needs another pass') from fx$$, 'internal_review back to drafting with a note');

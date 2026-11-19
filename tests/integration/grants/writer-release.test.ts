@@ -1,0 +1,211 @@
+// Grant writer Phase 4 Task 23 (spec §16.1, §16.5; rulings T17-a, T22-a; Task 4 M3) against the local Supabase: "Release to the client"
+// through releaseToClient, the sign-offs through recordSignoff, and the TypeScript twin of the professional points read against SQL's.
+// Live rows are written as the database owner in beforeAll (a live grant, application and input carrying the nsf-rubric-full packet with
+// its test-data marks taken off, entered past the GR120 take) and deleted in afterAll: staff S start it (the proposal copies the live data
+// origin, M3), the plan, the text, a confirmed budget and a finished review round are written as the database owner. A fixture application
+// of the same packet, at internal review, proves GR102 on the action's path. No model.
+// shortcut: inputCurrent is stood in as true here. A phase3 input is never current before Task 26 switches the handoff on (currency.ts), so a
+// live release cannot pass integrityReport until then; Task 26's own test runs this path on Phase 3's real currency.
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+
+process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // this run's own KEK unless the environment has one
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("next/cache", () => ({ refresh: () => undefined }));
+vi.mock("@/lib/grants/writer/contract/currency", () => ({ inputCurrent: async () => true }));
+
+import { ADMIN_ONLY, CODE_MESSAGES } from "@/lib/actions/common";
+import { recordSignoff, releaseToClient } from "@/lib/actions/grant-writing";
+import { professionalPoints } from "@/lib/grants/writer/approve/points";
+import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
+import { loadComplianceState, loadExportRows, loadPointsState } from "@/lib/grants/writer/data";
+import { type Manifest, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
+import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
+import { compliance } from "@/lib/grants/writer/review/compliance";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "../db";
+
+const admin = localAdmin();
+const stamp = Date.now();
+let fx: Fixture;
+let staff: Member;
+let owner: Member;
+let clientId = 0;
+let liveApp = 0;
+let fixtureApp = 0;
+let proposalId = 0;
+let input: WriterInputV1;
+const paths: string[] = [];
+const q = (s: string) => `'${s.replaceAll("'", "''")}'`;
+const sql1 = <T>(text: string) => superuserQuery(text)[0] as T;
+
+// the current state's manifest, as releaseToClient builds it (for the twin check)
+const currentRows = async (as: Member) => {
+  const { ids, budget, input_id } = sql1<{ ids: number[]; budget: number | null; input_id: number }>(`select (select coalesce(array_agg(s.current_version_id
+      order by s.current_version_id), '{}') from public.grant_proposal_sections s where s.proposal_id = p.id and s.current_version_id is not null) as ids,
+    (select b.id from public.grant_budgets b where b.proposal_id = p.id and b.current) as budget, p.input_id
+    from public.grant_proposals p where p.id = ${proposalId}`);
+  const m: Manifest = {
+    purpose: "client_package", format: "zip", proposalId, inputId: input_id, versionIds: ids, budgetId: budget, signoffIds: [], dataOrigin: "live",
+    createdAt: new Date().toISOString(), rendererVersion: RENDERER_VERSION,
+  };
+  return (await loadExportRows(as.client as never, m, "America/Chicago"))!;
+};
+
+beforeAll(async () => {
+  fx = await Fixture.create(admin);
+  clientId = (await fx.client(`Grant release ${stamp}`, { connect: false })).id;
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+  await fx.ownAccount(clientId);
+  staff = await fx.member("staff", [clientId]);
+  owner = await fx.owner();
+
+  const raw = JSON.parse(readFileSync("tests/fixtures/grants/writer/packets/nsf-rubric-full.json", "utf8")) as Record<string, unknown> & { opportunity: Record<string, unknown> };
+  const fixture = JSON.stringify(raw);
+  for (const key of ["recorded", "fixture", "fixtureLabel"]) delete raw[key];
+  Object.assign(raw, { origin: "phase3", dataOrigin: "live", opportunity: { ...raw.opportunity, dataOrigin: "live", title: `Live release test ${stamp}` } });
+  const parsed = parseWriterInput(raw);
+  if (!parsed.ok) throw new Error(parsed.issues.join("; "));
+  input = parsed.input;
+  superuserExec(`do $$ declare k bigint; w bigint; o bigint; f bigint; begin
+    insert into public.companies (client_id, name) values (${clientId}, 'Release test company') returning id into k;
+    insert into public.grant_workspaces (client_id, company_id) values (${clientId}, k) returning id into w;
+    insert into public.grant_workspace_staff (client_id, workspace_id, user_id) values (${clientId}, w, '${staff.id}');
+    insert into public.grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
+    values ('grants_gov', 'release-live-${stamp}', 'live', ${q(input.opportunity.title)}, 'https://grants.gov/search-results-detail/release-${stamp}', 'posted', 'h-release')
+    returning id into o;
+    insert into public.grant_applications (client_id, workspace_id, opportunity_id, stage) values (${clientId}, w, o, 'strategy_approval');
+    perform set_config('app.grants_seed', 'on', true);
+    insert into public.grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
+    values ('grants_gov', 'release-fixture-${stamp}', 'fixture', 'TEST DATA: release test', 'https://example.org/test-data/release-${stamp}', 'posted', 'h-fixture')
+    returning id into f;
+    insert into public.grant_applications (client_id, workspace_id, opportunity_id, stage) values (${clientId}, w, f, 'strategy_approval');
+  end $$`);
+  // one packet a statement (a command line holds about 32,000 characters)
+  for (const [source, origin, packet] of [["live", "phase3", JSON.stringify(raw)], ["fixture", "fixture", fixture]] as const)
+    superuserExec(`do $$ begin perform set_config('app.grants_seed', 'on', true);
+      insert into public.grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
+      select a.client_id, a.workspace_id, a.id, 'writer-packet/1', '${origin}', o.data_origin, '{}', ${q(packet)}::jsonb, repeat('a', 64), 'strategy_outline_review_only',
+             'not_stated'
+      from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id where o.source_id = 'release-${source}-${stamp}'; end $$`);
+  ({ id: liveApp } = sql1<{ id: number }>(`select a.id from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
+    where o.source_id = 'release-live-${stamp}'`));
+  ({ id: fixtureApp } = sql1<{ id: number }>(`select a.id from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
+    where o.source_id = 'release-fixture-${stamp}'`));
+  proposalId = ok(await staff.client.rpc("grant_writing_start", { p_application_id: liveApp }), "start the live writing");
+  ok(await staff.client.rpc("grant_writing_start", { p_application_id: fixtureApp }), "start the fixture writing");
+
+  // the plan the skeleton gives, confirmed, with one rule it does not apply; framing text in each section; a confirmed budget whose one
+  // line the Project Description explains; then internal review (as the database owner)
+  const sections = buildSkeleton(input).sections;
+  const body = JSON.stringify({ paragraphs: [{ sentences: [{ id: 1, text: "This section sets out the proposed work and why it matters.", kind: "framing", cites: [] }] }] });
+  superuserExec(`do $$ declare p public.grant_proposals; s bigint; b bigint; v bigint; l bigint; begin
+    select * into p from public.grant_proposals where id = ${proposalId};
+    ${sections.map((x, i) => `insert into public.grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, required, source_ref_keys,
+        limit_kind, limit_value, limit_ref_key)
+      values (p.client_id, p.workspace_id, p.id, ${i + 1}, ${q(x.sectionKey)}, ${q(x.title)}, ${x.required}, array[${x.sourceRefKeys.map(q).join(", ")}]::text[],
+        ${x.limit ? `${q(x.limit.kind)}, ${x.limit.value}, ${q(x.limit.refKey)}` : "null, null, null"}) returning id into s;
+      insert into public.grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count, ai_derived)
+      values (p.client_id, p.workspace_id, s, 1, p.input_id, 'manual_edit', 'staff', ${q(body)}::jsonb,
+        encode(sha256(convert_to(private.grant_json_canonical(${q(body)}::jsonb), 'UTF8')), 'hex'), 10, 59, false) returning id into v;
+      update public.grant_proposal_sections set current_version_id = v where id = s;`).join("\n")}
+    update public.grant_proposals set plan_confirmed_at = now(), plan_confirmed_by = '${staff.id}', plan_hash = repeat('d', 64),
+      plan_hand_checks = '[{"refKey": "item:-1403", "reason": "no_matching_section"}]' where id = p.id;
+    insert into public.grant_budgets (client_id, workspace_id, proposal_id, version_no, input_id, periods, status, confirmed_at, confirmed_by)
+    values (p.client_id, p.workspace_id, p.id, 1, p.input_id, 1, 'confirmed', now(), '${staff.id}') returning id into b;
+    insert into public.grant_budget_lines (client_id, workspace_id, budget_id, position, period, category, description, quantity_hundredths, unit_cost_cents,
+      funding_source, basis_kind, justification)
+    values (p.client_id, p.workspace_id, b, 1, 1, 'personnel', 'Lead engineer salary', 100, 20000000, 'request', 'staff_entry', 'The lead engineer builds the units.')
+    returning id into l;
+    insert into public.grant_budget_links (client_id, workspace_id, line_id, section_id, sentence_id)
+    select p.client_id, p.workspace_id, l, s2.id, 1 from public.grant_proposal_sections s2 where s2.proposal_id = p.id and s2.title = 'Project Description';
+    update public.grant_applications set stage = 'internal_review' where id in (${liveApp}, ${fixtureApp});
+  end $$`);
+}, 300_000);
+
+afterAll(async () => {
+  if (paths.length > 0) await admin.storage.from("vault").remove(paths);
+  if (clientId) {
+    superuserExec(`do $$ begin perform set_config('app.grant_disposing', 'on', true);
+                   update public.vault_documents set status = 'disposed', disposed_at = now() where client_id = ${clientId} and status <> 'disposed'; end $$`);
+  }
+  await fx?.cleanup();
+  superuserExec(`delete from public.grant_opportunities where source_id in ('release-live-${stamp}', 'release-fixture-${stamp}')`); // once the applications are gone
+});
+
+it("the start copied the live input's data origin (Task 4 M3)", () => {
+  expect(sql1<{ data_origin: string }>(`select data_origin from public.grant_proposals where id = ${proposalId}`).data_origin).toBe("live");
+});
+
+it("professionalPoints over loadPointsState gives the points the SQL twin counts", async () => {
+  const keys = professionalPoints(input, await loadPointsState(owner.client as never, liveApp, await currentRows(owner))).map((p) => p.key);
+  expect(keys).toEqual(["budget", "federal", "nih_nsf", "ai_rule", "hand_checks"]);
+  expect(sql1<{ k: string[] }>(`select private.grant_writer_points(${proposalId}) as k`).k).toEqual(keys);
+  // staff read the same (grant_sources is the owners'; the funder chain is every member's)
+  expect(professionalPoints(input, await loadPointsState(staff.client as never, liveApp, await currentRows(staff))).map((p) => p.key)).toEqual(keys);
+});
+
+it("staff record the hand checks and an owner waives every point through recordSignoff; staff cannot waive", async () => {
+  session.client = staff.client;
+  expect(await recordSignoff(clientId, liveApp, { kind: "professional_waived", personName: "Sam Staff", personRole: "Staff", covers: ["budget"], note: "Waived by staff here." }))
+    .toEqual({ ok: false, error: CODE_MESSAGES.GR113 });
+  expect(await recordSignoff(clientId, liveApp, { kind: "hand_checks_done", personName: "Sam Staff", personRole: "Staff", covers: ["plan:item:-1403"],
+    note: "Every partner's letter is attached." })).toMatchObject({ ok: true });
+  session.client = owner.client;
+  expect(await recordSignoff(clientId, liveApp, { kind: "professional_waived", personName: "Olive Owner", personRole: "Owner", covers: ["budget"],
+    note: "The owner has read the budget." })).toEqual({ ok: false, error: CODE_MESSAGES.GR112 });
+  expect(await recordSignoff(clientId, liveApp, { kind: "professional_waived", personName: "Olive Owner", personRole: "Owner",
+    covers: ["budget", "federal", "nih_nsf", "ai_rule", "hand_checks"], note: "The owner has read every listed point." })).toMatchObject({ ok: true });
+});
+
+it("staff cannot release; with no review round the owner is refused GR110 by the release's own compliance pass (T17-a)", async () => {
+  session.client = staff.client;
+  expect(await releaseToClient(clientId, liveApp, "Released after the review")).toEqual({ ok: false, error: ADMIN_ONLY });
+  session.client = owner.client;
+  expect(await releaseToClient(clientId, liveApp, "Released after the review")).toEqual({ ok: false, error: CODE_MESSAGES.GR110 });
+  // a round over the current text that skipped the code pass (grant_review_request with []): the critical findings are not held either
+  superuserExec(`insert into public.grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope, status,
+      open_critical_major, done_at)
+    select p.client_id, p.workspace_id, p.id, 1, p.input_id, private.grant_proposal_versions(p.id), private.grant_versions_hash(private.grant_proposal_versions(p.id)),
+           'strategy_outline_review_only', 'done', 0, now() from public.grant_proposals p where p.id = ${proposalId}`);
+  expect(await releaseToClient(clientId, liveApp, "Released after the review")).toEqual({ ok: false, error: CODE_MESSAGES.GR110 });
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.grant_exports where proposal_id = ${proposalId}`).n).toBe(0); // nothing made
+});
+
+it("with each critical code finding rejected by an owner in the latest round, the owner releases it: built, checked, stored, moved, told", async () => {
+  const proposal = sql1<{ id: number; input_id: number; workspace_id: number }>(`select id, input_id, workspace_id from public.grant_proposals where id = ${proposalId}`);
+  const critical = compliance(input, (await loadComplianceState(owner.client as never, proposal, "America/Chicago")).state).filter((f) => f.severity === "critical");
+  expect(critical.map((f) => f.rule)).toContain("attachment_missing"); // the letters of support are not in the workspace
+  for (const f of critical)
+    superuserExec(`insert into public.grant_review_findings (client_id, workspace_id, review_id, severity, kind, section_id, sentence_ids, evidence_ref_keys, text, advice,
+        origin, code_rule, status, status_note, status_by, status_at)
+      select r.client_id, r.workspace_id, r.id, 'critical', ${q(f.kind)}, ${f.sectionId ?? "null"}, array[${f.sentenceIds.join(", ")}]::int[],
+             array[${f.evidenceRefKeys.map(q).join(", ")}]::text[], ${q(f.text)}, ${q(f.advice)}, 'code', ${q(f.rule)}, 'rejected',
+             'The client sends the letters with the form.', '${owner.id}', now()
+      from public.grant_reviews r where r.proposal_id = ${proposalId}`);
+
+  session.client = owner.client;
+  const released = await releaseToClient(clientId, liveApp, "Released after the internal review.");
+  if (!released.ok) throw new Error(released.error);
+  const [made] = superuserQuery(`select e.purpose, e.data_origin, e.grant_document_id is not null as stored, e.manifest -> 'signoffIds' as signoffs, a.stage,
+      d.storage_path from public.grant_exports e join public.grant_applications a on a.id = ${liveApp}
+      join public.grant_documents g on g.id = e.grant_document_id join public.vault_documents d on d.id = g.vault_document_id
+      where e.id = ${released.data.export_id}`) as { purpose: string; data_origin: string; stored: boolean; signoffs: number[]; stage: string; storage_path: string }[];
+  paths.push(made!.storage_path);
+  expect(made).toMatchObject({ purpose: "client_package", data_origin: "live", stored: true, stage: "client_review" });
+  expect(made!.signoffs).toEqual(superuserQuery(`select id from public.grant_writer_signoffs where proposal_id = ${proposalId}
+      and kind in ('professional_waived', 'hand_checks_done') order by id`).map((r) => (r as { id: number }).id)); // the sign-offs that count (T22-a)
+  expect(superuserQuery(`select kind from public.grant_writer_signoffs where proposal_id = ${proposalId} and kind in ('internal_review_passed', 'client_release_approved')
+      order by kind`)).toEqual([{ kind: "client_release_approved" }, { kind: "internal_review_passed" }]);
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.notifications where user_id = '${staff.id}' and engine_key like 'grant_writing_release:${liveApp}:%'`).n).toBe(1);
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.audit_log where action = 'grant_writing.release' and object_id = '${liveApp}'`).n).toBe(1);
+});
+
+it("test data is refused GR102 before anything is built, with every sign-off", async () => {
+  session.client = owner.client;
+  expect(await releaseToClient(clientId, fixtureApp, "Released after the review")).toEqual({ ok: false, error: CODE_MESSAGES.GR102 });
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.grant_exports e join public.grant_proposals p on p.id = e.proposal_id
+    where p.application_id = ${fixtureApp}`).n).toBe(0);
+});

@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { loadExportRows } from "@/lib/grants/writer/data";
-import type { IntegrityFailure } from "@/lib/grants/writer/export/integrity";
+import { failureWords as worded } from "@/lib/grants/writer/export/integrity";
 import { type Manifest, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
 import { buildExport } from "@/lib/grants/writer/export/package";
 import { requireModule } from "@/lib/plans/entitlements";
@@ -26,12 +26,6 @@ const CANNOT = "This export cannot be made yet:";
 const UNREADABLE = `${CANNOT} the research or a section's stored text cannot be read.`;
 
 const schema = z.object({ client_id: recordId(), proposal_id: recordId(), format: z.enum(["docx", "pdf"], { error: "Choose DOCX or PDF" }) });
-
-// a failure in words, led by the section it is in when its words do not name it already
-const worded = (titles: Map<number, string>, f: IntegrityFailure) => {
-  const title = f.sectionId === undefined ? undefined : titles.get(f.sectionId);
-  return title && !f.detail.includes(`"${title}"`) ? `"${title}": ${f.detail}` : f.detail;
-};
 
 export async function createExport(clientId: number, proposalId: number, format: "docx" | "pdf"): Promise<ActionResult<{ export_id: number; listed: string[] }>> {
   return attempt(async () => {

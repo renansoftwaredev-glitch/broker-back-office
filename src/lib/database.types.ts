@@ -3231,6 +3231,38 @@ isOneToOne: false
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_writer_signoffs": {
+                  Row: {
+                    "budget_confirmed_at": string | null,"budget_id": number | null,"client_id": number,"covers": NonNullable<Json>,"created_at": string,"id": number,"kind": string,"note": string,"person_name": string,"person_role": string,"proposal_id": number,"recorded_at": string,"recorded_by": string | null,"updated_at": string,"versions_hash": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "budget_confirmed_at"?: string | null,"budget_id"?: number | null,"client_id": number,"covers"?: NonNullable<Json>,"created_at"?: string,"id"?: never,"kind": string,"note": string,"person_name": string,"person_role": string,"proposal_id": number,"recorded_at"?: string,"recorded_by"?: string | null,"updated_at"?: string,"versions_hash": string,"workspace_id": number
+                  }
+                  Update: {
+                    "budget_confirmed_at"?: string | null,"budget_id"?: number | null,"client_id"?: number,"covers"?: NonNullable<Json>,"created_at"?: string,"id"?: never,"kind"?: string,"note"?: string,"person_name"?: string,"person_role"?: string,"proposal_id"?: number,"recorded_at"?: string,"recorded_by"?: string | null,"updated_at"?: string,"versions_hash"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_writer_signoffs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_writer_signoffs_workspace_id_budget_id_fkey"
+      columns: ["workspace_id","budget_id"]
+isOneToOne: false
+      referencedRelation: "grant_budgets"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_writer_signoffs_workspace_id_proposal_id_fkey"
+      columns: ["workspace_id","proposal_id"]
+isOneToOne: false
+      referencedRelation: "grant_proposals"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_writing_runs": {
                   Row: {
                     "application_id": number | null,"client_id": number,"cost_microcents": number,"created_at": string,"criterion_ref_key": string | null,"dropped": number,"error_code": string | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"prompt_version": string | null,"proposal_id": number | null,"review_id": number | null,"section_id": number | null,"updated_at": string,"workflow": string,"workspace_id": number
@@ -7390,6 +7422,9 @@ isOneToOne: false
                            },
 "grant_writer_request_set":
 { Args: { "p_note": string,"p_request_id": number,"p_status": string }; Returns: undefined
+                           },
+"grant_writer_signoff_add":
+{ Args: { "p": Json,"p_proposal_id": number }; Returns: number
                            },
 "grant_writing_input_move":
 { Args: { "p_application_id": number }; Returns: number

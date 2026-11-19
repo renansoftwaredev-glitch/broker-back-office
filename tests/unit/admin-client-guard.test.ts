@@ -168,6 +168,11 @@ const ALLOWED = [
   // (openSealed). An internal draft is rebuilt with the member's session alone. storeClientPackage, handed the client by its caller, is
   // pinned in GRANT_WORKER_DIRECT_CALLS
   "src/app/api/grants/exports/*/route.ts", // [exportId] reads as a glob class, so *
+  // Phase 4 Task 23 (spec §16.1, contract §12 C-2): Release to the client. The member's own session checks the role first (requireClientAdmin:
+  // row-level security, aal2), reads every row the package is made from, runs the checks and records the export (grant_export_create,
+  // which checks the role and every release check again); only then is the service role handed to storeClientPackage for that one export
+  // (pinned in GRANT_WORKER_DIRECT_CALLS), and the move runs with the member's own session again
+  "src/lib/actions/grant-writing.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",

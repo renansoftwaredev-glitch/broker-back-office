@@ -242,9 +242,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_ai_rule.supersede": "Replaced a funder's AI-use rule",
   // Phase 4 Task 3: grant_writer_input_take (written from Task 26, when the take is switched on)
   "grant_writing.input_take": "Took the research for grant writing",
-  // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move
+  // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move (Task 23: to internal review, or back to drafting)
   "grant_writing.start": "Started writing a grant application",
-  "grant_writing.stage_move": "Sent grant application text back to drafting",
+  "grant_writing.stage_move": "Moved a grant application's writing to another stage",
   // Phase 4 Task 6: grant_plan_build, grant_plan_save, grant_plan_confirm, grant_plan_notes_request
   "grant_plan.build": "Built a grant application plan",
   "grant_plan.save": "Edited a grant application plan",
@@ -276,6 +276,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_export.create": "Made a grant application file",
   "grant_export.download": "Downloaded a grant application file",
   "grant_export.tamper_detected": "Stored client package failed its check",
+  // Phase 4 Task 23: grant_writer_signoff_add, grant_writing_stage_move (the release to the client)
+  "grant_writer_signoff.add": "Recorded a grant application sign-off",
+  "grant_writing.release": "Released a grant application to the client",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

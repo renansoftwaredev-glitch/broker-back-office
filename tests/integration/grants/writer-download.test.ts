@@ -21,7 +21,7 @@ import { GET as downloadRoute } from "@/app/api/grants/exports/[exportId]/route"
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { createExport } from "@/lib/actions/grant-exports";
 import { buildPlan, confirmPlan } from "@/lib/actions/grant-writing";
-import type { Database, Json } from "@/lib/database.types";
+import type { Database } from "@/lib/database.types";
 import { type Manifest, manifestHash, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
 import { asciiName } from "@/lib/grants/writer/export/package";
 import { storeClientPackage } from "@/lib/grants/writer/export/store";
@@ -213,8 +213,13 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
     inputId: ok(await admin.from("grant_proposals").select("input_id").eq("id", liveProposalId).single(), "read the live proposal").input_id,
     versionIds: [], budgetId: null, signoffIds: [], dataOrigin: "live", createdAt: "2026-11-19T15:00:00.000Z", rendererVersion: RENDERER_VERSION,
   };
-  const exportId = ok(await owner.client.rpc("grant_export_create", { p_proposal_id: liveProposalId, p_manifest: manifest as unknown as Json, p_content_hash: sha(bytes) }),
-    "make the package's export");
+  // Task 23 (T22-a): grant_export_create now runs every release check first (writer-release.test.ts makes a package through them), so the
+  // row is written here as the database owner, as grant_export_create writes it
+  const { id: exportId } = superuserQuery(`insert into public.grant_exports (client_id, workspace_id, proposal_id, purpose, format, manifest, manifest_hash,
+      content_hash, data_origin, created_by)
+    select p.client_id, p.workspace_id, p.id, 'client_package', 'zip', x.m, encode(sha256(convert_to(private.grant_json_canonical(x.m), 'UTF8')), 'hex'),
+           '${sha(bytes)}', 'live', '${owner.id}'
+    from public.grant_proposals p, (select '${JSON.stringify(manifest)}'::jsonb as m) x where p.id = ${liveProposalId} returning id`)[0] as { id: number };
   // staff cannot store or make one; the package is stored once
   expect((await staff.client.rpc("grant_export_store", { p_export_id: exportId, p_vault_document_id: 1 })).error?.code).toBe("42501");
   const documentId = await storeClientPackage(admin, exportId, bytes);

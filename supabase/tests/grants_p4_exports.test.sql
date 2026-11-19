@@ -167,7 +167,7 @@ select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_t
 select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_temp.draft('{"extra": 1}'), repeat('d', 64))$$), '22023 manifest',
   'a key the manifest does not have is refused');
 select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_temp.draft('{"signoffIds": [1]}'), repeat('d', 64))$$), '22023 manifest',
-  'sign-offs are refused until Task 23 records them');
+  'an internal draft names no sign-off (Task 23: a client package names the ones that count)');
 select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_temp.draft('{"rendererVersion": "grants-export-0"}'), repeat('d', 64))$$),
   '22023 manifest', 'another renderer version is refused');
 select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_temp.draft('{"createdAt": "yesterday"}'), repeat('d', 64))$$), '22023 manifest',
@@ -234,11 +234,20 @@ select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_t
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$select grant_export_create((select pf from fx), pg_temp.m(pf, inf, array[vf], bf, 'fixture', 'client_package', 'zip'), repeat('e', 64)) from fx$$,
   'GR102', 'Test data cannot be released to the client or exported as a client package.', 'a fixture proposal''s package: GR102, for an owner too');
-select lives_ok($$insert into ids select 'package', grant_export_create((select pl from fx), pg_temp.package(), repeat('e', 64))$$,
-  'an owner makes a client package of live data at internal review');
+-- Task 23 (T22-a): a package needs every release check (grants_p4_approvals.test.sql makes one through them); here no review round
+select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package(), repeat('e', 64))$$), 'GR109 no hint',
+  'an owner''s client package of live data at internal review needs the release checks (here no review round: GR109)');
 select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package('{"format": "pdf"}'), repeat('e', 64))$$), '22023 manifest',
   'a client package is always a ZIP');
 reset role;
+-- the package the storing tests below take, as grant_export_create writes it once the release checks pass (the database owner here)
+with made as (
+  insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format, manifest, manifest_hash, content_hash, data_origin, created_by)
+  select p.client_id, p.workspace_id, p.id, 'client_package', 'zip', pg_temp.package(), encode(sha256(convert_to(private.grant_json_canonical(pg_temp.package()), 'UTF8')), 'hex'),
+         repeat('e', 64), 'live', '11111111-1111-1111-1111-111111111111'
+  from grant_proposals p where p.id = (select pl from fx)
+  returning id)
+insert into ids select 'package', id from made;
 update grant_applications set stage = 'drafting' where id = (select al from fx);
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');

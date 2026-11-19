@@ -12,14 +12,10 @@ import { DOC_KIND_LABELS } from "@/lib/grants/documents";
 import { fold } from "@/lib/grants/research/split";
 import { dateWords, zonedParts, zonedWords } from "@/lib/grants/time";
 import { formatMoney } from "@/lib/money";
-import { sourceTotal } from "../budget/lines";
+import { type ClientChecks, clientChecks } from "../approve/confirm";
 import type { WriterInputV1 } from "../contract/packet-v1";
-import { namesOf, quoteLimitsOf } from "../contract/refs";
 import { counts } from "../draft/counts";
-import { readNumbers } from "../draft/numbers";
-import { quoted } from "../sources";
 import type { DocBlock } from "./docx";
-import { sourceLines, sourcesOf } from "./evidence-index";
 import type { ExportRows, ExportSection } from "./manifest";
 
 export const OPENING = "What to check before you approve";
@@ -85,29 +81,19 @@ export function exportHandChecks(input: WriterInputV1, sections: ExportSection[]
 export function checklistBlocks(input: WriterInputV1, rows: ExportRows, pages: Record<number, number> = {}): DocBlock[] {
   const p = input.packet;
   const o = input.opportunity;
-  const sources = sourcesOf(rows);
-  const names = namesOf(input);
   const para = (text: string): DocBlock => ({ kind: "paragraph", text });
   const h2 = (text: string): DocBlock => ({ kind: "heading", level: 2, text });
   const versionOf = (s: ExportSection) => rows.versions.find((v) => v.sectionId === s.id);
-  const sentences = rows.sections.flatMap((s) => (versionOf(s)?.body.paragraphs ?? []).flatMap((x) => x.sentences.map((sentence) => ({ title: s.title, sentence }))));
-  const plans = sentences.filter(({ sentence }) => sentence.kind === "plan");
-  const figures = sentences.flatMap(({ title, sentence }) => {
-    const nums = sentence.kind === "fact" || sentence.kind === "plan" ? readNumbers(sentence.text, names, false).nums : [];
-    return nums.length === 0 ? [] : [para(`${title}: ${sentence.text}`),
-      para(`Figures: ${nums.map((n) => n.written).join(", ")}. Source: ${sentence.cites.flatMap((key) => sourceLines(sources, key)).join("; ") || "none cited"}`)];
-  });
-  const lines = rows.budget?.lines ?? [];
-  const [request, share] = [sourceTotal(lines, "request"), sourceTotal(lines, "cost_share")];
-  const ai = p.aiUse;
-  // I1 (T7 M1, P3 §7.2): the rule's words print only whole and only where the licence and the section's word limit allow; else its source
-  const c = ai.citation;
-  const words = c === null ? null : quoted(c, quoteLimitsOf(input));
-  const rule = c === null ? "." : words !== null && words === c.quote.trim() ? `: "${words}"` : `. Its words are in ${c.title}${c.url ? `, ${c.url}` : ""}; read them there.`;
-  const disclosure = ai.rule === "disclosure_required" || ai.rule === "disclosure_encouraged"
-    ? [h2("AI-use disclosure"), para(`The funder ${ai.rule === "disclosure_required" ? "requires" : "encourages"} a disclosure of AI use${rule}` +
-        (ai.disclosureText === null ? " The funder gives no wording for it." : ` The wording to use: "${ai.disclosureText}"`))]
-    : [];
+  // Task 23: the opening list is clientChecks' (spec §16.4), the same the Writing page gives to copy; each sentence's figures on one line
+  const ask = clientChecks({ ...rows, input });
+  const titleOf = new Map(rows.sections.map((s) => [s.id, s.title]));
+  const sentenceOf = (f: ClientChecks["figures"][number]) =>
+    rows.versions.find((v) => v.sectionId === f.sectionId)?.body.paragraphs.flatMap((x) => x.sentences).find((x) => x.id === f.sentenceId)?.text ?? "";
+  const bySentence = Map.groupBy(ask.figures, (f) => `${f.sectionId}:${f.sentenceId}`);
+  const figures = [...bySentence.values()].flatMap((fs) => [para(`${titleOf.get(fs[0]!.sectionId)}: ${sentenceOf(fs[0]!)}`),
+    para(`Figures: ${fs.map((f) => f.text).join(", ")}. Source: ${fs[0]!.source}`)]);
+  const [request, share, total] = ask.budgetTotalsCents;
+  const disclosure = ask.aiDisclosure === null ? [] : [h2("AI-use disclosure"), para(ask.aiDisclosure)];
 
   // F2: the grant record gives the time and zone, the research the funder's own words; with no stated time the day stands alone (M3)
   const tz = o.closeTz ?? "UTC";
@@ -156,12 +142,12 @@ export function checklistBlocks(input: WriterInputV1, rows: ExportRows, pages: R
   return [
     { kind: "heading", level: 1, text: OPENING },
     h2("What the application says you will do"),
-    ...(plans.length > 0 ? plans.map(({ title, sentence }) => para(`${title}: ${sentence.text}`)) : [para("The narrative states no plans.")]),
+    ...(ask.plans.length > 0 ? ask.plans.map((x) => para(`${titleOf.get(x.sectionId)}: ${x.text}`)) : [para("The narrative states no plans.")]),
     h2("Figures and their sources"),
     ...(figures.length > 0 ? figures : [para("The narrative states no figures.")]),
     h2("Budget totals"),
-    para(rows.budget === null ? "This application has no budget."
-      : `Requested from the funder: ${formatMoney(request)}. Cost share: ${formatMoney(share)}. Total: ${formatMoney(request + share)}.`),
+    para(total === undefined ? "This application has no budget."
+      : `Requested from the funder: ${formatMoney(request!)}. Cost share: ${formatMoney(share!)}. Total: ${formatMoney(total)}.`),
     ...disclosure,
     { kind: "heading", level: 1, text: "Before you submit" },
     h2("Deadline"),

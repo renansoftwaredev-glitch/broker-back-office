@@ -1,17 +1,19 @@
 import "server-only";
 import { cache } from "react";
-import type { Supabase } from "@/lib/actions/common";
+import { dbFailure, type Supabase } from "@/lib/actions/common";
 import { one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
+import type { PointsState } from "./approve/points";
 import type { BasisKind, BudgetCategory, FundingSource } from "./budget/lines";
 import { inputCurrent } from "./contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "./contract/packet-v1";
 import { SectionBodySchema } from "./draft/body";
 import type { Flag } from "./draft/check";
-import type { DataOrigin, ExportBudgetLine, ExportRows, ExportSection, ExportVersion, Manifest } from "./export/manifest";
+import { exportHandChecks } from "./export/checklist";
+import type { DataOrigin, ExportBudgetLine, ExportRows, ExportSection, ExportSignoff, ExportVersion, Manifest } from "./export/manifest";
 import type { Limit } from "./plan/skeleton";
-import { documentsOf } from "./review/compliance";
+import { type ComplianceState, documentsOf } from "./review/compliance";
 
 // Grant writer Phase 4 Task 7: the server reads of the Writing pages, all through row-level security: an application the caller does not
 // reach (owners and admins every workspace of the client's, staff the ones assigned to them) reads as none, so its page is the house 404.
@@ -136,8 +138,8 @@ export async function loadPacket(supabase: Supabase, inputId: number): Promise<W
 
 // Task 22 (spec §15.6): the rows an export's manifest names (export/manifest.ts), as plain data: the proposal's research state and its plan
 // as they are now, the manifest's input, versions and budget as stored, the proposal's current budget (currentBudgetId), its plan's "Check
-// by hand" items and the workspace's documents. Null when the proposal is not visible, or its research or a named version's stored text no
-// longer reads (an export of it cannot be made or rebuilt). Sign-offs: none until Task 23 records them.
+// by hand" items, the workspace's documents and (Task 23) the sign-offs the manifest names. Null when the proposal is not visible, or its
+// research or a named version's stored text no longer reads (an export of it cannot be made or rebuilt).
 const HAND_CHECK_WHY: Readonly<Record<string, string>> = {
   unknown_unit: "Its unit is not words, characters or pages, so the plan does not count it.",
   no_matching_section: "It names no section of the plan.",
@@ -150,7 +152,7 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
   );
   if (!proposal) return null;
   const w = proposal.workspace_id;
-  const [inputs, sections, versions, budgets, documents] = await Promise.all([
+  const [inputs, sections, versions, budgets, documents, signoffs] = await Promise.all([
     supabase.from("grant_writer_inputs").select("id, packet, origin, superseded_at").in("id", [...new Set([m.inputId, proposal.input_id])]).eq("workspace_id", w),
     supabase.from("grant_proposal_sections").select("id, title, required, limit_kind, limit_value, limit_ref_key, current_version_id")
       .eq("proposal_id", proposal.id).eq("workspace_id", w).order("position").order("id"),
@@ -158,6 +160,10 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
       : supabase.from("grant_section_versions").select("id, section_id, input_id, action, body, body_hash, flags").in("id", m.versionIds).eq("workspace_id", w),
     supabase.from("grant_budgets").select("id, current").eq("proposal_id", proposal.id).eq("workspace_id", w),
     supabase.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)").eq("workspace_id", w),
+    // Task 23: the sign-offs the manifest names (a client package's: the ones that count when it is made)
+    m.signoffIds.length === 0 ? Promise.resolve({ data: [], error: null })
+      : supabase.from("grant_writer_signoffs").select("id, kind, person_name, person_role, covers, recorded_at").in("id", m.signoffIds)
+        .eq("proposal_id", proposal.id).eq("workspace_id", w).order("id"),
   ]);
   const input = parseWriterInput(rows(inputs, "load the research").find((i) => i.id === m.inputId)?.packet);
   const own = rows(inputs, "load the research").find((i) => i.id === proposal.input_id);
@@ -196,12 +202,71 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
       })),
     },
     currentBudgetId: allBudgets.find((b) => b.current)?.id ?? null,
-    signoffs: [],
+    signoffs: rows(signoffs, "load the sign-offs").map((s): ExportSignoff => ({
+      id: s.id, kind: s.kind as ExportSignoff["kind"], personName: s.person_name, personRole: s.person_role, covers: s.covers as string[], recordedAt: s.recorded_at,
+    })),
     handChecks: handChecks.map((h) => ({
       key: `plan:${h.refKey}`,
       words: `Check by hand this rule of the funder's, which the plan does not apply: "${items.get(h.refKey) ?? h.refKey}". ${HAND_CHECK_WHY[h.reason] ?? ""}`.trim(),
     })),
     documents: documentsOf(rows(documents, "load the documents").map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
     today: localDate(new Date(m.createdAt), timeZone),
+  };
+}
+
+// Task 17's compliance pass reads (spec §13.4), shared by the review request and the release's own pass (Task 23, ruling T17-a), so both
+// work out the same findings: the proposal's sections with their current text, the workspace's documents (none disposed), today in the
+// client's time zone. versionIds: the current version ids the pass read, sorted. A failed read ends the action in words (dbFailure).
+export async function loadComplianceState(supabase: Supabase, proposal: { id: number; input_id: number; workspace_id: number }, timeZone: string)
+  : Promise<{ state: ComplianceState; versionIds: number[] }> {
+  const { data: sections, error: sectionsError } = await supabase.from("grant_proposal_sections")
+    .select("id, title, required, source_ref_keys, limit_kind, limit_value, limit_ref_key, current_version_id").eq("proposal_id", proposal.id).order("position").order("id");
+  if (sectionsError) throw dbFailure(sectionsError, "read the sections");
+  const ids = sections.flatMap((s) => s.current_version_id ?? []);
+  const { data: versions, error: versionsError } = ids.length === 0 ? { data: [], error: null }
+    : await supabase.from("grant_section_versions").select("id, body, input_id").in("id", ids);
+  if (versionsError) throw dbFailure(versionsError, "read the sections' text");
+  const { data: documents, error: documentsError } = await supabase.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)")
+    .eq("workspace_id", proposal.workspace_id);
+  if (documentsError) throw dbFailure(documentsError, "read the documents");
+  return {
+    state: {
+      today: localDate(new Date(), timeZone),
+      inputId: proposal.input_id,
+      sections: sections.map((s) => {
+        const v = versions.find((x) => x.id === s.current_version_id);
+        const body = SectionBodySchema.safeParse(v?.body);
+        const limit: Limit | null = s.limit_kind && s.limit_value && s.limit_ref_key ? { kind: s.limit_kind as Limit["kind"], value: s.limit_value, refKey: s.limit_ref_key } : null;
+        return { id: s.id, title: s.title, required: s.required, sourceRefKeys: s.source_ref_keys, limit, current: v && body.success ? { body: body.data, inputId: v.input_id } : null };
+      }),
+      documents: documentsOf(documents.map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
+    },
+    versionIds: [...ids].sort((a, b) => a - b),
+  };
+}
+
+// Task 23 (spec §16.5): the state professionalPoints reads, for the rows of an export of the current text (so the Release page and the
+// release read the points the SQL twin, private.grant_writer_points, counts): the grant's funder chain (grant_funder_of and
+// grant_funder_chain, read by any agency member), the funder's AI rule now, the current budget's lines, the newest finished review round's
+// findings and every "Check by hand" key.
+export async function loadPointsState(supabase: Supabase, applicationId: number, exportRows: ExportRows): Promise<PointsState> {
+  const app = row(await supabase.from("grant_applications").select("opportunity_id").eq("id", applicationId).single(), "load the grant application");
+  const funderId = app === null ? null : row(await supabase.rpc("grant_funder_of", { p_opportunity_id: app.opportunity_id }), "load the grant's funder");
+  const chain = funderId === null ? [] : (row(await supabase.rpc("grant_funder_chain", { p_funder_id: funderId }), "load the grant's funders") ?? []);
+  const kinds = chain.length === 0 ? [] : rows(await supabase.from("grant_funders").select("kind").in("id", chain), "load the grant's funders");
+  const round = row(
+    await supabase.from("grant_reviews").select("id").eq("proposal_id", exportRows.proposalId).eq("status", "done").order("round_no", { ascending: false }).limit(1).maybeSingle(),
+    "load the latest review round",
+  );
+  const judged = round === null ? [] : rows(
+    await supabase.from("grant_review_findings").select("id").eq("review_id", round.id).eq("severity", "human_judgement").limit(1),
+    "load the review's findings",
+  );
+  return {
+    federal: kinds.length === 0 || kinds.some((f) => f.kind === "federal_agency" || f.kind === "federal_subagency"),
+    aiRule: (await loadAiScope(supabase, applicationId)).rule,
+    budgetCategories: exportRows.currentBudgetId === null ? null : (exportRows.budget?.lines ?? []).map((l) => l.category),
+    humanJudgement: judged.length > 0,
+    handChecks: [...new Set([...exportRows.handChecks, ...exportHandChecks(exportRows.input, exportRows.sections)].map((c) => c.key))],
   };
 }
