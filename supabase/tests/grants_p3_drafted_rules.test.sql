@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(51);
+select plan(59);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -313,14 +313,19 @@ select results_eq($$select f.version, i.position, q.kind, q.review_state, q.appr
                     from grant_requirements q join grant_profile_items i on i.id = q.profile_item_id join grant_funder_profiles f on f.id = i.profile_id
                     where q.owner_agency_id = pg_temp.agency('agency-a') order by f.version, i.position$$,
   $$values (1, 0, 'applicant_type'::text, 'pending'::text, true, 'The funder research changed. Check this rule again.'::text),
-           (1, 1, 'location', 'pending', true, 'The funder research changed. Check this rule again.'),
+           (1, 1, 'location', 'rejected', true, 'The funder research changed. Check this rule again.'),
            (1, 2, 'other', 'approved', false, null),
            (1, 3, 'other', 'pending', true, null),
            (1, 7, 'naics', 'pending', true, 'The funder research changed. Check this rule again.'),
            (1, 8, 'other', 'pending', true, 'The funder research changed. Check this rule again.'),
            (2, 0, 'applicant_type', 'pending', true, null),
            (2, 1, 'location', 'pending', true, null)$$,
-  'each rule whose statement is not in version 2 goes back to pending with the note, approved or rejected; an unchanged rule keeps its decision; the amended statements are drafted once');
+  'each rule whose statement is not in version 2 gets the note; an unchanged rule keeps its decision; the amended statements are drafted once');
+-- ruling T25-b (N-2): only an approved rule goes back to pending; a rejected one counts for nothing and keeps its rejection
+select is((select review_state || ' ' || (approved_hash is null) from grant_requirements where id = pg_temp.rule(1, 0)), 'pending true',
+  'the approved rule whose statement changed waits for a person again');
+select is((select review_state || ': ' || review_note from grant_requirements where id = pg_temp.rule(1, 1)),
+  'rejected: The funder research changed. Check this rule again.', 'the rejected rule whose statement changed stays rejected, with the note');
 select results_eq($$select review_state, count(*)::int, count(review_note)::int from grant_requirements
                     where owner_agency_id = pg_temp.agency('agency-b') group by 1$$,
   $$values ('pending'::text, 5, 0)$$, 'agency B''s rules are untouched by agency A''s approval');
@@ -340,6 +345,14 @@ select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(2))
 reset role;
 select is((select review_state || ': ' || review_note from grant_requirements where id = pg_temp.rule(1, 2)),
   'pending: The funder research changed. Check this rule again.', 'the removed statement''s approved rule is pending again');
+-- ruling T25-b (N-4): an approval that only resets rules says so
+select results_eq($$select n.user_id::text, c.name, n.text, n.link from notifications n join clients c on c.id = n.client_id
+                    where n.engine_key like 'grant_review:drafted_rules_reset:' || pg_temp.profile(2) || ':%'$$,
+  $$values ('33333333-3333-3333-3333-333333333333'::text, 'FA'::text, 'Some drafted rules need checking again: the funder research changed.'::text,
+            '/clients/' || pg_temp.client('FA') || '/grants/' || pg_temp.grant_id() || '/requirements')$$,
+  'the approval that drafted nothing and reset a rule tells agency A''s owner that rules need checking again');
+select is((select count(*)::int from notifications where engine_key like 'grant_review:drafted_rules:' || pg_temp.profile(2) || ':%'), 1,
+  'and sends no second "drafted" notice');
 
 -- ---------------------------------------------------------------- test data drafts nothing on a live grant (fix round 1)
 
@@ -353,6 +366,39 @@ select is(pg_temp.waiting('FA'), 0, 'and it no longer waits');
 reset role;
 select is((select count(*)::int from grant_requirements where opportunity_id = pg_temp.grant_id('dr-other')), 0,
   'simulated research on a live grant drafts no rule');
+-- ruling T25-b (N-1): a test grant drafts from research of any origin (the worker's research on a seed grant is simulated)
+select set_config('app.grants_seed', 'on', true);
+select public.grant_opportunity_upsert(jsonb_build_object('source_key', 'grants_gov', 'source_id', 'dr-fix', 'data_origin', 'fixture',
+  'retrieved_from', 'https://api.grants.gov', 'title', 'A seed grant', 'official_url', 'https://grants.gov/search-results-detail/dr-fix',
+  'source_status', 'posted', 'detail', true));
+select set_config('app.grants_seed', '', true);
+insert into grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
+  select 'program', id, 'nofo', 'DF NOFO', 'https://grants.gov/dr-fix/nofo', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'simulated', 'http://127.0.0.1'
+  from grant_opportunities where source_id = 'dr-fix';
+insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  select id, encode(sha256(convert_to(source_url, 'UTF8')), 'hex'), 'read', true, '{0}', 'http://127.0.0.1', 'simulated'
+  from grant_knowledge_items where title = 'DF NOFO';
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, i.id, 1, 'Section C. Eligibility', 0, char_length(t.body), encode(sha256(convert_to(t.body, 'UTF8')), 'hex'), t.body
+  from grant_knowledge_items i join grant_knowledge_versions v on v.item_id = i.id
+  cross join (values ('Only nonprofit organizations may apply for this seed award.')) t (body) where i.title = 'DF NOFO';
+update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title = 'DF NOFO';
+select pg_temp.as_service();
+set local role service_role;
+select isnt(public.grant_profile_save(jsonb_build_object('opportunity_id', pg_temp.grant_id('dr-fix'), 'data_origin', 'simulated',
+    'items', jsonb_build_array(pg_temp.req(0, 'eligibility', 'Only nonprofits may apply.', 'Only nonprofit organizations may apply for this seed award.',
+                                           '{"kind": "for_profit", "rule": {"for_profit": false}}', 'DF NOFO')),
+    'source_version_ids', jsonb_build_array((select current_version_id from public.grant_knowledge_items where title = 'DF NOFO')),
+    'sections_read', 1, 'sections_total', 1)), null::bigint, 'the worker saves simulated research on the seed grant');
+reset role;
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(1, 'dr-fix'), '{"licence_checked": true}')$$, 'agency A''s staff review it');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(1, 'dr-fix'))$$, 'and an admin approves it');
+reset role;
+select results_eq($$select kind, rule::text, review_state from grant_requirements where opportunity_id = pg_temp.grant_id('dr-fix')$$,
+  $$values ('for_profit'::text, '{"for_profit": false}'::text, 'pending'::text)$$, 'simulated research on a fixture grant drafts its rule');
 
 -- ---------------------------------------------------------------- who calls the re-created functions
 

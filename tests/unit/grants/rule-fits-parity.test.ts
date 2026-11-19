@@ -35,6 +35,23 @@ test("each kind allows exactly the keys its schema names", () => {
   for (const [kind, keys] of branches) expect([...keys].sort(), kind).toEqual(keysOf(kind as keyof typeof RULE_SCHEMAS));
 });
 
+// ruling T25-b (N-3): the shape table grants_p3_drafted_rules.test.sql runs through grant_rule_fits, each case with the SQL's answer. Zod
+// gives the same answer once the two documented differences are applied: only the kinds spec §8.3 drafts with a rule, and a key the
+// schema does not name fails (zod strips it).
+const table = [...readFileSync(join("supabase", "tests", "grants_p3_drafted_rules.test.sql"), "utf8")
+  .matchAll(/\((\d+), (?:null|'(\w+)'), '([^']*)', (true|false)\)/g)].map((m) => ({ n: Number(m[1]), kind: m[2] ?? null, rule: m[3]!, want: m[4] === "true" }));
+
+test("every case of the SQL shape table gets the same answer from RULE_SCHEMAS", () => {
+  expect(table.map((c) => c.n)).toEqual(Array.from({ length: 39 }, (_, i) => i + 1));
+  for (const c of table) {
+    const raw: unknown = JSON.parse(c.rule);
+    const schema = c.kind !== null && branches.has(c.kind) ? RULE_SCHEMAS[c.kind as keyof typeof RULE_SCHEMAS] : null;
+    const named = schema !== null && typeof raw === "object" && raw !== null && !Array.isArray(raw)
+      && Object.keys(raw).every((k) => keysOf(c.kind as keyof typeof RULE_SCHEMAS).includes(k));
+    expect(named && schema !== null && schema.safeParse(raw).success, `case ${c.n}: ${c.kind} ${c.rule}`).toBe(c.want);
+  }
+});
+
 test("the states are STATES, and the certification and registration names are FLAG_PARTS'", () => {
   const states = body.match(/'\^\(([A-Z|]+)\)\$'/)?.[1]?.split("|");
   expect(states).toEqual([...STATES]);
