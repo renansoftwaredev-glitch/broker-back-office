@@ -896,3 +896,35 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 33 fix round 1: 6ef4a2fc (DONE). RED: tests 11 and 43-46. Stage-moves 65/65; test:db 288 files, 15,162 tests PASS; typecheck and lint clean.
   - Controller re-review: 3310 re-creates the guard (no decision gives 22023 before GR034 and GR006) and approve (GR006 for anything but decline on a closed grant). Both keep the definer and `search_path ''`, and the guard's revoke is kept. Spec §13.3 is updated. Addressed. The 7 Minors are parked for the final review.
 - Task 33: complete (5f6c1911, 6ef4a2fc)
+- Task 34: BASE f8802450; carries in task-34-carries.md.
+- Task 34 implementer: 7302ec45 (DONE_WITH_CONCERNS).
+  - Tests: 52/52 (RED 47/52 against stubs; 11 mutants killed); unit 2 P5 baselines, plus a statement-scan load flake that passes alone; typecheck and lint clean.
+  - Concerns:
+    - the licence quote limit is not in the context, so one over-long quote fails the whole save;
+    - a code-written evidence-gone claim is dropped, because ctx.facts is usable facts only;
+    - a code pattern claim's m, n and numbers are not compared;
+    - `findings.outcome` was added;
+    - the proper-name rule of spec §6.4 is not checked;
+    - the preference check applies to every label;
+    - official requirement text may keep "%".
+- Task 34 review (opus): spec ❌; quality needs fixes. 3 Important (task-34-review.md). The tiers, the cap, the no-relabel rule, the shared number rule, banned words only in our sentences, and the current-check rule all hold.
+- Ruling T34-a, fix round 1:
+  - I-1: a `verified_fact` takes its numbers only from cited facts, findings and awards (spec §6.4 row 1).
+  - I-2: proper names. Row 1: every capitalised word that is not the first word of a sentence and not on a short stop list must appear in a cited fact, finding or award. Dates: rows 1 and 2 compare month names as well as digits against the source that holds the numbers.
+  - I-3: `BriefContext.sections` carries `maxQuoteWords` and whether quoting is allowed. `checkBrief` drops with `section_quote_licence` before `verifyQuotes`.
+  - M-3: the shared `bannedWords` (TS and its SQL twin `private.grant_banned_words`) also catches funding-rate wording: "success rate", "funding rate", "award rate", and "%" or "percent" within 40 characters of "proposals", "applications" or "applicants". It goes through the parity case table, with a migration re-creating the SQL twin whole.
+  - Why: each one either lets a wrong verified fact through, or turns a paid build into one failed save.
+- Carry to Task 35:
+  - only model claims go through `checkBrief`; code claims go in `ctx.earlier`;
+  - `ctx.findings` is filled from the current check;
+  - the customer's class, words and state are built correctly;
+  - `recommendation_refs` is filtered to the kept claims.
+- Task 34 fix round 1: 0b3d2e6f (DONE_WITH_CONCERNS). RED first. Four unit files 76/76; briefs pgTAP 109/109; test:db 288 files, 15,162 tests; unit 12,330/12,332 (2 P5 baselines); typecheck and lint clean. 9 mutants killed.
+- Ruling T34-b corrects my M-3 wording, which was too wide: it banned true requirements such as "Applicants must provide a 20% match."
+  - Fix round 2 bans only funding-rate wording: "success rate", "funding rate", "award rate", and "%" or "percent" directly followed, within 12 characters, by "of" and then "proposals", "applications", "applicants" or "submissions". Examples: "about 20% of proposals" and "20 percent of applicants".
+  - "Applicants must provide a 20% match." and "a 25% cost share from applicants" stay allowed.
+  - Both sentences go in the shared parity table, in TS and SQL.
+- Task 34 fix round 2: ee6b18a7 (DONE). RED 1 first; parity, claims and check-brief 68/68; briefs pgTAP 109/109; test:db 288 files, 15,162 tests; typecheck and lint clean.
+  - Known limit, accepted, for the final review: a funding rate with the noun first ("Of the 400 applications, 10% were funded") is not banned. The prompts forbid odds, and the eval sets can catch it. If wrong, one such sentence could reach a brief as analysis.
+- Task 34 re-review (sonnet): all findings addressed; no new Critical or Important. check-brief and brief-sql-lists 52/52. Minor, parked for the final review: a one-word made-up name at the start of a sentence ("Globex received $180,000.") passes the first-word exemption.
+- Task 34: complete (7302ec45, 0b3d2e6f, ee6b18a7)
