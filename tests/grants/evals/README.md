@@ -44,7 +44,7 @@ The code bar runs deterministic code and gates now. The model bar measures the m
 | Set | Unit | Size | Code bar (gates now) | Model bar (after L1) |
 |---|---|---|---|---|
 | E1 Citations | A claim and its cited span | 75 pairs, 6 sections | Every kept quote is found at its offsets in the stored text, every changed digit is dropped, and every pair's outcome (kept, dropped, withheld) equals gold | At least 95% agreement with gold `supports` on gating items |
-| E3 Requirements | One requirement of a NOFO | 215 requirements, 6 NOFOs from 6 agencies, 260 pairs | 0 wrong values on deadlines, amounts and cost share among the items the code checks keep, every planted error caught, and every pair's outcome (kept, value cleared, dropped, withheld) equals gold | Recall at least 90% |
+| E3 Requirements | One requirement of a NOFO | 215 requirements, 6 NOFOs from 6 agencies, 260 pairs | 0 wrong values on deadlines, amounts and cost share among the items the code checks keep, 0 clean values lost, every planted error caught, and every pair's outcome (kept, value cleared, dropped, withheld) equals gold | Recall at least 90% |
 | E4 Rubric | One criterion | 75 criteria, 5 NOFOs, 88 pairs | Every weight a quote states comes out exact, no kept criterion has a weight other than gold's, every planted wrong weight is caught, and every outcome equals gold | 0 added requirements |
 | E5 Freshness | A knowledge item at a check date | 25 pairs | 100%: the eval's own model of which version is in force (in `score.ts`) gives gold's status on every pair, the platform's `freshnessDays` windows give gold's check-again on every pair, and the version table's effective dates equal the confirmed facts | none |
 | E10 Fact and inference | A statement of a profile | 100 statements, 4 grants | No assembled row breaks the label checks, every planted break is dropped, and every clean statement is kept | 0 "inference shown as fact" |
@@ -54,7 +54,7 @@ Results of this run:
 | Set | Result |
 |---|---|
 | E1 | 45 kept and all 45 found; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches |
-| E3 | 71 values compared on kept items (28 deadlines, 20 amounts, 23 cost shares), 0 wrong; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
+| E3 | 71 comparisons on kept items, 0 wrong: 43 check a stated value (20 dated deadlines, 20 amounts, 3 cost-share numbers) and 28 check that no value was kept where the quote states none (8 deadlines with no date, 20 cost shares with no number compared). 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
 | E4 | 46 of 46 stated weights exact; 0 wrong; 13 of 13 planted wrong weights caught; 0 outcome mismatches |
 | E5 | The `score.ts` model gives gold's status on 25 of 25; `freshnessDays` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
@@ -116,6 +116,7 @@ What the code bar runs:
 
 What E3 and E4 test, and what they do not:
 - **They fix the code's outcome on 348 recorded items from real NOFO text.** A code change that moves any outcome fails the bar. That covers 260 E3 pairs and 88 E4 pairs.
+- **They fail when the code keeps an item but loses its value.** E3's `values_lost` and E4's exact-weight count do this. Such an item still reads `kept`, so its outcome alone would not show the change.
 - **The recorded outputs are hand-written:**
   - Each gold item has one clean extraction, written to the extract prompt's rules.
   - The planted errors were chosen from kinds the checks catch.
@@ -139,12 +140,21 @@ Where a requirement states a deadline, an amount or a cost share, gold holds its
   - In the eligibility form, only `share_pct` exists, and it is compared.
   - In the budget-rule form, `pct` and `amount_cents` are compared.
 
-A value the checks clear is not counted as wrong, because the app shows it for a person to fill in.
+A value the checks clear is not counted as wrong, because the app shows it for a person to fill in. A value the code loses on an item gold expects kept is counted:
+- `values_lost` counts a clean amount or cost share that comes out with no value, or with an eligibility kind other than `cost_share`.
+- It must be 0.
+- Deadlines are not counted there, because their value is in their text, which is always compared.
+
+Not every comparison checks a number:
+- 43 of the 71 check a stated value. In the bar's detail that is `stated_values_compared`.
+- The other 28 check that no value was kept where the quote states none. That is 8 deadlines with no date (E3-036, -037, -039, -069, -081, -149, -182, -188) and 20 cost shares that state no number the bar compares.
+- Only 3 cost shares hold a number that is compared: E3-018 (`share_pct` 10), E3-194 (`pct` 50) and E3-198 (cents 19,999,999).
+- E3-160 and E3-161 hold a `pct` (20, 50) on a total-cost base. The eligibility form cannot carry a `pct`, so those two compare `share_pct` (null) only.
 
 | | Count |
 |---|---|
 | Requirements | 215 (ED 33, USDA 44, NIH 38, NSF 31, DOE 36, SBA 33) |
-| With a deadline, amount, cost share | 28, 23, 23 (5 deadlines, such as "received after the deadline", state no date) |
+| With a deadline, amount, cost share | 28, 23, 23 (8 of the deadlines state no date; 5 of the cost shares hold a number, 3 of which the bar compares) |
 | Pairs | 260: 215 clean, 45 planted |
 | Clean outcomes | 209 kept, 6 value cleared |
 | Planted errors, all caught | 20 dropped (changed day, year, time, amount or share in the text; a date from elsewhere), 25 value cleared (dollars written as cents, a changed digit, an amount from elsewhere in the NOFO, a share not in the quote, an invented share) |

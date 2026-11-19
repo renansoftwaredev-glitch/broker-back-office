@@ -76,6 +76,7 @@ describe("e3: requirements", () => {
   it("gives no wrong value on deadlines, amounts and cost share after the checks, and catches every planted one", () => {
     const { detail } = scoreSet("e3", gold, recorded, SOURCES).codeBar;
     expect(detail.wrong_values).toBe(0);
+    expect(detail.values_lost).toBe(0);
     expect(detail.deadlines_compared).toBeGreaterThan(0);
     expect(detail.amounts_compared).toBeGreaterThan(0);
     expect(detail.cost_shares_compared).toBeGreaterThan(0);

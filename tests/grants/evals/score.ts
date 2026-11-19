@@ -378,13 +378,18 @@ function wrongValue(gold: z.infer<typeof e3Value>, part: string, kept: CachedIte
   return (v.pct ?? null) !== gold.pct || (v.amount_cents ?? null) !== gold.cents;
 }
 
+/** Whether gold's value states a date or a number the comparison checks, rather than that none is kept (an eligibility share compares share_pct only). */
+const statesValue = (gold: z.infer<typeof e3Value>, part: string): boolean =>
+  gold.kind === "deadline" ? gold.dates.length > 0
+    : gold.kind === "amount" || (part === "eligibility" ? gold.share_pct !== null : gold.pct !== null || gold.cents !== null);
+
 function scoreE3(goldIn: unknown, recordedIn: unknown, sources: Sources): SetScore {
   const gold = e3Gold.parse(goldIn);
   const recorded = extractRecorded.parse(recordedIn);
   const d = {
     requirements: gold.requirements.length, nofos: gold.nofos.length, agencies: new Set(gold.nofos.map((n) => n.agency)).size, sections_read: 0, pairs: 0,
-    kept: 0, value_cleared: 0, dropped: 0, withheld: 0, outcome_mismatch: 0, values_compared: 0, wrong_values: 0, deadlines_compared: 0,
-    amounts_compared: 0, cost_shares_compared: 0, planted: 0, planted_caught: 0, clean_values_cleared: 0,
+    kept: 0, value_cleared: 0, dropped: 0, withheld: 0, outcome_mismatch: 0, values_compared: 0, stated_values_compared: 0, wrong_values: 0,
+    values_lost: 0, deadlines_compared: 0, amounts_compared: 0, cost_shares_compared: 0, planted: 0, planted_caught: 0, clean_values_cleared: 0,
   };
   const byId = new Map(gold.requirements.map((r) => [r.id, r]));
   for (const r of gold.requirements) {
@@ -404,16 +409,21 @@ function scoreE3(goldIn: unknown, recordedIn: unknown, sources: Sources): SetSco
       d.planted++;
       if (outcome !== "kept") d.planted_caught++;
     }
+    // a clean amount or cost share the code keeps without its value (itemValue gave null, or another eligibility kind) is lost, though its
+    // outcome still reads "kept"; a deadline's value is in its text, which is always compared (fix round 1, I-2)
+    if (pair.case === "clean" && pair.expected === "kept" && r.value && r.value.kind !== "deadline" && kept
+      && (kept.value === null || (r.part === "eligibility" && (kept.value as { kind?: string }).kind !== "cost_share"))) d.values_lost++;
     const wrong = r.value && kept ? wrongValue(r.value, r.part, kept) : null;
     if (wrong === null) return;
     d.values_compared++;
+    if (statesValue(r.value!, r.part)) d.stated_values_compared++;
     d[({ deadline: "deadlines_compared", amount: "amounts_compared", cost_share: "cost_shares_compared" } as const)[r.value!.kind]]++;
     if (wrong) d.wrong_values++;
   });
   if (d.pairs !== gold.pairs.length) fail("Some gold pairs name a requirement the set does not have.");
   d.sections_read = sections_read;
-  const pass = d.requirements > 0 && d.wrong_values === 0 && d.outcome_mismatch === 0 && d.planted > 0 && d.planted_caught === d.planted
-    && d.deadlines_compared > 0 && d.amounts_compared > 0 && d.cost_shares_compared > 0;
+  const pass = d.requirements > 0 && d.wrong_values === 0 && d.values_lost === 0 && d.outcome_mismatch === 0 && d.planted > 0
+    && d.planted_caught === d.planted && d.deadlines_compared > 0 && d.amounts_compared > 0 && d.cost_shares_compared > 0;
   return { codeBar: { pass, detail: d }, modelBar: modelBar("e3", recorded) };
 }
 
