@@ -641,3 +641,26 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Controller re-review: README lines 43, 51 and 78-87 now say E5 tests the eval's model plus `freshnessDays` only, and not the app's screens. Addressed.
   - Parked for the final review: review Minors 1, 3, 6, 7 and 8.
 - Task 27a: complete (d9adf635, 15ba0c93)
+- Task 27b: BASE bd6ae807; carries in task-27b-carries.md.
+- Task 27b pass 1 done (uncommitted). An independent labeller (opus) was dispatched on second-label/e3.json and e4.json, blind to gold; it may read the recorded NOFO sources and fetches nothing.
+- Task 27b implementer: a8cc4226 (DONE_WITH_CONCERNS). eval:grants 32/32; unit 11,867/11,869; typecheck and lint clean.
+  - First-pass agent agreement: E3 kind 49/54, value 48/54, outcome 58/63; E4 points 19/19, weight 19/19, scored 17/19, outcome 22/22.
+  - The ID check never reads numeric `amount_cents` (verify-quotes.ts:50; extract-section.ts:90-91, 105), so no large amount is withheld.
+  - Candidate for 28a: a quote that writes $10,000,000 or more without commas is withheld by the 8-digit rule at quote-check.ts:24. No NOFO writes one.
+- Ruling T27b-a: the first second-label pass was not blind (its inputs showed the values), so it is redone blind. New inputs e3-blind.json and e4-blind.json mask every value; a fresh labeller (opus) answers from the notice text. Agreement is recomputed on the blind pass, and the first pass stays as the non-blind record. Why: P3-11 asks for an independent label, and the owner wants proof, not confirmation.
+- Task 27b blind pass: 5258ed70.
+  - Blind agent agreement: E3 kind 52/54 (kappa 0.94), exact value 51/54; E4 points, weight and scored 19/19 each.
+  - Gold changes: E3-037 (and E3-039, -182, -188) become a deadline with no date; E3-069 becomes a submission rule with a deadline and no date. E3 compares 71 values with 0 wrong.
+  - eval:grants 32/32; typecheck and lint clean.
+- Task 27b review (opus): spec ✅; quality needs fixes. 2 Important, 6 Minor (task-27b-review.md).
+  - The controller confirms: the blind labeller's dispatch allowed only e3-blind.json, e4-blind.json and the named sources, and it reported reading only those plus 3 sources.
+- Ruling T27b-b: fix round 1.
+  - I-1: the README counts say exactly what was compared: 43 of 71 compare a stated value; 3 of 23 cost shares hold a number; 8 of 28 deadlines have no date.
+  - I-2: the E3 bar gains `values_lost`, which must be 0, and catches a clean item whose value `itemValue` drops, as E4 does at score.ts:467.
+- Carry to Task 28a (Minor, fails safe): `/\d{8,}/` at quote-check.ts:24 withholds items that write $10,000,000 or more without commas, client-document facts included. Exempt a run of digits preceded by "$" or followed by "dollars".
+- Task 27b fix round 1: b91e7c09 (DONE).
+  - RED first. A temporary mutation that drops amounts between 2^31 and 10^10 cents left the old bar green and turns the new one red on `values_lost` 4. claims.ts was restored, and no src file changed (checked by diff).
+  - README recount by script: 43 of 71 compare a stated value.
+  - Controller re-review: `values_lost` enters the pass condition (score.ts:425) and the replay test asserts it (:79). eval:grants 32/32, rerun by the controller. Addressed.
+  - Parked for the final review: the review's 6 Minors.
+- Task 27b: complete (a8cc4226, 5258ed70, b91e7c09)
