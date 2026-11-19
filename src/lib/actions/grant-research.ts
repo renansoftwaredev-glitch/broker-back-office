@@ -303,7 +303,8 @@ export async function addProfileItem(input: z.input<typeof addSchema>): Promise<
 
 // "Refresh analysis" (spec §8.3 step 5), after a yes in its dialog: the patterns and the analysis computed again over the award records linked
 // now, an explicit choice that makes a new version needing review and approval. One infer_profile job for the asking client (the payer), the
-// person's (requested_by: they are told when it is ready); a second click while it waits is the same job (its dedupe key).
+// person's (requested_by: they are told when it is ready); a second click of that client while it waits is the same job (its dedupe key,
+// which names the client: Task 28c, task-26-review.md M-7, so another client's refresh is its own job, its own requester told).
 export async function refreshAnalysis(input: z.input<typeof startSchema>): Promise<ActionResult<{ queued: true }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(startSchema, input);
@@ -312,7 +313,7 @@ export async function refreshAnalysis(input: z.input<typeof startSchema>): Promi
     try {
       await enqueueGrantJob(createAdminSupabase(), {
         kind: "infer_profile", payload: { opportunity_id: grant.id, final: false, requested_by: userId, refresh: true }, clientId: data.clientId,
-        dedupeKey: `infer:${grant.id}:refresh`,
+        dedupeKey: `infer:${grant.id}:refresh:${data.clientId}`,
       });
     } catch (cause) {
       console.error("could not queue the analysis refresh", { opportunityId: grant.id, code: failureCode(cause) });

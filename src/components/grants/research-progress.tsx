@@ -13,17 +13,27 @@ export type ResearchState = { primary: "research" | "save" | "approve" | null; s
 /**
  * Where the research stands and its one primary action (Task 26; spec §8.3, §15.1, §15.2): none yet, Research this funder; a draft whose
  * review is not saved, or changed since it was saved, Save review (any member); a saved review, Approve research for owners and admins, while
- * staff wait; approved, nothing here, and the next step is the strategy brief. Each state says one next step in plain words.
+ * staff wait; approved, nothing here, and the next step is the strategy brief. Each state says one next step in plain words. Task 28c: while
+ * the research is paused at the monthly limit, its next step is the pause's (task-26-review.md M-5); approval counts as the licence review,
+ * so a review saved without the licence tick is saved again with it first (M-2, spec §8.3 step 3).
  */
-export function researchState(s: { profile: boolean; approved: boolean; saved: boolean; changed: boolean }, role: Role): ResearchState {
-  if (!s.profile) return { primary: "research", status: null, next: "Next: choose Research this funder to read this grant's official documents." };
-  if (s.approved) return { primary: null, status: null, next: "Next: build the strategy brief on each application of this grant." };
-  const status = "Draft research: not reviewed";
+export function researchState(s: { profile: boolean; approved: boolean; saved: boolean; changed: boolean; licence: boolean; paused: boolean }, role: Role): ResearchState {
+  const status = s.profile && !s.approved ? "Draft research: not reviewed" : null;
+  if (s.paused) {
+    return role === "staff"
+      ? { primary: null, status, next: "Next: ask an owner or admin to raise the limit." }
+      : { primary: "research", status, next: "Next: raise the limit, then start the research again." };
+  }
+  if (!s.profile) return { primary: "research", status, next: "Next: choose Research this funder to read this grant's official documents." };
+  if (s.approved) return { primary: null, status, next: "Next: build the strategy brief on each application of this grant." };
   if (!s.saved || s.changed) {
     return {
       primary: "save", status,
       next: "Next: review the research. Check each statement against its quote, remove any that is wrong, add any that is missing, then save the review.",
     };
+  }
+  if (!s.licence) {
+    return { primary: "save", status, next: "Next: tick that each source listed is the funder's own official document, then save the review again." };
   }
   return role === "staff"
     ? { primary: null, status, next: "Next: an owner or admin approves the research." }

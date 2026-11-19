@@ -59,9 +59,9 @@ const ANSWERS = JSON.parse(readFileSync("tests/fixtures/grants/ai/e2e-research-a
   infer: { claim_type: string; part: string; text: string; builds_on: string; confidence: string }[];
   unclear: string[]; // the claims the support check answers unclear (fix round 1, I-5)
 };
-const PARTIAL_BUDGET = "Budget rules: No budget rules found in the sections read so far (6 of 8).";
+const PARTIAL_BUDGET = "No budget rules found in the sections read so far (6 of 8)."; // Task 28c (M-10): the line names its part, so no label heads it
 // Task 28b (the 27a carry): Section E's only criterion was dropped by the checks, so its part is not confirmed, never "publishes no"
-const NOT_CONFIRMED_CRITERIA = "Scoring criteria: Could not confirm scoring criteria from the documents read. Check the official documents.";
+const NOT_CONFIRMED_CRITERIA = "Could not confirm scoring criteria from the documents read. Check the official documents.";
 const REMOVED_3 = "3 statements were removed because they could not be traced to a source.";
 const SECTION_FAILED = "Could not read this section. Try again, or add the items by hand.";
 let claude: AnthropicMock;
@@ -245,6 +245,7 @@ test.describe.serial("grant funder research", () => {
     test.setTimeout(120_000); // screenshots at two widths
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/grants/${grantId}`);
+    await expect(page.getByText("Funder research: none yet. Start it on Funder research.")).toBeVisible(); // Task 28c (M-10): not "not reviewed yet"
     await page.getByRole("link", { name: "Funder research" }).click();
     await expect(page).toHaveURL(new RegExp(`${research(grantId)}$`));
     await hydrated(page);
@@ -258,7 +259,7 @@ test.describe.serial("grant funder research", () => {
     // carry 6: an owner's yes is asked with the most the next batch may cost, in dollars; Cancel queues nothing
     await page.getByRole("button", { name: "Research this funder" }).click();
     const dialog = page.getByRole("dialog", { name: "Research this funder?" });
-    await expect(dialog).toContainText(/Up to \$\d[\d,]*\.\d\d to read the documents as we last stored them\. If the funder has changed a document, reading the new version costs more\. The monthly limit is checked before every step\./);
+    await expect(dialog).toContainText(/Up to \$\d[\d,]*\.\d\d to read the documents as we last stored them\. If the funder has changed a document, reading the new version costs more\. The monthly limit is checked before every step\. A step that gets no answer is retried at most twice\./);
     await axe(page);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
@@ -506,6 +507,7 @@ test.describe.serial("grant funder research", () => {
     await open(staff, research(grantId));
     const status = staff.getByRole("region", { name: "Research status" });
     await expect(status.getByRole("note")).toHaveText("Research paused at this client account's monthly AI limit. Ask an owner or admin to raise it.");
+    await expect(status).toContainText("Next: ask an owner or admin to raise the limit."); // Task 28c (M-5): the one next step is the pause's
     await expect(status.getByRole("link", { name: "Raise limit" })).toHaveCount(0);
     await expect(status).not.toContainText("$");
     await expect(staff.getByRole("region", { name: "Sources read" }).getByRole("listitem", { name: NOFO })).toContainText(/Retrieved \w{3} \d{1,2}, \d{4}/);
@@ -517,6 +519,8 @@ test.describe.serial("grant funder research", () => {
     const ownerStatus = page.getByRole("region", { name: "Research status" });
     await expect(ownerStatus.getByRole("note")).toHaveText("Research paused at this client account's monthly AI limit. Raise the limit, then start the research again. Raise limit");
     await expect(ownerStatus.getByRole("link", { name: "Raise limit" })).toHaveAttribute("href", `/clients/${clientId}/settings/connections`);
+    await expect(ownerStatus).toContainText("Next: raise the limit, then start the research again."); // Task 28c (M-5)
+    await expect(page.getByRole("button", { name: "Research this funder" })).toHaveClass(/bg-primary/);
     await axe(page);
     await shots(page, "research-paused");
 
@@ -618,7 +622,7 @@ test.describe.serial("grant funder research", () => {
     await expect(status).toContainText(REMOVED_3); // the analysis was carried forward: its removed item still counts
     const published = staff.getByRole("region", { name: "What the funder published" });
     await expect(published.getByRole("list", { name: "What our checks could not confirm" })).toHaveText(NOT_CONFIRMED_CRITERIA);
-    await expect(published.getByRole("list", { name: "What these documents do not say" })).toContainText("The funder's mission: This funder publishes no mission statement in the documents read (");
+    await expect(published.getByRole("list", { name: "What these documents do not say" })).toContainText("This funder publishes no mission statement in the documents read (");
     await expect(published.getByRole("list", { name: "What these documents do not say" })).not.toContainText("Scoring criteria");
     await expect(staff.getByRole("region", { name: "Our analysis, not the funder's words" }).getByRole("listitem")).toHaveCount(2);
     await axe(staff);
@@ -638,6 +642,7 @@ test.describe.serial("grant funder research", () => {
     await remove.getByRole("textbox", { name: "Why it is wrong (required)" }).fill("A limit on who applies, already covered by the rule on counties, cities and tribes.");
     await remove.getByRole("button", { name: "Remove the statement" }).click();
     await expect(published.getByRole("listitem", { name: "Individuals may not apply." })).toHaveCount(0);
+    await expect(published.getByRole("heading", { name: "What the funder published" })).toBeFocused(); // Task 28c (M-8): never the page body
     const review = staff.getByRole("region", { name: "Review and approval" });
     await review.locator("summary", { hasText: "Removed by your agency (1)" }).click();
     await expect(review.getByRole("list", { name: "Removed by your agency" })).toContainText("Why: A limit on who applies");

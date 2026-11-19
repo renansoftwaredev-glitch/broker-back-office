@@ -168,11 +168,13 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
           Rule on AI-written text: {RULE_WORDS[aiRule].label}
           {aiRule === "not_stated" && <span className="text-muted-foreground"> (record it on Funder research before any section is drafted)</span>}
         </p>
-        {/* Phase 3 Task 26 (spec §15.2): the agency's approval of the grant's current funder research */}
+        {/* Phase 3 Task 26 (spec §15.2): the agency's approval of the grant's current funder research; Task 28c (M-10): none yet, when none */}
         <p className="text-sm">
-          {research
-            ? `Research reviewed on ${dayIn(research.at, client.timezone)} by ${team.find((m) => m.userId === research.by)?.email || "a former team member"}`
-            : "Funder research: not reviewed yet. It is reviewed and approved on Funder research."}
+          {research === null
+            ? "Funder research: none yet. Start it on Funder research."
+            : research.approval
+              ? `Research reviewed on ${dayIn(research.approval.at, client.timezone)} by ${team.find((m) => m.userId === research.approval!.by)?.email || "a former team member"}`
+              : "Funder research: not reviewed yet. It is reviewed and approved on Funder research."}
         </p>
         {description.length > 0 && <Paragraphs title="Description" lines={description} />}
         {attachments.length > 0 && (

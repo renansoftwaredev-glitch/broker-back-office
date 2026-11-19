@@ -11,13 +11,15 @@ import { approveProfileReview, removeProfileItem, saveProfileReview } from "@/li
 // "Save review" (spec §8.3 step 2): any member ticks that each source listed is the funder's own document and saves the review as it stands
 // (the statements removed so far stay removed). `primary`: the page's one primary action in this state. Approve research (an owner or admin,
 // once a review is saved and nothing changed since) drafts the grant's eligibility rules as pending for the requirement review. The database
-// checks every refusal again (GR004, GR033).
-export function ProfileReviewForm({ clientId, profileId, licenceChecked, primary, approve }: {
+// checks every refusal again (GR004, GR033). Task 28c (task-26-review.md M-2): approving counts as the licence review (spec §8.3 step 3), so
+// Approve research stays disabled, saying why, until the saved review has the licence box ticked.
+export function ProfileReviewForm({ clientId, profileId, licenceChecked, primary, approve, approvePrimary }: {
   clientId: number;
   profileId: number;
-  licenceChecked: boolean;
+  licenceChecked: boolean; // the saved review's tick
   primary: boolean;
-  approve: boolean; // Approve research is this state's primary action
+  approve: boolean; // an owner or admin, with a review saved and unchanged since: Approve research is offered
+  approvePrimary: boolean; // ... and it is this state's primary action
 }) {
   const id = useId();
   const { formRef, busy, error, submit } = useSubmit();
@@ -51,7 +53,13 @@ export function ProfileReviewForm({ clientId, profileId, licenceChecked, primary
       {approve && (
         <div className="flex flex-col gap-1.5 border-t pt-4">
           <p className="text-sm text-muted-foreground">Approving drafts this grant&apos;s eligibility rules from the statements kept. Each waits for a decision in the requirement review.</p>
-          <Button type="button" className="w-fit" focusableWhenDisabled disabled={approval.busy}
+          {!licenceChecked && (
+            <p id={`${id}-approve-why`} className="text-sm font-medium">
+              Approve research opens once the saved review confirms that each source listed is the funder&apos;s own official document.
+            </p>
+          )}
+          <Button type="button" variant={approvePrimary ? "default" : "outline"} className="w-fit" focusableWhenDisabled disabled={approval.busy || !licenceChecked}
+            aria-describedby={licenceChecked ? undefined : `${id}-approve-why`}
             onClick={() => void approval.submit(() => approveProfileReview({ client_id: clientId, profile_id: profileId }))}>
             {approval.busy ? "Approving…" : "Approve research"}
           </Button>
@@ -63,7 +71,8 @@ export function ProfileReviewForm({ clientId, profileId, licenceChecked, primary
 }
 
 // "Remove" one statement with why (any member, spec §8.3 step 2): hidden for this agency only, with anything that rests on it. The page
-// refreshes without it, listed under Removed by your agency.
+// refreshes without it, listed under Removed by your agency. Task 28c (task-26-review.md M-8): the statement and its Remove leave the page,
+// so keyboard focus moves to the heading of the section it was in, never to the page body.
 export function RemoveStatement({ clientId, itemId, text }: { clientId: number; itemId: number; text: string }) {
   const id = useId();
   const close = useCloseCollapsible();
@@ -73,7 +82,15 @@ export function RemoveStatement({ clientId, itemId, text }: { clientId: number; 
     event.preventDefault();
     if (busy) return;
     const note = String(new FormData(event.currentTarget).get(`${id}-note`) ?? "");
-    if (await submit(() => removeProfileItem({ client_id: clientId, item_id: itemId, note }))) close();
+    const section = event.currentTarget.closest("section"); // found now: the form is gone once the page refreshes
+    const heading = section && document.getElementById(section.getAttribute("aria-labelledby") ?? "");
+    if (await submit(() => removeProfileItem({ client_id: clientId, item_id: itemId, note }))) {
+      close();
+      if (heading) {
+        heading.tabIndex = -1; // focusable by script only, never a tab stop
+        heading.focus();
+      }
+    }
   }
 
   return (

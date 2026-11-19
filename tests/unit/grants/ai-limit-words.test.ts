@@ -35,7 +35,8 @@ test("before research starts, staff read no figure and owners and admins read th
   expect(spendWords("staff", null)).toBe("This will use part of this month's AI allowance. Continue?");
   for (const role of ["owner", "admin"] as const) {
     // fix round 2 (ruling T26-c): the figure says what it covers, and never promises zero (a document the funder changed is read again)
-    expect(spendWords(role, 1_234)).toBe("Up to $12.34 to read the documents as we last stored them. If the funder has changed a document, reading the new version costs more. The monthly limit is checked before every step.");
+    // Task 28c (task-26-rereview.md N-6): a call with no answer is billed at its most and retried at most twice, and the words say so
+    expect(spendWords(role, 1_234)).toBe("Up to $12.34 to read the documents as we last stored them. If the funder has changed a document, reading the new version costs more. The monthly limit is checked before every step. A step that gets no answer is retried at most twice.");
     expect(spendWords(role, 0)).toBe("Nothing new to read in the documents as we last stored them. If the funder has changed a document, reading it uses part of this month's allowance.");
     // Refresh analysis reads no document: one analysis call, at its most
     expect(spendWords(role, 1_234, true)).toBe("This may use up to $12.34 of this month's AI allowance. Continue?");

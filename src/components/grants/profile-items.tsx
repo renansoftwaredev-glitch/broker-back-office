@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Section } from "@/components/contact-sections";
 import { Collapsible } from "@/components/collapsible";
 import { dayIn, formatCount } from "@/lib/format";
+import { PATTERN_MIN_AWARDS } from "@/lib/grants/awards/patterns";
 import { dateWords } from "@/lib/grants/time";
 import type { ProfileItemView, UnclearItemView } from "@/lib/grants/data";
 import { replacedLine } from "@/lib/grants/knowledge/words";
@@ -81,13 +82,15 @@ function Unclear({ item }: { item: UnclearItemView }) {
 
 // "What the funder published" (spec §8.1, §8.2): the statements by part, in the profile's order of parts, each part with the gating statements
 // the support check did not confirm (fix round 1, I-5), then what our checks could not confirm (Task 28b) and what the documents read do not
-// say (code's own sentences; scoring criteria in the fixed words of §16.3). `add`: the form for a missed statement.
-export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
+// say (code's own sentences, each naming its part, so no part label heads them: Task 28c, task-26-review.md M-10; scoring criteria in the
+// fixed words of §16.3). `add`: the form for a missed statement. `complete`: every section is read.
+export function PublishedSection({ items, unclear, clientId, timeZone, add, complete }: {
   items: readonly ProfileItemView[];
   unclear: readonly UnclearItemView[];
   clientId: number;
   timeZone: string;
   add: ReactNode;
+  complete: boolean;
 }) {
   const day = (iso: string) => dayIn(iso, timeZone);
   const said = items.filter((i) => i.claimType === "official_requirement");
@@ -103,7 +106,9 @@ export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
           state it, add it with Add a missed statement.
         </p>
       )}
-      {said.length === 0 && unclear.length === 0 && <p className="text-sm text-muted-foreground">No statement was found in the sections read so far.</p>}
+      {said.length === 0 && unclear.length === 0 && (
+        <p className="text-sm text-muted-foreground">{complete ? "No statement was found in the documents read." : "No statement was found in the sections read so far."}</p>
+      )}
       {PROFILE_PARTS.map((part) => {
         const list = said.filter((i) => i.part === part);
         const open = unclear.filter((u) => u.part === part);
@@ -124,7 +129,6 @@ export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
           <ul aria-label={title} className="flex max-w-[75ch] flex-col gap-1.5 text-sm text-muted-foreground">
             {list.map((i) => (
               <li key={i.id} className="[overflow-wrap:anywhere]">
-                <span className="font-medium text-foreground">{PART_LABELS[i.part]}:</span>{" "}
                 {i.part === "criterion" && i.text.startsWith("This funder publishes no") ? NO_CRITERIA : i.text}
               </li>
             ))}
@@ -139,7 +143,9 @@ export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
 }
 
 // "What the award records show" (spec §8.2, §8.3.5, §9.5): the patterns code computed for this version, each with what it was computed over,
-// and the date of its award numbers; `refresh` (Refresh analysis) when the linked award records changed since (fix round 1, I-4).
+// and the date of its award numbers; `refresh` (Refresh analysis) when the linked award records changed since (fix round 1, I-4). With no
+// pattern, why, in a count that is true now (Task 28c, task-26-review.md M-3): too few linked; enough linked now, but none computed when this
+// version was built (refresh is offered); or computed over these very records (refreshOffered), too few of which share a detail.
 export function PatternSection({ items, asOf, linked, refresh }: {
   items: readonly ProfileItemView[];
   asOf: string | null; // a date: the day of the oldest award listing read
@@ -154,7 +160,12 @@ export function PatternSection({ items, asOf, linked, refresh }: {
       </div>
       {refresh && <p className="text-sm text-muted-foreground">The award records linked to this grant changed since these numbers were computed. Refresh analysis computes them again; the new version needs a review and approval.</p>}
       {items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{linked === 0 ? NO_LINKS : `Too few award records to describe a pattern (${formatCount(linked)} found).`}</p>
+        <p className="text-sm text-muted-foreground">
+          {linked === 0 ? NO_LINKS
+            : linked < PATTERN_MIN_AWARDS ? `Too few award records to describe a pattern (${formatCount(linked)} found).`
+            : refresh ? `No pattern was computed when this version was built. ${formatCount(linked)} award records are linked now.`
+            : `No pattern can be described from the ${formatCount(linked)} award records linked: too few of them record the same details.`}
+        </p>
       ) : (
         <ul aria-label="What the award records show" className="flex flex-col">
           {items.map((i) => (

@@ -61,7 +61,12 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
   const [progress, team] = await Promise.all([loadResearchProgress(client.id, grant, { complete, figure: role !== "staff", analysed: profile?.analysed ?? false }), getClientTeam(client.id)]);
   const who = (id: string | null) => team.find((m) => m.userId === id)?.email || "a former team member";
   const day = (iso: string) => dayIn(iso, client.timezone);
-  const state = researchState({ profile: profile !== null, approved: view.approved, saved: view.review?.savedAt != null, changed: view.review?.changed ?? false }, role);
+  // Approve research is offered to owners and admins on a review saved with nothing added or removed since (disabled until its licence tick)
+  const approvable = role !== "staff" && view.review?.savedAt != null && !view.review.changed;
+  const state = researchState({
+    profile: profile !== null, approved: view.approved, saved: view.review?.savedAt != null, changed: view.review?.changed ?? false,
+    licence: view.review?.licenceChecked ?? false, paused: progress.paused,
+  }, role);
   const base = `/clients/${client.id}/grants`;
   const title = plainText(grant.title);
   // the Sources page is for owners and admins; its setup steps are the platform owner's (ruling T24-d)
@@ -111,7 +116,7 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
 
       {profile && (
         <>
-          <PublishedSection items={view.published} unclear={view.unclear} clientId={client.id} timeZone={client.timezone}
+          <PublishedSection items={view.published} unclear={view.unclear} clientId={client.id} timeZone={client.timezone} complete={profile.sectionsRead >= profile.sectionsTotal}
             add={<ProfileItemForm clientId={client.id} profileId={profile.id} documents={sources.filter((s) => s.citable === "text").map((s) => ({ id: s.id, title: s.title }))} />} />
           <PatternSection items={view.patterns} asOf={profile.asOf} linked={awards.m}
             refresh={view.newerAwards ? <ResearchStart clientId={client.id} opportunityId={grant.id} role={role} refresh primary={false} reserveCents={role === "staff" ? null : reserveCents(view.refreshMicrocents)} /> : null} />
@@ -128,7 +133,8 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
           {view.approved ? (
             <p className="text-sm">Approved. Removing or adding a statement clears the approval: the review is then saved and approved again.</p>
           ) : (
-            <ProfileReviewForm clientId={client.id} profileId={profile.id} licenceChecked={view.review?.licenceChecked ?? false} primary={state.primary === "save"} approve={state.primary === "approve"} />
+            <ProfileReviewForm clientId={client.id} profileId={profile.id} licenceChecked={view.review?.licenceChecked ?? false} primary={state.primary === "save"}
+              approve={approvable} approvePrimary={state.primary === "approve"} />
           )}
         </Section>
       )}

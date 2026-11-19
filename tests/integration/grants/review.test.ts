@@ -13,14 +13,14 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { startApplication } from "@/lib/actions/grant-applications";
 import { addManualGrant, reviewManualGrant } from "@/lib/actions/grant-opportunities";
-import { removeProfileItem } from "@/lib/actions/grant-research";
+import { refreshAnalysis, removeProfileItem } from "@/lib/actions/grant-research";
 import { approveRequirementReview, decideRule, type RequirementReviewInput, saveRequirementReview } from "@/lib/actions/grant-reviews";
 import type { Json } from "@/lib/database.types";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { findDuplicates } from "@/lib/grants/duplicates";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { zonedInstant } from "@/lib/grants/time";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
+import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "../db";
 
 const admin = localAdmin();
 const STAMP = `t22-${Date.now()}`;
@@ -219,7 +219,8 @@ it("a rejected rule keeps its note for its author and reopens its sentence; once
 // The grant's NOFO (made by the Task 25 test below), as the fetch job stores it (superuser: no request leaves the machine): each text is a new
 // current version, and the worker's research of it, one location rule; approved by the owner unless `approve` is false. Its profile's id.
 const NOFO_URL = `https://example.org/grants/${STAMP}/nofo`;
-async function research(text: string, states: string[], approve = true): Promise<number> {
+// `values`: the statements' rules, each a statement of the same sentence (Task 28c); by default one location rule in `states`.
+async function research(text: string, states: string[], approve = true, values?: Json[]): Promise<number> {
   const grant = ok(await admin.from("grant_opportunities").select("data_origin").eq("id", grantId).single(), "read the grant");
   const hash = `md5('${text}') || md5('${text}')`;
   superuserExec(`with v as (insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
@@ -233,8 +234,9 @@ async function research(text: string, states: string[], approve = true): Promise
   const profileId = ok(await admin.rpc("grant_profile_save", {
     p: { opportunity_id: grantId, data_origin: grant.data_origin, source_version_ids: [item.current_version_id], sections_read: 1, sections_total: 1,
          // the worker's location rule, its basis defaulted (research/claims.ts itemValue)
-         items: [{ position: 0, origin: "extract", part: "eligibility", claim_type: "official_requirement", text, quote: text, value: { kind: "location", rule: { states, basis: "state" } },
-                   section_id: section.id, char_start: 0, char_end: text.length, page: 1, occurrences: 1, support: "code" }] } as Json,
+         items: (values ?? [{ kind: "location", rule: { states, basis: "state" } }]).map((value, position) => ({
+           position, origin: "extract", part: "eligibility", claim_type: "official_requirement", text, quote: text, value,
+           section_id: section.id, char_start: 0, char_end: text.length, page: 1, occurrences: 1, support: "code" })) } as Json,
   }), "save the research");
   if (approve) {
     ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: profileId, p: { licence_checked: true } as Json }), "save the research review");
@@ -336,4 +338,82 @@ it("a grant rejected in review can be entered again, corrected (review 1, I-2); 
   expect(await rows()).toMatchObject([{ rule: { required: true } }, { rule: { share_pct: 25 } }]);
   expect(await saveRequirementReview(share())).toMatchObject({ ok: true });
   expect(await rows()).toHaveLength(2);
+});
+
+// ---------------------------------------------------------------- Task 28c
+
+// task-26b-review.md M-1, M-2: a drafted rule has no author, so its rejection asks only why; the note field is a rejection's, so an approval
+// stores none (no unlabelled approval note under a drafted rule)
+const OH = "Applicants must be located in the state of Ohio.";
+it("rejecting a drafted rule asks only why it is rejected (Task 28c, T26b M-1)", async () => {
+  await research(OH, ["OH"]);
+  const rule = (await drafted()).find((r) => r.requirement_text === OH)!;
+  as(owner);
+  expect(await decideRule({ client_id: clientId, rule_id: rule.id, approve: false, note: "" })).toMatchObject({ ok: false, fieldErrors: { note: "Say why the rule is rejected." } });
+});
+
+it("approving a drafted rule stores no note: the note is a rejection's (Task 28c, T26b M-2)", async () => {
+  const rule = (await drafted()).find((r) => r.requirement_text === OH)!;
+  as(owner);
+  expect(await decideRule({ client_id: clientId, rule_id: rule.id, approve: true, note: "Looks right" })).toEqual({ ok: true, data: { rule_id: rule.id } });
+  expect((await drafted()).find((r) => r.id === rule.id)).toMatchObject({ review_state: "approved", review_note: null });
+});
+
+// task-26b-review.md M-4: the save's count of requirements a drafted rule states already counts requirements, not their rows; and a
+// requirement only part of which a drafted rule states is added (its other row), so it is not reported as not added
+it("a requirement a drafted rule states already counts once however many rows it is; one only partly drafted is added and not reported (Task 28c, T26b M-4)", async () => {
+  const BOTH = "A cost share of 25 percent of the project cost is required of every applicant.";
+  const PART = "A cost share of 25 percent of the total project budget is required of every applicant.";
+  const share = (quote: string) => ({ quote, kind: "cost_share" as const, fields: { share_pct: "25" }, severity: "adjustable" as const, source: 0, section: "C.2" });
+  const staffRules = async (quote: string) =>
+    ok(await admin.from("grant_requirements").select("rule").eq("opportunity_id", grantId).eq("origin", "staff").eq("requirement_text", quote), "read the staff rules").map((r) => r.rule);
+  // both rows of the requirement are drafted rules already: one requirement not added
+  await research(BOTH, [], true, [{ kind: "cost_share", rule: { required: true } }, { kind: "cost_share", rule: { share_pct: 25 } }]);
+  as(staff);
+  expect(await saveRequirementReview(review(["read", "read"], { sentences: [], extra: [share(BOTH)] }))).toMatchObject({ ok: true, data: { drafted: 1 } });
+  expect(await staffRules(BOTH)).toEqual([]);
+  // only its first row is: the second is added, and the save reports nothing as not added
+  await research(PART, [], true, [{ kind: "cost_share", rule: { required: true } }]);
+  as(staff);
+  const saved = await saveRequirementReview(review(["read", "read"], { sentences: [], extra: [share(PART)] }));
+  expect(saved).toEqual({ ok: true, data: { review_id: expect.any(Number) } });
+  expect(await staffRules(PART)).toEqual([{ share_pct: 25 }]);
+});
+
+// task-26-review.md M-7: Refresh analysis is the asking client's job, so its dedupe key names the client; two clients' refreshes of one
+// public grant are two jobs, each told to its own requester and billed to its own client
+it("Refresh analysis queues the asking client's own job: its dedupe key names the client (Task 28c, T26 M-7)", async () => {
+  as(staff);
+  try {
+    expect(await refreshAnalysis({ clientId, opportunityId: grantId })).toEqual({ ok: true, data: { queued: true } });
+    const jobs = ok(await admin.from("grant_jobs").select("dedupe_key, payload").eq("kind", "infer_profile").eq("client_id", clientId).eq("status", "queued"), "read the jobs");
+    expect(jobs.map((j) => j.dedupe_key)).toEqual([`infer:${grantId}:refresh:${clientId}`]);
+  } finally {
+    superuserExec(`delete from public.grant_jobs where kind = 'infer_profile' and client_id = ${clientId}`); // no model runs in this file
+  }
+});
+
+// Ruling T23b-a: nine grant keys are checked at commit since Task 23b. No member writer lets a request reach one (each checks the rows it
+// writes first; the writers are listed in task-28c-report.md), so a test trigger makes a real writer's own transaction break one: an
+// application on a grant that does not exist (grant_applications_opportunity_id_fkey). The writer returns; PostgREST's commit refuses with
+// 23503 and says so; the action reads that code and says its own words for it, not a generic failure.
+it("a key refused at commit reaches the action as 23503, which it says in that code's words (Task 28c, ruling T23b-a)", async () => {
+  const rule = ok(await admin.from("grant_requirements").select("id").eq("opportunity_id", grantId).eq("review_state", "pending").order("id").limit(1).single(), "read a waiting rule");
+  const fn = "test_t28c_commit_refusal";
+  trackTestTrigger(fn, "grant_requirements");
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql security definer set search_path = '' as $f$ begin
+    insert into public.grant_applications (client_id, workspace_id, opportunity_id) values (${clientId}, ${workspaceId}, -1); return new; end $f$`);
+  superuserExec(`create trigger ${fn} after update on public.grant_requirements for each row when (new.id = ${rule.id}) execute function public.${fn}()`);
+  try {
+    // the writer's own call through PostgREST: the commit's code comes back (the Task 23b review's open question)
+    const raw = await owner.client.rpc("grant_requirement_decide", { p_id: rule.id, p_approve: true, p_note: "" });
+    expect(raw.error?.code).toBe("23503");
+    as(owner);
+    expect(await decideRule({ client_id: clientId, rule_id: rule.id, approve: true, note: "" })).toEqual({ ok: false, error: "A linked record does not exist for this client." });
+    // nothing of either refused transaction stays: the rule still waits, and no application names the missing grant
+    expect(ok(await admin.from("grant_requirements").select("review_state").eq("id", rule.id).single(), "read the rule").review_state).toBe("pending");
+    expect(ok(await admin.from("grant_applications").select("id").eq("workspace_id", workspaceId).eq("opportunity_id", -1), "read the applications")).toEqual([]);
+  } finally {
+    dropTestTriggers();
+  }
 });

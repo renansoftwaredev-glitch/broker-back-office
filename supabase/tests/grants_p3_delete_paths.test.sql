@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(33);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -248,6 +248,33 @@ select throws_ok($$select pg_temp.in_order('delete from public.grant_profile_ite
 select throws_ok($$select pg_temp.in_order('delete from public.grant_opportunities where id = ' || pg_temp.id('priv.opp'),
                                            'delete from public.grant_applications where opportunity_id = ' || pg_temp.id('priv.opp'))$$,
   'P0001', 'checked', 'an agency''s private grant can go before its client''s application on it');
+
+-- ---------------------------------------------------------------- a company delete with a disposed grant document (Task 28c, T23b M-8)
+
+-- comp: a company whose grant document was disposed of (so its delete is no longer refused, GR003) and is quoted by a fact. Its delete
+-- reaches the document twice: the vault's company key sets the document's company to null, and the workspace's cascade removes its link.
+-- If the set null runs first, the link's key to the document's company is checked while the link is still there.
+select pg_temp.account('comp');
+select pg_temp.linked_doc('comp');
+insert into grant_facts (client_id, workspace_id, claim, source, document_id, location, quote)
+  values (pg_temp.id('comp.client'), pg_temp.id('comp.ws'), 'An LLC', 'document', pg_temp.id('comp.doc'), 'page 1', 'Del comp Co is a limited liability company.');
+select set_config('app.grant_disposing', 'on', true);
+update vault_documents set status = 'disposed', disposed_at = now() where id = pg_temp.id('comp.doc');
+select set_config('app.grant_disposing', '', true);
+
+select throws_ok($$select pg_temp.in_order(
+    'update public.vault_documents set company_id = null where client_id = ' || pg_temp.id('comp.client') || ' and company_id = ' || pg_temp.id('comp.company'),
+    'delete from public.grant_workspaces where id = ' || pg_temp.id('comp.ws'),
+    'delete from public.companies where id = ' || pg_temp.id('comp.company'))$$,
+  'P0001', 'checked', 'a company''s disposed document can lose its company before its workspace and its link go');
+select throws_ok($$select pg_temp.in_order(
+    'delete from public.grant_workspaces where id = ' || pg_temp.id('comp.ws'),
+    'update public.vault_documents set company_id = null where client_id = ' || pg_temp.id('comp.client') || ' and company_id = ' || pg_temp.id('comp.company'),
+    'delete from public.companies where id = ' || pg_temp.id('comp.company'))$$,
+  'P0001', 'checked', '... and after them');
+select lives_ok($$delete from public.companies where id = pg_temp.id('comp.company')$$, 'a company whose disposed grant document a fact quotes is deleted');
+select is((select company_id from vault_documents where id = pg_temp.id('comp.doc')), null::bigint, '... and its document stays in the vault, with no company');
+select lives_ok($$delete from public.agencies where id = pg_temp.id('comp.agency')$$, 'and its agency after it');
 
 -- ---------------------------------------------------------------- the deletes
 

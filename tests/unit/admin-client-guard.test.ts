@@ -587,6 +587,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the calls not in the cache (sectionsCalls)
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the batch check (afterSection)
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // sectionOutputs
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // Task 28c (T26 M-4): every section of a version at once (sectionReads)
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's cache
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's new answer
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the support step's cache
@@ -594,7 +595,6 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/extract-section.ts: handed to sectionsCalls", // Task 26: a run's calls not in the cache, for Research this funder's figure (versionCalls)
   "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // queueExtractBatch
   "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // the job
-  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // Task 26: versionCalls
   "src/lib/grants/jobs/extract-section.ts: rpc grant_job_finish", // the job's own end, before the batch check (endFailed)
   "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_get",
   "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_put",
@@ -655,7 +655,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: handed to readDocuments",
   "src/lib/grants/jobs/infer-profile.ts: handed to researchDocuments", // readDocuments
   "src/lib/grants/jobs/infer-profile.ts: handed to researchVersions", // researchDocuments
-  "src/lib/grants/jobs/infer-profile.ts: handed to sectionOutputs",
+  "src/lib/grants/jobs/infer-profile.ts: handed to sectionReads", // Task 28c (T26 M-4): each section's stored answers at once, once (researchDocuments)
   "src/lib/grants/jobs/infer-profile.ts: handed to stillReading", // ruling G3B-d: its one read is pinned above
   "src/lib/grants/jobs/infer-profile.ts: handed to versionContext",
   "src/lib/grants/jobs/infer-profile.ts: rpc grant_funder_chain", // the funder and every funder above it (researchVersions)
@@ -729,10 +729,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Task 26 (fix round 1, I-1): the Funder research page's progress (loadResearchProgress), after the member's own session read the client and
   // the grant; it writes nothing
   "src/lib/grants/progress.ts: from grant_knowledge_items", // the grant's own documents with a read version, for the documents not read yet in the figure
-  "src/lib/grants/progress.ts: from grant_research_runs", // the last extract run of each research section, any client's (the shared sections' "Could not read this section")
   "src/lib/grants/progress.ts: from grant_research_runs", // this client's newest answered or capped run on the grant (paused at the limit)
+  "src/lib/grants/progress.ts: handed to lastFailed", // Task 28c (T26 M-6): the last extract run of each research section with no answer, any client's ("Could not read this section")
   "src/lib/grants/progress.ts: handed to researchDocuments", // the versions the grant's research reads (shared, or the grant's own agency's), their readable sections and stored answers
-  "src/lib/grants/progress.ts: handed to versionCalls", // owners and admins only: every call of the run not in the cache, for the figure
+  "src/lib/grants/progress.ts: handed to versionCalls", // owners and admins only: every call of the run not in the cache, for the figure (from the reads researchDocuments made)
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)

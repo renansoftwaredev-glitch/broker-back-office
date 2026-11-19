@@ -5,11 +5,10 @@ import "server-only";
 // returned. Nothing here writes. Logs hold codes and ids only.
 import { AI_MODELS } from "@/lib/ai/step";
 import { createAdminSupabase } from "@/lib/supabase/admin";
-import { unreadDocumentCalls, versionCalls } from "./jobs/extract-section";
+import { lastFailed, unreadDocumentCalls, versionCalls } from "./jobs/extract-section";
 import { analysisCall, researchDocuments } from "./jobs/infer-profile";
 import { officialUrl } from "./knowledge/fetch";
 import { federalHost } from "./knowledge/licence";
-import * as EXTRACT from "./research/prompts/extract";
 import { type CallSize, runReserve } from "./research/reserve";
 import { reviewSources } from "./sentences";
 
@@ -22,7 +21,8 @@ export type DocumentProgress = { id: number; title: string; read: number; total:
  * (fix round 1, I-3): one yes runs every later batch and then the final analysis, so it is every call of every document's batches not in the
  * cache, a whole document at the official limit for each federal document of the grant not read yet, and the analysis call unless the
  * current version's analysis is carried forward (`analysed`: no call is made). Task 28b fix round 4: a replaced document research skips
- * (researchDocuments) is not listed and adds nothing to the figure.
+ * (researchDocuments) is not listed and adds nothing to the figure. Task 28c (task-26-review.md M-4): the figure counts from the stored
+ * answers the list read, so each is read once per page load.
  */
 export async function loadResearchProgress(
   clientId: number,
@@ -30,21 +30,17 @@ export async function loadResearchProgress(
   { complete, figure, analysed }: { complete: boolean; figure: boolean; analysed: boolean },
 ): Promise<{ documents: DocumentProgress[]; paused: boolean; reserveMicrocents: number | null }> {
   const admin = createAdminSupabase();
-  // shortcut: each section's stored answers are read on every page load (one or two reads a section); past a few hundred sections, count them in SQL
+  // shortcut: each section's stored answers are read on every page load (one or two reads a section, at once); past a few hundred sections, count them in SQL
   const versions = (await researchDocuments(admin, grant)).filter((d) => !d.skipped);
   const documents: DocumentProgress[] = [];
   for (const { itemId, ctx, outputs } of versions) {
-    const { data: runs, error } = await admin.from("grant_research_runs").select("source_hash, outcome").eq("step", "extract").eq("prompt_version", EXTRACT.PROMPT_VERSION)
-      .neq("outcome", "cap_reached").in("source_hash", ctx.sections.map((s) => s.section_hash)).order("id", { ascending: false }).limit(1_000);
-    if (error) throw new Error(`Could not read the sections' runs (database error ${error.code ?? "unknown"})`);
-    const last = new Map<string, string>();
-    for (const r of runs ?? []) if (r.source_hash && !last.has(r.source_hash)) last.set(r.source_hash, r.outcome);
-    const doc: DocumentProgress = { id: itemId, title: ctx.doc.title, read: 0, total: ctx.sections.length, failed: [] };
-    for (const [i, s] of ctx.sections.entries()) {
-      if (outputs[i]!.extract) doc.read++;
-      else if ((last.get(s.section_hash) ?? "ok") !== "ok") doc.failed.push(s.heading || `Page ${s.page_from}`);
-    }
-    documents.push(doc);
+    // Task 28c (task-26-review.md M-6): a section with no answer reads its own last run (lastFailed, by its index), so none is cut off.
+    // shortcut: one small read per unread section, at once (none once all are read); for documents of hundreds of unread sections, one SQL read of each hash's newest run
+    const failed = await Promise.all(ctx.sections.map((s, i) => !outputs[i]!.extract && lastFailed(admin, "extract", s)));
+    documents.push({
+      id: itemId, title: ctx.doc.title, read: outputs.filter((o) => o.extract).length, total: ctx.sections.length,
+      failed: ctx.sections.flatMap((s, i) => (failed[i] ? [s.heading || `Page ${s.page_from}`] : [])),
+    });
   }
 
   const { data: runs, error } = await admin.from("grant_research_runs").select("outcome").eq("client_id", clientId).eq("opportunity_id", grant.id)
@@ -54,8 +50,8 @@ export async function loadResearchProgress(
 
   if (!figure) return { documents, paused, reserveMicrocents: null };
   const calls: { extract: CallSize[]; support: CallSize[]; infer: CallSize[] } = { extract: [], support: [], infer: [] };
-  for (const { versionId } of versions) {
-    const version = await versionCalls(admin, versionId);
+  for (const { ctx, reads } of versions) {
+    const version = await versionCalls(admin, ctx, reads);
     calls.extract.push(...version.extract);
     calls.support.push(...version.support);
   }

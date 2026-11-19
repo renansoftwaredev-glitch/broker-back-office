@@ -34,6 +34,7 @@ import { enqueueGrantJob, type GrantJobHandler, JobError } from "@/lib/grants/jo
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { AGENCY_OWN_DOCUMENT } from "@/lib/grants/knowledge/words";
 import { loadResearchProgress } from "@/lib/grants/progress";
+import * as EXTRACT from "@/lib/grants/research/prompts/extract";
 import { normalizeText, split } from "@/lib/grants/research/split";
 import { citationHolds } from "@/lib/grants/research/verify-quotes";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -352,7 +353,7 @@ it("a new infer PROMPT_VERSION alone makes no call and writes no version (fix ro
 
 it("refresh: true computes the patterns and the analysis again: the records linked since, one call, a new version", async () => {
   const before = await current();
-  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${grantId}:refresh` });
+  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${grantId}:refresh:${clientId}` });
   await work();
   const after = await current();
   expect(after.version).toBe(before.version + 1);
@@ -370,7 +371,7 @@ it("at the limit, an analysis not in the cache is not called: one cap_reached ru
   usage(2_000 * 1_000_000 - 1);
   const calls = record.calls.length;
   try {
-    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: false, requested_by: null, refresh: true }, clientId, dedupeKey: `infer:${grantId}:refresh` });
+    await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: grantId, final: false, requested_by: null, refresh: true }, clientId, dedupeKey: `infer:${grantId}:refresh:${clientId}` });
     await work();
   } finally {
     usage(0);
@@ -577,7 +578,7 @@ it("a grant with 2 award records at its first build gains no pattern when a sync
   expect(await patternsOf(after.id)).toEqual([]);
   expect(await approved(after.id)).toBe(true);
   // a person's "Refresh analysis" computes the patterns over the three records: a new version, needing approval
-  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: few, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${few}:refresh` });
+  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: few, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${few}:refresh:${clientId}` });
   await work();
   const refreshed = await readyOf();
   expect(refreshed.version).toBe(first.version + 1);
@@ -780,7 +781,7 @@ it("a document a newer one replaced is never shown as current: the Knowledge and
   // fix round 1 (ruling T28b-a I-3). Phase 1: its successor has no version read for this grant, so a rebuild still reads the replaced
   // document, and no part it covered turns into "publishes no"
   const oldVersion = ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("id", old(page).id).single(), "read the replaced item").current_version_id!;
-  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: addedId, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${addedId}:refresh` });
+  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: addedId, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${addedId}:refresh:${clientId}` });
   await settle(addedId);
   const stillRead = (await profiles(addedId)).find((p) => p.status === "ready")!;
   expect(stillRead.source_version_ids).toContain(oldVersion);
@@ -877,6 +878,47 @@ it("a replaced guide research skips costs nothing: not in the progress list, not
   } finally {
     claude.reply = standard;
   }
+});
+
+// Task 28c (task-26-review.md M-4): a page load reads each section's stored answers once, at once; the owner's figure counts the calls
+// not in the cache from the same reads. Counted at the request: each read is one grant_research_cache_get.
+it("a page load reads each section's stored answers once: the owner's figure uses the same reads (Task 28c, T26 M-4)", async () => {
+  const grant = ok(await admin.from("grant_opportunities").select("id, owner_agency_id, official_url, additional_info_url, attachments").eq("id", grantId).single(), "read the grant");
+  const cacheReads = async (figure: boolean) => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    try {
+      await loadResearchProgress(clientId, grant, { complete: true, figure, analysed: true });
+      return spy.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes("/rpc/grant_research_cache_get")).length;
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const staff = await cacheReads(false);
+  expect(staff).toBeGreaterThanOrEqual(8); // the NOFO's 8 sections, and their support answers
+  expect(await cacheReads(true)).toBe(staff);
+});
+
+// Task 28c (task-26-review.md M-6): a section whose last reading gave no answer says so however many runs other sections have had since
+// (the page read the newest 1,000 runs of the document's sections, so a busy document's older outcome dropped off)
+it("a section whose last reading gave no answer shows as such after 1,000 newer runs of another section (Task 28c, T26 M-6)", async () => {
+  const opportunityId = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: `t24-${RUN}-m6`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Busy notice ${RUN}`,
+      official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-m6`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
+    } as Json,
+  }), "write the grant")[0]!.id;
+  const item = await itemFor("busy.html", opportunityId);
+  const version = await saveVersion(item, [`Section A. Program Description busy${RUN} ${PURPOSE}`, `Section B. Award Information busy${RUN} The largest award is $50,000 for each project.`,
+    `Section C. Eligibility Information busy${RUN} ${ELIGIBLE}`]); // three headings make sections (split's MIN_HEADINGS)
+  const [quiet, busy] = ok(await admin.from("grant_knowledge_sections").select("heading, section_hash").eq("version_id", version).order("section_no"), "read the sections");
+  const run = (hash: string, outcome: string) =>
+    `(${clientId}, ${opportunityId}, 'source_extract', 'extract', '${EXTRACT.PROMPT_VERSION}', '${hash}', '${outcome}', ${outcome === "ok" ? "null" : "'AI_BAD_OUTPUT'"})`;
+  const columns = "insert into public.grant_research_runs (client_id, opportunity_id, workflow, step, prompt_version, source_hash, outcome, error_code)";
+  superuserExec(`${columns} values ${run(quiet!.section_hash, "bad_output")}`);
+  superuserExec(`${columns} select r.* from generate_series(1, 1000), lateral (values ${run(busy!.section_hash, "ok")}) r`);
+  const grant = ok(await admin.from("grant_opportunities").select("id, owner_agency_id, official_url, additional_info_url, attachments").eq("id", opportunityId).single(), "read the grant");
+  const progress = await loadResearchProgress(clientId, grant, { complete: false, figure: false, analysed: false });
+  expect(progress.documents.find((d) => d.id === item)).toMatchObject({ read: 0, total: 3, failed: [quiet!.heading || "Page 1"] });
 });
 
 it("no log line holds section text, a quote or model output", () => {

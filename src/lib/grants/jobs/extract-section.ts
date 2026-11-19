@@ -240,7 +240,7 @@ export async function put(admin: Admin, key: string, step: "extract" | "support"
 }
 
 type Claim = CachedItem & { index: number }; // index: the item's place in the extract answer, as the support check numbers it
-type Read = { cached: CachedExtract | null; claims: Claim[]; support: SupportOutput | null };
+export type Read = { cached: CachedExtract | null; claims: Claim[]; support: SupportOutput | null };
 async function readSection(admin: Admin, ctx: VersionContext, s: SectionRow, known?: CachedExtract): Promise<Read> {
   const hit = known ?? (await cached<CachedExtract>(admin, extractKey(ctx, s)));
   if (!hit) return { cached: null, claims: [], support: null };
@@ -248,10 +248,14 @@ async function readSection(admin: Admin, ctx: VersionContext, s: SectionRow, kno
   return { cached: hit, claims, support: claims.length ? await cached<SupportOutput>(admin, supportKey(ctx, s, claims)) : null };
 }
 
+/** Task 28c (task-26-review.md M-4): every section's stored answers of a version, read at once, in the sections' order. */
+export const sectionReads = (admin: Admin, ctx: VersionContext): Promise<Read[]> => Promise.all(ctx.sections.map((s) => readSection(admin, ctx, s)));
+
 /** A section's stored answers, placed on it (Task 24 assembles the profile from these with sectionResult). */
+export const readOutputs = (ctx: VersionContext, s: SectionRow, read: Read): { extract: ExtractOutput | null; support: SupportOutput | null } =>
+  ({ extract: read.cached && placed(read.cached, s, ctx.version.page_starts), support: read.support });
 export async function sectionOutputs(admin: Admin, ctx: VersionContext, s: SectionRow): Promise<{ extract: ExtractOutput | null; support: SupportOutput | null }> {
-  const read = await readSection(admin, ctx, s);
-  return { extract: read.cached && placed(read.cached, s, ctx.version.page_starts), support: read.support };
+  return readOutputs(ctx, s, await readSection(admin, ctx, s));
 }
 
 const extractCall = (doc: VersionContext["doc"], s: SectionRow): CallSize => ({
@@ -273,7 +277,8 @@ export async function addRun(admin: Admin, run: Record<string, unknown>): Promis
 // off, a schema miss, its timeouts used up) is called again only when a person asks (a batch with requested_by). A stop at the limit made
 // no call, so it does not count. Any client's run counts: the same text and prompt fail the same way whoever pays. `before`: a job's own
 // retries are its own (a timeout is retried twice), so only runs from before it was queued count.
-async function lastFailed(admin: Admin, step: "extract" | "support", s: SectionRow, before?: string): Promise<boolean> {
+// Task 28c (T23 N-2): the index grant_research_runs_last_run_idx serves this read.
+export async function lastFailed(admin: Admin, step: "extract" | "support", s: Pick<SectionRow, "section_hash">, before?: string): Promise<boolean> {
   let runs = admin.from("grant_research_runs").select("outcome").eq("step", step).eq("source_hash", s.section_hash)
     .eq("prompt_version", step === "extract" ? EXTRACT.PROMPT_VERSION : SUPPORT.PROMPT_VERSION).neq("outcome", "cap_reached");
   if (before) runs = runs.lt("created_at", before);
@@ -287,12 +292,12 @@ async function lastFailed(admin: Admin, step: "extract" | "support", s: SectionR
 type BatchInput = { versionId: number; opportunityId: number; batch: number; clientId: number; requestedBy: string | null };
 
 // Every call of these sections not in the cache: an extract call each, and its support check, whose claims are not known yet; a step that will
-// not be called again without a person (lastFailed) is left out.
-async function sectionsCalls(admin: Admin, ctx: VersionContext, sections: readonly SectionRow[], person: boolean): Promise<{ extract: CallSize[]; support: CallSize[] }> {
+// not be called again without a person (lastFailed) is left out. `reads`: the sections' stored answers already read, in their order.
+async function sectionsCalls(admin: Admin, ctx: VersionContext, sections: readonly SectionRow[], person: boolean, reads?: readonly Read[]): Promise<{ extract: CallSize[]; support: CallSize[] }> {
   const extract: CallSize[] = [];
   const support: CallSize[] = [];
-  for (const s of sections) {
-    const read = await readSection(admin, ctx, s);
+  for (const [i, s] of sections.entries()) {
+    const read = reads?.[i] ?? (await readSection(admin, ctx, s));
     if (!read.cached) {
       if (!person && (await lastFailed(admin, "extract", s))) continue;
       extract.push(extractCall(ctx.doc, s));
@@ -304,12 +309,11 @@ async function sectionsCalls(admin: Admin, ctx: VersionContext, sections: readon
 
 /**
  * Task 26 (carry 6; fix round 1, I-3): every call a person's Research this funder can make on one version: its batches run on one after the
- * other once the first is queued (afterSection), so every section not in the cache counts, as a person's request reads it.
+ * other once the first is queued (afterSection), so every section not in the cache counts, as a person's request reads it. Task 28c (T26
+ * M-4): from the sections' stored answers the page read already (sectionReads), so nothing is read twice.
  */
-export async function versionCalls(admin: Admin, versionId: number): Promise<{ extract: CallSize[]; support: CallSize[] }> {
-  const ctx = await versionContext(admin, versionId);
-  return ctx ? sectionsCalls(admin, ctx, ctx.sections, true) : { extract: [], support: [] };
-}
+export const versionCalls = (admin: Admin, ctx: VersionContext, reads: readonly Read[]): Promise<{ extract: CallSize[]; support: CallSize[] }> =>
+  sectionsCalls(admin, ctx, ctx.sections, true, reads);
 
 /**
  * Every call a document not read yet can need: a document at the official limit (OFFICIAL_LIMITS.maxChars) in sections of SECTION_MAX_CHARS,

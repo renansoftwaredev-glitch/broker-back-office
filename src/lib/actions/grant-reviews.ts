@@ -152,15 +152,19 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
     }
     if (Object.keys(errors).length > 0) throw invalid(errors);
 
+    // Task 28c (task-26b-review.md M-4): requirements, not rows: one a drafted rule states (in part), with no row of it added now
     let alreadyDrafted = 0;
     for (const a of adding) {
+      let stated = false;
+      let added = false;
       for (const row of a.rows) {
         const key = rowKey(a.quote, row.kind, row.rule);
         if (kept.has(key)) continue; // saved already: never twice
         if (a.extra && drafted.has(key)) { // the funder research's drafted rule states it (M-7)
-          alreadyDrafted++;
+          stated = true;
           continue;
         }
+        added = true;
         const { error: addError } = await supabase.rpc("grant_requirement_add", {
           p_opportunity_id: record.id,
           p: { agency_id: agencyId, kind: row.kind, rule: row.rule as Json, requirement_text: a.quote, citation_url: a.citation_url, citation_section: a.section, severity: row.severity },
@@ -169,6 +173,7 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
         if (addError?.code === "23505") continue; // a save sent twice at once: the other one added it
         if (addError) throw dbFailure(addError, "save a rule");
       }
+      if (stated && !added) alreadyDrafted++;
     }
 
     // the database decides whether the review is complete (F-A5): it is sent every sentence of the text and the version the page showed
@@ -216,15 +221,16 @@ const decideSchema = z.object({ client_id: recordId(), rule_id: recordId(), appr
 
 /**
  * An owner's or admin's decision on one staff rule (ruling T13-l), or one drafted from the funder research (Task 26b). A rejection needs its
- * note, which a staff rule's author reads (T22-a); a drafted rule keeps it, as no person wrote it.
+ * note, which a staff rule's author reads (T22-a); a drafted rule keeps it, as no person wrote it. Task 28c (task-26b-review.md M-1, M-2):
+ * the words ask why and promise no reader, as a drafted rule has none; the note is a rejection's, so an approval stores none.
  */
 export async function decideRule(input: z.input<typeof decideSchema>): Promise<ActionResult<{ rule_id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(decideSchema, input);
-    if (!data.approve && !data.note) throw invalid({ note: "Say why the rule is rejected. Its author reads it." });
+    if (!data.approve && !data.note) throw invalid({ note: "Say why the rule is rejected." });
     await clientOf(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
-    const { error } = await supabase.rpc("grant_requirement_decide", { p_id: data.rule_id, p_approve: data.approve, p_note: data.note as string });
+    const { error } = await supabase.rpc("grant_requirement_decide", { p_id: data.rule_id, p_approve: data.approve, p_note: data.approve ? "" : (data.note as string) });
     if (error?.code === "42501") throw fail(RULE_NOT_FOUND);
     if (error?.code === "22023") throw fail("This rule was decided already. Reload the page to see it.");
     if (error) throw dbFailure(error, "decide the rule");

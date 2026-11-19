@@ -41,7 +41,7 @@ type Resolution = "open" | "rule" | "none";
 const RESOLUTIONS: readonly [Resolution, string][] = [["open", "Not resolved yet"], ["rule", "It sets a rule"], ["none", "No requirement"]];
 const DEADLINE_KEYS = ["date", "time", "tz", "quote", "url"] as const;
 
-export function RequirementEditor({ clientId, opportunityId, contentHash, sources, sentences, extras, textTooLong, codes, closeDate, deadline, outcomeNote, today }: {
+export function RequirementEditor({ clientId, opportunityId, contentHash, sources, sentences, extras, textTooLong, codes, closeDate, deadline, outcomeNote, today, primary = true }: {
   clientId: number;
   opportunityId: number;
   contentHash: string; // the version this page shows (F-A5)
@@ -54,6 +54,7 @@ export function RequirementEditor({ clientId, opportunityId, contentHash, source
   deadline: Deadline;
   outcomeNote: string;
   today: string;
+  primary?: boolean; // Save the review is the page's primary action (Task 28c, T26b M-8: not while a saved review waits for the owner's approval)
 }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [resolutions, setResolutions] = useState<Resolution[]>(sentences.map((s) => (s.resolution === "none" ? "none" : "open")));
@@ -245,7 +246,7 @@ export function RequirementEditor({ clientId, opportunityId, contentHash, source
 
       <FocusedError id="review-error" message={problems > 0 ? `${error ?? "Check the highlighted fields."} ${problems === 1 ? "One field needs" : `${problems} fields need`} a change.` : error} />
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" focusableWhenDisabled disabled={busy}>
+        <Button type="submit" variant={primary ? "default" : "outline"} focusableWhenDisabled disabled={busy}>
           {busy ? "Saving…" : "Save the review"}
         </Button>
         <p role="status" className="text-sm empty:sr-only">{status}</p>
@@ -454,7 +455,9 @@ export function DraftedRules({ items }: { items: DraftedItem[] }) {
 }
 
 // The staff and drafted rules waiting for a decision (ruling T13-l), each approved or rejected on its own; a rejection needs its note, which a
-// staff rule's author reads on the requirement review (T22-a). The notice of the last decision stays above the list.
+// staff rule's author reads on the requirement review (T22-a). The notice of the last decision stays above the list. Task 28c (task-26b-review.md
+// M-3, M-8): a drafted rule with no secure citation says so, not a bare section; Approve and Reject are equal choices, neither the page's
+// primary action.
 export function RuleQueue({ clientId, items, showGrant = true }: { clientId: number; items: RuleItem[]; showGrant?: boolean }) {
   const [done, setDone] = useState("");
   return (
@@ -477,7 +480,7 @@ export function RuleQueue({ clientId, items, showGrant = true }: { clientId: num
                     {r.drafted ? draftedWhere(r.drafted) : r.cite.section || "the source"}
                     <span className="sr-only"> (opens in a new tab)</span>
                   </a>
-                ) : (r.cite.section || "no citation")}
+                ) : r.drafted ? "Citation not available" : (r.cite.section || "no citation")}
                 {r.again && " · approved for an earlier version of the grant: decide it again"}
               </p>
               {r.note && <p className="max-w-[75ch] text-sm font-medium [overflow-wrap:anywhere]">{r.note}</p>}
@@ -506,7 +509,7 @@ function RuleDecision({ clientId, rule, onDone }: { clientId: number; rule: Rule
         hint={`${rule.drafted ? "Kept with the rule" : "Its author reads it"}, such as: the page says Oklahoma, not Texas.`} />
       <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void decide(true)}>Approve</Button>
+        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide(true)}>Approve</Button>
         <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide(false)}>Reject</Button>
       </div>
     </form>
@@ -520,7 +523,8 @@ export type ReviewItem = {
 
 // The requirement reviews waiting for approval. Approve is offered on each; the database refuses one with missing documents (GR007), a
 // waiting staff rule (GR012) or a grant that changed since it was saved (GR013), and the refusal is said on the review in those words.
-export function ReviewQueue({ clientId, items, showGrant = true }: { clientId: number; items: ReviewItem[]; showGrant?: boolean }) {
+// `primary`: Approve the review is the page's primary action (Task 28c, T26b M-8: on the review's own page; never in the Review page's list).
+export function ReviewQueue({ clientId, items, showGrant = true, primary = false }: { clientId: number; items: ReviewItem[]; showGrant?: boolean; primary?: boolean }) {
   const [done, setDone] = useState("");
   return (
     <>
@@ -540,7 +544,7 @@ export function ReviewQueue({ clientId, items, showGrant = true }: { clientId: n
               <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                 Saved {r.saved}{r.note ? ` · ${r.note}` : ""} · <AppLink href={r.reviewHref}>Open the review</AppLink>
               </p>
-              <ApproveReview clientId={clientId} review={r} onDone={setDone} />
+              <ApproveReview clientId={clientId} review={r} onDone={setDone} primary={primary} />
             </li>
           ))}
         </ul>
@@ -549,7 +553,7 @@ export function ReviewQueue({ clientId, items, showGrant = true }: { clientId: n
   );
 }
 
-function ApproveReview({ clientId, review, onDone }: { clientId: number; review: ReviewItem; onDone: (notice: string) => void }) {
+function ApproveReview({ clientId, review, onDone, primary }: { clientId: number; review: ReviewItem; onDone: (notice: string) => void; primary: boolean }) {
   const uid = useId();
   const { busy, error, submit } = useSubmit();
   async function approve() {
@@ -561,7 +565,7 @@ function ApproveReview({ clientId, review, onDone }: { clientId: number; review:
     <div className="flex min-w-0 flex-col gap-2 pt-1">
       <FocusedError id={`${uid}error`} message={error} />
       <div>
-        <Button type="button" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void approve()}>
+        <Button type="button" size="sm" variant={primary ? "default" : "outline"} focusableWhenDisabled disabled={busy} onClick={() => void approve()}>
           {busy ? "Approving…" : "Approve the review"}
         </Button>
       </div>

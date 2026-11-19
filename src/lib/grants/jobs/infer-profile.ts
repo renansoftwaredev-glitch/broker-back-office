@@ -41,7 +41,7 @@ import * as SUPPORT from "../research/prompts/support";
 import { type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
-import { addRun, cached, type ExtractedItem, put, sectionOutputs, sectionResult, type UnclearItem, versionContext } from "./extract-section";
+import { addRun, cached, type ExtractedItem, put, readOutputs, sectionReads, sectionResult, type UnclearItem, versionContext } from "./extract-section";
 import { type Admin, type GrantJobHandler, JobError } from "./queue";
 
 export const AWARD_WAIT_MS = 5 * 60_000; // [A] how long an assembly waits before it looks at the award sync again
@@ -159,10 +159,10 @@ export async function researchDocuments(admin: Admin, grant: { id: number; owner
   for (const v of await researchVersions(admin, grant)) {
     const ctx = await versionContext(admin, v.versionId);
     if (!ctx?.sections.length) continue;
-    const outputs: Awaited<ReturnType<typeof sectionOutputs>>[] = [];
-    for (const s of ctx.sections) outputs.push(await sectionOutputs(admin, ctx, s));
+    const reads = await sectionReads(admin, ctx); // Task 28c (T26 M-4): at once, and once: the page's figure reuses them
+    const outputs = ctx.sections.map((s, i) => readOutputs(ctx, s, reads[i]!));
     const whole = outputs.every((o) => o.extract !== null && (o.support !== null || !o.extract.items.some((i) => isGating(i.part))));
-    docs.push({ ...v, ctx, outputs, whole });
+    docs.push({ ...v, ctx, reads, outputs, whole });
   }
   const successors = [...new Set(docs.flatMap((d) => (d.supersededBy === null ? [] : [d.supersededBy])))];
   const done = new Set(docs.filter((d) => d.whole).map((d) => d.itemId));

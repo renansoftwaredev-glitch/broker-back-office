@@ -155,8 +155,9 @@ select is((select array_agg(action || ' ' || (after ->> 'vault_document_id') ord
 
 -- ---------------------------------------------------------------- the keys hold for every writer (as superuser)
 
-select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), dy, 'other' from fx$$,
-  '23503', null, 'FK refuses a raw insert across companies'); -- Dy has no company yet here
+select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), dy, 'other' from fx;
+                    set constraints public.grant_documents_client_id_company_id_vault_document_id_fkey immediate$$,
+  '23503', null, 'FK refuses a raw insert across companies'); -- Dy has no company yet here; Task 28c: the key is checked at commit
 select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wy'), dd, 'other' from fx$$,
   '23503', null, 'FK refuses a raw insert into another company''s workspace');
 select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, null, pg_temp.id('Wx'), dn, 'other' from fx$$,
@@ -166,8 +167,9 @@ select throws_ok($$update vault_documents set company_id = (select y from fx) wh
 select throws_ok($$update vault_documents set company_id = null where id = (select dx from fx)$$, 'GR002', null, '... nor lose it');
 select lives_ok($$update vault_documents set company_id = (select y from fx) where id = (select dy from fx)$$,
   'an unlinked document''s company can be set');
-select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), dy, 'other' from fx$$,
-  '23503', null, 'Dy now bound to Y: a raw insert naming X finds no X document');
+select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, x, pg_temp.id('Wx'), dy, 'other' from fx;
+                    set constraints public.grant_documents_client_id_company_id_vault_document_id_fkey immediate$$,
+  '23503', null, 'Dy now bound to Y: a raw insert naming X finds no X document'); -- Task 28c: at commit
 select throws_ok($$insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) select f, y, pg_temp.id('Wx'), dy, 'other' from fx$$,
   '23503', null, '... and naming Y finds no Y workspace');
 select throws_ok($$update vault_documents set company_id = (select id from companies where name = 'Z') where id = (select dn from fx)$$,

@@ -1033,8 +1033,11 @@ export async function loadProfileView(supabase: Supabase, clientId: number, oppo
   };
 }
 
-/** "Research reviewed on <date> by …" on a grant's page (spec §15.2): the agency's approval of the grant's current research, or null. */
-export async function loadResearchApproval(supabase: Supabase, opportunityId: number, agencyId: number): Promise<{ at: string; by: string | null } | null> {
+/**
+ * "Research reviewed on <date> by …" on a grant's page (spec §15.2): the agency's approval of the grant's current research, or null; the
+ * whole result is null when the grant has no research yet (Task 28c, task-26-review.md M-10: then it is not "not reviewed yet").
+ */
+export async function loadResearchApproval(supabase: Supabase, opportunityId: number, agencyId: number): Promise<{ approval: { at: string; by: string | null } | null } | null> {
   const { data: currentId, error } = await supabase.rpc("grant_profile_current", { p_opportunity_id: opportunityId });
   if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
   if (!currentId) return null;
@@ -1043,7 +1046,7 @@ export async function loadResearchApproval(supabase: Supabase, opportunityId: nu
     supabase.from("grant_profile_reviews").select("inputs_hash, approved_at, approved_by").eq("profile_id", currentId).eq("owner_agency_id", agencyId).maybeSingle()
       .then((r) => row(r, "load the research's review")),
   ]);
-  return review?.approved_at && review.inputs_hash === profile?.inputs_hash ? { at: review.approved_at, by: review.approved_by } : null;
+  return { approval: review?.approved_at && review.inputs_hash === profile?.inputs_hash ? { at: review.approved_at, by: review.approved_by } : null };
 }
 
 // The Sources page (spec §16.1): every funder-level AI rule (any agency member reads them; none replaced), newest first; and, for the platform

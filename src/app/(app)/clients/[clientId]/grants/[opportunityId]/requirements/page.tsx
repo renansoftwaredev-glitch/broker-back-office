@@ -183,7 +183,8 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
           {waitingReview.length > 0 && (
             <div className="flex flex-col gap-2 border-t pt-4">
               <h3 className="text-sm font-medium">The review</h3>
-              <ReviewQueue clientId={client.id} items={waitingReview} showGrant={false} />
+              {/* Task 28c (T26b M-8): the state's one primary action, once no rule waits (GR012 refuses it before) */}
+              <ReviewQueue clientId={client.id} items={waitingReview} showGrant={false} primary={waitingRules.length === 0} />
             </div>
           )}
         </Section>
@@ -212,6 +213,7 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
         deadline={deadline}
         outcomeNote={review?.outcome_note ?? ""}
         today={localDate(new Date(), client.timezone)}
+        primary={!(admin && waitingReview.length > 0)} // Task 28c (T26b M-8): one primary a state; the owner's is then Approve the review
       />
     </div>
   );

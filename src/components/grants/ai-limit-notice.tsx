@@ -23,12 +23,13 @@ export const reserveCents = (microcents: number): number => Math.ceil(microcents
 // Task 26 carry 6 (spec §6.7, §15.1): the yes asked before research spends. Owners and admins read the worst-case reserve (null: not
 // computed); staff read no figure. Fix round 2 (ruling T26-c): the figure covers the documents as stored, and says so; a document the funder
 // changed since is fetched and read again, so the words never promise zero. `refresh`: Refresh analysis reads no document, one call at its most.
+// Task 28c (task-26-rereview.md N-6): a call with no answer is billed at its most and retried at most twice (BLIND_MAX), and the figure says so.
 export function spendWords(role: "owner" | "admin" | "staff", reserve: number | null, refresh = false): string {
   if (role === "staff" || reserve === null) return "This will use part of this month's AI allowance. Continue?";
   if (refresh) return `This may use up to ${formatMoney(reserve)} of this month's AI allowance. Continue?`;
   return reserve === 0
     ? "Nothing new to read in the documents as we last stored them. If the funder has changed a document, reading it uses part of this month's allowance."
-    : `Up to ${formatMoney(reserve)} to read the documents as we last stored them. If the funder has changed a document, reading the new version costs more. The monthly limit is checked before every step.`;
+    : `Up to ${formatMoney(reserve)} to read the documents as we last stored them. If the funder has changed a document, reading the new version costs more. The monthly limit is checked before every step. A step that gets no answer is retried at most twice.`;
 }
 
 // Task 26 carry 7 (spec §6.7, §16.2): research that stopped at the monthly AI limit, on the Funder research page. Nothing restarts on its
