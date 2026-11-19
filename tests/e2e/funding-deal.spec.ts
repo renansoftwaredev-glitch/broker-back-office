@@ -361,6 +361,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByRole("heading", { level: 2, name: `${funded} Bill the $1,500 fee in FastAppPros next.` })).toBeVisible();
     await expect(page.getByRole("link", { name: "Record the bill you sent" }).first()).toHaveAttribute("href", "#phase-funded");
     expect(await states(page)).toEqual(["passed", "passed", "passed", "passed", "passed", "done"]); // a direct deal: only Funded on record
+    await expect(phase(page, "Funded")).toHaveAccessibleName("Phase 6 of 6, Funded, done"); // F2-L fix 1 (EN953 5): Funded once Mark funded is done
     const money = phase(page, "Funded").getByRole("region", { name: MONEY_WORDS.section });
     await expect(money).toContainText("Not billed yet");
     await expect(page.getByRole("region", { name: /^Missing · / })).toHaveCount(0); // a funded file asks nothing more (fix round 1, M6)
@@ -416,6 +417,18 @@ test.describe.serial("the funding deal page as a route", () => {
       await expect(fold, `press ${press}`).toHaveAttribute("aria-expanded", "true");
       await expect(page).toHaveURL(/\/opportunities\/\d+$/); // the fragment is off the address, so the next press works
     }
+  });
+
+  // F2-L fix round 1 (EN953 6, C587): the check above at Decisions In held on the old code too. At Offer Accepted, before Dana chose, the
+  // stage after the file's own is Closing, and the header must not offer it (moveTarget's `chosen`). The waiting deal gets there by its button.
+  test("C587: at Offer Accepted before Dana chose, no stage button offers Closing", async () => {
+    let page = await open("owner", deals.waiting);
+    await page.getByRole("button", { name: "Move to Offer Accepted", exact: true }).click();
+    await expect(page.getByText(/Offer Accepted, day \d+ · Business funding · /)).toBeVisible();
+    page = await open("owner", deals.waiting);
+    await expect(page.getByText(/Offer Accepted, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Third Lender (Demo) needs 2 items. Dana uploads next." })).toBeVisible(); // no choice yet
+    await expect(page.getByRole("button", { name: /^Move to .*Closing/ })).toHaveCount(0);
   });
 
   test("The full history opens More, and again after More was folded", async () => {
@@ -739,6 +752,7 @@ test.describe.serial("the funding deal page as a route", () => {
     const page = await open("owner", deals.closing);
     await expect(page.getByRole("heading", { level: 2, name: "Dana chose Example Capital (Demo). Clear 1 closing condition next." })).toBeVisible();
     await expect(page.getByText(/^Closing, day \d+ · Business funding · /)).toBeVisible(); // F2-K (C586): never Funded before Mark funded
+    await expect(phase(page, "Closing")).toHaveAccessibleName("Phase 6 of 6, Closing, current"); // F2-L fix 1 (EN953 5): its title is Closing too, no ": Funded"
     await expect(page.getByRole("link", { name: "Ask Dana" })).toHaveAttribute("href", "#missing");
     const conditions = phase(page, "Closing").getByRole("region", { name: "Conditions to fund" });
     await expect(conditions).toContainText("A voided business check");
