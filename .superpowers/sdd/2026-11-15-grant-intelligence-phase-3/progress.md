@@ -525,3 +525,41 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - a grant whose current version has no pattern rows must not gain patterns on a non-refresh assembly (spec §8.3.5: only the first build or a refresh computes them). infer-profile.ts:238;
   - the page shows "Not read for this grant yet" for each funder document not yet read.
 - Task 24: complete (6c5418ab, d8a72972, b62dee9e)
+- Task 25: BASE 552fe8d4; carries in task-25-carries.md. The 'Not read for this grant yet' page line moves to Task 26.
+- Phase 5 note (2026-11-18): its contract C-3 is now 1.1 (OpsSnapshot gains deadline; opsNextStep takes an optional now), on claude/grant-operations-p5 at 7ba18ada. Phase 3 reads neither, checked by grep, so no action. Phase 5 also confirms the Task 23b bug (its baseline B2) on its branch; our e84ac4bf fixes it once merged.
+- Task 25 implementer: 9f4008a7 (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 36/36; full test:db 280 files, 14,793 tests PASS; integration grants 145/145 at 1 worker; unit 11,834/11,836 (2 P5 baselines); typecheck and lint clean. RED shown first; 3 mutants killed.
+  - Concerns:
+    - drafted rules cannot be decided from the page yet, so GR012 blocks the requirement review until Task 26;
+    - drafted rules do not resolve eligibility sentences in `grant_requirement_review_save`;
+    - `private.grant_rule_fits` mirrors `RULE_SCHEMAS` by hand, with no parity test;
+    - `research_waiting` counts all public research the agency has not approved.
+- Task 25 review (opus): spec ✅; quality needs fixes. 2 Important, several Minor (task-25-review.md). Drafted rules are pending only, agencies are separate, and the four function diffs change only the origin test.
+- Ruling T25-a: fix round 1 takes the following.
+  - I-1: `research_waiting` counts only research the agency can act on: a ready profile with no approval by the agency, on a grant where the agency has an open application, or that the agency has saved a review of. Drop the workaround in grants_review_notices.test.sql:57.
+  - I-2: when an agency approves a new version, each of its `document_extract` rules whose source statement (same kind, rule and quote) is not among that version's kept eligibility items goes back to `pending`, with the note "The funder research changed. Check this rule again." Staff removing a statement clears the approval (T22), so the next approval applies the same rule. A wrong INELIGIBLE can no longer come from a rule whose statement is gone; the result shows NEEDS VERIFICATION until a person decides.
+  - Minor, test data: a profile whose `data_origin` differs from its grant's drafts no rules.
+  - Minor, parity: a cheap parity test between `private.grant_rule_fits` and `RULE_SCHEMAS`, as the review describes.
+  - Why: a wrong badge number on every owner's screen, and a stale rule that can mark a client ineligible. Both are small fixes.
+- Blocking carries for Task 26, which cannot complete without them:
+  - data.ts:390 and :423 read drafted rules, and the page shows approve and reject controls for them;
+  - the Review page total equals the sidebar badge;
+  - an e2e runs from research approval, through deciding the drafted rules, to approving the requirement review;
+  - grant-reviews.ts:111 stops a staff rule from duplicating a drafted rule;
+  - spec §15.2: owners and admins are told when a research review waits;
+  - the "Not read for this grant yet" line (T24-d);
+  - the partial-read sentence names its part (T24);
+  - the "No research yet." condition (T16 M3);
+  - the reserve figure in the start dialog;
+  - e2e for "Replace this rule" and for the AI limit notice;
+  - e2e mock answers for extract, support and infer.
+- Task 25 fix round 1: bdbbba51 (DONE). drafted_rules pgTAP 51/51; full test:db 280 files, 14,808 tests PASS; integration grants 146/146; unit 11,838/11,840 (2 P5 baselines); typecheck and lint clean. RED first; the parity test was proven by a temporary drift, since restored. New helper `private.grant_profile_drafts` defines "the same statement".
+- Task 25 re-review (opus): I-1, I-2 and both Minors addressed. Open: N-1 (Important, latent) and Minors N-2 to N-4.
+- Ruling T25-b corrects T25-a.
+  - N-1: my word "differs" was wrong. Drafting and resets are skipped only when the grant is `live` and the research is not. A fixture or simulated grant drafts from any research, so the worker's runs on e2e and seed grants can draft. A live grant never drafts from mocked research.
+  - N-2: only an approved rule whose statement is gone goes back to pending. A rejected one keeps its rejection and gets the note, because it counts for nothing and reopening it gains no safety.
+  - N-4: an approval that only resets rules sends "Some drafted rules need checking again: the funder research changed."
+  - N-3: the parity test also runs the 39-case shape table through `RULE_SCHEMAS`.
+- Task 25 fix round 2: ecd4c590. drafted_rules pgTAP 59/59 (RED 4/59 first); full test:db 280 files, 14,816 tests PASS; integration grants 146/146; unit 11,839/11,841 (2 P5 baselines); typecheck and lint clean. Parity proven by a temporary drift, since restored.
+  - Controller re-review: 2520 line 52 drafts when the research is live or the grant is not live, which is T25-b's N-1. N-2 resets only approved rules; rejected and pending ones get the note. The N-4 text is exact. The same definer, `search_path ''`, revokes and grants. Addressed.
+- Task 25: complete (9f4008a7, bdbbba51, ecd4c590)
