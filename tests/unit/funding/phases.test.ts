@@ -155,16 +155,16 @@ describe("whereWords: the deal header's phase and stage", () => {
     expect(whereWords(null, null, "Changed Mind", false)).toEqual({ phase: null, detail: "Changed Mind" });
   });
   test("stageWords drops a stage named as its phase", () => {
-    expect(stageWords("funded", "Funded")).toBe("Funded");
-    expect(stageWords("funded", "Closing")).toBe("Funded · Closing");
+    expect(stageWords("funded", "Funded", true)).toBe("Funded");
+    expect(stageWords("funded", "Closing", false)).toBe("Closing"); // F2-L (C587): the phase reads Closing until Mark funded
   });
 });
 
 describe("stageWords: the phase first, the stage as detail", () => {
   test("a stage in a phase, and a lost stage by its own name", () => {
-    expect(stageWords("apply", "New Application")).toBe("Apply · New Application");
-    expect(stageWords("documents", "Docs Needed")).toBe("Documents · Docs Needed");
-    expect(stageWords(null, "Changed Mind")).toBe("Changed Mind");
+    expect(stageWords("apply", "New Application", false)).toBe("Apply · New Application");
+    expect(stageWords("documents", "Docs Needed", false)).toBe("Documents · Docs Needed");
+    expect(stageWords(null, "Changed Mind", false)).toBe("Changed Mind");
   });
 });
 

@@ -107,11 +107,13 @@ const READY: Verdict = { kind: "ready" };
 const blocker = (text: string): Verdict => ({ kind: "blockers", text });
 const notYet = (text: string): Verdict => ({ kind: "notYet", text });
 
+// `pipelineKey`: the deal's pipeline when the card is on a deal page; the contact page passes none.
 export function readiness(
   inputs: ReadinessInputs,
   facts: ReadinessFacts,
   today: string,
   settings: { minVerified: number; refreshDays: number } = { minVerified: TIER2_MIN_VERIFIED, refreshDays: READINESS_REFRESH_DAYS },
+  pipelineKey: string | null = null,
 ): { label: string; personal: Lane; business: Lane } {
   const isStale = (input: Dated<unknown>) => daysBetween(input.as_of, today) > settings.refreshDays;
   const lane = (): Lane => ({ ready: 0, total: 0, blockers: [], blockedBy: [], notYet: [], notYetBy: [], shown: [], stale: [] });
@@ -205,13 +207,23 @@ export function readiness(
   item(business, "Address and phone consistent", [b.address_phone_consistent], () =>
     done(b.address_phone_consistent!.value, "Address and phone are not consistent everywhere yet"),
   );
-  item(business, "D-U-N-S number", [b.duns_issued], () => done(b.duns_issued!.value, "No D-U-N-S number issued yet"));
-  item(business, "Verified tradelines", [], () =>
-    facts.verifiedTradelines >= settings.minVerified
-      ? READY
-      : blocker(`${plural(facts.verifiedTradelines, "verified tradeline", "verified tradelines")}, ${settings.minVerified} needed`),
-  );
-  item(business, "Business bureau score", [], () => (facts.bureauScorePresent ? READY : blocker("No business bureau score on file yet")));
+  // Ruling EN951 (C584): these are business credit steps (BC §2, §8.2). No source gives a business funding lender's cutoff for them, so a
+  // business funding deal shows them without a pass or fail; lender fit stays in the lender match.
+  if (pipelineKey === "business_funding") {
+    show(business, "D-U-N-S number", b.duns_issued, (issued) => (issued ? "issued" : "not issued"));
+    business.shown.push(
+      { label: "Verified tradelines", value: String(facts.verifiedTradelines) },
+      { label: "Business bureau score", value: facts.bureauScorePresent ? "on file" : "none on file" },
+    );
+  } else {
+    item(business, "D-U-N-S number", [b.duns_issued], () => done(b.duns_issued!.value, "No D-U-N-S number issued yet"));
+    item(business, "Verified tradelines", [], () =>
+      facts.verifiedTradelines >= settings.minVerified
+        ? READY
+        : blocker(`${plural(facts.verifiedTradelines, "verified tradeline", "verified tradelines")}, ${settings.minVerified} needed`),
+    );
+    item(business, "Business bureau score", [], () => (facts.bureauScorePresent ? READY : blocker("No business bureau score on file yet")));
+  }
   item(business, "Payments past terms", [b.payments_past_terms], () => {
     const n = b.payments_past_terms!.value;
     return none(n, plural(n, "payment past terms", "payments past terms"));

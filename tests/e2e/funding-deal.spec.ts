@@ -269,7 +269,7 @@ test.describe.serial("the funding deal page as a route", () => {
 
     // ahead: folded, with when it opens
     await expect(phase(page, "Lenders")).toContainText("Opens when the file is reviewed.");
-    await expect(phase(page, "Funded")).toContainText("Opens when Dana picks an offer");
+    await expect(phase(page, "Closing")).toContainText("Opens when Dana picks an offer"); // F2-L (C587): the sixth phase reads Closing until Mark funded
     expect(claimProblems(await page.getByRole("main").innerText())).toEqual([]);
     await noSideways(page);
     await axe(page);
@@ -293,6 +293,10 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(card.getByRole("link", { name: "Call Dana · (407) 555-0186" })).toHaveAttribute("href", "tel:+14075550186");
     await expect(card.getByRole("link", { name: "Email Dana" })).toHaveAttribute("href", /\/contacts\/\d+\?channel=email#panel-message$/); // on email (EN654 (c))
     expect(await states(page)).toEqual(["passed", "passed", "passed", "needs you", "current", "not yet"]);
+    // F2-L (C587): before Dana chose, the sixth stop and phase read Closing, and no stage button offers Closing
+    await expect(page.getByRole("list", { name: "The file's route, phase 5 of 6" }).getByRole("listitem").last()).toContainText("Closing");
+    await expect(phase(page, "Closing")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Move to .*Closing/ })).toHaveCount(0);
 
     const lenders = phase(page, "Lenders");
     await expect(lenders).toHaveAccessibleName("Phase 4 of 6, Lenders, needs you: Who got the file");
@@ -736,7 +740,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByRole("heading", { level: 2, name: "Dana chose Example Capital (Demo). Clear 1 closing condition next." })).toBeVisible();
     await expect(page.getByText(/^Closing, day \d+ · Business funding · /)).toBeVisible(); // F2-K (C586): never Funded before Mark funded
     await expect(page.getByRole("link", { name: "Ask Dana" })).toHaveAttribute("href", "#missing");
-    const conditions = phase(page, "Funded").getByRole("region", { name: "Conditions to fund" });
+    const conditions = phase(page, "Closing").getByRole("region", { name: "Conditions to fund" });
     await expect(conditions).toContainText("A voided business check");
     await expect(conditions).toContainText("Requested");
     await expect(page.getByRole("region", { name: /^Missing · / }).getByRole("button", { name: "Ask Dana for a voided business check" })).toBeVisible(); // asked through its stip (C464: one press)
@@ -1069,9 +1073,9 @@ test.describe.serial("the funding deal page as a route", () => {
     // UI-1 (EN858): a lost stage is in no phase, so the header names the stage alone; no stage bar (QF-2's rail stays on other deals)
     await expect(page.getByText(/^Changed Mind, day \d+ · Business funding · /)).toBeVisible();
     await expect(page.getByRole("region", { name: "Where this deal is" })).toHaveCount(0);
-    for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Funded"])
+    for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Closing"])
       await expect(phase(page, area).getByRole("button", { name: `Open ${area}` })).toHaveAttribute("aria-expanded", "false");
-    await expect(phase(page, "Funded")).toContainText("Closed before funding.");
+    await expect(phase(page, "Closing")).toContainText("Closed before funding.");
     // a folded phase opens with its button
     const lenders = await openPhase(page, "Lenders");
     await expect(lenders.getByRole("list", { name: "Lenders you have joined" })).toBeVisible();

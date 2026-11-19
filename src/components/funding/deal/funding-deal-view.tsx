@@ -47,7 +47,7 @@ import type { LenderForMatch } from "@/lib/funding/match";
 import { type FeeFigures, MONEY_WORDS } from "@/lib/funding/money";
 import { missingItems, submissionEnded } from "@/lib/funding/missing";
 import { clocks, costPerDollar, declineWords, netIfAddsUp, OFF_LINK_STATUSES, OFFER_WORDS, STIP_STATUS_WORDS } from "@/lib/funding/offers";
-import { clientPhase, dealPhase, fileStagePhase, moveTarget, type Phase, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
+import { clientPhase, dealPhase, fileStagePhase, moveTarget, type Phase, phaseName, routeStops, stageWords, whereWords } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { type DealRenewal, type EmailState, RENEWAL_WORDS, renewalHeadline, renewalStep } from "@/lib/funding/renewals";
 import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
@@ -709,7 +709,7 @@ export function FundingDealView(p: {
       ),
     },
     funded: {
-      title: "Funded",
+      title: phaseName("funded", records.markedFunded), // C587: Closing until Mark funded
       status: f.fundedOn ? (
         <Status tone="ok" icon={<CircleCheck aria-hidden="true" />}>{lines.funded.stop}</Status>
       ) : p.watch && fundedWith(p.watch) ? (
@@ -822,9 +822,9 @@ export function FundingDealView(p: {
   // The header leads with the phase the route marks Now, the stage as its detail (fix round 1, EN860 I1: one source with the route). The
   // next stage in the same words: its name inside that phase, its own phase too when it is another ("Move to Documents · Docs Needed").
   const where = p.stage ? whereWords(current, fromStage, p.stage.name, records.markedFunded) : { phase: null, detail: "No stage" };
-  const moveTo = moveTarget(top.actions[0]?.key, current, p.pipeline.key, p.stage?.key ?? null, p.stageOrder, p.next);
+  const moveTo = moveTarget(top.actions[0]?.key, current, p.pipeline.key, p.stage?.key ?? null, p.stageOrder, p.next, records.accepted);
   const nextPhase = moveTo && fileStagePhase(p.pipeline.key, moveTo.key, moveTo.kind, p.stageOrder);
-  const next = moveTo && { id: moveTo.id, name: nextPhase === current ? moveTo.name : stageWords(nextPhase, moveTo.name) };
+  const next = moveTo && { id: moveTo.id, name: nextPhase === current ? moveTo.name : stageWords(nextPhase, moveTo.name, records.markedFunded) };
   return (
     <FundingDeal
       header={
@@ -906,6 +906,7 @@ export function FundingDealView(p: {
         )
       }
       current={current}
+      funded={records.markedFunded}
       stops={stops}
       lines={lines}
       phases={phases}

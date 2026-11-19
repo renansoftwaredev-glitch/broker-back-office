@@ -10,7 +10,8 @@ import type { VaultClass } from "@/lib/vault/files";
 
 // `open`: on a link still open (Task F1-11 part B: the requests an email sent now lists); `linkId`, `linkMade`: that link and when it was made
 // (fix round 1, B2: an email reads one link, the newest that asks). F2-J fix round 1 (EN944, 1): `owner`, the first name of the other owner
-// whose own link it is on (their photo ID): never the applicant's to upload, and no email of the applicant's reads it
+// whose own link it is on (their photo ID): never the applicant's to upload, and no email of the applicant's reads it; `ownerId`, that
+// owner's id (F2-L, C588 (e): two owners can share a first name)
 export type BandRequest = {
   itemKey: string | null;
   stipId: number | null;
@@ -21,6 +22,7 @@ export type BandRequest = {
   linkId: number;
   linkMade: string;
   owner?: string;
+  ownerId?: number;
 };
 // the deal's stips not cleared; `ended`: its submission ended (submissionEnded): never asked, and the email leaves it out (EN747, N1, N3);
 // `lender`: the lender that asked it, by name (F1-11 part B, M1: the card names a lender whose ask is not on the link)
@@ -78,9 +80,9 @@ export function idsOfOthers(item: Pick<WantedItem, "key" | "stipId" | "state">, 
   const hers = mine.filter((r) => r.owner === undefined);
   if (hers.some(waits) || !hers.some((r) => r.stipId === null && GIVEN.includes(r.status))) return [];
   const asked = [...new Set(mine.flatMap((r) => (r.owner !== undefined && waits(r) ? [r.owner] : [])))];
-  // F2-K (C585 (1)): never an owner whose own ID is in
-  const given = new Set(mine.flatMap((r) => (r.owner !== undefined && GIVEN.includes(r.status) ? [r.owner] : [])));
-  return asked.length > 0 ? asked : owners.filter((o) => !o.applicant && !given.has(ownerFirst(o))).map(ownerFirst);
+  // F2-K (C585 (1)): never an owner whose own ID is in; F2-L (C588 (e)): matched by the owner's id, not the first name
+  const given = new Set(mine.flatMap((r) => (r.ownerId !== undefined && GIVEN.includes(r.status) ? [r.ownerId] : [])));
+  return asked.length > 0 ? asked : owners.filter((o) => !o.applicant && !given.has(o.id)).map(ownerFirst);
 }
 const ownerFirst = (o: Pick<OwnerRow, "first" | "name">) => o.first || o.name;
 
@@ -101,6 +103,7 @@ export function ownerIdRequests(
       return bandRequests([{ ...l, document_requests: l.document_requests.filter((q) => q.item_key === "owner_id" && q.stip_id == null) }]).map((r) => ({
         ...r,
         owner: owner ? ownerFirst(owner) : "the other owner",
+        ...(owner && { ownerId: owner.id }),
       }));
     });
 }

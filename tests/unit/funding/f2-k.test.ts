@@ -137,7 +137,7 @@ describe("C585 (1): the photo ID card's owners", () => {
     itemKey: "owner_id", stipId: null, status: "accepted", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, open: true, linkId: 1, linkMade: "2026-11-01T15:00:00Z", ...over,
   });
   const danaGave = req({});
-  const luisGave = req({ linkId: 2, owner: "Luis" });
+  const luisGave = req({ linkId: 2, owner: "Luis", ownerId: 2 }); // as ownerIdRequests reads Luis's own link (F2-L: with his id)
 
   test("an owner whose ID is in is never named", () => {
     expect(idsOfOthers(ID, [danaGave, luisGave], OWNERS)).toEqual(["Sam"]);

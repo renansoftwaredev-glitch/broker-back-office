@@ -485,7 +485,7 @@ for (const width of WIDTHS) {
         await expect(item.getByRole("list", { name: OFFER_WORDS.stips })).toContainText("A voided business check", { timeout: PAGE_LOAD_MS });
         await reload(page);
         await expect(page.getByRole("heading", { level: 2, name: `${DANA.first} chose Example Capital (Demo). Clear 1 closing condition next.` })).toBeVisible();
-        await expect((await openPhase(page, "Funded")).getByRole("list", { name: "Conditions to fund" })).toContainText("A voided business check");
+        await expect((await openPhase(page, "Closing")).getByRole("list", { name: "Conditions to fund" })).toContainText("A voided business check");
         await seen(page, width, "07-closing-condition");
         item = submission(await lenderRows(page), "Example Capital (Demo)");
         const change = await disclosure(item, `${OFFER_WORDS.changeStip}: A voided business check`);

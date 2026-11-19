@@ -7,6 +7,8 @@ import { OFF_LINK_STATUSES } from "./offers";
 export const PHASES = ["apply", "documents", "review", "lenders", "offers", "funded"] as const;
 export type Phase = (typeof PHASES)[number];
 export const PHASE_NAMES: Record<Phase, string> = { apply: "Apply", documents: "Documents", review: "Review", lenders: "Lenders", offers: "Offers", funded: "Funded" };
+// F2-K (C586) and F2-L (C587): on the deal page the sixth phase reads Closing until Mark funded (`funded`), then Funded
+export const phaseName = (phase: Phase, funded: boolean): string => (phase === "funded" && !funded ? "Closing" : PHASE_NAMES[phase]);
 
 // Every open or won stage is in exactly one phase; lost stages (three per pipeline, and Did not finish) are in none (M4).
 export const PHASE_STAGES = {
@@ -85,17 +87,18 @@ export function fileStagePhase(pipeline: string, key: string, kind: string, orde
 // F2-J (ruling EN941, 5): one rule for the header's stage button and the headline, so they never disagree. The button moves the file to the
 // phase of the headline's step (its first open stage after the file's own): Send the application is Apply's, Package for a lender is
 // Lenders', the move once the client chose (step 6) is Closing's. A step of no phase (a call, an email, an ask) is the route's phase now
-// (`current`). When the stage already sits at or past that phase, the button moves to the stage right after its own (`next`).
+// (`current`). When the stage already sits at or past that phase, the button moves to the stage right after its own (`next`). F2-L
+// (C587): before the client chose (`chosen`), never to a Closing stage, as the headline asks for that move only after a choice.
 const STEP_PHASES: Partial<Record<string, Phase>> = {
   application: "apply", documents: "documents", review: "review", lenders: "lenders", offers: "offers", move: "funded", mark_funded: "funded",
 };
 export function moveTarget<S extends { key: string; kind: string }>(
-  step: string | undefined, current: Phase | null, pipeline: string, stage: string | null, order: readonly S[], next: S | null,
+  step: string | undefined, current: Phase | null, pipeline: string, stage: string | null, order: readonly S[], next: S | null, chosen: boolean,
 ): S | null {
   const phase = (step !== undefined && Object.hasOwn(STEP_PHASES, step) ? STEP_PHASES[step] : undefined) ?? current;
-  if (phase === null) return next;
   const from = order.findIndex((s) => s.key === stage);
-  return order.find((s, i) => i > from && s.kind === "open" && fileStagePhase(pipeline, s.key, s.kind, order) === phase) ?? next;
+  const target = phase === null ? next : (order.find((s, i) => i > from && s.kind === "open" && fileStagePhase(pipeline, s.key, s.kind, order) === phase) ?? next);
+  return target && !chosen && fileStagePhase(pipeline, target.key, target.kind, order) === "funded" ? null : target;
 }
 
 // The board's columns under the route (UI-1, EN858): the stages in order, in runs of one phase each (fileStagePhase, so a stage a client
@@ -113,10 +116,12 @@ export function phaseGroups<S extends { key: string; kind: string }>(pipeline: s
 }
 
 // Where a file sits in words (UI-1): the phase first, the stage as its detail ("Apply · New Application"); a stage named as its phase once
-// ("Funded", fix round 1, EN860 M3); a lost stage by its own name.
-const sameName = (phase: Phase, stage: string) => PHASE_NAMES[phase].toLowerCase() === stage.trim().toLowerCase();
-export const stageWords = (phase: Phase | null, stage: string): string =>
-  phase === null ? stage : sameName(phase, stage) ? PHASE_NAMES[phase] : `${PHASE_NAMES[phase]} · ${stage}`;
+// ("Funded", fix round 1, EN860 M3); a lost stage by its own name. `funded`: Mark funded is done (phaseName).
+export const stageWords = (phase: Phase | null, stage: string, funded: boolean): string => {
+  if (phase === null) return stage;
+  const name = phaseName(phase, funded);
+  return name.toLowerCase() === stage.trim().toLowerCase() ? name : `${name} · ${stage}`;
+};
 
 // The funding deal header's words (fix round 1, EN860 I1): the phase the route marks Now (`current`, dealPhase) leads; the stage is its
 // detail, "stage still …" when the records moved the file past the stage's own phase (`stagePhase`), left out when named as the phase. A
@@ -124,7 +129,7 @@ export const stageWords = (phase: Phase | null, stage: string): string =>
 // header never says Funded while nothing is funded.
 export function whereWords(current: Phase | null, stagePhase: Phase | null, stage: string, funded: boolean): { phase: string | null; detail: string | null } {
   if (current === null) return { phase: null, detail: stage };
-  const name = current === "funded" && !funded ? "Closing" : PHASE_NAMES[current];
+  const name = phaseName(current, funded);
   if (stagePhase !== current) return { phase: name, detail: `stage still ${stage}` };
   return { phase: name, detail: name.toLowerCase() === stage.trim().toLowerCase() ? null : stage };
 }

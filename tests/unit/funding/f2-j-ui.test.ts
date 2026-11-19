@@ -182,16 +182,16 @@ describe("(5) one next step", () => {
     { key: "offer_accepted", kind: "open" }, { key: "closing", kind: "open" }, { key: "funded", kind: "won" }, { key: "declined", kind: "lost" },
   ];
   const at = (key: string) => stages[stages.findIndex((s) => s.key === key) + 1]!;
-  const target = (step: string | undefined, current: Parameters<typeof moveTarget>[1], stage: string) =>
-    moveTarget(step, current, "business_funding", stage, stages, at(stage))?.key;
+  const target = (step: string | undefined, current: Parameters<typeof moveTarget>[1], stage: string, chosen = false) =>
+    moveTarget(step, current, "business_funding", stage, stages, at(stage), chosen)?.key;
 
   test("the header's stage button moves to the phase of the headline's step", () => {
-    expect(target("move", "offers", "submitted")).toBe("closing"); // step 6: both say Closing
+    expect(target("move", "offers", "submitted", true)).toBe("closing"); // step 6, after the client's choice: both say Closing
     expect(target("lenders", "documents", "new_application")).toBe("matching"); // step 4: Package for a lender, so Lenders
     expect(target("application", "apply", "new_application")).toBe("pre_qualified"); // the next stage, Apply's own
     expect(target("call", "offers", "decisions_in")).toBe("offer_accepted"); // a step of no phase: the route's phase now
     expect(target("review", "review", "submitted")).toBe("decisions_in"); // the stage is past the step's phase: the next stage
-    expect(moveTarget("watch", null, "business_funding", "declined", stages, null)).toBeNull(); // a lost file has none
+    expect(moveTarget("watch", null, "business_funding", "declined", stages, null, false)).toBeNull(); // a lost file has none
   });
 
   test("on a copy-link client the headline's action is Get the link, as the Apply phase's button", () => {

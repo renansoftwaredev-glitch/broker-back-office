@@ -153,9 +153,9 @@ test.describe.serial("the 120-day watch on a closed business funding file", () =
       new RegExp(`^Closed: Changed Mind\\. Funded with Example Capital \\(Demo\\) on ${dayWords(today)}: fee line made\\. Bill the \\$5,000 fee in FastAppPros next: due [A-Z][a-z]{2} \\d{1,2}, \\d{4}\\.$`),
     );
     await expect(page.getByRole("link", { name: "Record the bill you sent" })).toBeVisible(); // the fee's own path (F2-A)
-    // EN921 (M2): the Funded phase says who funded it, not "Not funded yet"
-    await expect(phase(page, "Funded")).toContainText(`Funded with ${EXAMPLE} on ${dayWords(today)} (120-day watch)`);
-    await expect(phase(page, "Funded")).not.toContainText("Not funded yet");
+    // EN921 (M2): the sixth phase says who funded it, not "Not funded yet"; F2-L (C587): named Closing, as nothing was marked funded here
+    await expect(phase(page, "Closing")).toContainText(`Funded with ${EXAMPLE} on ${dayWords(today)} (120-day watch)`);
+    await expect(phase(page, "Closing")).not.toContainText("Not funded yet");
   });
 
   test("on the deal: Nothing found at midway closes only the midway task, and the watch stays open", async () => {

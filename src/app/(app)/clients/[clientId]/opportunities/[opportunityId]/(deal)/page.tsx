@@ -365,7 +365,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     readinessContact === null
       ? null
       : Promise.all([lendersP, applicationsP]).then(([dl, apps]) =>
-          loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(dl?.submissions ?? [], dl?.lenders ?? [], documents, signedCopies(apps ?? []))),
+          loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(dl?.submissions ?? [], dl?.lenders ?? [], documents, signedCopies(apps ?? [])), pipelineKey),
         ),
     proposals && proposal && proposal.proposal_versions.length > 0 ? loadOffer(supabase, client.agency_id) : null,
     // the contact's newest business credit deal, where the tradelines and the business bureau score the readiness card reads are kept
@@ -532,7 +532,15 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   };
   const readiness = readinessContact !== null && readinessCard && (
     // where a blocker that the checklist's own inputs do not hold is fixed on this page (Task 98-3e)
-    <ReadinessCard clientId={clientId} contactId={readinessContact} lanes={lanes ?? undefined} fixes={readinessFixes} {...readinessCard} />
+    <ReadinessCard
+      clientId={clientId}
+      contactId={readinessContact}
+      lanes={lanes ?? undefined}
+      fixes={readinessFixes}
+      today={readinessCard.today}
+      inputs={readinessCard.inputs}
+      result={readinessCard.result}
+    />
   );
   const signing = (
     <>
@@ -827,7 +835,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           historyRows.some((a) => a.type === "note" && isRecord(a.body) && a.body.text === "Closed by the client" && Date.parse(a.created_at) >= Date.parse(deal.closed_at!))
         }
         growth={{
-          blockedBy: readinessCard?.result.business.blockedBy ?? null,
+          blockedBy: readinessCard ? (readinessCard.credit ?? readinessCard.result.business.blockedBy) : null, // EN951: business credit's own judgement
           owner: deal.owner_user_id ?? userId,
           demo,
           creditDeal,

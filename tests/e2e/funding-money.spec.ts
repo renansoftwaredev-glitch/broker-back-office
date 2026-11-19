@@ -122,11 +122,11 @@ test.describe.serial("money on the deal", () => {
     expect(funding).toContain("Closing");
     expect(funding).not.toContain("Funded");
     // Task 36 (FR58): a business funding deal shows the readiness checklist, its business lane, under the label word for word (F1-6a: in
-    // the Review phase, behind this deal's current phase, so opened first)
+    // the Review phase, behind this deal's current phase, so opened first); EN951: three judged items, the business credit steps shown
     await openPhase(page, "Review");
     const readiness = page.getByRole("region", { name: READINESS_WORDS.title });
     await expect(readiness).toContainText(READINESS_LABEL);
-    await expect(readiness.getByRole("heading", { level: 3 }).filter({ hasText: /^Business: \d+ of 6 ready$/ })).toHaveCount(1);
+    await expect(readiness.getByRole("heading", { level: 3 }).filter({ hasText: /^Business: \d+ of 3 ready$/ })).toHaveCount(1);
     await expect(readiness).not.toContainText("Personal:");
     await dealPage("owner", deals.credit);
     expect(await stageOptions(page)).toContain("Fundable");
