@@ -7,6 +7,7 @@ export const BUDGET_REFUSALS: Record<string, { field?: string; words: string }> 
   // a line's fields
   period: { field: "line.period", words: "Choose a period this budget has." },
   position: { field: "line.position", words: "Use a position from 1 to 500." },
+  quantityUnit: { field: "line.quantityUnit", words: "Say what the quantity counts in 100 characters or fewer." }, // Task 15 fix round 1 (I2)
   quantityHundredths: { field: "line.quantityHundredths", words: "Enter the quantity in whole hundredths, from 0 to 100,000,000 (2.5 is 250)." },
   unitCostCents: { field: "line.unitCostCents", words: "Enter the unit cost in whole cents, up to $10,000,000." },
   indirectRateBp: { field: "line.indirectRateBp", words: "Enter the rate in whole basis points, up to 100,000 (10 percent is 1,000)." },

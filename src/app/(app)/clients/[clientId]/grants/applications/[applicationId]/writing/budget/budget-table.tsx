@@ -139,6 +139,7 @@ function LineForm({ clientId, budgetId, periods, facts, quotes, line, onSaved }:
       period: Number(f.get("period")),
       category,
       description: String(f.get("description") ?? ""),
+      quantityUnit: String(f.get("quantityUnit") ?? "").trim() || null, // fix round 1 (I2): set, changed or cleared by a person
       quantityHundredths: quantityHundredths ?? null,
       unitCostCents: unitCostCents ?? null,
       fundingSource: f.get("fundingSource") as FundingSource,
@@ -171,9 +172,11 @@ function LineForm({ clientId, budgetId, periods, facts, quotes, line, onSaved }:
       </div>
       <TextField label="What it pays for" id={`${p}-description`} name="description" required maxLength={LINE_DESCRIPTION_MAX} defaultValue={line?.description}
         error={err("description")} />
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-3">
         <TextField label="Quantity" id={`${p}-quantity`} name="quantity" inputMode="decimal" defaultValue={hundredthsText(line?.quantityHundredths ?? null)}
-          error={err("quantityHundredths")} hint={line?.quantityUnit ? `In ${line.quantityUnit}. Up to two decimals: 2.5, or 0.25 for a quarter.` : "Up to two decimals: 2.5, or 0.25 for a quarter."} />
+          error={err("quantityHundredths")} hint="Up to two decimals: 2.5, or 0.25 for a quarter." />
+        <TextField label="Counted in" id={`${p}-unit`} name="quantityUnit" maxLength={100} defaultValue={line?.quantityUnit ?? ""}
+          error={err("quantityUnit")} hint="What the quantity counts, such as months of effort or trips." />
         <TextField label="Unit cost, in dollars" id={`${p}-unit-cost`} name="unitCost" inputMode="decimal" defaultValue={dollarsText(line?.unitCostCents)}
           error={err("unitCostCents")} hint="The amount is the quantity times the unit cost." />
       </div>

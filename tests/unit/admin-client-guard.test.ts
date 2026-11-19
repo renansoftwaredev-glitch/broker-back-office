@@ -541,6 +541,12 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Task 21: a grant page's detail fetch, once per record per DETAIL_MAX_AGE_HOURS (public records only: the job's key and the record id)
   "src/lib/grants/detail-fetch.ts: from grant_jobs",
   "src/lib/grants/detail-fetch.ts: handed to enqueueGrantJob",
+  // Phase 4 Task 15: the budget proposal's gate question, run and save, by the budget's own ids (the scope function reads the application's
+  // own agency's rules; the run and the save are service role only, and the save refuses a run of another workspace or proposal). Every
+  // other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/build-budget.ts: rpc grant_ai_drafting_scope",
+  "src/lib/grants/jobs/build-budget.ts: rpc grant_budget_proposal_save",
+  "src/lib/grants/jobs/build-budget.ts: rpc grant_writing_run_add",
   // Task 7: the extraction's save, by its run (the definer takes the workspace and document from the run, service role only); and the
   // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
   "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",

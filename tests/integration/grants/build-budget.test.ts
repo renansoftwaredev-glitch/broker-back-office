@@ -13,7 +13,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
-import { newBudget, requestBudgetProposal } from "@/lib/actions/grant-budget";
+import { newBudget, requestBudgetProposal, saveBudgetLine } from "@/lib/actions/grant-budget";
 import { buildPlan } from "@/lib/actions/grant-writing";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { aiCostMicrocents } from "@/lib/ai/prices";
@@ -155,12 +155,12 @@ it("proposes a budget structure: one medium-effort call and one run, every line 
 
   const [run, ...more] = await runs();
   expect(more).toEqual([]);
-  expect(run).toMatchObject({ workflow: "budget", prompt_version: "budget-1", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500,
+  expect(run).toMatchObject({ workflow: "budget", prompt_version: "budget-2", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500,
                               cost_microcents: COST, outcome: "ok", error_code: null, dropped: 1, section_id: null });
   const saved = await lines(budgetId);
   expect(saved.map((l) => [l.category, l.description, l.quantity_unit, l.quantity_hundredths, l.unit_cost_cents, l.amount_cents, l.funding_source, l.basis_kind, l.basis_ref_key])).toEqual([
-    ["personnel", "Project engineer who installs and runs the two filter skids", "months of effort", 1200, null, null, "request", "client_to_provide", null],
-    ["equipment", "Two solar-powered filter skids", "skids", 200, null, null, "request", "client_to_provide", null],
+    ["personnel", "Project engineer who installs and runs the two filter skids", "months of effort", null, null, null, "request", "client_to_provide", null],
+    ["equipment", "Two solar-powered filter skids", "skids", null, null, null, "request", "client_to_provide", null],
     ["travel", "Site visits to the two demonstration systems", "trips", null, null, null, "request", "client_to_provide", null],
     ["equipment", "Cost share toward the filter skids, from the company's matching funds", "lump sum", 100, 13_500_000, 13_500_000, "cost_share", "fact", "fact:-4108"],
   ]);
@@ -210,4 +210,82 @@ it("a funder rule that tightens before the request refuses it in its own words, 
   }
   expect(await jobs(budgetId)).toEqual([]);
   expect(claude.requests).toEqual([]);
+});
+
+// Fix round 1 (review M4): the job's own spend guards, each with no call to the model
+const COULD_NOT = "A budget structure could not be proposed. Open the budget to try again, or add the lines by hand.";
+
+it("a rule that tightens after the request ends the job scope_refused before any spend", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const budgetId = await start();
+  expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+  superuserExec(`update public.grant_ai_use_rules set rule = 'no_substantial_ai' where owner_agency_id = ${fx.agencyId}`);
+  try {
+    await work();
+  } finally {
+    superuserExec(`update public.grant_ai_use_rules set rule = 'allowed' where owner_agency_id = ${fx.agencyId}`);
+  }
+  expect(claude.requests).toEqual([]);
+  expect((await runs()).at(-1)).toMatchObject({ outcome: "scope_refused", error_code: "GR043", model: null, cost_microcents: 0 });
+  expect(await lines(budgetId)).toEqual([]);
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "scope_refused" });
+  expect((await told(budgetId)).map((n) => n.text))
+    .toEqual(["A budget structure was not proposed: this funder's rule does not allow AI-written text, or it is not recorded yet. Add the lines by hand."]);
+  expect((await jobs(budgetId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "GR043"]]);
+});
+
+it("research replaced after the request ends the job stale, with no call", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const budgetId = await start();
+  expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+  const input = `(select input_id from public.grant_proposals where id = ${app.proposalId})`;
+  superuserExec(`update public.grant_writer_inputs set superseded_at = now() where id = ${input}`);
+  try {
+    await work();
+  } finally {
+    superuserExec(`update public.grant_writer_inputs set superseded_at = null where id = ${input}`);
+  }
+  expect(claude.requests).toEqual([]);
+  expect((await runs()).at(-1)).toMatchObject({ outcome: "stale", error_code: "GR101", model: null, cost_microcents: 0 });
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "stale" });
+  expect((await told(budgetId)).map((n) => n.text)).toEqual([COULD_NOT]);
+  expect((await jobs(budgetId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "stale"]]);
+});
+
+it("a line added after the request ends the job changed, with no call and no run", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const budgetId = await start();
+  expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+  const before = (await runs()).length;
+  expect(await as(() => saveBudgetLine(clientId, budgetId, {
+    period: 1, category: "supplies", description: "Test kits", quantityUnit: null, quantityHundredths: null, unitCostCents: null, fundingSource: "request",
+    basisKind: "client_to_provide", basisRefKey: null, indirectBaseCategories: null, indirectRateBp: null, justification: null,
+  }))).toMatchObject({ ok: true });
+  await work();
+  expect(claude.requests).toEqual([]);
+  expect((await runs()).length).toBe(before);
+  expect((await lines(budgetId)).map((l) => [l.description, l.author_kind])).toEqual([["Test kits", "staff"]]);
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "changed" });
+  expect((await jobs(budgetId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "40001"]]);
+});
+
+it("an answered run whose lines were never saved makes no second call when the job runs again", async () => {
+  const budgetId = await start();
+  expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+  const [job] = await jobs(budgetId);
+  const run = () => buildBudget({ id: job!.id, kind: "build_budget", payload: job!.payload as Record<string, unknown>, client_id: clientId, attempts: 1 },
+    { admin, deadline: Date.now() + 35_000 });
+  const loose = admin as unknown as { rpc: (name: string, ...rest: unknown[]) => unknown }; // untyped: the typed client is too deep for tsc
+  const real = loose.rpc.bind(admin);
+  const spy = vi.spyOn(loose, "rpc")
+    .mockImplementation((name, ...rest) => (name === "grant_budget_proposal_save" ? Promise.reject(new Error("connection lost")) : real(name, ...rest)));
+  await expect(run()).rejects.toThrow("connection lost"); // the call was paid for and its run recorded, then the save was lost
+  spy.mockRestore();
+  expect(claude.requests.length).toBe(1);
+  expect((await budget(budgetId)).proposal_requested_at).not.toBeNull();
+  await run(); // as after the lock ran out
+  expect(claude.requests.length).toBe(1);
+  expect(await lines(budgetId)).toEqual([]);
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "not_saved" });
+  expect((await told(budgetId)).map((n) => n.text)).toEqual([COULD_NOT]);
 });

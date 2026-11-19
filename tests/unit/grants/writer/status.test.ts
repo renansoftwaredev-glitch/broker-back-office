@@ -1,7 +1,7 @@
 // Grant writer Phase 4 Task 13 fix round 1 (spec §11; review I1, M3, M9): where a section stands on the Writing page, and the words for
 // AI-drafted text a funder's rule does not allow.
 import { expect, it } from "vitest";
-import { aiTextKept, sectionStatus } from "@/lib/grants/writer/status";
+import { aiTextKept, namedFew, sectionStatus } from "@/lib/grants/writer/status";
 
 const ON = { inputId: 7, aiAllowed: true };
 const body = (kind: string) => ({ paragraphs: [{ sentences: [{ id: 1, text: "Some text.", kind, cites: kind === "fact" ? ["fact:-1"] : [], ...(kind === "gap" ? { gap: { other: "x" } } : {}) }] }] });
@@ -42,4 +42,13 @@ it("says why AI-drafted text cannot stay: the funder's rule, or a rule not recor
   expect(aiTextKept("no_substantial_ai")).toBe("for this funder");
   expect(aiTextKept("prohibited")).toBe("for this funder");
   expect(aiTextKept("not_stated")).toBe("until the funder's AI rule is recorded");
+});
+
+it("Task 15 fix round 1 (M7): a next step names the first three and counts the rest", () => {
+  expect(namedFew([])).toBe("");
+  expect(namedFew(["A"])).toBe("A");
+  expect(namedFew(["A", "B"])).toBe("A and B");
+  expect(namedFew(["A", "B", "C"])).toBe("A, B and C");
+  expect(namedFew(["A", "B", "C", "D"])).toBe("A, B, C and 1 more");
+  expect(namedFew(Array.from({ length: 60 }, (_, i) => `L${i}`))).toBe("L0, L1, L2 and 57 more");
 });

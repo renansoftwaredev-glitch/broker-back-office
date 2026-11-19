@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(46);
+select plan(50);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -45,13 +45,14 @@ insert into grant_writer_inputs (client_id, workspace_id, application_id, contra
            "packet": {"client": {"facts": [
              {"id": -1, "claim_type": "verified_fact", "fieldKey": "matching_funds", "value": 13500000, "claim": "Matching funds available: $135,000.00"},
              {"id": -2, "claim_type": "verified_fact", "fieldKey": "desired_amount", "value": 40000000, "claim": "Amount wanted: $400,000.00"},
-             {"id": -5, "claim_type": "verified_fact", "fieldKey": "matching_funds", "value": 2000000000, "claim": "Matching funds available: $20,000,000.00"}]}}}',
+             {"id": -5, "claim_type": "verified_fact", "fieldKey": "matching_funds", "value": 2000000000, "claim": "Matching funds available: $20,000,000.00"},
+             {"id": -6, "claim_type": "verified_fact", "fieldKey": "matching_funds", "value": 1234.5, "claim": "Matching funds available: $12.345"}]}}}',
          repeat('a', 64), 'full_drafting', 'allowed'
   from grant_applications a;
 select set_config('app.grants_seed', 'off', true);
 insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind, claim_type, label, text, text_hash, usable_for)
   select i.client_id, i.workspace_id, i.id, v.k, v.kind, v.ct, v.k, v.k, repeat('b', 64), v.u from grant_writer_inputs i,
-    (values ('fact:-1', 'fact', 'verified_fact', 'fact'), ('fact:-2', 'fact', 'verified_fact', 'fact'), ('fact:-5', 'fact', 'verified_fact', 'fact'),
+    (values ('fact:-1', 'fact', 'verified_fact', 'fact'), ('fact:-2', 'fact', 'verified_fact', 'fact'), ('fact:-5', 'fact', 'verified_fact', 'fact'), ('fact:-6', 'fact', 'verified_fact', 'fact'),
             ('item:-3', 'item', 'official_requirement', 'fact')) v (k, kind, ct, u);
 insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin)
   select i.client_id, i.workspace_id, i.application_id, i.id, 'fixture' from grant_writer_inputs i;
@@ -118,7 +119,7 @@ select (select min(id) from grant_writing_runs where workflow = 'budget' and out
 grant select on rn to authenticated, service_role;
 -- a proposed line as the build_budget job sends it, with `over` laid on top
 create function pg_temp.l(p_over jsonb default '{}') returns jsonb language sql as $$
-  select '{"category": "personnel", "period": 1, "description": "Project engineer", "quantityUnit": "months of effort", "quantityHundredths": 1200,
+  select '{"category": "personnel", "period": 1, "description": "Project engineer", "quantityUnit": "months of effort",
            "justification": "The engineer runs the work.", "amountFrom": "client_to_provide", "links": []}'::jsonb || p_over
 $$;
 create function pg_temp.save(p_lines jsonb, p_run text default 'r1') returns int language plpgsql as $$
@@ -231,33 +232,35 @@ select is((select count(*) from grant_budget_lines), 0::bigint, 'no refused save
 
 set local role service_role;
 select is(pg_temp.save(jsonb_build_array(
-  pg_temp.l('{"category": "equipment", "description": "Cost share from the matching funds", "quantityUnit": "lump sum", "quantityHundredths": null,
-              "amountFrom": {"factKey": "fact:-1"}}'),
+  pg_temp.l('{"category": "equipment", "description": "Cost share from the matching funds", "quantityUnit": "lump sum", "amountFrom": {"factKey": "fact:-1"}}'),
   pg_temp.l('{"description": "The same fact named again", "amountFrom": {"factKey": "fact:-1"}}'),
   pg_temp.l('{"description": "The amount wanted is not a line", "amountFrom": {"factKey": "fact:-2"}}'),
   pg_temp.l('{"description": "Matching funds past what a line holds", "amountFrom": {"factKey": "fact:-5"}}'),
+  pg_temp.l('{"description": "Matching funds that are not a number", "amountFrom": {"factKey": "fact:-6"}}'),
   pg_temp.l(jsonb_build_object('category', 'travel', 'description', 'Site visits', 'quantityUnit', null, 'justification', null,
             'links', jsonb_build_array(jsonb_build_object('sectionId', (select s1 from fx), 'sentenceId', 2),
                                        jsonb_build_object('sectionId', (select s1 from fx), 'sentenceId', 9),
                                        jsonb_build_object('sectionId', (select s2 from fx), 'sentenceId', 1))))
-)), 5, 'the proposal saves its five lines');
+)), 6, 'the proposal saves its six lines');
 reset role;
+-- ruling T15-a: no proposed line has a quantity; fix round 1 (M3): a matching_funds value that is not a whole number is not copied
 select is((select jsonb_agg(jsonb_build_object('pos', l.position, 'category', l.category, 'q', l.quantity_hundredths, 'u', l.unit_cost_cents,
                                                'amount', l.amount_cents, 'source', l.funding_source, 'basis', l.basis_kind, 'ref', l.basis_ref_key,
                                                'unit', l.quantity_unit) order by l.position)
            from grant_budget_lines l where l.budget_id = (select b1 from fx)),
   '[{"pos": 1, "category": "equipment", "q": 100, "u": 13500000, "amount": 13500000, "source": "cost_share", "basis": "fact", "ref": "fact:-1", "unit": "lump sum"},
-    {"pos": 2, "category": "personnel", "q": 1200, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": "months of effort"},
-    {"pos": 3, "category": "personnel", "q": 1200, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": "months of effort"},
-    {"pos": 4, "category": "personnel", "q": 1200, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": "months of effort"},
-    {"pos": 5, "category": "travel", "q": 1200, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": null}]'::jsonb,
-  'only the first line naming the matching funds fact gets its amount, as a cost-share line; every other line is for the client to provide');
+    {"pos": 2, "category": "personnel", "q": null, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": "months of effort"},
+    {"pos": 3, "category": "personnel", "q": null, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": "months of effort"},
+    {"pos": 4, "category": "personnel", "q": null, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": "months of effort"},
+    {"pos": 5, "category": "personnel", "q": null, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": "months of effort"},
+    {"pos": 6, "category": "travel", "q": null, "u": null, "amount": null, "source": "request", "basis": "client_to_provide", "ref": null, "unit": null}]'::jsonb,
+  'only the first line naming the matching funds fact gets its amount, as a cost-share line; every other line is for the client to provide, with no quantity');
 select is((select array[count(*) filter (where l.author_kind = 'model'), count(*) filter (where l.run_id = (select r1 from rn)),
                         count(*) filter (where l.created_by = '44444444-4444-4444-4444-444444444444')]
-           from grant_budget_lines l), array[5, 5, 5]::bigint[], 'every line is the model''s, of its run, made for the person who asked');
+           from grant_budget_lines l), array[6, 6, 6]::bigint[], 'every line is the model''s, of its run, made for the person who asked');
 select is((select jsonb_agg(jsonb_build_array(l.position, k.section_id = (select s1 from fx), k.sentence_id) order by l.position)
            from grant_budget_links k join grant_budget_lines l on l.id = k.line_id),
-  '[[5, true, 2]]'::jsonb, 'only the link to a sentence of a section''s current text is kept');
+  '[[6, true, 2]]'::jsonb, 'only the link to a sentence of a section''s current text is kept');
 select is((select array[(b.proposal_requested_at is null)::text, coalesce(b.proposal_error, 'none'), b.status] from grant_budgets b where b.id = (select b1 from fx)),
   array['true', 'none', 'draft'], 'the request is over and the budget is a draft');
 select is(pg_temp.told((select b1 from fx)), 'A budget structure is ready. Fill in the amounts marked for the client.', 'the requester is told');
@@ -267,17 +270,29 @@ set local role service_role;
 select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.l()), 'r2')$$, '40001', null, 'a budget that has lines: 40001');
 reset role;
 
--- a person's save of a proposed line makes it theirs, and keeps the unit it counts in
+-- fix round 1 (I2): a person's save of a proposed line makes it theirs, with the unit they give (set, changed or cleared: a line is
+-- replaced whole)
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$select grant_budget_line_save(b1, jsonb_build_object('id', l.id, 'updatedAt', l.updated_at, 'period', 1, 'category', 'personnel',
-                                                'description', 'Project engineer', 'quantityHundredths', 1200, 'unitCostCents', 800000,
-                                                'fundingSource', 'request', 'basisKind', 'staff_entry'))
-                 from fx, grant_budget_lines l where l.position = 2$$, 'staff fill in a proposed line''s amount');
+                                                'description', 'Project engineer', 'quantityUnit', ' hours ', 'quantityHundredths', 104000,
+                                                'unitCostCents', 4500, 'fundingSource', 'request', 'basisKind', 'staff_entry'))
+                 from fx, grant_budget_lines l where l.position = 2$$, 'staff fill in a proposed line''s amount and change its unit');
+select lives_ok($$select grant_budget_line_save(b1, jsonb_build_object('id', l.id, 'updatedAt', l.updated_at, 'period', 1, 'category', 'personnel',
+                                                'description', 'Project engineer', 'fundingSource', 'request', 'basisKind', 'client_to_provide'))
+                 from fx, grant_budget_lines l where l.position = 3$$, 'staff save a proposed line with no unit');
+select lives_ok($$select grant_budget_line_save(b1, '{"period": 1, "category": "travel", "description": "Mileage", "quantityUnit": "miles",
+                                                      "fundingSource": "request", "basisKind": "client_to_provide"}') from fx$$,
+  'staff add a line counted in a unit of their own');
+select is(pg_temp.refusal($$select grant_budget_line_save(b1, jsonb_build_object('period', 1, 'category', 'travel', 'description', 'Mileage',
+                                                          'quantityUnit', repeat('x', 101), 'fundingSource', 'request', 'basisKind', 'client_to_provide')) from fx$$),
+  '22023 quantityUnit', 'a unit of more than 100 characters: 22023 quantityUnit');
 select is(pg_temp.refusal('select grant_budget_proposal_request(b1) from fx'), '22023 has_lines', 'a proposal for a budget that has lines: 22023 has_lines');
 reset role;
-select is((select array[l.author_kind, coalesce(l.run_id::text, 'none'), l.quantity_unit, l.amount_cents::text] from grant_budget_lines l where l.position = 2),
-  array['staff', 'none', 'months of effort', '9600000'], 'the line is staff''s, of no run, its unit kept and its amount worked out');
+select is((select jsonb_agg(jsonb_build_array(l.author_kind, coalesce(l.run_id::text, 'none'), l.quantity_unit, l.amount_cents) order by l.position)
+           from grant_budget_lines l where l.position in (2, 3, 7)),
+  '[["staff", "none", "hours", 4680000], ["staff", "none", null, null], ["staff", "none", "miles", null]]'::jsonb,
+  'each saved line is staff''s, of no run, with the unit given (trimmed) or none, and its amount worked out');
 
 -- ---------------------------------------------------------------- a new budget, ended without a proposal
 
@@ -286,6 +301,9 @@ grant select on b2 to authenticated, service_role;
 set local role service_role;
 select throws_ok($$select grant_budget_proposal_save((select id from b2), jsonb_build_array(pg_temp.l()), (select r1 from rn))$$, '22023', null,
   'a run whose lines are saved already: 22023');
+-- ruling T15-a: a proposed line carries no quantity
+select throws_ok($$select grant_budget_proposal_save((select id from b2), jsonb_build_array(pg_temp.l('{"quantityHundredths": 1200}')), (select r2 from rn))$$,
+  '22023', null, 'a proposed line with a quantity: 22023');
 reset role;
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');

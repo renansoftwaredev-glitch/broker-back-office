@@ -15,7 +15,7 @@ import { BUDGET_REFUSALS } from "@/lib/grants/writer/budget/refusals";
 import { failure, fake } from "./fake-supabase";
 
 const line: BudgetLineInput = {
-  period: 1, category: "personnel", description: "A coordinator", quantityHundredths: 100, unitCostCents: 6_000_000, fundingSource: "request",
+  period: 1, category: "personnel", description: "A coordinator", quantityUnit: "years of effort", quantityHundredths: 100, unitCostCents: 6_000_000, fundingSource: "request",
   basisKind: "staff_entry", basisRefKey: null, indirectBaseCategories: null, indirectRateBp: null, justification: null,
 };
 const refusedWith = (hint: string) => ({ ...failure("22023"), hint });
@@ -33,6 +33,15 @@ beforeEach(() => {
 test("a line is sent as the schema took it, and its id comes back", async () => {
   expect(await saveBudgetLine(7, 9, line)).toEqual({ ok: true, data: { line_id: 11 } });
   expect(fake.one("rpc.grant_budget_line_save").payload).toEqual({ p_budget_id: 9, p: line });
+});
+
+test("Task 15 fix round 1 (I2): a unit too long is refused before the database is asked; a blank one is none", async () => {
+  expect(await saveBudgetLine(7, 9, { ...line, quantityUnit: "x".repeat(101) })).toMatchObject({ ok: false, fieldErrors: { "line.quantityUnit": expect.any(String) } });
+  expect(fake.all("rpc.grant_budget_line_save")).toHaveLength(0);
+  expect(await saveBudgetLine(7, 9, { ...line, quantityUnit: "  " })).toMatchObject({ ok: true });
+  expect(fake.one("rpc.grant_budget_line_save").payload).toEqual({ p_budget_id: 9, p: { ...line, quantityUnit: null } });
+  fake.fail("rpc.grant_budget_line_save", refusedWith("quantityUnit"));
+  expect(await saveBudgetLine(7, 9, line)).toMatchObject({ fieldErrors: { "line.quantityUnit": BUDGET_REFUSALS.quantityUnit!.words } });
 });
 
 test("M3: indirect and repeated categories are refused as a base before the database is asked", async () => {
@@ -97,7 +106,7 @@ test("Task 15: a proposed structure is asked once, for an empty budget, and its 
 });
 
 test("every hint the budget migrations raise has words, and no words are left over", () => {
-  const sql = readdirSync("supabase/migrations").filter((f) => /^2026112000(1400|1410|1500)_/.test(f))
+  const sql = readdirSync("supabase/migrations").filter((f) => /^2026112000(14|15)\d\d_/.test(f))
     .map((f) => readFileSync(`supabase/migrations/${f}`, "utf8")).join("\n");
   const hints = new Set([...sql.matchAll(/hint = '([a-z_A-Z]+)'/g)].map((m) => m[1]!));
   // private.grant_budget_int names the field it was given

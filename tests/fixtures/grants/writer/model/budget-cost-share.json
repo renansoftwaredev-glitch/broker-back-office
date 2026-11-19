@@ -9,7 +9,6 @@
         "period": 1,
         "description": "Project engineer who installs and runs the two filter skids",
         "quantityUnit": "months of effort",
-        "quantityHundredths": 1200,
         "justification": "The engineer installs both skids and runs them for the twelve months of the demonstration.",
         "amountFrom": "client_to_provide",
         "links": [{ "sectionId": 1, "sentenceId": 1 }]
@@ -19,7 +18,6 @@
         "period": 1,
         "description": "Two solar-powered filter skids",
         "quantityUnit": "skids",
-        "quantityHundredths": 200,
         "justification": "One skid goes to each of the two demonstration water systems.",
         "amountFrom": "client_to_provide",
         "links": [{ "sectionId": 1, "sentenceId": 2 }]
@@ -29,7 +27,6 @@
         "period": 1,
         "description": "Site visits to the two demonstration systems",
         "quantityUnit": "trips",
-        "quantityHundredths": null,
         "justification": null,
         "amountFrom": { "factKey": "fact:-9999" },
         "links": []
@@ -39,7 +36,6 @@
         "period": 1,
         "description": "Cost share toward the filter skids, from the company's matching funds",
         "quantityUnit": "lump sum",
-        "quantityHundredths": null,
         "justification": "The company's cash reserved for project matching covers the cost share the funder requires.",
         "amountFrom": { "factKey": "fact:-4108" },
         "links": [{ "sectionId": 1, "sentenceId": 3 }]
@@ -49,7 +45,6 @@
         "period": 1,
         "description": "Replacement filter media",
         "quantityUnit": "sets",
-        "quantityHundredths": 400,
         "justification": "Each set of filter media costs $2,500.",
         "amountFrom": "client_to_provide",
         "links": []

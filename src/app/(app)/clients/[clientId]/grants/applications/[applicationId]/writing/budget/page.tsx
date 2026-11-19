@@ -21,6 +21,7 @@ import { itemsOf, refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { getWriting, loadAiScope, loadBudget, loadPacket } from "@/lib/grants/writer/data";
 import { sourceViews } from "@/lib/grants/writer/sources";
+import { namedFew } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { AddLine, ConfirmBudget, LineItem, type LineView, ProposalRequest, type SentenceOption, StartBudget } from "./budget-table";
@@ -46,7 +47,9 @@ const PROPOSAL_ERROR: Readonly<Record<string, string>> = {
   changed: "This budget changed while its structure was being proposed, so the proposal was not saved. Add the lines by hand.",
 };
 const COULD_NOT = "A budget structure could not be proposed. Try again, or add the lines by hand.";
+// fix round 1 (M5): no proposed structure unless the funder's rule allows AI-written text; why, as the section page says it
 const HAND_ONLY = "Add the lines by hand. This funder's rule does not allow AI-written text.";
+const PROPOSING_OLD = "A structure for this budget is still being proposed. Start the new budget once that ends."; // fix round 1 (M1)
 const PROFESSIONAL = "A grant professional reviews every budget before the application is approved.";
 const TIPS = {
   period: "A stretch of the grant, usually a year. Each line belongs to one.",
@@ -71,8 +74,6 @@ const shortName = (label: string) => {
   const head = label.includes(":") ? label.slice(0, label.indexOf(":")) : label;
   return head.length > 48 ? `${head.slice(0, 47)}…` : head;
 };
-// "A, B and C"
-const listed = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 // The Budget page (grant writer Phase 4 Task 15, spec §12, §18): the lines by period and category with where each amount comes from, the
 // totals, the checks with the funder's quoted rules, the reconciliation report against the narrative, and Confirm budget (the one primary
@@ -188,11 +189,11 @@ export default async function BudgetPage({ params }: Props) {
   // the Flow: the next step names the lines still needing an amount, then the range, then the narrative links
   const next = !budget ? "Start the budget."
     : requested ? "Wait for the proposed structure."
-    : rows.length === 0 ? "Add a line, or ask for a proposed structure."
+    : rows.length === 0 ? (full ? "Add a line, or ask for a proposed structure." : "Add a line.")
     : confirmed ? "The budget is confirmed. The review comes next."
-    : needAmount.length > 0 ? `Fill in the amounts marked for the client: ${listed(needAmount.map((v) => v.description))}.`
+    : needAmount.length > 0 ? `Fill in the amounts marked for the client: ${namedFew(needAmount.map((v) => v.description))}.`
     : outside ? "Bring the total request inside the award range."
-    : unexplained.size > 0 ? `Link each line to the sentence that explains it, or note that the budget justification explains it: ${listed(views.filter((v) => !v.explained).map((v) => v.description))}.`
+    : unexplained.size > 0 ? `Link each line to the sentence that explains it, or note that the budget justification explains it: ${namedFew(views.filter((v) => !v.explained).map((v) => v.description))}.`
     : "Confirm the budget.";
 
   const capWords = canManageBilling(roles, client.agency_id)
@@ -209,7 +210,8 @@ export default async function BudgetPage({ params }: Props) {
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
       {!drafting && note(NOT_DRAFTING, "info")}
       {drafting && !proposalCurrent && note(<p>{CHANGED} <AppLink href={writing}>Open the writing</AppLink></p>)}
-      {drafting && proposalCurrent && oldResearch && note(<><p>{OLD_RESEARCH}</p><StartBudget clientId={client.id} applicationId={app.id} again /></>)}
+      {/* fix round 1 (M1): no new budget while this one's proposal request is open (build-budget.ts finds a request's runs by time) */}
+      {drafting && proposalCurrent && oldResearch && note(<><p>{OLD_RESEARCH}</p>{requested ? <p>{PROPOSING_OLD}</p> : <StartBudget clientId={client.id} applicationId={app.id} again />}</>)}
       {requested && note(PROPOSING, "info")}
       {!requested && proposalError && note(proposalError)}
 
@@ -234,9 +236,10 @@ export default async function BudgetPage({ params }: Props) {
             {rows.length === 0 ? (
               <>
                 <EmptyState icon={Calculator} title="No budget lines yet.">
-                  Add a line, or ask for a proposed structure.
+                  {full ? "Add a line, or ask for a proposed structure." : "Add a line."}
                 </EmptyState>
-                {editable && (full ? <ProposalRequest {...ids!} /> : <p className="text-center text-sm">{HAND_ONLY}</p>)}
+                {editable && (full ? <ProposalRequest {...ids!} />
+                  : <p className="text-center text-sm">{scope.rule === "prohibited" || scope.rule === "no_substantial_ai" ? HAND_ONLY : CODE_MESSAGES.GR046}</p>)}
               </>
             ) : (
               periods.map((period) => (

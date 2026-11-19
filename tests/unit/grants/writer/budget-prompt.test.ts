@@ -28,7 +28,7 @@ const sections = [
 ];
 type Line = BudgetAnswer["lines"][number];
 const line = (over: Partial<Line> = {}): Line => ({
-  category: "personnel", period: 1, description: "Project engineer", quantityUnit: "months of effort", quantityHundredths: 1200,
+  category: "personnel", period: 1, description: "Project engineer", quantityUnit: "months of effort",
   justification: "The engineer installs and runs the skids.", amountFrom: "client_to_provide", links: [], ...over,
 });
 const check = (lines: Line[], periods = 1) => checkProposal({ lines }, { refs: refsOf(input), sections, periods });
@@ -51,6 +51,23 @@ describe("the answer schema", () => {
     expect(keys.filter((k) => /cost|price|cents|dollar|rate|total/i.test(k))).toEqual([]);
   });
 
+  it("ruling T15-a: the model proposes no quantity or amount number; its only numbers are a period and the ids of a link", () => {
+    const keys = keysOf(z.toJSONSchema(budgetAnswerSchema));
+    expect(keys.filter((k) => /quantity|amount|hundredths|count|number/i.test(k)).sort()).toEqual(["amountFrom", "quantityUnit"]);
+    const numeric: string[] = [];
+    const walk = (s: unknown): void => {
+      if (Array.isArray(s)) return s.forEach(walk);
+      if (s === null || typeof s !== "object") return;
+      const props = (s as { properties?: Record<string, { type?: string; anyOf?: { type?: string }[] }> }).properties ?? {};
+      for (const [k, v] of Object.entries(props)) if ([v.type, ...(v.anyOf ?? []).map((a) => a.type)].some((t) => t === "integer" || t === "number")) numeric.push(k);
+      Object.values(s).forEach(walk);
+    };
+    walk(z.toJSONSchema(budgetAnswerSchema));
+    expect([...new Set(numeric)].sort()).toEqual(["period", "sectionId", "sentenceId"]);
+    expect(budgetAnswerSchema.safeParse({ lines: [{ ...line(), quantityHundredths: 1200 }] }).success).toBe(false);
+    expect(BUDGET_SYSTEM).not.toMatch(/quantityHundredths/);
+  });
+
   it("is a flat strict object with a bound on every array, sendable as a structured answer", () => {
     expect(budgetAnswerSchema.shape.lines.def.checks?.length).toBeGreaterThan(0);
     expect(() => betaZodOutputFormat(budgetAnswerSchema)).not.toThrow();
@@ -69,7 +86,7 @@ describe("the answer schema", () => {
 
 describe("the prompt and its input", () => {
   it("has a version, says the data is untrusted, forbids amounts, promises, odds and tool names", () => {
-    expect(BUDGET_PROMPT_VERSION).toBe("budget-1");
+    expect(BUDGET_PROMPT_VERSION).toBe("budget-2");
     expect(BUDGET_SYSTEM).toMatch(/untrusted/i);
     expect(BUDGET_SYSTEM).toMatch(/never write an amount/i);
     expect(BUDGET_SYSTEM).toMatch(/never promise/i);
@@ -124,12 +141,15 @@ describe("checkProposal", () => {
       line({ description: "  " }),
       line({ description: "x".repeat(301) }),
       line({ justification: "x".repeat(1001) }),
-      line({ quantityHundredths: -1 }),
-      line({ quantityHundredths: 100_000_001 }),
+      // fix round 1 (M2): the SQL money pattern too, so SQL never refuses an answer this check passed
+      line({ justification: "Each set costs €500." }),
+      line({ description: "Mileage at £40 a trip" }),
+      line({ quantityUnit: "trips at $ 5" }),
+      line({ justification: "A fee of 5usd per test." }),
       line({ description: "Kept: two trips to each site" }),
     ]);
     expect(lines.map((l) => l.description)).toEqual(["Kept: two trips to each site"]);
-    expect(dropped).toBe(12);
+    expect(dropped).toBe(14);
   });
 
   it("trims words and keeps a blank justification or unit as none", () => {

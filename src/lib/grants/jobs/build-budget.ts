@@ -17,7 +17,9 @@ import "server-only";
 // Every end tells the person who asked (grant_budget_proposal_save, grant_budget_proposal_end, or the job-failed trigger for a job that
 // fails before an end). Logs and codes carry no text.
 // shortcut: a request's runs are found by proposal and time (grant_writing_runs has no budget id); a run of a budget replaced while its
-// call was running can count for the new budget's request, which then ends without a call. Add the run's budget id if that ever matters.
+// call was running can count for the new budget's request, which then ends without a call. The Budget page offers no new budget while a
+// request is open (fix round 1, M1), so only a direct call of grant_budget_new during a running call reaches it. Add the run's budget id if
+// that ever matters.
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { neverOpened } from "@/lib/ai/statement";
 import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";

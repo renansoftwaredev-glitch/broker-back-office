@@ -82,6 +82,8 @@ const lineSchema = z.object({
   period: z.int().min(1).max(BUDGET_PERIODS_MAX),
   category: z.enum(BUDGET_CATEGORIES),
   description: requiredText("Say what the line pays for", LINE_DESCRIPTION_MAX),
+  // Task 15 fix round 1 (I2): what the quantity counts; a blank one is none (the line is replaced whole, so none clears it)
+  quantityUnit: z.string().trim().max(100, BUDGET_REFUSALS.quantityUnit!.words).nullable().optional().transform((u) => u || null),
   quantityHundredths: whole(QUANTITY_HUNDREDTHS_MAX), // 2.5 trips is 250, 25% effort is 25
   unitCostCents: whole(UNIT_COST_CENTS_MAX),
   fundingSource: z.enum(FUNDING_SOURCES),

@@ -24,5 +24,11 @@ export function sectionStatus(v: Version | undefined, { inputId, aiAllowed }: { 
   return { status, reason, flags, gap, locked, leftBehind };
 }
 
-/** Why AI-drafted text cannot stay: "AI-drafted text cannot be kept <for this funder | until the funder's AI rule is recorded>." */
+/** Task 15 fix round 1 (M7): names for a next step, "A, B and C", or the first three and the count of the rest ("A, B, C and 2 more"). */
+export function namedFew(names: readonly string[], shown = 3): string {
+  if (names.length > shown) return `${names.slice(0, shown).join(", ")} and ${names.length - shown} more`;
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** Why AI-drafted text cannot stay:"AI-drafted text cannot be kept <for this funder | until the funder's AI rule is recorded>." */
 export const aiTextKept = (rule: string) => (rule === "not_stated" ? "until the funder's AI rule is recorded" : "for this funder");

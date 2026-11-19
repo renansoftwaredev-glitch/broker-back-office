@@ -36,6 +36,7 @@ let staff: Credentials;
 let claude: AnthropicMock;
 let clientId = 0;
 let app = 0;
+let opportunity = 0;
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -95,12 +96,34 @@ async function work(page: Page) {
   throw new Error("the budget job did not end");
 }
 
+// An approved program-level allowed rule of the client's agency for the fixture grant, citing a notice of that grant with stored text (as the
+// integration tests write it). Written in the test, after the page is seen with no rule recorded (fix round 1, M5).
+function writeRule() {
+  sql(`do $$
+declare v_agency bigint; v_item bigint; v_version bigint; v_section bigint;
+begin
+  select agency_id into v_agency from public.clients where id = ${clientId};
+  insert into public.grant_knowledge_items (owner_agency_id, scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label,
+                                            data_origin, retrieved_from)
+  values (v_agency, 'program', ${opportunity}, 'notice', '${NOTICE}', 'https://www.example.org/budget-test/ai',
+          'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'tests') returning id into v_item;
+  insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  values (v_item, v_agency, repeat('e', 64), 'read', true, '{0}', 'tests', 'live') returning id into v_version;
+  insert into public.grant_knowledge_sections (version_id, item_id, owner_agency_id, section_no, heading, char_start, char_end, section_hash, text)
+  values (v_version, v_item, v_agency, 1, 'Use of AI', 0, 80, repeat('f', 64), '${QUOTE}') returning id into v_section;
+  update public.grant_knowledge_items set current_version_id = v_version where id = v_item;
+  insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, item_id, section_id, quote, source_url, approved_at)
+  values (${opportunity}, v_agency, 'allowed', v_item, v_section, '${QUOTE}', 'https://www.example.org/budget-test/ai', now());
+end $$`);
+}
+
 const line = (page: Page, description: string): Locator => page.getByRole("listitem").filter({ has: page.getByText(description, { exact: true }) });
 
-// Fills a line's amount by hand: its quantity and unit cost, the amount a staff entry.
-async function fill(page: Page, description: string, quantity: string, unitCost: string) {
+// Fills a line's amount by hand: its quantity and unit cost, the amount a staff entry; `unit` changes what the quantity counts (fix round 1, I2).
+async function fill(page: Page, description: string, quantity: string, unitCost: string, unit?: string) {
   const row = line(page, description);
   await row.locator("summary", { hasText: "Edit" }).click();
+  if (unit !== undefined) await row.getByLabel("Counted in").fill(unit);
   await row.getByLabel("Quantity").fill(quantity);
   await row.getByLabel("Unit cost, in dollars").fill(unitCost);
   await row.getByLabel("Where the amount comes from").selectOption("staff_entry");
@@ -128,22 +151,7 @@ test.describe.serial("grant writer budget", () => {
     app = found.id;
     superuser(`insert into public.grant_workspace_staff (client_id, workspace_id, user_id)
       select a.client_id, a.workspace_id, u.id from public.grant_applications a, auth.users u where a.id = ${app} and u.email = '${staffEmail}'`);
-    sql(`do $$
-declare v_agency bigint; v_item bigint; v_version bigint; v_section bigint;
-begin
-  select agency_id into v_agency from public.clients where id = ${clientId};
-  insert into public.grant_knowledge_items (owner_agency_id, scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label,
-                                            data_origin, retrieved_from)
-  values (v_agency, 'program', ${found.opportunity_id}, 'notice', '${NOTICE}', 'https://www.example.org/budget-test/ai',
-          'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'tests') returning id into v_item;
-  insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
-  values (v_item, v_agency, repeat('e', 64), 'read', true, '{0}', 'tests', 'live') returning id into v_version;
-  insert into public.grant_knowledge_sections (version_id, item_id, owner_agency_id, section_no, heading, char_start, char_end, section_hash, text)
-  values (v_version, v_item, v_agency, 1, 'Use of AI', 0, 80, repeat('f', 64), '${QUOTE}') returning id into v_section;
-  update public.grant_knowledge_items set current_version_id = v_version where id = v_item;
-  insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, item_id, section_id, quote, source_url, approved_at)
-  values (${found.opportunity_id}, v_agency, 'allowed', v_item, v_section, '${QUOTE}', 'https://www.example.org/budget-test/ai', now());
-end $$`);
+    opportunity = found.opportunity_id;
   });
   test.afterAll(async () => {
     await removeAll();
@@ -191,6 +199,14 @@ end $$`);
     await page.getByLabel("Budget periods").selectOption("1");
     await page.getByRole("button", { name: "Start the budget" }).click();
     await expect(page.getByRole("main")).toContainText("No budget lines yet.", { timeout: PAGE_LOAD_MS });
+    // fix round 1 (M5): no AI rule is recorded yet (not_stated), so no proposed structure is offered, and the page says why
+    await expect(page.getByRole("main")).toContainText("This funder's rule on AI-written text has not been recorded.");
+    await expect(page.getByRole("main")).not.toContainText("ask for a proposed structure");
+    await expect(page.getByRole("button", { name: "Ask for a proposed structure" })).toHaveCount(0);
+    await axe(page);
+    writeRule();
+    await page.reload();
+    await hydrated(page);
     await expect(page.getByRole("main")).toContainText("Add a line, or ask for a proposed structure.");
     await axe(page);
     await shots(page, "writing-budget-empty");
@@ -219,7 +235,8 @@ end $$`);
     // the amounts by hand; the request over the ceiling is refused at confirmation (GR108)
     await fill(page, ENGINEER, "12", "8000");
     await fill(page, SKIDS, "2", "250000");
-    await fill(page, VISITS, "4", "1500");
+    await fill(page, VISITS, "4", "1500", "round trips");
+    await expect(line(page, VISITS)).toContainText("4 round trips at $1,500.00"); // fix round 1 (I2): staff set what the quantity counts
     await expect(line(page, SKIDS)).toContainText("$500,000.00");
     const totals = page.getByRole("region", { name: "Totals" });
     await expect(totals).toContainText("$602,000.00");
@@ -260,6 +277,21 @@ end $$`);
     const picker = page.getByRole("dialog", { name: "Add a source to sentence 2" });
     await picker.getByLabel("Find a source").fill("skids");
     await expect(picker).toContainText(`Budget line: Equipment, period 1: ${SKIDS}`);
+    await axe(page);
+
+    // fix round 1 (M1): new research taken while a proposal of this budget is still open offers no new budget until the request ends
+    // (the states set as the database owner: the new research seeded and taken, and the request open)
+    seed();
+    sql(`do $$ begin
+  update public.grant_proposals p set input_id = i.id from public.grant_writer_inputs i
+  where p.application_id = ${app} and i.application_id = ${app} and i.superseded_at is null;
+  update public.grant_budgets b set proposal_requested_at = now(), proposal_requested_by = (select id from auth.users where email = '${staffEmail}')
+  from public.grant_proposals p where p.id = b.proposal_id and p.application_id = ${app} and b.current;
+end $$`);
+    await open(page, `${writing()}/budget`);
+    await expect(page.getByRole("main")).toContainText("This budget was built on earlier research.");
+    await expect(page.getByRole("main")).toContainText("A budget structure is being proposed.");
+    await expect(page.getByRole("button", { name: "Start a new budget" })).toHaveCount(0);
     await axe(page);
   });
 });
