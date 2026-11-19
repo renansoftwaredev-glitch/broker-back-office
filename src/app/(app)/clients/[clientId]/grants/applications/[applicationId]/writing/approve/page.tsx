@@ -111,8 +111,9 @@ export default async function ApprovePage({ params }: Props) {
   const released = steps.find((s) => s.n === 19)?.state === "done";
   const canSign = SIGNOFF_STAGES.has(app.stage) && !snapshot.outside && !released;
   // fix round 1 (M3): a step that something stops never makes its form the primary action; the guide's way past it is (`stopped`), else
-  // the current step's form, else Make a draft file (null)
-  const stopped = at?.blockedBy && at.action ? at : null;
+  // the current step's form, else Make a draft file (null). Task 25: step 20 is the normal wait after the release, said in the release
+  // section, never a stop
+  const stopped = at?.blockedBy && at.action && at.n !== 20 ? at : null;
   const primary = at?.blockedBy !== null ? null : at.n === 17 || at.n === 18 ? at.n : at.n === 19 && admin ? 19 : null;
 
   // the checks a client package of the current text would fail now (page counts are measured when it is made)
