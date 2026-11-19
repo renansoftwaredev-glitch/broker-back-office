@@ -12,6 +12,8 @@ export type Assessment = {
   match_points: number | null; match_possible: number | null; match_band: "strong" | "moderate" | "weak" | null; match_hidden_reason: "ineligible" | null;
   /** the eligibility decision the match was computed under: matchWords needs it for "Provisional" */
   match_decision: MatchInput["decision"];
+  /** before_profile: the count holds only facts and registrations (spec §11.2) */
+  package_scope: "before_profile" | "full";
   package_in_hand: number; package_total: number;
   research_confidence: ConfidenceLevel;
   components: Component[];
@@ -21,12 +23,15 @@ export type Assessment = {
 const TOTAL_POINTS = 100; // the fixed weights of spec §11.1 (P3-8)
 
 export function assess(input: { match: MatchInput; package: PackageInput; confidence: ConfidenceInput }): Assessment {
+  // either test-data flag means test data everywhere: no band, and the "Test data" label (read from research_confidence)
+  const testData = input.match.testData || input.confidence.testData;
   const m = matchScore(input.match);
   const p = packageCount(input.package);
   return {
-    match_points: m.points, match_possible: m.possible, match_band: m.band, match_hidden_reason: m.hiddenReason, match_decision: input.match.decision,
+    match_points: m.points, match_possible: m.possible, match_band: testData ? null : m.band, match_hidden_reason: m.hiddenReason, match_decision: input.match.decision,
+    package_scope: input.package.profileApproved ? "full" : "before_profile",
     package_in_hand: p.inHand, package_total: p.total,
-    research_confidence: researchConfidence(input.confidence).level,
+    research_confidence: researchConfidence({ ...input.confidence, testData }).level,
     components: m.components,
     engine_version: ASSESS_VERSION,
   };
@@ -41,7 +46,9 @@ export function matchWords(a: Assessment): string {
     .filter(Boolean).join(" ");
 }
 
-export const packageWords = (a: Assessment): string => `${a.package_in_hand} of ${a.package_total} in hand`;
+export const packageWords = (a: Assessment): string =>
+  `${a.package_in_hand} of ${a.package_total} in hand` +
+  (a.package_scope === "before_profile" ? ". Only customer facts and registrations count until the funder research is approved." : "");
 
 /** Highest match first; a row with no number next; ineligible rows always last. */
 export function compareByMatch(a: Pick<Assessment, "match_points" | "match_hidden_reason">, b: Pick<Assessment, "match_points" | "match_hidden_reason">): number {

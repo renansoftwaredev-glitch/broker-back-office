@@ -6,7 +6,7 @@ import {
 } from "@/lib/grants/assess";
 
 const base = (over: Partial<MatchInput> = {}): MatchInput => ({
-  decision: "eligible", testData: false, briefApproved: true, criteria: [], priorities: [],
+  decision: "eligible", testData: false, briefApproved: true, criteriaClear: true, criteria: [], priorities: [],
   awards: { m: 0, k: 0, likeCustomer: 0, p10Cents: null, p90Cents: null },
   grant: { floorCents: null, ceilingCents: null, locations: null, costSharing: null, requiredShareCents: null },
   customer: { desiredAmountCents: null, state: null, matchingFundsCents: null },
@@ -20,7 +20,7 @@ const cs = (costSharing: boolean | null, requiredShareCents: number | null, matc
 function assessOf(o: { points: number | null; possible: number | null; hiddenReason?: "ineligible" | null; decision?: MatchInput["decision"]; testData?: boolean }): Assessment {
   return {
     match_points: o.points, match_possible: o.possible, match_band: null, match_hidden_reason: o.hiddenReason ?? null,
-    match_decision: o.decision ?? "eligible", package_in_hand: 0, package_total: 0,
+    match_decision: o.decision ?? "eligible", package_scope: "full", package_in_hand: 0, package_total: 0,
     research_confidence: o.testData ? "test_data" : "high", components: [], engine_version: ASSESS_VERSION,
   };
 }
@@ -95,6 +95,31 @@ describe("components", () => {
     expect(comp(i, "purpose").points).toBe(22.5);
     const only = base({ criteria: [{ itemId: 2, points: 30, support: "supported" }, sub(21, "none"), sub(22, "none")] });
     expect(comp(only, "purpose")).toMatchObject({ points: 45, inputs: { criteriaPoints: 30 } });
+  });
+});
+
+describe("unclear criteria are not assessed", () => {
+  const UNCLEAR = "The scoring criteria could not be read clearly; check them on Funder research.";
+  const purposeOf = (i: MatchInput) => comp(i, "purpose");
+  it("criteriaClear false", () => {
+    const i = base({ criteriaClear: false, criteria: [{ itemId: 1, points: 10, support: "supported" }], priorities: [{ itemId: 9, support: "supported" }] });
+    expect(purposeOf(i)).toMatchObject({ assessed: false, points: null, possible: null, reason: UNCLEAR });
+  });
+  it("a sub-criterion whose parent is missing", () => {
+    const i = base({ criteria: [{ itemId: 21, points: 15, support: "supported", parentItemId: 2 }], priorities: [{ itemId: 9, support: "supported" }] });
+    expect(purposeOf(i)).toMatchObject({ assessed: false, points: null, possible: null, reason: UNCLEAR });
+  });
+  it("a parent without points whose sub-criteria have points", () => {
+    const i = base({ criteria: [{ itemId: 2, points: null, support: "supported" }, { itemId: 21, points: 15, support: "supported", parentItemId: 2 }] });
+    expect(purposeOf(i)).toMatchObject({ assessed: false, points: null, possible: null, reason: UNCLEAR });
+  });
+});
+
+describe("award size pattern wording", () => {
+  const i = (d: number) => base({ awards: { m: 10, k: 0, likeCustomer: 0, p10Cents: 100_000, p90Cents: 900_000 }, customer: { ...base().customer, desiredAmountCents: d } });
+  it("states the range in plain words, with no percentile", () => {
+    expect(comp(i(500_000), "award_size_pattern").reason).toBe("Most of the award records retrieved were between $1,000.00 and $9,000.00; the desired amount is inside that range.");
+    expect(comp(i(50), "award_size_pattern").reason).toBe("Most of the award records retrieved were between $1,000.00 and $9,000.00; the desired amount is outside that range.");
   });
 });
 
@@ -210,24 +235,63 @@ describe("assess and words", () => {
     });
     expect(a).toMatchObject({ match_points: 45, match_possible: 45, package_in_hand: 1, package_total: 1, research_confidence: "high", engine_version: "grants-assess-1" });
   });
-  it("no percentage, chance or odds in any output", () => {
+  it("package scope shows in the words", () => {
+    const pk = (profileApproved: boolean) => ({ groups: [{ key: "facts" as const, items: [{ label: "x", inHand: true, href: "/x" }] }], byHand: [], profileApproved });
+    const before = assess({ match: base(), package: pk(false), confidence: conf });
+    expect(before.package_scope).toBe("before_profile");
+    expect(packageWords(before)).toBe("1 of 1 in hand. Only customer facts and registrations count until the funder research is approved.");
+    const full = assess({ match: base(), package: pk(true), confidence: conf });
+    expect(full.package_scope).toBe("full");
+    expect(packageWords(full)).toBe("1 of 1 in hand");
+  });
+  it("no band when either test-data flag is set, even if the flags disagree", () => {
+    const m = base({ criteria: [{ itemId: 1, points: 10, support: "supported" }], grant: { ...base().grant, costSharing: false, locations: ["TX"] }, customer: { ...base().customer, state: "TX" } });
+    const pk = { groups: [], byHand: [], profileApproved: true };
+    expect(assess({ match: m, package: pk, confidence: conf }).match_band).toBe("strong");
+    const a = assess({ match: { ...m, testData: true }, package: pk, confidence: conf });
+    expect(a.match_band).toBeNull();
+    expect(matchWords(a)).toContain("Test data");
+    const c = assess({ match: m, package: pk, confidence: { ...conf, testData: true } });
+    expect(c.match_band).toBeNull();
+    expect(matchWords(c)).toContain("Test data");
+  });
+  it("no percentage, chance or odds in any reason, assessed or not", () => {
+    const awardsOk = { m: 60, k: 40, likeCustomer: 12, p10Cents: 100, p90Cents: 900 };
+    const g = base().grant;
+    const cases: MatchInput[] = [
+      base(), base({ decision: "ineligible" }), base({ briefApproved: false }), base({ criteriaClear: false }),
+      base({ criteria: [{ itemId: 1, points: 3, support: "partial" }], priorities: [{ itemId: 2, support: "none" }] }),
+      base({ criteria: [{ itemId: 21, points: 3, support: "none", parentItemId: 2 }] }),
+      base({ testData: true, decision: "needs_verification" }),
+      ...[12, 4, 1].map((likeCustomer) => base({ awards: { ...awardsOk, likeCustomer } })),
+      base({ awards: { ...awardsOk, k: 5 } }), base({ awards: { ...awardsOk, m: 5, p10Cents: null, p90Cents: null } }),
+      ...[500, 50_000].flatMap((d) => [
+        base({ awards: awardsOk, grant: { ...g, floorCents: 100, ceilingCents: 900, locations: ["TX"], costSharing: true, requiredShareCents: 5 }, customer: { desiredAmountCents: d, state: "TX", matchingFundsCents: 9 } }),
+        base({ awards: awardsOk, grant: { ...g, floorCents: 100, locations: ["TX"], costSharing: true, requiredShareCents: 5 }, customer: { desiredAmountCents: d, state: "NY", matchingFundsCents: 1 } }),
+        base({ awards: awardsOk, grant: { ...g, costSharing: false, locations: ["TX"] }, customer: { desiredAmountCents: null, state: null, matchingFundsCents: null } }),
+      ]),
+      base({ grant: { ...g, costSharing: true } }),
+    ];
     const bad = { ...conf, documentsRead: 0, unverified: true, reviewApproved: false, profileApproved: false, sourcePastFreshness: true,
       criteriaPresent: false, awardDataPresent: false, sectionsRead: 0, sectionsTotal: 2, droppedShare: 0.5 };
-    const cases: MatchInput[] = [
-      base(), base({ decision: "ineligible" }), base({ decision: "needs_verification", criteria: [{ itemId: 1, points: 3, support: "partial" }] }),
-      base({ testData: true, awards: { m: 60, k: 40, likeCustomer: 12, p10Cents: 1, p90Cents: 9 } }), base({ briefApproved: false }),
-      base({ grant: { ...base().grant, costSharing: true, requiredShareCents: 5, locations: ["TX"] }, customer: { desiredAmountCents: 5, state: "NY", matchingFundsCents: 1 } }),
-    ];
     const strings: string[] = [];
     for (const m of cases) {
-      const a = assess({
-        match: m, package: { groups: [{ key: "facts", items: [{ label: "x", inHand: false, href: "/x" }] }], byHand: ["y"], profileApproved: false },
-        confidence: { ...bad, testData: m.testData },
-      });
-      strings.push(matchWords(a), packageWords(a), ...a.components.map((c) => c.reason));
+      for (const profileApproved of [true, false]) {
+        const a = assess({ match: m, package: { groups: [{ key: "facts", items: [{ label: "x", inHand: false, href: "/x" }] }], byHand: ["y"], profileApproved }, confidence: { ...bad, testData: m.testData } });
+        strings.push(matchWords(a), packageWords(a));
+      }
       for (const r of researchConfidence({ ...bad, testData: m.testData }).reasons) strings.push(r.text, r.fix);
     }
-    expect(strings.length).toBeGreaterThan(10);
-    for (const s of strings) expect(s).not.toMatch(/%|percent|chance|odds|winning|winners|successful proposal/i);
+    for (const lv of [{ ...conf, droppedShare: 0.5 }, { ...conf, reviewApproved: false }, { ...conf, documentsRead: 0 }, { ...conf, criteriaPresent: false }]) {
+      for (const r of researchConfidence(lv).reasons) strings.push(r.text, r.fix);
+    }
+    // every component is reached both assessed and not assessed, and every award-size-pattern wording is produced
+    const all = cases.flatMap((m) => matchScore(m).components);
+    for (const key of ["purpose", "recipient_pattern", "award_size_stated", "award_size_pattern", "place", "cost_share"] as const) {
+      expect(all.some((c) => c.key === key && c.assessed), `${key} assessed`).toBe(true);
+      expect(all.some((c) => c.key === key && !c.assessed), `${key} not assessed`).toBe(true);
+    }
+    expect(new Set(all.filter((c) => c.key === "award_size_pattern").map((c) => c.reason)).size).toBeGreaterThanOrEqual(3);
+    for (const s of [...strings, ...all.map((c) => c.reason)]) expect(s).not.toMatch(/%|percent|chance|odds|winning|winners|successful proposal/i);
   });
 });

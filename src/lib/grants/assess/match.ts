@@ -1,5 +1,6 @@
 import type { RecipientClass } from "@/lib/grants/awards/normalized";
 import type { EntityType } from "@/lib/grants/facts";
+import { formatMoney } from "@/lib/money";
 
 // Grant Match (spec §11.1). Pure: points out of the points that could be assessed, never a percentage.
 
@@ -27,6 +28,8 @@ export type MatchInput = {
   decision: "eligible" | "ineligible" | "needs_verification";
   testData: boolean;
   briefApproved: boolean;
+  /** false when the stored criteria structure could not be read clearly (the quote-based rules of criteriaPoints) */
+  criteriaClear: boolean;
   /** `parentItemId` set: a sub-criterion, counted only through its parent (never twice). */
   criteria: { itemId: number; points: number | null; support: Support; parentItemId?: number | null }[];
   priorities: { itemId: number; support: Support }[];
@@ -59,6 +62,11 @@ function share(items: { weight: number | null; support: Support }[]): number {
 
 function purpose(i: MatchInput): Component {
   if (!i.briefApproved) return notAssessed("purpose", "Draft: not yet checked by a person");
+  const ids = new Set(i.criteria.map((c) => c.itemId));
+  const unclear = !i.criteriaClear
+    || i.criteria.some((c) => c.parentItemId != null && !ids.has(c.parentItemId)) // a sub-criterion whose parent is missing
+    || i.criteria.some((p) => p.points === null && i.criteria.some((c) => c.parentItemId === p.itemId && c.points !== null)); // a parent without points over sub-criteria with points
+  if (unclear) return notAssessed("purpose", "The scoring criteria could not be read clearly; check them on Funder research.");
   // a sub-criterion counts only through its parent (T20, T24): two 15-point parts of a 30-point criterion stay 30
   const top = i.criteria.filter((c) => c.parentItemId == null);
   const groups: { part: "criteria" | "priorities"; share: number; max: number }[] = [];
@@ -100,7 +108,7 @@ function awardSize(i: MatchInput): Component[] {
     if (d === null) return notAssessed("award_size_pattern", "Not assessed: the customer's desired amount is not confirmed.", inputs);
     const inside = d >= p10 && d <= p90;
     return scored("award_size_pattern", inside ? WEIGHT.sizePattern : 0, WEIGHT.sizePattern,
-      inside ? "The desired amount is inside the 10th to 90th percentile of award records retrieved." : "The desired amount is outside the 10th to 90th percentile of award records retrieved.", inputs);
+      `Most of the award records retrieved were between ${formatMoney(p10)} and ${formatMoney(p90)}; the desired amount is ${inside ? "inside" : "outside"} that range.`, inputs);
   };
   return [stated(), pattern()];
 }
