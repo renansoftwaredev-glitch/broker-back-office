@@ -503,7 +503,10 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(cards).toHaveCount(6); // F2-B: the fee agreement too
     await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
     await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
-    await expect(cards.filter({ hasText: "Identity numbers (secure)" })).toContainText("Not asked yet · the application's link in Apply asks for them"); // F2-H
+    // F2-H; F2-L (C588 (b)): the card's exact title, as hasText's substring match would also take "Your identity numbers (secure)"
+    const numbers = cards.filter({ has: page.getByRole("heading", { level: 3, name: "Identity numbers (secure)", exact: true }) });
+    await expect(numbers).toHaveCount(1);
+    await expect(numbers).toContainText("Not asked yet · the application's link in Apply asks for them");
     await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
     await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
     await band.getByRole("button", { name: "Ask Dana for these 2 items" }).click();
