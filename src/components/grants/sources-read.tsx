@@ -48,9 +48,12 @@ function Source({ s, day, unread }: { s: ResearchSource; day: (iso: string) => s
 
 // "Sources read" on the Funder research page (spec §16.1; F4): the grant's own official documents first, then its funders', each with its
 // licence, whether and when it was retrieved (or why the last fetch failed) and its official page. Its text is never shown here. Task 26
-// (T24-d): once research is built (`readVersionIds`, the versions it read), a funder document whose current version it has not read says so.
+// (T24-d; fix round 1): once research is built (`readVersionIds`, the versions it read), a document whose current version it has not read says
+// so, the grant's own as well as the funder's.
 export function SourcesRead({ sources, timeZone, readVersionIds = null }: { sources: readonly ResearchSource[]; timeZone: string; readVersionIds?: readonly number[] | null }) {
   const day = (iso: string) => dayIn(iso, timeZone);
+  // a document with a version the research has not read; one never fetched has none, and says Not fetched yet instead
+  const unread = (s: ResearchSource) => readVersionIds !== null && s.currentVersionId !== null && !readVersionIds.includes(s.currentVersionId);
   const own = sources.filter((s) => !s.funderLevel);
   const funders = sources.filter((s) => s.funderLevel);
   return (
@@ -60,9 +63,8 @@ export function SourcesRead({ sources, timeZone, readVersionIds = null }: { sour
         <p className="text-sm text-muted-foreground">No official document is recorded for this grant yet. Choose Research this funder to fetch them.</p>
       ) : (
         <>
-          <Sources title="This grant's documents" list={own} day={day} unread={() => false} />
-          <Sources title="The funder's documents for all its grants" list={funders} day={day}
-            unread={(s) => readVersionIds !== null && s.currentVersionId !== null && !readVersionIds.includes(s.currentVersionId)} />
+          <Sources title="This grant's documents" list={own} day={day} unread={unread} />
+          <Sources title="The funder's documents for all its grants" list={funders} day={day} unread={unread} />
         </>
       )}
     </>

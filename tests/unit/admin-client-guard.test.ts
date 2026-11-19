@@ -164,9 +164,9 @@ const ALLOWED = [
   "src/lib/grants/detail-fetch.ts",
   // Phase 3 Task 26 (spec §6.7, §15.1, §16.2): the Funder research page reads the client and the grant with the member's own session first
   // (getClient, loadResearchPage: row-level security); only then does loadResearchProgress use the service role, for that grant's research
-  // versions and their sections' stored answers (the research cache, service role only), the extract runs of those sections, this client's
-  // runs on the grant (paused at the limit), and, for owners and admins, the next batch's reserve; it writes nothing. Pinned in
-  // GRANT_WORKER_DIRECT_CALLS
+  // versions and their sections' stored answers (the research cache, service role only), the extract runs of those sections (any client's),
+  // this client's runs on the grant (paused at the limit), and, for owners and admins, the whole run's calls not in the cache; it writes
+  // nothing. Each use pinned in GRANT_WORKER_DIRECT_CALLS (fix round 1, I-1)
   "src/lib/grants/progress.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
@@ -584,17 +584,17 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/extract-section.ts: handed to put", // the same write tried once more (fix round 1, M-3)
   "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached when its run could not be recorded
   "src/lib/grants/jobs/extract-section.ts: handed to queueExtractBatch", // the next batch
-  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the reserve (sectionsReserve)
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the calls not in the cache (sectionsCalls)
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the batch check (afterSection)
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // sectionOutputs
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's cache
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's new answer
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the support step's cache
-  "src/lib/grants/jobs/extract-section.ts: handed to sectionsReserve", // queueExtractBatch's reserve
-  "src/lib/grants/jobs/extract-section.ts: handed to sectionsReserve", // Task 26: a batch's reserve for Research this funder's figure (nextBatchReserve)
+  "src/lib/grants/jobs/extract-section.ts: handed to sectionsCalls", // queueExtractBatch's reserve
+  "src/lib/grants/jobs/extract-section.ts: handed to sectionsCalls", // Task 26: a run's calls not in the cache, for Research this funder's figure (versionCalls)
   "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // queueExtractBatch
   "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // the job
-  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // Task 26: nextBatchReserve
+  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // Task 26: versionCalls
   "src/lib/grants/jobs/extract-section.ts: rpc grant_job_finish", // the job's own end, before the batch check (endFailed)
   "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_get",
   "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_put",
@@ -721,7 +721,15 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
-  "src/lib/grants/progress.ts: createAdminSupabase() in VariableDeclaration", // Task 26: the Funder research page's progress (loadResearchProgress)
+  // Task 26 (fix round 1, I-1): the Funder research page's progress (loadResearchProgress), after the member's own session read the client and
+  // the grant; it writes nothing
+  "src/lib/grants/progress.ts: from grant_knowledge_items", // the grant's own documents with a read version, for the documents not read yet in the figure
+  "src/lib/grants/progress.ts: from grant_research_runs", // the last extract run of each research section, any client's (the shared sections' "Could not read this section")
+  "src/lib/grants/progress.ts: from grant_research_runs", // this client's newest answered or capped run on the grant (paused at the limit)
+  "src/lib/grants/progress.ts: handed to researchVersions", // the versions the grant's research reads (shared, or the grant's own agency's)
+  "src/lib/grants/progress.ts: handed to sectionOutputs", // each section's stored answers (the research cache): sections read
+  "src/lib/grants/progress.ts: handed to versionCalls", // owners and admins only: every call of the run not in the cache, for the figure
+  "src/lib/grants/progress.ts: handed to versionContext", // each version's readable sections
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)

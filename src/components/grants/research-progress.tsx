@@ -30,6 +30,13 @@ export function researchState(s: { profile: boolean; approved: boolean; saved: b
     : { primary: "approve", status, next: "Next: approve the research. Approving drafts this grant's eligibility rules for the requirement review." };
 }
 
+/**
+ * Fix round 1 (I-2, ruling T26-b): whether the page has nothing to say but "No research yet.": no research version, no award record, and no
+ * stop at the limit, document that could not be read, or document being read. Otherwise the research status shows instead.
+ */
+export const nothingToReport = (s: { versions: number; awards: number; paused: boolean; unreadable: number; documents: number }): boolean =>
+  s.versions === 0 && s.awards === 0 && !s.paused && s.unreadable === 0 && s.documents === 0;
+
 /** Spec §16.2's line, in words that fit the number; none for none. */
 export const removedWords = (n: number): string | null =>
   n === 0 ? null : n === 1 ? "1 statement was removed because it could not be traced to a source." : `${n} statements were removed because they could not be traced to a source.`;

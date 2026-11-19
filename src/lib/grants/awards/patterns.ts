@@ -20,6 +20,17 @@ export type PatternValue = {
 };
 export type ComputedPattern = { value: PatternValue; award_ids: number[]; text: string };
 
+/**
+ * Task 26 fix round 1 (I-4, spec §8.3.5): whether Refresh analysis has anything new to compute. A version's patterns are computed over the
+ * whole linked set, so it is offered when the award records linked now are not the set behind them (one linked or unlinked since); a re-read
+ * of the same records (a new retrieval date) offers nothing. With no pattern in the version, only once the linked records are enough for one.
+ */
+export function refreshOffered(linked: readonly number[], patternAwardIds: readonly (readonly number[])[]): boolean {
+  if (patternAwardIds.length === 0) return linked.length >= PATTERN_MIN_AWARDS;
+  const behind = new Set(patternAwardIds.flat());
+  return behind.size !== new Set(linked).size || linked.some((id) => !behind.has(id));
+}
+
 // A count is a number of rows: never below 0, never above m (amount_range's numbers are cents and may be negative).
 const Kind = z.object({ n: z.number().int().min(0), numbers: z.record(z.string(), z.number().int()) });
 const Answer = z

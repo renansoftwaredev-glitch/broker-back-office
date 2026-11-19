@@ -6,7 +6,7 @@ import { allRows, one, row, rows } from "@/lib/data/load";
 import { AI_MODELS, GRANT_RESEARCH_MAX_TOKENS } from "@/lib/ai/step";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
-import { computePatterns } from "./awards/patterns";
+import { computePatterns, refreshOffered } from "./awards/patterns";
 import { chunked } from "./bulk";
 import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
@@ -889,12 +889,14 @@ export type ProfileItemView = {
   m: number | null; // a pattern: the award records it was computed over
   documentId: number | null; // the official document its quote is from
 };
+/** Fix round 1 (I-5, spec §6.1 S5): a decision-gating statement the support check answered no or unclear on, kept for staff to check. */
+export type UnclearItemView = { part: ProfilePart; text: string; quote: string; title: string | null; url: string | null; page: number | null };
 export type ProfileView = Awaited<ReturnType<typeof loadProfileView>>;
 
-const PROFILE_COLUMNS = "id, version, inputs_hash, sections_read, sections_total, dropped_unsupported, as_of, built_at, data_origin, source_version_ids, prompt_versions";
+const PROFILE_COLUMNS = "id, version, inputs_hash, sections_read, sections_total, dropped_unsupported, as_of, built_at, data_origin, source_version_ids, prompt_versions, unclear_items";
 const REVIEW_COLUMNS = "inputs_hash, removed_item_ids, removed_notes, licence_checked, reviewed_by, reviewed_at, approved_by, approved_at, changed_at";
 const CITED_COLUMNS =
-  "id, char_start, text, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(id, title, source_url, doc_type, scope, last_checked_at, last_check_code)";
+  "id, char_start, page_from, text, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(id, title, source_url, doc_type, scope, last_checked_at, last_check_code)";
 const DAY_MS = 86_400_000;
 
 // The later of the version's retrieval and a check since that found it unchanged: when the official page last said this.
@@ -909,7 +911,8 @@ const confirmedAt = (retrievedAt: string | null, item: { last_checked_at: string
  * text still holds the quote (citationHolds; otherwise no citation, marked stale), and whether that document is past its freshness window (a
  * grant the client has an open application on is pursued); each analysis with the words of what it builds on; the statements the agency
  * removed, with why; its review (saved, ticked, approved, changed since saved); the funder's own sentence on AI-written text when the research
- * found one; and whether award records were retrieved after the day of the profile's award numbers (Refresh analysis, spec §8.3.5).
+ * found one; and whether award records were linked or unlinked since the version's patterns were computed (Refresh analysis, spec §8.3.5;
+ * fix round 1, I-4: refreshOffered, never a retrieval date). Fix round 1 (I-5): the gating statements the support check did not confirm.
  */
 export async function loadProfileView(supabase: Supabase, clientId: number, opportunityId: number, now = new Date()) {
   const client = row(await supabase.from("clients").select("agency_id").eq("id", clientId).maybeSingle(), "load the client");
@@ -920,8 +923,8 @@ export async function loadProfileView(supabase: Supabase, clientId: number, oppo
   if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
   if (built.error) throw new Error(`Could not count the grant's research (database error ${built.error.code ?? "unknown"})`);
   const none = {
-    versions: built.count ?? 0, profile: null, published: [], patterns: [], analysis: [], removed: [], review: null, approved: false, aiRuleQuote: null, newerAwards: false,
-    refreshMicrocents: 0,
+    versions: built.count ?? 0, profile: null, published: [], patterns: [], analysis: [], unclear: [], removed: [], review: null, approved: false, aiRuleQuote: null,
+    newerAwards: false, refreshMicrocents: 0,
   };
   if (!client || !currentId) return none;
   const profile = row(await supabase.from("grant_funder_profiles").select(PROFILE_COLUMNS).eq("id", currentId).maybeSingle(), "load the research");
@@ -933,20 +936,14 @@ export async function loadProfileView(supabase: Supabase, clientId: number, oppo
       .then((r) => row(r, "load the research's review")),
     supabase.from("grant_applications").select("stage").eq("opportunity_id", opportunityId).eq("client_id", clientId).then((r) => rows(r, "load the grant's applications")),
   ]);
-  const sectionIds = [...new Set(items.flatMap((i) => (i.section_id === null ? [] : [i.section_id])))];
-  const [sections, removedRows, newerAwards] = await Promise.all([
+  const unclearRows = (Array.isArray(profile.unclear_items) ? profile.unclear_items : []) as { part: ProfilePart; text: string; quote: string; section_id: number }[];
+  const sectionIds = [...new Set([...items.flatMap((i) => (i.section_id === null ? [] : [i.section_id])), ...unclearRows.map((u) => u.section_id)])];
+  const [sections, removedRows, linked] = await Promise.all([
     Promise.all(chunked(sectionIds).map((part) => supabase.from("grant_knowledge_sections").select(CITED_COLUMNS).in("id", part).then((r) => rows(r, "load the cited sections"))))
       .then((r) => r.flat()),
     Promise.all(chunked(review?.removed_item_ids ?? []).map((part) => supabase.from("grant_profile_items").select("id, text").in("id", part).then((r) => rows(r, "load the removed statements"))))
       .then((r) => r.flat()),
-    profile.as_of
-      ? supabase.from("grant_awards").select("id, grant_award_links!inner(opportunity_id)", { count: "exact", head: true }).eq("grant_award_links.opportunity_id", opportunityId)
-          .gte("retrieved_at", new Date(Date.parse(profile.as_of) + DAY_MS).toISOString())
-          .then((r) => {
-            if (r.error) throw new Error(`Could not count the newer award records (database error ${r.error.code ?? "unknown"})`);
-            return (r.count ?? 0) > 0;
-          })
-      : false,
+    allRows((from, to) => supabase.from("grant_award_links").select("award_id").eq("opportunity_id", opportunityId).order("award_id").range(from, to), "load the linked award records"),
   ]);
   const pursued = applications.some((a) => !CLOSED_STAGES.has(a.stage));
   const cited = new Map(sections.map((s) => [s.id, s]));
@@ -995,8 +992,13 @@ export async function loadProfileView(supabase: Supabase, clientId: number, oppo
       changed: review.changed_at !== null && (review.reviewed_at === null || review.changed_at > review.reviewed_at),
     },
     approved,
+    unclear: unclearRows.map((u): UnclearItemView => {
+      const s = cited.get(u.section_id);
+      const doc = one(s?.item);
+      return { part: u.part, text: u.text, quote: u.quote, title: doc?.title ?? null, url: doc?.source_url ?? null, page: s?.page_from ?? null };
+    }),
     aiRuleQuote: rule?.documentId ? { documentId: rule.documentId, quote: rule.citation!.quote } : null,
-    newerAwards,
+    newerAwards: refreshOffered(linked.map((l) => l.award_id), items.filter((i) => i.claim_type === "historical_pattern").map((i) => i.award_ids)),
     // Refresh analysis's most (Task 26 carry 6): one analysis call over these statements and patterns
     // shortcut: the refreshed patterns are counted at this version's length; a sync that linked many more records writes a few more characters
     refreshMicrocents: worstCaseMicrocents({

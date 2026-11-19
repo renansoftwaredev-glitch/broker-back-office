@@ -1,7 +1,15 @@
 // Phase 3 Task 26 (spec §8.3, §15.1, §15.2, §16.2): the Funder research page's states. One primary action per state ("Research this funder",
 // then "Save review", then "Approve research"), each with one plain next step, and the removed-statements line.
 import { expect, test } from "vitest";
-import { removedWords, researchState } from "@/components/grants/research-progress";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { vi } from "vitest";
+
+vi.mock("@/lib/actions/grant-research", () => ({ removeProfileItem: vi.fn(), saveProfileReview: vi.fn(), approveProfileReview: vi.fn(), addProfileItem: vi.fn() }));
+
+import { PublishedSection } from "@/components/grants/profile-items";
+import { nothingToReport, removedWords, researchState } from "@/components/grants/research-progress";
+import { TestDataNote } from "@/components/grants/test-data-note";
 
 const draft = { profile: true, approved: false, saved: false, changed: false };
 
@@ -45,4 +53,34 @@ test("the removed-statements line counts in words that fit the number, and says 
   expect(removedWords(0)).toBeNull();
   expect(removedWords(1)).toBe("1 statement was removed because it could not be traced to a source.");
   expect(removedWords(3)).toBe("3 statements were removed because they could not be traced to a source.");
+});
+
+// Fix round 1 (I-2, ruling T26-b): "No research yet." never stands in for the research status while the status has something to say: a stop at
+// the monthly limit, a document that could not be read, or documents being read.
+test("No research yet only when there is no research, no award record and nothing to report", () => {
+  const quiet = { versions: 0, awards: 0, paused: false, unreadable: 0, documents: 0 };
+  expect(nothingToReport(quiet)).toBe(true);
+  for (const change of [{ versions: 1 }, { awards: 2 }, { paused: true }, { unreadable: 1 }, { documents: 1 }]) expect(nothingToReport({ ...quiet, ...change }), JSON.stringify(change)).toBe(false);
+});
+
+// Fix round 1 (I-5, spec §6.1 S5): a gating statement the support check did not confirm is listed for staff under its part, with its quote, and a
+// gating part that has only such statements shows them, never a blank
+test("What the funder published lists the statements the support check did not confirm, under their part", () => {
+  const markup = renderToStaticMarkup(createElement(PublishedSection, {
+    items: [], clientId: 1, timeZone: "UTC", add: null,
+    unclear: [{ part: "submission_rule", text: "The narrative is at most 10 pages.", quote: "The narrative is at most 10 pages.", title: "NOFO", url: "https://www.grants.gov/n.pdf", page: 2 }],
+  }));
+  expect(markup).toContain("Submission rules");
+  expect(markup).toContain("The narrative is at most 10 pages.");
+  expect(markup).toContain("Not confirmed by the support check");
+  expect(markup).toContain("“The narrative is at most 10 pages.”");
+  expect(markup).toContain("Page 2");
+});
+
+// Fix round 1 (I-6, F4): research built from test documents or by a test model is marked, as test grants are
+test("research that is not live carries the test data note; live research none", () => {
+  const markup = renderToStaticMarkup(createElement(TestDataNote, { dataOrigin: "simulated", source: "", research: true }));
+  expect(markup).toContain('role="note"');
+  expect(markup).toContain("This research was built in a test, not from live sources. It is never used for client work.");
+  expect(renderToStaticMarkup(createElement(TestDataNote, { dataOrigin: "live", source: "", research: true }))).toBe("");
 });

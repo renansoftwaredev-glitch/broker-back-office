@@ -57,6 +57,7 @@ const NEW_AWARD = "e2e-research-new-1";
 const ANSWERS = JSON.parse(readFileSync("tests/fixtures/grants/ai/e2e-research-answers.json", "utf8")) as {
   extract: Record<string, unknown[]>;
   infer: { claim_type: string; part: string; text: string; builds_on: string; confidence: string }[];
+  unclear: string[]; // the claims the support check answers unclear (fix round 1, I-5)
 };
 const PARTIAL_CRITERIA = "No scoring criteria found in the sections read so far (6 of 8).";
 const NO_CRITERIA = "This funder publishes no scoring criteria in the documents we read. We do not guess them.";
@@ -132,7 +133,10 @@ function answer(body: Record<string, unknown>) {
     });
     return message(body, JSON.stringify({ items }));
   }
-  if (content.includes("Claims to check:")) return message(body, JSON.stringify({ answers: [...content.matchAll(/^\[(\d+)\] claim:/gm)].map((m) => ({ index: Number(m[1]), answer: "yes" })) }));
+  if (content.includes("Claims to check:")) {
+    const answers = [...content.matchAll(/^\[(\d+)\] claim: ([^\n]*)/gm)].map((m) => ({ index: Number(m[1]), answer: ANSWERS.unclear.includes(m[2]!) ? "unclear" : "yes" }));
+    return message(body, JSON.stringify({ answers }));
+  }
   const heading = Object.keys(ANSWERS.extract).find((h) => content.includes(`Section: ${h}`));
   if (heading && failing.has(heading)) return message(body, "This section could not be read.");
   return message(body, JSON.stringify({ items: heading ? ANSWERS.extract[heading] : [] }));
@@ -230,6 +234,7 @@ test.describe.serial("grant funder research", () => {
     superuser(`update grant_sources s set (${SOURCE_STATE}) = (select ${SOURCE_STATE} from jsonb_populate_record(null::grant_sources, ${sql(usaBefore)}))
                where s.key = 'usaspending'`);
     superuser(`update grant_award_listings set detail_done_at = '${SEEDED_DAY}' where listing = '47.084' and data_origin = 'fixture'`);
+    superuser(`update public.grant_awards set retrieved_at = '${SEEDED_DAY}' where source_id like 'fixture-award-%' and data_origin = 'fixture'`);
     superuser(`update private.platform_settings set own_agency_id = ${platformBefore ?? "null"}`);
     await removeAll();
     for (const email of [s1Email, ownerEmail]) await deleteUserByEmail(email);
@@ -513,6 +518,15 @@ test.describe.serial("grant funder research", () => {
     await expect(ownerStatus.getByRole("link", { name: "Raise limit" })).toHaveAttribute("href", `/clients/${clientId}/settings/connections`);
     await axe(page);
     await shots(page, "research-paused");
+
+    // fix round 1 (I-2): on a grant with no award record and nothing read, the stop at the limit shows too; "No research yet." never hides it
+    superuser(`select public.grant_research_run_add(${sql({ client_id: clientId, workflow: "source_extract", step: "extract", prompt_version: "e2e", opportunity_id: noneId,
+      cost_microcents: 0, outcome: "cap_reached", error_code: "cap_reached" })})`); // the stop a first batch over the limit records (queueExtractBatch)
+    await open(page, research(noneId));
+    await expect(page.locator("[data-slot=empty-state]")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Research status" }).getByRole("note")).toHaveText(
+      "Research paused at this client account's monthly AI limit. Raise the limit, then start the research again. Raise limit");
+    await axe(page);
     await page.context().close();
   });
 
@@ -552,6 +566,16 @@ test.describe.serial("grant funder research", () => {
     }
     await expect(said.first().locator("blockquote")).toHaveText("“Counties, cities and tribes may apply.”");
     await expect(published.getByRole("list", { name: "What these documents do not say" })).toContainText(PARTIAL_CRITERIA); // carry 3
+    // fix round 1 (I-5): the page limit the support check answered unclear on is listed under its part, with its quote, never left blank
+    const unclear = published.getByRole("list", { name: "Submission rules" }).getByRole("listitem");
+    await expect(unclear).toHaveCount(1);
+    await expect(unclear).toContainText("The narrative is at most 10 pages.");
+    await expect(unclear.getByRole("button", { name: "Not confirmed by the support check" })).toBeVisible();
+    await expect(unclear.locator("blockquote")).toHaveText("“The narrative is at most 10 pages.”");
+    await expect(unclear.getByRole("link", { name: NOFO })).toHaveAttribute("href", ATTACHMENT);
+    await expect(published.getByRole("list", { name: "What these documents do not say" })).not.toContainText("Submission rules");
+    // fix round 1 (I-6, F4): research built by the stand-in is test data, and says so
+    await expect(page.getByRole("note").filter({ hasText: "Test data: not real funder research." })).toBeVisible();
     await expect(published).not.toContainText("40 points");
     // what the award records show: computed by code over every linked record
     const patterns = page.getByRole("region", { name: "What the award records show" });
@@ -673,6 +697,16 @@ test.describe.serial("grant funder research", () => {
   });
 
   test("award records retrieved after the research's numbers offer Refresh analysis, which asks a yes and queues a new version", async ({ page }) => {
+    // fix round 1 (I-4): a sync that reads the same records again (a new retrieval date, as grant_award_upsert writes it) offers nothing
+    superuser("update public.grant_awards set retrieved_at = now() where source_id like 'fixture-award-%' and data_origin = 'fixture'");
+    try {
+      await loginWithMfa(page, owner);
+      await open(page, research(grantId));
+      await expect(page.getByRole("region", { name: "What the award records show" })).toContainText("Award numbers as of");
+      await expect(page.getByRole("button", { name: "Refresh analysis" })).toHaveCount(0);
+    } finally {
+      superuser(`update public.grant_awards set retrieved_at = '${SEEDED_DAY}' where source_id like 'fixture-award-%' and data_origin = 'fixture'`);
+    }
     superuser(`do $$ begin perform set_config('app.grants_seed', 'on', true);
       perform public.grant_award_upsert(${sql({ source_id: NEW_AWARD, award_number: "E2E-NEW-AWD-1", awarding_agency: FUNDER, assistance_listings: ["47.084"],
         recipient_name: "TEST DATA: New recipient", recipient_state: "TX", title: "TEST DATA: New project", amount_obligated_cents: 9_000_000, fiscal_year: 2026, award_type: "04",
@@ -681,10 +715,9 @@ test.describe.serial("grant funder research", () => {
     end $$`);
     // linked as the 30-day award sync links a record it reads (grant_award_listing_done); the sync recomputes no profile (spec §8.3.5)
     superuser(`insert into public.grant_award_links (award_id, opportunity_id, match_level) select id, ${grantId}, 'exact' from public.grant_awards where source_id = '${NEW_AWARD}'`);
-    await loginWithMfa(page, owner);
     await open(page, research(grantId));
     const patterns = page.getByRole("region", { name: "What the award records show" });
-    await expect(patterns).toContainText("Award records were retrieved after these numbers.");
+    await expect(patterns).toContainText("The award records linked to this grant changed since these numbers were computed.");
     await patterns.getByRole("button", { name: "Refresh analysis" }).click();
     const dialog = page.getByRole("dialog", { name: "Refresh the analysis?" });
     await expect(dialog).toContainText(/This may use up to \$\d[\d,]*\.\d\d of this month's AI allowance\. Continue\?/);

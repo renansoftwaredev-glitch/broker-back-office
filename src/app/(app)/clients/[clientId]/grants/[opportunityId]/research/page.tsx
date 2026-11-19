@@ -9,7 +9,7 @@ import { AwardRecords } from "@/components/grants/award-records";
 import { AnalysisSection, PatternSection, PublishedSection, RemovedList } from "@/components/grants/profile-items";
 import { ProfileItemForm } from "@/components/grants/profile-item-form";
 import { ProfileReviewForm } from "@/components/grants/profile-review-form";
-import { ResearchProgress, researchState } from "@/components/grants/research-progress";
+import { nothingToReport, ResearchProgress, researchState } from "@/components/grants/research-progress";
 import { ResearchStart } from "@/components/grants/research-start";
 import { SourcesRead } from "@/components/grants/sources-read";
 import { TestDataNote } from "@/components/grants/test-data-note";
@@ -41,7 +41,8 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 // read, statements removed, a stop at the monthly AI limit, documents and sections that could not be read, and the next step. The grant's
 // rule on AI-written text (the sentence the research found offered, filled in); then the research itself in three regions that never mix:
 // what the funder published, what the award records show, and our analysis; the review, next to what it checks; the award records by match
-// level; and the documents read. "No research yet." only while the grant has no research and no award record. Test data says so (F4). Funding clients only (404
+// level; and the documents read. "No research yet." only while there is nothing else to report (nothingToReport: fix round 1, I-2). Test
+// data says so, the grant's and the research's own (F4; fix round 1, I-6). Funding clients only (404
 // otherwise), the locked page without the grant desk; a grant the caller does not read, or another agency's, is the house 404.
 export default async function FunderResearchPage({ params }: PageProps<"/clients/[clientId]/grants/[opportunityId]/research">) {
   const { clientId, opportunityId } = await params;
@@ -57,7 +58,7 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
   const view = await loadProfileView(await createServerSupabase(), client.id, grant.id);
   const profile = view.profile;
   const complete = profile !== null && profile.sectionsRead >= profile.sectionsTotal && profile.analysed;
-  const [progress, team] = await Promise.all([loadResearchProgress(client.id, grant, { complete, figure: role !== "staff" }), getClientTeam(client.id)]);
+  const [progress, team] = await Promise.all([loadResearchProgress(client.id, grant, { complete, figure: role !== "staff", analysed: profile?.analysed ?? false }), getClientTeam(client.id)]);
   const who = (id: string | null) => team.find((m) => m.userId === id)?.email || "a former team member";
   const day = (iso: string) => dayIn(iso, client.timezone);
   const state = researchState({ profile: profile !== null, approved: view.approved, saved: view.review?.savedAt != null, changed: view.review?.changed ?? false }, role);
@@ -69,7 +70,7 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
   // spec §16.2: the grant's own documents never read, whose last try failed
   const unreadable = sources.filter((s) => !s.funderLevel && s.retrievedAt === null && s.lastCheckCode && !["ok", "not_modified"].includes(s.lastCheckCode)
     && !neverFetched(s.licenceStatus, s.docType, s.licenceScope));
-  const empty = view.versions === 0 && awards.m === 0;
+  const empty = nothingToReport({ versions: view.versions, awards: awards.m, paused: progress.paused, unreadable: unreadable.length, documents: progress.documents.length });
   const listings = grant.assistance_listings.filter((l) => ASSISTANCE_LISTING.test(l));
 
   return (
@@ -82,6 +83,7 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
         actions={<ResearchStart clientId={client.id} opportunityId={grant.id} role={role} reserveCents={progress.reserveMicrocents === null ? null : reserveCents(progress.reserveMicrocents)} primary={state.primary === "research"} />}
       />
       <TestDataNote dataOrigin={grant.data_origin} source={sourceName(grant.source_key)} />
+      {profile && <TestDataNote dataOrigin={profile.dataOrigin} source="" research />}
 
       {empty ? (
         <EmptyState icon={BookOpenText} title="No research yet.">
@@ -109,7 +111,7 @@ export default async function FunderResearchPage({ params }: PageProps<"/clients
 
       {profile && (
         <>
-          <PublishedSection items={view.published} clientId={client.id} timeZone={client.timezone}
+          <PublishedSection items={view.published} unclear={view.unclear} clientId={client.id} timeZone={client.timezone}
             add={<ProfileItemForm clientId={client.id} profileId={profile.id} documents={sources.filter((s) => s.citable === "text").map((s) => ({ id: s.id, title: s.title }))} />} />
           <PatternSection items={view.patterns} asOf={profile.asOf} linked={awards.m}
             refresh={view.newerAwards ? <ResearchStart clientId={client.id} opportunityId={grant.id} role={role} refresh primary={false} reserveCents={role === "staff" ? null : reserveCents(view.refreshMicrocents)} /> : null} />

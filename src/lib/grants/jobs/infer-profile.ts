@@ -32,7 +32,7 @@ import { analysisRefs, assembleProfile, checkAnalysis, mergeDuplicates } from ".
 import * as EXTRACT from "../research/prompts/extract";
 import * as INFER from "../research/prompts/infer";
 import * as SUPPORT from "../research/prompts/support";
-import { capAllows, worstCaseMicrocents } from "../research/reserve";
+import { type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
 import { addRun, cached, type ExtractedItem, put, sectionOutputs, sectionResult, type UnclearItem, versionContext } from "./extract-section";
@@ -234,6 +234,21 @@ async function analysisDropped(admin: Admin, opportunityId: number, promptVersio
     if (answer) return checkAnalysis(answer.items, refs.context).dropped;
   }
   return 0;
+}
+
+/**
+ * Task 26 fix round 1 (I-3): the final analysis call's worst case before its statements are known: every section can give EXTRACT_ITEMS_MAX
+ * statements of ITEM_LINE_MAX characters with their tags, and the patterns a handful more lines.
+ */
+// shortcut: a statement full of "<" is written longer by escapeSource; count the escaped text if such sources are added
+export function analysisCall(sections: number): CallSize {
+  const ITEM_LINE_MAX = 640; // "[item N] <part>: " and a statement's 600 characters
+  const EXTRACT_ITEMS_MAX = 60; // extractAnswerSchema's items
+  const PATTERN_LINES = 10;
+  return {
+    systemChars: INFER.SYSTEM.length, inputChars: INFER.inferInput([], []).length + (sections * EXTRACT_ITEMS_MAX + PATTERN_LINES) * ITEM_LINE_MAX,
+    maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_infer,
+  };
 }
 
 export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) => {

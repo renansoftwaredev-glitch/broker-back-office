@@ -16,3 +16,9 @@ export const batchReserve = (calls: readonly CallSize[], model: string): number 
 /** Whether the batch may start: what is used this month plus the batch's reserve stays within the cap (as statementReaderBlocked counts it). */
 export const capAllows = (usedMicrocents: number, capCents: number, reserveMicrocents: number): boolean =>
   usedMicrocents + reserveMicrocents <= capCents * 1_000_000;
+
+/** Task 26 fix round 1 (I-3): the calls of one Research this funder run, by step, and the model each step runs on. */
+export type RunCalls = { extract: readonly CallSize[]; support: readonly CallSize[]; infer: readonly CallSize[] };
+/** The worst case of a whole run: every batch's calls not in the cache and the final analysis call, each at its own model's price. */
+export const runReserve = (calls: RunCalls, models: { extract: string; support: string; infer: string }): number =>
+  batchReserve(calls.extract, models.extract) + batchReserve(calls.support, models.support) + batchReserve(calls.infer, models.infer);
