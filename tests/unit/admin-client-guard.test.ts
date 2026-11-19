@@ -564,6 +564,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/assess/run.ts: from grant_opportunities",
   "src/lib/grants/assess/run.ts: from grant_requirement_reviews",
   "src/lib/grants/assess/run.ts: from grant_requirements",
+  "src/lib/grants/assess/run.ts: from grant_step_signoffs", // Task 33 (carry 1): the client's confirmations of the application's brief
   "src/lib/grants/assess/run.ts: from grant_strategy_briefs",
   "src/lib/grants/assess/run.ts: handed to patternNumbers", // grant_award_pattern_numbers over the grant's links (public numbers)
   "src/lib/grants/assess/run.ts: rpc grant_assessment_save",

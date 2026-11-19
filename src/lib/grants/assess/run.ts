@@ -5,7 +5,8 @@ import "server-only";
 //  * the customer's usable facts only (usableFacts: confirmed, unexpired, not replaced by an edit, the document behind them not disposed of);
 //  * the agency's approved current research (grant_profile_approved_for, grant_profile_visible_items), so removed statements never count and
 //    unclear ones were never stored; without approval, purpose and criteria are not assessed and the count is before_profile (carries 4, 5);
-//  * the newest approved brief (each criterion's and priority's support), else the newest ready one (its gaps and dropped claims);
+//  * the newest approved brief (each criterion's and priority's support), else the newest ready one (its gaps and dropped claims), and the
+//    client's confirmations recorded since it was built (Task 33);
 //  * the grant's award records over every link (grant_award_pattern_numbers) and its approved cost-share rules.
 // One test-data flag (the grant, the research, a document version it read or an award record not live) goes to the match and the confidence
 // alike (carry 2). Facts carry no data origin: they are the customer's own. Errors hold codes and ids only.
@@ -67,7 +68,7 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
       .or(`owner_agency_id.is.null,owner_agency_id.eq.${agency}`).order("id").then((r) => got(r, "read the grant's rules")),
     admin.from("grant_requirement_reviews").select("id").eq("opportunity_id", record.id).eq("owner_agency_id", agency).eq("content_hash", record.content_hash)
       .eq("outcome", "complete").not("approved_at", "is", null).limit(1).then((r) => got(r, "read the requirement review")),
-    admin.from("grant_strategy_briefs").select("id, status, dropped, section_notes").eq("application_id", app.id).in("status", ["approved", "ready"])
+    admin.from("grant_strategy_briefs").select("id, status, dropped, section_notes, built_at").eq("application_id", app.id).in("status", ["approved", "ready"])
       .order("version", { ascending: false }).then((r) => got(r, "read the briefs")),
     admin.rpc("grant_profile_current", { p_opportunity_id: record.id }).then(({ data, error: e }) => {
       if (e) throw new Error(`Could not read the grant's research (database error ${e.code ?? "unknown"})`);
@@ -99,14 +100,18 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
   // the brief: support is judged only in an approved one (spec §11.1); gaps and dropped claims come from the newest built one
   const approvedBrief = briefs.find((b) => b.status === "approved") ?? null;
   const brief = approvedBrief ?? briefs[0] ?? null;
-  const [claims, refs] = brief
+  const [claims, refs, signoffs] = brief
     ? await Promise.all([
       allRows((from, to) => admin.from("grant_brief_claims").select("id, claim_type, origin, text, needed_fact_key, needed_doc_kind, removed_at").eq("brief_id", brief.id)
         .order("id").range(from, to), "load the brief's claims"),
       allRows((from, to) => admin.from("grant_brief_claim_refs").select("claim_id, kind, fact_id, profile_item_id").eq("brief_id", brief.id).order("id").range(from, to),
         "load the brief's references"),
+      // Task 33 (carry 1): the client's confirmations of this build of the brief, as grant_brief_approve counts them
+      allRows((from, to) => admin.from("grant_step_signoffs").select("step_key").eq("application_id", app.id).eq("kind", "client_confirmed")
+        .gte("recorded_at", brief.built_at!).order("id").range(from, to), "load the client's confirmations"),
     ])
-    : [[], []];
+    : [[], [], []];
+  const confirmed = new Set(signoffs.map((s) => s.step_key));
 
   // the customer: usable facts only, the newest of each key (Review Focus 5). Ruling T31-a (I-2): a key whose newest confirmed fact lost its
   // document is not known; the older value that fact displaced never comes back, as the check and readiness read the disposed one as in force
@@ -166,7 +171,7 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
     customer: { desiredAmountCents: desired, state: fact<string>("state"), matchingFundsCents: fact<number>("matching_funds") },
   };
 
-  // Application Readiness (spec §11.2). Client confirmations (grant_step_signoffs) arrive with Task 33.
+  // Application Readiness (spec §11.2)
   const base = `/clients/${app.client_id}/grants`;
   const evidenceHref = `${base}/customers/${app.workspace_id}/evidence`;
   const documentsHref = `${base}/customers/${app.workspace_id}/documents`;
@@ -189,6 +194,9 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
   };
   const kindOf = (i: (typeof statements)[number]) => (i.value as SubmissionValue)?.doc_kind;
   const gaps = brief ? claims.filter((c) => c.removed_at === null && c.claim_type === "missing_evidence") : [];
+  // a missing item the client accepted with a note (evidence:<claim id>) leaves the gaps and counts, in hand, among the confirmations
+  const accepted = (c: (typeof gaps)[number]) => confirmed.has(`evidence:${c.id}`);
+  const strategyHref = `${applicationHref}/strategy`;
   const pkg: PackageInput = {
     groups: [
       { key: "facts", items: [...byKey.values()] },
@@ -205,13 +213,21 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
       {
         key: "evidence_gaps",
         items: [
-          ...gaps.map((c) => ({
+          ...gaps.filter((c) => !accepted(c)).map((c) => ({
             label: c.text,
             inHand: c.needed_fact_key !== null ? known.has(c.needed_fact_key as FactKey) : c.needed_doc_kind !== null && docInHand(c.needed_doc_kind),
             href: c.needed_doc_kind !== null ? documentsHref : c.needed_fact_key !== null ? evidenceHref : applicationHref,
           })),
           ...Object.keys((brief?.section_notes ?? {}) as Record<string, unknown>)
             .map((section) => ({ label: `The brief's ${words(section)} section has no supported content`, inHand: false, href: applicationHref })),
+        ],
+      },
+      {
+        key: "confirmations",
+        items: [
+          { label: "Client confirmation of the objectives", inHand: confirmed.has("objectives"), href: strategyHref },
+          { label: "Client confirmation of the budget", inHand: confirmed.has("budget"), href: strategyHref },
+          ...gaps.filter(accepted).map((c) => ({ label: c.text, inHand: true, href: strategyHref })),
         ],
       },
     ],

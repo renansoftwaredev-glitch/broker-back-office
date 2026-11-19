@@ -249,6 +249,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_brief.request": "Asked for a strategy brief",
   "grant_brief_claim.add": "Added a statement to a strategy brief",
   "grant_brief_claim.remove": "Removed a statement from a strategy brief",
+  // grants Phase 3 Task 33: grant_application_stage_move, grant_brief_submit, grant_brief_approve and grant_signoff_add
+  "grant_application.stage_move": "Moved a grant application to another stage",
+  "grant_brief.submit": "Submitted a strategy brief for approval",
+  "grant_brief.approve": "Approved a strategy brief",
+  "grant_signoff.add": "Recorded a sign-off on a strategy brief",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

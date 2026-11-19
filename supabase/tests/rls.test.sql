@@ -396,6 +396,9 @@ insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id,
 insert into grant_assessments (client_id, workspace_id, application_id, eligibility_check_id, match_points, match_possible, package_in_hand, package_total,
                                research_confidence, components, inputs_hash, engine_version, computed_at)
   select client_id, workspace_id, application_id, id, 0, 0, 0, 0, 'low', '{}', repeat('a', 64), 'grants-assess-1', now() from grant_eligibility_checks;
+-- grants Phase 3 Task 33: a client's confirmation on each application (written by grant_signoff_add only)
+insert into grant_step_signoffs (client_id, workspace_id, application_id, step_key, kind, person_name, person_role, note)
+  select client_id, workspace_id, id, 'objectives', 'client_confirmed', 'Ines Rivera', 'Owner', 'Confirmed on a call.' from grant_applications;
 -- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
 insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
   values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
@@ -771,6 +774,7 @@ select is(
                                  'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: written by grant_profile_save and the grant_profile_* functions only
                                  'grant_strategy_briefs', 'grant_brief_claims', 'grant_brief_claim_refs', -- grants P3 Task 29: written by the grant_brief_* functions only
                                  'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only
+                                 'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

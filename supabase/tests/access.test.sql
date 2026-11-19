@@ -365,6 +365,9 @@ insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id,
 insert into grant_assessments (client_id, workspace_id, application_id, eligibility_check_id, match_points, match_possible, package_in_hand, package_total,
                                research_confidence, components, inputs_hash, engine_version, computed_at)
   select client_id, workspace_id, application_id, id, 0, 0, 0, 0, 'low', '{}', repeat('a', 64), 'grants-assess-1', now() from grant_eligibility_checks;
+-- grants Phase 3 Task 33: a client's confirmation on each application (written by grant_signoff_add only)
+insert into grant_step_signoffs (client_id, workspace_id, application_id, step_key, kind, person_name, person_role, note)
+  select client_id, workspace_id, id, 'objectives', 'client_confirmed', 'Ines Rivera', 'Owner', 'Confirmed on a call.' from grant_applications;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

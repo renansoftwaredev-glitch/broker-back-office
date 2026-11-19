@@ -453,3 +453,54 @@ end $$`);
     purpose: [0, 45], recipient_pattern: [null, null], award_size_stated: [null, null], award_size_pattern: [null, null], place: [null, null], cost_share: [null, null],
   });
 });
+
+it("client confirmations count in readiness: the objectives and budget sign-offs and each accepted missing item, and a sign-off queues the re-check (Task 33 carry 1)", async () => {
+  as(staff);
+  const opportunityId = ok(await record(`${STAMP}-confirm`, {}), "write the record")[0]!.id;
+  const started = await startApplication({ workspace_id: workspaceId, opportunity_id: opportunityId });
+  expect(started).toMatchObject({ ok: true });
+  const id = (started as { data: { application_id: number } }).data.application_id;
+  // as the database would hold them after research and a brief build (superuser, synthetic): research approved by the agency, and a ready
+  // brief with an objectives claim and one missing item
+  superuserExec(`do $$
+declare
+  v_profile bigint; v_brief bigint;
+begin
+  insert into public.grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, sections_read, sections_total, data_origin)
+    values (${opportunityId}, 1, 'ready', repeat('e', 64), '{}', 0, 0, 'live') returning id into v_profile;
+  insert into public.grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
+    values (${fx.agencyId}, v_profile, repeat('e', 64), true, now(), now());
+  insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id,
+                                            recommendation_cap)
+    values (${clientId}, ${workspaceId}, ${id}, ${opportunityId}, 1, 'ready', repeat('f', 64), now() - interval '1 minute', v_profile, 'investigate')
+    returning id into v_brief;
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, needed_doc_kind)
+    values (${clientId}, ${workspaceId}, v_brief, 'objectives', 0, 'reasonable_analysis', 'Two new staff in the first year look realistic.', 'model', 'ask_client', null),
+           (${clientId}, ${workspaceId}, v_brief, 'missing_evidence', 0, 'missing_evidence', 'A project budget is needed.', 'code', 'none', 'project_budget');
+end $$`);
+  const confirmations = ["Client confirmation of the objectives", "Client confirmation of the budget", "A project budget is needed."];
+  const shown = async () => {
+    const app = ok(await admin.from("grant_applications").select("latest_check_id, latest_assessment_id").eq("id", id).single(), "read the application");
+    const a = ok(await admin.from("grant_assessments").select("eligibility_check_id, package_in_hand, package_total, components").eq("id", app.latest_assessment_id!).single(),
+      "read the assessment");
+    expect(assessmentShown(app, a)).toBe("show");
+    return { inHand: a.package_in_hand, total: a.package_total, missing: (a.components as { package_missing: { label: string }[] }).package_missing.map((m) => m.label) };
+  };
+  await runAssessment(admin, id);
+  const before = await shown();
+  expect(before.missing).toEqual(expect.arrayContaining(confirmations));
+
+  const claimId = ok(await admin.from("grant_brief_claims").select("id").eq("workspace_id", workspaceId).eq("text", "A project budget is needed.").single(), "read the claim").id;
+  const signoff = (step: string, note: string) =>
+    staff.client.rpc("grant_signoff_add", { p: { application_id: id, step_key: step, kind: "client_confirmed", person_name: "Ines Rivera", person_role: "Owner", note } as Json });
+  ok(await signoff("objectives", "Confirmed on a call with the owner."), "record the objectives confirmation");
+  ok(await signoff("budget", "The owner read the budget section and agreed."), "record the budget confirmation");
+  ok(await signoff(`evidence:${claimId}`, "The owner accepts applying without a separate budget file."), "record the accepted missing item");
+  expect((await queued()).filter((j) => (j.payload as { application_id?: number }).application_id === id)).toHaveLength(1);
+
+  // the worker runs the re-check, which assesses again: the three are in hand, and nothing was added to the count
+  await drain();
+  const after = await shown();
+  for (const label of confirmations) expect(after.missing).not.toContain(label);
+  expect(after).toMatchObject({ inHand: before.inHand + 3, total: before.total });
+});
