@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(31);
+select plan(37);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -24,16 +24,17 @@ end $$;
 -- Grant platform Phase 5 Task 12 (spec §8, §10; rulings T11-c, T1-a, T2-b, T3-b, T11-a, C-8): the board, the deadlines and my grant work,
 -- each one set-based read of only what the caller reaches. Every date counts from now() (ruling T5-b). Fixtures (superuser; rolled
 -- back): agency 1: O owner, A admin, S1 staff on workspace Wx (Xylo Farms) and on Ww (Willow Farms, archived at the end of the set-up),
--- S2 staff on Wy (Yew Mills) and, until the end of the set-up, on Wx too; both assigned to client F. Agency 2: O2 owner of client G (Zinnia Foods, workspace Wg). Grants g1 to g13 state their deadlines at
+-- S2 staff on Wy (Yew Mills) and, until the end of the set-up, on Wx too; both assigned to client F. U (5…) staff of agency 1 not assigned to F; P (7…) signed in, member of no agency. Agency 2: O2 owner of client G (Zinnia Foods, workspace Wg). Grants g1 to g13 state their deadlines at
 -- 17:00 New York 3, 6, ... 39 days from today; gu states its day (20 days out) and no time; gfx is a fixture (test data), 50 days out.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
-  ('33333333-3333-3333-3333-333333333333'), ('44444444-4444-4444-4444-444444444444'), ('88888888-8888-8888-8888-888888888888');
+  ('33333333-3333-3333-3333-333333333333'), ('44444444-4444-4444-4444-444444444444'), ('88888888-8888-8888-8888-888888888888'),
+  ('55555555-5555-5555-5555-555555555555'), ('77777777-7777-7777-7777-777777777777');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a join
   (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '33333333-3333-3333-3333-333333333333', 'admin'),
           ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'), ('agency-1', '88888888-8888-8888-8888-888888888888', 'staff'),
-          ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
+          ('agency-1', '55555555-5555-5555-5555-555555555555', 'staff'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
   on v.n = a.name;
 insert into clients (agency_id, name, pack_key)
   select a.id, v.c, 'funding' from agencies a join (values ('agency-1', 'F'), ('agency-2', 'G')) v (n, c) on v.n = a.name;
@@ -189,10 +190,11 @@ reset role;
 
 select is(
   (select array_agg(array[has_function_privilege('anon', f, 'execute'), has_function_privilege('authenticated', f, 'execute'),
-                          (select p.prosecdef from pg_proc p where p.oid = f::regprocedure)] order by f)
+                          (select p.prosecdef from pg_proc p where p.oid = f::regprocedure),
+                          (select p.proconfig = array['search_path=""'] from pg_proc p where p.oid = f::regprocedure)] order by f)
    from unnest(array['public.grant_ops_board(bigint)', 'public.grant_ops_deadlines(bigint, timestamptz, timestamptz)', 'public.grant_ops_my_work(bigint)']) f),
-  array[array[false, true, true], array[false, true, true], array[false, true, true]],
-  'members (not anon) call the three readers: definers that answer only for what the caller reaches (below)');
+  array[array[false, true, true, true], array[false, true, true, true], array[false, true, true, true]],
+  'members (not anon) call the three readers: definers with an empty search path that answer only for what the caller reaches (below)');
 
 -- ---------------------------------------------------------------- the board
 
@@ -209,6 +211,15 @@ select is((select array_agg(n order by n collate "C") from grant_ops_board((sele
   array['app_afx', 'app_ay'], 'staff taken off a workspace see only the one they are still on');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is((select count(*) from grant_ops_board((select f from fx))), 0::bigint, 'a member of another agency sees nothing');
+-- stage 2 (T12 M8): staff of the agency not assigned to the client, and a signed-in person of no agency (the nearest a partner comes)
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select is((select count(*) from grant_ops_board((select f from fx))) + (select count(*) from pg_temp.work('55555555-5555-5555-5555-555555555555')),
+  0::bigint, 'unassigned staff of the agency see no card and no work');
+select is(pg_temp.deadlines('55555555-5555-5555-5555-555555555555', '-10 days', '60 days'), '{}'::text[], 'nor any date');
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+select is((select count(*) from grant_ops_board((select f from fx))) + (select count(*) from pg_temp.work('77777777-7777-7777-7777-777777777777')),
+  0::bigint, 'a signed-in person of no agency (a partner) sees no card and no work');
+select is(pg_temp.deadlines('77777777-7777-7777-7777-777777777777', '-10 days', '60 days'), '{}'::text[], 'nor any date');
 
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 create temp table b as select * from grant_ops_board((select f from fx));
@@ -277,6 +288,21 @@ select is((select array_agg(w.task_id) from pg_temp.work('88888888-8888-8888-888
 select is((select count(*) from pg_temp.work('22222222-2222-2222-2222-222222222222')), 0::bigint, 'a member of another agency has no work here');
 select is((select count(*) from pg_temp.work('11111111-1111-1111-1111-111111111111') w where w.kind <> 'approval'), 0::bigint,
   'the owner has no task and leads nothing');
+
+-- the lead rows leave out a declined, withdrawn or closed-out application (stage 2, T12 M8)
+reset role;
+update grant_applications set lead_user_id = '44444444-4444-4444-4444-444444444444'
+  where id in (pg_temp.id('app_s11'), pg_temp.id('app_s12'), pg_temp.id('app_s13'));
+set local role authenticated;
+select is((select array_agg(w.kind || ':' || pg_temp.name(w.application_id) order by pg_temp.name(w.application_id) collate "C")
+           from pg_temp.work('44444444-4444-4444-4444-444444444444') w where w.kind = 'lead'),
+  array['lead:app_s11', 'lead:app_s2'], 'an award not closed out is still the lead''s work; a declined or withdrawn application is not');
+reset role;
+insert into grant_closeouts (client_id, workspace_id, application_id, closed_out_on, test_data)
+  select f, pg_temp.id('Wx'), pg_temp.id('app_s11'), current_date, false from fx;
+set local role authenticated;
+select is((select array_agg(w.kind || ':' || pg_temp.name(w.application_id)) from pg_temp.work('44444444-4444-4444-4444-444444444444') w where w.kind = 'lead'),
+  array['lead:app_s2'], 'nor is it once the award is closed out');
 
 -- ---------------------------------------------------------------- a lead who no longer reaches the workspace (ruling T1-a)
 

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(82);
+select plan(93);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -192,6 +192,9 @@ select throws_ok($$select grant_submission_record(pg_temp.sub('v_a', jsonb_build
   'This submission is dated before the client approved this version. Check the date, time and zone on the receipt.',
   'a submission dated before the client''s approval (a person approves before anything is submitted)');
 select throws_ok($$select grant_submission_record(pg_temp.sub('v_a', '{"submitted_tz": "Mars/Base"}'))$$, '22023', null, 'a zone that does not exist (F2)');
+select throws_ok($$select grant_submission_record(pg_temp.sub('v_a', '{"submitted_at": "2026-13-45T00:00:00Z"}'))$$, '22023',
+  'Enter when the funder accepted it, with its time zone, as the receipt shows.',
+  'a time out of range is 22023, so 22008 only ever means "dated before the approval" (stage 2, T9 M1)');
 select throws_ok($$select grant_submission_record(pg_temp.sub('v_a', '{"submitted_by_name": "  "}'))$$, '22023', null,
   'the name of the client''s representative who submitted it (D5-4)');
 select throws_ok($$select grant_submission_record(pg_temp.sub('v_a', '{"requested_cents": 0}'))$$, '22023', null, 'an amount asked for of 0');
@@ -200,6 +203,13 @@ update grant_applications set eligibility_decision = 'ineligible' where id = pg_
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_submission_record(pg_temp.sub('v_i'))$$, 'GR513', null, 'the latest eligibility decision INELIGIBLE: GR513');
+reset role;
+update grant_applications set eligibility_decision = null where id = pg_temp.id('app_i');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select grant_client_approval_revoke(pg_temp.id('ap_i'), 'Dana withdrew the approval by email.');
+select throws_ok($$select grant_submission_record(pg_temp.sub('v_i'))$$, 'GR505', null,
+  'a version whose client approval was revoked: GR505 (stage 2, T9 M7)');
 reset role;
 select is((select count(*) from grant_submissions), 0::bigint, 'the refusals recorded nothing');
 
@@ -274,8 +284,9 @@ set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$insert into ids select 's_c1', grant_submission_record(pg_temp.sub('v_c'))$$, 'a submission on a grant whose time is unknown');
 reset role;
-select is((select row(deadline_at, deadline_tz, on_time)::text from grant_submissions where id = pg_temp.id('s_c1')),
-  row(null::timestamptz, null::text, null::boolean)::text, 'has no deadline instant and no on-time answer');
+select is((select row(deadline_at, deadline_tz, deadline_day_end, on_time)::text from grant_submissions where id = pg_temp.id('s_c1')),
+  row(((current_date + 60) + time '23:59:59') at time zone 'America/New_York', 'America/New_York', true, true)::text,
+  'its deadline is taken as the end of its day in New York (no zone stated), marked so, and it is on time (stage 2, ruling D-1)');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_submission_record(pg_temp.sub('v_a', jsonb_build_object('supersedes_id', pg_temp.id('s_b1'))))$$, 'P0002', null,
@@ -289,7 +300,8 @@ select is((select row(s.test_data, left(n.text, 11))::text from grant_submission
 
 -- ---------------------------------------------------------------- the stage guard (spec §5.8), whoever moves the stage
 
-select throws_ok($$update grant_applications set stage = 'ready_to_submit' where id = pg_temp.id('app_b')$$, 'GR509', null,
+select throws_ok($$update grant_applications set stage = 'ready_to_submit' where id = pg_temp.id('app_b')$$, 'GR509',
+  'This application has not been submitted yet.',
   'the database owner cannot move a submitted application back to ready to submit');
 select is(pg_temp.stage('app_b'), 'submitted', 'it stays submitted');
 
@@ -310,7 +322,25 @@ select throws_ok($$select grant_funder_event_record(pg_temp.ev('s_b1', '{"summar
   'a summary never holds a sensitive number');
 select throws_ok($$select grant_funder_event_record(pg_temp.ev('s_a1', '{"kind": "rejected_technical"}'))$$, '22023', null,
   'a technical rejection of a submission already replaced');
+select throws_ok($$select grant_funder_event_record(pg_temp.ev('s_b1', jsonb_build_object('follow_up_due_at', now() - interval '2 days')))$$, 'GR519',
+  'The follow-up date is before the client submitted the application. Choose a date after the submission.',
+  'a follow-up dated before the submission: GR519 (stage 2, T9 M3)');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select throws_ok($$select grant_funder_event_record(pg_temp.ev('s_b1'))$$, '42501', null,
+  'nor staff of another workspace in the same client account (stage 2, T9 M7)');
 reset role;
+update grant_workspaces set status = 'archived' where id = pg_temp.id('Wx');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_funder_event_record(pg_temp.ev('s_b1'))$$, 'GR014', null, 'an archived workspace takes no funder update: GR014');
+reset role;
+update grant_workspaces set status = 'active', primary_contact_id = null where id = pg_temp.id('Wx');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_funder_event_record(pg_temp.ev('s_b1', jsonb_build_object('follow_up_due_at', now() + interval '5 days')))$$, 'P0002', null,
+  'a follow-up on a workspace with no primary contact: P0002 (the task has no contact to go on)');
+reset role;
+update grant_workspaces set primary_contact_id = (select cx from fx) where id = pg_temp.id('Wx');
 select is((select count(*) from grant_funder_events), 0::bigint, 'the refusals recorded nothing');
 
 -- ---------------------------------------------------------------- an update with a follow-up date: a milestone for the lead
@@ -372,6 +402,17 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_funder_event_record(pg_temp.ev('s_a2', '{"kind": "rejected_technical"}'))$$, '22023', null,
   'a second technical rejection once it is back at ready to submit');
 reset role;
+-- an admin records a rejection of the test-data application: its lead is told too, and the notice says it is test data (stage 2, T9 M7)
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+insert into ids select 'e_d1', grant_funder_event_record(pg_temp.ev('s_d1', '{"kind": "rejected_technical"}'));
+reset role;
+select is(pg_temp.told('gops:funder_rejected:' || pg_temp.id('e_d1')),
+  array['11111111-1111-1111-1111-111111111111', '44444444-4444-4444-4444-444444444444'],
+  'the lead and the owner are told, not the admin who recorded it');
+select is((select text from notifications where engine_key = 'gops:funder_rejected:' || pg_temp.id('e_d1') || ':44444444-4444-4444-4444-444444444444'),
+  'Test data: The funder turned back the submission of the Xylo Farms application for TEST DATA: Rural business grant for a technical problem. '
+  || 'The client fixes it and submits it again; record the new submission when they have.', 'a test-data funder update says so (C-8)');
 select throws_ok($$update grant_applications set stage = 'submitted' where id = pg_temp.id('app_a')$$, 'GR509', null,
   'the database owner cannot mark it submitted without recording the submission');
 set local role authenticated;
@@ -389,7 +430,7 @@ select is(array[pg_temp.stage('app_a'), (select on_time::text from grant_submiss
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is(array[(select count(*) from grant_submissions), (select count(*) from grant_funder_events)], array[6, 3]::bigint[],
+select is(array[(select count(*) from grant_submissions), (select count(*) from grant_funder_events)], array[6, 4]::bigint[],
   'staff on the workspace read its submissions and funder updates');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is((select count(*) from grant_submissions), 0::bigint, 'unassigned staff of the agency read no submission');
@@ -416,9 +457,28 @@ select is(array[has_function_privilege('anon', 'public.grant_submission_record(j
                 has_function_privilege('authenticated', 'private.grant_ops_stage_guard()', 'execute')],
   array[false, true, false, true, false], 'members record submissions and funder updates; the guard is the trigger''s only');
 
+-- ---------------------------------------------------------------- a day-only deadline already past (stage 2, ruling D-1)
+
+-- gc's close date moves to two days ago in New York, still with no time; the corrected resubmission an hour ago is after that day's end
+update grant_opportunities set close_date = (now() at time zone 'America/New_York')::date - 2 where id = pg_temp.id('gc');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$insert into ids select 's_c2', grant_submission_record(pg_temp.sub('v_c', jsonb_build_object('supersedes_id', pg_temp.id('s_c1'),
+                    'submitted_at', now() - interval '1 hour')))$$, 'a corrected resubmission on the day-only deadline');
+reset role;
+select is((select row(deadline_at, deadline_day_end, on_time)::text from grant_submissions where id = pg_temp.id('s_c2')),
+  row((((now() at time zone 'America/New_York')::date - 2) + time '23:59:59') at time zone 'America/New_York', true, false)::text,
+  'is late: the deadline ended at 23:59:59 New York time on its day');
+
 -- ---------------------------------------------------------------- deleting the client (baseline B2: no key that blocks a cascade)
 
 select is(pg_temp.ms('m_internal'), row(now(), pg_temp.id('s_a1'))::text, 'the corrected and repeated submissions left the closed milestone as it was');
+-- the key from a milestone to the submission that closed it empties only that column (final review re-review M3)
+select is((select row(c.confrelid::regclass::text, c.confdeltype,
+                      (select array_agg(a.attname::text) from unnest(c.confdelsetcols) k join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k))::text
+           from pg_constraint c where c.conrelid = 'public.grant_milestones'::regclass and c.conname = 'grant_milestones_closed_by_submission_fkey'),
+  row('grant_submissions', 'n', array['closed_by_submission_id'])::text,
+  'grant_milestones.closed_by_submission_id references grant_submissions on delete set null (closed_by_submission_id)');
 -- the kept-documents guard (F5) is tested in grants_retention.test.sql; here only the keys of the cascade are
 select set_config('app.grant_disposing', 'on', true);
 select lives_ok($$delete from clients where id = (select f from fx)$$,

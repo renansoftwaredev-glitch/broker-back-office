@@ -8,7 +8,9 @@
 //  * the NEEDS VERIFICATION application on fixture-grant-1 (its saved check, ruling T6-a), which the e2e journey takes from lead to closeout;
 //  * the C-2 stand-in for Phase 4: an application on fixture-329436 at client review on the platform track (C-5), with version 1 a
 //    platform_export of tests/fixtures/grants/phase4/export.json (its fingerprint and size as the fixture gives them, a vault row with no
-//    stored object behind it: nothing reads it). A fixture version is never live: test_data is true.
+//    stored object behind it: nothing reads it), approved inside the agency by the demo owner, as Phase 4 releases it (C-2 v1.1: a release
+//    is an owner's or admin's step and counts as the internal approval), so it waits for the client's written approval. A fixture version is
+//    never live: test_data is true (C-8).
 // Everything runs in one statement as the local superuser, with app.grants_seed = 'on' for its own transaction (GR008). The previous run's
 // fixture goes first: its documents disposed of as the approved disposal does (app.grant_disposing, also this transaction only), then the
 // company (its workspace, applications and every Phase 5 row go with it), its contacts (their tasks and document links go with them) and
@@ -81,10 +83,10 @@ function runLocal(sql: string) {
   }
 }
 
-// the fixture's stored objects, removed once its rows are gone
+// the fixture's stored objects, removed once its rows are gone: only the demo agency's (agencies.is_demo), as narrow as the SQL delete (T11 M13)
 async function fixtureFiles(db: Db): Promise<string[]> {
-  const { data, error } = await db.from("vault_documents").select("storage_path, companies!inner(name), clients!inner(name)")
-    .eq("companies.name", OPS_COMPANY).eq("clients.name", OPS_CLIENT);
+  const { data, error } = await db.from("vault_documents").select("storage_path, companies!inner(name), clients!inner(name, agencies!clients_agency_id_fkey!inner(is_demo))")
+    .eq("companies.name", OPS_COMPANY).eq("clients.name", OPS_CLIENT).eq("clients.agencies.is_demo", true);
   if (error) throw new Error(`Could not read the previous fixture's files: ${error.message}`);
   return data.map((d) => d.storage_path);
 }
@@ -146,10 +148,11 @@ ${removeLines()}
     values (v_client, v_company, 'business_document', ${lit(fx.file_name)}, 'application/pdf', ${fx.byte_size}, 'stored', 'staff', v_client || '/' || gen_random_uuid())
     returning id into v_doc;
   insert into public.grant_documents (client_id, company_id, workspace_id, vault_document_id, kind, pages) values (v_client, v_company, v_ws, v_doc, 'other', ${fx.pages});
+  -- C-2 v1.1: the release is the owner's step, so the version is approved inside the agency at release
   insert into public.grant_application_versions (client_id, workspace_id, application_id, version_no, source, export_ref, grant_document_id, fingerprint, byte_size,
-      file_name, status, test_data)
-    values (v_client, v_ws, v_app2, 1, 'platform_export', ${lit(fx.export_ref)}, v_doc, ${lit(fx.fingerprint)}, ${fx.byte_size}, ${lit(fx.file_name)}, 'registered',
-      v_grant2.data_origin <> 'live');
+      file_name, status, internal_approved_by, internal_approved_at, test_data)
+    values (v_client, v_ws, v_app2, 1, 'platform_export', ${lit(fx.export_ref)}, v_doc, ${lit(fx.fingerprint)}, ${fx.byte_size}, ${lit(fx.file_name)}, 'internal_approved',
+      v_owner, now(), v_grant2.data_origin <> 'live');
 end $seed$;`;
 }
 

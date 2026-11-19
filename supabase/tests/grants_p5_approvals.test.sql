@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(131);
+select plan(141);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -346,6 +346,41 @@ select is((select text from notifications where engine_key = 'gops:client_change
 select is((select count(*) from notifications where engine_key like 'gops:client_approved:' || pg_temp.id('ap_a2') || ':%'), 0::bigint,
   'the lead who recorded a decision is not told of it');
 
+-- ---------------------------------------------------------------- an archived workspace, no primary contact, a lead who left (stage 2, T7 M5)
+
+update grant_workspaces set status = 'archived' where id = pg_temp.id('Wx');
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_d'))$$, 'GR014', null, 'an archived workspace takes no decision: GR014');
+select throws_ok($$select grant_client_approval_revoke(pg_temp.id('ap_a3'), 'Dana withdrew the approval by email.')$$, 'GR014', null,
+  'nor a revocation');
+reset role;
+update grant_workspaces set status = 'active', primary_contact_id = null where id = pg_temp.id('Wx');
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select throws_ok($$select grant_client_approval_record(pg_temp.ap('v_d',
+                     '{"decision": "changes_requested", "method": "phone", "evidence_document_id": null, "authority_confirmed": false}'))$$,
+  'P0002', null, 'changes requested on a workspace with no primary contact: P0002 (the task has no contact to go on)');
+reset role;
+update grant_workspaces set primary_contact_id = (select cx from fx) where id = pg_temp.id('Wx');
+-- S2 works on Wy only: a lead who no longer works on this customer's grants, as the readers see one (ruling T1-a)
+update grant_applications set lead_user_id = '66666666-6666-6666-6666-666666666666' where id = pg_temp.id('app_d');
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select lives_ok($$insert into ids select 'cr_d2', grant_client_approval_record(pg_temp.ap('v_d',
+                    '{"decision": "changes_requested", "method": "in_person", "evidence_document_id": null, "authority_confirmed": false,
+                      "note": "Dana asked in person for a shorter summary."}'))$$,
+  'an admin notes changes the client asked for in person');
+reset role;
+select is((select row(c.decision, c.method, t.assignee_user_id)::text
+           from grant_client_approvals c, grant_milestones m join tasks t on t.client_id = m.client_id and t.id = m.task_id
+           where c.id = pg_temp.id('cr_d2') and m.application_id = pg_temp.id('app_d') order by m.id desc limit 1),
+  row('changes_requested', 'in_person', '33333333-3333-3333-3333-333333333333'::uuid)::text,
+  'noted as changes requested in person; with the lead gone, the task goes to the person who recorded it');
+select is((select count(*) from notifications where engine_key like 'gops:client_changes:' || pg_temp.id('cr_d2') || ':%'), 0::bigint,
+  'and the lead who left is not told');
+update grant_applications set lead_user_id = '44444444-4444-4444-4444-444444444444' where id = pg_temp.id('app_d');
+
 -- ---------------------------------------------------------------- the CRM's e-signature (Task 8)
 
 -- Signing requests as the signing system leaves them (superuser), sent: the approval statement to Dana after app_e's version was registered
@@ -481,9 +516,16 @@ select is((select count(*) from grant_client_approvals where id = pg_temp.id('ap
 
 -- v_w was approved inside the agency 4 days ago and the client has not decided
 update grant_application_versions set internal_approved_at = now() - interval '4 days' where id = pg_temp.id('v_w');
+-- v_e too (T7 M5), but the client approved it by e-signature; it is put back at client review past the guard, so only its approval in
+-- force keeps it out of the reminder
+update grant_application_versions set internal_approved_at = now() - interval '4 days' where id = pg_temp.id('v_e');
+set local session_replication_role = replica;
+update grant_applications set stage = 'client_review' where id = pg_temp.id('app_e');
+set local session_replication_role = origin;
 select set_config('request.jwt.claims', '', true); -- the runs below carry no JWT, as cron's do
 set local role service_role;
-select is((grant_ops_daily(now()) ->> 'client_approval_waiting')::int, 1, 'one version has waited more than 3 days for the client');
+select is((grant_ops_daily(now()) ->> 'client_approval_waiting')::int, 1,
+  'one version has waited more than 3 days for the client (v_e, as old, has an approval in force)');
 reset role;
 select is((select array_agg(user_id::text) from notifications where engine_key like 'gops:approval_waiting:' || pg_temp.id('v_w') || ':0:%'),
   array['44444444-4444-4444-4444-444444444444'], 'its lead is told once');
@@ -505,6 +547,22 @@ set local role service_role;
 select is((grant_ops_daily(now() + interval '13 days') ->> 'client_approval_waiting')::int, 0,
   'an application moved back to drafting is not waiting for the client, its third week included (fix M3)');
 reset role;
+-- the client's approval of v_e is revoked: v_e waits for the client again (T7 M5)
+set local session_replication_role = replica;
+update grant_applications set stage = 'ready_to_submit' where id = pg_temp.id('app_e');
+set local session_replication_role = origin;
+update grant_applications set lead_user_id = '44444444-4444-4444-4444-444444444444' where id = pg_temp.id('app_e');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select grant_client_approval_revoke(pg_temp.id('ap_e'), 'Dana withdrew the e-signed approval by email.');
+select set_config('request.jwt.claims', '', true);
+reset role;
+set local role service_role;
+select is((grant_ops_daily(now() + interval '13 days') ->> 'client_approval_waiting')::int, 1,
+  'after its approval is revoked, the version waits for the client again');
+reset role;
+select is((select count(*) from notifications where engine_key like 'gops:approval_waiting:' || pg_temp.id('v_e') || ':%'), 1::bigint,
+  'and its lead is told');
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 
@@ -559,6 +617,12 @@ select is(array[has_function_privilege('anon', 'public.grant_client_approval_rec
 -- a client purged from the trash deletes its workspaces and applications; the cascade reaches the approvals once their parent is gone
 select lives_ok($$delete from grant_applications where id = pg_temp.id('app_a')$$, 'an application can still be deleted with its approvals');
 select is((select count(*) from grant_client_approvals where application_id = pg_temp.id('app_a')), 0::bigint, 'which go with it');
+select set_config('app.grant_disposing', 'on', true); -- as the disposal does once the documents' keep periods end
+select lives_ok($$delete from grant_workspaces where id = pg_temp.id('Wx')$$, 'a workspace can be deleted with its approvals (T7 M5)');
+select set_config('app.grant_disposing', '', true);
+select is((select count(*) from grant_client_approvals where workspace_id = pg_temp.id('Wx'))
+          + (select count(*) from grant_approval_requests where workspace_id = pg_temp.id('Wx')), 0::bigint,
+  'its decisions and approval requests go with it');
 
 select * from finish();
 rollback;

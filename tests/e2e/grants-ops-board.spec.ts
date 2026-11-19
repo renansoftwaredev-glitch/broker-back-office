@@ -129,6 +129,16 @@ test.describe.serial("grant board, deadlines and my grant work", () => {
     await expect(card(page, SOON)).toBeVisible();
     await expect(card(page, JOURNEY)).toBeVisible();
 
+    // Show withdrawn adds the Withdrawn column, which is hidden otherwise (stage 2, T12 M8)
+    await expect(column(page, "Withdrawn")).toHaveCount(0);
+    await filters.getByLabel("Show withdrawn").check();
+    await expect(page).toHaveURL(/withdrawn=on/);
+    await expect(column(page, "Withdrawn")).toBeVisible();
+    await expect(column(page, "Withdrawn").getByRole("button", { name: "Withdrawn" })).toHaveAccessibleDescription(TERMS.column_withdrawn);
+    await expect(card(page, SOON)).toBeVisible();
+    await filters.getByRole("button", { name: "Clear filters" }).click();
+    await expect(column(page, "Withdrawn")).toHaveCount(0);
+
     // the deadline filter: 20 days out is not within 7 days, and is within 30
     await filters.getByLabel("Funder's deadline").selectOption({ label: "Within 7 days" });
     await expect(page).toHaveURL(/within=7/);
@@ -162,7 +172,7 @@ test.describe.serial("grant board, deadlines and my grant work", () => {
     await shots(page, "ops-deadlines");
   });
 
-  test("My grant work shows the admin's tasks, the application they lead and the version waiting for approval", async ({ page }) => {
+  test("My grant work shows the admin's tasks and the application they lead; the released C-2 stand-in waits on no one here", async ({ page }) => {
     await loginWithMfa(page, admin);
     await open(page, "my-work");
     await expect(page.getByRole("heading", { level: 1, name: "My grant work" })).toBeVisible();
@@ -171,7 +181,8 @@ test.describe.serial("grant board, deadlines and my grant work", () => {
     await expect(tasks.getByRole("listitem").first()).toContainText(/Client documents due.*Due .* 5:00 PM ET/);
     await expect(tasks.getByRole("listitem").filter({ hasNotText: SOON })).toHaveCount(0);
     await expect(page.getByRole("list", { name: "Applications I lead" })).toContainText(SOON);
-    await expect(page.getByRole("list", { name: "Approvals waiting on me" })).toContainText("Version 1: approve it inside the agency"); // the C-2 stand-in
+    // stage 2 (T11 M9): the C-2 stand-in is seeded as Phase 4 releases it, approved inside the agency, so no approval waits on the admin
+    await expect(page.getByRole("list", { name: "Approvals waiting on me" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "lead", exact: true })).toHaveAccessibleDescription(TERMS.lead);
     await axe(page);
     await shots(page, "ops-my-work");

@@ -27,10 +27,11 @@ export async function axe(page: Page, ...exclude: string[]) {
   await expect(page).toHaveTitle(/\S/); // the title arrives with the page's content, after its loading state (Task 99)
   // Task C171 (C168): the settled page only. A scan inside a colour transition reads the colours half-way (a button turning from outline
   // to filled measured 1.07:1), which no person sees. Every running transition or animation that ends is waited for; endless ones
-  // (a spinner) are not.
+  // (a spinner) are not. The state is read again every 50 ms, for at most 10 s, instead of awaiting each `finished`: a transition on an element
+  // inside a <details> that closes reads "finished" while its promise never settles (grant ops journey, stage 2), which hung the scan.
   await page.evaluate(async () => {
     const ending = () => document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
-    for (let running = ending(); running.length > 0; running = ending()) await Promise.all(running.map((a) => a.finished.catch(() => undefined)));
+    for (const stop = Date.now() + 10_000; ending().length > 0 && Date.now() < stop; ) await new Promise((r) => setTimeout(r, 50));
   });
   const { violations } = await exclude
     .reduce((builder, selector) => builder.exclude(selector), new AxeBuilder({ page }).exclude("nextjs-portal"))

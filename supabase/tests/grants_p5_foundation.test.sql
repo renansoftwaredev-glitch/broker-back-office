@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(30);
+select plan(33);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -141,6 +141,11 @@ select is((select array_agg(lead_user_id order by id) from grant_applications wh
   array[null, '33333333-3333-3333-3333-333333333333']::uuid[], 'their lead is cleared, the admin''s lead stays');
 select is((select array_agg(user_id order by user_id) from notifications where engine_key like 'gops:lead_cleared:' || pg_temp.id('appX') || ':%'),
   array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333']::uuid[], 'and the owners and admins are told');
+select is((select row(before, after, actor_user_id)::text from audit_log
+           where action = 'grant_application.lead_set' and object_id = pg_temp.id('appX')::text order by id desc limit 1),
+  row('{"lead_user_id": "44444444-4444-4444-4444-444444444444"}'::jsonb, '{"lead_user_id": null}'::jsonb,
+      '11111111-1111-1111-1111-111111111111'::uuid)::text,
+  'the cleared lead is audited as a lead change to no one, by the person who took them off (stage 2, T1 M3)');
 delete from grant_workspaces where id = pg_temp.id('Wy');
 select is(array[(select text from notifications where engine_key = 'gops:lead_cleared:' || pg_temp.id('appX') || ':11111111-1111-1111-1111-111111111111'),
                 (select text from notifications where engine_key = 'gops:lead_cleared:' || pg_temp.id('appF') || ':11111111-1111-1111-1111-111111111111')],
@@ -149,6 +154,18 @@ select is(array[(select text from notifications where engine_key = 'gops:lead_cl
   'the live notice is plain; the test-data one starts with "Test data: "');
 select is((select count(*) from notifications where engine_key like 'gops:lead_cleared:%'), 4::bigint,
   'a workspace that is deleted with its staff tells no one about its leads (appX and appF told the owner and the admin)');
+
+-- taken off the client account (T1 M5): the staff row goes by its key to client_assignments, which clears the lead
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_workspace_staff_set(pg_temp.id('Wx'), array['44444444-4444-4444-4444-444444444444']::uuid[]);
+select grant_application_lead_set(pg_temp.id('appX2'), '44444444-4444-4444-4444-444444444444');
+reset role;
+delete from client_assignments where user_id = '44444444-4444-4444-4444-444444444444';
+select is((select lead_user_id from grant_applications where id = pg_temp.id('appX2')), null::uuid,
+  'a lead taken off the client account loses the lead (the staff row goes with the assignment)');
+select is((select array_agg(user_id order by user_id) from notifications where engine_key like 'gops:lead_cleared:' || pg_temp.id('appX2') || ':%'),
+  array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333']::uuid[], 'and the owners and admins are told');
 
 -- ---------------------------------------------------------------- the preparation track (spec §5.1) and the stage guard (§5.8, C-1)
 

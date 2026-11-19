@@ -1,6 +1,6 @@
 // Grant platform Phase 5 Task 14 (contracts C-2, C-4, C-8) against the local Supabase and its Storage: the stand-ins for the unfinished Phase 3
 // and 4 interfaces. The C-2 fixture (tests/fixtures/grants/phase4/export.json) registers as a platform_export version through registerVersion
-// and goes through approval, submission and outcome like any other; its grant is a fixture, so every row is test data and the analytics reader
+// and goes through approval, submission and an award like any other; its grant is a fixture, so every row is test data and the analytics reader
 // leaves it out and says so. The C-4 fixture items (FixtureChecklistSource) are refused as source = 'fixture' without the seed flag (GR008).
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -126,9 +126,18 @@ it("takes it through internal approval, a written client approval, a submission 
   });
   expect(submitted).toEqual({ ok: true, data: { submissionId: expect.any(Number) } });
   if (!submitted.ok) return;
+  // stage 2 (T14): an award with its amount, so the analytics below shows a test-data award left out of the awarded total, not a trivial 0
+  const notice = await uploaded("Award letter (test data).");
   as(owner);
-  const decided = await recordOutcome({ submissionId: submitted.data.submissionId, decision: "withdrawn", decidedOn: new Date().toISOString().slice(0, 10) });
+  const decided = await recordOutcome({
+    submissionId: submitted.data.submissionId, decision: "awarded", decidedOn: new Date().toISOString().slice(0, 10), noticeDocumentId: notice, amountAwarded: "75000",
+  });
   expect(decided).toEqual({ ok: true, data: { outcomeId: expect.any(Number) } });
+  if (!decided.ok) return;
+  expect(ok(await admin.from("grant_outcomes").select("decision, amount_awarded_cents").eq("id", decided.data.outcomeId).single(), "read the outcome")).toEqual({
+    decision: "awarded", amount_awarded_cents: 7500000,
+  });
+  expect(ok(await admin.from("grant_applications").select("stage").eq("id", applicationId).single(), "read the application").stage).toBe("awarded");
 
   for (const table of ["grant_application_versions", "grant_client_approvals", "grant_submissions", "grant_outcomes"] as const) {
     const rows = ok(await admin.from(table).select("test_data").eq("application_id", applicationId), `read ${table}`);

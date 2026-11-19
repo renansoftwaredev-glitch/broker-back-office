@@ -249,9 +249,10 @@ select is((select j -> 'submitted' -> 'by_month' from r),
 select is((select j -> 'awards' from r), '{"awarded": 2, "declined": 1, "withdrawn": 1, "cents": 19000000}'::jsonb,
   'awards: 2 awarded (a1 at its corrected 150,000.00, once, and 40,000.00), 1 declined, 1 withdrawn; t1''s award is test data');
 select is((select j -> 'compliance' from r),
-  '{"on_time": 3, "late": 1, "deadline_unknown": 1, "tasks_on_time": 1, "tasks_late": 1, "tasks_open": 3, "tasks_closed_unticked": 3}'::jsonb,
-  'compliance: the stored on_time of each newest submission; milestone tasks done by their due time, late, open, and closed without being ticked: '
-  || 'the two the submission closed count neither on time nor late (ruling F-1), and the one open after it (T11-a)');
+  '{"on_time": 4, "late": 1, "deadline_unknown": 0, "tasks_on_time": 1, "tasks_late": 1, "tasks_open": 3, "tasks_closed_unticked": 3}'::jsonb,
+  'compliance: the stored on_time of each newest submission (a5''s day-only deadline is taken as the end of its day: ruling D-1); milestone '
+  || 'tasks done by their due time, late, open, and closed without being ticked: the two the submission closed count neither on time nor late '
+  || '(ruling F-1), and the one open after it (T11-a)');
 select is((select jsonb_agg(jsonb_build_object('month', e ->> 'month', 'applications', (e ->> 'applications')::int) order by e ->> 'month')
            from r, jsonb_array_elements(j -> 'throughput' -> 'entries') e where e ->> 'stage' = 'submitted'),
   (select jsonb_agg(jsonb_build_object('month', m, 'applications', n) order by m)
@@ -267,9 +268,6 @@ select is((select sum((e ->> 'applications')::int) filter (where e ->> 'stage' =
 select is((select jsonb_object_agg(b ->> 'from' || '>' || (b ->> 'to'), b -> 'days') from r, jsonb_array_elements(j -> 'throughput' -> 'between') b),
   '{"drafting>submitted": [], "client_review>ready_to_submit": [0, 0, 0, 0, 0], "submitted>awarded": [12, 30], "submitted>declined": [12]}'::jsonb,
   'days between stages: a2 12 and a1 30 days from submitted to awarded, a3 12 to declined');
-select is((select percentile_cont(0.5) within group (order by d::int) from r, jsonb_array_elements_text(
-             (select b -> 'days' from jsonb_array_elements(j -> 'throughput' -> 'between') b where b ->> 'to' = 'awarded')) d),
-  21::float8, 'the median days from submitted to awarded over the 2 awards is the hand value, 21');
 
 -- ---------------------------------------------------------------- the filters
 
@@ -308,6 +306,18 @@ select is((select sum((e ->> 'applications')::int) filter (where e ->> 'stage' =
                || ',' || sum((e ->> 'applications')::int) filter (where e ->> 'stage' = 'declined')
            from r, jsonb_array_elements(j -> 'throughput' -> 'entries') e),
   '2,2', 'the stage entries keep the history: a2 entered awarded, then declined (the page says so)');
+
+-- ---------------------------------------------------------------- stage 2 (re-review M2): a task reopened after the submission closed it
+
+reset role;
+update tasks t set done_at = null from grant_milestones g where g.id = pg_temp.id('m_unticked') and t.client_id = g.client_id and t.id = g.task_id;
+set local role authenticated;
+select is((select jsonb_build_array(j -> 'workload' -> 1, (j -> 'compliance') - 'on_time' - 'late' - 'deadline_unknown')
+           from (select pg_temp.an('11111111-1111-1111-1111-111111111111') as j) p),
+  jsonb_build_array(
+    jsonb_build_object('lead', '44444444-4444-4444-4444-444444444444', 'open_applications', 1, 'open_tasks', 2, 'overdue_tasks', 1, 'deadlines_14_days', 0),
+    '{"tasks_on_time": 1, "tasks_late": 1, "tasks_open": 4, "tasks_closed_unticked": 2}'::jsonb),
+  'a5''s planned step reopened after the submission closed it counts as open, and overdue, again, as the page shows it');
 reset role;
 
 select * from finish();

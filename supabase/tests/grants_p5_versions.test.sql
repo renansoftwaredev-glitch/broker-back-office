@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(84);
+select plan(87);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -245,6 +245,29 @@ select lives_ok($$select grant_version_internal_approve(pg_temp.id('v4'), null)$
   'every required item accepted (the optional one missing): an admin approves with no note');
 reset role;
 select is((select row(status, internal_note)::text from pg_temp.v('v4')), row('internal_approved', null::text)::text, 'approved, no note');
+
+-- the dates in the checklist status (T4 M5; ruling T3-b): an accepted document that expires before the funder's deadline, or has expired,
+-- is not ready
+update grant_documents set valid_until = current_date + 30 where workspace_id = pg_temp.id('Wx') and vault_document_id = pg_temp.id('d_x-one');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into ids select 'v5', grant_version_begin(pg_temp.id('app'), pg_temp.id('d_x-three'), 'outside_upload', null);
+reset role;
+set local role service_role;
+select grant_version_fingerprint_set(pg_temp.id('v5'), pg_temp.hex('7'), 4096);
+reset role;
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select throws_ok($$select grant_version_internal_approve(pg_temp.id('v5'), null)$$, 'GR516', null,
+  'an accepted document that expires before the funder''s deadline is not ready: GR516');
+reset role;
+update grant_documents set valid_until = current_date - 2 where workspace_id = pg_temp.id('Wx') and vault_document_id = pg_temp.id('d_x-one');
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select throws_ok($$select grant_version_internal_approve(pg_temp.id('v5'), null)$$, 'GR516', null, 'nor is one that has expired');
+select lives_ok($$select grant_version_internal_approve(pg_temp.id('v5'), 'The client sends the renewed budget next week.')$$,
+  'with a note saying why it can go ahead, it is approved');
+reset role;
 
 -- GR513: the latest eligibility decision is INELIGIBLE (spec §5.9)
 set local role authenticated;

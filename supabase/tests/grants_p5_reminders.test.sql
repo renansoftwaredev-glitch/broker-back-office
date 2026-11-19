@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(51);
+select plan(55);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -373,6 +373,50 @@ select is(pg_temp.told('gops:task_overdue:' || pg_temp.task('m_za_rep') || ':%')
   'an awarded application''s overdue report milestone still reminds');
 select is(pg_temp.told('gops:task_overdue:' || pg_temp.task('m_zo_int') || ':%'), array['44444444-4444-4444-4444-444444444444'],
   'an open application''s overdue internal milestone still reminds');
+
+-- ---------------------------------------------------------------- stage 2 (T5 M4, M5; T0 + 9 days)
+
+-- rm: planned from a stated deadline, then the funder removes the deadline; app_moved: back from d0 + 35 to d0 + 28, the deadline its
+-- dates were planned from; cx: a required document attached and accepted that expired on d0 + 5, the deadline on d0 + 20
+set local role service_role;
+insert into ids select 'rm', id from grant_opportunity_upsert(pg_temp.rec('rm', pg_temp.ny(50)));
+insert into ids select 'cx', id from grant_opportunity_upsert(pg_temp.rec('cx', pg_temp.ny(20)));
+reset role;
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select f, x, 'business_document', 'x-old-1.pdf', 'application/pdf', 10, 'stored', 'staff', f || '/' || gen_random_uuid() from fx;
+insert into ids select 'd_x-old', id from vault_documents where file_name = 'x-old-1.pdf';
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind, valid_until)
+  select f, x, pg_temp.id('Wx'), pg_temp.id('d_x-old'), 'other', pg_temp.d(5) from fx;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into ids select 'app_' || g, grant_application_start(pg_temp.id('Wx'), pg_temp.id(g)) from unnest(array['rm', 'cx']) g;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select grant_application_lead_set(pg_temp.id('app_' || g), '44444444-4444-4444-4444-444444444444') from unnest(array['rm', 'cx']) g;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select grant_milestone_plan(pg_temp.id('app_rm'));
+insert into ids select 'i_old', grant_package_item_add(pg_temp.id('app_cx'), 'Insurance certificate', 'other', true);
+select grant_package_item_set(pg_temp.id('i_old'), pg_temp.id('d_x-old'));
+select grant_package_item_accept(pg_temp.id('i_old'));
+reset role;
+set local role service_role;
+select grant_opportunity_upsert(pg_temp.rec('rm', pg_temp.ny(50), '{"close_at": null, "close_date": null, "close_tz": null, "close_time_basis": "unknown"}'));
+select grant_opportunity_upsert(pg_temp.rec('moved', pg_temp.ny(28)));
+reset role;
+select set_config('request.jwt.claims', '', true);
+set local role service_role;
+select grant_ops_daily(pg_temp.t0('9 days'));
+reset role;
+select is(pg_temp.told('gops:dates_check:' || pg_temp.id('app_rm') || ':none:%'), array['44444444-4444-4444-4444-444444444444'],
+  'a deadline removed after the dates were planned: one "check your dates" to the lead');
+select is((select text from pg_temp.reminders() where engine_key like 'gops:dates_check:' || pg_temp.id('app_rm') || ':%'),
+  'The funder''s deadline for the Xylo Farms application for Rural business grant rm was removed after its dates were planned. Check your dates.',
+  'saying it was removed');
+select is(pg_temp.told('gops:dates_check:' || pg_temp.id('app_moved') || ':' || pg_temp.utc(pg_temp.ny(28)) || ':%'),
+  array['44444444-4444-4444-4444-444444444444'],
+  'a deadline moved back to the one the dates were planned from, after a "check your dates": told again, keyed by that deadline');
+select is((select text from pg_temp.reminders() where engine_key like 'gops:checklist:' || pg_temp.id('app_cx') || ':%'),
+  '1 required document is still missing for the Xylo Farms application for Rural business grant cx with the funder''s deadline in 11 days.',
+  'an attached document that has expired counts as missing, as the checklist shows it');
 
 select * from finish();
 rollback;

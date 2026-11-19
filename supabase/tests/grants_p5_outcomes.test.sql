@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(83);
+select plan(89);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -179,8 +179,30 @@ select throws_ok($$select grant_outcome_record(pg_temp.out('s_a', '{"feedback_su
 select throws_ok($$select grant_outcome_record(pg_temp.out('s_a', '{"correction_note": "Nothing is being corrected here."}'))$$, '22023', null,
   'a correction note only goes with a correction');
 reset role;
+-- stage 2 (T10 M3): an archived workspace, and a first decision on an application no longer at submitted
+update grant_workspaces set status = 'archived' where id = pg_temp.id('Wx');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_outcome_record(pg_temp.out('s_a'))$$, 'GR014', null, 'an archived workspace takes no decision: GR014');
+reset role;
+update grant_workspaces set status = 'active' where id = pg_temp.id('Wx');
+set local session_replication_role = replica; -- as a technical rejection leaves it, past the guard
+update grant_applications set stage = 'ready_to_submit' where id = pg_temp.id('app_b');
+set local session_replication_role = origin;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_outcome_record(pg_temp.out('s_b'))$$, 'GR509', 'This application has not been submitted yet.',
+  'a first decision on an application not at submitted: GR509');
+reset role;
+set local session_replication_role = replica;
+update grant_applications set stage = 'submitted' where id = pg_temp.id('app_b');
+set local session_replication_role = origin;
 select throws_ok($$update grant_applications set stage = 'awarded' where id = pg_temp.id('app_a')$$, 'GR510', null,
   'the database owner cannot mark a submitted application awarded without recording the decision (spec §5.8)');
+select set_config('app.grant_ops_move', 'awarded:' || pg_temp.id('app_a'), true);
+select throws_ok($$update grant_applications set stage = 'awarded' where id = pg_temp.id('app_a')$$, 'GR510', null,
+  'nor with the writer''s flag set but no award written in this transaction (the guard''s other leg, stage 2 T10 M3)');
+select set_config('app.grant_ops_move', '', true);
 set local role authenticated;
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select throws_ok($$select grant_closeout_record(jsonb_build_object('application_id', pg_temp.id('app_a'), 'final_report_on', current_date - 1))$$,
@@ -282,6 +304,9 @@ select is(array[pg_temp.stage('app_a'),
   array['awarded', '1'], 'the stage stays awarded, with no second event');
 select is((select after ->> 'supersedes_id' from audit_log where action = 'grant_outcome.correct' and object_id = pg_temp.id('o_a2')::text),
   pg_temp.id('o_a1')::text, 'audited as a correction');
+select is((select text from notifications where engine_key = 'gops:outcome:' || pg_temp.id('o_a2') || ':44444444-4444-4444-4444-444444444444'),
+  'Corrected: The details of the funder''s decision on the Xylo Farms application for Rural business grant ga changed. The decision is the same.',
+  'a correction that keeps the decision does not repeat the award''s next step (stage 2, T10 M4)');
 set local role authenticated;
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select throws_ok($$select grant_outcome_record(pg_temp.out('s_a', jsonb_build_object('supersedes_id', pg_temp.id('o_a1'),
@@ -296,6 +321,18 @@ select is(array[pg_temp.stage('app_c'), pg_temp.last_event('app_c')],
   array['declined', row('withdrawn', 'declined', '11111111-1111-1111-1111-111111111111'::uuid,
                         'Decision corrected. The funder declined the application.')::text],
   'the stage follows the corrected decision, with its event');
+-- an award corrected to a decline before any closeout (stage 2, T10 M3)
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select lives_ok($$insert into ids select 'o_d2', grant_outcome_record(jsonb_build_object('submission_id', pg_temp.id('s_d'), 'decision', 'declined',
+                    'decided_on', current_date - 1, 'notice_document_id', pg_temp.id('d_x-decline'), 'supersedes_id', pg_temp.id('o_d1'),
+                    'correction_note', 'The award letter was sent in error; the funder declined it.'))$$,
+  'an admin corrects an award to a decline');
+reset role;
+select is(array[pg_temp.stage('app_d'), pg_temp.last_event('app_d'), pg_temp.outcome('app_d')::text],
+  array['declined', row('awarded', 'declined', '33333333-3333-3333-3333-333333333333'::uuid,
+                        'Decision corrected. The funder declined the application.')::text, pg_temp.id('o_d2')::text],
+  'the award moves to declined, with its event, and the decline is the outcome');
 
 -- ---------------------------------------------------------------- append-only: no role changes or deletes a decision
 
@@ -416,7 +453,7 @@ select is((select array[(select count(*) from grant_outcomes where application_i
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is(array[(select count(*) from grant_outcomes), (select count(*) from grant_closeouts)], array[6, 1]::bigint[],
+select is(array[(select count(*) from grant_outcomes), (select count(*) from grant_closeouts)], array[7, 1]::bigint[],
   'staff on the workspace read its outcomes and closeouts');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is((select count(*) from grant_outcomes), 0::bigint, 'unassigned staff of the agency read no outcome');

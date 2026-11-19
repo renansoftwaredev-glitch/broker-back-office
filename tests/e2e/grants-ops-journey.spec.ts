@@ -11,9 +11,10 @@ import { addMemberToAgency, deleteUserByEmail, enrollTotp, superuser } from "./u
 // workspace only, gets the house 404 for the application. The admin follows "What happens next" from the lead to the closeout: lead, dates
 // (the grant states no time, so they fall at 9:00 AM New York), two checklist items, Ask the client (a link), the outside track, the final
 // file uploaded and registered with its fingerprint, the agency's approval with a note (the checklist is not complete), the client's signed
-// form, the submission with its confirmation number, a funder update with a follow-up, the award with its notice and amount, a reporting date
-// and the closeout. Every row says "Test data", and axe passes after each section changes. The Phase 4 stand-in (C-2) shows its platform
-// export as version 1, test data. Screenshots go to the ledger's screens folder (git-ignored, never staged).
+// form, the submission with its confirmation number (on time: the grant's day-only deadline ends at the end of that day, ruling D-1), a funder
+// update with a follow-up, the award with its notice and amount, a reporting date and the closeout. Every row says "Test data", and axe passes
+// after each section changes. The Phase 4 stand-in (C-2) shows its platform export as version 1, test data, approved inside the agency on its
+// release (C-2 v1.1). Screenshots go to the ledger's screens folder (git-ignored, never staged).
 const adminEmail = "e2e-grant-ops-admin@example.com";
 const otherEmail = "e2e-grant-ops-other@example.com";
 const COMPANY = "Juniper Bakery Ops (synthetic test data)";
@@ -220,6 +221,10 @@ test.describe.serial("grant operations journey", () => {
     await versions.getByRole("button", { name: "Record the decision" }).click();
     await expect(versions.getByRole("status")).toHaveText("Recorded. The lead is told.");
     expect(stage(appId)).toBe("ready_to_submit");
+    // the record reads in the order the process runs: registered, approved inside the agency, then the client's decision (T11 M8)
+    const [order] = localQuery<{ ok: boolean }>(`select v.created_at <= v.internal_approved_at and v.internal_approved_at <= c.client_decided_at as ok
+      from grant_application_versions v join grant_client_approvals c on c.version_id = v.id where v.application_id = ${appId} and c.decision = 'approved'`);
+    expect(order!.ok).toBe(true);
     const decisions = versions.getByRole("list", { name: "Client decisions" });
     await expect(decisions).toContainText(/^Test data: Version 1: Approved by June Ops, Owner, on .* method signed form \(file /);
     await allTest(decisions);
@@ -240,9 +245,12 @@ test.describe.serial("grant operations journey", () => {
     const sent = submission.getByRole("list", { name: "Submissions" });
     await expect(sent).toContainText(/^Test data: Version 1 submitted .* ET by June Ops through Grants\.gov/);
     await expect(sent).toContainText("Confirmation number GRANT98765432");
-    // the grant states a day and no time, so on time or late is not decided (Task 9: on_time needs the deadline instant); said as it is
-    await expect(sent.getByRole("button", { name: "The funder's deadline has no stated time, so on time or late is not decided", exact: true }))
-      .toHaveAccessibleDescription(TERMS.onTime);
+    // ruling D-1: the grant states a day and no time, so its deadline is the end of that day in its zone; the submission is on time, and the
+    // page says how the deadline was taken
+    await expect(sent.getByRole("button", { name: "On time", exact: true })).toHaveAccessibleDescription(TERMS.onTime);
+    await expect(sent).toContainText("The funder states no time for the deadline, so it was taken as the end of its day: 11:59:59 PM, New York (Eastern) time.");
+    expect(localQuery<{ day_end: boolean; on_time: boolean }>(`select deadline_day_end as day_end, on_time from grant_submissions where application_id = ${appId}`))
+      .toEqual([{ day_end: true, on_time: true }]);
     await allTest(sent);
     await expect(next).toContainText("Record the funder's decision");
     await axe(page);
@@ -315,16 +323,20 @@ test.describe.serial("grant operations journey", () => {
     await shots(page, "ops-journey-closed-out");
   });
 
-  test("C-2: the Phase 4 stand-in shows its platform export as version 1, test data, waiting for the agency's approval", async ({ page }) => {
+  test("C-2: the Phase 4 stand-in shows its platform export as version 1, test data, approved inside the agency on its release", async ({ page }) => {
     await loginWithMfa(page, admin);
     await open(page, `/clients/${clientId}/grants/applications/${platformAppId}`);
     const list = region(page, "Versions and client approval").getByRole("list", { name: "Versions" });
     await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Platform export · platform-export-fixture-1.pdf");
     await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Fingerprint: daa404425b7a", { useInnerText: true });
     await allTest(list);
-    // no lead yet, so that comes first; the version waits for the agency's approval, which the admin can give here
+    // stage 2 (T11 M9; C-2 v1.1): a Phase 4 release counts as the agency's approval, so the version waits for the client's written approval
+    await expect(list.getByRole("listitem", { name: "Version 1" })).toContainText("Approved inside the agency by ");
+    // no lead yet, so that comes first; the client's approval is recorded here, and the agency's approval is not offered again
     await expect(region(page, "What happens next")).toContainText("Choose a lead");
-    await expect(region(page, "Versions and client approval").locator("summary", { hasText: "Approve for the client" })).toBeVisible(); // closed: not the next step yet
+    const versions = region(page, "Versions and client approval");
+    await expect(versions.locator("summary", { hasText: "Approve for the client" })).toHaveCount(0);
+    await expect(versions.locator("summary", { hasText: "Record a written approval" })).toBeVisible(); // closed: not the next step yet
     await axe(page);
   });
 

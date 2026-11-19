@@ -47,6 +47,7 @@ let otherClientId = 0;
 let workspaceId = 0;
 let applicationId = 0;
 let versionId = 0;
+let fileId = 0; // the final file, registered again for the refusals below
 let dana = 0;
 let yuri = 0;
 let statement = "";
@@ -130,6 +131,7 @@ beforeAll(async () => {
   const registered = await registerVersion({ applicationId, grantDocumentId: begun.data.id, source: "outside_upload" });
   if (!registered.ok) throw new Error(registered.error);
   versionId = registered.data.versionId;
+  fileId = begun.data.id;
   as(owner);
   const approved = await approveVersionInside({ versionId });
   if (!approved.ok) throw new Error(approved.error);
@@ -241,4 +243,69 @@ it("records the signed approval with method e_signature and the request, and the
     statement_version: "p5-approval-1",
   });
   expect(ok(await admin.from("grant_applications").select("stage").eq("id", applicationId).single(), "read the application").stage).toBe("ready_to_submit");
+});
+
+// stage 2 (T8 M6 and its re-review): the refusals before anything is sent, and the send whose tie to the version fails (NOT_TIED)
+it("refuses to send before anything goes out: not at client review, INELIGIBLE, pages not counted, replaced, not approved inside, withdrawn", async () => {
+  const sentBefore = mail.sent.length;
+  as(staff);
+  // ready to submit on the recorded approval
+  expect(await sendApprovalForSignature({ versionId, approverContactId: dana, expiresDays: 14 })).toEqual({
+    ok: false,
+    error: "This version cannot take the client's decision now. If an approval is in force, revoke it first; otherwise open the application again to see its stage.",
+  });
+  const approval = ok(await admin.from("grant_client_approvals").select("id").eq("version_id", versionId).eq("decision", "approved").single(), "read the approval").id;
+  ok(await staff.client.rpc("grant_client_approval_revoke", { p_approval_id: approval, p_note: "Dana asked to sign once more." }), "revoke the approval");
+  superuserExec(`update public.grant_applications set eligibility_decision = 'ineligible' where id = ${applicationId}`);
+  expect(await sendApprovalForSignature({ versionId, approverContactId: dana, expiresDays: 14 })).toEqual({ ok: false, error: CODE_MESSAGES.GR513 });
+  superuserExec(`update public.grant_applications set eligibility_decision = null where id = ${applicationId}`);
+  superuserExec(`update public.grant_documents set pages = null where workspace_id = ${workspaceId} and vault_document_id = ${fileId}`);
+  expect(await sendApprovalForSignature({ versionId, approverContactId: dana, expiresDays: 14 })).toEqual({
+    ok: false,
+    error: "The approval names how many pages the file has, and this file's pages have not been counted yet. Have its text read on the customer's Documents tab first, or record the client's signed form or saved email instead.",
+  });
+  superuserExec(`update public.grant_documents set pages = 3 where workspace_id = ${workspaceId} and vault_document_id = ${fileId}`);
+
+  // the same file registered again is a new version: the old one is replaced (GR504), the new one waits for the agency (GR518)
+  const again = await registerVersion({ applicationId, grantDocumentId: fileId, source: "outside_upload" });
+  if (!again.ok) throw new Error(again.error);
+  expect(await sendApprovalForSignature({ versionId, approverContactId: dana, expiresDays: 14 })).toEqual({ ok: false, error: CODE_MESSAGES.GR504 });
+  expect(await sendApprovalForSignature({ versionId: again.data.versionId, approverContactId: dana, expiresDays: 14 })).toEqual({ ok: false, error: CODE_MESSAGES.GR518 });
+  expect((await staff.client.rpc("grant_version_withdraw", { p_version_id: again.data.versionId, p_note: "The customer stopped this version." })).error).toBeNull();
+  expect(await sendApprovalForSignature({ versionId: again.data.versionId, approverContactId: dana, expiresDays: 14 })).toEqual({
+    ok: false,
+    error: "This version was withdrawn. Use the newest version.",
+  });
+  expect(mail.sent.length).toBe(sentBefore); // nothing went out
+});
+
+it("says to send again when the sent request cannot be tied to its version (NOT_TIED), and the request stays untied", async () => {
+  // a third version, approved inside the agency at client review
+  as(staff);
+  const third = await registerVersion({ applicationId, grantDocumentId: fileId, source: "outside_upload" });
+  if (!third.ok) throw new Error(third.error);
+  as(owner);
+  const inside = await approveVersionInside({ versionId: third.data.versionId });
+  if (!inside.ok) throw new Error(inside.error);
+  expect(ok(await admin.from("grant_applications").select("stage").eq("id", applicationId).single(), "read the stage").stage).toBe("client_review");
+  // the tie fails after the email is sent: a trigger that refuses it, for this test only
+  superuserExec("create function public.p5_test_refuse_link() returns trigger language plpgsql as $f$ begin raise exception 'refused for the test' using errcode = '42501'; end $f$");
+  superuserExec("create trigger p5_test_refuse_link before insert on public.grant_approval_requests for each row execute function public.p5_test_refuse_link()");
+  const sentBefore = mail.sent.length;
+  let result: Awaited<ReturnType<typeof sendApprovalForSignature>> | undefined;
+  try {
+    as(staff);
+    result = await sendApprovalForSignature({ versionId: third.data.versionId, approverContactId: dana, expiresDays: 14 });
+  } finally {
+    superuserExec("drop trigger if exists p5_test_refuse_link on public.grant_approval_requests");
+    superuserExec("drop function if exists public.p5_test_refuse_link()");
+  }
+  expect(result).toEqual({
+    ok: false,
+    error: "The request for e-signature was sent, but it could not be tied to this version, so its signature cannot be recorded. Send this version's approval for e-signature again.",
+  });
+  expect(mail.sent.length).toBe(sentBefore + 1); // the email did go out
+  const untied = ok(await admin.from("signing_requests").select("id, status").eq("client_id", clientId).eq("contact_id", dana).eq("title", TITLE).order("id", { ascending: false }).limit(1).single(), "read the newest request");
+  expect(untied.status).toBe("sent");
+  expect(ok(await admin.from("grant_approval_requests").select("id").eq("signing_request_id", untied.id), "read its tie")).toEqual([]);
 });

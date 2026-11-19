@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(59);
+select plan(60);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -217,18 +217,20 @@ reset role;
 select is((select array_agg(row(m.kind, m.offset_days, t.title, t.assignee_user_id, t.contact_id)::text order by m.offset_days desc)
            from grant_milestones m join tasks t on t.client_id = m.client_id and t.id = m.task_id
            where m.application_id = pg_temp.id('app_far') and m.offset_days is not null),
-  array[row('client_documents', 14, 'Grant milestone: client documents due', '44444444-4444-4444-4444-444444444444'::uuid, (select cx from fx))::text,
-        row('internal', 7, 'Grant milestone: internal review done', '44444444-4444-4444-4444-444444444444'::uuid, (select cx from fx))::text,
+  array[row('internal', 7, 'Grant milestone: internal review done', '44444444-4444-4444-4444-444444444444'::uuid, (select cx from fx))::text,
         row('client_approval', 4, 'Grant milestone: client approval received', '44444444-4444-4444-4444-444444444444'::uuid, (select cx from fx))::text,
         row('submit_by', 2, 'Grant milestone: submit by', '44444444-4444-4444-4444-444444444444'::uuid, (select cx from fx))::text],
-  'a live grant 60 days out: four milestone tasks for the lead, on the primary contact');
+  'a live grant 60 days out: milestone tasks for the lead, on the primary contact; the client documents step added by hand is not made again '
+  || '(stage 2, T2 M3)');
+select is((select count(*) from grant_milestones where application_id = pg_temp.id('app_far') and kind = 'client_documents'), 1::bigint,
+  'one client documents milestone, the hand-added one');
 select is((select count(*) from grant_milestones m join tasks t on t.client_id = m.client_id and t.id = m.task_id
            join grant_opportunities o on o.id = pg_temp.id('far')
            where m.application_id = pg_temp.id('app_far') and m.offset_days is not null and m.planned_from_close_at = o.close_at
              and m.due_tz = 'America/New_York' and not m.test_data
              and (t.due_at at time zone 'America/New_York')::time = (o.close_at at time zone 'America/New_York')::time
              and (t.due_at at time zone 'America/New_York')::date = (o.close_at at time zone 'America/New_York')::date - m.offset_days),
-  4::bigint, 'each on its day before the deadline at the deadline''s wall time, planned from the deadline in its zone');
+  3::bigint, 'each on its day before the deadline at the deadline''s wall time, planned from the deadline in its zone');
 select is((select count(*) from audit_log where action = 'grant_milestone.plan' and object_id = pg_temp.id('app_far')::text), 1::bigint,
   'the plan is audited once');
 set local role authenticated;
@@ -292,7 +294,7 @@ reset role;
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is((select count(*) from grant_milestones), 23::bigint, 'staff on the workspace read its milestones');
+select is((select count(*) from grant_milestones), 22::bigint, 'staff on the workspace read its milestones');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is((select count(*) from grant_milestones), 0::bigint, 'unassigned staff of the agency read none');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
