@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { runAssessment } from "@/lib/grants/assess/run";
 import { runCheck } from "@/lib/grants/check-service";
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { requireModule } from "@/lib/plans/entitlements";
@@ -75,8 +76,23 @@ export async function startApplication(input: z.input<typeof startSchema>): Prom
       refresh();
       throw fail(queued ? CHECK_FAILED : CHECK_NOT_RUN);
     }
+    if (decision === null) {
+      refresh();
+      throw fail(CLOSED_NOT_CHECKED); // ruling T23-c: a certainly closed grant is never checked again
+    }
+    // ruling T31-a: every check saved here is assessed at once. The check stands whatever happens next: an assessment that fails is left to
+    // the application's re-check (which assesses too), and the person still sees the check's result
+    try {
+      await runAssessment(admin, id);
+    } catch (cause) {
+      console.error("could not assess a grant application", { applicationId: id, code: failureCode(cause) });
+      try {
+        await enqueueGrantJob(admin, { kind: "recheck", payload: { application_id: id, trigger: "manual" }, clientId, dedupeKey: `recheck:application:${id}` });
+      } catch (queueCause) {
+        console.error("could not queue a grant re-check", { applicationId: id, code: failureCode(queueCause) });
+      }
+    }
     refresh();
-    if (decision === null) throw fail(CLOSED_NOT_CHECKED); // ruling T23-c: a certainly closed grant is never checked again
     return { ok: true, data: { application_id: id, decision } };
   });
 }

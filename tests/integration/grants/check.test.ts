@@ -146,6 +146,26 @@ it("staff start an application on a record with no review: needs verification, t
   expect(findings.find((f) => f.kind === "applicant_type")!.requirement_id).not.toBeNull();
 });
 
+it("starting an application, and pressing Check eligibility again, each leave the assessment of their own check, shown at once (ruling T31-a)", async () => {
+  as(staff);
+  const shown = async () => {
+    const app = ok(await admin.from("grant_applications").select("latest_check_id, latest_assessment_id").eq("id", applicationId).single(), "read the application");
+    const newest = ok(await admin.from("grant_assessments").select("eligibility_check_id").eq("application_id", applicationId).order("id", { ascending: false }).limit(1)
+      .maybeSingle(), "read the newest assessment");
+    return { app, newest, state: assessmentShown(app, newest) };
+  };
+  // the start above: its first check is assessed at once
+  const first = await shown();
+  expect(first.newest?.eligibility_check_id).toBe(first.app.latest_check_id);
+  expect(first.state).toBe("show");
+  // Check eligibility on the application page starts the same application again: a new check, and its own assessment
+  expect(await startApplication({ workspace_id: workspaceId, opportunity_id: openId })).toMatchObject({ ok: true, data: { application_id: applicationId } });
+  const again = await shown();
+  expect(again.app.latest_check_id).not.toBe(first.app.latest_check_id);
+  expect(again.newest?.eligibility_check_id).toBe(again.app.latest_check_id);
+  expect(again.state).toBe("show");
+});
+
 it("a closed record cannot start an application (GR006)", async () => {
   as(staff);
   expect(await startApplication({ workspace_id: workspaceId, opportunity_id: closedId })).toEqual({ ok: false, error: "This grant is closed." });
@@ -420,8 +440,9 @@ end $$`);
     purpose: [45, 45], recipient_pattern: [15, 15], award_size_stated: [10, 10], award_size_pattern: [5, 5], place: [10, 10], cost_share: [15, 15],
   });
   // the filing is disposed of, as grant_dispose_confirm leaves it (the file marked disposed, the marker in its facts' quotes; a disposed file
-  // no longer holds up the client's delete): none of its facts counts. The staff-entered LLC and Iowa facts take their place, the amount
-  // wanted and the matching funds are no longer known, and the brief's claim now cites a fact with no evidence left
+  // no longer holds up the client's delete): none of its facts counts. Ruling T31-a (I-2): each of its keys is not known, and the older
+  // staff-entered LLC and Iowa facts it displaced never come back, as the check and readiness also read the disposed fact as the one in
+  // force; so the recipient pattern, award size, place and cost share are not assessed, and the brief's claim cites a fact with no evidence
   superuserExec(`do $$ begin
   perform set_config('app.grant_disposing', 'on', true);
   update public.vault_documents set status = 'disposed', disposed_at = now() where client_id = ${clientId} and file_name = 'filing-1.pdf';
@@ -429,6 +450,6 @@ end $$`);
   update public.grant_facts set quote = '[document disposed]' where workspace_id = ${workspaceId} and document_id is not null;
 end $$`);
   expect(await shown()).toEqual({
-    purpose: [0, 45], recipient_pattern: [0, 15], award_size_stated: [null, null], award_size_pattern: [null, null], place: [0, 10], cost_share: [null, null],
+    purpose: [0, 45], recipient_pattern: [null, null], award_size_stated: [null, null], award_size_pattern: [null, null], place: [null, null], cost_share: [null, null],
   });
 });

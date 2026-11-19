@@ -148,7 +148,9 @@ const ALLOWED = [
   "src/app/api/grants/worker/route.ts",
   // Grants Task 20 (spec §9.4, ruling P7): Start a grant application. The member's own session reads the workspace (row-level security, aal2)
   // and starts it (grant_application_start checks the reach again, and that the grant is not closed); only then does the check run with the
-  // service role for that one application (runCheck: its reads, and grant_check_save, service role only)
+  // service role for that one application (runCheck: its reads, and grant_check_save, service role only). Phase 3 Task 31 (ruling T31-a):
+  // then that application's assessment (runAssessment: its reads, and grant_assessment_save, service role only), or its re-check job queued
+  // when the assessment fails
   "src/lib/actions/grant-applications.ts",
   // Phase 3 Task 8 (spec §15.6): a recorded licence check and "Check again" queue the document's fetch. The member's own session writes the
   // licence check (grant_knowledge_item_review checks the role and the reach) or checks the role and reads the item (row-level security)

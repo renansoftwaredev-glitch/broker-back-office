@@ -108,11 +108,12 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
     ])
     : [[], []];
 
-  // the customer: usable facts only, the newest of each key (Review Focus 5)
+  // the customer: usable facts only, the newest of each key (Review Focus 5). Ruling T31-a (I-2): a key whose newest confirmed fact lost its
+  // document is not known; the older value that fact displaced never comes back, as the check and readiness read the disposed one as in force
   const today = localDate(now, client.timezone);
-  const { usable } = usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null })[], today);
+  const { usable, evidenceGone } = usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null })[], today);
   const usableIds = new Set(usable.map((f) => f.id));
-  const known = buildProfile(usable, today);
+  const known = new Map([...buildProfile([...usable, ...evidenceGone], today)].filter(([, entry]) => usableIds.has(entry.factId)));
   const fact = <T>(key: FactKey) => (known.get(key)?.value ?? null) as T | null;
   const evidenced = (factId: number | null) => factId === null || usableIds.has(factId); // a finding on no fact, or on a usable one
 
