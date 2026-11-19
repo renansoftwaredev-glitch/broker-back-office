@@ -33,7 +33,7 @@ export const WRITER_WORDS = {
     17: "A grant professional, or an owner or admin waives",
     18: "You",
     19: "Owner or admin",
-    20: "The client; Phase 5's steps take over",
+    20: "The client",
   } satisfies Record<GuideN, string>,
   // the one action of the current step
   actions: {

@@ -150,7 +150,7 @@ describe("sectionsLead", () => {
 // spec §17's text and the global constraints' fixed words, as the spec gives them
 const SPEC_WHO = {
   12: "You", 13: "You", 14: "You", 15: "You; ask the client", 16: "You, then an owner or admin", 17: "A grant professional, or an owner or admin waives",
-  18: "You", 19: "Owner or admin", 20: "The client; Phase 5's steps take over",
+  18: "You", 19: "Owner or admin", 20: "The client",
 };
 const SPEC_FIXED = {
   practiceScore: "Internal practice score: P of Q points assessed. R points not judged. This is our reviewer's reading of the draft against the funder's published criteria. It is not the funder's score and does not predict the funder's decision.",

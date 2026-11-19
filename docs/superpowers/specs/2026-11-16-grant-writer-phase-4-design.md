@@ -590,7 +590,7 @@ Phase 4 also raises Phase 3's GR043 and GR046 (through the gate), GR044 (promise
 | 17 | Grant professional review | "A person who has done this before reads the listed points." | A grant professional, or an owner or admin waives | Every point covered |
 | 18 | Check by hand | "Some rules can only be checked in the funder's own system." | You | `hand_checks_done` |
 | 19 | Release to the client | "Builds the final package from the checked text and sends it to client review." | Owner or admin | Stage `client_review`, package stored |
-| 20 | Client approval and submission | "The client reviews, approves, signs and submits through the funder's system. We never submit or certify for them." | The client; Phase 5's steps take over | Phase 5 records it |
+| 20 | Client approval and submission | "The client reviews, approves, signs and submits through the funder's system. We never submit or certify for them." | The client | Phase 5 records it |
 
 ## 18. Screens, errors and empty states
 
