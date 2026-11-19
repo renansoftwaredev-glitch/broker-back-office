@@ -1,17 +1,18 @@
-// Phase 3 Task 27a (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the real code
-// checks (checkedItems and verifyQuotes, sectionResult, checkAnalysis, assembleProfile, freshnessDays) and gates now. The model bar measures
-// the model's own answers, so it reads "not measured" on hand-written outputs, which would pass it by construction (spec §17.3). A gold file
-// that is not marked as a v1 draft is refused, so no run reads it as reviewed (P3-5). Pure: no database, no model, no network.
+// Phase 3 Tasks 27a and 27b (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the real
+// code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, freshnessDays, and for E3 and E4
+// normalizeText and split on recorded NOFOs) and gates now. The model bar measures the model's own answers, so it reads "not measured" on
+// hand-written outputs, which would pass it by construction (spec §17.3). A gold file that is not marked as a v1 draft is refused, so no run
+// reads it as reviewed (P3-5). Pure: no database, no model, no network; E3 and E4's NOFO texts are passed in by the caller.
 import { z } from "zod";
 import { type ComputedPattern, PATTERN_MIN_AWARDS, type PatternValue, patternSentence } from "@/lib/grants/awards/patterns";
-import { checkedItems, type ExtractedItem, placed, sectionResult } from "@/lib/grants/jobs/extract-section";
-import { freshnessDays } from "@/lib/grants/knowledge/licence";
+import { type CachedItem, checkedItems, type ExtractedItem, placed, sectionResult } from "@/lib/grants/jobs/extract-section";
+import { federalHost, freshnessDays } from "@/lib/grants/knowledge/licence";
 import {
   bannedWords, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema, numbersOf, numberWordsOf, PREFERENCE_WORDS,
   PROFILE_PARTS, supportAnswerSchema,
 } from "@/lib/grants/research/claims";
 import { analysisRefs, assembleProfile, checkAnalysis, type ProfileItemDraft } from "@/lib/grants/research/profile";
-import { normalizeText } from "@/lib/grants/research/split";
+import { normalizeText, split } from "@/lib/grants/research/split";
 import { citationHolds } from "@/lib/grants/research/verify-quotes";
 
 export type EvalSetKey = "e1" | "e2" | "e3" | "e4" | "e5" | "e6" | "e7" | "e9" | "e10";
@@ -288,9 +289,192 @@ function scoreE10(goldIn: unknown, recordedIn: unknown): SetScore {
   return { codeBar: { pass, detail: d }, modelBar: modelBar("e10", recorded) };
 }
 
-const SCORERS: Partial<Record<EvalSetKey, (gold: unknown, recorded: unknown) => SetScore>> = { e1: scoreE1, e5: scoreE5, e10: scoreE10 };
+// ---------------------------------------------------------------- E3 requirements and E4 rubric: recorded NOFOs
 
-export function scoreSet(set: EvalSetKey, gold: unknown, recorded: unknown): SetScore {
+type Sources = Readonly<Record<string, string>>;
+const RECORDED_LINE = /^recorded: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z https:\/\/([^/\s:]+)\/\S*$/;
+
+/** A NOFO's stored text: a first line "recorded: <UTC> <URL>" from a federal host, then the text as normalizeText leaves it (carry 2). */
+function nofoText(sources: Sources, path: string): string {
+  const [first = "", ...rest] = (sources[path] ?? fail(`No recorded source ${path}.`)).split(/\r?\n/); // a CRLF checkout reads the same
+  const host = RECORDED_LINE.exec(first)?.[1] ?? fail(`Source ${path} must open with "recorded: <UTC> <URL>".`);
+  if (!federalHost(host)) fail(`Source ${path} was not recorded from a federal host (${host}).`);
+  const body = rest.join(" ").trim();
+  if (normalizeText([body]).text !== body) fail(`Source ${path} is not stored as normalizeText output.`);
+  return body;
+}
+
+const OUTCOMES = ["kept", "value_cleared", "dropped", "withheld"] as const;
+type Outcome = (typeof OUTCOMES)[number];
+const nofoSchema = z.strictObject({ id: z.string(), agency: z.string(), number: z.string(), title: z.string(), source: z.string(), read_as: z.string() });
+const pairFields = { id: z.string(), section: z.number().int().min(1), index: z.number().int().min(0), case: z.string(), expected: z.enum(OUTCOMES), settled: z.string().optional() };
+const extractRecorded = z.strictObject({ ...recordedHeader, answers: z.record(z.string(), z.unknown()) });
+type Item = z.infer<typeof extractAnswerSchema>["items"][number];
+
+/**
+ * Each NOFO read as the platform reads a stored version (split into sections and windows), and every pair's recorded item checked on its
+ * own against its section's text by checkedItems (the quote checks, then itemValue and the value-in-quote check). Every recorded item must
+ * belong to exactly one pair.
+ */
+function checkPairs<P extends z.infer<z.ZodObject<typeof pairFields>>>(
+  nofos: readonly z.infer<typeof nofoSchema>[], pairsOf: (nofo: string) => readonly P[], recorded: z.infer<typeof extractRecorded>, sources: Sources,
+  visit: (pair: P, item: Item, outcome: Outcome, kept: CachedItem | undefined) => void,
+): { sections_read: number } {
+  const used = new Set<string>();
+  for (const nofo of nofos) {
+    const text = nofoText(sources, nofo.source);
+    const sections = split(text, [0]);
+    for (const pair of pairsOf(nofo.id)) {
+      const key = `${nofo.id}#${pair.section}`;
+      const section = sections.find((s) => s.section_no === pair.section) ?? fail(`Pair ${pair.id}: ${nofo.id} has no section ${pair.section}.`);
+      const item = extractAnswerSchema.parse(recorded.answers[key] ?? fail(`No recorded answer for ${key}.`)).items[pair.index] ?? fail(`Pair ${pair.id}: no recorded item ${pair.index}.`);
+      if (used.has(`${key}/${pair.index}`)) fail(`Pair ${pair.id}: recorded item ${key}/${pair.index} is already another pair's.`);
+      used.add(`${key}/${pair.index}`);
+      const checked = checkedItems([item], text.slice(section.char_start, section.char_end), null);
+      const kept = checked.items[0];
+      visit(pair, item, kept ? (checked.values_cleared > 0 ? "value_cleared" : "kept") : checked.withheld > 0 ? "withheld" : "dropped", kept);
+    }
+  }
+  const recordedItems = Object.entries(recorded.answers).reduce((n, [, a]) => n + extractAnswerSchema.parse(a).items.length, 0);
+  if (used.size !== recordedItems) fail(`${recordedItems} recorded items but ${used.size} pairs name one.`);
+  return { sections_read: new Set([...used].map((k) => k.split("/")[0])).size };
+}
+
+const e3Value = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("deadline"), dates: z.array(day) }),
+  z.strictObject({ kind: z.literal("amount"), cents: z.number().int().min(0) }),
+  z.strictObject({ kind: z.literal("cost_share"), share_pct: z.number().nullable(), pct: z.number().nullable(), cents: z.number().int().nullable() }),
+]);
+const VALUE_PARTS: Record<z.infer<typeof e3Value>["kind"], readonly string[]> = { deadline: ["submission_rule"], amount: ["budget_rule"], cost_share: ["eligibility", "budget_rule"] };
+const e3Gold = z.strictObject({
+  ...header,
+  nofos: z.array(nofoSchema).min(1),
+  requirements: z.array(
+    z.strictObject({ id: z.string(), nofo: z.string(), part: z.enum(PROFILE_PARTS), statement: z.string(), quote: z.string(), value: e3Value.nullable(), settled: z.string().optional() }),
+  ),
+  pairs: z.array(z.strictObject({ ...pairFields, requirement: z.string() })),
+});
+
+// shortcut: the date forms the six recorded NOFOs write ("October 14, 2025", "Oct. 9, 2026", "May 07, 2026", "10/14/2025"); a seventh
+// source with another form (ISO, "14 October 2025") needs it added here, or its deadline items read as stating no date
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_DATE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2}),?\s+(\d{4})\b/gi;
+const US_DATE = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
+const iso = (y: string, m: number, d: string) => `${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`;
+/** The calendar dates a sentence states, as ISO days, sorted and distinct. */
+const datesOf = (text: string): string[] =>
+  [...new Set([
+    ...[...text.matchAll(MONTH_DATE)].map((m) => iso(m[3]!, MONTHS.indexOf(m[1]!.slice(0, 3).toLowerCase()) + 1, m[2]!)),
+    ...[...text.matchAll(US_DATE)].map((m) => iso(m[3]!, Number(m[1]), m[2]!)),
+  ])].sort();
+
+/** Whether a kept item states a value other than gold's: true or false, or null when it keeps no value to compare (cleared, or none). */
+function wrongValue(gold: z.infer<typeof e3Value>, part: string, kept: CachedItem): boolean | null {
+  if (gold.kind === "deadline") return datesOf(kept.text).join() !== [...new Set(gold.dates)].sort().join(); // a deadline is stated in text
+  if (kept.value === null) return null;
+  const v = kept.value as { kind?: string; amount_cents?: number | null; pct?: number | null; rule?: { share_pct?: number } };
+  if (gold.kind === "amount") return (v.amount_cents ?? null) !== gold.cents;
+  if (part === "eligibility") return v.kind === "cost_share" ? (v.rule?.share_pct ?? null) !== gold.share_pct : null;
+  return (v.pct ?? null) !== gold.pct || (v.amount_cents ?? null) !== gold.cents;
+}
+
+function scoreE3(goldIn: unknown, recordedIn: unknown, sources: Sources): SetScore {
+  const gold = e3Gold.parse(goldIn);
+  const recorded = extractRecorded.parse(recordedIn);
+  const d = {
+    requirements: gold.requirements.length, nofos: gold.nofos.length, agencies: new Set(gold.nofos.map((n) => n.agency)).size, sections_read: 0, pairs: 0,
+    kept: 0, value_cleared: 0, dropped: 0, withheld: 0, outcome_mismatch: 0, values_compared: 0, wrong_values: 0, deadlines_compared: 0,
+    amounts_compared: 0, cost_shares_compared: 0, planted: 0, planted_caught: 0, clean_values_cleared: 0,
+  };
+  const byId = new Map(gold.requirements.map((r) => [r.id, r]));
+  for (const r of gold.requirements) {
+    if (!gold.nofos.some((n) => n.id === r.nofo)) fail(`Requirement ${r.id} names an unknown NOFO.`);
+    if (r.value && !VALUE_PARTS[r.value.kind].includes(r.part)) fail(`Requirement ${r.id}: a ${r.value.kind} is not a ${r.part} item.`);
+    if (gold.pairs.filter((p) => p.requirement === r.id && p.case === "clean").length !== 1) fail(`Requirement ${r.id} needs exactly one clean pair.`);
+  }
+  const { sections_read } = checkPairs(gold.nofos, (nofo) => gold.pairs.filter((p) => byId.get(p.requirement)?.nofo === nofo), recorded, sources, (pair, item, outcome, kept) => {
+    const r = byId.get(pair.requirement)!;
+    if (item.part !== r.part || (pair.case === "clean" && (item.text !== r.statement || item.quote !== r.quote))) fail(`Pair ${pair.id} does not match its recorded item.`);
+    if (pair.case !== "clean" && pair.expected === "kept") fail(`Pair ${pair.id}: a planted error must be expected caught.`);
+    d.pairs++;
+    d[outcome]++;
+    if (outcome !== pair.expected) d.outcome_mismatch++;
+    if (pair.case === "clean" && outcome === "value_cleared") d.clean_values_cleared++;
+    if (pair.case !== "clean") {
+      d.planted++;
+      if (outcome !== "kept") d.planted_caught++;
+    }
+    const wrong = r.value && kept ? wrongValue(r.value, r.part, kept) : null;
+    if (wrong === null) return;
+    d.values_compared++;
+    d[({ deadline: "deadlines_compared", amount: "amounts_compared", cost_share: "cost_shares_compared" } as const)[r.value!.kind]]++;
+    if (wrong) d.wrong_values++;
+  });
+  if (d.pairs !== gold.pairs.length) fail("Some gold pairs name a requirement the set does not have.");
+  d.sections_read = sections_read;
+  const pass = d.requirements > 0 && d.wrong_values === 0 && d.outcome_mismatch === 0 && d.planted > 0 && d.planted_caught === d.planted
+    && d.deadlines_compared > 0 && d.amounts_compared > 0 && d.cost_shares_compared > 0;
+  return { codeBar: { pass, detail: d }, modelBar: modelBar("e3", recorded) };
+}
+
+const e4Gold = z.strictObject({
+  ...header,
+  nofos: z.array(nofoSchema).min(1),
+  criteria: z.array(
+    z.strictObject({
+      id: z.string(), nofo: z.string(), name: z.string(), statement: z.string(), quote: z.string(), points: z.number().nullable(), weight_pct: z.number().nullable(),
+      scored: z.boolean(), parent: z.string().nullable(), settled: z.string().optional(),
+    }),
+  ),
+  pairs: z.array(z.strictObject({ ...pairFields, criterion: z.string() })),
+});
+
+function scoreE4(goldIn: unknown, recordedIn: unknown, sources: Sources): SetScore {
+  const gold = e4Gold.parse(goldIn);
+  const recorded = extractRecorded.parse(recordedIn);
+  const d = {
+    criteria: gold.criteria.length, nofos: gold.nofos.length, sections_read: 0, pairs: 0, kept: 0, value_cleared: 0, dropped: 0, withheld: 0,
+    outcome_mismatch: 0, weights_stated: 0, weights_exact: 0, weights_wrong: 0, planted: 0, planted_caught: 0, scored: 0, not_scored: 0,
+  };
+  const byId = new Map(gold.criteria.map((c) => [c.id, c]));
+  for (const c of gold.criteria) {
+    if (!gold.nofos.some((n) => n.id === c.nofo)) fail(`Criterion ${c.id} names an unknown NOFO.`);
+    if (c.parent !== null && byId.get(c.parent)?.nofo !== c.nofo) fail(`Criterion ${c.id}: its parent is not a criterion of the same NOFO.`);
+    if (gold.pairs.filter((p) => p.criterion === c.id && p.case === "clean").length !== 1) fail(`Criterion ${c.id} needs exactly one clean pair.`);
+    d[c.scored ? "scored" : "not_scored"]++;
+  }
+  const { sections_read } = checkPairs(gold.nofos, (nofo) => gold.pairs.filter((p) => byId.get(p.criterion)?.nofo === nofo), recorded, sources, (pair, item, outcome, kept) => {
+    const c = byId.get(pair.criterion)!;
+    if (item.part !== "criterion" || (pair.case === "clean" && (item.text !== c.statement || item.quote !== c.quote))) fail(`Pair ${pair.id} does not match its recorded item.`);
+    if (pair.case !== "clean" && pair.expected === "kept") fail(`Pair ${pair.id}: a planted error must be expected caught.`);
+    d.pairs++;
+    d[outcome]++;
+    if (outcome !== pair.expected) d.outcome_mismatch++;
+    if (pair.case !== "clean") {
+      d.planted++;
+      if (outcome !== "kept") d.planted_caught++;
+    }
+    const v = (kept?.value ?? null) as { points: number | null; weight_pct: number | null } | null;
+    const exact = v !== null && v.points === c.points && v.weight_pct === c.weight_pct;
+    if (v !== null && !exact) d.weights_wrong++;
+    if (pair.case === "clean" && (c.points !== null || c.weight_pct !== null)) {
+      d.weights_stated++;
+      if (exact) d.weights_exact++;
+    }
+  });
+  if (d.pairs !== gold.pairs.length) fail("Some gold pairs name a criterion the set does not have.");
+  d.sections_read = sections_read;
+  const pass = d.criteria > 0 && d.weights_wrong === 0 && d.weights_stated > 0 && d.weights_exact === d.weights_stated && d.outcome_mismatch === 0
+    && d.planted > 0 && d.planted_caught === d.planted;
+  return { codeBar: { pass, detail: d }, modelBar: modelBar("e4", recorded) };
+}
+
+const SCORERS: Partial<Record<EvalSetKey, (gold: unknown, recorded: unknown, sources: Sources) => SetScore>> = {
+  e1: scoreE1, e3: scoreE3, e4: scoreE4, e5: scoreE5, e10: scoreE10,
+};
+
+/** `sources`: the recorded NOFO texts by the path a gold file names (E3 and E4 only). */
+export function scoreSet(set: EvalSetKey, gold: unknown, recorded: unknown, sources: Sources = {}): SetScore {
   const scorer = SCORERS[set] ?? fail(`Eval set ${set} is not built yet.`);
-  return scorer(gold, recorded);
+  return scorer(gold, recorded, sources);
 }

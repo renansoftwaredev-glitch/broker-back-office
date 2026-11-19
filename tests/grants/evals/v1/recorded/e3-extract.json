@@ -1,0 +1,1637 @@
+{
+  "recorded": "hand-written 2026-11-19 to extractAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no eval calls the real model or a paid API. Each gold item has one clean recorded item (its statement and quote, with value_json in the extract prompt's form), and some have planted wrong values beside it; a one-off script grouped the hand-written items by the section split() puts each quote in, as \"<nofo>#<section_no>\".",
+  "answers": {
+    "ed-eir-expansion-2025#1": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "The deadline for transmittal of applications is October 14, 2025.",
+          "quote": "Deadline for Transmittal of Applications: October 14, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The deadline for transmittal of applications is October 15, 2025.",
+          "quote": "Deadline for Transmittal of Applications: October 14, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The deadline for transmittal of applications is October 14, 2026.",
+          "quote": "Deadline for Transmittal of Applications: October 14, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The deadline for intergovernmental review is December 11, 2025.",
+          "quote": "Deadline for Intergovernmental Review: December 11, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The deadline for intergovernmental review is October 14, 2025.",
+          "quote": "Deadline for Intergovernmental Review: December 11, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applications are available from September 12, 2025.",
+          "quote": "Applications Available: September 12, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "The estimated available funds are $253,000,000, the total for new awards in both the Mid-phase and Expansion competitions.",
+          "quote": "Estimated Available Funds: $253,000,000. These estimated available funds are the total available for new awards for both Mid-phase and Expansion competitions",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":25300000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The estimated available funds are $253,000,000, the total for new awards in both the Mid-phase and Expansion competitions.",
+          "quote": "Estimated Available Funds: $253,000,000. These estimated available funds are the total available for new awards for both Mid-phase and Expansion competitions",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":253000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The estimated average size of awards is up to $15,000,000.",
+          "quote": "Estimated Average Size of Awards: Up to $15,000,000.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":1500000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The Department will not make an award exceeding $15,000,000 for a project period of 60 months.",
+          "quote": "Maximum Award: We will not make an award exceeding $15,000,000 for a project period of 60 months.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":1500000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The Department will not make an award exceeding $15,000,000 for a project period of 60 months.",
+          "quote": "Maximum Award: We will not make an award exceeding $15,000,000 for a project period of 60 months.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":25300000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The Department will not make an award exceeding $16,000,000 for a project period of 60 months.",
+          "quote": "Maximum Award: We will not make an award exceeding $15,000,000 for a project period of 60 months.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":1500000000,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "The Secretary may reject, without consideration or evaluation, any application that proposes a project funding level above the stated maximum award amount.",
+          "quote": "the Secretary may reject, without consideration or evaluation, any application that proposes a project funding level that exceeds the stated maximum award amount",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "Entities may submit applications for different projects for more than one competition.",
+          "quote": "Entities may submit applications for different projects for more than one competition (Mid-phase grants and Expansion grants).",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "The project period is up to 60 months.",
+          "quote": "Project Period: Up to 60 months.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "An LEA, an SEA, the Bureau of Indian Education, a consortium of SEAs or LEAs, and a nonprofit organization are eligible applicants.",
+          "quote": "1. Eligible Applicants: (a) An LEA; (b) An SEA; (c) The Bureau of Indian Education (BIE); (d) A consortium of SEAs or LEAs; (e) A nonprofit organization;",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "An LEA, an SEA, the BIE or a consortium of SEAs or LEAs may also apply in partnership with a nonprofit organization, a business, an educational service agency or an IHE.",
+          "quote": "(f) An LEA, an SEA, the BIE, or a consortium described in clause (d), in partnership with— (1) A nonprofit (as defined in this notice) organization; (2) A business; (3) An educational service agency; or (4) An IHE.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "To qualify as a rural applicant, the applicant may be an LEA with an urban-centric district locale code of 32, 33, 41, 42, or 43, as determined by the Secretary, or a consortium of such LEAs.",
+          "quote": "(1) An LEA with an urban-centric district locale code of 32, 33, 41, 42, or 43, as determined by the Secretary; (2) A consortium of such LEAs;",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "To qualify as a rural applicant, a majority of the schools to be served by the program must be designated with a locale code of 32, 33, 41, 42, or 43.",
+          "quote": "(b) A majority of the schools to be served by the program are designated with a locale code of 32, 33, 41, 42, or 43, or a combination of such codes, as determined by the Secretary.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "A nonprofit applicant may demonstrate its nonprofit status under 34 CFR 75.51 by proof that the Internal Revenue Service currently recognizes it as an organization to which contributions are tax deductible under section 501(c)(3) of the Internal Revenue Code.",
+          "quote": "An applicant that is a nonprofit organization may, under 34 CFR 75.51, demonstrate its nonprofit status by providing: (1) proof that the Internal Revenue Service currently recognizes the applicant as an organization to which contributions are tax deductible under section 501(c)(3) of the Internal Revenue Code;",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "An IHE that is a partner in an application submitted by an LEA, SEA, BIE, consortium of SEAs or LEAs, or a nonprofit organization may apply, and so may a private IHE that is a nonprofit organization.",
+          "quote": "the following entities may apply for a grant under this competition: (1) As noted above, any IHE that is a partner in an application submitted by an LEA, SEA, BIE, consortium of SEAs or LEAs, or a nonprofit organization; (2) A private IHE that is a nonprofit organization;",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "A public IHE with 501(c)(3) status may apply.",
+          "quote": "(4) A public IHE with 501(c)(3) status.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "A public IHE without 501(c)(3) status, or that cannot provide other documentation of nonprofit status, does not qualify as a nonprofit organization and is not eligible to apply for and receive an EIR grant.",
+          "quote": "A public IHE without 501(c)(3) status (even if that entity is tax exempt under Section 115 of the Internal Revenue Code or any other State or Federal provision), or that could not provide any other documentation of nonprofit status described above, however, would not qualify as a nonprofit organization, and therefore would not be eligible to apply for and receive an EIR grant.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Each grant recipient must provide an amount equal to 10 percent of funds provided under the grant, from Federal, State, local, or private sources.",
+          "quote": "each grant recipient must provide, from Federal, State, local, or private sources, an amount equal to 10 percent of funds provided under the grant",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true,\"share_pct\":10}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Each grant recipient must provide an amount equal to 10 percent of funds provided under the grant, from Federal, State, local, or private sources.",
+          "quote": "each grant recipient must provide, from Federal, State, local, or private sources, an amount equal to 10 percent of funds provided under the grant",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true,\"share_pct\":25}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Each grant recipient must provide an amount equal to 15 percent of funds provided under the grant, from Federal, State, local, or private sources.",
+          "quote": "each grant recipient must provide, from Federal, State, local, or private sources, an amount equal to 10 percent of funds provided under the grant",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true,\"share_pct\":10}}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The matching contribution may be provided in cash or through in-kind contributions.",
+          "quote": "which may be provided in cash or through in-kind contributions, to carry out activities supported by the grant",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applicants must include a budget showing their matching contributions and must provide evidence of their matching contributions for the first year of the grant in their applications.",
+          "quote": "Applicants must include a budget showing their matching contributions to the budget amount of EIR grant funds and must provide evidence of their matching contributions for the first year of the grant in their grant applications.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "The Secretary may waive the matching requirement on a case-by-case basis, upon a showing of exceptional circumstances.",
+          "quote": "Section 4611(d) of the ESEA authorizes the Secretary to waive the matching requirement on a case-by-case basis, upon a showing of exceptional circumstances",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "An applicant that wishes to apply for a waiver must include a request in its application describing the exceptional circumstances that make it difficult to meet the matching requirement.",
+          "quote": "An applicant that wishes to apply for a waiver must include a request in its application, describing the exceptional circumstances that make it difficult for the applicant to meet the matching requirement.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "This program uses an unrestricted indirect cost rate.",
+          "quote": "This program uses an unrestricted indirect cost rate.",
+          "value_json": "{\"kind\":\"indirect_cost_limit\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "This program does not include any program-specific limitation on administrative expenses.",
+          "quote": "This program does not include any program-specific limitation on administrative expenses.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "A grantee may not award subgrants to entities to directly carry out project activities described in its application.",
+          "quote": "A grantee under this competition may not award subgrants to entities to directly carry out project activities described in its application.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "The grantee must serve high-need students.",
+          "quote": "c. High-need students: The grantee must serve high-need students.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applicants must follow the Common Instructions for Applicants to Department of Education Discretionary Grant Programs, published in the Federal Register on August 29, 2025.",
+          "quote": "Applicants are required to follow the Common Instructions for Applicants to Department of Education Discretionary Grant Programs, published in the Federal Register on August 29. 2025 (90 FR 42234)",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "This competition is subject to Executive Order 12372 and the regulations in 34 CFR part 79.",
+          "quote": "2. Intergovernmental Review: This competition is subject to Executive Order 12372 and the regulations in 34 CFR part 79.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Department recommends that the application narrative for an Expansion grant be no more than 35 pages.",
+          "quote": "limit the application narrative for an Expansion grant to no more than 35 pages",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":35,\"unit\":\"pages\",\"name\":\"application narrative\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Department recommends that the application narrative for an Expansion grant be no more than 35 pages.",
+          "quote": "limit the application narrative for an Expansion grant to no more than 35 pages",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":25,\"unit\":\"pages\",\"name\":\"application narrative\",\"doc_kind\":null}"
+        },
+        {
+          "part": "priority",
+          "text": "Only applications that meet the absolute priority, Field-Initiated Innovations: Promoting Evidence-Based Literacy, are considered.",
+          "quote": "we consider only applications that meet this priority. This priority is: Field-Initiated Innovations: Promoting Evidence-Based Literacy.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applicants must propose project-specific performance measures and performance targets consistent with the objectives of the proposed project.",
+          "quote": "Applicants must propose project-specific performance measures and performance targets (both as defined in this notice) consistent with the objectives of the proposed project.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "A grantee must ensure that federal funds are not used under the project in any manner that violates the United States Constitution.",
+          "quote": "you must ensure and may be required to demonstrate that federal funds will not be used under this project in any manner that violates the United States Constitution",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "Unless an exception applies, a grantee must openly license to the public grant deliverables created in whole, or in part, with Department grant funds.",
+          "quote": "Unless an exception applies, if you are awarded a grant under this competition, you will be required to openly license to the public grant deliverables created in whole, or in part, with Department grant funds.",
+          "value_json": null
+        }
+      ]
+    },
+    "usda-rcdi-2025#2": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "A paper application must be received by 4:00 p.m. local time on August 12, 2025, by the Rural Development State Office where the applicant's headquarters is located.",
+          "quote": "Paper application must be received by 4:00 p.m. local time by the Rural Development State Office where the applicant's headquarters is located. August 12, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "A paper application must be received by 5:00 p.m. local time on August 12, 2025, by the Rural Development State Office where the applicant's headquarters is located.",
+          "quote": "Paper application must be received by 4:00 p.m. local time by the Rural Development State Office where the applicant's headquarters is located. August 12, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "If the due date falls on a Saturday, Sunday, or Federal holiday, the application is due the next business day.",
+          "quote": "If the due date falls on a Saturday, Sunday, or Federal holiday, the application is due the next business day.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Technical difficulties applying through Grants.gov are not a reason to extend the application deadline.",
+          "quote": "Technical difficulties applying through Grants.gov are not a reason to extend the application deadline.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The narrative, not including attachments, is limited to five pages per criterion.",
+          "quote": "Narrative (not including attachments) is limited to five pages per criterion.",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":5,\"unit\":\"pages\",\"name\":\"narrative per scoring criterion\",\"doc_kind\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Non-federal entities without a negotiated indirect cost rate may use the de minimis rate of up to 15 percent of modified total direct costs.",
+          "quote": "Non-federal entities without a negotiated indirect cost rate may use the de minimis rate of up to 15 percent of modified total direct costs (MTDC)",
+          "value_json": "{\"kind\":\"indirect_cost_limit\",\"amount_cents\":null,\"pct\":15}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Non-federal entities without a negotiated indirect cost rate may use the de minimis rate of up to 15 percent of modified total direct costs.",
+          "quote": "Non-federal entities without a negotiated indirect cost rate may use the de minimis rate of up to 15 percent of modified total direct costs (MTDC)",
+          "value_json": "{\"kind\":\"indirect_cost_limit\",\"amount_cents\":null,\"pct\":10}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "Each applicant must have an active registration in the System for Award Management (SAM) before submitting its application.",
+          "quote": "each applicant must have an active registration in the System for Award Management (SAM) before submitting its application",
+          "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"System for Award Management (SAM)\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applicants must provide a valid UEI in their application, unless determined exempt under 2 CFR 25.110.",
+          "quote": "(c) Applicants must provide a valid UEI in its application, unless determined exempt under 2 CFR 25.110",
+          "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"Unique Entity Identifier (UEI)\",\"doc_kind\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Purchase of computers, software, printers and other equipment is limited to $10,000 per award at the Recipient level.",
+          "quote": "(8) Purchase of computers, software, printers and other equipment is limited to $10,000 per award at the Recipient level when directly related to the Technical assistance program being undertaken by the Intermediary.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":1000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Purchase of computers, software, printers and other equipment is limited to $10,000 per award at the Recipient level.",
+          "quote": "(8) Purchase of computers, software, printers and other equipment is limited to $10,000 per award at the Recipient level when directly related to the Technical assistance program being undertaken by the Intermediary.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":10000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Pass-through grants, and any Funds provided to the Recipient in a lump sum that are not reimbursements, are ineligible uses of grant Funds.",
+          "quote": "(b) The following is a list of ineligible uses of grant Funds: (1) Pass-through grants, and any Funds provided to the Recipient in a lump sum that are not reimbursements.",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "RCDI Funds, including Matching funds, cannot be used to fund a revolving loan fund.",
+          "quote": "RCDI Funds, including Matching funds, cannot be used to fund a revolving loan fund.",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "RCDI grant Funds cannot be used for meeting-related expenses, but Matching funds may be used to pay for them.",
+          "quote": "RCDI grant Funds cannot be used for these meeting-related expenses. Matching funds may, however, be used to pay for these expenses.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Failure to address any of the application criteria by the application deadline will result in the application being determined ineligible.",
+          "quote": "Failure to address any of the application criteria by the application deadline will result in the application being determined ineligible",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        }
+      ]
+    },
+    "usda-rcdi-2025#1": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "Electronic applications must be submitted via Grants.gov by 11:59 p.m. Eastern Time on August 7, 2025.",
+          "quote": "Electronic applications must be submitted via Grants.gov by 11:59 p.m. Eastern Time on August 7, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Electronic applications must be submitted via Grants.gov by 11:59 p.m. Eastern Time on August 17, 2025.",
+          "quote": "Electronic applications must be submitted via Grants.gov by 11:59 p.m. Eastern Time on August 7, 2025.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Agency will not consider any application received after the deadline.",
+          "quote": "The Agency will not consider any application received after the deadline.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Facsimile, electronic mail, and postage due applications will not be accepted.",
+          "quote": "Facsimile (FAX), electronic mail, and postage due applications will not be accepted.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Approximately $5 million in funding is available for FY 2025.",
+          "quote": "Approximately $5 million in funding is available for FY 2025.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":500000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The minimum grant award per Intermediary is $50,000.",
+          "quote": "The minimum grant award per Intermediary is $50,000 and the maximum award amount is $500,000.",
+          "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":5000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The minimum grant award per Intermediary is $50,000.",
+          "quote": "The minimum grant award per Intermediary is $50,000 and the maximum award amount is $500,000.",
+          "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":6000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The maximum award amount is $500,000.",
+          "quote": "The minimum grant award per Intermediary is $50,000 and the maximum award amount is $500,000.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":50000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The maximum award amount is $500,000.",
+          "quote": "The minimum grant award per Intermediary is $50,000 and the maximum award amount is $500,000.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":500000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The maximum award amount is $600,000.",
+          "quote": "The minimum grant award per Intermediary is $50,000 and the maximum award amount is $500,000.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":50000000,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "Grant Funds must be utilized within three years from the date of the award.",
+          "quote": "Performance Period: Grant Funds must be utilized within three years from the date of the award.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "A grantee that has an outstanding RCDI grant over three years old, as of the application due date, is not eligible to apply for this round of funding.",
+          "quote": "A grantee that has an outstanding RCDI grant over three years old, as of the application due date in this Notice, is not eligible to apply for this round of funding.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Qualified private organizations, nonprofit organizations, and public (including Tribal) Intermediary organizations are eligible applicants.",
+          "quote": "(b) Qualified private organizations, nonprofit organizations (including faith-based organizations in accordance with 7 CFR part 16, community organizations and philanthropic foundations), and public (including Tribal) Intermediary organizations are eligible applicants.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The Recipient must be a nonprofit community-based housing and development organization, a Low-income rural community, or a Federally recognized Tribe.",
+          "quote": "(c) The Recipient must be a nonprofit community-based housing and development organization, Low-income rural community, or Federally recognized Tribe based on the RCDI definitions of these groups.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The applicant and its principals must not be debarred, suspended, or otherwise excluded from participation in USDA programs.",
+          "quote": "(a) The applicant and its principals must not be debarred, suspended, or otherwise excluded from participation in USDA programs, in accordance with 2 CFR parts 180 and 417.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The applicant must not be delinquent on any federal debt, nor have any outstanding judgment obtained by the U.S. in a Federal court.",
+          "quote": "The applicant must not be delinquent on any federal debt, nor have any outstanding judgment obtained by the U.S. in a Federal court.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Matching funds are required in an amount that, at a minimum, is equal to the amount of the grant.",
+          "quote": "Matching funds are required to be provided in an amount that, at a minimum, is equal to the amount of the grant",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Matching funds are required in an amount that, at a minimum, is equal to the amount of the grant.",
+          "quote": "Matching funds are required to be provided in an amount that, at a minimum, is equal to the amount of the grant",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true,\"share_pct\":100}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "If the Matching fund requirement is not met, the application will be deemed ineligible.",
+          "quote": "If this Matching fund requirement is not met, the application will be deemed ineligible",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Matching funds must be in the form of cash or confirmed funding commitments that, at a minimum, are equal to the grant amount.",
+          "quote": "(a) Matching funds must be in the form of cash or confirmed funding commitments that, at a minimum, are equal to the grant amount.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Matching funds must also be committed for a period of not less than the grant performance period.",
+          "quote": "Matching funds must also be committed for a period of not less than the grant performance period.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "In-kind contributions such as salaries, donated time and effort, real and nonexpendable personal property, and goods and services cannot be used as Matching funds.",
+          "quote": "(b) In-kind contributions such as salaries, donated time and effort, real and nonexpendable personal property, and goods and services cannot be used as Matching funds.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Grant Funds and Matching funds must be used in equal proportions.",
+          "quote": "(c) Grant Funds and Matching funds must be used in equal proportions.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Other Federal Funds may be used as Matching funds if authorized by statute and the purpose of the Funds is an eligible RCDI purpose.",
+          "quote": "Other Federal Funds may be used as Matching funds if authorized by statute and the purpose of the Funds is an eligible RCDI purpose.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "Matching funds cannot be expended prior to the execution of the RCDI Grant Agreement.",
+          "quote": "Matching funds cannot be expended prior to the execution of the RCDI Grant Agreement.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Applicants must provide Matching funds in an amount at least equal to the amount of the Federal grant.",
+          "quote": "(g) Applicants must provide Matching funds in an amount at least equal to the amount of the Federal grant.",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The Recipient and Beneficiary, but not the Intermediary, must be in an eligible rural area.",
+          "quote": "The Recipient and Beneficiary, but not the Intermediary, must be in an eligible rural area.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "If the Recipient is a low-income community, the median household income of the area where the office is located must be at or below 80 percent of the state or national median household income, whichever is higher.",
+          "quote": "If the Recipient is a low-income community, the median household income of the area where the office is located must be at or below 80 percent of the state or national median household income, whichever is higher.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Individuals cannot be Recipients.",
+          "quote": "(b) Individuals cannot be Recipients.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The Intermediary organization must be legally organized for a minimum of three years and have at least three years prior experience working with eligible community organizations, communities or Tribal organizations in housing, community facilities, or community and economic development.",
+          "quote": "(d) The Intermediary organization must be legally organized for a minimum of three years and have at least three years prior experience working with private nonprofit community-based housing and development organizations, low-income rural communities, or Tribal organizations in the areas of housing, community facilities, or community and economic development.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "restriction",
+          "text": "The Intermediary organization may contract with a nonaffiliated organization for not more than 49 percent of the awarded grant to provide the proposed Technical assistance.",
+          "quote": "The Intermediary organization may contract with a nonaffiliated organization for not more than 49 percent of the awarded grant to provide the proposed Technical assistance.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "Each applicant, whether individually or jointly, may only submit one application for RCDI Funds under this Notice.",
+          "quote": "(f) Each applicant, whether individually or jointly, may only submit one application for RCDI Funds under this Notice.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "The Intermediary and the Recipient cannot be the same entity.",
+          "quote": "(h) The Intermediary and the Recipient cannot be the same entity.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "A non-Tribal Intermediary proposing to serve Federally recognized Tribes must include with its application a resolution of support from the Tribes it proposes to serve.",
+          "quote": "A non-Tribal Intermediary proposing to serve one or more Federally recognized Tribes must include a resolution of support with its application from the Tribes it proposes to serve.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The project overview must be no longer than one page.",
+          "quote": "(c) A project overview, no longer than one page, to include the following:",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":1,\"unit\":\"page\",\"name\":\"project overview\",\"doc_kind\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "The verification of Matching funds must be submitted with the application, or the application will be considered incomplete.",
+          "quote": "The verification of Matching funds must be submitted with the application, or the application will be considered incomplete.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "The applicant will have 15 days from the date contacted to submit verification that Matching funds continue to be available.",
+          "quote": "The applicant will have 15 days from the date contacted to submit verification that Matching funds continue to be available.",
+          "value_json": null
+        }
+      ]
+    },
+    "nih-par-25-439#1": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "Applications are due January 25, 2026 for the first review cycle.",
+          "quote": "Earliest Start Date January 25, 2026 * January 25, 2026 * May 07, 2026 *",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applications are due January 25, 2027 for the first review cycle.",
+          "quote": "Earliest Start Date January 25, 2026 * January 25, 2026 * May 07, 2026 *",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applications are due January 25, 2027 for the second review cycle.",
+          "quote": "January 25, 2027 * January 25, 2027 * Not Applicable July 2027 October 2027 December 2027",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applications are due January 26, 2027 for the second review cycle.",
+          "quote": "January 25, 2027 * January 25, 2027 * Not Applicable July 2027 October 2027 December 2027",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applications are due January 25, 2028 for the last review cycle.",
+          "quote": "January 25, 2028 * January 25, 2028 * Not Applicable July 2028 October 2028 December 2028",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "All applications are due by 5:00 PM local time of the applicant organization.",
+          "quote": "All applications are due by 5:00 PM local time of applicant organization.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "All applications are due by 4:00 PM local time of the applicant organization.",
+          "quote": "All applications are due by 5:00 PM local time of applicant organization.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "This NOFO expires on May 08, 2028.",
+          "quote": "Expiration Date May 08, 2028 Due Dates for E.O. 12372 Not Applicable",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "The earliest submission date is December 26, 2025.",
+          "quote": "Open Date (Earliest Submission Date) December 26, 2025",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applicants must follow the Multi-Project (M) Instructions in the How to Apply - Application Guide, except where instructed to do otherwise.",
+          "quote": "It is critical that applicants follow the Multi-Project (M) Instructions in the How to Apply - Application Guide, except where instructed to do otherwise",
+          "value_json": null
+        }
+      ]
+    },
+    "nih-par-25-439#8": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "This initiative is not subject to intergovernmental review under E.O. 12372.",
+          "quote": "5. Intergovernmental Review (E.O. 12372) This initiative is not subject to intergovernmental review.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applications must be submitted electronically following the How to Apply - Application Guide, and paper applications will not be accepted.",
+          "quote": "Applications must be submitted electronically following the instructions described in the How to Apply - Application Guide. Paper applications will not be accepted.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Pre-award costs are allowable only as described in the NIH Grants Policy Statement Section 7.9.1.",
+          "quote": "Pre-award costs are allowable only as described in the NIH Grants Policy Statement Section 7.9.1 Selected Items of Cost.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applications that are incomplete, non-compliant or nonresponsive will not be reviewed.",
+          "quote": "Applications that are incomplete, non-compliant and/or nonresponsive will not be reviewed.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "All PD(s)/PI(s) and component Project Leads must include their eRA Commons ID in the Credential field of the Senior/Key Person Profile form.",
+          "quote": "All PD(s)/PI(s) and component Project Leads must include their eRA Commons ID in the Credential field of the Senior/Key Person Profile form.",
+          "value_json": null
+        }
+      ]
+    },
+    "nih-par-25-439#4": {
+      "items": [
+        {
+          "part": "budget_rule",
+          "text": "Application budgets are limited to less than $500,000 in direct costs per year and must reflect the actual needs of the proposed project.",
+          "quote": "Application budgets are limited to less than $500,000 in direct costs per year and must reflect the actual needs of the proposed project.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":50000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Application budgets are limited to less than $500,000 in direct costs per year and must reflect the actual needs of the proposed project.",
+          "quote": "Application budgets are limited to less than $500,000 in direct costs per year and must reflect the actual needs of the proposed project.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":5000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Application budgets are limited to less than $5,000,000 in direct costs per year and must reflect the actual needs of the proposed project.",
+          "quote": "Application budgets are limited to less than $500,000 in direct costs per year and must reflect the actual needs of the proposed project.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":50000000,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "The maximum project period is 5 years.",
+          "quote": "The scope of the proposed project should determine the project period. The maximum project period is 5 years.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Only New and Resubmission applications are allowed for this NOFO.",
+          "quote": "Application Types Allowed New Resubmission The OER Glossary and the How to Apply - Application Guide provides details on these application types. Only those application types listed here are allowed for this NOFO.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "The NOFO accepts applications that either propose or do not propose clinical trials.",
+          "quote": "Optional: Accepting applications that either propose or do not propose clinical trial(s).",
+          "value_json": null
+        }
+      ]
+    },
+    "nih-par-25-439#7": {
+      "items": [
+        {
+          "part": "budget_rule",
+          "text": "Up to $50,000 in direct costs per year for up to two years may be budgeted for the approved pilot projects.",
+          "quote": "Up to $50,000 in direct costs per year for up to two years may be budgeted for the approved pilot projects (total of up to $100,000 in direct costs over 2 years).",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":5000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The approved pilot projects may be budgeted a total of up to $100,000 in direct costs over 2 years.",
+          "quote": "Up to $50,000 in direct costs per year for up to two years may be budgeted for the approved pilot projects (total of up to $100,000 in direct costs over 2 years).",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":10000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The approved pilot projects may be budgeted a total of up to $100,000 in direct costs over 2 years.",
+          "quote": "Up to $50,000 in direct costs per year for up to two years may be budgeted for the approved pilot projects (total of up to $100,000 in direct costs over 2 years).",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":1000000,\"pct\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applications must propose a minimum of one pilot project to be started during the first year of award and a minimum of three (3) pilot projects over the course of the award.",
+          "quote": "Applications must propose a minimum of one pilot project to be started during the first year of award. New projects should be developed with a minimum of one ongoing project per year and a minimum of three (3) pilot projects over the course of the award.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "The pilot project must gather data from primary sources, and pilots may not be exclusively secondary analysis of existing data.",
+          "quote": "The pilot project must include gathering data from primary sources. Pilots may not be exclusively secondary analysis of existing data",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "Pilot awards are not intended to serve as bridge funding for established nurse scientists experiencing a gap in research funding.",
+          "quote": "Pilot awards are not intended to serve as 'bridge' funding for established nurse scientists who may be experiencing a gap in research funding.",
+          "value_json": null
+        }
+      ]
+    },
+    "nih-par-25-439#5": {
+      "items": [
+        {
+          "part": "eligibility",
+          "text": "Public/State controlled and private institutions of higher education are eligible to apply.",
+          "quote": "Higher Education Institutions - Includes all types Public/State Controlled Institutions of Higher Education Private Institutions of Higher Education",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Nonprofits with or without 501(c)(3) IRS status, other than institutions of higher education, are eligible to apply.",
+          "quote": "Nonprofits with 501(c)(3) IRS Status (Other than Institutions of Higher Education) Nonprofits without 501(c)(3) IRS Status (Other than Institutions of Higher Education)",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Small businesses and other for-profit organizations are eligible to apply.",
+          "quote": "For-Profit Organizations Small Businesses For-Profit Organizations (Other than Small Businesses)",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Local, state, county, city or township, special district and federally recognized tribal governments are eligible to apply.",
+          "quote": "Local Governments State Governments County Governments City or Township Governments Special District Governments Indian/Native American Tribal Governments (Federally Recognized)",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Non-domestic (non-U.S.) entities are not eligible to apply.",
+          "quote": "Non-domestic (non-U.S.) Entities (Foreign Organization) are not eligible to apply.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Non-domestic (non-U.S.) components of U.S. organizations are not eligible to apply, and foreign components are not allowed.",
+          "quote": "Non-domestic (non-U.S.) components of U.S. Organizations are not eligible to apply. Foreign components, as defined in the NIH Grants Policy Statement, are not allowed.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "All registrations must be completed before the application is submitted.",
+          "quote": "All registrations must be completed prior to the application being submitted.",
+          "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"required registrations\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applicants must complete and maintain an active SAM registration, which requires renewal at least annually.",
+          "quote": "System for Award Management (SAM) – Applicants must complete and maintain an active registration, which requires renewal at least annually.",
+          "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"System for Award Management (SAM)\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "All PD(s)/PI(s) must have an eRA Commons account.",
+          "quote": "All PD(s)/PI(s) must have an eRA Commons account.",
+          "value_json": "{\"kind\":\"registration\",\"number\":null,\"unit\":null,\"name\":\"eRA Commons\",\"doc_kind\":null}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The Center Director (contact PD/PI) must be a nurse, hold a research doctorate degree and be a faculty member at the applicant School/College of Nursing.",
+          "quote": "The Center Director (Program Director/Principal Investigator/Contact PI) must be a nurse and hold a research doctorate degree. The applicant must also be a faculty member at the applicant School/College of Nursing.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "A community member must be a co-investigator and key personnel for the application.",
+          "quote": "A community member must be a co-investigator and key personnel for this application.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "This NOFO does not require cost sharing.",
+          "quote": "2. Cost Sharing This NOFO does not require cost sharing as defined in the NIH Grants Policy Statement Section 1.2- Definitions of Terms.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "This NOFO does not require cost sharing.",
+          "quote": "2. Cost Sharing This NOFO does not require cost sharing as defined in the NIH Grants Policy Statement Section 1.2- Definitions of Terms.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":10}"
+        },
+        {
+          "part": "restriction",
+          "text": "Applicant organizations may submit more than one application, provided that each application is scientifically distinct.",
+          "quote": "Applicant organizations may submit more than one application, provided that each application is scientifically distinct.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "NIH will not accept duplicate or highly overlapping applications under review at the same time.",
+          "quote": "The NIH will not accept duplicate or highly overlapping applications under review at the same time per NIH Grants Policy Statement Section 2.3.7.4 Submission of Resubmission Application.",
+          "value_json": null
+        }
+      ]
+    },
+    "nih-par-25-439#6": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "The Overall component has a page limit of 12 pages.",
+          "quote": "Component Component Type for Submission Page Limit Required/Optional Minimum Maximum Overall Overall 12 Required 1 1",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":12,\"unit\":\"pages\",\"name\":\"Overall component\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Pilot Project component has a page limit of 6 pages, with a minimum of 1 and a maximum of 3 pilot projects.",
+          "quote": "Pilot Project Project 6 Required 1 3",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":6,\"unit\":\"pages\",\"name\":\"Pilot Project component\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Pilot Project component has a page limit of 6 pages, with a minimum of 1 and a maximum of 3 pilot projects.",
+          "quote": "Pilot Project Project 6 Required 1 3",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":12,\"unit\":\"pages\",\"name\":\"Pilot Project component\",\"doc_kind\":null}"
+        }
+      ]
+    },
+    "nih-par-25-439#9": {
+      "items": [
+        {
+          "part": "restriction",
+          "text": "Appeals of initial peer review will not be accepted for applications submitted in response to this NOFO.",
+          "quote": "Appeals of initial peer review will not be accepted for applications submitted in response to this NOFO.",
+          "value_json": null
+        }
+      ]
+    },
+    "nsf-27-500-mri#1": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "The first submission window runs from January 04, 2027 to January 29, 2027, with proposals due by 5 p.m. submitting organization's local time.",
+          "quote": "Submission Window Date(s) (due by 5 p.m. submitting organization's local time): January 04, 2027 - January 29, 2027",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The first submission window runs from January 04, 2027 to January 30, 2027, with proposals due by 5 p.m. submitting organization's local time.",
+          "quote": "Submission Window Date(s) (due by 5 p.m. submitting organization's local time): January 04, 2027 - January 29, 2027",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "A submission window runs from October 18, 2027 to November 19, 2027.",
+          "quote": "October 18, 2027 - November 19, 2027",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "A submission window runs from October 16, 2028 to November 17, 2028.",
+          "quote": "October 16, 2028 - November 17, 2028",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "A submission window runs from October 16, 2027 to November 17, 2028.",
+          "quote": "October 16, 2028 - November 17, 2028",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "The anticipated funding amount is $50,000,000.",
+          "quote": "Anticipated Funding Amount: $50,000,000",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":5000000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The anticipated funding amount is $50,000,000.",
+          "quote": "Anticipated Funding Amount: $50,000,000",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":50000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The smallest MRI request is $100,000, except for proposals in mathematics or from non-Ph.D.-granting institutions of higher education.",
+          "quote": "MRI proposals may request between $100,000 to $4 million, except for proposals (a) in mathematics or (b) from non-Ph.D.-granting institutions of higher education for all NSF-supported disciplines.",
+          "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":10000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The smallest MRI request is $100,000, except for proposals in mathematics or from non-Ph.D.-granting institutions of higher education.",
+          "quote": "MRI proposals may request between $100,000 to $4 million, except for proposals (a) in mathematics or (b) from non-Ph.D.-granting institutions of higher education for all NSF-supported disciplines.",
+          "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":1000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The largest MRI request is $4 million.",
+          "quote": "MRI proposals may request between $100,000 to $4 million, except for proposals (a) in mathematics or (b) from non-Ph.D.-granting institutions of higher education for all NSF-supported disciplines.",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":400000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Proposals in mathematics or from non-Ph.D.-granting institutions of higher education may request budgets under $100,000.",
+          "quote": "Such proposals may request budgets under $100,000.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":10000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Inclusion of voluntary committed cost sharing is prohibited.",
+          "quote": "Cost Sharing Requirements: Inclusion of voluntary committed cost sharing is prohibited.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Inclusion of voluntary committed cost sharing is prohibited.",
+          "quote": "Cost Sharing Requirements: Inclusion of voluntary committed cost sharing is prohibited.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":30}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "For acquisition proposals, at least 70% of the Total Project Cost must consist of items on the Equipment line of the NSF budget form.",
+          "quote": "For acquisition proposals, at least 70% of the Total Project Cost must consist of items included on the Equipment line of the NSF budget form (Line D).",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":70}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "For acquisition proposals, at least 70% of the Total Project Cost must consist of items on the Equipment line of the NSF budget form.",
+          "quote": "For acquisition proposals, at least 70% of the Total Project Cost must consist of items included on the Equipment line of the NSF budget form (Line D).",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":75}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "NSF will not provide salary support for personnel employed by Federal agencies or Federally Funded Research and Development Centers.",
+          "quote": "NSF will not provide salary support for personnel employed by Federal agencies or Federally Funded Research and Development Centers.",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "Acquisition projects are expected to be funded for up to three years and development projects for up to five years.",
+          "quote": "Acquisition projects are expected to be funded for up to three years and development projects for up to five years.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Proposed duration is up to 36 months for acquisition and 60 months for development proposals.",
+          "quote": "Proposed duration is up to 36 months for acquisition and 60 months for development proposals.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The proposal title must begin with \"MRI Acquisition:\" or \"MRI Development:\" as appropriate.",
+          "quote": "Proposal Title must begin with \"MRI Acquisition:\" or \"MRI Development:\" as appropriate.",
+          "value_json": "{\"kind\":\"format\",\"number\":null,\"unit\":null,\"name\":\"proposal title prefix\",\"doc_kind\":null}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Two- and four-year IHEs, including community colleges, accredited in and with a campus located in the US, may submit proposals on behalf of their faculty members.",
+          "quote": "Institutions of Higher Education (IHEs): Two- and four-year IHEs (including community colleges) accredited in, and having a campus located in the US, acting on behalf of their faculty members.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Non-profit, non-academic organizations located in the U.S. that are directly associated with educational or research activities may submit proposals.",
+          "quote": "Non-profit, non-academic organizations: Independent museums, observatories, research laboratories, professional societies and similar organizations located in the U.S. that are directly associated with educational or research activities.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "A federally recognized American Indian or Alaska Native tribe may submit proposals.",
+          "quote": "Tribal Nations: An American Indian or Alaska Native tribe, band, nation, pueblo, village, or community that the Secretary of the Interior acknowledges as a federally recognized tribe",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "restriction",
+          "text": "There is no limit on the number of proposals per organization.",
+          "quote": "Limit on Number of Proposals per Organization: There are no restrictions or limits.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "There is no limit on the number of proposals per PI or co-PI.",
+          "quote": "Limit on Number of Proposals Per PI or Co-PI: There are no restrictions or limits.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Letters of intent and preliminary proposals are not required.",
+          "quote": "Letters of Intent: Not required Preliminary Proposal Submission: Not required",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "MRI does not support instrumentation intended for use in medical education, research with disease-related goals, or research on animal models of such conditions.",
+          "quote": "MRI does not provide support for instrumentation intended for use in (1) medical education; (2) research with disease-related goals; or (3) research on animal models of such conditions",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "MRI will not support construction, renovation, or modernization of buildings or research facilities.",
+          "quote": "The MRI program will not support proposal requests that include (1) construction, renovation, or modernization of buildings or research facilities",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Collaborative proposals submitted as separate submissions from multiple organizations must be submitted via Research.gov.",
+          "quote": "All collaborative proposals submitted as separate submissions from multiple organizations must be submitted via Research.gov.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Proposals requesting over $1.4 million should address the instrument's potential impact on the research community at the regional or national level, including plans for access by external users.",
+          "quote": "Proposals requesting over $1.4 million should address the potential impact of the instrument on the research community of interest at the regional or national level, including concrete plans for enabling access by external users.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "A 1-2-page letter documenting the performing organization's commitment to successful operations and maintenance over the expected lifetime of the instrument must be included.",
+          "quote": "A 1-2-page letter documenting the performing organization's commitment to ensuring successful operations and maintenance over the expected lifetime of the instrument.",
+          "value_json": "{\"kind\":\"attachment\",\"number\":2,\"unit\":\"pages\",\"name\":\"organizational commitment letter\",\"doc_kind\":\"support_letter\"}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "No supplementary documents other than the listed items are allowed.",
+          "quote": "the following items must be included for all proposals. No other supplementary documents are allowed",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "A letter of one page maximum must confirm the participation of a private sector or other partner, when the project has one.",
+          "quote": "a letter (one page maximum) confirming their participation must be included",
+          "value_json": "{\"kind\":\"attachment\",\"number\":1,\"unit\":\"page\",\"name\":\"partner participation letter\",\"doc_kind\":\"support_letter\"}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "No letter is required or accepted from potential users after instrument commissioning.",
+          "quote": "No letter is required or accepted from potential users after instrument commissioning.",
+          "value_json": null
+        },
+        {
+          "part": "reviewer_guidance",
+          "text": "All else being equal after merit review, NSF may give preference to institutions with lower indirect cost rates.",
+          "quote": "all else being equal after merit review, NSF may give preference to institutions with lower indirect cost rates.",
+          "value_json": "{\"criterion_item_id\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "No other costs are allowed for development proposals.",
+          "quote": "No other costs are allowed for development proposals.",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "All other costs are ineligible for acquisition proposals.",
+          "quote": "All other costs are ineligible for acquisition proposals.",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "Proposals must be prepared according to Chapter II.D.2 of the PAPPG, unless the solicitation specifies different instructions.",
+          "quote": "You must prepare your proposal according to Chapter II.D.2 of the PAPPG, unless this solicitation specifies different instructions.",
+          "value_json": null
+        }
+      ]
+    },
+    "doe-de-foa-0003647-aspect#1": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "Concept papers are due Oct. 9, 2026, at 5 p.m. ET.",
+          "quote": "Concept Paper due: Oct. 9, 2026, 5 p.m. ET",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applications are due Dec. 1, 2026, at 5 p.m. ET.",
+          "quote": "Application due: Dec. 1, 2026, 5 p.m. ET",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "All deadlines are 5 p.m. ET unless indicated otherwise.",
+          "quote": "KEY DATES All deadlines are 5 p.m. ET unless indicated otherwise",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The required concept paper deadline is October 9, 2026.",
+          "quote": "Required Concept Paper Deadline: October 9, 2026",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The required concept paper deadline is October 19, 2026.",
+          "quote": "Required Concept Paper Deadline: October 9, 2026",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Stage 1 application deadline is December 1, 2026.",
+          "quote": "Stage 1 Application Deadline: December 1, 2026",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Stage 2 application deadline is February 12, 2027.",
+          "quote": "Stage 2 Application Deadline: February 12, 2027",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Stage 2 application deadline is February 12, 2026.",
+          "quote": "Stage 2 Application Deadline: February 12, 2027",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "The approximate total available funding, including all topic areas, is $58,000,000.",
+          "quote": "Approximate total available funding including all topic areas: $58,000,000",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":5800000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Topic Area 1 has approximate total available funding of up to $28,000,000.",
+          "quote": "Topic Area 1: Bench ASPECT Approximate total available funding: Up to $28,000,000",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":2800000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The smallest Topic Area 1 award is approximately $2,000,000.",
+          "quote": "Topic Area 1: Bench ASPECT Approximate total available funding: Up to $28,000,000 Approximate number of awards: 0–7 Approximate dollar amount of individual awards: $2,000,000–$10,000,000",
+          "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":200000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The largest Topic Area 1 award is approximately $10,000,000.",
+          "quote": "Topic Area 1: Bench ASPECT Approximate total available funding: Up to $28,000,000 Approximate number of awards: 0–7 Approximate dollar amount of individual awards: $2,000,000–$10,000,000",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":1000000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The largest Topic Area 1 award is approximately $10,000,000.",
+          "quote": "Topic Area 1: Bench ASPECT Approximate total available funding: Up to $28,000,000 Approximate number of awards: 0–7 Approximate dollar amount of individual awards: $2,000,000–$10,000,000",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":10000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Topic Area 2 has approximate total available funding of up to $30,000,000.",
+          "quote": "Topic Area 2: Pre-pilot ASPECT Approximate total available funding: Up to $30,000,000",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":3000000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The smallest Topic Area 2 award is approximately $10,000,000.",
+          "quote": "Topic Area 2: Pre-pilot ASPECT Approximate total available funding: Up to $30,000,000 Approximate number of awards: 0–3 Approximate dollar amount of individual awards: $10,000,000–$20,000,000",
+          "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":1000000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The largest Topic Area 2 award is approximately $20,000,000.",
+          "quote": "Topic Area 2: Pre-pilot ASPECT Approximate total available funding: Up to $30,000,000 Approximate number of awards: 0–3 Approximate dollar amount of individual awards: $10,000,000–$20,000,000",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":2000000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The largest Topic Area 2 award is approximately $20,000,000.",
+          "quote": "Topic Area 2: Pre-pilot ASPECT Approximate total available funding: Up to $30,000,000 Approximate number of awards: 0–3 Approximate dollar amount of individual awards: $10,000,000–$20,000,000",
+          "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":200000000,\"pct\":null}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The cost share must be at least 20% of the total project costs for research and development tasks.",
+          "quote": "The cost share must be at least 20% of the total project costs for research and development tasks (Subtopic Areas 1a and 1b and Phase 1 of Subtopic Area 2a)",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The cost share must be 50% of the total project costs for demonstration and commercial application tasks.",
+          "quote": "50% of the total project costs for demonstration and commercial application tasks (Phase 2 of Topic Area 2a and Topic Area 2b)",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The cost share must be 40% of the total project costs for demonstration and commercial application tasks.",
+          "quote": "50% of the total project costs for demonstration and commercial application tasks (Phase 2 of Topic Area 2a and Topic Area 2b)",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Applications that do not meet the minimum required cost share will be deemed ineligible during the initial compliance review.",
+          "quote": "Applications that do not meet the minimum required cost share will be deemed ineligible during the initial compliance review.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The cost share must come from nonfederal sources unless otherwise allowed by law.",
+          "quote": "The cost share must come from nonfederal sources unless otherwise allowed by law.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The cost share percentage is calculated by dividing the cost share by the total allowable project costs for the award.",
+          "quote": "The cost share percentage is calculated by dividing the cost share by the total allowable project costs for the award.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "The cost share percentage is calculated by dividing the cost share by the total allowable project costs for the award.",
+          "quote": "The cost share percentage is calculated by dividing the cost share by the total allowable project costs for the award.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":20}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Recipients and subrecipients may not use cost share derived from federal sources, unless otherwise authorized by law, to meet cost share obligations.",
+          "quote": "The recipient or subrecipients may not use the following sources to meet cost share obligations, including but not limited to: Cost share derived from federal sources (unless otherwise authorized by law)",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Applications under both topic areas must include at least one for-profit industry entity as either the prime recipient or a subrecipient.",
+          "quote": "Required: Applications under both topic areas must include at least one for-profit industry entity as either the prime recipient or as a subrecipient.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "Institutions of higher education are eligible as a recipient or subrecipient for Topic Area 1 but only as a subrecipient for Topic Area 2.",
+          "quote": "Institutions of higher education are eligible to participate as a recipient or subrecipient for Topic Area 1 but are only eligible to participate as a subrecipient for Topic Area 2.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "DOE FFRDCs are eligible to apply for funding as subrecipients but not as recipients.",
+          "quote": "DOE FFRDCs are eligible to apply for funding as subrecipients but are not eligible to apply as recipients.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "To qualify as a domestic entity, the entity must be legally formed in the United States and have a physical location for business operations in the United States.",
+          "quote": "To qualify as a domestic entity, the entity must be legally formed in the United States and have a physical location for business operations in the United States.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "In general, a foreign entity is not eligible to apply as either a recipient or subrecipient.",
+          "quote": "In general, a foreign entity is not eligible to apply as either a recipient or subrecipient.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "A foreign entity may apply only with an explicit written waiver request accompanying the application.",
+          "quote": "A foreign entity may apply to this NOFO, but the application must be accompanied by an explicit written waiver request.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "All work for the awards under this NOFO must be performed in the United States.",
+          "quote": "All work for the awards under this NOFO must be performed in the United States.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Entities of Concern are prohibited from participating in projects under this NOFO.",
+          "quote": "Entities of Concern are prohibited from participating in projects under this NOFO.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "restriction",
+          "text": "An applicant may submit multiple concept papers, provided each paper addresses a distinct and scientifically unique project concept.",
+          "quote": "You may submit multiple concept papers to this NOFO, provided each paper addresses a distinct and scientifically unique project concept.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "For each eligible concept paper, DOE will only consider one Stage 1 application.",
+          "quote": "For each eligible concept paper, DOE will only consider one Stage 1 application.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "A Stage 1 application may only be submitted after an official invitation from DOE following the evaluation of the concept paper.",
+          "quote": "a Stage 1 application may only be submitted if you receive an official invitation from DOE following the evaluation of your Concept Paper submission",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "The FFRDC effort, in aggregate, must not exceed 50% of the total project cost.",
+          "quote": "Limit on FFRDC Effort The FFRDC effort, in aggregate, must not exceed 50% of the total project cost.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":50}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "The concept paper is limited to 5 total pages using no smaller than 12-point font.",
+          "quote": "The concept paper is limited to 5 total pages using no smaller than 12-point font.",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":5,\"unit\":\"pages\",\"name\":\"concept paper\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "The concept paper is limited to 5 total pages using no smaller than 12-point font.",
+          "quote": "The concept paper is limited to 5 total pages using no smaller than 12-point font.",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":15,\"unit\":\"pages\",\"name\":\"concept paper\",\"doc_kind\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "A concept paper is required for each application.",
+          "quote": "A concept paper is required for each application, and this template is provided for the administrative convenience of applicants.",
+          "value_json": null
+        }
+      ]
+    },
+    "doe-de-foa-0003647-aspect#2": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "The Technical Volume may not be more than 15 pages for Subtopic Area 1a.",
+          "quote": "The Technical Volume to the application may not be more than: 15 pages for Subtopic Area 1a (Bench Only)",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":15,\"unit\":\"pages\",\"name\":\"Technical Volume, Subtopic Area 1a\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "The Technical Volume may not be more than 30 pages for Subtopic Area 2a.",
+          "quote": "30 pages for Subtopic Area 2a (Unit Operation Pre-piloting and Pre-pilot System Integration)",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":30,\"unit\":\"pages\",\"name\":\"Technical Volume, Subtopic Area 2a\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "DOE will not review or consider submissions that are not submitted through the correct eXCHANGE site or are submitted after the due date and time.",
+          "quote": "DOE will not review or consider submissions submitted that: Are not submitted through the correct eXCHANGE site for this NOFO Are submitted after the due date and time",
+          "value_json": null
+        }
+      ]
+    },
+    "sba-sbdc-kansas-2027#4": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "Proposals must be posted to www.grants.gov by 11:59 PM Eastern Time (ET) on November 19, 2026.",
+          "quote": "Proposals responding to this program Funding Opportunity notice must be posted to www.grants.gov by 11:59 PM Eastern Time (ET) on November 19, 2026.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Proposals must be posted to www.grants.gov by 11:59 PM Eastern Time (ET) on November 18, 2026.",
+          "quote": "Proposals responding to this program Funding Opportunity notice must be posted to www.grants.gov by 11:59 PM Eastern Time (ET) on November 19, 2026.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The technical proposal must not exceed 35 pages.",
+          "quote": "4.1.1. Technical Proposal (not to exceed 35 pages)",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":35,\"unit\":\"pages\",\"name\":\"technical proposal\",\"doc_kind\":null}"
+        },
+        {
+          "part": "submission_rule",
+          "text": "The technical proposal must not exceed 35 pages.",
+          "quote": "4.1.1. Technical Proposal (not to exceed 35 pages)",
+          "value_json": "{\"kind\":\"page_limit\",\"number\":25,\"unit\":\"pages\",\"name\":\"technical proposal\",\"doc_kind\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applications must consist of a technical proposal, budget information, certifications, forms and assurances, and attachments and exhibits.",
+          "quote": "Applications must consist of the following elements: a.) Technical proposal; b.) Budget information; c.) Certifications, Forms and Assurances; and d.) Attachments and Exhibits",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "No miscellaneous or contingency costs may be included in the budget.",
+          "quote": "No miscellaneous or contingency costs may be included in the budget.",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Out-of-state travel to areas impacted by federally designated disasters needs prior approval from the local District Office and SBDCO when the cost exceeds $10,000.",
+          "quote": "Out-of-state travel is permitted to areas impacted by federally designated disasters, but prior approval is required from the local District Office and SBDCO when the cost exceeds $10,000.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":1000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Out-of-state travel to areas impacted by federally designated disasters needs prior approval from the local District Office and SBDCO when the cost exceeds $100,000.",
+          "quote": "Out-of-state travel is permitted to areas impacted by federally designated disasters, but prior approval is required from the local District Office and SBDCO when the cost exceeds $10,000.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":1000000,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "With the exception of travel costs, compensation for the State/Regional SBDC Advisory Board members is not allowed.",
+          "quote": "With the exception of travel costs, compensation for the State/Regional SBDC Advisory Board members is not allowed.",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Generally, promotional items are not an allowable expense using SBDC Program funds, including program income.",
+          "quote": "Generally, promotional items are not an allowable expense using SBDC Program funds (including program income).",
+          "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+        }
+      ]
+    },
+    "sba-sbdc-kansas-2027#1": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "Proposals must be posted to www.grants.gov by 11:59 PM Eastern Time October 20, 2026.",
+          "quote": "Proposals responding to this Notice of Funding Opportunity must be posted to www.grants.gov by 11:59 PM Eastern Time October 20, 2026.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The closing date for submissions is November 19, 2026, 11:59 pm Eastern Time.",
+          "quote": "1.1.6. Closing Date for Submissions November 19, 2026, 11:59 pm Eastern Time",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The closing date for proposals is November 19, 2026.",
+          "quote": "Opening Date: October 20, 2026 Closing Date for Proposals: November 19, 2026",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The closing date for proposals is November 29, 2026.",
+          "quote": "Opening Date: October 20, 2026 Closing Date for Proposals: November 19, 2026",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "No other methods of submission will be permitted.",
+          "quote": "No other methods of submission will be permitted.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Proposals submitted after the stipulated deadline will be rejected without being evaluated.",
+          "quote": "Proposals submitted after the stipulated deadline will be rejected without being evaluated.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "For-profit businesses are not eligible for this award.",
+          "quote": "For-profit businesses are not eligible for this award.",
+          "value_json": "{\"kind\":\"for_profit\",\"rule\":{\"for_profit\":false}}"
+        }
+      ]
+    },
+    "sba-sbdc-kansas-2027#2": {
+      "items": [
+        {
+          "part": "budget_rule",
+          "text": "Applicants should submit budget proposals in line with a $140 million program funding level.",
+          "quote": "Applicants should submit budget proposals that are in line with a $140 million program funding level.",
+          "value_json": "{\"kind\":\"other\",\"amount_cents\":14000000000,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "SBA anticipates making no more than one award under this Notice of Funding Opportunity.",
+          "quote": "SBA anticipates making no more than one award under this Notice of Funding Opportunity.",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "The period of performance for this award is twelve (12) months.",
+          "quote": "The period of performance for this award is twelve (12) months.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "The organization receiving the Cooperative Agreement must, unless otherwise authorized by statute, match Federal funds on a 1:1 ratio.",
+          "quote": "The organization receiving the Cooperative Agreement is required, unless otherwise authorized by statute, to match Federal funds on a 1:1 ratio.",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "The organization receiving the Cooperative Agreement must, unless otherwise authorized by statute, match Federal funds on a 1:1 ratio.",
+          "quote": "The organization receiving the Cooperative Agreement is required, unless otherwise authorized by statute, to match Federal funds on a 1:1 ratio.",
+          "value_json": "{\"kind\":\"cost_share\",\"rule\":{\"required\":true,\"share_pct\":100}}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Cash match in an amount not less than 50 percent of the Federal funding is required.",
+          "quote": "Cash match in an amount not less than 50 percent of the Federal funding is required.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":50}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Cash match in an amount not less than 50 percent of the Federal funding is required.",
+          "quote": "Cash match in an amount not less than 50 percent of the Federal funding is required.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":25}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Non-Federal matching funds may take the form of cash or cash equivalent, in-kind donations provided by a third party or unreimbursed indirect costs.",
+          "quote": "Non-Federal matching funds may take the form of cash or cash equivalent, in-kind donations provided by a third party or unreimbursed indirect costs (i.e., waived indirect).",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "No portion of the match may be from federal sources, with the exception of applicable Community Development Block Grant (CDBG) funds.",
+          "quote": "No portion of the match may be from federal sources, with the exception of applicable Community Development Block Grant (CDBG) funds.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "Program income may not be used as a source of matching funds.",
+          "quote": "Program income (e.g., fees collected from clients and/or attendees for training) may not be used as a source of matching funds.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":null,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "For Insular Area Territory SBDCs, the waiver of the first $200,000 in local match is applied in the proposed budget as $199,999.99 deducted from the Federal funding level.",
+          "quote": "The waiver of the first $200,000 in local match is applied within the proposed budget in the amount of $199,999.99 deducted from the Federal funding level to equal the required match amount.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":19999999,\"pct\":null}"
+        },
+        {
+          "part": "budget_rule",
+          "text": "For Insular Area Territory SBDCs, the waiver of the first $200,000 in local match is applied in the proposed budget as $199,999.99 deducted from the Federal funding level.",
+          "quote": "The waiver of the first $200,000 in local match is applied within the proposed budget in the amount of $199,999.99 deducted from the Federal funding level to equal the required match amount.",
+          "value_json": "{\"kind\":\"cost_share_terms\",\"amount_cents\":199999,\"pct\":null}"
+        },
+        {
+          "part": "restriction",
+          "text": "Funds provided under the SBDC Program must be used solely for the purposes stipulated in the Funding Opportunity and the Notice of Award and may not be commingled with any other monies.",
+          "quote": "Funds provided under the SBDC Program must be used solely for the purposes stipulated in this Funding Opportunity and the Notice of Award and may not be commingled with any other monies.",
+          "value_json": null
+        }
+      ]
+    },
+    "sba-sbdc-kansas-2027#3": {
+      "items": [
+        {
+          "part": "restriction",
+          "text": "An organization may not submit more than one proposal per geographic community.",
+          "quote": "An organization may NOT submit more than one proposal per geographic community in response to this Funding Opportunity.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "An eligible applicant must propose to serve entrepreneurs located in the state of Kansas and be an institution of higher education.",
+          "quote": "To be eligible for this Funding Opportunity an Applicant must be proposing to serve entrepreneurs located in the state of Kansas and: • Be an institution of higher education",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "An eligible applicant may instead be a currently operating Women's Business Center under §29 of the Small Business Act.",
+          "quote": "Be a currently operating Women's Business Center under §29 of the Small Business Act.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "An organization currently having an outstanding, unresolved financial obligation to any Federal Agency is ineligible.",
+          "quote": "Any organization currently having an outstanding, unresolved financial obligation to any Federal Agency;",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "An organization that has filed for bankruptcy within the past five years is ineligible.",
+          "quote": "Any organization that has filed for bankruptcy within the past five years",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "An organization with an unresolved material deficiency reported under the Single Audit Act or OMB Circular A-133 within the past three years is ineligible.",
+          "quote": "Any organization with an outstanding and unresolved material deficiency reported under the requirements of the Single Audit Act or OMB Circular A-133 within the past three years",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        },
+        {
+          "part": "eligibility",
+          "text": "An organization that proposes to serve as a pass-through and permit another organization to manage the day-to-day operations of the project is ineligible.",
+          "quote": "Any organization that proposes to serve as a pass-through and permit another organization to manage the day-to-day operations of the project.",
+          "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+        }
+      ]
+    },
+    "sba-sbdc-kansas-2027#5": {
+      "items": [
+        {
+          "part": "reviewer_guidance",
+          "text": "The TEP recommends accepting or rejecting the proposals based on its cumulative score, which must be 80 or above.",
+          "quote": "The TEP will then provide a recommendation to the Associate Administrator of the Office of Small Business Development Centers (AA/SBDCO) to accept or reject the proposals based on the TEP's cumulative score (Must be 80 or above).",
+          "value_json": "{\"criterion_item_id\":null}"
+        },
+        {
+          "part": "reviewer_guidance",
+          "text": "Preference will be given to applications from institutions with lower indirect cost rates, all else being equal, during the final selection process.",
+          "quote": "preference will be given to applications from institutions with lower indirect cost rates, all else being equal, during the final selection process.",
+          "value_json": "{\"criterion_item_id\":null}"
+        },
+        {
+          "part": "application_instruction",
+          "text": "An applicant must disclose in its application any other financial assistance awards it holds from SBA, or any other SBA applications still pending.",
+          "quote": "an Applicant must disclose in its application if it currently holds any other financial assistance awards from SBA or has any other applications for SBA financial assistance awards still pending.",
+          "value_json": null
+        }
+      ]
+    }
+  }
+}
