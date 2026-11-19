@@ -10,7 +10,7 @@ import { zonedWords } from "@/lib/grants/time";
 import type { WriterInputV1 } from "../contract/packet-v1";
 import type { SectionBody } from "../draft/body";
 import { counts } from "../draft/counts";
-import type { SkeletonSection } from "../plan/skeleton";
+import { type SkeletonSection, wordIn } from "../plan/skeleton";
 
 export const FINDING_TEXT_MAX = 600; // characters of a finding's text and of its advice (spec §5.4)
 const QUOTE_MAX = 300;
@@ -72,11 +72,18 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
         if (x.kind === "gap") add("critical", "missing_evidence", `In ${title}: ${x.text}`, "Fill it in from a confirmed source, or remove the sentence, before going on.", { sectionId: s.id, sentenceIds: [x.id] });
   }
 
+  // ruling T16-a: an instruction that names a part is a section's source (spec §9.1); one that names no part is a rule for the whole
+  // application (a form, a language), which a person checks
   const held = new Set(state.sections.flatMap((s) => s.sourceRefKeys));
-  for (const i of p.requirements.instructions)
-    if (!held.has(`item:${i.id}`))
+  for (const i of p.requirements.instructions) {
+    const key = `item:${i.id}`;
+    if (!i.value?.name)
+      add("major", "compliance", `Check by hand that the application meets this instruction of the funder: ${q(i.text)}`,
+        "If it does not, change the text or the form before the client submits.", { refs: [key] });
+    else if (!held.has(key))
       add("major", "compliance", `No section holds this instruction of the funder: ${q(i.text)}`,
-        "Add it to a section's sources on the Plan page, or check by hand that the application meets it.", { refs: [`item:${i.id}`] });
+        "Add it to a section's sources on the Plan page, or check by hand that the application meets it.", { refs: [key] });
+  }
 
   for (const r of p.requirements.submission) {
     const v = r.value;
@@ -104,37 +111,46 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
       add("critical", "compliance", `The eligibility check does not show this registration as met: ${q(r.text)}`,
         "Record the registration on the client's profile, then run the eligibility check again.", { refs: [`requirement:${r.id}`, ...mine.map((f) => `finding:${f.id}`)] });
   }
-  // shortcut: a submission rule names a registration in the funder's words and links to no finding, so it counts as shown once any
-  // registration finding is met; upgrade when the packet links a submission rule to the requirement it restates
-  const registered = findings.some((f) => f.kind === "registration" && f.outcome === "met");
-  for (const r of p.requirements.submission)
-    if (r.value.kind === "registration" && !registered)
-      add("major", "compliance", `The funder asks for ${q(r.value.name ?? r.text)}, and the eligibility check shows no registration as met.`,
+  // ruling T16-b: writer-packet/1 does not link a submission rule to the registration requirement it restates (contract request A7 asks
+  // Phase 3 for the link), so a listed registration passes only when a met registration finding, or its requirement, names it in whole
+  // words; otherwise a person checks it (fail closed)
+  const rules = new Map(p.requirements.rules.map((r) => [r.id, r]));
+  const metTexts = findings
+    .filter((f) => f.kind === "registration" && f.outcome === "met")
+    .flatMap((f) => [f.text, f.requirementId === null ? "" : (rules.get(f.requirementId)?.text ?? "")].map(fold));
+  for (const r of p.requirements.submission) {
+    if (r.value.kind !== "registration") continue;
+    const name = r.value.name ?? r.text;
+    if (!metTexts.some((t) => wordIn(fold(name), t)))
+      add("major", "compliance", `The funder asks for ${q(name)}, and the eligibility check shows no met registration that names it.`,
         "Check by hand that the client holds it.", { refs: [`item:${r.id}`] });
+  }
 
-  // F2: the grant record's deadline line, else the research's; the two must agree when both give a time
+  // F2 (contract §3): the grant record gives the deadline line, as the checklist shows it, and is checked against the research
   const o = input.opportunity;
   const d = p.requirements.deadline;
   const recordAt = o.closeTimeBasis === "unknown" ? null : o.closeAt;
   const researchAt = d.basis === "unknown" ? null : d.closeAt;
-  const at = recordAt ?? researchAt;
-  const said = o.closeDateText ?? d.text;
-  if (at === null)
-    add("major", "compliance", `Deadline: time unknown. ${said === null ? "The source gives no closing date or time." : `The source says: ${q(said)}`}`,
+  const tz = o.closeTz ?? "UTC";
+  if (recordAt === null) {
+    const said = o.closeDateText ?? d.text;
+    const source = said === null ? "The source gives no closing date or time." : `The source says: ${q(said)}`;
+    add("major", "compliance", `Deadline: time unknown. ${source}${researchAt === null ? "" : ` The research reads ${zonedWords(new Date(researchAt), tz)}.`}`,
       "Confirm the closing date, time and time zone with the funder before the client submits.");
-  else if (o.closeTz === null) add("major", "compliance", `Deadline: ${zonedWords(new Date(at), "UTC")}, time zone unknown.`, CONFIRM);
-  if (recordAt !== null && researchAt !== null && new Date(recordAt).getTime() !== new Date(researchAt).getTime()) {
-    const tz = o.closeTz ?? "UTC";
-    add("major", "compliance", `The grant record's deadline, ${zonedWords(new Date(recordAt), tz)}, is not the research's, ${zonedWords(new Date(researchAt), tz)}.`, CONFIRM);
+  } else {
+    if (o.closeTz === null) add("major", "compliance", `Deadline: ${zonedWords(new Date(recordAt), tz)}, time zone unknown.`, CONFIRM);
+    if (researchAt !== null && new Date(recordAt).getTime() !== new Date(researchAt).getTime())
+      add("major", "compliance", `The grant record's deadline, ${zonedWords(new Date(recordAt), tz)}, is not the research's, ${zonedWords(new Date(researchAt), tz)}.`, CONFIRM);
   }
 
   if (p.aiUse.rule === "disclosure_required") {
     const words = p.aiUse.disclosureText;
     const refs = p.aiUse.citation === null ? [] : [`section:${p.aiUse.citation.sectionId}`];
     const all = state.sections.map((s) => (s.current === null ? "" : textOf(s.current.body))).join(" ");
+    // ruling T16-c: a funder may require a disclosure and prescribe no wording (P3 §4.4), so null is a hand check, never critical
     if (words === null)
-      add("critical", "compliance", "The funder requires a disclosure of AI use, and the research holds no wording for it.",
-        "Add the funder's wording on the Funder research page, then take the new research.", { refs });
+      add("major", "compliance", "The funder requires a disclosure of AI use and gives no wording for it.",
+        "Check by hand how and where the client must make it.", { refs });
     else if (!fold(all.normalize("NFC")).includes(fold(words.normalize("NFC"))))
       add("major", "compliance", `The funder requires a disclosure of AI use, and no section holds it yet: ${q(words)}`,
         "Add it where the funder asks, or check by hand that the client makes it in the application form.", { refs });

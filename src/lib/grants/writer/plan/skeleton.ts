@@ -28,7 +28,8 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 // a criterion's name is the text before its colon ("Intellectual Merit: the potential ..."), else all of it
 const nameOf = (c: CriterionView) => (c.text.includes(":") ? c.text.slice(0, c.text.indexOf(":")) : c.text).trim();
 
-const wordIn = (needle: string, hay: string) =>
+// Task 16: the compliance pass ties a listed registration to its finding with it
+export const wordIn = (needle: string, hay: string) =>
   new RegExp(`(?<![\\p{L}\\p{N}])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(hay);
 
 type Work =SkeletonSection & { text: string };

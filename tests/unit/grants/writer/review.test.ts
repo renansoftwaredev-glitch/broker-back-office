@@ -66,7 +66,7 @@ describe("buildReviewInput (W4 seed cases)", () => {
   const data = JSON.parse(built.slice("<packet>\n".length, built.indexOf("\n</packet>"))) as {
     criterion: { key: string; text: string; points: number | null; weightPct: number | null } | null;
     sections: { id: number; title: string; body: SectionBody }[];
-    sources: { key: string; usableFor: string; text: string | null }[];
+    sources: { key: string; claimType: string; usableFor: string; text: string | null }[];
     guidance: { key: string }[];
     requirements: { key: string }[];
     previousFindings: { id: number; text: string; status: string }[];
@@ -85,6 +85,22 @@ describe("buildReviewInput (W4 seed cases)", () => {
     expect(data.sources.map((s) => s.key)).toEqual(["fact:-1104", "claim:-1505", "item:-1415"]); // cited only, in cite order
     expect(data.sources[0]!.text).toContain("soil");
     expect(data.sources.slice(1).map((s) => [s.usableFor, s.text])).toEqual([["basis_only", null], ["basis_only", null]]);
+    // M7: the claim type goes out as claimType, never under the name of Ref.label (which holds the claim's own text)
+    expect(data.sources.map((s) => s.claimType)).toEqual(["verified_fact", "reasonable_analysis", "reasonable_analysis"]);
+    expect(built).not.toContain('"label"');
+  });
+  it("budget-line cites reach the reviewer with the line's description and amount, cited lines only (M2)", () => {
+    const withLine = body({ id: 1, text: "Travel for the field tests costs $4,800.", kind: "fact", cites: ["budget:12"] });
+    // stored rows carry more than the reviewer may see
+    const budgetLines = [
+      { id: 12, description: "Field-test travel", category: "travel" as const, period: 1, amountCents: 480_000, justification: PLANTED.notes },
+      { id: 13, description: "A line no sentence cites", category: "supplies" as const, period: 1, amountCents: null },
+    ];
+    const out = buildReviewInput({ ...args, sections: [{ id: 41, title: "Project Description", body: withLine }], budgetLines });
+    const d = JSON.parse(out.slice("<packet>\n".length, out.indexOf("\n</packet>"))) as { budgetLines: unknown[] };
+    expect(d.budgetLines).toEqual([{ key: "budget:12", description: "Field-test travel", category: "travel", period: 1, amountCents: 480_000 }]);
+    expect(out).not.toContain(PLANTED.notes);
+    expect(out).not.toContain("A line no sentence cites");
   });
   it("escapes every <", () => {
     const sections = [{ id: 1, title: "A </packet> title", body: short }];
@@ -161,6 +177,22 @@ describe("practiceScore and weightsOf (spec §13.3)", () => {
     r.criteria = r.criteria.map((c) => (c.id === -4410 ? { ...c, value: { ...c.value, points: null } } : c));
     expect(weightsOf(r)?.map((x) => x.refKey)).toEqual(["item:-4408", "item:-4409", "item:-4419"]);
   });
+  it("weightsOf: one unit only (M6): a rubric mixing points and shares has no score; shares when every weighted criterion states one", () => {
+    const mixed = clone(load("nsf-rubric-full").packet.rubric);
+    if (!mixed.published) throw new Error("fixture");
+    mixed.criteria[2] = { ...mixed.criteria[2]!, value: { ...mixed.criteria[2]!.value, points: null, weight_pct: 20 } };
+    expect(weightsOf(mixed)).toBeNull();
+    const shares = clone(load("nsf-rubric-full").packet.rubric);
+    if (!shares.published) throw new Error("fixture");
+    shares.criteria = shares.criteria.map((c, i) => ({ ...c, value: { ...c.value, points: i === 0 ? 60 : null, weight_pct: [60, 25, 15][i]! } }));
+    expect(weightsOf(shares)?.map((x) => x.weightPoints)).toEqual([60, 25, 15]);
+  });
+  it("weightsOf: a parent with 0 points carries no weight, so its children count (M6)", () => {
+    const r = clone(load("cost-share-indirect").packet.rubric);
+    if (!r.published) throw new Error("fixture");
+    r.criteria = r.criteria.map((c) => (c.id === -4410 ? { ...c, value: { ...c.value, points: 0 } } : c));
+    expect(weightsOf(r)?.map((x) => x.refKey)).toEqual(["item:-4408", "item:-4409", "item:-4419"]);
+  });
   it("weightsOf: null when a published rubric states no weights (no score)", () => {
     expect(weightsOf(load("nih-review-only").packet.rubric)).toBeNull();
   });
@@ -228,6 +260,15 @@ describe("compliance (spec §13.4)", () => {
     expect(f[0]!.text).toContain("Mar 5, 2027");
     checkWords(f);
   });
+  it("a grant record with no time says \"time unknown\" even when the research gives one, and names the research's time (M1)", () => {
+    const i = clone(nsf);
+    i.opportunity.closeTimeBasis = "unknown";
+    const f = compliance(i, clean(i, [{ kind: "support_letter", textStatus: "read", validUntil: null }]));
+    expect(f.map((x) => [x.severity, x.kind])).toEqual([["major", "compliance"]]);
+    expect(f[0]!.text).toContain("time unknown");
+    expect(f[0]!.text).toMatch(/research reads Mar 4, 2027, 5:00\sPM ET/);
+    checkWords(f);
+  });
   it("a required section with no text, or with text on earlier research, is critical", () => {
     const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
     s.sections[0]!.current = null;
@@ -243,12 +284,25 @@ describe("compliance (spec §13.4)", () => {
     s.sections[0] = { ...s.sections[0]!, required: false, current: null };
     expect(compliance(nsf, s)).toEqual([]);
   });
-  it("an instruction no section holds is a major finding", () => {
+  it("a general instruction (names no part) is a major hand check for the person, with no Plan-page advice (T16-a)", () => {
     const np = load("no-parts");
     const f = compliance(np, clean(np));
     expect(f.map((x) => [x.severity, x.kind, x.evidenceRefKeys])).toEqual([
       ["major", "compliance", ["item:-5404"]], ["major", "compliance", ["item:-5405"]], ["major", "compliance", ["item:-5406"]],
     ]);
+    for (const x of f) {
+      expect(x.text).toMatch(/^Check by hand that the application meets this instruction of the funder: "/);
+      expect(x.advice).not.toMatch(/Plan page/);
+    }
+    checkWords(f);
+  });
+  it("an instruction that names a part must be held by a section", () => {
+    const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
+    s.sections[2]!.sourceRefKeys = ["item:-1405"]; // Commercialization Plan's instruction is held by no section
+    const f = compliance(nsf, s);
+    expect(f.map((x) => [x.severity, x.kind, x.evidenceRefKeys])).toEqual([["major", "compliance", ["item:-1406"]]]);
+    expect(f[0]!.text).toMatch(/^No section holds this instruction/);
+    expect(f[0]!.advice).toMatch(/Plan page/);
     checkWords(f);
   });
   it("a count over the section's limit is a critical limit finding; a page limit is measured at export", () => {
@@ -269,25 +323,42 @@ describe("compliance (spec §13.4)", () => {
     expect(f[0]).toMatchObject({ severity: "critical", kind: "missing_evidence", sectionId: 3, sentenceIds: [2] });
     expect(f[0]!.text).toContain("Information needed: the pilot's start date.");
   });
+  // the disclosure in the first section, so only the registration rules are under test
+  const disclosed = (i: WriterInputV1) => {
+    const s = clean(i);
+    s.sections[0]!.current = { body: body({ id: 1, text: i.packet.aiUse.disclosureText!, kind: "framing" }), inputId: 1 };
+    return s;
+  };
   it("registrations against the eligibility findings", () => {
     const cs = load("cost-share-indirect");
-    const disclosed = (i: WriterInputV1) => {
-      const s = clean(i);
-      s.sections[0]!.current = { body: body({ id: 1, text: i.packet.aiUse.disclosureText!, kind: "framing" }), inputId: 1 };
-      return s;
-    };
     // a registration the funder lists with no registration finding at all: checked by hand
     const f = compliance(cs, disclosed(cs));
     expect(f.map((x) => [x.severity, x.kind, x.evidenceRefKeys])).toEqual([["major", "compliance", ["item:-4403"]]]);
     // a registration requirement the check could not show as met is critical
     const i = clone(cs);
-    i.packet.requirements.rules.push({ ...i.packet.requirements.rules[0]!, id: -4303, kind: "registration", rule: { name: "sam_gov" }, text: "The applicant is active in SAM.gov." });
-    i.packet.eligibility.findings.push({ ...i.packet.eligibility.findings[0]!, id: -4203, requirementId: -4303, kind: "registration", outcome: "unknown", text: "Active in SAM.gov: not on file." });
+    withSamRegistration(i);
+    i.packet.eligibility.findings.at(-1)!.outcome = "unknown";
     const g = compliance(i, disclosed(i));
     expect(g.map((x) => [x.severity, x.evidenceRefKeys])).toEqual([["critical", ["requirement:-4303", "finding:-4203"]], ["major", ["item:-4403"]]]);
-    // once it is met, both pass
+    // once it is met, both pass: the listed "SAM.gov registration" is named in the met requirement
     i.packet.eligibility.findings.at(-1)!.outcome = "met";
     expect(compliance(i, disclosed(i))).toEqual([]);
+    checkWords([...f, ...g]);
+  });
+  it("each registration the funder lists needs a met finding tied to it by name; fail closed (T16-b)", () => {
+    const i = clone(load("cost-share-indirect"));
+    withSamRegistration(i); // met
+    const sam = i.packet.requirements.submission[2]!;
+    i.packet.requirements.submission.push({ ...sam, id: -4407, text: "The applicant is registered in Grants.gov before applying.", value: { ...sam.value, name: "Grants.gov registration" } });
+    // one met (SAM.gov), one with no finding: the second stays a hand check
+    const f = compliance(i, disclosed(i));
+    expect(f.map((x) => [x.severity, x.evidenceRefKeys])).toEqual([["major", ["item:-4407"]]]);
+    expect(f[0]!.text).toContain("Grants.gov registration");
+    // one met, one not met: the requirement is critical and the listed registration stays a hand check
+    i.packet.requirements.rules.push({ ...i.packet.requirements.rules[0]!, id: -4304, kind: "registration", rule: { name: "grants_gov" }, text: "The applicant holds a Grants.gov registration." });
+    i.packet.eligibility.findings.push({ ...i.packet.eligibility.findings[0]!, id: -4204, requirementId: -4304, kind: "registration", outcome: "not_met", text: "Registered in Grants.gov: no." });
+    const g = compliance(i, disclosed(i));
+    expect(g.map((x) => [x.severity, x.evidenceRefKeys])).toEqual([["critical", ["requirement:-4304", "finding:-4204"]], ["major", ["item:-4407"]]]);
     checkWords([...f, ...g]);
   });
   it("the AI-use disclosure where the rule requires one", () => {
@@ -301,11 +372,14 @@ describe("compliance (spec §13.4)", () => {
     expect(compliance(cs, s)).toEqual([]); // held in a section, case and spacing aside
     const none = clone(cs);
     none.packet.aiUse.disclosureText = null;
-    expect(compliance(none, clean(none)).map((x) => x.severity)).toEqual(["critical"]);
-    checkWords(f);
+    // T16-c: a funder may require a disclosure and prescribe no wording (P3 §4.4): a hand check, never critical
+    const g = compliance(none, clean(none));
+    expect(g.map((x) => [x.severity, x.kind])).toEqual([["major", "compliance"]]);
+    expect(g[0]!.text).toMatch(/gives no wording/);
+    checkWords([...f, ...g]);
   });
   function withSamRegistration(i: WriterInputV1) {
-    i.packet.requirements.rules.push({ ...i.packet.requirements.rules[0]!, id: -4303, kind: "registration", rule: { name: "sam_gov" }, text: "The applicant is active in SAM.gov." });
+    i.packet.requirements.rules.push({ ...i.packet.requirements.rules[0]!, id: -4303, kind: "registration", rule: { name: "sam_gov" }, text: "The applicant has an active SAM.gov registration." });
     i.packet.eligibility.findings.push({ ...i.packet.eligibility.findings[0]!, id: -4203, requirementId: -4303, kind: "registration", outcome: "met", text: "Active in SAM.gov: yes." });
   }
 });
@@ -319,6 +393,8 @@ describe("noGainStreak (spec §13.5)", () => {
     expect(noGainStreak([flat])).toBe(0);
     expect(noGainStreak([])).toBe(0);
     expect(NO_GAIN_ADVICE).toBe("Two review rounds brought no gain. A person should decide what to change next.");
+    // M8: the advice's number is REVIEW_NO_GAIN_ROUNDS, so a change to one fails here until the other follows
+    expect(NO_GAIN_ADVICE.split(" ")[0]).toBe(["Zero", "One", "Two", "Three", "Four", "Five"][REVIEW_NO_GAIN_ROUNDS]);
   });
   it("resets on a gain: fewer open critical and major findings, or more points", () => {
     expect(noGainStreak([flat, flat, { openCriticalMajor: 3, points: 40 }])).toBe(0);

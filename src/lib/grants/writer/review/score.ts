@@ -21,15 +21,23 @@ export function practiceScore(results: { weightPoints: number; level: ReviewLeve
   return { points, possible, notJudged };
 }
 
-/** Each scored criterion's weight: its published points, else its published share as points out of 100. A criterion under a weighted
- *  parent carries none of its own (the parent's points hold it), and an unscored one carries none. Null when the rubric is not published
- *  or states no weight at all: then there is no score. */
+/** Each scored criterion's weight, in one unit: its published points when every weighted criterion states points, else its published share
+ *  as points out of 100 when every weighted criterion states a share. A rubric that mixes the two has no score: points and shares are not
+ *  one unit. A weight of 0 is no weight. A criterion under a weighted parent carries none of its own (the parent's points hold it), and an
+ *  unscored one carries none. Null when the rubric is not published or states no weight at all: then there is no score. */
 export function weightsOf(rubric: WriterPacketV1["rubric"]): { refKey: string; weightPoints: number }[] | null {
   if (!rubric.published) return null;
+  const stated = (n: number | null) => (n !== null && n > 0 ? n : null);
+  const weighted = rubric.criteria.filter((c) => c.value.scored !== false && (stated(c.value.points) ?? stated(c.value.weight_pct)) !== null);
+  const unit = weighted.length === 0 ? null
+    : weighted.every((c) => stated(c.value.points) !== null) ? "points"
+    : weighted.every((c) => stated(c.value.weight_pct) !== null) ? "weight_pct"
+    : null;
+  if (unit === null) return null;
   const byId = new Map(rubric.criteria.map((c) => [c.id, c]));
   const weight = (id: number) => {
     const v = byId.get(id)?.value;
-    return v === undefined || v.scored === false ? null : (v.points ?? v.weight_pct);
+    return v === undefined || v.scored === false ? null : stated(v[unit]);
   };
   const underWeighted = (id: number) => {
     const seen = new Set<number>(); // a parent cycle in bad data ends the walk

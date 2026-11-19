@@ -1,12 +1,13 @@
 // Grant writer Phase 4 Task 16 (spec §13.1; W4): the independent reviewer's input. It holds only the current version of each section mapped
 // to the criterion (text, sentence ids, cite keys), the criterion with its weight (or, with no rubric, the section's instruction), the
-// funder's reviewer guidance for it, the requirements and limits, the texts of the refs the sections cite, and the previous round's
+// funder's reviewer guidance for it, the requirements and limits, the texts of the refs and budget lines the sections cite, and the previous round's
 // findings with their status. Never the plan notes, the writer's prompts or answers, past versions, the brief's analysis or recommendation,
 // or any run output: the parameter type has no field for them, and every field below is picked by name, so a row passed with more on it
 // gives no more. A cited ref that may not support a sentence (an analysis item, a pattern, a gap, a document) comes in by key with no text.
 // Research is untrusted data: every "<" is escaped, so no text in it can close a tag. Pure.
 import type { CriterionView, ProfileItemView } from "../contract/packet-v1";
 import type { Ref } from "../contract/refs";
+import type { BudgetLine } from "../budget/lines";
 import type { SectionBody } from "../draft/body";
 import { cut } from "../plan/prompt";
 
@@ -18,6 +19,8 @@ export type ReviewInputArgs = {
   guidance: ProfileItemView[];
   requirements: ProfileItemView[];
   previousFindings: { id: number; text: string; status: string }[];
+  // the proposal's budget lines, for the sentences that cite one (budget:<id>, ruling T14-a); only the cited ones come in
+  budgetLines?: (Pick<BudgetLine, "id" | "category" | "period" | "amountCents"> & { description: string })[];
 };
 
 const escaped = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
@@ -44,10 +47,14 @@ export function buildReviewInput(args: ReviewInputArgs): string {
     requirements: official(args.requirements),
     sources: cited.flatMap((key) => {
       const r = byKey.get(key);
-      if (r === undefined) return []; // a budget line, or a key the input does not hold
+      if (r === undefined) return []; // a budget line (below), or a key the input does not hold
       const citable = r.usableFor === "fact" || r.usableFor === "plan";
-      return [{ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: citable ? cut(r.text) : null }];
+      // never Ref.label: for a brief claim it is the claim's own text
+      return [{ key: r.key, kind: r.kind, claimType: r.claimType, usableFor: r.usableFor, text: citable ? cut(r.text) : null }];
     }),
+    budgetLines: (args.budgetLines ?? []).filter((l) => cited.includes(`budget:${l.id}`)).map((l) => ({
+      key: `budget:${l.id}`, description: l.description, category: l.category, period: l.period, amountCents: l.amountCents,
+    })),
     previousFindings: args.previousFindings.map((f) => ({ id: f.id, text: f.text, status: f.status })),
   };
   return `<packet>\n${escaped(data)}\n</packet>`;
