@@ -763,3 +763,20 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Controller re-review: 2880's approve body differs from 2520 (its newest prior body, checked by grep) only by the GR049 check, with the same revoke and grant. M-8 has one primary action per state (8 states unit-tested). Approve offers no note field. Addressed.
   - Accepted: the Review page has no primary action (a list of items to open); Reject takes two clicks.
 - Task 28c: complete (c2e3fd88, f2afc33c)
+- Gate 3B closing run started 2026-11-19 at 39356255 on a clean tree (G3B-e), using the test-runner for every suite except e2e. The full e2e waits for the lock (release-1 R10.11 since 14:41Z). Task 29 waits too, so no implementer edits the tree during the gate run.
+- Task 29 carries written (task-29-carries.md). It is dispatched after the Gate 3B closing run finishes on a clean tree.
+- Gate 3B closing run (test-runner, 2026-11-19, at 39356255, with only the ledger file modified): typecheck and lint clean; unit 12,214 pass, 2 P5 baselines; eval:grants 32/32; test:db 284 files, 14,911 tests PASS (funding_f1_hq #47 passed); integration 143 files, 1,485/1,485 PASS.
+- Ruling G3B-f: Gate 3B closes without a second full e2e.
+  - Evidence: the full e2e at b589a12d (698/743; 3 overlay failures per G3A-h, 2 HQ failures from the environment and an HQ table bug, both outside grants, per G3B-c), plus every e2e file that 28a, 28b and 28c changed, each green alone (research 14/14, knowledge, drafted-rules 3/3, review 5/5).
+  - The next full e2e runs at Gate 3C, when the lock is free.
+  - Why: the lock is held by release-1, and 28a-c changed only grant pages whose specs passed alone. If wrong, a cross-page regression from 28a-c surfaces at Gate 3C.
+- **Gate 3B** (closed 2026-11-19):
+  - Code bars of E1, E3, E4, E5 and E10 are green (eval:grants 32/32).
+  - extract-section proves an unchanged document makes no call.
+  - profile-build proves every published item resolves to its quote.
+  - pgTAP research_runs, profiles and drafted_rules are green.
+  - Benchmark v1 is untouched and green.
+  - Model steps are tested on hand-written fixtures only.
+  - L1 is pending owner approval (estimate above: at most about $13.75, likely $3-5).
+  - The milestone review (gate-3b-review.md) is ready with fixes, all fixed in 28a, 28b and 28c.
+- Task 28: complete (gate; fixes in 28a, 28b, 28c)
