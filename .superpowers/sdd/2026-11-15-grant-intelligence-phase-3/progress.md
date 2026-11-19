@@ -604,3 +604,18 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 26 fix round 2: 0ab4d3b5. RED 3 first; unit 21/21 on the touched files; research e2e 14/14 alone; full unit 11,862/11,864 (2 P5 baselines); typecheck and lint clean.
   - Controller re-review: the words match T26-c exactly, and the bound is 15. The Refresh analysis dialog keeps "This may use up to $X…", which is correct, because a refresh reads no document and its worst case is known. Addressed.
 - Task 26: complete (0933290a, 323e3d96, 0ab4d3b5)
+- Task 26b: BASE 6dc77e48; brief task-26b-brief.md (from the T25 review and T26-a); implementer a5c0eb39edfd4ab92 (opus).
+- Task 26b implementer: 94e8b7f3 (DONE_WITH_CONCERNS).
+  - Tests: new e2e plus grants-review.spec.ts 8/8 at 1 worker; new pgTAP 13/13; full test:db 281 files, 14,829 tests, 1 fail (funding_f1_hq #47, the P6 baseline); unit 11,865/11,867 (2 P5 baselines); integration grants 147/147; typecheck, lint and the impeccable detector clean.
+  - Migration 2600 re-creates `grant_profile_review_save` with the waiting notice.
+  - Concerns: item 3 is partial (a sentence's staff rule is still added beside an identical drafted rule, because only staff rules resolve a sentence); another agency's drafted rules are tested by the loader unit test only; grants-research.spec.ts was not re-run.
+- Controller reran grants-research.spec.ts alone at 1 worker after 26b (94e8b7f3): 14 passed (4.0m)
+- Task 26b review (opus): spec ❌ (item 2, one state); quality needs fixes. 2 Important.
+- Ruling T26b-a: fix round 1 takes the following.
+  - I-1: `loadResearchWaiting` filters open applications by the agency (`clients!inner(agency_id)` with an eq on agencyId), so the page total equals the badge for a person in two agencies.
+  - I-2: rejecting a drafted rule no longer reopens the requirement review, and no longer trips the rejected-after-save GR013. The C-1 reopen and that check apply to `origin = 'staff'` only, in a new migration that re-creates the functions whole. Why: the review covers staff rules and sentences; a drafted rule is decided on its own, and GR013 ("the grant changed") would be false.
+  - Item 3 is ratified as built: only extra requirements are de-duplicated against drafted rules, and `grant_requirement_review_save` stays unwidened (spec §4.9, §8.3.4).
+- Task 26b fix round 1: b3781a43 (DONE). New pgTAP 11/11; drafted_rules 59/59; full test:db 282 files, 14,840 tests PASS; changed e2e 3/3 alone; unit 11,867/11,869 (2 P5 baselines); integration grants 147/147; typecheck and lint clean. The I-1 filter goes through the workspace (`grant_workspaces!inner(status, clients!inner(agency_id))`), because applications have no direct key to clients.
+  - Controller re-review: 2500 was the newest body of both functions, and the diff against 2610 shows only the origin checks and comments changed. Revokes and grants are identical. Addressed.
+- Carry to Task 28a: M-1 to M-8 of task-26b-review.md, among them: rejecting a drafted rule with no note shows "Its author reads it", which is untrue for a drafted rule.
+- Task 26b: complete (94e8b7f3, b3781a43)
