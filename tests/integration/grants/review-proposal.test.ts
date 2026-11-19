@@ -21,7 +21,7 @@ import { applySuggestion, requestReview, setFinding } from "@/lib/actions/grant-
 import { buildPlan } from "@/lib/actions/grant-writing";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
-import { reviewProposal } from "@/lib/grants/jobs/review-proposal";
+import { NOT_JUDGED_NO_TEXT, reviewProposal } from "@/lib/grants/jobs/review-proposal";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { practiceScore } from "@/lib/grants/writer/review/score";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -377,4 +377,20 @@ it("a second round gets the first round's findings with their status, and no old
   expect(align.suggested_text).not.toBeNull();
   expect(await as(staff, () => applySuggestion(clientId, align.id)))
     .toEqual({ ok: false, error: "This section changed since the review. Ask for a new review, or change it by hand." });
+});
+
+// Task 17 re-review, carried to Task 18: a criterion whose only mapped sections have no words is not judged against the other sections;
+// it comes back cannot_judge with no model call, its weight not judged
+it("a criterion whose mapped sections have no words comes back cannot_judge with no call", async () => {
+  writeText(nsf.proposalId, "Commercialization Plan", [{ paragraphs: [] }]); // started over by hand, no words yet; item:-1410 maps only here
+  const reviewId = await ask(nsf.applicationId);
+  await work();
+  expect(claude.requests.length).toBe(2);
+  expect(claude.bodies.map(contentOf).some((c) => c.includes('"criterion":{"key":"item:-1410"'))).toBe(false);
+  expect((await results(reviewId)).find((r) => r.criterion_ref_key === "item:-1410"))
+    .toMatchObject({ level: "cannot_judge", weight_points: 20, points: null, reason: NOT_JUDGED_NO_TEXT });
+  expect((await runs(reviewId)).filter((r) => r.criterion_ref_key === "item:-1410").map((r) => [r.outcome, r.error_code, r.model, r.cost_microcents]))
+    .toEqual([["ok", "no_text", null, 0]]);
+  expect((await findings(reviewId)).filter((f) => f.criterion_ref_key === "item:-1410")).toEqual([]);
+  expect(await review(reviewId)).toMatchObject({ status: "done", points: 55, points_possible: 80, not_judged_points: 20 });
 });

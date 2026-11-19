@@ -11,7 +11,8 @@ import "server-only";
 //  4. The monthly AI limit with this call's most (every character a token, the kind's max_tokens out): over it, a cap_reached run.
 //  5. The no_time guard of extract-document.ts, then one call (runAiStructured grant_review: high effort, 150 s, no retry). The model sees
 //     only buildReviewInput's input (W4): the round's versions of the sections mapped to the criterion (all of them for a criterion no
-//     section maps to; never one with no words), the criterion with its weight or every instruction the section holds, the funder's
+//     section maps to; never one with no words, and a criterion whose sections all have none is saved cannot_judge with no call, Task 18),
+//     the criterion with its weight or every instruction the section holds, the funder's
 //     reviewer guidance for it, the requirements and limits, the cited refs and budget lines, and the round before's findings (Task 16 M3: a code gap finding's quote cut). Never plan
 //     notes, prompts, answers, past versions or the brief. Its cost is added with ai_usage_add first, then the run, then the checked result
 //     (checkReview) through grant_review_save. A refusal, a cut-off answer, a schema miss or a reason that fails the word rules saves nothing.
@@ -38,6 +39,8 @@ const TIMEOUT_MS = GRANT_WRITER_TIMEOUT_MS.grant_review;
 // as extract-document.ts: after the run's deadline the route has 300 - 35 = 265 s; a call starts only when it can end 10 s before that
 const CALL_ROOM_MS = 300_000 - GRANT_WORKER_BUDGET_MS - 10_000;
 const BLIND_MAX = 2; // billed calls with no answer per result; the second ends it (extract-document.ts T7-j)
+/** The reason of a criterion not judged because every section that answers it has no words yet (no call is made). */
+export const NOT_JUDGED_NO_TEXT = "The sections that answer this criterion have no words yet, so it was not judged.";
 
 type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached" | "scope_refused" | "stale";
 const outcomeOf = (code: string): Exclude<Outcome, "ok"> => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
@@ -122,17 +125,30 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
     // fix round 1 (M5): a version with no words (started over by hand) is not reviewed; the compliance pass lists it if it is required
     return body.success && body.data.paragraphs.length > 0 ? [[v.section_id, body.data] as const] : [];
   }));
-  const reviewed = ((sectionRows ?? []) as SectionRow[]).flatMap((s) => (bodies.has(s.id) ? [{ ...s, body: bodies.get(s.id)! }] : []));
+  const all = (sectionRows ?? []) as SectionRow[];
+  const reviewed = all.flatMap((s) => (bodies.has(s.id) ? [{ ...s, body: bodies.get(s.id)! }] : []));
   const mapped = criterionRefKey === null ? reviewed.filter((s) => s.id === sectionId) : reviewed.filter((s) => s.criterion_ref_keys.includes(criterionRefKey));
-  // a criterion no section maps to is judged against the whole text
-  const given = mapped.length > 0 || criterionRefKey === null ? mapped : reviewed;
-  if (given.length === 0) throw new JobError("no_text", false);
 
   const criterion = criterionRefKey === null || !packet.rubric.published ? null : (packet.rubric.criteria.find((c) => `item:${c.id}` === criterionRefKey) ?? null);
   if (criterionRefKey !== null && criterion === null) throw new JobError("bad_payload", false);
+  const weight = criterionRefKey === null ? null : (weightsOf(packet.rubric)?.find((w) => w.refKey === criterionRefKey)?.weightPoints ?? null);
+
+  // Task 18 (carried from the Task 17 re-review): a criterion whose sections all have no words yet is not judged, and no call is made; it
+  // is never judged against the other sections' text
+  if (criterionRefKey !== null && mapped.length === 0 && all.some((s) => s.criterion_ref_keys.includes(criterionRefKey))) {
+    const runId = await record(null, "ok", "no_text"); // grant_review_save takes a result only with its ok run; this one made no call
+    const { error: saveError } = await admin.rpc("grant_review_save", {
+      p_review_id: reviewId,
+      p: { criterionRefKey, sectionId: null, weightPoints: weight, level: "cannot_judge", reason: NOT_JUDGED_NO_TEXT, runId, findings: [] } as unknown as Json,
+    });
+    if (saveError) throw new JobError(saveError.code ?? "not_saved", false);
+    return;
+  }
+  // a criterion no section maps to is judged against the whole text
+  const given = mapped.length > 0 || criterionRefKey === null ? mapped : reviewed;
+  if (given.length === 0) throw new JobError("no_text", false);
   // fix round 1 (M9): with no rubric, every instruction the section holds, so a section written to several is judged against each
   const instructions = criterionRefKey !== null ? [] : packet.requirements.instructions.filter((i) => given[0]!.source_ref_keys.includes(`item:${i.id}`));
-  const weight = criterionRefKey === null ? null : (weightsOf(packet.rubric)?.find((w) => w.refKey === criterionRefKey)?.weightPoints ?? null);
 
   // ruling T14-a / Task 16 M2: the proposal's current budget lines a sentence may cite
   const { data: current, error: budgetError } = await db.select("grant_budgets", "id").eq("proposal_id", review.proposal_id).eq("workspace_id", workspaceId).eq("current", true).maybeSingle();

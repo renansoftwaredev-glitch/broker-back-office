@@ -153,6 +153,7 @@ export const APP_ROUTES: readonly string[] = [
   "/clients/[clientId]/grants/applications/[applicationId]/writing/plan",
   "/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]",
   "/clients/[clientId]/grants/applications/[applicationId]/writing/budget",
+  "/clients/[clientId]/grants/applications/[applicationId]/writing/review",
 ];
 
 const PATTERNS = APP_ROUTES.map((route) => route.split("/").filter(Boolean));

@@ -251,8 +251,9 @@ function SentenceRow({ s, n, total, refs, editable, flags, changed, empty, onCha
   const gap = s.kind === "gap";
   const kind = KINDS.find((k) => k.value === s.kind)!;
   return (
-    <fieldset aria-label={`Sentence ${n}`} data-gap={gap ? "true" : undefined}
-      className={`flex min-w-0 flex-col gap-2 rounded-md p-2 ${gap ? "bg-warning-soft/70" : ""}`} onFocus={onFocus}>
+    // Task 18: the sentence's anchor (#sentence-<id>), so the Review page's Fix opens the section at the sentence
+    <fieldset id={id} aria-label={`Sentence ${n}`} data-gap={gap ? "true" : undefined}
+      className={`flex min-w-0 scroll-mt-24 flex-col gap-2 rounded-md p-2 target:ring-2 target:ring-ring ${gap ? "bg-warning-soft/70" : ""}`} onFocus={onFocus}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="meta">Sentence {n}</span>
         {gap && <Chip tone="warning">Information needed</Chip>}

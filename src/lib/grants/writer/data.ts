@@ -11,7 +11,7 @@ import { parseWriterInput, type WriterInputV1 } from "./contract/packet-v1";
 const SECTION_COLUMNS =
   "id, position, title, required, source_ref_keys, criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget, plan_notes, notes_requested_at, notes_error, current_version_id, updated_at, write_requested_at, write_error, write_error_reason";
 // Task 13: a version as the editor and the Writing page's status read it (its body and flags apart: loadVersionTexts)
-const VERSION_COLUMNS = "id, version_no, parent_version_id, input_id, action, author_kind, created_by, created_at, word_count, char_count, dropped, over_limit, ai_derived";
+const VERSION_COLUMNS = "id, section_id, version_no, parent_version_id, input_id, action, author_kind, created_by, created_at, word_count, char_count, dropped, over_limit, ai_derived";
 
 // The application in the client the page names, its grant, its proposal (once writing started), the research it is written from (the
 // proposal's input, else the application's current one), the plan's sections in order and (Task 13) each section's current version.
@@ -80,6 +80,25 @@ export async function loadBudget(supabase: Supabase, workspaceId: number, propos
     "load the budget's links",
   );
   return { budget, lines, links };
+}
+
+// Task 18: the proposal's review rounds, newest first, and for the newest finished round (`shown`, null before one) its results and
+// findings in order. A running or failed round has nothing to show of its own.
+const ROUND_COLUMNS = "id, round_no, status, error, scope, input_id, version_ids, points, points_possible, not_judged_points, open_critical_major, done_at, created_at";
+const FINDING_COLUMNS =
+  "id, severity, kind, section_id, sentence_ids, evidence_ref_keys, text, advice, suggested_text, origin, status, fixed_version_id, status_note, status_by, status_at";
+export async function loadReviews(supabase: Supabase, workspaceId: number, proposalId: number) {
+  const rounds = rows(
+    await supabase.from("grant_reviews").select(ROUND_COLUMNS).eq("proposal_id", proposalId).eq("workspace_id", workspaceId).order("round_no", { ascending: false }),
+    "load the review rounds",
+  );
+  const shown = rounds.find((r) => r.status === "done") ?? null;
+  if (!shown) return { rounds, shown, results: [], findings: [] };
+  const [results, findings] = await Promise.all([
+    supabase.from("grant_review_criteria").select("id, criterion_ref_key, section_id, weight_points, level, points, reason").eq("review_id", shown.id).eq("workspace_id", workspaceId).order("id"),
+    supabase.from("grant_review_findings").select(FINDING_COLUMNS).eq("review_id", shown.id).eq("workspace_id", workspaceId).order("id"),
+  ]);
+  return { rounds, shown, results: rows(results, "load the review's results"), findings: rows(findings, "load the review's findings") };
 }
 
 // The page and its metadata of one render share the read.
