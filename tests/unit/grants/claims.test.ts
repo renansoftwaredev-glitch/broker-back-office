@@ -43,6 +43,7 @@ describe("answer schemas", () => {
     expect(parse({ ...claim, needed_fact_key: null, needed_doc_kind: "project_budget" })).toBe(true);
     expect(parse({ ...claim, refs: [{ kind: "item", id: 1, quote: null }] })).toBe(false);
     expect(parse({ ...claim, needed_fact_key: "favourite_colour" })).toBe(false);
+    expect(parse({ ...claim, needed_fact_key: "matching_funds" })).toBe(true); // fix round 1, ruling T29-a (a): every fact key
     expect(parse({ ...claim, needed_fact_key: null, needed_doc_kind: "tax_return" })).toBe(false);
   });
 });

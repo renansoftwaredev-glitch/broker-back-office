@@ -471,7 +471,7 @@ A customer's own past applications and the reviewer comments they received are `
 | `vault_access_log.reason` check (shared vault table) | the vault migration | Adds `grant_page_read`, the reason `readDocumentPages` writes (§18.1) |
 | `grant_requirements` | `M:001300` | Adds nullable `profile_item_id`; adds the by-origin check for `document_extract` (§8.3) |
 | `TEST_OVERRIDES` | `src/lib/connectors/test-override.ts` | Adds `USASPENDING_BASE_URL`, `NIH_REPORTER_BASE_URL`, `NSF_AWARDS_BASE_URL`, `CA_GRANTS_BASE_URL`, `GRANT_DOCS_BASE_URL` |
-| `CODE_MESSAGES`; `error-codes.test.ts` | `src/lib/actions/common.ts` | Adds GR029 to GR046, GR048 and GR049 (below; GR047 is the residual round's, ruling T15-h) |
+| `CODE_MESSAGES`; `error-codes.test.ts` | `src/lib/actions/common.ts` | Adds GR029 to GR046 and GR048 to GR051 (below; GR047 is the residual round's, ruling T15-h) |
 | `src/lib/audit/labels.ts` | | Adds `grant_source.register`, `.approve`, `grant_knowledge.add`, `.review`, `.exclude`, `.revoke`, `.playbook_save`, `grant_profile.review_save`, `.review_approve`, `.item_add`, `.item_remove`, `grant_ai_rule.record`, `.approve`, `.supersede`, `grant_brief.request`, `.claim_add`, `.claim_remove`, `.submit`, `.approve`, `grant_application.stage_move`, `grant_program.candidate_add`, `.candidate_set`, `.verify`, `.retire`, `grant_signoff.add`, `grant_disclosure.record`, `.review`, `grant_consent.record`, `.revoke`, `grant_settings.services_save`; in 3D-2 `grant_watched_page.add` |
 | Functions re-created with their full bodies and grants | their newest migrations | `grant_opportunity_review` (§4.6); `grant_requirement_decide`, `grant_requirement_review_approve` (GR012), `private.grant_rules_recheck`, `grant_review_counts` (each widens `origin = 'staff'` to `origin in ('staff', 'document_extract')`, §8.3); `grant_document_link`, `private.grant_document_stored()`, `grant_document_read_unscanned`, `grant_document_retry`, `grant_extraction_open` (§4.8) |
 | `recheck` job handler | `jobs/` | After `runCheck`, it calls `runAssessment` |
@@ -507,6 +507,8 @@ A customer's own past applications and the reviewer comments they received are `
 | GR046 | "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections." |
 | GR048 | "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it." |
 | GR049 | "Tick that each source is the funder's own document, then save the review before approving." |
+| GR050 | "Approve this grant's funder research before building a strategy brief." |
+| GR051 | "This grant's funder research is test data. Build briefs from live research only." |
 
 **Cron** (pg_cron, UTC, `cron.schedule` by name; all work goes through `grant_job_enqueue` and the existing worker route and secrets):
 

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(87);
+select plan(106);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -114,24 +114,27 @@ insert into grant_applications (client_id, workspace_id, opportunity_id, stage, 
                ('K2', 'b-pub', 'strategy_in_progress', 'ineligible'), ('K2', 'b-two', 'eligibility_review', 'needs_verification')) v (k, g, stage, decision)
   join companies k on k.name = v.k join grant_workspaces w on w.company_id = k.id join grant_opportunities o on o.source_id = v.g;
 
--- b-pub's documents: the NOFO in an older and a newer version, a page that allows 5 quoted words, and a page only research no one approved
--- read (the superseded version 1)
+-- b-pub's documents: the NOFO in an older and a newer version, a page that allows 5 quoted words, a page that states an award amount, and
+-- a page only research no one approved read (the superseded version 1)
 insert into grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, max_quote_words, evidence_label,
                                    data_origin, retrieved_from)
   select 'program', o.id, v.doc, v.title, v.url, 'public_domain_us_gov', '17 U.S.C. 105', v.words, 'verified', 'live', 'https://grants.gov'
   from (values ('nofo', 'B NOFO', 'https://grants.gov/b-pub/nofo', null), ('guidance_page', 'B limited page', 'https://grants.gov/b-pub/guide', 5),
-               ('guidance_page', 'B unread page', 'https://grants.gov/b-pub/unread', null)) v (doc, title, url, words)
+               ('guidance_page', 'B unread page', 'https://grants.gov/b-pub/unread', null),
+               ('guidance_page', 'B awards page', 'https://grants.gov/b-pub/awards', null)) v (doc, title, url, words)
   cross join grant_opportunities o where o.source_id = 'b-pub';
 insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
   select i.id, encode(sha256(convert_to(i.title || v.n, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://grants.gov', 'live'
-  from grant_knowledge_items i join (values ('B NOFO', 'old'), ('B NOFO', 'new'), ('B limited page', 'one'), ('B unread page', 'one')) v (t, n) on v.t = i.title;
+  from grant_knowledge_items i join (values ('B NOFO', 'old'), ('B NOFO', 'new'), ('B limited page', 'one'), ('B unread page', 'one'),
+                                           ('B awards page', 'one')) v (t, n) on v.t = i.title;
 insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
   select v.id, v.item_id, 1, 'Program rules', 0, char_length(t.body), encode(sha256(convert_to(t.body, 'UTF8')), 'hex'), t.body
   from grant_knowledge_versions v join grant_knowledge_items i on i.id = v.item_id
   join (values ('B NOFO', 'old', 'Applications are scored on the project narrative and the team. Only small businesses located in the United States may apply.'),
                ('B NOFO', 'new', 'Only small businesses located in the United States may apply. Applications are scored on the project narrative and the budget.'),
                ('B limited page', 'one', 'Applicants should read every part of this guidance page before they start.'),
-               ('B unread page', 'one', 'This page was never read by any research on this grant.')) t (title, n, body)
+               ('B unread page', 'one', 'This page was never read by any research on this grant.'),
+               ('B awards page', 'one', 'Awards of up to $50,000 are made to each small business selected for funding.')) t (title, n, body)
     on t.title = i.title and v.text_hash = encode(sha256(convert_to(i.title || t.n, 'UTF8')), 'hex');
 
 create function pg_temp.as_user(p_id text) returns void language sql as $$
@@ -171,7 +174,8 @@ select set_config('app.grants_seed', 'on', true);
 insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
   select pg_temp.grant_id(v.g), v.n, v.status, repeat(v.h, 64), v.versions, v.origin
   from (values ('b-pub', 1, 'superseded', 'a', array[pg_temp.version('B unread page', 'one')], 'live'),
-               ('b-pub', 2, 'ready', 'c', array[pg_temp.version('B NOFO', 'new'), pg_temp.version('B limited page', 'one')], 'live'),
+               ('b-pub', 2, 'ready', 'c', array[pg_temp.version('B NOFO', 'new'), pg_temp.version('B limited page', 'one'),
+                                                 pg_temp.version('B awards page', 'one')], 'live'),
                ('b-two', 1, 'ready', 'd', '{}', 'live'), ('b-old', 1, 'superseded', 'e', '{}', 'live'), ('b-old', 2, 'ready', 'f', '{}', 'live'),
                ('b-sim', 1, 'ready', '1', '{}', 'simulated'), ('b-fix', 1, 'ready', '2', '{}', 'fixture')) v (g, n, status, h, versions, origin);
 select set_config('app.grants_seed', '', true);
@@ -270,10 +274,10 @@ select is((select count(*)::int from audit_log where action = 'grant_brief.reque
 set local role authenticated;
 select is(grant_brief_request(pg_temp.app('K1', 'b-pub')), pg_temp.brief('K1', 'b-pub'), 'asking again while it builds returns the same brief');
 select throws_ok($$select grant_brief_request(pg_temp.app('K1', 'b-closed'))$$, 'GR006', null, 'a Closed grant: GR006');
-select throws_ok($$select grant_brief_request(pg_temp.app('K1', 'b-old'))$$, 'GR033', null,
-  'research approved only in an older version: GR033 (task-29-carries.md note 6)');
-select throws_ok($$select grant_brief_request(pg_temp.app('K1', 'b-sim'))$$, 'GR008', null,
-  'a live grant whose approved research is test data: GR008 (note 5)');
+select throws_ok($$select grant_brief_request(pg_temp.app('K1', 'b-old'))$$, 'GR050', null,
+  'research approved only in an older version: GR050 (task-29-carries.md note 6; fix round 1, ruling T29-a (b))');
+select throws_ok($$select grant_brief_request(pg_temp.app('K1', 'b-sim'))$$, 'GR051', null,
+  'a live grant whose approved research is test data: GR051 (note 5; fix round 1, M-3)');
 select lives_ok($$select grant_brief_request(pg_temp.app('K1', 'b-fix'))$$, 'a test grant builds from its own test research');
 select throws_ok($$select grant_brief_request(pg_temp.app('K2', 'b-two'))$$, '42501', null, 'staff not on the workspace cannot ask');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
@@ -299,7 +303,7 @@ select is(
   array[pg_temp.cv('verified_fact', 'model', jsonb_build_array(pg_temp.r('fact', pg_temp.fact('Usable fact')))),
         pg_temp.cv('verified_fact', 'code', jsonb_build_array(pg_temp.r('finding', (select id from grant_eligibility_findings)))),
         pg_temp.cv('verified_fact', 'code', pg_temp.awards(1)),
-        pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('section', pg_temp.section('B NOFO', 'new'), 'Only small businesses located'))),
+        pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('section', pg_temp.section('B NOFO', 'new'), 'Only small businesses located in the United States'))),
         pg_temp.cv('official_requirement', 'code', jsonb_build_array(pg_temp.r('requirement', pg_temp.req('Small businesses may apply')))),
         pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('profile_item', pg_temp.item(0)))),
         pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('section', pg_temp.section('B limited page', 'one'), 'Applicants should read every part'))),
@@ -342,6 +346,19 @@ select is(
   'a pending rule, one approved for an older version of the grant, and another agency''s rule are not approved requirements');
 select is(pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('section', pg_temp.section('B limited page', 'one'), 'Applicants should read every part of'))),
   'section_quote_licence', 'a quote longer than its document allows fails');
+-- fix round 1 (I-1): a section quote is held to its section as grant_profile_item_add holds a staff statement's
+select is(
+  array[pg_temp.cv('official_requirement', 'staff', jsonb_build_array(pg_temp.r('section', pg_temp.section('B NOFO', 'new'), 'Only small businesses located'))),
+        pg_temp.cv('official_requirement', 'staff', jsonb_build_array(pg_temp.r('section', pg_temp.section('B NOFO', 'new'),
+                                                                      'Only large businesses located in the United States may apply'))),
+        pg_temp.cv('official_requirement', 'staff', jsonb_build_array(pg_temp.r('section', pg_temp.section('B awards page', 'one'),
+                                                                      'Awards of up to $50,000 are made to each small business')),
+                   '{"text": "Awards of up to $500,000 are made to each small business."}'),
+        pg_temp.cv('official_requirement', 'staff', jsonb_build_array(pg_temp.r('section', pg_temp.section('B awards page', 'one'),
+                                                                      'Awards of up to $50,000 are made to each small business')),
+                   '{"text": "Each small business may receive up to $50,000."}')],
+  array['section_quote_short', 'section_quote_not_found', 'claim_numbers', null],
+  'fix round 1 (I-1): a quote under 30 characters, one not in its section, or one that does not write the claim''s numbers ("$500,000" against "$50,000") fails; one that does stands');
 select is(
   array[pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('profile_item', pg_temp.item(1)))),
         pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('section', pg_temp.section('B NOFO', 'old'), 'Applications are scored'))),
@@ -411,10 +428,13 @@ create function pg_temp.claims_ok() returns jsonb language sql security definer 
       'refs', jsonb_build_array(jsonb_build_object('kind', 'fact', 'id', pg_temp.fact('Usable fact')),
                                 jsonb_build_object('kind', 'requirement', 'id', pg_temp.req('Small businesses may apply')))),
     jsonb_build_object('key', 'c1', 'section', 'criteria', 'claim_type', 'official_requirement', 'origin', 'code', 'text', 'Only small businesses may apply.',
-      'refs', jsonb_build_array(jsonb_build_object('kind', 'section', 'id', pg_temp.section('B NOFO', 'new'), 'quote', 'Only small businesses located',
-                                                   'char_start', 0, 'char_end', 29))),
+      'refs', jsonb_build_array(jsonb_build_object('kind', 'section', 'id', pg_temp.section('B NOFO', 'new'),
+                                                   'quote', 'Only small businesses located in the United States', 'char_start', 0, 'char_end', 50))),
     jsonb_build_object('key', 'c2', 'section', 'criteria', 'claim_type', 'reasonable_analysis', 'origin', 'model', 'confidence', 'medium',
       'text', 'The narrative should open with the customer''s location.', 'refs', jsonb_build_array(jsonb_build_object('kind', 'claim', 'id', 'c1'))),
+    jsonb_build_object('key', 'c3', 'section', 'criteria', 'claim_type', 'reasonable_analysis', 'origin', 'model', 'confidence', 'low',
+      'text', 'The opening page should name the state.', 'refs', jsonb_build_array(jsonb_build_object('kind', 'claim', 'id', 'c2'),
+                                                                                    jsonb_build_object('kind', 'profile_item', 'id', pg_temp.item(0)))),
     jsonb_build_object('key', 'p1', 'section', 'comparable_awards', 'claim_type', 'historical_pattern', 'origin', 'code',
       'text', 'In the award records retrieved, 2 of 3 went to small businesses.', 'computed', jsonb_build_object('m', 3, 'n', 2, 'numbers', jsonb_build_object('share', 0.67)),
       'refs', jsonb_build_array(jsonb_build_object('kind', 'profile_item', 'id', pg_temp.item(2)))),
@@ -448,7 +468,7 @@ select throws_ok(format($$select grant_brief_save(%s, %L)$$, pg_temp.brief('K1',
   '22023', null, 'a section with no claim and no reason is refused');
 select throws_ok(
   format($$select grant_brief_save(%s, %L)$$, pg_temp.brief('K1', 'b-pub'),
-         jsonb_set(pg_temp.save_p(pg_temp.claims_ok()), '{claims,7,needs}', '"none"')),
+         jsonb_set(pg_temp.save_p(pg_temp.claims_ok()), '{claims,8,needs}', '"none"')),
   '23514', null, 'a budget claim is always for a grant professional (spec §10.1)');
 reset role;
 select is((select array[status, (select count(*) from grant_brief_claims c where c.brief_id = b.id)::text] from grant_strategy_briefs b
@@ -470,7 +490,7 @@ select is(
   (select array_agg(c.section || ':' || c.position || ':' || c.claim_type || ':' || c.origin || ':' || c.needs order by c.id) from grant_brief_claims c
    where c.brief_id = pg_temp.brief('K1', 'b-pub')),
   array['eligibility:0:verified_fact:code:none', 'criteria:0:official_requirement:code:none', 'criteria:1:reasonable_analysis:model:none',
-        'comparable_awards:0:historical_pattern:code:none', 'missing_evidence:0:missing_evidence:code:none', 'missing_evidence:1:missing_evidence:code:none',
+        'criteria:2:reasonable_analysis:model:none', 'comparable_awards:0:historical_pattern:code:none', 'missing_evidence:0:missing_evidence:code:none', 'missing_evidence:1:missing_evidence:code:none',
         'objectives:0:missing_evidence:model:ask_client',
         'budget:0:official_requirement:code:grant_professional'],
   'each claim is stored in its section, in order');
@@ -502,6 +522,36 @@ reset role;
 select is((select array_agg(application_id = pg_temp.app('K1', 'b-two') order by id) from grant_strategy_briefs where id in ((select again from rb), (select other from rb))),
   array[true], 'the reused building row is gone, and the other application''s brief still builds');
 
+-- fix round 1 (I-2): a brief that cannot be built ends failed with its code; its requester is told, and the next request starts a new one
+create temp table fb as select pg_temp.brief('K1', 'b-fix') as failed;
+grant select on fb to service_role, authenticated;
+set local role service_role;
+select pg_temp.as_service();
+select throws_ok(format($$select grant_brief_fail(%s, 'tired')$$, (select failed from fb)), '22023', null, 'a failure code outside the list is refused');
+select throws_ok(format($$select grant_brief_fail(%s, 'job_failed')$$, (select first from rb)), '22023', null, 'only a brief being built can fail');
+select lives_ok(format($$select grant_brief_fail(%s, 'inputs_changed')$$, (select failed from fb)), 'a building brief fails, with its code');
+reset role;
+select is((select array[b.status, b.fail_code] from grant_strategy_briefs b where b.id = (select failed from fb)), array['failed', 'inputs_changed'],
+  'it is failed, with why');
+select is((select text from notifications where engine_key = 'grant_brief_failed:' || (select failed from fb) || ':55555555-5555-5555-5555-555555555555'),
+  'The strategy brief for A test grant could not be built: its facts or research changed while it was being built. Ask for it again.',
+  'its requester is told, with the next step');
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select grant_brief_request(pg_temp.app('K1', 'b-fix'))$$, 'asking again after a failure');
+reset role;
+select is((select array_agg(b.status || ' ' || b.version order by b.version) from grant_strategy_briefs b where b.application_id = pg_temp.app('K1', 'b-fix')),
+  array['failed 1', 'building 2'], 'starts version 2 instead of returning the failed brief');
+set local role service_role;
+select pg_temp.as_service();
+select lives_ok(format($$select grant_brief_fail(%s, 'cap_reached')$$, pg_temp.brief('K1', 'b-fix')), 'a brief over the monthly AI limit fails');
+reset role;
+select is((select array_agg(n.user_id::text || ' ' || n.text order by n.user_id) from notifications n
+           where n.engine_key like 'grant_brief_failed:' || pg_temp.brief('K1', 'b-fix') || ':%'),
+  array['22222222-2222-2222-2222-222222222222 The strategy brief for A test grant could not be built. This client account has reached its monthly AI limit. An owner or admin can raise it in Settings.',
+        '55555555-5555-5555-5555-555555555555 The strategy brief for A test grant could not be built. This client account has reached its monthly AI limit. An owner or admin can raise it in Settings.'],
+  'over the AI limit the owners and admins are told as well as the requester');
+
 -- ---------------------------------------------------------------- references: one target, each a real one (spec §4.7)
 
 insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
@@ -519,6 +569,12 @@ select throws_ok(pg_temp.ref_sql('kind, fact_id, award_id=''fact'', ' || pg_temp
   'a reference with two targets fails');
 select throws_ok(pg_temp.ref_sql('kind, award_id=''fact'', ' || pg_temp.award(1)), '23514', null, 'a reference whose target is not of its kind fails');
 select throws_ok(pg_temp.ref_sql('kind, award_id=''document'', ' || pg_temp.award(1)), '23514', null, 'a reference kind outside the list fails');
+select throws_ok($$insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needed_other)
+                   select client_id, workspace_id, id, 'risks', 9, 'verified_fact', 'The customer is in Texas.', 'model', 'A letter' from grant_strategy_briefs
+                   where id = (select first from rb)$$,
+  '23514', null, 'fix round 1 (M-5): only a missing-evidence claim names what is missing');
+-- the claim of another brief served the key test only (it cites nothing, so that brief could not be saved with it)
+delete from grant_brief_claims where text = 'A claim of another brief.';
 
 -- ---------------------------------------------------------------- staff edits
 
@@ -539,6 +595,14 @@ select is(grant_brief_claim_add((select first from rb), jsonb_build_object('sect
 select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, (select other from rb), jsonb_build_object('section', 'budget', 'claim_type', 'verified_fact',
     'text', 'x', 'refs', jsonb_build_array(jsonb_build_object('kind', 'fact', 'id', pg_temp.fact('Usable fact'))))),
   '22023', null, 'a brief still building takes no staff claim');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, (select first from rb), jsonb_build_object('section', 'criteria', 'claim_type', 'official_requirement',
+    'text', 'Awards of up to $500,000 are made to each small business.', 'refs', jsonb_build_array(jsonb_build_object('kind', 'section',
+      'id', pg_temp.section('B awards page', 'one'), 'quote', 'Awards of up to $50,000 are made to each small business')))),
+  '23514', null, 'fix round 1 (I-1, Review Focus 1): a staff "official requirement" whose quote does not write its amount is refused');
+select ok(grant_brief_claim_add((select first from rb), jsonb_build_object('section', 'missing_evidence', 'claim_type', 'missing_evidence',
+    'needed_fact_key', 'matching_funds', 'text', 'Ask the client how the match will be paid.',
+    'refs', jsonb_build_array(jsonb_build_object('kind', 'profile_item', 'id', pg_temp.item(0))))) is not null,
+  'fix round 1, ruling T29-a (a): a missing-evidence claim names any fact key, not only the six the engine reads');
 select throws_ok(format($$select grant_brief_claim_remove(%s, 'We guarantee the funder agrees.')$$, pg_temp.claim('Only small businesses may apply.')),
   'GR044', null, 'a removal note with a promise is refused');
 select lives_ok(format($$select grant_brief_claim_remove(%s, 'The quote is about another program.')$$, pg_temp.claim('Only small businesses may apply.')),
@@ -553,8 +617,19 @@ select is(
 select is(
   (select array[(removed_at is not null)::text, remove_note, removed_by::text] from grant_brief_claims where text = 'Only small businesses may apply.'),
   array['true', 'The quote is about another program.', '55555555-5555-5555-5555-555555555555'], 'the removed claim keeps its words, with who removed it and why');
-select is((select array_agg(action order by id) from audit_log where action like 'grant_brief_claim.%'), array['grant_brief_claim.add', 'grant_brief_claim.remove'],
-  'both edits are in the audit log');
+select is((select array_agg(action order by id) from audit_log where action like 'grant_brief_claim.%'),
+  array['grant_brief_claim.add', 'grant_brief_claim.add', 'grant_brief_claim.remove'], 'each edit is in the audit log');
+-- fix round 1, ruling T29-a (d): the removal reaches every claim built on the removed one, through a chain, and no other
+select is(
+  (select array_agg(c.text || ': ' || coalesce(c.remove_note, 'kept') || ' ' || coalesce(c.removed_by::text, '') order by c.id) from grant_brief_claims c
+   where c.brief_id = (select first from rb) and c.section in ('eligibility', 'criteria')),
+  array['The customer is based in Texas.: kept ', 'Only small businesses may apply.: The quote is about another program. 55555555-5555-5555-5555-555555555555',
+        'The narrative should open with the customer''s location.: Removed because the statement it builds on was removed. 55555555-5555-5555-5555-555555555555',
+        'The opening page should name the state.: Removed because the statement it builds on was removed. 55555555-5555-5555-5555-555555555555'],
+  'the analysis on the removed claim and the analysis on that analysis go with it; an unrelated claim stays');
+select is((select after -> 'chained' from audit_log where action = 'grant_brief_claim.remove'),
+  jsonb_build_array(pg_temp.claim('The narrative should open with the customer''s location.'), pg_temp.claim('The opening page should name the state.')),
+  'the audit row names the claims removed with it');
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is(pg_temp.cv('reasonable_analysis', 'model', jsonb_build_array(pg_temp.r('claim', pg_temp.claim('Only small businesses may apply.')))), 'claim_not_found',
@@ -601,6 +676,29 @@ select pg_temp.as_service();
 select throws_ok(format($$select grant_research_run_add(%L)$$, jsonb_build_object('client_id', (select id from clients where name = 'FA'),
   'workspace_id', pg_temp.ws('K1'), 'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'brief-1', 'outcome', 'ok', 'cost_microcents', 0, 'brief_id', -1)),
   '23503', null, 'a research run names only a brief that exists (task-29-carries.md note 1)');
+select throws_ok(format($$select grant_research_run_add(%L)$$, jsonb_build_object('client_id', (select id from clients where name = 'FA'),
+  'workspace_id', pg_temp.ws('K2'), 'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'brief-1', 'outcome', 'ok', 'cost_microcents', 0,
+  'brief_id', (select first from rb))),
+  '23503', null, 'fix round 1, ruling T29-a (e): a research run of another workspace of the same client cannot name the brief');
+select ok(grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workspace_id', pg_temp.ws('K1'),
+  'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'brief-1', 'outcome', 'ok', 'cost_microcents', 0, 'brief_id', (select first from rb))) is not null,
+  'a run of the brief''s own workspace names it');
+reset role;
+create temp table runs as
+  select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workspace_id', pg_temp.ws('K2'),
+           'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'brief-1', 'outcome', 'ok', 'cost_microcents', 0)) as other_ws,
+         public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workflow', 'support_check',
+           'step', 'support', 'prompt_version', 'support-1', 'outcome', 'ok', 'cost_microcents', 0)) as public_run;
+grant select on runs to service_role;
+create function pg_temp.empty_save(p_run bigint) returns jsonb language sql as $$
+  select jsonb_build_object('claims', '[]'::jsonb, 'dropped', 0, 'recommendation_cap', 'investigate', 'research_run_id', p_run,
+    'section_notes', (select jsonb_object_agg(s, 'inputs_missing') from unnest(array['eligibility', 'mission_fit', 'criteria', 'comparable_awards', 'strengths', 'weaknesses', 'missing_evidence', 'objectives', 'positioning', 'budget', 'risks', 'recommendation']) s)) $$;
+set local role service_role;
+select pg_temp.as_service();
+select throws_ok(format($$select grant_brief_save(%s, %L)$$, (select other from rb), pg_temp.empty_save((select other_ws from runs))), '23503', null,
+  'fix round 1 (e): a brief names only a research run of its own workspace');
+select throws_ok(format($$select grant_brief_save(%s, %L)$$, (select other from rb), pg_temp.empty_save((select public_run from runs))), '23503', null,
+  '... never a public step''s run');
 reset role;
 -- a delete reaches the references and what they cite on several cascade paths; the keys that guard a citation are checked at commit, after
 -- every path is done (the pattern of grants_p3_delete_paths.test.sql): these run the unlucky orders by hand, then check every deferred key

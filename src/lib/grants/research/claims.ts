@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { RULE_SCHEMAS } from "@/lib/grants/eligibility/comparators";
-import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
+import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { unsep } from "@/lib/grants/extract/quote-check";
 import { NUMBER_WORDS } from "./quote-rule";
 
@@ -53,6 +53,8 @@ export type RefKind = (typeof REF_KINDS)[number];
 const confidence = z.enum(["low", "medium", "high"]);
 const part = z.enum(PROFILE_PARTS);
 const refId = z.number().int();
+// Task 29 fix round 1 (ruling T29-a (a)): a missing-evidence claim names any fact key, as grant_brief_claims.needed_fact_key checks
+const FACT_KEYS = Object.keys(FACT_CATALOGUE) as [FactKey, ...FactKey[]];
 
 // §4.4 value shapes; a part with no typed value (and a pattern, which only code writes) has none here
 const VALUE_SHAPES: Partial<Record<ProfilePart, z.ZodType>> = {
@@ -113,7 +115,7 @@ export const briefAnswerSchema = z.strictObject({
         text: z.string().max(600),
         confidence: confidence.nullable(),
         refs: z.array(z.strictObject({ kind: z.enum(REF_KINDS), id: refId, quote: z.string().max(2_000).nullable() })).max(10),
-        needed_fact_key: z.enum(ELIGIBILITY_KEYS).nullable(), // Task 29: the closed lists the brief tables check (task-29-carries.md note 3)
+        needed_fact_key: z.enum(FACT_KEYS).nullable(), // Task 29: the closed lists the brief tables check (task-29-carries.md note 3)
         needed_doc_kind: z.enum(GRANT_DOC_KINDS).nullable(),
         needed_other: z.string().max(300).nullable(),
       }),

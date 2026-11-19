@@ -4,22 +4,24 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
-import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
+import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, REF_KINDS } from "@/lib/grants/research/claims";
 
 const sql = readFileSync("supabase/migrations/20261115002900_grants_briefs.sql", "utf8");
-// every list the migration marks `-- <NAME> (<file>.ts)`: the values of the first `in (...)` after the marker, in order
-const listsAfter = (name: string) =>
-  [...sql.matchAll(new RegExp(`-- ${name} \\([a-z]+\\.ts\\)\\n[\\s\\S]*? in \\(([^)]*)\\)`, "g"))].map((m) =>
+// fix round 1 (ruling T29-a (a)): needed_fact_key's list is re-made here, with every fact key
+const fix = readFileSync("supabase/migrations/20261115002910_grants_briefs_fix.sql", "utf8");
+// every list a migration marks `-- <NAME> (<file>.ts)`: the values of the first `in (...)` after the marker, in order
+const listsAfter = (name: string, source = sql) =>
+  [...source.matchAll(new RegExp(`-- ${name} \\([a-z]+\\.ts\\)\\n[\\s\\S]*? in \\(([^)]*)\\)`, "g"))].map((m) =>
     (m[1] ?? "").split(",").map((v) => v.trim().replace(/^'|'$/g, "")));
 
 describe("the brief tables' closed lists equal the TypeScript ones", () => {
-  it("sections (the claims' check and the save's notes), labels, reference kinds, document kinds and fact keys", () => {
+  it("sections (the claims' check and the save's notes), labels, reference kinds, document kinds and fact keys (the fix's list)", () => {
     expect(listsAfter("BRIEF_SECTIONS")).toEqual([[...BRIEF_SECTIONS], [...BRIEF_SECTIONS]]);
     expect(listsAfter("CLAIM_TYPES")).toEqual([[...CLAIM_TYPES]]);
     expect(listsAfter("REF_KINDS")).toEqual([[...REF_KINDS]]);
     expect(listsAfter("GRANT_DOC_KINDS")).toEqual([[...GRANT_DOC_KINDS]]);
-    expect(listsAfter("ELIGIBILITY_KEYS")).toEqual([[...ELIGIBILITY_KEYS]]);
+    expect(listsAfter("FACT_CATALOGUE", fix)).toEqual([Object.keys(FACT_CATALOGUE)]);
   });
 });
 

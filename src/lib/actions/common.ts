@@ -450,6 +450,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.",
   // Phase 3 Task 28c fix round 1 (ruling T28c-a): grant_profile_review_approve, for a review saved without the licence tick (spec §8.3 step 3)
   GR049: "Tick that each source is the funder's own document, then save the review before approving.",
+  // Phase 3 Task 29 fix round 1 (ruling T29-a (b) and M-3): grant_brief_request, when the agency has not approved the grant's current research,
+  // and when a live grant's approved research is test data
+  GR050: "Approve this grant's funder research before building a strategy brief.",
+  GR051: "This grant's funder research is test data. Build briefs from live research only.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
