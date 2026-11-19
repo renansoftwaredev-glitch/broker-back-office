@@ -384,6 +384,14 @@ insert into grant_eligibility_checks (client_id, workspace_id, application_id, o
 insert into grant_eligibility_findings (workspace_id, check_id, kind, outcome, severity, requirement_text, citation_url, explanation)
   select workspace_id, id, 'review', 'unknown', 'hard', 'A review', 'https://grants.gov/search-results-detail/1', 'Not reviewed yet'
   from grant_eligibility_checks;
+-- grants Phase 3 Task 29: a strategy brief on each application, its claim and the claim's reference to the workspace's fact (written by the
+-- grant_brief_* functions only)
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version)
+  select client_id, workspace_id, id, opportunity_id, 1 from grant_applications;
+insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
+  select client_id, workspace_id, id, 'eligibility', 0, 'verified_fact', 'Based in Texas.', 'code' from grant_strategy_briefs;
+insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, fact_id)
+  select c.client_id, c.workspace_id, c.brief_id, c.id, 'fact', f.id from grant_brief_claims c join grant_facts f on f.workspace_id = c.workspace_id;
 -- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
 insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
   values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
@@ -757,6 +765,7 @@ select is(
                                  'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: written by the grant_award_* functions only
                                  'grant_ai_use_rules', -- grants P3 Task 15: written by the grant_ai_rule_* functions only; nothing deletes a rule
                                  'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: written by grant_profile_save and the grant_profile_* functions only
+                                 'grant_strategy_briefs', 'grant_brief_claims', 'grant_brief_claim_refs', -- grants P3 Task 29: written by the grant_brief_* functions only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

@@ -1,0 +1,50 @@
+// Phase 3 Task 29 (spec §4.7; task-29-carries.md notes 3 and 4): the strategy brief tables check closed lists, and private.grant_banned_words
+// is bannedWords' SQL twin. The lists in 20261115002900_grants_briefs.sql must equal the TypeScript ones, and both banned-word rules answer the
+// shared case table that supabase/tests/grants_p3_briefs.test.sql carries inline. Pure.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
+import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
+import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, REF_KINDS } from "@/lib/grants/research/claims";
+
+const sql = readFileSync("supabase/migrations/20261115002900_grants_briefs.sql", "utf8");
+// every list the migration marks `-- <NAME> (<file>.ts)`: the values of the first `in (...)` after the marker, in order
+const listsAfter = (name: string) =>
+  [...sql.matchAll(new RegExp(`-- ${name} \\([a-z]+\\.ts\\)\\n[\\s\\S]*? in \\(([^)]*)\\)`, "g"))].map((m) =>
+    (m[1] ?? "").split(",").map((v) => v.trim().replace(/^'|'$/g, "")));
+
+describe("the brief tables' closed lists equal the TypeScript ones", () => {
+  it("sections (the claims' check and the save's notes), labels, reference kinds, document kinds and fact keys", () => {
+    expect(listsAfter("BRIEF_SECTIONS")).toEqual([[...BRIEF_SECTIONS], [...BRIEF_SECTIONS]]);
+    expect(listsAfter("CLAIM_TYPES")).toEqual([[...CLAIM_TYPES]]);
+    expect(listsAfter("REF_KINDS")).toEqual([[...REF_KINDS]]);
+    expect(listsAfter("GRANT_DOC_KINDS")).toEqual([[...GRANT_DOC_KINDS]]);
+    expect(listsAfter("ELIGIBILITY_KEYS")).toEqual([[...ELIGIBILITY_KEYS]]);
+  });
+});
+
+// JavaScript reads \b as an ASCII word boundary and . as any character but a line break; the SQL spells both out, so a word next to an accented
+// letter, or a span over a line break, gets the same answer in both
+const asSql = (source: string) =>
+  source.replace(/\\b(?=[a-z])/g, "(?<![A-Za-z0-9_])").replace(/\\b/g, "(?![A-Za-z0-9_])").replaceAll(".{", "[^\\n\\r\\u2028\\u2029]{");
+const tsSource = readFileSync("src/lib/grants/research/claims.ts", "utf8");
+const tsPattern = (name: string) => tsSource.match(new RegExp(`const ${name} = /(.+)/i;`))?.[1];
+
+describe("private.grant_banned_words is bannedWords in SQL", () => {
+  it("has the same words as PROMISE and AWARD_WORDING", () => {
+    const patterns = [...sql.matchAll(/t ~\* '([^']+)'/g)].map((m) => m[1]);
+    expect(patterns).toHaveLength(2);
+    expect(patterns).toEqual([tsPattern("PROMISE"), tsPattern("AWARD_WORDING")].map((p) => asSql(p ?? "missing")));
+  });
+
+  type BannedCase = { text: string; banned: boolean };
+  const cases = JSON.parse(
+    readFileSync("supabase/tests/grants_p3_briefs.test.sql", "utf8").match(/\$banned_cases\$([\s\S]*?)\$banned_cases\$/)?.[1] ?? "[]",
+  ) as BannedCase[];
+
+  it("answers the shared case table as the pgTAP file expects", () => {
+    expect(cases.length).toBeGreaterThanOrEqual(25);
+    expect(cases.filter((c) => !c.banned).length).toBeGreaterThanOrEqual(8);
+    for (const c of cases) expect(bannedWords(c.text) !== null, JSON.stringify(c.text)).toBe(c.banned);
+  });
+});

@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { RULE_SCHEMAS } from "@/lib/grants/eligibility/comparators";
+import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
 import { unsep } from "@/lib/grants/extract/quote-check";
 import { NUMBER_WORDS } from "./quote-rule";
 
@@ -45,6 +46,9 @@ export const BRIEF_SECTIONS = [
   "budget", "risks", "recommendation",
 ] as const;
 export type BriefSectionKey = (typeof BRIEF_SECTIONS)[number];
+/** What a brief claim may cite (spec §4.7): grant_brief_claim_refs.kind holds the same list (brief-sql-lists.test.ts). */
+export const REF_KINDS = ["fact", "finding", "requirement", "profile_item", "award", "section", "claim"] as const;
+export type RefKind = (typeof REF_KINDS)[number];
 
 const confidence = z.enum(["low", "medium", "high"]);
 const part = z.enum(PROFILE_PARTS);
@@ -108,9 +112,9 @@ export const briefAnswerSchema = z.strictObject({
         claim_type: z.enum(CLAIM_TYPES),
         text: z.string().max(600),
         confidence: confidence.nullable(),
-        refs: z.array(z.strictObject({ kind: z.string().max(40), id: refId, quote: z.string().max(2_000).nullable() })).max(10),
-        needed_fact_key: z.string().max(80).nullable(),
-        needed_doc_kind: z.string().max(80).nullable(),
+        refs: z.array(z.strictObject({ kind: z.enum(REF_KINDS), id: refId, quote: z.string().max(2_000).nullable() })).max(10),
+        needed_fact_key: z.enum(ELIGIBILITY_KEYS).nullable(), // Task 29: the closed lists the brief tables check (task-29-carries.md note 3)
+        needed_doc_kind: z.enum(GRANT_DOC_KINDS).nullable(),
         needed_other: z.string().max(300).nullable(),
       }),
     )

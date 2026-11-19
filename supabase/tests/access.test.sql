@@ -353,6 +353,14 @@ insert into grant_application_events (client_id, workspace_id, application_id, t
 insert into grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash,
                                       engine_version, trigger, checked_at)
   select client_id, workspace_id, id, opportunity_id, 'needs_verification', 'open', 'h1', 'grants-eligibility-1', 'manual', now() from grant_applications;
+-- grants Phase 3 Task 29: a strategy brief on each application, its claim and the claim's reference to the workspace's fact (written by the
+-- grant_brief_* functions only)
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version)
+  select client_id, workspace_id, id, opportunity_id, 1 from grant_applications;
+insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
+  select client_id, workspace_id, id, 'eligibility', 0, 'verified_fact', 'Based in Texas.', 'code' from grant_strategy_briefs;
+insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, fact_id)
+  select c.client_id, c.workspace_id, c.brief_id, c.id, 'fact', f.id from grant_brief_claims c join grant_facts f on f.workspace_id = c.workspace_id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

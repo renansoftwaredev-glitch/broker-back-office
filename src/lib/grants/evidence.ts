@@ -134,3 +134,22 @@ export function filterGroups(groups: ReturnType<typeof evidenceGroups>, { docume
     history: groups.history.filter(keep),
   };
 }
+
+// Phase 3 Task 29 (spec §4.7, foundation check D2): the marker grant_dispose_confirm writes into the quote of each fact of a disposed document
+export const DISPOSED_QUOTE = "[document disposed]";
+
+/** Whether the document behind a fact was disposed of: it cites a document and carries the marker. Keyed on document_id, as disposal is;
+ * private.grant_fact_evidence_gone is its SQL twin (grants_p3_briefs.test.sql holds the case table both answer). */
+export const evidenceGone = (fact: { document_id: number | null; quote: string | null }): boolean =>
+  fact.document_id !== null && fact.quote === DISPOSED_QUOTE;
+
+/** The only source of facts for a brief's inputs, the assessments and the Phase 4 packet: confirmed facts on or before their last day
+ * (today: "YYYY-MM-DD"), split into those with their evidence (usable) and those whose document was disposed of (a claim with no evidence
+ * left). Unconfirmed, rejected and expired facts are in neither. */
+export function usableFacts<T extends Pick<FactRecord, "id" | "state" | "valid_until" | "document_id" | "quote">>(
+  facts: readonly T[],
+  today: string,
+): { usable: T[]; evidenceGone: T[] } {
+  const current = facts.filter((f) => f.state === "confirmed" && (f.valid_until === null || f.valid_until >= today));
+  return { usable: current.filter((f) => !evidenceGone(f)), evidenceGone: current.filter(evidenceGone) };
+}

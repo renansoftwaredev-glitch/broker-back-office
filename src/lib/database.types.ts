@@ -2127,6 +2127,106 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_brief_claim_refs": {
+                  Row: {
+                    "award_id": number | null,"brief_id": number,"char_end": number | null,"char_start": number | null,"claim_id": number,"client_id": number,"created_at": string,"fact_id": number | null,"finding_id": number | null,"id": number,"kind": string,"profile_item_id": number | null,"quote": string | null,"ref_claim_id": number | null,"requirement_id": number | null,"section_id": number | null,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "award_id"?: number | null,"brief_id": number,"char_end"?: number | null,"char_start"?: number | null,"claim_id": number,"client_id": number,"created_at"?: string,"fact_id"?: number | null,"finding_id"?: number | null,"id"?: never,"kind": string,"profile_item_id"?: number | null,"quote"?: string | null,"ref_claim_id"?: number | null,"requirement_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "award_id"?: number | null,"brief_id"?: number,"char_end"?: number | null,"char_start"?: number | null,"claim_id"?: number,"client_id"?: number,"created_at"?: string,"fact_id"?: number | null,"finding_id"?: number | null,"id"?: never,"kind"?: string,"profile_item_id"?: number | null,"quote"?: string | null,"ref_claim_id"?: number | null,"requirement_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_brief_claim_refs_award_id_fkey"
+      columns: ["award_id"]
+isOneToOne: false
+      referencedRelation: "grant_awards"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_claim_fkey"
+      columns: ["brief_id","claim_id"]
+isOneToOne: false
+      referencedRelation: "grant_brief_claims"
+      referencedColumns: ["brief_id","id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_profile_item_id_fkey"
+      columns: ["profile_item_id"]
+isOneToOne: false
+      referencedRelation: "grant_profile_items"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_ref_claim_fkey"
+      columns: ["brief_id","ref_claim_id"]
+isOneToOne: false
+      referencedRelation: "grant_brief_claims"
+      referencedColumns: ["brief_id","id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_requirement_id_fkey"
+      columns: ["requirement_id"]
+isOneToOne: false
+      referencedRelation: "grant_requirements"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_section_id_fkey"
+      columns: ["section_id"]
+isOneToOne: false
+      referencedRelation: "grant_knowledge_sections"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_workspace_id_brief_id_fkey"
+      columns: ["workspace_id","brief_id"]
+isOneToOne: false
+      referencedRelation: "grant_strategy_briefs"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_workspace_id_fact_id_fkey"
+      columns: ["workspace_id","fact_id"]
+isOneToOne: false
+      referencedRelation: "grant_facts"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_brief_claim_refs_workspace_id_finding_id_fkey"
+      columns: ["workspace_id","finding_id"]
+isOneToOne: false
+      referencedRelation: "grant_eligibility_findings"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
+                },"grant_brief_claims": {
+                  Row: {
+                    "brief_id": number,"claim_type": string,"client_id": number,"computed": Json | null,"confidence": string | null,"created_at": string,"id": number,"needed_doc_kind": string | null,"needed_fact_key": string | null,"needed_other": string | null,"needs": string,"origin": string,"position": number,"remove_note": string | null,"removed_at": string | null,"removed_by": string | null,"section": string,"text": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "brief_id": number,"claim_type": string,"client_id": number,"computed"?: Json | null,"confidence"?: string | null,"created_at"?: string,"id"?: never,"needed_doc_kind"?: string | null,"needed_fact_key"?: string | null,"needed_other"?: string | null,"needs"?: string,"origin": string,"position": number,"remove_note"?: string | null,"removed_at"?: string | null,"removed_by"?: string | null,"section": string,"text": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "brief_id"?: number,"claim_type"?: string,"client_id"?: number,"computed"?: Json | null,"confidence"?: string | null,"created_at"?: string,"id"?: never,"needed_doc_kind"?: string | null,"needed_fact_key"?: string | null,"needed_other"?: string | null,"needs"?: string,"origin"?: string,"position"?: number,"remove_note"?: string | null,"removed_at"?: string | null,"removed_by"?: string | null,"section"?: string,"text"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_brief_claims_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_brief_claims_workspace_id_brief_id_fkey"
+      columns: ["workspace_id","brief_id"]
+isOneToOne: false
+      referencedRelation: "grant_strategy_briefs"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_documents": {
                   Row: {
                     "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"retried_at": string | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
@@ -2668,6 +2768,12 @@ isOneToOne: false
       referencedRelation: "grant_applications"
       referencedColumns: ["id"]
     },{
+      foreignKeyName: "grant_research_runs_brief_id_fkey"
+      columns: ["brief_id"]
+isOneToOne: false
+      referencedRelation: "grant_strategy_briefs"
+      referencedColumns: ["id"]
+    },{
       foreignKeyName: "grant_research_runs_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: false
@@ -2784,6 +2890,56 @@ isOneToOne: true
                   }
                   Relationships: [
                     
+                  ]
+                },"grant_strategy_briefs": {
+                  Row: {
+                    "application_id": number,"approved_at": string | null,"approved_by": string | null,"awards_used": NonNullable<Json>,"built_at": string | null,"client_id": number,"created_at": string,"draft_claims": NonNullable<Json>,"dropped": number,"eligibility_check_id": number | null,"facts_used": NonNullable<Json>,"id": number,"inputs_hash": string | null,"missing_keys": (string)[],"opportunity_hash": string | null,"opportunity_id": number,"professional_points": NonNullable<Json>,"professional_review": string | null,"profile_id": number | null,"profile_inputs_hash": string | null,"prompt_version": string | null,"recommendation": string | null,"recommendation_cap": string | null,"recommendation_note": string | null,"recommendation_proposed": string | null,"requested_by": string | null,"research_run_id": number | null,"schema_version": string | null,"section_notes": NonNullable<Json>,"stale_reason": string | null,"status": string,"submitted_at": string | null,"submitted_by": string | null,"test_data": boolean,"updated_at": string,"version": number,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"approved_at"?: string | null,"approved_by"?: string | null,"awards_used"?: NonNullable<Json>,"built_at"?: string | null,"client_id": number,"created_at"?: string,"draft_claims"?: NonNullable<Json>,"dropped"?: number,"eligibility_check_id"?: number | null,"facts_used"?: NonNullable<Json>,"id"?: never,"inputs_hash"?: string | null,"missing_keys"?: (string)[],"opportunity_hash"?: string | null,"opportunity_id": number,"professional_points"?: NonNullable<Json>,"professional_review"?: string | null,"profile_id"?: number | null,"profile_inputs_hash"?: string | null,"prompt_version"?: string | null,"recommendation"?: string | null,"recommendation_cap"?: string | null,"recommendation_note"?: string | null,"recommendation_proposed"?: string | null,"requested_by"?: string | null,"research_run_id"?: number | null,"schema_version"?: string | null,"section_notes"?: NonNullable<Json>,"stale_reason"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"test_data"?: boolean,"updated_at"?: string,"version": number,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"awards_used"?: NonNullable<Json>,"built_at"?: string | null,"client_id"?: number,"created_at"?: string,"draft_claims"?: NonNullable<Json>,"dropped"?: number,"eligibility_check_id"?: number | null,"facts_used"?: NonNullable<Json>,"id"?: never,"inputs_hash"?: string | null,"missing_keys"?: (string)[],"opportunity_hash"?: string | null,"opportunity_id"?: number,"professional_points"?: NonNullable<Json>,"professional_review"?: string | null,"profile_id"?: number | null,"profile_inputs_hash"?: string | null,"prompt_version"?: string | null,"recommendation"?: string | null,"recommendation_cap"?: string | null,"recommendation_note"?: string | null,"recommendation_proposed"?: string | null,"requested_by"?: string | null,"research_run_id"?: number | null,"schema_version"?: string | null,"section_notes"?: NonNullable<Json>,"stale_reason"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"test_data"?: boolean,"updated_at"?: string,"version"?: number,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_strategy_briefs_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_strategy_briefs_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_strategy_briefs_profile_id_fkey"
+      columns: ["profile_id"]
+isOneToOne: false
+      referencedRelation: "grant_funder_profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_strategy_briefs_research_run_id_fkey"
+      columns: ["research_run_id"]
+isOneToOne: false
+      referencedRelation: "grant_research_runs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_strategy_briefs_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_strategy_briefs_workspace_id_eligibility_check_id_fkey"
+      columns: ["workspace_id","eligibility_check_id"]
+isOneToOne: false
+      referencedRelation: "grant_eligibility_checks"
+      referencedColumns: ["workspace_id","id"]
+    }
                   ]
                 },"grant_workspace_staff": {
                   Row: {
@@ -6614,6 +6770,27 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: {
               "created": boolean,"id": number
             }[]
+                           },
+"grant_brief_claim_add":
+{ Args: { "p": Json,"p_brief_id": number }; Returns: number
+                           },
+"grant_brief_claim_remove":
+{ Args: { "p_claim_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_brief_draft_put":
+{ Args: { "p_brief_id": number,"p_call": number,"p_claims": Json,"p_dropped": number }; Returns: undefined
+                           },
+"grant_brief_request":
+{ Args: { "p_application_id": number }; Returns: number
+                           },
+"grant_brief_reuse":
+{ Args: { "p_brief_id": number,"p_inputs_hash": string }; Returns: number
+                           },
+"grant_brief_save":
+{ Args: { "p": Json,"p_brief_id": number }; Returns: undefined
+                           },
+"grant_briefs_mark_stale":
+{ Args: { "p_brief_ids": (number)[],"p_reason": string }; Returns: number
                            },
 "grant_check_save":
 { Args: { "p": Json,"p_application_id": number }; Returns: number

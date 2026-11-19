@@ -28,11 +28,22 @@ describe("answer schemas", () => {
   });
   it("parses a brief answer with all five claim types", () => {
     const claim = (claim_type: string) => ({
-      section: "risks", claim_type, text: "t", confidence: null, refs: [{ kind: "item", id: 1, quote: null }], needed_fact_key: null, needed_doc_kind: null, needed_other: null,
+      section: "risks", claim_type, text: "t", confidence: null, refs: [{ kind: "profile_item", id: 1, quote: null }], needed_fact_key: null, needed_doc_kind: null, needed_other: null,
     });
     const answer = { claims: CLAIM_TYPES.map(claim), recommendation: "investigate", recommendation_refs: [1] };
     expect(briefAnswerSchema.safeParse(answer).success).toBe(true);
     expect(briefAnswerSchema.safeParse({ ...answer, recommendation: "win" }).success).toBe(false);
+  });
+  // Task 29 (the T19 carry, task-29-carries.md note 3): a reference kind, a document kind and a fact key come from closed lists
+  it("refuses a brief claim with a reference kind, document kind or fact key outside its list", () => {
+    const claim = { section: "missing_evidence", claim_type: "missing_evidence", text: "t", confidence: null, refs: [{ kind: "requirement", id: 1, quote: null }],
+      needed_fact_key: "employees", needed_doc_kind: null, needed_other: null };
+    const parse = (c: object) => briefAnswerSchema.safeParse({ claims: [c], recommendation: null, recommendation_refs: [] }).success;
+    expect(parse(claim)).toBe(true);
+    expect(parse({ ...claim, needed_fact_key: null, needed_doc_kind: "project_budget" })).toBe(true);
+    expect(parse({ ...claim, refs: [{ kind: "item", id: 1, quote: null }] })).toBe(false);
+    expect(parse({ ...claim, needed_fact_key: "favourite_colour" })).toBe(false);
+    expect(parse({ ...claim, needed_fact_key: null, needed_doc_kind: "tax_return" })).toBe(false);
   });
 });
 
