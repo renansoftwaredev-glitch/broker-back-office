@@ -5,6 +5,7 @@
 // state ever says clean or scanned.
 import { dayIn, plural } from "@/lib/format";
 import { GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
+import { PLATFORM_EXPORT_KIND } from "./writer/kinds"; // Phase 4 (Task 24, ruling T22-b)
 
 export const GRANT_DOC_KINDS = [
   "business_plan", "financial_statement", "project_budget", "registration", "past_application", "award_notice", "impact_report", "support_letter", "other",
@@ -110,6 +111,11 @@ export function documentView(doc: DocumentRecord, { policy, archived, timeZone }
   if (doc.vault_status === "disposed") return ended({ words: "Disposed of", tone: "neutral" }, null);
   if (doc.vault_status !== "stored") return ended({ words: "Upload not finished", tone: "neutral" }, "The file has not arrived. If the upload stopped, upload it again.");
   if (doc.scan_status === "infected" || doc.scan_status === "scan_failed") return ended(BLOCKED, "It is never read or opened.");
+  // Phase 4 (grant writer Task 24, ruling T22-b): the client package a release stored is our own file, never evidence, so it is never read:
+  // no Try again, no Read it anyway
+  if (doc.kind === PLATFORM_EXPORT_KIND) {
+    return { ...base, kind: "Client package", status: { words: "Package made here", tone: "neutral" }, detail: "Made on the Release page. It is never read for facts.", actions: [], canOpen: true };
+  }
 
   const unscanned = doc.scan_status === "unscanned";
   const askFirst = unscanned && policy === "ask" && doc.unscanned_ack_at === null; // Read it anyway is offered, once, under ask only

@@ -18,7 +18,7 @@ export function StartWriting({ clientId, applicationId, plan }: { clientId: numb
     router.push(plan);
   }
   return (
-    <div className="flex max-w-sm flex-col items-end gap-1">
+    <div className="flex max-w-sm flex-col items-start gap-1">
       <Button type="button" focusableWhenDisabled disabled={busy} aria-describedby={error ? "start-writing-error" : undefined} onClick={() => void start()}>
         {busy ? "Starting…" : "Start writing"}
       </Button>

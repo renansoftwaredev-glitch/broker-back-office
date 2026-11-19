@@ -1,9 +1,7 @@
-import { NotebookPen } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { Details, Section } from "@/components/contact-sections";
-import { EmptyState } from "@/components/empty-state";
 import { TermTip } from "@/components/grants/term-tip";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
@@ -15,10 +13,15 @@ import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
 import { plainText } from "@/lib/grants/search";
-import { getWriting, loadAiScope, loadBudget, loadReviewStatus } from "@/lib/grants/writer/data";
+import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
+import { writerGuide } from "@/lib/grants/writer/guide/steps";
+import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { type SectionStatus, sectionStatus } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { WritingGuide } from "./guide";
+import { TakeResearch } from "./sections/[sectionId]/editor";
+import { SendBack, SendToReview } from "./stage-moves";
 import { StartWriting } from "./start-writing";
 
 type Props = PageProps<"/clients/[clientId]/grants/applications/[applicationId]/writing">;
@@ -45,18 +48,37 @@ const AI_SCOPE: Readonly<Record<string, string>> = {
   strategy_outline_review_only: "Here, AI helps only with the plan and the review. The sections are written by hand.",
 };
 const LIMIT_UNIT: Readonly<Record<string, string>> = { words: "words", characters: "characters", pages: "pages" };
-const CHANGED = "The research changed. Take the new research to go on."; // global constraints, fixed words
+const CHANGED = WRITER_WORDS.researchChanged; // global constraints, fixed words
 
 // Task 13 (spec §11): where each section stands (sectionStatus), as a chip of words and tone
 const STATE_TONE: Readonly<Record<SectionStatus, ChipTone>> = { "Not started": "neutral", Draft: "info", Flagged: "warning", "Over limit": "danger", Done: "success" };
 const NOT_RECORDED = "No AI rule is recorded for this funder yet."; // fix round 1 (M2): the live rule, not_stated
+const BACK_STAGES = new Set(["internal_review", "client_review"]); // where the text can go back to drafting (spec §16.1, contract §12 R-a)
+
+// Task 24 (spec §16.5): the sign-offs in words; a waiver says "Not reviewed by a grant professional" here and on the checklist
+function signoffWords(release: Release | null, released: boolean, timeZone: string) {
+  if (!release) return "None yet.";
+  const day = (iso: string) => dayIn(iso, timeZone);
+  const waiver = release.points.find((p) => p.by?.kind === "professional_waived")?.by;
+  const open = release.points.filter((p) => p.by === null).length;
+  const ticked = release.handChecks.filter((c) => c.by !== null).length;
+  return [
+    release.points.length === 0 ? "No point needs a grant professional."
+      : waiver ? `${WRITER_WORDS.waived}: ${waiver.person_name} waived the review on ${day(waiver.recorded_at)}.`
+      : open === 0 ? "A grant professional reviewed every point."
+      : `${formatCount(open)} of ${formatCount(release.points.length)} points still need a grant professional's review or a waiver.`,
+    release.handChecks.length === 0 ? "Nothing to check by hand." : `${formatCount(ticked)} of ${formatCount(release.handChecks.length)} items checked by hand.`,
+    released && release.released ? `Released to the client on ${day(release.released.recorded_at)} by ${release.released.person_name}.` : null,
+  ].filter(Boolean).join(" ");
+}
 
 // The Writing page (grant writer Phase 4 Task 7, spec §3, §18): the research the application is written from and its AI rule, the plan
-// and its state, the sections, and the one primary action of the current step: Start writing, then Open the plan until it is confirmed;
-// after that (Task 13) each section with where it stands, and the next step and primary action open the first section with a flag or a
-// gap, then one over its limit, one not written yet, one the model drafted. Test data says so (TestDataNote). The writing guide
-// joins at the top in Task 24. Checked in the house order: a funding client, the grant desk on its plan, an application the viewer reaches
-// (row-level security on its workspace), else the house 404.
+// and its state, the sections (Task 13) with where each stands, the budget, the review and the sign-offs. Task 24 (spec §17): the writing
+// guide at the top, steps 12 to 20, whose current step carries the page's one primary action: Start writing, the plan, the section to
+// write or fix, the budget, the review, Send to internal review, the sign-offs and the release (on the Release page), or the way past what
+// stops it (take the new research; send the text back to drafting). The text can be sent back to drafting from internal review or client
+// review. Test data says so (TestDataNote). Checked in the house order: a funding client, the grant desk on its plan, an application the
+// viewer reaches (row-level security on its workspace), else the house 404.
 export default async function WritingPage({ params }: Props) {
   const { clientId, applicationId } = await params;
   const client = await getClient(parseId(clientId));
@@ -68,15 +90,15 @@ export default async function WritingPage({ params }: Props) {
   if (!workspace) notFound();
   const { app, opportunity, proposal, input, sections, current } = found;
   const supabase = await createServerSupabase();
-  const ai = input ? await loadAiScope(supabase, app.id) : null; // fix round 1 (M2): the rule as the section page reads it
-  const budget = proposal ? await loadBudget(supabase, app.workspace_id, proposal.id) : null; // Task 15: the budget's status
-  const review = proposal ? await loadReviewStatus(supabase, app.workspace_id, proposal.id) : null; // Task 18: the latest round's status
+  const base = `/clients/${client.id}/grants/applications/${app.id}`;
+  // fix round 1 (M2): the rule as the section page reads it; Task 15: the budget's status; Task 18: the latest round's status
+  const { snapshot, ai, budget, review, release } = await loadWriterSnapshot(supabase, found, base, client.timezone);
   const openOf = (severity: string) => review?.open.filter((s) => s === severity).length ?? 0;
   const openWords = [openOf("critical") && `${formatCount(openOf("critical"))} critical`, openOf("major") && `${formatCount(openOf("major"))} major`,
                      openOf("human_judgement") && `${formatCount(openOf("human_judgement"))} for a person to judge`].filter(Boolean).join(", ");
-  const base = `/clients/${client.id}/grants/applications/${app.id}`;
-  const planHref = `${base}/writing/plan`;
-  const sectionHref = (id: number) => `${base}/writing/sections/${id}`;
+  const writing = `${base}/writing`;
+  const planHref = `${writing}/plan`;
+  const sectionHref = (id: number) => `${writing}/sections/${id}`;
   const grant = plainText(opportunity?.title ?? "") || "this grant";
   const canStart = proposal === null && input !== null && app.stage === "strategy_approval";
   const confirmed = proposal?.plan_confirmed_at ?? null;
@@ -104,11 +126,21 @@ export default async function WritingPage({ params }: Props) {
     : target.status === "Over limit" ? <>Shorten {link(target.s)} to the funder&apos;s limit.</>
     : target.status === "Draft" ? <>Check the draft of {link(target.s)}, sentence by sentence.</>
     : "Write each section.";
-  const primary = canStart ? <StartWriting clientId={client.id} applicationId={app.id} plan={planHref} />
-    : proposal && !confirmed ? <Link href={planHref} className={buttonVariants()}>Open the plan</Link>
-    : proposal && target ? <Link href={sectionHref(target.s.id)} className={buttonVariants()}>Open {target.s.title}</Link>
-    : null;
   const next = canStart ? "Start writing." : !proposal ? null : sections.length === 0 ? "Make the application plan." : confirmed ? writingNext : "Check the plan and confirm it.";
+
+  // Task 24: the guide, and its current step's action as the page's one primary action (a control of this page, or a link)
+  const steps = writerGuide(snapshot);
+  const action = steps.find((s) => s.state === "current")?.action ?? null;
+  const here = action?.href.startsWith(`${writing}#`) ? action.href.slice(writing.length + 1) : null;
+  const control = !action ? null
+    : here === "start" ? <StartWriting clientId={client.id} applicationId={app.id} plan={planHref} />
+    : here === "take-research" ? <TakeResearch clientId={client.id} applicationId={app.id} />
+    : here === "send-to-review" ? <SendToReview clientId={client.id} applicationId={app.id} />
+    : here === "send-back" ? <SendBack clientId={client.id} applicationId={app.id} />
+    : <Link href={action.href} className={buttonVariants()}>{action.label}</Link>;
+  // otherwise the way back to drafting sits under the steps, closed, wherever the text can go back
+  const sendBack = here !== "send-back" && BACK_STAGES.has(app.stage) && proposal !== null && !snapshot.outside;
+  const released = steps.find((s) => s.n === 19)?.state === "done";
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -117,16 +149,16 @@ export default async function WritingPage({ params }: Props) {
         title="Writing"
         intro={`Write ${workspace.company}'s application for ${grant} from the approved research, one section at a time.`}
         meta={<span>Stage: {humanize(app.stage)}</span>}
-        actions={primary}
       />
       {input && <TestDataNote dataOrigin={input.data_origin} source="the grant research" />}
-      {/* Task 24: the writing guide goes here */}
+      <WritingGuide steps={steps} control={control}
+        after={sendBack && (
+          <div className="border-t pt-3">
+            <SendBack clientId={client.id} applicationId={app.id} />
+          </div>
+        )} />
 
-      {!proposal && !canStart ? (
-        <EmptyState icon={NotebookPen} title="Writing has not started">
-          Writing starts after the strategy brief is approved as Proceed.
-        </EmptyState>
-      ) : (
+      {(proposal || canStart) && (
         <>
           <Section id="research" title="Research and AI rule">
             {input && (
@@ -191,7 +223,7 @@ export default async function WritingPage({ params }: Props) {
                   {!budget ? "Not started. " : budget.budget.status === "confirmed" && budget.budget.confirmed_at
                     ? `Confirmed on ${formatDateTime(budget.budget.confirmed_at, client.timezone)}. `
                     : `Draft, ${formatCount(budget.lines.length)} ${budget.lines.length === 1 ? "line" : "lines"}. `}
-                  <AppLink href={`${base}/writing/budget`}>Open the budget</AppLink>
+                  <AppLink href={`${writing}/budget`}>Open the budget</AppLink>
                 </>],
                 ["Review", <>
                   {!review ? "Not reviewed yet. "
@@ -199,11 +231,12 @@ export default async function WritingPage({ params }: Props) {
                     : review.status === "failed" ? `Round ${review.roundNo} was not finished. `
                     : openWords ? `Round ${review.roundNo} done. Open: ${openWords}. `
                     : `Round ${review.roundNo} done. No critical, major or person-to-judge finding is open. `}
-                  <AppLink href={`${base}/writing/review`}>Open the review</AppLink>
+                  <AppLink href={`${writing}/review`}>Open the review</AppLink>
                 </>],
-                ["Sign-offs", "None yet."],
+                ["Sign-offs", <>{signoffWords(release, released, client.timezone)}{" "}
+                  <AppLink href={`${writing}/approve#points-heading`}>Open the sign-offs</AppLink></>],
                 // Task 22: the draft files and, once released, the client package
-                ["Files", <>Draft files for your team. <AppLink href={`${base}/writing/approve`}>Open the files</AppLink></>]]} />
+                ["Files", <>Draft files for your team, and the client package once it is released. <AppLink href={`${writing}/approve`}>Open the files</AppLink></>]]} />
             </Section>
           )}
         </>

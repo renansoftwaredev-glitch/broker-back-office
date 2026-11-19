@@ -4,16 +4,20 @@ import { dbFailure, type Supabase } from "@/lib/actions/common";
 import { one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
-import type { PointsState } from "./approve/points";
+import { sha256Hex } from "@/lib/grants/research/split";
+import { type PointsState, professionalPoints } from "./approve/points";
 import type { BasisKind, BudgetCategory, FundingSource } from "./budget/lines";
 import { inputCurrent } from "./contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "./contract/packet-v1";
 import { SectionBodySchema } from "./draft/body";
 import type { Flag } from "./draft/check";
 import { exportHandChecks } from "./export/checklist";
-import type { DataOrigin, ExportBudgetLine, ExportRows, ExportSection, ExportSignoff, ExportVersion, Manifest } from "./export/manifest";
+import { type DataOrigin, type ExportBudgetLine, type ExportRows, type ExportSection, type ExportSignoff, type ExportVersion, type Manifest, RENDERER_VERSION }
+  from "./export/manifest";
+import type { WriterSnapshot } from "./guide/steps";
 import type { Limit } from "./plan/skeleton";
 import { type ComplianceState, documentsOf } from "./review/compliance";
+import { sectionStatus } from "./status";
 
 // Grant writer Phase 4 Task 7: the server reads of the Writing pages, all through row-level security: an application the caller does not
 // reach (owners and admins every workspace of the client's, staff the ones assigned to them) reads as none, so its page is the house 404.
@@ -25,18 +29,19 @@ const VERSION_COLUMNS = "id, section_id, version_no, parent_version_id, input_id
 
 // The application in the client the page names, its grant, its proposal (once writing started), the research it is written from (the
 // proposal's input, else the application's current one), the plan's sections in order and (Task 13) each section's current version.
+// Task 24: every column of the application, so Phase 5's prep_track is read once it exists (contract §12 R-b), and the data origins.
 export async function loadWriting(supabase: Supabase, clientId: number, applicationId: number) {
   const app = row(
-    await supabase.from("grant_applications").select("id, workspace_id, stage, grant_opportunities(title, funder_name)").eq("id", applicationId).eq("client_id", clientId).maybeSingle(),
+    await supabase.from("grant_applications").select("*, grant_opportunities(title, funder_name, data_origin)").eq("id", applicationId).eq("client_id", clientId).maybeSingle(),
     "load the grant application",
   );
   if (!app) return null;
   const proposal = row(
-    await supabase.from("grant_proposals").select("id, input_id, plan_confirmed_at, plan_confirmed_by, plan_unplaced, plan_hand_checks")
+    await supabase.from("grant_proposals").select("id, input_id, data_origin, plan_confirmed_at, plan_confirmed_by, plan_unplaced, plan_hand_checks")
       .eq("application_id", app.id).eq("workspace_id", app.workspace_id).maybeSingle(),
     "load the proposal",
   );
-  const inputs = supabase.from("grant_writer_inputs").select("id, taken_at, data_origin, ai_rule, ai_scope, superseded_at").eq("workspace_id", app.workspace_id);
+  const inputs = supabase.from("grant_writer_inputs").select("id, origin, taken_at, data_origin, ai_rule, ai_scope, superseded_at").eq("workspace_id", app.workspace_id);
   const input = row(await (proposal ? inputs.eq("id", proposal.input_id) : inputs.eq("application_id", app.id).is("superseded_at", null)).maybeSingle(), "load the research");
   const sections = proposal === null ? [] : rows(
     await supabase.from("grant_proposal_sections").select(SECTION_COLUMNS).eq("proposal_id", proposal.id).eq("workspace_id", app.workspace_id).order("position").order("id"),
@@ -115,7 +120,7 @@ export async function loadReviews(supabase: Supabase, workspaceId: number, propo
 // findings (nothing else is read).
 export async function loadReviewStatus(supabase: Supabase, workspaceId: number, proposalId: number) {
   const round = row(
-    await supabase.from("grant_reviews").select("id, round_no, status").eq("proposal_id", proposalId).eq("workspace_id", workspaceId)
+    await supabase.from("grant_reviews").select("id, round_no, status, versions_hash").eq("proposal_id", proposalId).eq("workspace_id", workspaceId)
       .order("round_no", { ascending: false }).limit(1).maybeSingle(),
     "load the latest review round",
   );
@@ -123,7 +128,8 @@ export async function loadReviewStatus(supabase: Supabase, workspaceId: number, 
     await supabase.from("grant_review_findings").select("severity").eq("review_id", round.id).eq("workspace_id", workspaceId).eq("status", "open"),
     "load the review's open findings",
   );
-  return round && { roundNo: round.round_no, status: round.status, open: open.map((f) => f.severity) };
+  // Task 24: the text the round read (GR109 compares it with the current versions' hash)
+  return round && { roundNo: round.round_no, status: round.status, versionsHash: round.versions_hash, open: open.map((f) => f.severity) };
 }
 
 // The page and its metadata of one render share the read.
@@ -275,4 +281,104 @@ export async function loadPointsState(supabase: Supabase, applicationId: number,
     humanJudgement: judged.length > 0,
     handChecks: [...new Set([...exportRows.handChecks, ...exportHandChecks(exportRows.input, exportRows.sections)].map((c) => c.key))],
   };
+}
+
+// ---------------------------------------------------------------- Task 24: the release as it stands, and the writing guide's snapshot
+
+/** What a sign-off is bound to (private.grant_writer_binding's twin): the current versions' hash, as private.grant_versions_hash makes it
+ *  (the sorted ids joined by commas), and the current budget with its confirmation. A sign-off counts while all three are the ones it was
+ *  given on (grant_writer_signoffs_counting). */
+export const versionsHashOf = (ids: number[]) => sha256Hex([...ids].sort((a, b) => a - b).join(","));
+type Bound = { versions_hash: string; budget_id: number | null; budget_confirmed_at: string | null };
+export const countsNow = (s: Bound, hash: string, budget: { id: number; confirmed_at: string | null } | null) =>
+  s.versions_hash === hash && s.budget_id === (budget?.id ?? null) && s.budget_confirmed_at === (budget?.confirmed_at ?? null);
+/** The sign-offs a client package names (private.grant_writer_package_current reads these kinds only). */
+export const PACKAGE_SIGNOFF_KINDS: readonly string[] = ["professional_reviewed", "professional_waived", "hand_checks_done"];
+
+// The release as it would be made now, for the Release page and the writing guide: the manifest of a client package of the current text,
+// budget and counting sign-offs (as releaseToClient builds it) and its rows; the professional points (professionalPoints over
+// loadPointsState, so the page shows what SQL counts) and every "Check by hand" item, each with the counting sign-off that covers it; and
+// the newest release recorded (null before one). Null when the research or a stored text no longer reads.
+const SIGNOFF_COLUMNS = "id, kind, person_name, person_role, covers, note, versions_hash, budget_id, budget_confirmed_at, recorded_at";
+export async function loadRelease(supabase: Supabase, applicationId: number, proposal: { id: number; input_id: number; data_origin: string; workspace_id: number },
+  timeZone: string) {
+  const w = proposal.workspace_id;
+  const [sections, budget, signoffs] = await Promise.all([
+    supabase.from("grant_proposal_sections").select("current_version_id").eq("proposal_id", proposal.id).eq("workspace_id", w),
+    supabase.from("grant_budgets").select("id, confirmed_at").eq("proposal_id", proposal.id).eq("workspace_id", w).eq("current", true).maybeSingle(),
+    supabase.from("grant_writer_signoffs").select(SIGNOFF_COLUMNS).eq("proposal_id", proposal.id).eq("workspace_id", w).order("id"),
+  ]);
+  const versionIds = rows(sections, "load the plan").flatMap((s) => s.current_version_id ?? []).sort((a, b) => a - b);
+  const hash = versionsHashOf(versionIds);
+  const now = row(budget, "load the budget");
+  const all = rows(signoffs, "load the sign-offs").map((s) => ({ ...s, covers: s.covers as string[] }));
+  const counting = all.filter((s) => PACKAGE_SIGNOFF_KINDS.includes(s.kind) && countsNow(s, hash, now));
+  const m: Manifest = {
+    purpose: "client_package", format: "zip", proposalId: proposal.id, inputId: proposal.input_id, versionIds, budgetId: now?.id ?? null,
+    signoffIds: counting.map((s) => s.id), dataOrigin: proposal.data_origin as DataOrigin, createdAt: new Date().toISOString(), rendererVersion: RENDERER_VERSION,
+  };
+  const exportRows = await loadExportRows(supabase, m, timeZone);
+  if (!exportRows) return null;
+  const covering = (kinds: string[], key: string) => counting.find((s) => kinds.includes(s.kind) && s.covers.includes(key)) ?? null;
+  const points = professionalPoints(exportRows.input, await loadPointsState(supabase, applicationId, exportRows));
+  const checks = [...new Map([...exportRows.handChecks, ...exportHandChecks(exportRows.input, exportRows.sections)].map((c) => [c.key, c])).values()];
+  return {
+    m,
+    rows: exportRows,
+    versionsHash: hash,
+    points: points.map((p) => ({ ...p, by: covering(["professional_reviewed", "professional_waived"], p.key) })),
+    handChecks: checks.map((c) => ({ ...c, by: covering(["hand_checks_done"], c.key) })),
+    released: all.findLast((s) => s.kind === "client_release_approved") ?? null,
+  };
+}
+export type Release = NonNullable<Awaited<ReturnType<typeof loadRelease>>>;
+
+// The writing guide's state of one application (writerGuide), with the reads it is made from so a page reads each once: the funder's AI
+// rule now, the budget, the newest review round and the release (none before the writing starts).
+type Writing = NonNullable<Awaited<ReturnType<typeof loadWriting>>>;
+export async function loadWriterSnapshot(supabase: Supabase, found: Writing, base: string, timeZone: string) {
+  const { app, opportunity, proposal, input, sections, current } = found;
+  const [ai, budget, review, release, fresh] = await Promise.all([
+    input ? loadAiScope(supabase, app.id) : null,
+    proposal ? loadBudget(supabase, app.workspace_id, proposal.id) : null,
+    proposal ? loadReviewStatus(supabase, app.workspace_id, proposal.id) : null,
+    proposal ? loadRelease(supabase, app.id, { ...proposal, workspace_id: app.workspace_id }, timeZone) : null,
+    input ? inputCurrent(supabase, input) : false,
+  ]);
+  const inputId = proposal?.input_id ?? 0;
+  const aiAllowed = ai?.scope === "full_drafting";
+  const open = (severity: string) => review?.open.filter((x) => x === severity).length ?? 0;
+  const snapshot: WriterSnapshot = {
+    base,
+    stage: app.stage,
+    outside: (app as Record<string, unknown>).prep_track === "outside", // Phase 5's column, read only when there (R-b)
+    testData: [input?.data_origin, proposal?.data_origin, opportunity?.data_origin].some((o) => o !== undefined && o !== "live"),
+    input: input && { current: fresh },
+    started: proposal !== null,
+    scope: ai?.scope ?? "strategy_outline_review_only",
+    planConfirmed: proposal?.plan_confirmed_at != null,
+    sections: sections.map((s) => ({
+      id: s.id, title: s.title, required: s.required,
+      status: sectionStatus(s.current_version_id === null ? undefined : current.get(s.current_version_id), { inputId, aiAllowed }).status,
+    })),
+    budget: {
+      // as the move reads it (Task 23, choice 5): a budget is needed when the proposal has one or the funder states budget rules
+      needed: budget !== null || (release?.rows.input.packet.requirements.budgetRules.length ?? 1) > 0,
+      state: budget === null ? "none" : budget.budget.status === "confirmed" ? "confirmed" : "draft",
+      earlierResearch: budget !== null && budget.budget.input_id !== inputId,
+      askClient: budget?.lines.some((l) => l.basis_kind === "client_to_provide") ?? false,
+    },
+    review: {
+      state: (review?.status ?? "none") as WriterSnapshot["review"]["state"],
+      roundNo: review?.roundNo ?? 0,
+      onCurrentText: review !== null && release !== null && review.versionsHash === release.versionsHash,
+      openCritical: open("critical"),
+      openJudgement: open("human_judgement"),
+    },
+    // unreadable research (no release rows) holds steps 17 and 18 open
+    pointsOpen: release?.points.filter((p) => p.by === null).length ?? 1,
+    handChecksOpen: release?.handChecks.filter((c) => c.by === null).length ?? 1,
+    released: release?.released != null,
+  };
+  return { snapshot, ai, budget, review, release };
 }

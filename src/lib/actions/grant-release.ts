@@ -3,11 +3,11 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
+import { stripBidi } from "@/lib/bidi";
 import { findSensitive } from "@/lib/funding/sensitive";
-import { sha256Hex } from "@/lib/grants/research/split";
 import { APPLICATION_NOT_FOUND, moveRefusal, NO_PROPOSAL, NOTE_WORDS, OUTSIDE_PLATFORM } from "@/lib/grants/writer/approve/refusals";
 import { parseWriterInput } from "@/lib/grants/writer/contract/packet-v1";
-import { loadComplianceState, loadExportRows } from "@/lib/grants/writer/data";
+import { countsNow, loadComplianceState, loadExportRows, PACKAGE_SIGNOFF_KINDS, versionsHashOf } from "@/lib/grants/writer/data";
 import { failureWords } from "@/lib/grants/writer/export/integrity";
 import { type Manifest, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
 import { buildExport } from "@/lib/grants/writer/export/package";
@@ -78,16 +78,30 @@ export async function recordSignoff(clientId: number, applicationId: number, sig
 const NOT_RELEASABLE = "Only an application at internal review is released to the client. Open the Writing page again.";
 const UNREADABLE = "The client package cannot be made: the research or a section's stored text cannot be read.";
 const PACKAGE_CHANGED = "The text changed while the client package was made. Release it again.";
+const NAME_SENSITIVE = "The release records your name, and the name on your account holds a number that looks like an ID, card or tax number. Change your name in your account settings, then release it again.";
 // fix round 1 (T23-a): the move's own refusal of the note (private.grant_sensitive_kind: private.sensitive_kind, whose twin is findSensitive,
 // or an EIN), said before anything is built or stored
 const sensitive = (n: string) => findSensitive(n) !== null || /\b\d{2}[- ]\d{7}\b/.test(n);
+// Task 24 (carried): lengths as SQL's char_length counts them, in characters (code points), never in UTF-16 units, so a note this action
+// takes is never refused by the move after the package is stored
+const chars = (n: string) => [...n].length;
 const releaseSchema = z.object({
   client_id: recordId(),
   application_id: recordId(),
-  note: requiredText("Say what was checked before the release", 500).refine((n) => n.length >= 10, "Use 10 characters or more")
+  note: z.string().overwrite(stripBidi).trim().min(1, "Say what was checked before the release")
+    .refine((n) => chars(n) >= 10, "Use 10 characters or more").refine((n) => chars(n) <= 500, "Use 500 characters or fewer")
     .refine((n) => !sensitive(n), NOTE_WORDS.note_sensitive!),
 });
 const sameList = <T>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+// Task 24 (carried): the name the move records on the two release sign-offs, as it works it out (the account's full name with its spaces
+// trimmed, else its email, each cut to its first 200 characters), so the sign-offs' guard on it (CR020) is asked before anything is built
+const btrim = (s: string) => s.replace(/^ +| +$/g, "");
+const first200 = (s: string) => [...s].slice(0, 200).join("");
+function releaseName(user: { email?: string | null; user_metadata?: Record<string, unknown> } | null): string {
+  const raw = user?.user_metadata?.full_name;
+  const full = btrim(typeof raw === "string" ? raw : raw == null ? "" : JSON.stringify(raw));
+  return full !== "" ? first200(full) : user?.email ? first200(user.email) : "An owner or admin";
+}
 
 // "Release to the client" (spec §16.1, §15.1), owners and admins only (GR113's words, fix round 1 M3). The client package is built here from
 // the current versions, budget and the sign-offs that count, after the checks of our own: a finished review round over the current text
@@ -105,6 +119,8 @@ export async function releaseToClient(clientId: number, applicationId: number, n
     await requireClientAdmin(supabase, userId, data.client_id).catch((e: unknown) => {
       throw e instanceof ActionError && (e.result as { error?: string }).error === ADMIN_ONLY ? fail(CODE_MESSAGES.GR113!) : e;
     });
+    const { data: me } = await supabase.auth.getUser();
+    if (sensitive(releaseName(me.user))) throw fail(NAME_SENSITIVE);
     const { data: app, error: appError } = await supabase.from("grant_applications").select("*").eq("id", data.application_id).single();
     if (appError) throw dbFailure(appError, "read the grant application");
     if ((app as Record<string, unknown>).prep_track === "outside") throw fail(OUTSIDE_PLATFORM); // Phase 5's column, read only when there (R-b)
@@ -127,13 +143,12 @@ export async function releaseToClient(clientId: number, applicationId: number, n
       [round, "read the review round"], [research, "read the research"]] as const)
       if (result.error) throw dbFailure(result.error, what);
     const versionIds = sections.data!.flatMap((s) => s.current_version_id ?? []).sort((a, b) => a - b);
-    // private.grant_versions_hash's twin: the current version ids, sorted, joined by commas
-    const hash = sha256Hex(versionIds.join(","));
+    const hash = versionsHashOf(versionIds); // private.grant_versions_hash's twin
     // M1: the round comes first, as SQL asks it (GR109) before the findings (GR110)
     if (round.data?.status !== "done" || round.data.versions_hash !== hash) throw fail(CODE_MESSAGES.GR109!);
-    // T14-c: a sign-off counts on the current versions and the current budget's current confirmation
-    const counting = signoffs.data!.filter((s) => (SIGNOFF_KINDS as readonly string[]).includes(s.kind) && s.versions_hash === hash
-      && s.budget_id === (budget.data?.id ?? null) && s.budget_confirmed_at === (budget.data?.confirmed_at ?? null)).map((s) => s.id).sort((a, b) => a - b);
+    // T14-c: a sign-off counts on the current versions and the current budget's current confirmation (Task 24: the Release page's rule too)
+    const counting = signoffs.data!.filter((s) => PACKAGE_SIGNOFF_KINDS.includes(s.kind) && countsNow(s, hash, budget.data))
+      .map((s) => s.id).sort((a, b) => a - b);
 
     // T17-a: the compliance pass again, on the versions the package names (M2)
     const parsed = parseWriterInput(research.data!.packet);

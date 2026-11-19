@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { AI_MODELS, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS } from "@/lib/ai/step";
 import { costByWorkflow } from "@/lib/grants/costs";
-import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
+import { documentView, GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { JobError, type GrantJob, type GrantJobKind } from "@/lib/grants/jobs/queue";
 import { PLATFORM_EXPORT_KIND } from "@/lib/grants/writer/kinds";
@@ -29,6 +29,19 @@ test("each writer job has a handler that refuses until its task builds it, and a
     const failed = await handler!(job, { admin: {} as never, deadline: Date.now() + 1_000 }).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(JobError);
     expect(failed, kind).toMatchObject({ code: BUILT.includes(kind) ? "bad_payload" : "not_built_yet", retryable: false });
+  }
+});
+
+// Task 24 (ruling T22-b): the stored client package on the Documents tab is ours, never evidence: "Package made here", nothing to read or retry
+test("a platform_export row reads \"Package made here\" and offers neither Try again nor Read it anyway", () => {
+  for (const text_status of ["pending", "awaiting_ack", "blocked", "read", "no_text", "too_large", "failed"] as const) {
+    for (const policy of ["ask", "block", "allow"] as const) {
+      const view = documentView({
+        id: 5, vault_document_id: 50, kind: PLATFORM_EXPORT_KIND, text_status, scan_status: "unscanned", unscanned_ack_at: null, pages: null,
+        created_at: "2026-11-19T15:00:00Z", file_name: "client-package.zip", vault_status: "stored", facts: 0,
+      }, { policy, archived: false, timeZone: "America/Chicago" });
+      expect(view, `${text_status} ${policy}`).toMatchObject({ kind: "Client package", status: { words: "Package made here" }, actions: [], canOpen: true });
+    }
   }
 });
 

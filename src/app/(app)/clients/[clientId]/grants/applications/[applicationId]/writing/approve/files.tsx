@@ -16,8 +16,9 @@ const UNREACHABLE = "Could not reach the server. Check your connection and try a
 const FORMATS = [["docx", "Word document (DOCX)"], ["pdf", "PDF"]] as const;
 const plural = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "point" : "points"}`;
 
-/** "Make a draft file": the page's one primary action. The new file joins the list below (the action refreshes the page). */
-export function MakeDraft({ clientId, proposalId }: { clientId: number; proposalId: number }) {
+/** "Make a draft file". The new file joins the list below (the action refreshes the page). `primary` (Task 24): the page's one primary action
+ *  when no sign-off or the release is the writing guide's current step. */
+export function MakeDraft({ clientId, proposalId, primary = true }: { clientId: number; proposalId: number; primary?: boolean }) {
   const { formRef, busy, error, submit } = useSubmit();
   const [listed, setListed] = useState<string[] | null>(null);
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -41,7 +42,7 @@ export function MakeDraft({ clientId, proposalId }: { clientId: number; proposal
         </div>
       </fieldset>
       <div>
-        <Button type="submit" focusableWhenDisabled disabled={busy}>{busy ? "Making the file…" : "Make a draft file"}</Button>
+        <Button type="submit" variant={primary ? "default" : "outline"} focusableWhenDisabled disabled={busy}>{busy ? "Making the file…" : "Make a draft file"}</Button>
       </div>
       <p role="status" className="max-w-[70ch] text-sm empty:sr-only">
         {listed === null ? "" : listed.length === 0 ? "The draft file is made. It is in the list below. It lists nothing to fix."

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(108);
+select plan(110);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -560,6 +560,17 @@ select is(pg_temp.move((select al from fx), 'client_review', 'Released after the
   'a stored package made more than 15 minutes ago: GR111');
 reset role;
 update grant_exports set created_at = now() where id = pg_temp.id('package');
+-- Task 24 (carried from Task 23's re-review): a package another owner or admin made is not this release's either; and the note is counted
+-- in characters, as releaseToClient now counts it (six emoji are six characters, twelve UTF-16 units)
+insert into auth.users (id) values ('88888888-8888-8888-8888-888888888888');
+insert into agency_members (agency_id, user_id, role) select id, '88888888-8888-8888-8888-888888888888', 'admin' from agencies where name = 'agency-1';
+set local role authenticated;
+select pg_temp.as_user('88888888-8888-8888-8888-888888888888');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR111 package_old',
+  'a stored package made by another owner or admin: GR111');
+select is(pg_temp.move((select al from fx), 'client_review', repeat('😀', 6), pg_temp.id('package')), '22023 note', 'a note of six emoji is under 10 characters');
+reset role;
+delete from agency_members where user_id = '88888888-8888-8888-8888-888888888888';
 -- fix round 1 (M7): a simulated proposal is test data too
 update grant_proposals set data_origin = 'simulated' where id = pg_temp.id('pl');
 set local role authenticated;
