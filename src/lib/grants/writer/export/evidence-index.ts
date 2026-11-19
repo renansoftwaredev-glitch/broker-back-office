@@ -1,11 +1,14 @@
 // Grant writer Phase 4 Task 21 (spec §14, §15.4): where each sentence's sources come from, in words. A funder's source gives its title,
 // page, link and retrieval date; a client fact "Client fact: <label>, confirmed <date>"; a brief claim its own sources; a budget line its
-// description and amount. Dates are the stored days (YYYY-MM-DD), so the words never depend on the clock or a locale. The evidence index
-// lists every cited sentence of the export with these lines; an internal draft lists them under its source markers. Pure.
+// description and amount; an item with no citation is labelled as the source view labels it ("Our analysis: …"). Dates are the stored days
+// (YYYY-MM-DD), never the clock. A budget line's amount goes through Intl's en-US currency format (formatMoney), so a rebuilt draft's bytes
+// depend on the runtime's ICU data as they depend on pako (pdf.ts) and Node's crc32 (zip.ts); en-US currency output has been stable. The
+// evidence index lists every cited sentence of the export with these lines; an internal draft lists them under its source markers. Pure.
 import { DOC_KIND_LABELS } from "@/lib/grants/documents";
 import { formatMoney } from "@/lib/money";
 import { BRIEF_SECTION_KEYS, type Citation } from "../contract/packet-v1";
 import { itemsOf } from "../contract/refs";
+import { itemKind } from "../sources";
 import type { DocBlock } from "./docx";
 import type { ExportRows } from "./manifest";
 
@@ -25,7 +28,7 @@ export function sourcesOf(rows: ExportRows): Map<string, string[]> {
   for (const f of p.client.facts) put(`fact:${f.id}`, [`Client fact: ${f.claim}, confirmed ${day(f.confirmedAt)}`]);
   for (const f of p.eligibility.findings) put(`finding:${f.id}`, [`Eligibility check: ${f.text}, checked ${day(p.eligibility.checkedAt)}`]);
   for (const r of p.requirements.rules) put(`requirement:${r.id}`, [r.citation === null ? `Funder requirement: ${r.text}` : cite(r.citation)]);
-  for (const i of itemsOf(p)) put(`item:${i.id}`, [i.citation === null ? i.text : cite(i.citation)]);
+  for (const i of itemsOf(p)) put(`item:${i.id}`, [i.citation === null ? `${itemKind(i)}: ${i.text}` : cite(i.citation)]);
   for (const a of p.awards.comparables) put(`award:${a.id}`, [`${a.title ?? "Award record"}, ${a.officialUrl}, retrieved ${day(a.retrievedAt)}`]);
   for (const e of p.guidance.examples) put(`section:${e.sectionId}`, [[headed(e.title, e.heading), e.url ?? NO_LINK].join(", ")]);
   for (const s of p.guidance.sections)

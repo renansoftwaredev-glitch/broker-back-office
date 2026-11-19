@@ -15,7 +15,7 @@ import { refsOf, namesOf, quoteLimitsOf } from "@/lib/grants/writer/contract/ref
 import { budgetBlocks } from "@/lib/grants/writer/export/budget-table";
 import { checklistBlocks, exportFormat, FUNDER_DECIDES, OPENING, SUBMISSION_LINE } from "@/lib/grants/writer/export/checklist";
 import { type DocBlock, docx } from "@/lib/grants/writer/export/docx";
-import { evidenceIndexBlocks } from "@/lib/grants/writer/export/evidence-index";
+import { evidenceIndexBlocks, sourcesOf } from "@/lib/grants/writer/export/evidence-index";
 import { bodyHashOf, integrityReport } from "@/lib/grants/writer/export/integrity";
 import { type ExportRows, type Manifest, manifestHash } from "@/lib/grants/writer/export/manifest";
 import { asciiName, buildExport, DRAFT_MARK, INTERNAL_MARK, TEST_MARK } from "@/lib/grants/writer/export/package";
@@ -111,6 +111,7 @@ const rowsOf = (input: WriterInputV1, over: Partial<ExportRows> = {}): ExportRow
   sections: sections.map((s, i) => ({ id: i + 1, title: s.title, required: s.required, limit: s.limit, currentVersionId: 10 + i + 1 })),
   versions: [1, 2, 3].map((n) => version(10 + n, n, bodies[n]!)),
   budget: { id: 3, lines: LINES },
+  currentBudgetId: 3,
   signoffs: [
     { id: 41, kind: "professional_reviewed", personName: "Pat Reviewer", personRole: "Grant professional", covers: ["budget"], recordedAt: "2026-11-18T12:00:00Z" },
     { id: 42, kind: "hand_checks_done", personName: "Sam Staff", personRole: "Staff", covers: ["plan:item:-1499"], recordedAt: "2026-11-18T12:30:00Z" },
@@ -242,6 +243,27 @@ describe("buildExport: internal drafts", () => {
     expect((await buildExport(manifestOf(rows), rows)).ok).toBe(true);
   });
 
+  // fix round 1, ruling T21-a
+  it("a draft keeps its listed failures in the result, for staff to see; a package that passes lists none", async () => {
+    const rows = withGap(fixtureRows);
+    const out = await built(manifestOf(rows), rows);
+    expect(out.listed).toEqual(integrityReport(manifestOf(rows), rows).failures);
+    expect(out.listed.map((f) => f.rule)).toEqual(["gap"]);
+    expect((await built(pkg, liveRows)).listed).toEqual([]);
+  });
+
+  it("a banned word in our own words blocks a draft (GR044): in a sentence or in a section title", async () => {
+    const body: SectionBody = { paragraphs: [{ sentences: [{ id: 1, text: "This work will win the award, guaranteed.", kind: "framing", cites: [] }] }] };
+    const cases: ExportRows[] = [
+      { ...fixtureRows, versions: fixtureRows.versions.map((v) => (v.sectionId === 1 ? version(v.id, 1, body) : v)) },
+      { ...fixtureRows, sections: fixtureRows.sections.map((s) => (s.id === 1 ? { ...s, title: "Our guaranteed result" } : s)) },
+    ];
+    for (const rows of cases) {
+      expect(integrityReport(manifestOf(rows), rows).ok).toBe(false);
+      expect(await buildExport(manifestOf(rows), rows)).toMatchObject({ ok: false, code: "GR044", failures: [expect.objectContaining({ rule: "banned_word", sectionId: 1 })] });
+    }
+  });
+
   it("the same manifest and rows give the same bytes and contentHash twice, in both formats", async () => {
     for (const format of ["docx", "pdf"] as const) {
       const [a, b] = [await built(manifestOf(fixtureRows, { format }), fixtureRows), await built(manifestOf(fixtureRows, { format }), fixtureRows)];
@@ -277,7 +299,7 @@ describe("integrityReport", () => {
     const report = integrityReport(pkg, rows);
     expect(report.failures).toEqual([expect.objectContaining({ rule: "number_untraced", sectionId: 2, sentenceId: 1 })]);
     // without the budget the budget-line cite is a source of nothing, so the sentence has no source and its amount traces to nothing
-    const noBudget = integrityReport({ ...pkg, budgetId: null }, { ...liveRows, budget: null });
+    const noBudget = integrityReport({ ...pkg, budgetId: null }, { ...liveRows, budget: null, currentBudgetId: null });
     expect(noBudget.failures.map((f) => [f.rule, f.sectionId, f.sentenceId])).toEqual([["cite_unknown", 3, 1], ["cite_missing", 3, 1], ["number_untraced", 3, 1]]);
   });
 
@@ -285,6 +307,19 @@ describe("integrityReport", () => {
     const flag = { sentenceId: 2, rule: "source_changed" as const, detail: "The source changed." };
     const rows = { ...liveRows, versions: liveRows.versions.map((v) => (v.sectionId === 1 ? { ...v, flags: [flag, flag] } : v)) };
     expect(integrityReport(pkg, rows).failures).toEqual([{ rule: "source_changed", sectionId: 1, sentenceId: 2, detail: "The source changed." }]);
+  });
+
+  // fix round 1, I2
+  it("budget_not_current: the manifest's budget is not the proposal's current one, or names none while one is current", () => {
+    const old = { ...liveRows, currentBudgetId: 4 };
+    expect(rules(integrityReport(pkg, old))).toEqual(["budget_not_current"]);
+    const left = { ...liveRows, budget: null, versions: liveRows.versions.filter((v) => v.sectionId !== 3),
+      sections: liveRows.sections.map((s) => (s.id === 3 ? { ...s, required: false, currentVersionId: null } : s)) };
+    const m = { ...pkg, budgetId: null, versionIds: left.versions.map((v) => v.id) };
+    expect(rules(integrityReport(m, left))).toEqual(["budget_not_current"]);
+    expect(rules(integrityReport(m, { ...left, currentBudgetId: null }))).toEqual([]);
+    const draft = { ...fixtureRows, currentBudgetId: 4 };
+    expect(integrityReport(manifestOf(draft), draft)).toMatchObject({ ok: true, failures: [expect.objectContaining({ rule: "budget_not_current" })] });
   });
 
   it("refuses a package and lists for a draft: research not current, a version not the section's current one or on other research, a required section with no text, a limit breach", () => {
@@ -319,8 +354,9 @@ describe("integrityReport", () => {
       const rows = { ...fixtureRows, ...r };
       const report = integrityReport(manifestOf(rows, m), rows);
       expect(report.ok, rule).toBe(false);
-      // other research than the versions' also puts each version on other research (listed, not blocking)
-      expect(rules(report), rule).toEqual(rule === "input_mismatch" ? [rule, "version_other_input", "version_other_input", "version_other_input"] : [rule]);
+      // other research than the versions' also puts each version on other research, and another budget is not the current one (both listed)
+      const also: Record<string, string[]> = { input_mismatch: ["version_other_input", "version_other_input", "version_other_input"], budget_mismatch: ["budget_not_current"] };
+      expect(rules(report), rule).toEqual([rule, ...(also[rule] ?? [])]);
       expect(await buildExport(manifestOf(rows, m), rows), rule).toMatchObject({ ok: false, code });
     }
   });
@@ -380,6 +416,44 @@ describe("checklistBlocks", () => {
     expect(texts(checklistBlocks(nsf, fixtureRows))).not.toContain("disclosure of AI use");
   });
 
+  // fix round 1, M6: the encouraged rule
+  it("for disclosure_encouraged, gives the funder's words the same way", () => {
+    const np = load("no-parts");
+    const all = texts(checklistBlocks(np, rowsOf(np, { sections: [], versions: [], budget: null })));
+    expect(all).toContain(`The funder encourages a disclosure of AI use: "Applicants are encouraged to say which parts of the application were drafted with software help." The wording to use: "Parts of this application were drafted with software help."`);
+  });
+
+  // fix round 1, I1 (T7 M1, P3 §7.2) and M6: a link_only quote, or one past its section's word limit, is never printed
+  it("a link_only or over-limit AI-rule quote prints the source's title and link instead of its words", () => {
+    const cs = load("cost-share-indirect");
+    const withCitation = (licenceStatus: "link_only" | "public_domain_us_gov", maxQuoteWords: number | null): WriterInputV1 => ({
+      ...cs,
+      packet: {
+        ...cs.packet,
+        aiUse: { ...cs.packet.aiUse, citation: { ...cs.packet.aiUse.citation!, licenceStatus } },
+        guidance: { ...cs.packet.guidance, sections: [...cs.packet.guidance.sections, { id: -4703, title: "Test notice: AI use", heading: null, licenceStatus, url: null,
+          retrievedAt: "2026-11-07T18:00:00+00:00", page: 9, maxQuoteWords, text: licenceStatus === "link_only" ? null : "Applicants who use software that generates text must say so." }] },
+      },
+    });
+    const withheld = `The funder requires a disclosure of AI use. Its words are in Test notice: Rural Clean Water Technology Demonstration, https://www.example.org/fixtures/cost-share-indirect/notice; read them there.`;
+    for (const [name, input] of [["link_only", withCitation("link_only", 0)], ["over the limit", withCitation("public_domain_us_gov", 5)]] as const) {
+      const all = texts(checklistBlocks(input, rowsOf(input, { sections: [], versions: [], budget: null })));
+      expect(all, name).toContain(withheld);
+      expect(all, name).not.toContain("must say so in the Project Narrative");
+    }
+    // within the limit the words print whole
+    const within = withCitation("public_domain_us_gov", 50);
+    expect(texts(checklistBlocks(within, rowsOf(within, { sections: [], versions: [], budget: null })))).toContain("must say so in the Project Narrative.");
+  });
+
+  // fix round 1, M3
+  it("with no stated close time the deadline keeps its day and says the time is not stated", () => {
+    const at = (over: Partial<WriterInputV1["opportunity"]>): WriterInputV1 => ({ ...nsf, opportunity: { ...nsf.opportunity, closeTimeBasis: "unknown", ...over } });
+    expect(texts(checklistBlocks(at({}), fixtureRows))).toContain(`Deadline: March 4, 2027, time not stated. The source says: "March 4, 2027, 5:00 p.m. Eastern Time"`);
+    expect(texts(checklistBlocks(at({ closeDateText: null }), fixtureRows))).toContain("Deadline: Mar 4, 2027, time not stated.");
+    expect(texts(checklistBlocks(at({ closeDateText: null, closeAt: null }), fixtureRows))).toContain("Deadline: no closing date stated.");
+  });
+
   it("ruling T20-c: a funder format inside the bounds sets the PDF format; any other value falls back to the default and is a hand check", () => {
     const withFormats = (items: { number: number | null; unit: string | null; name: string | null; text: string }[]): WriterInputV1 => ({
       ...nsf,
@@ -388,12 +462,23 @@ describe("checklistBlocks", () => {
         value: { kind: "format" as const, number: v.number, unit: v.unit, name: v.name, doc_kind: null }, citation: null, awardIds: [], buildsOn: [],
       }))] } },
     });
+    // ruling T21-c: every format rule, applied or not, is a hand check that says what each file uses
+    const uses = (pt: number, inch: string) => `The narrative uses ${pt} pt type with ${inch}-inch margins: Times New Roman in narrative.docx, Times Roman in narrative.pdf. ` +
+      "The budget files use 12 pt type with 1-inch margins, with Helvetica in the PDF tables.";
+    const applied = (text: string, pt: number, inch: string) => `Check by hand that the files follow this format rule of the funder: "${text}" ${uses(pt, inch)}`;
+    const notApplied = (text: string, pt: number, inch: string) =>
+      `Check by hand that the files follow this format rule of the funder, which the files do not apply: "${text}" ${uses(pt, inch)}`;
     expect(exportFormat(nsf)).toEqual({ format: { fontSizePt: 12, marginPt: 72 }, handChecks: [] });
     expect(exportFormat(withFormats([
       { number: 11, unit: "points", name: "Font size", text: "Use 11 point type or larger." },
       { number: 0.5, unit: "inch", name: "Margins", text: "Margins of at least one-half inch." },
-    ]))).toEqual({ format: { fontSizePt: 11, marginPt: 36 }, handChecks: [] });
-    expect(exportFormat(withFormats([{ number: 54, unit: "pt", name: "Page margins", text: "Margins of 54 pt." }])).format).toEqual({ fontSizePt: 12, marginPt: 54 });
+    ]))).toEqual({ format: { fontSizePt: 11, marginPt: 36 }, handChecks: [
+      { key: "format:item:-9000", words: applied("Use 11 point type or larger.", 11, "0.5") },
+      { key: "format:item:-9001", words: applied("Margins of at least one-half inch.", 11, "0.5") },
+    ] });
+    expect(exportFormat(withFormats([{ number: 54, unit: "pt", name: "Page margins", text: "Margins of 54 pt." }]))).toEqual({
+      format: { fontSizePt: 12, marginPt: 54 }, handChecks: [{ key: "format:item:-9000", words: applied("Margins of 54 pt.", 12, "0.75") }],
+    });
     const odd: [string, { number: number | null; unit: string | null; name: string | null; text: string }][] = [
       ["type too small", { number: 5, unit: "pt", name: "Font size", text: "Use 5 point type." }],
       ["type too large", { number: 40, unit: "pt", name: "Font size", text: "Use 40 point type." }],
@@ -408,14 +493,33 @@ describe("checklistBlocks", () => {
       const input = withFormats([item]);
       const out = exportFormat(input);
       expect(out.format, name).toEqual({ fontSizePt: 12, marginPt: 72 });
-      expect(out.handChecks, name).toEqual([{ key: "format:item:-9000", words: `Check by hand that the files follow this format rule of the funder: "${item.text}"` }]);
-      expect(texts(checklistBlocks(input, rowsOf(input))), name).toContain(`To check: Check by hand that the files follow this format rule of the funder: "${item.text}"`);
+      expect(out.handChecks, name).toEqual([{ key: "format:item:-9000", words: notApplied(item.text, 12, "1") }]);
+      expect(texts(checklistBlocks(input, rowsOf(input))), name).toContain(`To check: ${notApplied(item.text, 12, "1")}`);
     }
     // a second rule for the same setting is a hand check too, never a silent choice
     expect(exportFormat(withFormats([
       { number: 11, unit: "pt", name: "Font size", text: "Use 11 point type." },
       { number: 10, unit: "pt", name: "Font size", text: "Tables may use 10 point type." },
-    ]))).toEqual({ format: { fontSizePt: 11, marginPt: 72 }, handChecks: [{ key: "format:item:-9001", words: `Check by hand that the files follow this format rule of the funder: "Tables may use 10 point type."` }] });
+    ]))).toEqual({ format: { fontSizePt: 11, marginPt: 72 }, handChecks: [
+      { key: "format:item:-9000", words: applied("Use 11 point type.", 11, "1") },
+      { key: "format:item:-9001", words: notApplied("Tables may use 10 point type.", 11, "1") },
+    ] });
+  });
+
+  // ruling T21-c: the narrative DOCX takes the same format as the narrative PDF; the budget DOCX keeps the default
+  it("the package's narrative.docx uses the funder's format, budget.docx the default", async () => {
+    const input = liveCopy({
+      ...nsf,
+      packet: { ...nsf.packet, requirements: { ...nsf.packet.requirements, submission: [...nsf.packet.requirements.submission, {
+        id: -9000, part: "submission_rule", claim_type: "official_requirement", text: "Use 11 point type.", value: { kind: "format", number: 11, unit: "pt", name: "Font size", doc_kind: null },
+        citation: null, awardIds: [], buildsOn: [],
+      }] } },
+    });
+    const rows = rowsOf(input);
+    const files = await filesOf((await built(manifestOf(rows, { purpose: "client_package", format: "zip" }), rows)).bytes);
+    const styles = async (name: string) => decoder.decode((await filesOf(files.get(name)!)).get("word/styles.xml"));
+    expect(await styles("narrative.docx")).toContain(`<w:sz w:val="22"/>`);
+    expect(await styles("budget.docx")).toContain(`<w:sz w:val="24"/>`);
   });
 
   it("a page limit gives its count from our PDF and a hand check on the funder's own form", () => {
@@ -430,6 +534,11 @@ describe("checklistBlocks", () => {
     // the proposal's list may already hold the export's own check: one line per key
     const again = { ...rows, handChecks: [...rows.handChecks, { key: `pages:${paged.id}`, words: "Check the page count." }] };
     expect(texts(checklistBlocks(nih, again)).match(/Check the page count/g)).toHaveLength(1);
+    // fix round 1, M6: a page-limited section with no text yet still carries its hand check (and no count)
+    const empty = { ...rows, versions: [] };
+    const none = texts(checklistBlocks(nih, empty));
+    expect(none).toContain(`To check: Check the page count of "${paged.title}" in the funder's own form. The funder's limit is 6 pages.`);
+    expect(none).not.toContain(`${paged.title}: the funder's limit`);
   });
 });
 
@@ -481,6 +590,13 @@ describe("buildExport: the client package", () => {
     expect(all).not.toContain("This summary describes the work."); // a sentence with no cite has no entry
   });
 
+  // fix round 1, M4: an item with no citation is labelled as the source view labels it, never as a bare funder text
+  it("an item with no citation is labelled Our analysis or by its part", () => {
+    const sources = sourcesOf(liveRows);
+    expect(sources.get("item:-1415")).toEqual(["Our analysis: The priority on water and soil monitoring suggests leading with the field sensor use."]);
+    expect(sources.get("item:-1416")?.[0]).toMatch(/^Award pattern: In the 3 award records retrieved/);
+  });
+
   it("the budget table has its fixed columns, the totals and each line's justification", () => {
     const blocks = budgetBlocks(liveRows);
     const [lines, totals] = blocks.filter((b): b is Extract<DocBlock, { kind: "table" }> => b.kind === "table");
@@ -500,20 +616,22 @@ describe("buildExport: the client package", () => {
     expect(Buffer.from(b.bytes).equals(Buffer.from(a.bytes))).toBe(true);
   });
 
-  it("a page limit over our PDF's count blocks the package (GR111, limit)", async () => {
+  it("a page limit over our PDF's count blocks the package: GR104 when that is all (ruling T21-d), GR111 with any other failure", async () => {
     const nih = liveCopy(load("nih-review-only"));
     const skeleton = buildSkeleton(nih).sections;
     const paged = skeleton.findIndex((s) => s.limit?.kind === "pages");
     const long: SectionBody = { paragraphs: Array.from({ length: 150 }, (_, p) => ({ sentences: [{ id: p + 1, text: "This part of the strategy describes the work and the way the team will carry it out across the project, step by step and season by season, in plain words for the reviewer.", kind: "framing" as const, cites: [] }] })) };
     const rows = rowsOf(nih, {
       sections: skeleton.map((s, i) => ({ id: i + 1, title: s.title, required: i === paged, limit: s.limit, currentVersionId: i === paged ? 50 : null })),
-      versions: [version(50, paged + 1, long)], budget: null, signoffs: [],
+      versions: [version(50, paged + 1, long)], budget: null, currentBudgetId: null, signoffs: [],
     });
     const m = manifestOf(rows, { purpose: "client_package", format: "zip" });
     expect(integrityReport(m, rows)).toEqual({ ok: true, failures: [] }); // the sync report does not count pages
     const out = await buildExport(m, rows);
-    expect(out).toMatchObject({ ok: false, code: "GR111" });
+    expect(out).toMatchObject({ ok: false, code: "GR104" });
     expect(out.ok ? [] : out.failures).toEqual([expect.objectContaining({ rule: "limit", sectionId: paged + 1 })]);
+    const stale = { ...rows, inputCurrent: false };
+    expect(await buildExport(m, stale)).toMatchObject({ ok: false, code: "GR111", failures: [expect.objectContaining({ rule: "input_stale" }), expect.objectContaining({ rule: "limit" })] });
   });
 });
 

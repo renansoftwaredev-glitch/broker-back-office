@@ -1,12 +1,14 @@
 // Grant writer Phase 4 Task 21 (spec §14 layer 3; rulings T17-b, T14-a): the check before every export, over the rows its manifest names.
 // The manifest and the rows agree (input, budget, sign-offs, data origin, renderer, each version one of the plan's sections), every stored
 // body still has its stored hash (the renderer reads stored versions only), and the applicant's legal name is confirmed (contract §3); then
-// the research is current, each included version is its section's current one on the manifest's research, every required section has text,
+// the research is current, the manifest's budget is the proposal's current one (none only when it has none), each included version is its
+// section's current one on the manifest's research, every required section has text,
 // and the staff-mode checkDraft re-run over every included version (review_suggestion versions too, with the current budget's lines, as the
 // editor runs it) plus the version's stored flags, the gaps, the limits and banned words in titles; for a PDF or a package, every character
 // the standard fonts print. A client package passes only with no failure. An internal draft is refused only when it could not show the
-// stored text faithfully (BLOCKING_DRAFTS); everything else is listed for staff, as spec §14 lists flags, gaps and limits. Page limits are
-// measured on the PDF, so buildExport adds them. Pure.
+// stored text faithfully or our words hold a banned word (BLOCKING_DRAFTS, ruling T21-a); everything else is listed for staff, as spec §14
+// lists flags, gaps and limits, and buildExport hands the list back with the file. Page limits are measured on the PDF, so buildExport adds
+// them. Pure.
 import { canonicalJson } from "@/lib/grants/research/cache-key";
 import { sha256Hex } from "@/lib/grants/research/split";
 import { budgetCheckOf } from "../budget/reconcile";
@@ -27,10 +29,11 @@ export type IntegrityFailure = { rule: string; sectionId?: number; sentenceId?: 
 /** The twin of grant_section_versions.body_hash: sha-256 of the body's canonical JSON (private.grant_json_canonical). */
 export const bodyHashOf = (body: SectionBody): string => sha256Hex(canonicalJson(body));
 
-/** What an internal draft cannot be made with: the rows are not the manifest's, or the text is not the stored text, or a PDF cannot print it. */
+/** What an internal draft cannot be made with (ruling T21-a): the rows are not the manifest's, the text is not the stored text, a PDF cannot
+ *  print it, or our own words hold a banned word (spec §15.5); a funder's quoted words are not ours (T21-b). */
 export const BLOCKING_DRAFTS: ReadonlySet<string> = new Set([
   "renderer", "proposal_mismatch", "input_mismatch", "budget_mismatch", "signoff_mismatch", "origin_mismatch", "version_unknown", "text_changed",
-  "applicant_unknown", "unprintable",
+  "applicant_unknown", "unprintable", "banned_word",
 ]);
 
 /** "→ (U+2192), 中 (U+4E2D)": each character with its code point (ruling T20-b). */
@@ -47,6 +50,8 @@ export function integrityReport(m: Manifest, rows: ExportRows): { ok: boolean; f
   if (m.proposalId !== rows.proposalId) add("proposal_mismatch", "The export is not of this proposal.");
   if (m.inputId !== rows.inputId) add("input_mismatch", "The export names other research than the proposal's.");
   if (m.budgetId !== (rows.budget?.id ?? null)) add("budget_mismatch", "The export names another budget than the one loaded for it.");
+  if (m.budgetId !== rows.currentBudgetId)
+    add("budget_not_current", m.budgetId === null ? "The export holds no budget, and the proposal has one." : "The export holds a budget that is not the proposal's current one.");
   const signed = new Set(rows.signoffs.map((s) => s.id));
   if (m.signoffIds.some((id) => !signed.has(id)) || rows.signoffs.some((s) => !m.signoffIds.includes(s.id)))
     add("signoff_mismatch", "The sign-offs the export names are not the ones loaded for it.");

@@ -46,6 +46,7 @@ export type ExportRows = {
   sections: ExportSection[]; // the plan, in order
   versions: ExportVersion[]; // the versions the manifest names, as stored
   budget: { id: number; lines: ExportBudgetLine[] } | null; // the manifest's budget, its lines in order
+  currentBudgetId: number | null; // the proposal's current budget (grant_budgets.current), whatever the manifest names
   signoffs: ExportSignoff[]; // the sign-offs the manifest names
   handChecks: { key: string; words: string }[]; // the proposal's "Check by hand" items; the export adds its own (exportHandChecks)
   documents: ComplianceState["documents"]; // the workspace's documents (documentsOf), for the attachments

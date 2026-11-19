@@ -2,17 +2,22 @@
 // It opens with "What to check before you approve": every plan sentence with its section, every figure the narrative states with its
 // source, the budget totals and the AI-use disclosure in the funder's own words. Then what to check before submitting: the deadline with its
 // time and zone and the source's words, each attachment, each registration with its finding, each limit with its count, each "Check by
-// hand" item, the professional review or waiver, and the two fixed lines. exportFormat maps the funder's format rules onto the PDF: a value
-// it cannot apply becomes a hand check and the default format stands. Pure.
+// hand" item, the professional review or waiver, and the two fixed lines. exportFormat maps the funder's format rules onto the narrative
+// (PDF and DOCX): a value it cannot apply leaves the default, and every rule, applied or not, is a hand check naming what each file uses.
+// Ruling T21-b: the funder's own words (the AI rule's quote, the disclosure wording, a rule's text, source titles) are printed word for word
+// in quotation marks, credited to the funder, here and in the evidence index only (both marked "Internal: do not submit"), and are not
+// scanned for banned or vendor words, which guard our own words; the licence and quote limits still bind them (quoted(), T7 M1). Money and
+// counts go through Intl's en-US formats; the checklist is in client packages only, which are stored and never rebuilt (ruling T19-b). Pure.
 import { DOC_KIND_LABELS } from "@/lib/grants/documents";
 import { fold } from "@/lib/grants/research/split";
-import { zonedWords } from "@/lib/grants/time";
+import { dateWords, zonedParts, zonedWords } from "@/lib/grants/time";
 import { formatMoney } from "@/lib/money";
 import { sourceTotal } from "../budget/lines";
 import type { WriterInputV1 } from "../contract/packet-v1";
-import { namesOf } from "../contract/refs";
+import { namesOf, quoteLimitsOf } from "../contract/refs";
 import { counts } from "../draft/counts";
 import { readNumbers } from "../draft/numbers";
+import { quoted } from "../sources";
 import type { DocBlock } from "./docx";
 import { sourceLines, sourcesOf } from "./evidence-index";
 import type { ExportRows, ExportSection } from "./manifest";
@@ -31,14 +36,15 @@ const day = (iso: string) => iso.slice(0, 10);
 const plural = (n: number, word: string) => `${n.toLocaleString("en-US")} ${n === 1 ? word.replace(/s$/, "") : word}`;
 
 /**
- * Ruling T20-c: the PDF format the funder's format rules set. A rule sets the margin when its unit is inches or its words name a margin,
- * else the type size, in points; a missing number, a zero, an unknown unit, a value outside pdf.ts's bounds, or a second rule for a setting
- * already set leaves the default and becomes a hand check.
+ * Rulings T20-c, T21-c: the narrative's format (PDF and DOCX) the funder's format rules set. A rule sets the margin when its unit is inches
+ * or its words name a margin, else the type size, in points; a missing number, a zero, an unknown unit, a value outside pdf.ts's bounds, or
+ * a second rule for a setting already set leaves the default. Every rule is a hand check: a rule may say more than one number (a font, a
+ * side, one part), so a person checks the files against its words, told what each file uses.
  */
 export function exportFormat(input: WriterInputV1): { format: { fontSizePt: number; marginPt: number }; handChecks: HandCheck[] } {
   const format = { ...DEFAULT_FORMAT };
   const set = new Set<keyof typeof format>();
-  const handChecks: HandCheck[] = [];
+  const rules: { id: number; text: string; applied: boolean }[] = [];
   for (const r of input.packet.requirements.submission) {
     const v = r.value;
     if (v.kind !== "format") continue;
@@ -46,11 +52,21 @@ export function exportFormat(input: WriterInputV1): { format: { fontSizePt: numb
     const key = INCHES.has(unit) || /margin/i.test(`${v.name ?? ""} ${r.text}`) ? "marginPt" : "fontSizePt";
     const pt = v.number === null ? NaN : INCHES.has(unit) ? v.number * 72 : POINTS.has(unit) ? v.number : NaN;
     const [low, high] = BOUNDS[key];
-    if (pt >= low && pt <= high && !set.has(key)) {
+    const applied = pt >= low && pt <= high && !set.has(key);
+    if (applied) {
       format[key] = pt;
       set.add(key);
-    } else handChecks.push({ key: `format:item:${r.id}`, words: `Check by hand that the files follow this format rule of the funder: "${r.text}"` });
+    }
+    rules.push({ id: r.id, text: r.text, applied });
   }
+  const inches = (pt: number) => Number((pt / 72).toFixed(2));
+  const uses = `The narrative uses ${format.fontSizePt} pt type with ${inches(format.marginPt)}-inch margins: Times New Roman in narrative.docx, ` +
+    `Times Roman in narrative.pdf. The budget files use ${DEFAULT_FORMAT.fontSizePt} pt type with ${inches(DEFAULT_FORMAT.marginPt)}-inch margins, ` +
+    "with Helvetica in the PDF tables.";
+  const handChecks = rules.map(({ id, text, applied }) => ({
+    key: `format:item:${id}`,
+    words: `Check by hand that the files follow this format rule of the funder${applied ? "" : ", which the files do not apply"}: "${text}" ${uses}`,
+  }));
   return { format, handChecks };
 }
 
@@ -84,16 +100,24 @@ export function checklistBlocks(input: WriterInputV1, rows: ExportRows, pages: R
   const lines = rows.budget?.lines ?? [];
   const [request, share] = [sourceTotal(lines, "request"), sourceTotal(lines, "cost_share")];
   const ai = p.aiUse;
+  // I1 (T7 M1, P3 §7.2): the rule's words print only whole and only where the licence and the section's word limit allow; else its source
+  const c = ai.citation;
+  const words = c === null ? null : quoted(c, quoteLimitsOf(input));
+  const rule = c === null ? "." : words !== null && words === c.quote.trim() ? `: "${words}"` : `. Its words are in ${c.title}${c.url ? `, ${c.url}` : ""}; read them there.`;
   const disclosure = ai.rule === "disclosure_required" || ai.rule === "disclosure_encouraged"
-    ? [h2("AI-use disclosure"), para(`The funder ${ai.rule === "disclosure_required" ? "requires" : "encourages"} a disclosure of AI use${ai.citation ? `: "${ai.citation.quote}"` : "."}` +
+    ? [h2("AI-use disclosure"), para(`The funder ${ai.rule === "disclosure_required" ? "requires" : "encourages"} a disclosure of AI use${rule}` +
         (ai.disclosureText === null ? " The funder gives no wording for it." : ` The wording to use: "${ai.disclosureText}"`))]
     : [];
 
-  // F2: the grant record gives the time and zone, the research the funder's own words
-  const at = o.closeTimeBasis === "unknown" ? null : o.closeAt;
+  // F2: the grant record gives the time and zone, the research the funder's own words; with no stated time the day stands alone (M3)
+  const tz = o.closeTz ?? "UTC";
   const said = p.requirements.deadline.text ?? o.closeDateText;
-  const deadline = (at === null ? "Deadline: time unknown." : `Deadline: ${zonedWords(new Date(at), o.closeTz ?? "UTC")}${o.closeTz === null ? ", time zone unknown" : ` (${o.closeTz})`}.`) +
-    (said === null ? " The source gives no closing date or time." : ` The source says: "${said}"`);
+  const when = o.closeTimeBasis !== "unknown" && o.closeAt !== null
+    ? `Deadline: ${zonedWords(new Date(o.closeAt), tz)}${o.closeTz === null ? ", time zone unknown" : ` (${o.closeTz})`}.`
+    : o.closeDateText !== null ? `Deadline: ${o.closeDateText}, time not stated.`
+    : o.closeAt !== null ? `Deadline: ${dateWords(zonedParts(o.closeAt, tz).date)}, time not stated.`
+    : "Deadline: no closing date stated.";
+  const deadline = when + (said === null ? " The source gives no closing date or time." : ` The source says: "${said}"`);
 
   const attachments = p.requirements.submission.flatMap((r) => {
     const v = r.value;

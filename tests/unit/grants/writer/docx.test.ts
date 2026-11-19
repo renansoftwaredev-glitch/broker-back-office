@@ -237,6 +237,21 @@ describe("docx", () => {
     expect(createHash("sha256").update(bytes).digest("hex")).toBe("086f493bcec2f4ac1420fac4e8fc72de2fa985be3eae5924e6329235d23e8f55");
   });
 
+  // Task 21 fix round 1, ruling T21-c: an optional format sets the type size (headings scale with it), the page margins, the header's
+  // distance and the table width; the default format gives the bytes of no format
+  it("takes an optional format: type size and margins; the default format changes no byte", async () => {
+    const doc = { title: "t", watermarks: ["w"], blocks: [{ kind: "heading" as const, level: 1 as const, text: "H" }, { kind: "table" as const, header: ["A", "B"], rows: [["1", "2"]] }] };
+    const parts = await partsOf(docx({ ...doc, format: { fontSizePt: 11, marginPt: 36 } }, AT));
+    const styles = parts.get("word/styles.xml")!;
+    expect(styles).toContain(`<w:sz w:val="22"/><w:szCs w:val="22"/>`);
+    expect(styles).toContain(`<w:sz w:val="29"/>`); // heading 1 at 4/3 of the type, in half points
+    const document = parts.get("word/document.xml")!;
+    expect(document).toContain(`<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>`);
+    expect(document).toContain(`<w:tblW w:w="10800" w:type="dxa"/>`); // 8.5 inches less two half-inch margins
+    for (const [name, xml] of parts) expect(() => wellFormed(xml), name).not.toThrow();
+    expect(Buffer.from(docx({ ...doc, format: { fontSizePt: 12, marginPt: 72 } }, AT)).equals(Buffer.from(docx(doc, AT)))).toBe(true);
+  });
+
   it("refuses a table with no columns or a row whose cell count is not the header's", () => {
     const doc = (header: string[], rows: string[][]) => ({ title: "t", watermarks: [], blocks: [{ kind: "table" as const, header, rows }] });
     expect(() => docx(doc([], []), AT)).toThrow(RangeError);

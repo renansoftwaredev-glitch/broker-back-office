@@ -3,7 +3,7 @@
 // award record says it shows who was funded, not why; a brief claim lists its own sources; a ref a sentence may never cite says so. The
 // keys, labels and uses are refsOf's, so a chip and the database's refs agree. Pure.
 import { dayIn } from "@/lib/format";
-import { BRIEF_SECTION_KEYS, type Citation, type FactView, type WriterInputV1 } from "./contract/packet-v1";
+import { BRIEF_SECTION_KEYS, type Citation, type FactView, type ProfileItemView, type WriterInputV1 } from "./contract/packet-v1";
 import { itemsOf, quoteLimitsOf, refsOf, type UsableFor } from "./contract/refs";
 
 export type SourceCite = { title: string; quote: string | null; page: number | null; url: string | null; retrieved: string | null };
@@ -36,19 +36,24 @@ const AWARD = "Award records show who was funded, not why.";
 
 type Detail = Pick<SourceView, "kind" | "cites" | "confirmed" | "note">;
 
+/** Task 13 (T7 M1, P3 §7.2): a citation's quote as it may be shown: none for a link_only source, and never past its knowledge section's
+ *  word limit (`limits` is quoteLimitsOf(input)); a cut quote ends with "…". The export's checklist shares it (Task 21). */
+export function quoted(c: Citation, limits: Record<string, number | null>): string | null {
+  const words = c.quote.split(/\s+/).filter(Boolean);
+  const max = c.licenceStatus === "link_only" ? 0 : (limits[`section:${c.sectionId}`] ?? null);
+  if (words.length === 0 || max === 0) return null;
+  return max === null || words.length <= max ? c.quote.trim() : `${words.slice(0, max).join(" ")} …`;
+}
+
+/** A profile item's kind in words: our own analysis, or the part of the funder's documents it comes from. */
+export const itemKind = (i: ProfileItemView) => (i.claim_type === "reasonable_analysis" ? "Our analysis" : (PART[i.part] ?? "Funder's document"));
+
 // The views of `keys` (every ref of the input when left out), dates as days in `timeZone`. A key that is not a ref of the input has none.
 export function sourceViews(input: WriterInputV1, timeZone: string, keys?: Iterable<string>): Record<string, SourceView> {
   const p = input.packet;
   const day = (iso: string | null) => (iso === null ? null : dayIn(iso, timeZone));
-  // Task 13 (T7 M1, P3 §7.2): a link_only source shows no quote, and a quote never runs past its knowledge section's word limit
   const limits = quoteLimitsOf(input);
-  const quoted = (c: Citation) => {
-    const words = c.quote.split(/\s+/).filter(Boolean);
-    const max = c.licenceStatus === "link_only" ? 0 : (limits[`section:${c.sectionId}`] ?? null);
-    if (words.length === 0 || max === 0) return null;
-    return max === null || words.length <= max ? c.quote.trim() : `${words.slice(0, max).join(" ")} …`;
-  };
-  const cite = (c: Citation): SourceCite => ({ title: c.title, quote: quoted(c), page: c.page, url: c.url, retrieved: day(c.retrievedAt) });
+  const cite = (c: Citation): SourceCite => ({ title: c.title, quote: quoted(c, limits), page: c.page, url: c.url, retrieved: day(c.retrievedAt) });
   const details = new Map<string, Detail>();
   // first wins, as in refsOf's walk
   const put = (key: string, kind: string, cites: SourceCite[], more: Partial<Pick<Detail, "confirmed" | "note">> = {}) => {
@@ -62,7 +67,7 @@ export function sourceViews(input: WriterInputV1, timeZone: string, keys?: Itera
   }
   for (const f of p.eligibility.findings) put(`finding:${f.id}`, "Eligibility finding", [], { note: "From the eligibility check." });
   for (const r of p.requirements.rules) put(`requirement:${r.id}`, "Funder's rule", r.citation ? [cite(r.citation)] : []);
-  for (const i of items) put(`item:${i.id}`, i.claim_type === "reasonable_analysis" ? "Our analysis" : (PART[i.part] ?? "Funder's document"), i.citation ? [cite(i.citation)] : []);
+  for (const i of items) put(`item:${i.id}`, itemKind(i), i.citation ? [cite(i.citation)] : []);
   for (const s of BRIEF_SECTION_KEYS) for (const c of p.strategy.sections[s]) put(`claim:${c.id}`, "Strategy brief", c.citations.map(cite));
   for (const a of p.awards.comparables)
     put(`award:${a.id}`, "Award record", [{ title: a.title ?? "Award record", quote: null, page: null, url: a.officialUrl, retrieved: day(a.retrievedAt) }], { note: AWARD });

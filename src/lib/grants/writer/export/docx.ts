@@ -6,8 +6,9 @@
 // and a form feed become Word's w:tab, w:br and page break, which extract/docx-text.ts reads back as a tab and LFs. The title is the core
 // properties' title only. Each watermark is a paragraph of a page header part, word/header1.xml, so Word shows it on every page; with no
 // watermark the package holds the six parts of §15.2 and word/settings.xml (compatibility mode 15, so Word opens it as a current document).
-// Two adjacent tables get an empty paragraph between them, or Word merges them. US Letter, 1-inch margins, Times New Roman 12 pt, single
-// spacing (§15.3's default). Same input and date, same bytes. Pure.
+// Two adjacent tables get an empty paragraph between them, or Word merges them. US Letter, Times New Roman, single spacing; 12 pt type and
+// 1-inch margins (§15.3's default) unless a format is given (Task 21, ruling T21-c: the funder's format, as the PDF takes it), with the
+// headings at 4/3 and 7/6 of the type as in the PDF. Same input and date, same bytes. Pure.
 import { zip } from "./zip";
 
 export type DocBlock =
@@ -18,7 +19,7 @@ export type DocBlock =
 const XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`;
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const TEXT_WIDTH = 9_360; // twips: 8.5 inches less two 1-inch margins
+const PAGE_WIDTH = 12_240; // twips: 8.5 inches
 
 // XML 1.0's Char production leaves these out, but VT and FF, which run() writes as breaks; with the u flag a surrogate pair is one
 // character and only a lone half is \p{Cs}. DEL and the C1 controls (U+007F to U+009F) never belong in a grant document either (ruling
@@ -43,10 +44,10 @@ const run = (text: string, props = "") =>
 const paragraph = (text: string, { style, props }: { style?: "Heading1" | "Heading2"; props?: string } = {}) =>
   `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${run(text, props)}</w:p>`;
 
-/** A grid of equal columns, the header row bold and repeated on each page. Every row has the header's cell count. */
-function table({ header, rows }: Extract<DocBlock, { kind: "table" }>) {
+/** A grid of equal columns across the text width, the header row bold and repeated on each page. Every row has the header's cell count. */
+function table({ header, rows }: Extract<DocBlock, { kind: "table" }>, textWidth: number) {
   if (!header.length || rows.some((row) => row.length !== header.length)) throw new RangeError("docx_table");
-  const width = Math.floor(TEXT_WIDTH / header.length);
+  const width = Math.floor(textWidth / header.length);
   const cells = (texts: string[], props?: string) => texts.map((text) => `<w:tc>${paragraph(text, { props })}</w:tc>`).join("");
   return (
     `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${width * header.length}" w:type="dxa"/></w:tblPr>` +
@@ -57,12 +58,12 @@ function table({ header, rows }: Extract<DocBlock, { kind: "table" }>) {
   );
 }
 
-const block = (item: DocBlock) =>
+const block = (item: DocBlock, textWidth: number) =>
   item.kind === "heading"
     ? paragraph(item.text, { style: item.level === 2 ? "Heading2" : "Heading1" })
     : item.kind === "paragraph"
       ? paragraph(item.text, { props: item.highlight ? `<w:rPr><w:highlight w:val="yellow"/></w:rPr>` : "" })
-      : table(item);
+      : table(item, textWidth);
 
 const rels = (targets: [type: string, target: string][]) =>
   `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
@@ -75,13 +76,14 @@ const heading = (level: 1 | 2, halfPoints: number) =>
   `<w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="${level - 1}"/></w:pPr>` +
   `<w:rPr><w:b/><w:sz w:val="${halfPoints}"/><w:szCs w:val="${halfPoints}"/></w:rPr></w:style>`;
 const FONT = "Times New Roman";
-const STYLES =
+// sizes in half points: 24, 32 and 28 at 12 pt
+const styles = (size: number) =>
   `${XML}<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr>` +
-  `<w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:eastAsia="${FONT}" w:cs="${FONT}"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US"/>` +
+  `<w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:eastAsia="${FONT}" w:cs="${FONT}"/><w:sz w:val="${Math.round(size * 2)}"/><w:szCs w:val="${Math.round(size * 2)}"/><w:lang w:val="en-US"/>` +
   `</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
   `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>` +
-  heading(1, 32) +
-  heading(2, 28) +
+  heading(1, Math.round((size * 8) / 3)) +
+  heading(2, Math.round((size * 7) / 3)) +
   `<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/>` +
   `<w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>` +
   `<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>` +
@@ -89,9 +91,15 @@ const STYLES =
   `</w:tblBorders></w:tblPr></w:style></w:styles>`;
 const SETTINGS = `${XML}<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`;
 
-export function docx(doc: { title: string; watermarks: string[]; blocks: DocBlock[] }, createdAt: Date): Uint8Array {
+export function docx(
+  doc: { title: string; watermarks: string[]; blocks: DocBlock[]; format?: { fontSizePt: number; marginPt: number } },
+  createdAt: Date,
+): Uint8Array {
   const at = createdAt.toISOString().replace(/\.\d{3}Z$/, "Z"); // W3CDTF to the second; an invalid Date throws a RangeError here
   const header = doc.watermarks.length > 0;
+  const { fontSizePt, marginPt } = doc.format ?? { fontSizePt: 12, marginPt: 72 };
+  const margin = Math.round(marginPt * 20); // twips
+  const fromEdge = Math.min(720, Math.round(margin / 2)); // the header and footer sit inside the margin
   const parts: [name: string, xml: string][] = [
     [
       "[Content_Types].xml",
@@ -114,12 +122,12 @@ export function docx(doc: { title: string; watermarks: string[]; blocks: DocBloc
     [
       "word/document.xml",
       `${XML}<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>` +
-        doc.blocks.map((item, i) => (item.kind === "table" && doc.blocks[i - 1]?.kind === "table" ? "<w:p/>" : "") + block(item)).join("") +
+        doc.blocks.map((item, i) => (item.kind === "table" && doc.blocks[i - 1]?.kind === "table" ? "<w:p/>" : "") + block(item, PAGE_WIDTH - 2 * margin)).join("") +
         `<w:sectPr>${header ? `<w:headerReference w:type="default" r:id="rId3"/>` : ""}` +
-        `<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>` +
-        `</w:sectPr></w:body></w:document>`,
+        `<w:pgSz w:w="${PAGE_WIDTH}" w:h="15840"/><w:pgMar w:top="${margin}" w:right="${margin}" w:bottom="${margin}" w:left="${margin}" ` +
+        `w:header="${fromEdge}" w:footer="${fromEdge}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     ],
-    ["word/styles.xml", STYLES],
+    ["word/styles.xml", styles(fontSizePt)],
     ["word/settings.xml", SETTINGS],
     // rId3 is the header's, as the section's headerReference says
     [

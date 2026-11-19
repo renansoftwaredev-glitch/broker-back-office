@@ -3,10 +3,12 @@
 // sources listed at the end, a paragraph holding a gap highlighted whole. A client package is a ZIP of the narrative (DOCX and PDF, no
 // marks), the budget with its justification (DOCX and PDF), the checklist and the evidence index (PDF, each page marked "Internal: do not
 // submit") and README.txt; it is refused with GR102 on test data before anything is rendered, and with GR111 while its integrity report or
-// a page limit fails. Test data adds "TEST DATA. NOT FOR SUBMISSION." to every page and TEST-DATA- to the file's name. The narrative PDF
-// takes the funder's format (exportFormat); the other PDFs, whose tables have fixed columns, the default. Every document ends with a
-// paragraph, so a table never sits last before the DOCX's section properties. File names are ASCII, transliterated from the grant's title.
-// Same manifest and rows, same bytes. Pure.
+// a page limit fails (GR104 when page or word limits are all that fail, ruling T21-d). A draft's listed failures (ruling T21-a) come back
+// with its bytes, for staff to see. Test data adds "TEST DATA. NOT FOR SUBMISSION." to every page and TEST-DATA- to the file's name. The
+// narrative takes the funder's format in both files (exportFormat, ruling T21-c); the budget and internal files, whose tables have fixed
+// columns, the default. Every document ends with a paragraph, so a table never sits last before the DOCX's section properties. File names
+// are ASCII, transliterated from the grant's title. Same manifest and rows, same bytes, on one runtime: the bytes also rest on pako (pdf.ts),
+// Node's crc32 (zip.ts) and Intl's en-US money and number formats (formatMoney, toLocaleString), each stable so far. Pure.
 import { createHash } from "node:crypto";
 import type { Sentence, SectionBody } from "../draft/body";
 import { budgetBlocks } from "./budget-table";
@@ -25,10 +27,13 @@ const TEST_PREFIX = "TEST-DATA-";
 const NAME_MAX = 80;
 // letters NFKD does not take apart
 const LETTERS: Record<string, string> = { ß: "ss", æ: "ae", Æ: "AE", œ: "oe", Œ: "OE", ø: "o", Ø: "O", ł: "l", Ł: "L", đ: "d", Đ: "D", ð: "d", Ð: "D", þ: "th", Þ: "TH", ı: "i" };
-const DRAFT_CODES: Record<string, string> = { applicant_unknown: "GR105", unprintable: "GR116" }; // any other draft refusal: GR115
+// any other draft refusal: GR115
+const DRAFT_CODES: Record<string, string> = { applicant_unknown: "GR105", unprintable: "GR116", banned_word: "GR044" };
 
 type Refused = { ok: false; code: string; failures: IntegrityFailure[] };
-type Doc = { title: string; watermarks: string[]; blocks: DocBlock[] };
+type Built = { ok: true; fileName: string; bytes: Uint8Array; contentHash: string; listed: IntegrityFailure[] };
+type Format = { fontSizePt: number; marginPt: number };
+type Doc = { title: string; watermarks: string[]; blocks: DocBlock[]; format?: Format };
 
 /** A title as a file name: letters without their accents, other characters as hyphens, at most 80; never empty. */
 export function asciiName(title: string): string {
@@ -66,13 +71,14 @@ function narrative(rows: ExportRows, draft: boolean): DocBlock[] {
   return blocks;
 }
 
-const done = (fileName: string, bytes: Uint8Array) => ({ ok: true as const, fileName, bytes, contentHash: createHash("sha256").update(bytes).digest("hex") });
-async function printed(doc: Doc, format: { fontSizePt: number; marginPt: number }, createdAt: Date): Promise<Uint8Array | Refused> {
+const done = (fileName: string, bytes: Uint8Array, listed: IntegrityFailure[]): Built =>
+  ({ ok: true, fileName, bytes, contentHash: createHash("sha256").update(bytes).digest("hex"), listed });
+async function printed(doc: Doc, format: Format, createdAt: Date): Promise<Uint8Array | Refused> {
   const out = await pdf({ ...closed(doc), format }, createdAt);
   return out.ok ? out.bytes : { ok: false, code: "GR116", failures: [{ rule: "unprintable", detail: codePoints(out.characters) }] };
 }
 
-export async function buildExport(m: Manifest, rows: ExportRows): Promise<{ ok: true; fileName: string; bytes: Uint8Array; contentHash: string } | Refused> {
+export async function buildExport(m: Manifest, rows: ExportRows): Promise<Built | Refused> {
   const test = isTestData(m, rows);
   if (m.purpose === "client_package" && test) return { ok: false, code: "GR102", failures: [] }; // before anything is rendered
   if ((m.purpose === "client_package") !== (m.format === "zip")) throw new RangeError("export_format");
@@ -87,8 +93,8 @@ export async function buildExport(m: Manifest, rows: ExportRows): Promise<{ ok: 
     const blocking = report.failures.filter((f) => BLOCKING_DRAFTS.has(f.rule));
     if (blocking.length > 0) return { ok: false, code: DRAFT_CODES[blocking[0]!.rule] ?? "GR115", failures: blocking };
     const doc: Doc = { title: o.title, watermarks: [DRAFT_MARK, ...(test ? [TEST_MARK] : [])], blocks: narrative(rows, true) };
-    const bytes = m.format === "docx" ? docx(closed(doc), createdAt) : await printed(doc, format, createdAt);
-    return bytes instanceof Uint8Array ? done(named(`${base}-draft.${m.format}`), bytes) : bytes;
+    const bytes = m.format === "docx" ? docx({ ...closed(doc), format }, createdAt) : await printed(doc, format, createdAt);
+    return bytes instanceof Uint8Array ? done(named(`${base}-draft.${m.format}`), bytes, report.failures) : bytes;
   }
 
   // spec §15.3: a page limit is measured on the section alone, in the funder's format
@@ -103,13 +109,13 @@ export async function buildExport(m: Manifest, rows: ExportRows): Promise<{ ok: 
     if (out.pages > s.limit.value)
       failures.push({ rule: "limit", sectionId: s.id, detail: `"${s.title}" takes ${out.pages} pages in our PDF; the funder's limit is ${s.limit.value}.` });
   }
-  if (failures.length > 0) return { ok: false, code: "GR111", failures };
+  if (failures.length > 0) return { ok: false, code: failures.every((f) => f.rule === "limit") ? "GR104" : "GR111", failures };
 
   const story: Doc = { title: o.title, watermarks: [], blocks: narrative(rows, false) };
   const budget: Doc = { title: `Budget: ${o.title}`, watermarks: [], blocks: budgetBlocks(rows) };
   type Make = () => Uint8Array | Promise<Uint8Array | Refused>;
   const files: [string, Make][] = [
-    ["narrative.docx", () => docx(closed(story), createdAt)],
+    ["narrative.docx", () => docx({ ...closed(story), format }, createdAt)],
     ["narrative.pdf", () => printed(story, format, createdAt)],
     ...(rows.budget === null ? [] : [["budget.docx", () => docx(closed(budget), createdAt)], ["budget.pdf", () => printed(budget, DEFAULT_FORMAT, createdAt)]] as [string, Make][]),
     ["checklist-internal-do-not-submit.pdf",
@@ -138,5 +144,5 @@ export async function buildExport(m: Manifest, rows: ExportRows): Promise<{ ok: 
     "",
   ].join("\n");
   entries.push({ name: "README.txt", data: new TextEncoder().encode(readme) });
-  return done(named(`${base}-client-package.zip`), zip(entries, createdAt));
+  return done(named(`${base}-client-package.zip`), zip(entries, createdAt), []); // a package passes only with nothing to list
 }
