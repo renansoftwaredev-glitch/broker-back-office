@@ -1,10 +1,12 @@
-// Grant writer Phase 4 Task 19 (spec §15.2, P4-6): a minimal Office Open XML document of headings, paragraphs and tables, zipped by zip.ts.
-// Every input text is a text node: the characters XML 1.0 forbids are stripped (controls other than tab, LF and CR; U+FFFE, U+FFFF; a
-// surrogate not in a pair), CR LF and a lone CR become LF, and the five XML entities are escaped, so nothing from the input becomes markup
-// and no input reaches an attribute. A tab and a line break become Word's w:tab and w:br, which extract/docx-text.ts reads back as the same
-// characters. The title is the core properties' title only. The watermark is the text of a page header part, word/header1.xml, so Word
-// shows it on every page; without one the package holds exactly the six parts of §15.2. US Letter, 1-inch margins, Times New Roman 12 pt,
-// single spacing (§15.3's default). Same input and date, same bytes. Pure.
+// Grant writer Phase 4 Task 19 (spec §15.2, P4-6; rulings T19-c, T19-d): a minimal Office Open XML document of headings, paragraphs and
+// tables, zipped by zip.ts. Every input text is a text node: CR LF and a lone CR become LF, the characters XML 1.0 forbids are stripped
+// (controls other than tab, LF, CR, VT and FF; U+FFFE, U+FFFF; a surrogate not in a pair), and the five XML entities are escaped, so
+// nothing from the input becomes markup and no input reaches an attribute. A tab, a line break, a vertical tab (Office's soft line break)
+// and a form feed become Word's w:tab, w:br and page break, which extract/docx-text.ts reads back as a tab and LFs. The title is the core
+// properties' title only. Each watermark is a paragraph of a page header part, word/header1.xml, so Word shows it on every page; with no
+// watermark the package holds the six parts of §15.2 and word/settings.xml (compatibility mode 15, so Word opens it as a current document).
+// Two adjacent tables get an empty paragraph between them, or Word merges them. US Letter, 1-inch margins, Times New Roman 12 pt, single
+// spacing (§15.3's default). Same input and date, same bytes. Pure.
 import { zip } from "./zip";
 
 export type DocBlock =
@@ -17,17 +19,24 @@ const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const TEXT_WIDTH = 9_360; // twips: 8.5 inches less two 1-inch margins
 
-// XML 1.0's Char production leaves these out; with the u flag a surrogate pair is one character and only a lone half is \p{Cs}
-const FORBIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|\p{Cs}/gu;
+// XML 1.0's Char production leaves these out, but VT and FF, which run() writes as breaks; with the u flag a surrogate pair is one
+// character and only a lone half is \p{Cs}
+const FORBIDDEN = /[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]|\p{Cs}/gu;
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
 const clean = (text: string) => text.replace(/\r\n?/g, "\n").replace(FORBIDDEN, "");
 const escape = (text: string) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]!);
+const BREAKS = new Map([
+  ["\t", "<w:tab/>"],
+  ["\n", "<w:br/>"],
+  ["\v", "<w:br/>"],
+  ["\f", `<w:br w:type="page"/>`],
+]);
 
-/** One run of the text: w:t pieces, with each tab and line break as Word's own element. */
+/** One run of the text: w:t pieces, with each tab and break as Word's own element. */
 const run = (text: string, props = "") =>
   `<w:r>${props}${clean(text)
-    .split(/([\t\n])/)
-    .map((piece) => (piece === "\t" ? "<w:tab/>" : piece === "\n" ? "<w:br/>" : piece && `<w:t xml:space="preserve">${escape(piece)}</w:t>`))
+    .split(/([\t\n\v\f])/)
+    .map((piece) => BREAKS.get(piece) ?? (piece && `<w:t xml:space="preserve">${escape(piece)}</w:t>`))
     .join("")}</w:r>`;
 const paragraph = (text: string, { style, props }: { style?: "Heading1" | "Heading2"; props?: string } = {}) =>
   `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${run(text, props)}</w:p>`;
@@ -76,11 +85,11 @@ const STYLES =
   `<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>` +
   ["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join("") +
   `</w:tblBorders></w:tblPr></w:style></w:styles>`;
+const SETTINGS = `${XML}<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`;
 
-export function docx(doc: { title: string; watermark: string | null; blocks: DocBlock[] }, createdAt: Date): Uint8Array {
+export function docx(doc: { title: string; watermarks: string[]; blocks: DocBlock[] }, createdAt: Date): Uint8Array {
   const at = createdAt.toISOString().replace(/\.\d{3}Z$/, "Z"); // W3CDTF to the second; an invalid Date throws a RangeError here
-  const watermark = doc.watermark;
-  const header = watermark !== null;
+  const header = doc.watermarks.length > 0;
   const parts: [name: string, xml: string][] = [
     [
       "[Content_Types].xml",
@@ -88,6 +97,7 @@ export function docx(doc: { title: string; watermark: string | null; blocks: Doc
         `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>` +
         override("/word/document.xml", "officedocument.wordprocessingml.document.main+xml") +
         override("/word/styles.xml", "officedocument.wordprocessingml.styles+xml") +
+        override("/word/settings.xml", "officedocument.wordprocessingml.settings+xml") +
         (header ? override("/word/header1.xml", "officedocument.wordprocessingml.header+xml") : "") +
         override("/docProps/core.xml", "package.core-properties+xml") +
         `</Types>`,
@@ -101,25 +111,32 @@ export function docx(doc: { title: string; watermark: string | null; blocks: Doc
     ],
     [
       "word/document.xml",
-      `${XML}<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>${doc.blocks.map(block).join("")}<w:sectPr>` +
-        (header ? `<w:headerReference w:type="default" r:id="rId2"/>` : "") +
+      `${XML}<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>` +
+        doc.blocks.map((item, i) => (item.kind === "table" && doc.blocks[i - 1]?.kind === "table" ? "<w:p/>" : "") + block(item)).join("") +
+        `<w:sectPr>${header ? `<w:headerReference w:type="default" r:id="rId3"/>` : ""}` +
         `<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>` +
         `</w:sectPr></w:body></w:document>`,
     ],
     ["word/styles.xml", STYLES],
-    // rId2 is the header's, as the section's headerReference says
-    ["word/_rels/document.xml.rels", rels([[`${R}/styles`, "styles.xml"], ...(header ? [[`${R}/header`, "header1.xml"] as [string, string]] : [])])],
+    ["word/settings.xml", SETTINGS],
+    // rId3 is the header's, as the section's headerReference says
+    [
+      "word/_rels/document.xml.rels",
+      rels([[`${R}/styles`, "styles.xml"], [`${R}/settings`, "settings.xml"], ...(header ? [[`${R}/header`, "header1.xml"] as [string, string]] : [])]),
+    ],
     [
       "docProps/core.xml",
       `${XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" ` +
-        `xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${escape(clean(doc.title))}</dc:title>` +
+        `xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${escape(clean(doc.title).replace(/[\v\f]/g, "\n"))}</dc:title>` +
         `<dcterms:created xsi:type="dcterms:W3CDTF">${at}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${at}</dcterms:modified></cp:coreProperties>`,
     ],
   ];
-  if (watermark !== null)
+  if (header)
     parts.push([
       "word/header1.xml",
-      `${XML}<w:hdr xmlns:w="${W}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${run(watermark, `<w:rPr><w:b/><w:color w:val="C00000"/></w:rPr>`)}</w:p></w:hdr>`,
+      `${XML}<w:hdr xmlns:w="${W}">` +
+        doc.watermarks.map((mark) => `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${run(mark, `<w:rPr><w:b/><w:color w:val="C00000"/></w:rPr>`)}</w:p>`).join("") +
+        `</w:hdr>`,
     ]);
   const encoder = new TextEncoder();
   return zip(

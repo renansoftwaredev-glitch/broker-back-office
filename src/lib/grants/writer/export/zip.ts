@@ -1,8 +1,9 @@
-// Grant writer Phase 4 Task 19 (spec §15.2, P4-6): the ZIP writer for the DOCX parts and the client package, on node:zlib alone. Each entry
-// is DEFLATE (deflateRawSync) with its CRC from zlib.crc32, and every entry carries the time given, read in UTC, so the same entries and time
-// give the same bytes on any machine. A name is printable ASCII (no UTF-8 flag needed) and a path yauzl's strict reading takes as it is.
+// Grant writer Phase 4 Task 19 (spec §15.2, P4-6; ruling T19-a): the ZIP writer for the DOCX parts and the client package. Each entry is
+// stored as it is (method 0), never compressed: a download rebuilds the bytes and compares their hash (GR115), and a compressor's output can
+// change with the Node build. Its CRC comes from zlib.crc32, and every entry carries the time given, read in UTC, so the same entries and
+// time give the same bytes on any machine. A name is printable ASCII (no UTF-8 flag needed) and a path yauzl's strict reading takes as it is.
 // ZIP32 only: Buffer's writes throw a RangeError for a size, offset or count past its field. Errors carry codes, never a name. Pure.
-import { crc32, deflateRawSync } from "node:zlib";
+import { crc32 } from "node:zlib";
 
 /** The MS-DOS time and date fields; a zip cannot hold a time before 1980 or after 2107. */
 function dosTime(at: Date): [time: number, date: number] {
@@ -21,21 +22,19 @@ function checkName(name: string, seen: Set<string>) {
 export function zip(entries: { name: string; data: Uint8Array }[], mtime: Date): Uint8Array {
   const [time, date] = dosTime(mtime);
   const seen = new Set<string>();
-  const files: Buffer[] = [];
+  const files: Uint8Array[] = [];
   const directory: Buffer[] = [];
   let offset = 0;
   for (const { name, data } of entries) {
     checkName(name, seen);
     const nameBytes = Buffer.from(name, "latin1");
-    const packed = deflateRawSync(data);
     // the 26 bytes a local header and its central directory record share, from "version needed" to the extra field's length (0)
     const shared = Buffer.alloc(26);
-    shared.writeUInt16LE(20, 0); // version needed: 2.0, for DEFLATE
-    shared.writeUInt16LE(8, 4); // DEFLATE; the flags before it stay 0
+    shared.writeUInt16LE(10, 0); // version needed: 1.0, for a stored entry; the flags and method 0 (stored) after it stay 0
     shared.writeUInt16LE(time, 6);
     shared.writeUInt16LE(date, 8);
     shared.writeUInt32LE(crc32(data), 10);
-    shared.writeUInt32LE(packed.length, 14);
+    shared.writeUInt32LE(data.length, 14); // stored: the size in the zip is the size itself
     shared.writeUInt32LE(data.length, 18);
     shared.writeUInt16LE(nameBytes.length, 22);
     const local = Buffer.alloc(30);
@@ -46,9 +45,9 @@ export function zip(entries: { name: string; data: Uint8Array }[], mtime: Date):
     central.writeUInt16LE(20, 4); // made by: MS-DOS, 2.0; comment, disk and attributes stay 0
     shared.copy(central, 6);
     central.writeUInt32LE(offset, 42);
-    files.push(local, nameBytes, packed);
+    files.push(local, nameBytes, data);
     directory.push(central, nameBytes);
-    offset += local.length + nameBytes.length + packed.length;
+    offset += local.length + nameBytes.length + data.length;
   }
   const listing = Buffer.concat(directory);
   const end = Buffer.alloc(22);
