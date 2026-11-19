@@ -379,34 +379,45 @@ export async function loadJudgementsWaiting(supabase: Supabase, clientId: number
 
 // ---------------------------------------------------------------- Task 22: the requirement review and the Review page
 
-export type StaffRule = {
+// A rule the agency's owners and admins decide: one staff wrote, or one drafted from approved funder research (origin document_extract, Task
+// 25), which carries its statement's document title and page (Task 26b) and, after a newer approval, the note "The funder research changed".
+export type AgencyRule = {
   id: number; kind: string; rule: unknown; requirement_text: string; citation_url: string; citation_section: string | null; severity: string;
-  review_state: string; review_note: string | null; approved_hash: string | null;
+  origin: string; review_state: string; review_note: string | null; approved_hash: string | null; drafted: { title: string | null; page: number | null } | null;
 };
-const STAFF_RULE_COLUMNS = "id, kind, rule, requirement_text, citation_url, citation_section, severity, review_state, review_note, approved_hash";
+const AGENCY_RULE_ORIGINS = ["staff", "document_extract"];
+const STATEMENT =
+  "statement:grant_profile_items!grant_requirements_profile_item_id_fkey(page, section:grant_knowledge_sections!grant_profile_items_section_id_fkey(item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title)))";
+const AGENCY_RULE_COLUMNS = `id, kind, rule, requirement_text, citation_url, citation_section, severity, origin, review_state, review_note, approved_hash, ${STATEMENT}` as const;
+type Statement = { page: number | null; section: { item: { title: string } | { title: string }[] | null } | { item: { title: string } | { title: string }[] | null }[] | null };
+// a rule row as AGENCY_RULE_COLUMNS reads it, with a drafted rule's document title and page
+const agencyRule = <Q extends Omit<AgencyRule, "drafted"> & { statement: Statement | Statement[] | null }>({ statement, ...q }: Q) => {
+  const s = one(statement);
+  return { ...q, drafted: q.origin === "document_extract" ? { title: one(one(s?.section)?.item)?.title ?? null, page: s?.page ?? null } : null };
+};
 
-// A grant's requirement review page (spec §9.8): the grant as its page reads it, every staff rule of the agency on it (rejected ones too,
-// with the note their author reads: ruling T22-a), and the agency's review of its current version in full. Null as loadGrant.
+// A grant's requirement review page (spec §9.8): the grant as its page reads it, every staff and drafted rule of the agency on it (rejected
+// ones too, with the note their author reads: ruling T22-a), and the agency's review of its current version in full. Null as loadGrant.
 export async function loadRequirementReview(supabase: Supabase, opportunityId: number, scope: { agencyId: number; clientId: number }) {
   const grant = await loadGrant(supabase, opportunityId, scope);
   if (!grant) return null;
   const [rules, review] = await Promise.all([
     allRows(
       (from, to) =>
-        supabase.from("grant_requirements").select(STAFF_RULE_COLUMNS).eq("opportunity_id", grant.record.id).eq("owner_agency_id", scope.agencyId).eq("origin", "staff")
-          .order("id").range(from, to),
-      "load the grant's staff rules",
+        supabase.from("grant_requirements").select(AGENCY_RULE_COLUMNS).eq("opportunity_id", grant.record.id).eq("owner_agency_id", scope.agencyId)
+          .in("origin", AGENCY_RULE_ORIGINS).order("id").range(from, to),
+      "load the grant's staff and drafted rules",
     ),
     supabase.from("grant_requirement_reviews")
       .select("id, sources_read, missing_sources, no_requirement, outcome, outcome_note, deadline_at, deadline_tz, deadline_citation, reviewed_at, approved_at")
       .eq("opportunity_id", grant.record.id).eq("owner_agency_id", scope.agencyId).eq("content_hash", grant.record.content_hash).maybeSingle()
       .then((r) => row(r, "load the grant's requirement review")),
   ]);
-  return { ...grant, rules: rules as StaffRule[], fullReview: review };
+  return { ...grant, rules: rules.map(agencyRule), fullReview: review };
 }
 
 // The Review page (spec §10; rulings T12-d, T13-l): what waits for the agency's owners and admins, as grant_review_counts counts it: staff-
-// entered grants waiting for review, staff rules waiting for a decision (pending, or approved for an older version of their grant), the
+// entered grants waiting for review, staff and drafted rules waiting for a decision (pending, or approved for an older version of their grant), the
 // requirement reviews of a grant's current version waiting for approval (neither of a rejected staff grant), staff-entered grants past their re-check, and the client's
 // documents due for disposal (loadDueForDisposal exactly), and the staff judgements waiting for confirmation (fix round 1, M-1).
 export async function loadReviewQueue(supabase: Supabase, agencyId: number, clientId: number, now = new Date()) {
@@ -426,8 +437,8 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     // shortcut: approved rules are read to find those approved for an older version; past a few thousand, compare the versions in SQL
     allRows(
       (from, to) =>
-        supabase.from("grant_requirements").select(`${STAFF_RULE_COLUMNS}, opportunity_id, grant_opportunities(title, content_hash, review_state, data_origin)`).eq("owner_agency_id", agencyId)
-          .eq("origin", "staff").in("review_state", ["pending", "approved"]).order("id").range(from, to),
+        supabase.from("grant_requirements").select(`${AGENCY_RULE_COLUMNS}, opportunity_id, grant_opportunities(title, content_hash, review_state, data_origin)`).eq("owner_agency_id", agencyId)
+          .in("origin", AGENCY_RULE_ORIGINS).in("review_state", ["pending", "approved"]).order("id").range(from, to),
       "load the rules waiting for a decision",
     ),
     allRows(
@@ -454,7 +465,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);
       // a rejected staff grant's rules wait for nothing (fix round 1, Minor 8)
-      return grant && grant.review_state !== "rejected" && (q.review_state === "pending" || q.approved_hash !== grant.content_hash) ? [{ ...(q as StaffRule), opportunity_id: q.opportunity_id, title: grant.title, data_origin: grant.data_origin }] : [];
+      return grant && grant.review_state !== "rejected" && (q.review_state === "pending" || q.approved_hash !== grant.content_hash) ? [{ ...agencyRule(q), title: grant.title, data_origin: grant.data_origin }] : [];
     }),
     reviews: reviews.flatMap((r) => {
       const grant = one(r.grant_opportunities);

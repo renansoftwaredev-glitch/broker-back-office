@@ -3,14 +3,16 @@ import { after } from "next/server";
 import { cache } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
-import { type Deadline, type ExtraItem, RequirementEditor, type ReviewItem, ReviewQueue, type RuleItem, RuleQueue, type SentenceItem } from "@/components/grants/requirement-editor";
+import {
+  type Deadline, type DraftedItem, DraftedRules, type ExtraItem, RequirementEditor, type ReviewItem, ReviewQueue, type RuleItem, RuleQueue, type SentenceItem,
+} from "@/components/grants/requirement-editor";
 import type { SourceItem } from "@/components/grants/review-sources";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { dayIn, plural } from "@/lib/format";
-import { loadRequirementReview, type StaffRule } from "@/lib/grants/data";
+import { type AgencyRule, loadRequirementReview } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { ruleSummary } from "@/lib/grants/rule-form";
 import { detailDue, httpsUrl, plainText, sourceName } from "@/lib/grants/search";
@@ -33,8 +35,8 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x !== null && typeof x === "object") : []);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-// A staff rule's state, as the grant's page words it (T13-l: approved for an older version counts as waiting)
-const stateOf = (q: StaffRule, hash: string) =>
+// A staff or drafted rule's state, as the grant's page words it (T13-l: approved for an older version counts as waiting)
+const stateOf = (q: AgencyRule, hash: string) =>
   q.review_state === "pending" ? "waiting for review" : q.approved_hash === hash ? "approved" : "approved for an earlier version: waiting for review again";
 
 // The requirement review of a grant's current version (grant spec §7.1, §9.8, §10; R2, F2; rulings T13-l, T19-b, T19-c, T22-a, T22-b): the
@@ -44,7 +46,8 @@ const stateOf = (q: StaffRule, hash: string) =>
 // client the viewer works with is checked against, or the agency's own staff-entered grant; any other says so and links to its page. A
 // record the caller does not read, or another agency's, is the house 404. Fix wave A: requirements from the other sources are added here
 // (F-A2); a Grants.gov record never read in full says so, cannot be completed, and is asked for in full after the page is sent (F-A1, as
-// the grant's page does); an eligibility text too long to review says so (Minor 6).
+// the grant's page does); an eligibility text too long to review says so (Minor 6). Task 26b: the rules approving the funder research drafted
+// are listed with their document and page, and wait among the owners' and admins' decisions beside the staff rules.
 export default async function RequirementReviewPage({ params }: PageProps<"/clients/[clientId]/grants/[opportunityId]/requirements">) {
   const { clientId, opportunityId } = await params;
   const client = await getClient(parseId(clientId));
@@ -94,8 +97,10 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
   });
   const none = new Set(list(review?.no_requirement).map((n) => str(n.quote)));
   const quotes = reviewSentences(r.eligibility_text);
+  // Task 26b: only a staff rule resolves a sentence (the database's rule, task-25-review.md §5); drafted rules are listed on their own
+  const staffRules = rules.filter((q) => q.origin === "staff");
   const sentences: SentenceItem[] = quotes.map((quote) => {
-    const own = rules.filter((q) => q.requirement_text === quote);
+    const own = staffRules.filter((q) => q.requirement_text === quote);
     const live = own.filter((q) => q.review_state !== "rejected");
     return {
       quote,
@@ -105,10 +110,15 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
     };
   });
   // F-A2: the staff rules that quote no sentence came from another source
-  const extras: ExtraItem[] = rules.filter((q) => !quotes.includes(q.requirement_text)).map((q) => ({
+  const extras: ExtraItem[] = staffRules.filter((q) => !quotes.includes(q.requirement_text)).map((q) => ({
     id: q.id, quote: q.requirement_text, summary: ruleSummary(q.kind, q.rule), section: q.citation_section,
     state: q.review_state === "rejected" ? "rejected" : stateOf(q, r.content_hash), rejected: q.review_state === "rejected", rejectedNote: q.review_note,
   }));
+  // Task 26b (spec §8.3 step 4): the rules approving the funder research drafted, decided or not
+  const drafted: DraftedItem[] = rules.flatMap((q) => (q.drafted ? [{
+    id: q.id, summary: ruleSummary(q.kind, q.rule), quote: q.requirement_text, href: httpsUrl(q.citation_url), drafted: q.drafted, note: q.review_note,
+    state: q.review_state === "rejected" ? "rejected" : stateOf(q, r.content_hash), rejected: q.review_state === "rejected",
+  }] : []));
   const citation = (review?.deadline_citation ?? null) as Record<string, unknown> | null;
   const deadline: Deadline = review?.deadline_at && review.deadline_tz
     ? { ...zonedParts(review.deadline_at, review.deadline_tz), tz: review.deadline_tz, quote: str(citation?.quote), url: str(citation?.url) }
@@ -129,6 +139,7 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
       id: q.id, grantTitle: title, grantHref: `${base}/${r.id}`, quote: q.requirement_text, summary: ruleSummary(q.kind, q.rule),
       strict: q.severity === "adjustable" || q.kind === "request_range" ? "Can be adjusted" : "Must be met",
       cite: { href: httpsUrl(q.citation_url), section: q.citation_section }, again: q.review_state === "approved",
+      drafted: q.drafted, note: q.drafted ? q.review_note : null,
     }));
   const waitingReview: ReviewItem[] = review && !review.approved_at
     ? [{
@@ -175,6 +186,16 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
               <ReviewQueue clientId={client.id} items={waitingReview} showGrant={false} />
             </div>
           )}
+        </Section>
+      )}
+
+      {drafted.length > 0 && (
+        <Section id="drafted" title="Rules drafted from the funder research">
+          <p className="text-sm text-muted-foreground">
+            Approving the funder research drafted these rules from the funder&apos;s documents. An owner or admin decides each one, as with the
+            rules staff write, before the review can be approved.
+          </p>
+          <DraftedRules items={drafted} />
         </Section>
       )}
 

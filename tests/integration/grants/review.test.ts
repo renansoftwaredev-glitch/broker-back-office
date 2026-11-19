@@ -235,7 +235,8 @@ it("a drafted rule whose statement the next approved research changed goes back 
     const section = ok(await admin.from("grant_knowledge_sections").select("id").eq("version_id", item.current_version_id!).single(), "read the section");
     const profileId = ok(await admin.rpc("grant_profile_save", {
       p: { opportunity_id: grantId, data_origin: grant.data_origin, source_version_ids: [item.current_version_id], sections_read: 1, sections_total: 1,
-           items: [{ position: 0, origin: "extract", part: "eligibility", claim_type: "official_requirement", text, quote: text, value: { kind: "location", rule: { states } },
+           // the worker's location rule, its basis defaulted (research/claims.ts itemValue)
+           items: [{ position: 0, origin: "extract", part: "eligibility", claim_type: "official_requirement", text, quote: text, value: { kind: "location", rule: { states, basis: "state" } },
                      section_id: section.id, char_start: 0, char_end: text.length, page: 1, occurrences: 1, support: "code" }] } as Json,
     }), "save the research");
     ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: profileId, p: { licence_checked: true } as Json }), "save the research review");
@@ -263,6 +264,16 @@ it("a drafted rule whose statement the next approved research changed goes back 
     { requirement_text: OK_TX, review_state: "pending", review_note: null },
   ]);
   expect(await decision()).toBe("needs_verification");
+
+  // Task 26b (task-25-review.md M-7): a requirement staff add from another source that a drafted rule states already (the same kind, rule and
+  // quote) is not added beside it, and the save says so; one that differs is added
+  as(staff);
+  const extra = (states: string) => ({ quote: OK_TX, kind: "location" as const, fields: { states, basis: "state" }, source: 0, section: "Eligibility" });
+  const staffRules = async () => ok(await admin.from("grant_requirements").select("rule").eq("opportunity_id", grantId).eq("origin", "staff").eq("requirement_text", OK_TX), "read the staff rules");
+  expect(await saveRequirementReview(review(["read", "read"], { sentences: [], extra: [extra("OK, TX")] }))).toMatchObject({ ok: true, data: { drafted: 1 } });
+  expect(await staffRules()).toEqual([]);
+  expect(await saveRequirementReview(review(["read", "read"], { sentences: [], extra: [extra("TX")] }))).toMatchObject({ ok: true, data: { review_id: expect.any(Number) } });
+  expect(await staffRules()).toEqual([{ rule: { states: ["TX"], basis: "state" } }]);
 });
 
 it("a grant rejected in review can be entered again, corrected (review 1, I-2); a sentence's lost second rule is restored by saving again (Minor 1)", async () => {

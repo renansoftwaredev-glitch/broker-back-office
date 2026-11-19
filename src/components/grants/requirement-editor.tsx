@@ -14,6 +14,7 @@ import { COUNT_PERIODS, KIND_WORDS, listedCodes, RULE_KINDS, sizeNote } from "@/
 import { DEADLINE_ZONES, deadlineMismatch } from "@/lib/grants/time";
 import { FLAG_PARTS } from "@/lib/grants/wizard";
 import { ReviewSources, type SourceItem } from "./review-sources";
+import { TermTip } from "./term-tip";
 import { TestDataTag } from "./test-data-note";
 
 // The requirement review (grant spec §7.1, §9.8; R2, F2; rulings T19-a, T19-b, T19-c, T19-d, T19-g, T22-a, T22-b). Any member of the agency
@@ -23,7 +24,8 @@ import { TestDataTag } from "./test-data-note";
 // funding announcement, an attachment, the linked page) is added under "Requirements in the other sources", quoted from the source it names
 // (fix wave A, F-A2). Saving adds the new rules (pending until an owner or admin decides each) and saves the review, which then waits for
 // approval; the database decides whether it is complete. A stated deadline on another day than the record's close date warns (Minor 8).
-// RuleQueue and ReviewQueue are the owner's and admin's decisions, here and on the Review page.
+// RuleQueue and ReviewQueue are the owner's and admin's decisions, here and on the Review page; RuleQueue also holds the rules drafted from
+// the funder research (Task 26b), each labelled with its document and page.
 
 export type SentenceItem = {
   quote: string;
@@ -100,7 +102,11 @@ export function RequirementEditor({ clientId, opportunityId, contentHash, source
     );
     if (!saved) return;
     setAdded([]); // the new rules now show as the grant's own
-    setStatus("Saved. An owner or admin approves it on Review once every source is read and every sentence is resolved.");
+    // Task 26b (M-7): a requirement a drafted rule states already was not added again
+    const drafted = !saved.drafted ? "" : saved.drafted === 1
+      ? " One requirement you added is a rule drafted from the funder research already, so it was not added again."
+      : ` ${saved.drafted} requirements you added are rules drafted from the funder research already, so they were not added again.`;
+    setStatus(`Saved. An owner or admin approves it on Review once every source is read and every sentence is resolved.${drafted}`);
   }
 
   const problems = Object.keys(fieldErrors).length;
@@ -400,14 +406,55 @@ function RuleEditor({ row, errorAt, kind, onKind, codes, cite, errors }: {
 
 // ---------------------------------------------------------------- an owner's or admin's decisions
 
-// testData: the grant is a test record, said beside its name where the list shows it (F4; the requirement review page has the banner)
+// testData: the grant is a test record, said beside its name where the list shows it (F4; the requirement review page has the banner).
+// drafted: a rule drafted from the funder research (Task 26b), with its statement's document and page; note: its note, such as "The funder
+// research changed. Check this rule again."
 export type RuleItem = {
   id: number; grantTitle: string; grantHref: string; quote: string; summary: string; strict: string; cite: { href: string | null; section: string | null }; again: boolean;
-  testData?: boolean;
+  testData?: boolean; drafted?: DraftedFrom | null; note?: string | null;
 };
+export type DraftedFrom = { title: string | null; page: number | null };
 
-// The staff rules waiting for a decision (ruling T13-l), each approved or rejected on its own; a rejection needs its note, which the
-// rule's author reads on the requirement review (T22-a). The notice of the last decision stays above the list.
+const DRAFTED_TIP = "Approving the funder research turned this statement of the funder's documents into a rule. An owner or admin approves or rejects it, as with a rule your staff write.";
+// the drafted rule's label, with its meaning on hover and focus; sized to its words in a column
+const DraftedTag = () => (
+  <div className="w-fit">
+    <TermTip term="Drafted from funder research" tip={DRAFTED_TIP} tone="neutral" />
+  </div>
+);
+// where a drafted rule's statement is: its document and page
+const draftedWhere = (d: DraftedFrom) => `${d.title ?? "The funder's document"}${d.page ? `, page ${d.page}` : ""}`;
+
+// Every rule drafted from the funder research on the grant, decided or not, as the requirement review lists it for anyone preparing it (Task
+// 26b): its rule, state, quote, document and page with its link, and its note (a rejection's, or "The funder research changed").
+export type DraftedItem = { id: number; summary: string; state: string; quote: string; href: string | null; drafted: DraftedFrom; note: string | null; rejected: boolean };
+export function DraftedRules({ items }: { items: DraftedItem[] }) {
+  return (
+    <ul className="flex flex-col" aria-label="Rules drafted from the funder research">
+      {items.map((x) => (
+        <li key={x.id} className="flex min-w-0 flex-col gap-1 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
+          <DraftedTag />
+          <p className="text-sm"><span className="font-medium">{x.summary}</span> <span className="text-muted-foreground">· {x.state}</span></p>
+          <p className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">&ldquo;{x.quote}&rdquo;</p>
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {x.href ? (
+              <a href={x.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                {draftedWhere(x.drafted)}
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            ) : draftedWhere(x.drafted)}
+          </p>
+          {x.note && (x.rejected
+            ? <p className="rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]">Rejected: {x.note}</p>
+            : <p className="max-w-[75ch] text-sm font-medium [overflow-wrap:anywhere]">{x.note}</p>)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The staff and drafted rules waiting for a decision (ruling T13-l), each approved or rejected on its own; a rejection needs its note, which a
+// staff rule's author reads on the requirement review (T22-a). The notice of the last decision stays above the list.
 export function RuleQueue({ clientId, items, showGrant = true }: { clientId: number; items: RuleItem[]; showGrant?: boolean }) {
   const [done, setDone] = useState("");
   return (
@@ -421,17 +468,19 @@ export function RuleQueue({ clientId, items, showGrant = true }: { clientId: num
             <li key={r.id} className="flex min-w-0 flex-col gap-2 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
               {showGrant && <AppLink href={r.grantHref} className="w-fit text-sm [overflow-wrap:anywhere]">{r.grantTitle}</AppLink>}
               {showGrant && r.testData && <TestDataTag />}
+              {r.drafted && <DraftedTag />}
               <p className="font-medium [overflow-wrap:anywhere]">{r.summary}</p>
               <p className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">&ldquo;{r.quote}&rdquo;</p>
               <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                 {r.strict} · {r.cite.href ? (
                   <a href={r.cite.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                    {r.cite.section || "the source"}
+                    {r.drafted ? draftedWhere(r.drafted) : r.cite.section || "the source"}
                     <span className="sr-only"> (opens in a new tab)</span>
                   </a>
                 ) : (r.cite.section || "no citation")}
                 {r.again && " · approved for an earlier version of the grant: decide it again"}
               </p>
+              {r.note && <p className="max-w-[75ch] text-sm font-medium [overflow-wrap:anywhere]">{r.note}</p>}
               <RuleDecision clientId={clientId} rule={r} onDone={setDone} />
             </li>
           ))}
@@ -448,11 +497,13 @@ function RuleDecision({ clientId, rule, onDone }: { clientId: number; rule: Rule
     if (busy || !formRef.current) return;
     const note = String(new FormData(formRef.current).get(`${uid}note`) ?? "");
     if ((await submit(() => decideRule({ client_id: clientId, rule_id: rule.id, approve, note }))) === null) return;
-    onDone(approve ? `Approved the rule: ${rule.summary}.` : `Rejected the rule: ${rule.summary}. Its author reads your note.`);
+    // no person wrote a drafted rule, so nobody is told of its rejection: the note stays with the rule
+    onDone(approve ? `Approved the rule: ${rule.summary}.` : `Rejected the rule: ${rule.summary}.${rule.drafted ? "" : " Its author reads your note."}`);
   }
   return (
     <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex min-w-0 flex-col gap-2">
-      <TextAreaField label="Note (needed to reject)" id={`${uid}note`} maxLength={2000} error={fieldErrors.note} hint="Its author reads it, such as: the page says Oklahoma, not Texas." />
+      <TextAreaField label="Note (needed to reject)" id={`${uid}note`} maxLength={2000} error={fieldErrors.note}
+        hint={`${rule.drafted ? "Kept with the rule" : "Its author reads it"}, such as: the page says Oklahoma, not Texas.`} />
       <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void decide(true)}>Approve</Button>

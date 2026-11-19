@@ -27,7 +27,8 @@ const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
 // here (the database refuses while official documents are missing, a rule waits or the grant changed, in GR007's, GR012's and GR013's words);
 // grants entered by hand past their 30-day re-check; and the client's documents due for disposal (loadDueForDisposal exactly), confirmed on
 // Retention; and staff judgements of `other` rules waiting for confirmation (fix round 1, M-1), each linking to its finding on the
-// application, where it is confirmed or rejected. Owners and admins only: staff get the house 404 before the plan is read, as on Retention;
+// application, where it is confirmed or rejected. Task 26b: the rules drafted from approved funder research wait with the staff rules, so the
+// page lists every item the menu's count counts. Owners and admins only: staff get the house 404 before the plan is read, as on Retention;
 // a client off the funding pack is a 404 and one without the grant desk the locked page.
 export default async function ReviewPage({ params }: PageProps<"/clients/[clientId]/grants/review">) {
   const client = await getClient(parseId((await params).clientId));
@@ -44,6 +45,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
     id: r.id, grantTitle: plainText(r.title), grantHref: `${base}/${r.opportunity_id}/requirements`, quote: r.requirement_text, summary: ruleSummary(r.kind, r.rule),
     strict: r.severity === "adjustable" || r.kind === "request_range" ? "Can be adjusted" : "Must be met",
     cite: { href: httpsUrl(r.citation_url), section: r.citation_section }, again: r.review_state === "approved", testData: r.data_origin !== "live",
+    drafted: r.drafted, note: r.drafted ? r.review_note : null, // Task 26b: a rule drafted from the funder research
   }));
   const reviews: ReviewItem[] = q.reviews.map((r) => ({
     id: r.id, grantTitle: plainText(r.grant.title), grantHref: `${base}/${r.opportunity_id}`, reviewHref: `${base}/${r.opportunity_id}/requirements`,
@@ -56,7 +58,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Review"
-        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote, requirement reviews and funder research to approve, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
+        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote or the funder research drafted, requirement reviews and funder research to approve, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
         meta={waiting > 0 ? `${plural(waiting, "item")} waiting` : "Nothing waiting"}
       />
 
