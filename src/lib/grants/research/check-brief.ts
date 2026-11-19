@@ -1,0 +1,200 @@
+// Phase 3 Task 34 (spec §6.4, §10.2, §10.3): which claims of a brief are kept, and the recommendation cap. Each claim is held to its label
+// by the rules private.grant_claim_valid and grant_brief_save apply (20261115002900, 20261115002910), so a claim that would refuse the whole
+// save is dropped here instead (task-34-carries.md note 1). A claim that fails is dropped and counted by its reason. It is never relabelled
+// or changed: the kept claims are the objects given. Pure.
+import type { Assessment } from "@/lib/grants/assess";
+import { PATTERN_MIN_AWARDS } from "@/lib/grants/awards/patterns";
+import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
+import { holdsId } from "@/lib/grants/extract/quote-check";
+import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import {
+  bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type RefKind,
+} from "./claims";
+import { cleanQuote } from "./quote-rule";
+import { verifyQuotes } from "./verify-quotes";
+
+export type ProposedClaim = {
+  key: string; section: BriefSectionKey; claim_type: ClaimType; origin: "code" | "model"; text: string; confidence: "low" | "medium" | "high" | null;
+  /** a claim reference's id is the key of another claim (of this answer or an earlier call); every other id is a row id */
+  refs: { kind: RefKind; id: number | string; quote: string | null }[];
+  computed: unknown | null; needed_fact_key: string | null; needed_doc_kind: string | null; needed_other: string | null;
+};
+
+/** What the claims may cite, each as the brief's agency may cite it. */
+export type BriefContext = {
+  /** usable facts only (usableFacts: confirmed, unexpired, not replaced by an edit, evidence not gone) */
+  facts: ReadonlyMap<number, { key: string | null; text: string }>;
+  unconfirmedKeys: ReadonlySet<string>;
+  usableKeys: ReadonlySet<string>;
+  /** the findings of the application's current check (latest_check_id) only, each with its outcome (carry 3) */
+  findings: ReadonlyMap<number, { text: string; outcome: "met" | "not_met" | "unknown" }>;
+  /** rules approved for the grant as it is now */
+  requirements: ReadonlyMap<number, { text: string }>;
+  /** the approved profile's statements as the agency sees them; a carried-forward statement is cited here, never by its old section (carry 2) */
+  profileItems: ReadonlyMap<number, { claim_type: ClaimType; text: string; quote: string | null }>;
+  /** the award records linked to the grant */
+  awards: ReadonlyMap<number, { text: string }>;
+  /** sections with stored text of the versions the approved research read */
+  sections: ReadonlyMap<number, { text: string; char_start: number; pageStarts: readonly number[] }>;
+  /** the claims earlier calls kept, by key */
+  earlier: ReadonlyMap<string, { claim_type: ClaimType; text: string }>;
+};
+
+const QUOTE_LIMITS = { minChars: 30, minWords: 4, maxQuoteWords: null }; // QUOTE_MIN_CHARS, QUOTE_MIN_WORDS (spec §6.4)
+const TEXT_MAX = 600; // grant_brief_claims.text
+const NEEDED_OTHER_MAX = 300; // grant_brief_claims.needed_other
+const KINDS: ReadonlySet<string> = new Set(REF_KINDS);
+const FACT_KEYS: ReadonlySet<string> = new Set(Object.keys(FACT_CATALOGUE));
+const DOC_KINDS: ReadonlySet<string> = new Set(GRANT_DOC_KINDS);
+const PREFERENCE = new RegExp(`\\b(?:${PREFERENCE_WORDS.join("|")})\\b`, "i");
+
+/** A resolved reference: its kind, its label when it is a claim or a statement, its texts, and a section's quote or a finding's outcome. */
+type Cited = { kind: RefKind; claim_type: ClaimType | null; texts: string[]; quoted: boolean; outcome: string | null };
+
+/** The numbers and number words a sentence writes (the one number rule, Task 28b). */
+const said = (text: string) => [...numbersOf(text), ...numberWordsOf(text)];
+/** Every number the claim writes is written by one of the texts. */
+const numbersIn = (text: string, texts: readonly string[]) => {
+  const held = new Set(texts.flatMap((t) => said(cleanQuote(t))));
+  return said(text).every((n) => held.has(n));
+};
+
+function cite(ref: ProposedClaim["refs"][number], self: string, ctx: BriefContext, claims: ReadonlyMap<string, { claim_type: ClaimType; text: string }>): Cited | string {
+  if (!KINDS.has(ref.kind)) return "ref_kind";
+  if (typeof ref.id !== (ref.kind === "claim" ? "string" : "number")) return "ref_id";
+  if (ref.quote !== null && ref.kind !== "section") return "ref_quote"; // the refs table stores a quote on a section reference only
+  const row = (claim_type: ClaimType | null, texts: string[], outcome: string | null = null): Cited => ({ kind: ref.kind, claim_type, texts, quoted: false, outcome });
+  const id = ref.id as number;
+  switch (ref.kind) {
+    case "fact": { const f = ctx.facts.get(id); return f ? row(null, [f.text]) : "fact_not_usable"; }
+    case "finding": { const f = ctx.findings.get(id); return f ? row(null, [f.text], f.outcome) : "finding_not_found"; }
+    case "requirement": { const r = ctx.requirements.get(id); return r ? row(null, [r.text]) : "requirement_not_approved"; }
+    case "profile_item": {
+      const i = ctx.profileItems.get(id);
+      return i ? row(i.claim_type, i.quote === null ? [i.text] : [i.text, i.quote]) : "profile_item_not_approved";
+    }
+    case "award": { const a = ctx.awards.get(id); return a ? row(null, [a.text]) : "award_not_found"; }
+    case "section": {
+      const s = ctx.sections.get(id);
+      if (!s) return "section_not_in_research";
+      if (ref.quote === null) return row(null, []);
+      const needle = cleanQuote(ref.quote);
+      if (needle.length < QUOTE_LIMITS.minChars || needle.split(" ").length < QUOTE_LIMITS.minWords) return "section_quote_short";
+      const found = verifyQuotes([{ text: "", quote: ref.quote }], s, QUOTE_LIMITS);
+      if (found.withheld > 0) return "quote_holds_id";
+      return found.kept.length > 0 ? { ...row(null, [ref.quote]), quoted: true } : "section_quote_not_found";
+    }
+    case "claim": { const c = ref.id === self ? undefined : claims.get(ref.id as string); return c ? row(c.claim_type, [c.text]) : "claim_not_found"; }
+  }
+}
+
+/** Why a claim is dropped, or null when it fits its label. */
+function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, { claim_type: ClaimType; text: string }>): string | null {
+  const text = c.text.trim();
+  if (text.length === 0 || text.length > TEXT_MAX) return "text_length";
+  // our own words only: a quoted official sentence is never checked for them (carry 5)
+  for (const words of [c.text, c.needed_other ?? ""]) {
+    const banned = bannedWords(words);
+    if (banned !== null) return banned;
+  }
+  if ([c.text, c.needed_other ?? ""].some(holdsId)) return "holds_id"; // the tables' sensitive-text triggers would refuse the save
+  const needs = [c.needed_fact_key, c.needed_doc_kind, c.needed_other].filter((v) => v !== null);
+  if (c.claim_type !== "missing_evidence" && needs.length > 0) return "needed_not_missing";
+
+  const cited: Cited[] = [];
+  for (const ref of c.refs) {
+    const r = cite(ref, c.key, ctx, claims);
+    if (typeof r === "string") return r;
+    cited.push(r);
+  }
+  const official = (r: Cited) => r.kind === "requirement" || r.quoted || r.claim_type === "official_requirement";
+  // a preference put in the funder's mouth stands only with an official requirement cited
+  if (PREFERENCE.test(c.text) && !cited.some(official)) return "preference_words";
+  const allNumbers = numbersIn(c.text, cited.flatMap((r) => r.texts)) ? null : "numbers_not_in_sources";
+
+  switch (c.claim_type) {
+    case "verified_fact":
+      if (!cited.some((r) => r.kind === "fact" || r.kind === "finding" || r.kind === "award")) return "no_fact_finding_or_award";
+      // a finding of the current check whose outcome is known (carry 3)
+      if (cited.some((r) => r.kind === "finding" && r.outcome === "unknown")) return "finding_unknown";
+      return allNumbers;
+    case "official_requirement": {
+      // an approved rule, an official statement, or a section quote; one of them writes every number of the claim
+      const sources = cited.filter((r) => r.kind === "requirement" || r.quoted || (r.kind === "profile_item" && r.claim_type === "official_requirement"));
+      if (sources.length === 0) return "no_official_source";
+      return sources.some((s) => numbersIn(c.text, s.texts)) ? null : "numbers_not_in_sources";
+    }
+    case "historical_pattern": {
+      if (c.origin !== "code") return "pattern_not_by_code";
+      const computed = c.computed;
+      if (typeof computed !== "object" || computed === null || Array.isArray(computed)) return "pattern_not_computed";
+      const awards = c.refs.filter((r) => r.kind === "award").map((r) => r.id);
+      const overAwards = awards.length >= PATTERN_MIN_AWARDS && new Set(awards).size === awards.length && (computed as { m?: unknown }).m === awards.length;
+      // shortcut: a pattern from the research is taken on its label; grant_claim_valid also compares its m, n and numbers, which ctx does not carry
+      return overAwards || cited.some((r) => r.kind === "profile_item" && r.claim_type === "historical_pattern") ? null : "pattern_sources";
+    }
+    case "reasonable_analysis":
+      // grant_claim_valid counts claims and statements only: one of them is not itself analysis
+      if (!cited.some((r) => (r.kind === "claim" || r.kind === "profile_item") && r.claim_type !== "reasonable_analysis")) return "analysis_basis";
+      // on a pattern it may only say what the computed sentence says: no digit and no number word at all
+      if (cited.some((r) => r.claim_type === "historical_pattern")) return hasNumberOrNumberWord(c.text) || said(c.text).length > 0 ? "pattern_numbers" : null;
+      return allNumbers;
+    case "missing_evidence": {
+      if (needs.length !== 1) return "missing_names_one";
+      if (c.needed_fact_key !== null && !FACT_KEYS.has(c.needed_fact_key)) return "needed_fact_key";
+      if (c.needed_doc_kind !== null && !DOC_KINDS.has(c.needed_doc_kind)) return "needed_doc_kind";
+      if (c.needed_other !== null && (c.needed_other.trim().length === 0 || c.needed_other.trim().length > NEEDED_OTHER_MAX)) return "needed_other";
+      if (c.needed_fact_key !== null && ctx.usableKeys.has(c.needed_fact_key)) return "fact_already_usable";
+      // what creates the need; a fact (evidence gone) or a finding (an unknown one) only for code's own
+      if (!cited.some((r) => r.kind === "requirement" || r.kind === "profile_item" || r.kind === "section" || (c.origin === "code" && (r.kind === "fact" || r.kind === "finding")))) {
+        return "missing_cause";
+      }
+      return allNumbers;
+    }
+    default:
+      return "unknown_label";
+  }
+}
+
+/**
+ * The claims that fit their labels, the count dropped and the count by reason. A key given twice in the answer, or already used by an earlier
+ * call, keeps none of its claims, so a dropped claim never comes back under another label. A claim built on a dropped claim is dropped too,
+ * through any chain; a claim may build on one later in the same answer.
+ */
+export function checkBrief(claims: readonly ProposedClaim[], ctx: BriefContext): { kept: ProposedClaim[]; dropped: number; reasons: Record<string, number> } {
+  const reasons: Record<string, number> = {};
+  const drop = (reason: string) => { reasons[reason] = (reasons[reason] ?? 0) + 1; };
+  const uses = new Map<string, number>();
+  for (const c of claims) uses.set(c.key, (uses.get(c.key) ?? 0) + 1);
+  let live = claims.filter((c) => {
+    const unique = uses.get(c.key) === 1 && !ctx.earlier.has(c.key);
+    if (!unique) drop("duplicate_key");
+    return unique;
+  });
+  // dropping a claim can only fail the claims built on it, so this ends within one pass per claim
+  for (;;) {
+    const known = new Map<string, { claim_type: ClaimType; text: string }>([...ctx.earlier, ...live.map((c) => [c.key, c] as const)]);
+    const failed = new Set<ProposedClaim>();
+    for (const c of live) {
+      const reason = fault(c, ctx, known);
+      if (reason !== null) { drop(reason); failed.add(c); }
+    }
+    if (failed.size === 0) break;
+    live = live.filter((c) => !failed.has(c));
+  }
+  return { kept: live, dropped: claims.length - live.length, reasons };
+}
+
+/**
+ * The highest recommendation a person may approve (spec §10.3): decline for an INELIGIBLE decision or a Closed grant; investigate for NEEDS
+ * VERIFICATION, low, insufficient or test-data Research Confidence, test data, or more than a quarter of the model's claims dropped [A].
+ */
+export function recommendationCap(input: {
+  decision: "eligible" | "ineligible" | "needs_verification"; closed: boolean; confidence: Assessment["research_confidence"]; modelClaims: number;
+  dropped: number; testData: boolean;
+}): "proceed" | "investigate" | "decline" {
+  if (input.decision === "ineligible" || input.closed) return "decline";
+  const weak = input.confidence === "low" || input.confidence === "insufficient" || input.confidence === "test_data";
+  if (input.decision === "needs_verification" || weak || input.testData || input.dropped * 4 > input.modelClaims) return "investigate";
+  return "proceed";
+}

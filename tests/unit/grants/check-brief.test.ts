@@ -1,0 +1,296 @@
+// Phase 3 Task 34 (spec §6.4, §10.2, §10.3; task-34-carries.md): which brief claims are kept, one case per row of §6.4, and the
+// recommendation cap. A claim that fails is dropped and counted, never relabelled. Pure.
+import { describe, expect, it } from "vitest";
+import type { FactRecord } from "@/lib/grants/data";
+import { DISPOSED_QUOTE, usableFacts } from "@/lib/grants/evidence";
+import type { RefKind } from "@/lib/grants/research/claims";
+import { checkBrief, recommendationCap, type BriefContext, type ProposedClaim } from "@/lib/grants/research/check-brief";
+
+const TODAY = "2026-11-19";
+const SECTION_TEXT =
+  "Eligible applicants are small businesses located in Texas or Oklahoma. Awards are made for up to $250,000 per project over two years. "
+  + "Applicants must provide a one-to-one cost share from non-federal sources. Reviewers note that projects likely to win support show strong "
+  + "community partnerships.";
+const Q_AWARD = "Awards are made for up to $250,000 per project over two years";
+const Q_COST = "Applicants must provide a one-to-one cost share from non-federal sources";
+const Q_LIKELY = "projects likely to win support show strong community partnerships";
+
+// the workspace's facts as the brief builder reads them: only usableFacts' usable ones reach ctx.facts (carry 4)
+type Row = Pick<FactRecord, "id" | "state" | "valid_until" | "document_id" | "quote" | "supersedes_id"> & { key: string; text: string };
+const fact = (id: number, key: string, text: string, over: Partial<Row> = {}): Row =>
+  ({ id, key, text, state: "confirmed", valid_until: null, document_id: null, quote: null, supersedes_id: null, ...over });
+const RECORDS: Row[] = [
+  fact(1, "desired_amount", "Desired amount: $205,000"),
+  fact(2, "annual_revenue", "Annual revenue: $900,000", { state: "unconfirmed" }),
+  fact(3, "matching_funds", "Matching funds: $40,000", { state: "rejected" }),
+  fact(4, "matching_funds", "Matching funds: $50,000", { valid_until: "2026-01-31" }), // expired
+  fact(5, "past_grants", "Past grants: a state innovation award", { document_id: 70, quote: DISPOSED_QUOTE }), // evidence gone
+  fact(6, "employees", "Employees: 11"), // replaced by 7: the edit leaves this row confirmed
+  fact(7, "employees", "Employees: 12", { supersedes_id: 6 }),
+];
+const { usable } = usableFacts(RECORDS, TODAY);
+
+const ctx = (): BriefContext => ({
+  facts: new Map(usable.map((f) => [f.id, { key: f.key, text: f.text }])),
+  unconfirmedKeys: new Set(["annual_revenue"]),
+  usableKeys: new Set(usable.map((f) => f.key)),
+  findings: new Map([
+    [10, { text: "The customer is located in Texas: met", outcome: "met" }],
+    [11, { text: "Employees under 500: not known yet", outcome: "unknown" }],
+  ]),
+  requirements: new Map([[20, { text: "Awards are made for up to $250,000 per project." }]]),
+  profileItems: new Map([
+    [30, { claim_type: "official_requirement", text: "A one-to-one cost share from non-federal sources is required.", quote: Q_COST }],
+    [31, { claim_type: "historical_pattern", text: "In the 212 award records retrieved, 58 had a recipient recorded as a small business.", quote: null }],
+    [32, { claim_type: "reasonable_analysis", text: "Partnerships seem to matter to reviewers.", quote: null }],
+  ]),
+  awards: new Map([
+    [40, { text: "Award record: Prairie Fiber LLC, $180,000, fiscal year 2025" }],
+    [41, { text: "Award record: Red River Networks, $240,000, fiscal year 2024" }],
+    [42, { text: "Award record: Panhandle Data Co, $95,000, fiscal year 2023" }],
+  ]),
+  sections: new Map([[50, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0] }]]),
+  earlier: new Map([
+    ["c0-pattern", { claim_type: "historical_pattern", text: "In the 212 award records retrieved, 58 had a recipient recorded as a small business." }],
+    ["c0-fact", { claim_type: "verified_fact", text: "The customer asks for $205,000." }],
+    ["c0-analysis", { claim_type: "reasonable_analysis", text: "Community partnerships look central to this program." }],
+  ]),
+});
+
+const ref = (kind: RefKind, id: number | string, quote: string | null = null) => ({ kind, id, quote });
+const claim = (over: Partial<ProposedClaim>): ProposedClaim => ({
+  key: "k", section: "strengths", claim_type: "verified_fact", origin: "model", text: "The customer asks for $205,000.", confidence: "high",
+  refs: [ref("fact", 1)], computed: null, needed_fact_key: null, needed_doc_kind: null, needed_other: null, ...over,
+});
+/** The reason one claim is dropped for, or "kept". */
+const verdict = (c: ProposedClaim, context = ctx()): string => {
+  const out = checkBrief([c], context);
+  if (out.kept.length === 1) return "kept";
+  expect(out.dropped).toBe(1);
+  const reasons = Object.keys(out.reasons);
+  expect(reasons).toHaveLength(1);
+  return reasons[0]!;
+};
+
+describe("checkBrief: a verified fact (§6.4 row 1)", () => {
+  it("keeps one that cites a usable fact and writes only its numbers", () => {
+    expect(verdict(claim({}))).toBe("kept");
+  });
+  it.each([[2, "unconfirmed"], [3, "rejected"], [4, "expired"], [5, "evidence gone"], [6, "replaced by an edit"]])(
+    "drops one citing fact %i (%s)",
+    (id) => expect(verdict(claim({ text: "The customer has this on record.", refs: [ref("fact", id)] }))).toBe("fact_not_usable"),
+  );
+  it("drops one that writes $250,000 when its fact says $205,000 (Review Focus 1)", () => {
+    expect(verdict(claim({ text: "The customer asks for $250,000." }))).toBe("numbers_not_in_sources");
+  });
+  it("rests on a finding of the current check with a known outcome (carry 3)", () => {
+    expect(verdict(claim({ text: "The customer is located in Texas.", refs: [ref("finding", 10)] }))).toBe("kept");
+    expect(verdict(claim({ text: "The customer has under 500 employees.", refs: [ref("finding", 11)] }))).toBe("finding_unknown");
+    // a finding of an older check is not among the current check's findings
+    expect(verdict(claim({ text: "The customer is located in Texas.", refs: [ref("finding", 12)] }))).toBe("finding_not_found");
+  });
+  it("drops one that cites no fact, finding or award record", () => {
+    expect(verdict(claim({ text: "Awards are made for up to $250,000 per project.", refs: [ref("requirement", 20)] }))).toBe("no_fact_finding_or_award");
+  });
+});
+
+describe("checkBrief: an official requirement (§6.4 row 2)", () => {
+  const official = (over: Partial<ProposedClaim>) => claim({ section: "criteria", claim_type: "official_requirement", ...over });
+  it("keeps a quote found in its section that writes the claim's numbers", () => {
+    expect(verdict(official({ text: "Awards are capped at $250,000 per project.", refs: [ref("section", 50, Q_AWARD)] }))).toBe("kept");
+  });
+  it("drops a quote that is not in its section", () => {
+    const quote = "Awards are made for up to $300,000 per project over two years";
+    expect(verdict(official({ text: "Awards are capped at $300,000 per project.", refs: [ref("section", 50, quote)] }))).toBe("section_quote_not_found");
+  });
+  it("drops a quote under 30 characters or 4 words before the save sees it (carry 1)", () => {
+    expect(verdict(official({ text: "Awards are capped at $250,000 per project.", refs: [ref("section", 50, "up to $250,000 per project")] }))).toBe("section_quote_short");
+    expect(verdict(official({ text: "Applicants must share costs.", refs: [ref("section", 50, "Applicants must provide")] }))).toBe("section_quote_short");
+  });
+  it("drops a claim of $500,000 on a quote of $250,000, and numbers split over two quotes (one quote writes them all)", () => {
+    expect(verdict(official({ text: "Awards are capped at $500,000 per project.", refs: [ref("section", 50, Q_AWARD)] }))).toBe("numbers_not_in_sources");
+    expect(verdict(official({
+      text: "Awards reach $250,000 and need a one-to-one cost share.", refs: [ref("section", 50, Q_AWARD), ref("section", 50, Q_COST)],
+    }))).toBe("numbers_not_in_sources");
+  });
+  it("cites a carried-forward statement as a profile item, never as an older version's section (carry 2)", () => {
+    expect(verdict(official({ text: "A one-to-one cost share is required.", refs: [ref("section", 51, Q_COST)] }))).toBe("section_not_in_research");
+    expect(verdict(official({ text: "A one-to-one cost share is required.", refs: [ref("profile_item", 30)] }))).toBe("kept");
+  });
+  it("keeps an approved requirement, and drops one with no official source or a section with no quote", () => {
+    expect(verdict(official({ text: "Awards are made for up to $250,000 per project.", refs: [ref("requirement", 20)] }))).toBe("kept");
+    expect(verdict(official({ refs: [ref("fact", 1)] }))).toBe("no_official_source");
+    expect(verdict(official({ text: "Awards are capped per project.", refs: [ref("section", 50)] }))).toBe("no_official_source");
+  });
+});
+
+describe("checkBrief: a historical pattern (§6.4 row 3)", () => {
+  const pattern = (over: Partial<ProposedClaim>) => claim({
+    section: "comparable_awards", claim_type: "historical_pattern", origin: "code",
+    text: "In the 3 award records retrieved, 2 had a recipient recorded as a small business.",
+    refs: [ref("award", 40), ref("award", 41), ref("award", 42)], computed: { m: 3, n: 2, numbers: {} }, ...over,
+  });
+  it("drops one the model labelled a pattern", () => {
+    expect(verdict(pattern({ origin: "model" }))).toBe("pattern_not_by_code");
+  });
+  it("keeps code's, computed over 3 distinct award records or from the research's pattern", () => {
+    expect(verdict(pattern({}))).toBe("kept");
+    expect(verdict(pattern({ text: "In the 212 award records retrieved, 58 had a recipient recorded as a small business.", refs: [ref("profile_item", 31)], computed: { m: 212, n: 58 } }))).toBe("kept");
+  });
+  it("drops code's with no computed numbers, or with fewer than 3 distinct records, or a count that is not theirs", () => {
+    expect(verdict(pattern({ computed: null }))).toBe("pattern_not_computed");
+    expect(verdict(pattern({ refs: [ref("award", 40), ref("award", 41)], computed: { m: 2, n: 1 } }))).toBe("pattern_sources");
+    expect(verdict(pattern({ refs: [ref("award", 40), ref("award", 40), ref("award", 41)] }))).toBe("pattern_sources");
+    expect(verdict(pattern({ computed: { m: 4, n: 2 } }))).toBe("pattern_sources");
+  });
+});
+
+describe("checkBrief: an analysis (§6.4 row 4)", () => {
+  const analysis = (over: Partial<ProposedClaim>) => claim({ section: "comparable_awards", claim_type: "reasonable_analysis", refs: [ref("claim", "c0-pattern")], ...over });
+  it("on a pattern, holds no digit and no number word at all", () => {
+    expect(verdict(analysis({ text: "Awards under this program have often gone to small businesses." }))).toBe("kept");
+    for (const text of ["58 of these awards went to small businesses.", "A majority of these awards went to small businesses.", "Most awards went to small businesses.", "Twenty awards went to small businesses."]) {
+      expect(verdict(analysis({ text })), text).toBe("pattern_numbers");
+    }
+    expect(verdict(analysis({ text: "Most awards went to small businesses.", refs: [ref("profile_item", 31)] }))).toBe("pattern_numbers");
+  });
+  it("drops \"the funder favors rural applicants\" citing only a pattern, and keeps it with an official requirement cited", () => {
+    expect(verdict(analysis({ text: "The funder favors rural applicants." }))).toBe("preference_words");
+    expect(verdict(analysis({ text: "The funder favors rural applicants.", refs: [ref("claim", "c0-pattern"), ref("profile_item", 30)] }))).toBe("kept");
+  });
+  it("builds on at least one claim or statement that is not itself analysis", () => {
+    expect(verdict(analysis({ text: "Partnerships matter here.", refs: [ref("claim", "c0-analysis"), ref("profile_item", 32)] }))).toBe("analysis_basis");
+    // grant_claim_valid counts claims and statements only; a fact alone is no basis
+    expect(verdict(analysis({ text: "The request looks modest.", refs: [ref("fact", 1)] }))).toBe("analysis_basis");
+  });
+  it("writes no number that is in none of the items it cites", () => {
+    expect(verdict(analysis({ text: "The request of $205,000 sits under the $250,000 cap.", refs: [ref("claim", "c0-fact"), ref("requirement", 20)] }))).toBe("kept");
+    expect(verdict(analysis({ text: "The request of $300,000 is above the cap.", refs: [ref("claim", "c0-fact"), ref("requirement", 20)] }))).toBe("numbers_not_in_sources");
+  });
+});
+
+describe("checkBrief: missing evidence (§6.4 row 5)", () => {
+  const missing = (over: Partial<ProposedClaim>) => claim({
+    section: "missing_evidence", claim_type: "missing_evidence", text: "Confirm the customer's annual revenue.", refs: [ref("requirement", 20)],
+    needed_fact_key: "annual_revenue", ...over,
+  });
+  it("keeps one naming a fact key that is not yet confirmed", () => {
+    expect(verdict(missing({}))).toBe("kept");
+  });
+  it("drops one naming a fact key that is already usable", () => {
+    expect(verdict(missing({ text: "Confirm the amount asked for.", needed_fact_key: "desired_amount" }))).toBe("fact_already_usable");
+  });
+  it("names exactly one thing, from the closed lists the tables check (carry 7)", () => {
+    expect(verdict(missing({ needed_doc_kind: "project_budget" }))).toBe("missing_names_one");
+    expect(verdict(missing({ needed_fact_key: null }))).toBe("missing_names_one");
+    expect(verdict(missing({ needed_fact_key: "favourite_colour" }))).toBe("needed_fact_key");
+    expect(verdict(missing({ needed_fact_key: null, needed_doc_kind: "tax_return" }))).toBe("needed_doc_kind");
+    expect(verdict(missing({ needed_fact_key: null, needed_other: "   " }))).toBe("needed_other");
+    expect(verdict(missing({ needed_fact_key: null, needed_other: "A letter from the county" }))).toBe("kept");
+  });
+  it("cites what creates the need; only code's may rest on a finding or a fact", () => {
+    expect(verdict(missing({ refs: [ref("finding", 11)] }))).toBe("missing_cause");
+    expect(verdict(missing({ origin: "code", refs: [ref("finding", 11)] }))).toBe("kept");
+  });
+  it("writes no number absent from what it cites", () => {
+    expect(verdict(missing({ text: "Upload the 2024 project budget.", needed_fact_key: null, needed_doc_kind: "project_budget" }))).toBe("numbers_not_in_sources");
+  });
+});
+
+describe("checkBrief: rules for every claim", () => {
+  it("drops a promise or odds, and award wording, in our words; never for a quoted official sentence (carry 5)", () => {
+    expect(verdict(claim({ text: "The customer asks for $205,000 and is likely to win." }))).toBe("promise");
+    expect(verdict(claim({ text: "The customer asks for $205,000, as in the winning application.", refs: [ref("fact", 1), ref("award", 40)] }))).toBe("award_wording");
+    expect(verdict(claim({ claim_type: "missing_evidence", text: "Ask the client for proof.", refs: [ref("requirement", 20)], needed_other: "Proof the client will win" }))).toBe("promise");
+    expect(verdict(claim({ claim_type: "official_requirement", text: "Reviewers look for strong community partnerships.", refs: [ref("section", 50, Q_LIKELY)] }))).toBe("kept");
+  });
+  it.each([
+    ["fact", 999, "fact_not_usable"], ["finding", 999, "finding_not_found"], ["requirement", 999, "requirement_not_approved"],
+    ["profile_item", 999, "profile_item_not_approved"], ["award", 999, "award_not_found"], ["section", 999, "section_not_in_research"],
+    ["claim", "nope", "claim_not_found"],
+  ] as const)("drops one citing a %s id that does not exist", (kind, id, reason) => {
+    expect(verdict(claim({ refs: [ref("fact", 1), ref(kind, id)] }))).toBe(reason);
+  });
+  it("holds each reference to the closed kind list and the shape the save stores (carry 7)", () => {
+    expect(verdict(claim({ refs: [ref("fact", 1), ref("vault" as RefKind, 1)] }))).toBe("ref_kind");
+    expect(verdict(claim({ refs: [ref("fact", 1), ref("claim", 5)] }))).toBe("ref_id");
+    expect(verdict(claim({ refs: [ref("fact", "1")] }))).toBe("ref_id");
+    expect(verdict(claim({ refs: [ref("fact", 1, "Desired amount: $205,000")] }))).toBe("ref_quote");
+    expect(verdict(claim({ needed_doc_kind: "project_budget" }))).toBe("needed_not_missing");
+  });
+  it("drops a blank or over-long sentence, and one holding an ID number the tables refuse", () => {
+    expect(verdict(claim({ text: "   " }))).toBe("text_length");
+    expect(verdict(claim({ text: `The customer asks for $205,000.${" More.".repeat(100)}` }))).toBe("text_length");
+    expect(verdict(claim({ text: "The customer asks for $205,000; EIN 12-3456789." }))).toBe("holds_id");
+  });
+});
+
+describe("checkBrief: chains, keys and labels", () => {
+  const bad = claim({ key: "a", text: "The customer asks for $250,000." });
+  const good = claim({ key: "a" });
+  const onA = claim({ key: "b", claim_type: "reasonable_analysis", text: "The request fits the program.", refs: [ref("claim", "a")] });
+  const onB = claim({ key: "c", claim_type: "reasonable_analysis", text: "The program suits this customer.", refs: [ref("claim", "b"), ref("claim", "a")] });
+
+  it("drops every claim built on a dropped one, through a chain, and counts each once", () => {
+    const out = checkBrief([onB, onA, bad], ctx());
+    expect(out.kept).toEqual([]);
+    expect(out.dropped).toBe(3);
+    expect(out.reasons).toEqual({ numbers_not_in_sources: 1, claim_not_found: 2 });
+  });
+  it("keeps a claim built on one later in the same answer, and drops one citing itself", () => {
+    expect(checkBrief([onB, onA, good], ctx()).kept.map((c) => c.key)).toEqual(["c", "b", "a"]);
+    expect(verdict(claim({ key: "self", claim_type: "reasonable_analysis", refs: [ref("claim", "self"), ref("claim", "c0-fact")] }))).toBe("claim_not_found");
+  });
+  it("never brings a dropped claim back under another label: a key given twice, or already used, keeps nothing", () => {
+    const asPattern = claim({ key: "k1", section: "comparable_awards", claim_type: "historical_pattern", text: "Most awards went to small businesses.", refs: [ref("award", 40)] });
+    const asAnalysis = claim({ key: "k1", section: "comparable_awards", claim_type: "reasonable_analysis", text: "Awards have often gone to small businesses.", refs: [ref("claim", "c0-pattern")] });
+    const out = checkBrief([asPattern, asAnalysis], ctx());
+    expect(out.kept).toEqual([]);
+    expect(out.reasons).toEqual({ duplicate_key: 2 });
+    expect(verdict(claim({ key: "c0-fact" }))).toBe("duplicate_key");
+  });
+
+  it("returns the kept claims as given, never changed or relabelled, and counts every dropped one by a reason with no odds word", () => {
+    const batch = [
+      claim({ key: "m1" }),
+      claim({ key: "m2", claim_type: "historical_pattern", text: "Most awards went to small businesses.", refs: [ref("award", 40)] }),
+      claim({ key: "m3", claim_type: "reasonable_analysis", text: "Awards have often gone to small businesses.", refs: [ref("claim", "c0-pattern")] }),
+      claim({ key: "m4", claim_type: "reasonable_analysis", text: "The funder favors rural applicants.", refs: [ref("claim", "c0-pattern")] }),
+      claim({ key: "m5", text: "The customer asks for $250,000." }),
+      claim({ key: "m6", claim_type: "missing_evidence", text: "Confirm the amount asked for.", refs: [ref("requirement", 20)], needed_fact_key: "desired_amount" }),
+      claim({ key: "m7", claim_type: "official_requirement", text: "Awards are capped at $250,000 per project.", refs: [ref("section", 50, Q_AWARD)] }),
+      claim({ key: "m8", claim_type: "reasonable_analysis", text: "This builds on a statement that was removed.", refs: [ref("claim", "m2")] }),
+    ];
+    const snapshot = structuredClone(batch);
+    const out = checkBrief(batch, ctx());
+    expect(out.kept.map((c) => c.key)).toEqual(["m1", "m3", "m7"]);
+    for (const k of out.kept) expect(batch).toContain(k); // the very objects given
+    expect(batch).toEqual(snapshot); // nothing was rewritten
+    const droppedKeys = new Set(batch.map((c) => c.key).filter((key) => !out.kept.some((k) => k.key === key)));
+    expect(out.kept.some((k) => droppedKeys.has(k.key))).toBe(false);
+    expect(out.dropped).toBe(5);
+    expect(Object.values(out.reasons).reduce((a, b) => a + b, 0)).toBe(out.dropped);
+    for (const reason of Object.keys(out.reasons)) expect(reason).not.toMatch(/%|percent|chance|odds|winning|winners/i);
+  });
+});
+
+describe("recommendationCap (spec §10.3)", () => {
+  const base = { decision: "eligible", closed: false, confidence: "high", modelClaims: 20, dropped: 5, testData: false } as const;
+  it("gives decline for an INELIGIBLE decision or a Closed grant", () => {
+    expect(recommendationCap({ ...base, decision: "ineligible" })).toBe("decline");
+    expect(recommendationCap({ ...base, closed: true })).toBe("decline");
+    expect(recommendationCap({ ...base, closed: true, decision: "needs_verification", testData: true })).toBe("decline");
+  });
+  it("gives investigate for NEEDS VERIFICATION, low or insufficient confidence, test data, or more than a quarter of the model's claims dropped", () => {
+    expect(recommendationCap({ ...base, decision: "needs_verification" })).toBe("investigate");
+    expect(recommendationCap({ ...base, confidence: "low" })).toBe("investigate");
+    expect(recommendationCap({ ...base, confidence: "insufficient" })).toBe("investigate");
+    expect(recommendationCap({ ...base, confidence: "test_data" })).toBe("investigate");
+    expect(recommendationCap({ ...base, testData: true })).toBe("investigate");
+    expect(recommendationCap({ ...base, dropped: 6 })).toBe("investigate");
+  });
+  it("gives proceed for 5 of 20 dropped with an ELIGIBLE decision and high or medium confidence", () => {
+    expect(recommendationCap(base)).toBe("proceed");
+    expect(recommendationCap({ ...base, confidence: "medium" })).toBe("proceed");
+  });
+});
