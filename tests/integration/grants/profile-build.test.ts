@@ -16,6 +16,8 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
   }) as typeof actual.runAiStructured;
   return { ...actual, runAiStructured };
 });
+// the Funder research page's loader is called with a member's own client (Task 28a fix round 1); no test reads the request's session
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => { throw new Error("no request session in this test"); } }));
 // a new infer PROMPT_VERSION, set by one test
 vi.mock("@/lib/grants/research/prompts/infer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/grants/research/prompts/infer")>();
@@ -23,12 +25,14 @@ vi.mock("@/lib/grants/research/prompts/infer", async (importOriginal) => {
 });
 
 import type { Json } from "@/lib/database.types";
+import { loadResearchPage } from "@/lib/grants/data";
 import { extractSection, queueExtractBatch } from "@/lib/grants/jobs/extract-section";
 import { fetchOfficialDocument } from "@/lib/grants/jobs/fetch-official-document";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { inferProfile } from "@/lib/grants/jobs/infer-profile";
 import { enqueueGrantJob, type GrantJobHandler, JobError } from "@/lib/grants/jobs/queue";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
+import { AGENCY_OWN_DOCUMENT } from "@/lib/grants/knowledge/words";
 import { normalizeText, split } from "@/lib/grants/research/split";
 import { citationHolds } from "@/lib/grants/research/verify-quotes";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -711,20 +715,45 @@ it("two own documents with footer-only changes, read at the same time, write no 
   expect(await approved(after.id)).toBe(true);
 });
 
-it("Research this funder reads every readable document of the grant, one added outside the grant record too (T26 concern 2)", async () => {
-  const added = ok(await admin.rpc("grant_opportunity_upsert", {
+let addedId = 0;
+it("Research this funder reads every readable document of the grant, a shared one added outside the grant record too (T26 concern 2; the shared path)", async () => {
+  const added = (addedId = ok(await admin.rpc("grant_opportunity_upsert", {
     p: {
       source_key: "grants_gov", source_id: `t24-${RUN}-added`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Added ${RUN}`,
       official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-added`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
     } as Json,
-  }), "write the grant")[0]!.id;
-  // a program-scope document a member added on the Knowledge page: its address is in no field of the grant record, and nothing queued it
+  }), "write the grant")[0]!.id);
+  // a shared program-scope document of the grant: its address is in no field of the grant record, and nothing queued it
   const version = await saveVersion(await itemFor("added-guide.html", added), nofo(`added${RUN}`));
   await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: added, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${added}` });
   await work();
   const ready = (await profiles(added)).find((p) => p.status === "ready");
   expect(ready).toMatchObject({ sections_read: 8, sections_total: 8 });
   expect(ready!.source_version_ids).toEqual([version]);
+});
+
+it("a document an agency added itself, on a public grant, is not read into the shared research, adds nothing to the counts, and the page says so (ruling T28a-a I-B; the member path)", async () => {
+  const WORDS = "Your agency's own document. Shared research does not read it. Add what it says as a statement by hand.";
+  // the member path: an owner adds it on the Knowledge page (grant_knowledge_item_add makes it the agency's own), its licence is checked as a
+  // federal notice's is, and a version of it is stored
+  const itemId = ok(await owner.client.rpc("grant_knowledge_item_add", {
+    p: { agency_id: fx.agencyId, scope: "program", opportunity_id: addedId, doc_type: "notice", title: `Agency guide ${RUN}`, source_url: `https://www.nsf.gov/${RUN}/agency-guide.html`, evidence_label: "verified" } as Json,
+  }), "add the agency's document");
+  superuserExec(`update public.grant_knowledge_items set licence_status = 'public_domain_us_gov', licence_basis = '17 U.S.C. 105', reviewed_by = '${owner.id}', reviewed_at = now() where id = ${itemId}`);
+  const version = await saveVersion(itemId, nofo(`agency${RUN}`));
+  const before = (await profiles(addedId)).find((p) => p.status === "ready")!;
+  const calls = record.calls.length;
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: addedId, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${addedId}` });
+  await settle(addedId);
+  expect(record.calls.slice(calls)).toEqual([]); // the shared document is read already; the agency's own is never sent
+  const ready = (await profiles(addedId)).find((p) => p.status === "ready")!;
+  expect(ready).toMatchObject({ id: before.id, sections_read: 8, sections_total: 8 }); // its 8 sections add nothing
+  expect(ready.source_version_ids).not.toContain(version);
+  // the Funder research page, read with the member's own session, names it in these words; the shared one is not marked
+  const page = await loadResearchPage(owner.client, clientId, addedId);
+  expect(page!.sources.find((s) => s.id === itemId)).toMatchObject({ agencyOwn: true });
+  expect(page!.sources.find((s) => s.title === "Notice added-guide.html")).toMatchObject({ agencyOwn: false });
+  expect(WORDS).toBe(AGENCY_OWN_DOCUMENT);
 });
 
 it("no log line holds section text, a quote or model output", () => {

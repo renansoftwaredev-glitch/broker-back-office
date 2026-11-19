@@ -430,13 +430,11 @@ select is((select s.scope || ' ' || s.rule from public.grant_ai_drafting_scope(p
 
 -- ---------------------------------------------------------------- the search: only research the agency approved
 
-select throws_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), jsonb_build_object('removed', jsonb_build_array(
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 1), 'note', 'The applicant SSN 123-45-6789 is wrong.'))))$$,
+-- Task 28a fix round 1 (ruling T28a-a I-A): a statement is removed only with Remove (grant_profile_item_remove), never in a review save
+select throws_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile('pr-pub', 2), 1), 'The applicant SSN 123-45-6789 is wrong.')$$,
   'CR020', null, 'a removal note holding an SSN is refused');
-select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), jsonb_build_object('licence_checked', true, 'removed', jsonb_build_array(
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 1), 'note', 'The quote limits who may apply; it is a rule.'),
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 5), 'note', 'Recorded as the AI rule instead.'))))$$,
-  'staff save the review of version 2 with both removals');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), '{"licence_checked": true}')$$,
+  'staff save the review of version 2; both removals made with Remove stand');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'an admin approves version 2');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -468,9 +466,7 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select throws_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'GR033', null,
   'approving after a statement was added since the review was saved raises GR033');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), jsonb_build_object('licence_checked', true, 'removed', jsonb_build_array(
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 1), 'note', 'The quote limits who may apply; it is a rule.'),
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 5), 'note', 'Recorded as the AI rule instead.'))))$$,
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), '{"licence_checked": true}')$$,
   'staff save the review again, now with the added statement in view');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'and the admin approves it');
@@ -487,11 +483,8 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select throws_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'GR033', null,
   'approving after a removal since the review was saved raises GR033');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), jsonb_build_object('licence_checked', true, 'removed', jsonb_build_array(
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 1), 'note', 'The quote limits who may apply; it is a rule.'),
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 5), 'note', 'Recorded as the AI rule instead.'),
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile('pr-pub', 2), 9), 'note', 'The page limit statement says this already.'))))$$,
-  'staff save the review again with the removal');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile('pr-pub', 2), '{"licence_checked": true}')$$,
+  'staff save the review again; the removal stands');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile('pr-pub', 2))$$, 'the admin approves the saved review again');
 reset role;

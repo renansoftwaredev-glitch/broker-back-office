@@ -150,6 +150,12 @@ export function fetchReason(code: string): string {
 }
 
 /**
+ * Task 28a fix round 1 (ruling T28a-a I-B): the line of a document an agency added itself on a grant that is not its own (a public grant, or
+ * a funder's document): shared research never reads one agency's document, so it is read by no one and counts in nothing.
+ */
+export const AGENCY_OWN_DOCUMENT = "Your agency's own document. Shared research does not read it. Add what it says as a statement by hand.";
+
+/**
  * Task 28a (T26 N-4): why a document's current version can never be read for research, for "Cannot be read: <reason>" on the Funder research
  * page, or null when it can be (or is still being fetched). The same tests as the worker's versionContext: a licence that allows linking only,
  * one that allows storing but not reading for research, one ended or withdrawn; then the version's own text status.

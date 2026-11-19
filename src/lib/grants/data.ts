@@ -787,6 +787,7 @@ export type ResearchSource = {
   citable: "text" | "link_only" | null; // what an AI rule may cite it for: its stored text, a quote its recorder confirms (link only), or nothing yet
   currentVersionId: number | null; // Task 26 (T24-d): a funder document whose current version the research has not read shows so
   cannotRead: string | null; // Task 28a (T26 N-4): why its current version can never be read for research (cannotReadReason), or null
+  agencyOwn: boolean; // Task 28a fix round 1 (T28a-a I-B): the agency's own document on a grant that is not its own, which shared research never reads
 };
 export type AwardRow = {
   id: number;
@@ -807,21 +808,22 @@ export type AwardGroup = { level: "exact" | "program"; total: number; rows: Awar
 export const AWARDS_SHOWN = 20;
 const AWARD_COLUMNS = "id, recipient_name, title, amount_obligated_cents, fiscal_year, recipient_state, recipient_classes, official_url, retrieved_at, data_origin, enriched_from";
 const SOURCE_COLUMNS =
-  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, current_version_id, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored, text_status)";
+  "id, owner_agency_id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, current_version_id, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored, text_status)";
 type SourceRow = {
-  id: number; title: string; version_label: string | null; doc_type: string; scope: string; funder_id: number | null; source_url: string | null; licence_status: string;
+  id: number; owner_agency_id: number | null; title: string; version_label: string | null; doc_type: string; scope: string; funder_id: number | null; source_url: string | null; licence_status: string;
   licence_scope: string[] | null; licence_expires_on: string | null; reviewed_at: string | null; revoked_at: string | null; superseded_by: number | null; evidence_label: string; last_checked_at: string | null; last_check_code: string | null;
   data_origin: string; current_version_id: number | null;
   version: { retrieved_at: string; text_stored: boolean; text_status: string } | { retrieved_at: string; text_stored: boolean; text_status: string }[] | null;
 };
-// what a rule may cite it for: citableAs, the writer's own rule (fix round 1, M1: never a document whose licence forbids quoting)
-const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10)): ResearchSource => {
+// what a rule may cite it for: citableAs, the writer's own rule (fix round 1, M1: never a document whose licence forbids quoting). grantOwner:
+// the grant's own agency (null for a public grant), whose documents its research reads (researchVersions)
+const sourceView = (i: SourceRow, grantOwner: number | null = null, today = new Date().toISOString().slice(0, 10)): ResearchSource => {
   const version = one(i.version);
   return {
     id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, funderLevel: i.scope !== "program", sourceUrl: i.source_url ?? "", licenceStatus: i.licence_status,
     licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
     citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today), currentVersionId: i.current_version_id,
-    cannotRead: version ? cannotReadReason(i, version, today) : null,
+    cannotRead: version ? cannotReadReason(i, version, today) : null, agencyOwn: i.owner_agency_id !== null && i.owner_agency_id !== grantOwner,
   };
 };
 
@@ -868,7 +870,7 @@ export async function loadResearchPage(supabase: Supabase, clientId: number, opp
     supabase.from("grant_knowledge_items").select(SOURCE_COLUMNS).not("source_url", "is", null).or(mine)
       .or([`opportunity_id.eq.${grant.id}`, ...(chain.length > 0 ? [`and(scope.eq.funder,funder_id.in.(${chain.join(",")}))`] : [])].join(","))
       .order("scope", { ascending: false }).order("id").limit(100)
-      .then((r) => rows(r, "load the documents read").map((i) => sourceView(i as SourceRow))),
+      .then((r) => rows(r, "load the documents read").map((i) => sourceView(i as SourceRow, grant.owner_agency_id))),
     loadAiRules(supabase, grant.id, agencyId, chain),
     supabase.rpc("is_platform_owner").then(({ data, error }) => {
       if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);

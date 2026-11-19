@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(35);
+select plan(41);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -236,7 +236,7 @@ reset role;
 select is(pg_temp.state('agency-a', 'Applicants may have no more than fifty employees in total.'), 'approved true: -',
   'it resets no rule of the live grant, though it states no eligibility at all');
 
--- ---------------------------------------------------------------- Save review merges removals (Task 26 review M-1)
+-- ---------------------------------------------------------------- Save review keeps every removal; only Remove removes (Task 26 review M-1; ruling T28a-a I-A)
 
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
@@ -249,9 +249,13 @@ select is((select removed_item_ids from grant_profile_reviews where owner_agency
   array[pg_temp.item(pg_temp.profile(3), 0)], 'the colleague''s removal stands');
 set local role authenticated;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(3), jsonb_build_object('licence_checked', false, 'removed', jsonb_build_array(
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(3), 1), 'note', 'Community support is not asked for.'))))$$,
-  'a save listing another removal');
+select throws_ok($$select public.grant_profile_review_save(pg_temp.profile(3), jsonb_build_object('licence_checked', false, 'removed', jsonb_build_array(
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(3), 1), 'note', 'Community support is not asked for.'))))$$, '22023', null,
+  'a save that lists a removal is refused: Remove, which resets the drafted rules, is the one way to remove a statement');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(3), 1), 'Community support is not asked for.');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(3), '{"licence_checked": false}')$$, 'the admin saves the review again');
 reset role;
 select is((select array[array_to_string(removed_item_ids, ','), removed_notes ->> pg_temp.item(pg_temp.profile(3), 0)::text,
                         removed_notes ->> pg_temp.item(pg_temp.profile(3), 1)::text, licence_checked::text]
@@ -259,6 +263,22 @@ select is((select array[array_to_string(removed_item_ids, ','), removed_notes ->
   array[pg_temp.item(pg_temp.profile(3), 0) || ',' || pg_temp.item(pg_temp.profile(3), 1), 'The page limit is not a rule here.',
         'Community support is not asked for.', 'false'],
   'keeps both removals with their notes, and takes the save''s licence answer');
+
+-- ---------------------------------------------------------------- superseding the current version resets the rules (ruling T28a-a, Minor)
+
+select pg_temp.as_service();
+set local role service_role;
+select isnt(public.grant_profile_save(pg_temp.research(array['s0', 's1', 's2', 's3'])), pg_temp.profile(3), 'live research stating every statement again is version 4');
+reset role;
+select is(pg_temp.state('agency-a', 'Applicants may have no more than fifty employees in total.'), 'approved true: -',
+  'it keeps the employee limit''s decision: version 4 states it');
+select pg_temp.as_service();
+set local role service_role;
+select lives_ok($$select public.grant_profile_supersede(pg_temp.profile(4))$$, 'the worker supersedes version 4, leaving the grant no ready research');
+reset role;
+select is(pg_temp.state('agency-a', 'Applicants may have no more than fifty employees in total.'), 'pending false: The funder research changed. Check this rule again.',
+  'with no research stating it, the approved rule waits for a person again');
+select is((select count(*)::int from pg_temp.told(pg_temp.profile(4))), 2, 'and agency A''s owner and admin are told');
 
 -- ---------------------------------------------------------------- the award records a version's patterns were computed over (T26 N-1)
 

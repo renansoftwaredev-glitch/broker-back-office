@@ -196,9 +196,10 @@ select isnt(public.grant_profile_item_add(pg_temp.profile(1), jsonb_build_object
 select isnt(public.grant_profile_item_add(pg_temp.profile(1), jsonb_build_object('part', 'eligibility', 'text', 'Firms have three years of operation.',
     'section_id', pg_temp.section(), 'quote', 'Firms must have operated for at least three full years.',
     'value', '{"kind": "min_years", "rule": {"years": -3}}'::jsonb)), null::bigint, 'and one whose value does not');
-select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(1), jsonb_build_object('licence_checked', true, 'removed',
-    jsonb_build_array(jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(1), 4), 'note', 'Registration is a submission step here.'))))$$,
-  'staff save agency A''s review, removing the registration statement');
+-- Task 28a fix round 1 (ruling T28a-a I-A): a statement is removed only with Remove, never in a review save
+select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(1), 4), 'Registration is a submission step here.');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(1), '{"licence_checked": true}')$$,
+  'staff remove the registration statement and save agency A''s review');
 reset role;
 delete from grant_jobs where kind = 'recheck' and status = 'queued' and client_id in (pg_temp.client('FA'), pg_temp.client('FB'));
 set local role authenticated;
@@ -305,8 +306,8 @@ select isnt(public.grant_profile_save(pg_temp.research(2)), pg_temp.profile(1), 
 reset role;
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(2), jsonb_build_object('licence_checked', true, 'removed',
-    jsonb_build_array(jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(2), 4), 'note', 'Registration is a submission step here.'))))$$,
+select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(2), 4), 'Registration is a submission step here.');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(2), '{"licence_checked": true}')$$,
   'agency A''s staff review version 2 the same way');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(2))$$, 'and an admin approves it');
@@ -339,9 +340,7 @@ set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(2), 2), 'Community support is not a rule of this program.')$$,
   'staff remove the community-support statement');
-select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(2), jsonb_build_object('licence_checked', true, 'removed', jsonb_build_array(
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(2), 4), 'note', 'Registration is a submission step here.'),
-    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(2), 2), 'note', 'Community support is not a rule of this program.'))))$$,
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(2), '{"licence_checked": true}')$$,
   'and save the review again');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(2))$$, 'an admin approves it again');
