@@ -10,8 +10,10 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // Birch against the grant and saves the research review: its owners and admins are told it waits (§15.2), and the owner approves it, which
 // drafts two pending rules. They wait on the requirement review, each with its quote, document, page and link (a reset one with its note),
 // and on the Review page, whose total equals the menu's count. S completes the requirement review; its approval is refused in GR012's words
-// until each drafted rule is decided; a rejection reopens it (GR013) until it is saved again; then it is approved and the grant worker checks
-// Birch again. axe passes on every page. Cleanup deletes the application and drafted rules, the research, the NOFO, the client, then the grant.
+// until each drafted rule is decided; one approved and one rejected, it is approved with no second save (fix round 1, T26b-a: a drafted rule
+// resolved no sentence, so its rejection reopens nothing), and the grant worker checks Birch again. Fix round 1 (I-1): before the research
+// review is saved, Review lists the research through this agency's open application, and its total equals the menu's count. axe passes on
+// the requirement review and Review pages. Cleanup deletes the application and drafted rules, the research, the NOFO, the client, then the grant.
 const ownerEmail = "e2e-grant-drafted-owner@example.com";
 const staffEmail = "e2e-grant-drafted-staff@example.com";
 const CLIENT = "E2E Grant Drafted Rules";
@@ -65,6 +67,16 @@ const drafted = () =>
 const checks = () =>
   localQuery<{ trigger: string; decision: string }>(`select c.trigger, c.decision from grant_eligibility_checks c join grant_applications a on a.id = c.application_id
     where a.opportunity_id = ${grantId} and a.workspace_id = ${workspaceId} order by c.id`);
+// The menu's count and the Review page's total, read on one load: "equal", or both numbers. The menu's count arrives after the page (this
+// spec's items make it at least 1, so the link always names it); textContent, not innerText: the meta line's style changes its case.
+async function reviewCounts(page: Page) {
+  await open(page, `${base}/review`);
+  const link = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Review \(\d+ waiting\)$/ });
+  const menu = /\((\d+) waiting\)/.exec((await link.textContent()) ?? "")?.[1] ?? "0";
+  const meta = await page.getByRole("main").getByText(/^(\d+ items? waiting|Nothing waiting)$/).textContent();
+  const total = /^(\d+) items? waiting$/.exec(meta?.trim() ?? "")?.[1] ?? "0";
+  return menu === total ? "equal" : `the menu says ${menu}, the page ${total}`;
+}
 // the grant worker, run until none of this client's jobs waits
 async function work(page: Page) {
   await expect.poll(async () => {
@@ -146,6 +158,14 @@ test.describe.serial("drafted rules", () => {
     await main.getByRole("button", { name: "Check eligibility" }).click();
     await expect(main.getByRole("status").filter({ hasText: `Checked ${BIRCH}` })).toContainText("Needs verification"); // test data is never decided
 
+    // fix round 1 (I-1): the research waits on Review through this agency's open application (no review saved yet), counted as the menu counts
+    const context = await browser.newContext();
+    const ownerPage = await context.newPage();
+    await loginWithMfa(ownerPage, owner);
+    await expect.poll(() => reviewCounts(ownerPage), { timeout: 30_000 }).toBe("equal");
+    await expect(ownerPage.getByRole("region", { name: /^Research waiting for approval/ }).getByRole("link", { name: GRANT }))
+      .toHaveAttribute("href", `${base}/${grantId}/research`);
+
     await open(page, `${base}/${grantId}/research`);
     const review = page.getByRole("region", { name: "Review and approval" });
     await review.getByRole("checkbox", { name: /^Each source listed is the funder's own official document/ }).check();
@@ -154,9 +174,6 @@ test.describe.serial("drafted rules", () => {
     expect(told(ownerEmail, WAITING)).toBe(1);
     expect(told(staffEmail, WAITING)).toBe(0); // never the person saving, and staff do not approve
 
-    const context = await browser.newContext();
-    const ownerPage = await context.newPage();
-    await loginWithMfa(ownerPage, owner);
     await open(ownerPage, `${base}/${grantId}/research`);
     await ownerPage.getByRole("button", { name: "Approve research" }).click();
     await expect(ownerPage.getByRole("region", { name: "Research status" })).toContainText("Research reviewed on");
@@ -209,26 +226,14 @@ test.describe.serial("drafted rules", () => {
     }
     await expect(rules.getByRole("listitem").filter({ hasText: WHERE_RULE }).filter({ hasText: GRANT })).toContainText(RESET);
     // item 2: the page's total is the menu's count (read together; other specs running beside this one can move both, so it is read again)
-    // the menu's count arrives after the page (this spec's items make it at least 3, so the link always names it); textContent, not innerText:
-    // the meta line's style changes its case
-    const badge = async () => {
-      const link = ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Review \(\d+ waiting\)$/ });
-      return /\((\d+) waiting\)/.exec((await link.textContent()) ?? "")?.[1] ?? "0";
-    };
-    await expect.poll(async () => {
-      await open(ownerPage, `${base}/review`);
-      const menu = await badge();
-      const meta = await ownerPage.getByRole("main").getByText(/^(\d+ items? waiting|Nothing waiting)$/).textContent();
-      const total = /^(\d+) items? waiting$/.exec(meta?.trim() ?? "")?.[1] ?? "0";
-      return menu === total ? "equal" : `the menu says ${menu}, the page ${total}`;
-    }, { timeout: 30_000 }).toBe("equal");
-    expect(Number(await badge())).toBeGreaterThanOrEqual(3); // this spec's two rules and its review at least
+    await expect.poll(() => reviewCounts(ownerPage), { timeout: 30_000 }).toBe("equal");
+    await expect(ownerPage.getByRole("main").getByText(/^\d+ items waiting$/)).toHaveText(/^([3-9]|\d\d+) items waiting$/); // this spec's two rules and its review at least
     await axe(ownerPage);
     await shot(rules.getByRole("listitem").filter({ hasText: WHERE_RULE }).filter({ hasText: GRANT }), "review-drafted-rule");
     await context.close();
   });
 
-  test("approval is refused in GR012's words until each drafted rule is decided; a rejection reopens the review; then it is approved and the customer checked again", async ({ page }) => {
+  test("approval is refused in GR012's words until each drafted rule is decided; with one rejected, it is approved with no second save and the customer checked again", async ({ page }) => {
     test.setTimeout(180_000);
     await loginWithMfa(page, owner);
     await open(page, `${base}/${grantId}/requirements`);
@@ -249,15 +254,15 @@ test.describe.serial("drafted rules", () => {
       .toContainText("The NOFO names Ohio only (synthetic).");
     await axe(page);
 
-    // the rejection reopened the review (C-1): it is saved again, then approved without GR012, and the grant worker checks Birch again
-    await decisions.getByRole("button", { name: "Approve the review" }).click();
-    await expect(decisions.getByRole("alert")).toHaveText(GR013);
+    // fix round 1 (T26b-a): a drafted rule resolved no sentence, so its rejection leaves the review complete; it is approved with no second
+    // save, without GR012 or GR013, and the grant worker checks Birch again
+    const summary = page.getByRole("main").getByRole("region", { name: "This version's review" });
+    await expect(summary).toContainText("Complete: every source read and every sentence resolved.");
     await work(page);
     const before = checks().length;
-    await page.getByRole("main").getByRole("button", { name: "Save the review" }).click();
-    await expect(page.getByRole("main").getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
-    await page.getByRole("main").getByRole("region", { name: "Your decisions" }).getByRole("button", { name: "Approve the review" }).click();
-    await expect(page.getByRole("main").getByRole("region", { name: "This version's review" })).toContainText("Approved");
+    await decisions.getByRole("button", { name: "Approve the review" }).click();
+    await expect(summary).toContainText("Approved");
+    await expect(page.getByText(GR013)).toHaveCount(0);
     await work(page);
     expect(checks().slice(before)).toEqual([{ trigger: "review_approved", decision: "needs_verification" }]); // test data is never decided
     await axe(page);

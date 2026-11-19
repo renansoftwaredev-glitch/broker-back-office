@@ -288,12 +288,14 @@ select is((select q.approved_hash = o.content_hash from grant_requirements q joi
 set local role authenticated;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(1, 1), false, 'The NOFO lists three states, not two.')$$, 'and rejects another, with a note');
-select throws_ok($$select public.grant_requirement_review_approve(pg_temp.review())$$, 'GR013', null,
-  'a drafted rule rejected after the review was saved asks for the review to be saved again (GR013)');
+-- Task 26b fix round 1 (ruling T26b-a): a drafted rule resolved no sentence, so its rejection asks for no new save; the rules still pending
+-- block the approval
+select throws_ok($$select public.grant_requirement_review_approve(pg_temp.review())$$, 'GR012', null,
+  'a drafted rule rejected after the review was saved asks for no new save (no GR013); the pending rules still block it (GR012)');
 select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(1, 2), true, null)$$, 'and approves a third');
 reset role;
-select is((select eligibility_text_resolved or outcome = 'complete' from grant_requirement_reviews where id = pg_temp.review()), false,
-  'the rejection reopened agency A''s requirement review, as a rejected staff rule does');
+select is((select eligibility_text_resolved and outcome = 'complete' from grant_requirement_reviews where id = pg_temp.review()), true,
+  'the rejection leaves agency A''s requirement review as it was saved (a rejected staff rule reopens it: grants_p3_drafted_rules_reopen)');
 
 -- ---------------------------------------------------------------- version 2: stale rules go back to pending (fix round 1, I-2)
 

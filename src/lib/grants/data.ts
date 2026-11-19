@@ -484,7 +484,10 @@ async function loadResearchWaiting(supabase: Supabase, agencyId: number) {
   const [reviews, applications] = await Promise.all([
     allRows((from, to) => supabase.from("grant_profile_reviews").select("id, profile_id, inputs_hash, reviewed_at, approved_at").eq("owner_agency_id", agencyId).order("id").range(from, to),
       "load the research reviews"),
-    allRows((from, to) => supabase.from("grant_applications").select("id, opportunity_id, stage, grant_workspaces!inner(status)").eq("grant_workspaces.status", "active").order("id").range(from, to),
+    // Task 26b fix round 1 (I-1): this agency's applications only, as the count's c.agency_id = v_agency (row-level security lets a member of
+    // two agencies read both); through the workspace, as an application has no key of its own to its client
+    allRows((from, to) => supabase.from("grant_applications").select("id, opportunity_id, stage, grant_workspaces!inner(status, clients!inner(agency_id))")
+      .eq("grant_workspaces.status", "active").eq("grant_workspaces.clients.agency_id", agencyId).order("id").range(from, to),
       "load the open applications"),
   ]);
   const saved = reviews.filter((r) => r.reviewed_at !== null).map((r) => r.profile_id);
