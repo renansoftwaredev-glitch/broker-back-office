@@ -14,7 +14,7 @@ import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
 import { plainText } from "@/lib/grants/search";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
-import { writerGuide } from "@/lib/grants/writer/guide/steps";
+import { sectionsLead, writerGuide } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { type SectionStatus, sectionStatus } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -126,17 +126,20 @@ export default async function WritingPage({ params }: Props) {
     : target.status === "Over limit" ? <>Shorten {link(target.s)} to the funder&apos;s limit.</>
     : target.status === "Draft" ? <>Check the draft of {link(target.s)}, sentence by sentence.</>
     : "Write each section.";
-  const next = canStart ? "Start writing." : !proposal ? null : sections.length === 0 ? "Make the application plan." : confirmed ? writingNext : "Check the plan and confirm it.";
-
   // Task 24: the guide, and its current step's action as the page's one primary action (a control of this page, or a link)
   const steps = writerGuide(snapshot);
+  // fix round 1 (I1): the per-section next step only while the plan and the sections lead the guide, so the two never disagree
+  const next = !sectionsLead(steps) ? null
+    : canStart ? "Start writing." : !proposal ? null : sections.length === 0 ? "Make the application plan." : confirmed ? writingNext : "Check the plan and confirm it.";
   const action = steps.find((s) => s.state === "current")?.action ?? null;
   const here = action?.href.startsWith(`${writing}#`) ? action.href.slice(writing.length + 1) : null;
-  const control = !action ? null
-    : here === "start" ? <StartWriting clientId={client.id} applicationId={app.id} plan={planHref} />
+  const own = here === "start" ? <StartWriting clientId={client.id} applicationId={app.id} plan={planHref} />
     : here === "take-research" ? <TakeResearch clientId={client.id} applicationId={app.id} />
     : here === "send-to-review" ? <SendToReview clientId={client.id} applicationId={app.id} />
     : here === "send-back" ? <SendBack clientId={client.id} applicationId={app.id} />
+    : null;
+  // a control of this page carries its fragment as its id, so a link to it from another page (the Release page) lands on it
+  const control = !action ? null : own ? <div id={here!} className="scroll-mt-24">{own}</div>
     : <Link href={action.href} className={buttonVariants()}>{action.label}</Link>;
   // otherwise the way back to drafting sits under the steps, closed, wherever the text can go back
   const sendBack = here !== "send-back" && BACK_STAGES.has(app.stage) && proposal !== null && !snapshot.outside;

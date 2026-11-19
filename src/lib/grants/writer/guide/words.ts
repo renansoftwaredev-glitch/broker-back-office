@@ -1,7 +1,8 @@
 // Grant writer Phase 4 Task 24 (spec §17; global constraints, "Fixed words used on more than one screen"): every fixed sentence of the
 // writing guide, word for word, and the fixed words the writing screens share. Plain words for an operator who knows nothing about grants:
 // each step says why it matters and who acts. No AI tool, vendor or model is named, nothing promises a result, nothing gives odds
-// (guide.test.ts scans every string here). The other screens' own copies are held equal to these by that test. Pure.
+// (guide.test.ts scans every string here). That test holds the Who column and the seven fixed sentences equal to the spec's text, and the
+// copies it can import (GR102, the submission line, the internal mark, the score sentence) equal to these. Pure.
 
 export type GuideN = 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
 
@@ -31,8 +32,8 @@ export const WRITER_WORDS = {
     16: "You, then an owner or admin",
     17: "A grant professional, or an owner or admin waives",
     18: "You",
-    19: "An owner or admin",
-    20: "The client",
+    19: "Owner or admin",
+    20: "The client; Phase 5's steps take over",
   } satisfies Record<GuideN, string>,
   // the one action of the current step
   actions: {
@@ -47,6 +48,7 @@ export const WRITER_WORDS = {
     points: "Record the review or waive it",
     handChecks: "Tick the items checked",
     release: "Release to the client",
+    files: "Open the client package", // step 20: the Release page's Files, Phase 4's own (fix round 1, M6)
     takeResearch: "Take the new research",
     sendBack: "Send back to drafting",
   },

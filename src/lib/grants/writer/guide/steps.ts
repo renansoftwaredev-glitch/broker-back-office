@@ -79,7 +79,8 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     17: act(W.actions.points, `${approve}#points-heading`),
     18: act(W.actions.handChecks, `${approve}#hand-checks-heading`),
     19: act(W.actions.release, `${approve}#release-heading`),
-    20: null, // the client's approval is Phase 5's (contract §12): named, never linked
+    // the client's approval is Phase 5's (contract §12): named, never linked; fix round 1 (M6): Phase 4's own files, where the package is
+    20: act(W.actions.files, `${approve}#files-heading`),
   };
 
   const at = ([12, 13, 14, 15, 16, 17, 18, 19, 20] as const).find((n) => !done[n]);
@@ -94,7 +95,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     }
     : at === 16 && r.state === "running" ? { words: W.running }
     : at === 19 && s.testData ? { words: W.testData, way: null } // never released: no action that cannot succeed
-    : at === 20 ? { words: W.takesOver, way: null }
+    : at === 20 ? { words: W.takesOver }
     : null;
   if (at !== undefined && stop?.way !== undefined) action[at] = stop.way;
 
@@ -112,3 +113,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     };
   });
 }
+
+/** Fix round 1 (I1): whether the plan and the sections lead the guide (its current step is 12, 13 or 14, with nothing stopping it), the
+ *  only time the Writing page's per-section next step may show beside it; from the budget on the guide alone says what is next. */
+export const sectionsLead = (steps: GuideStepView[]) => steps.some((s) => s.state === "current" && s.n <= 14 && s.blockedBy === null);

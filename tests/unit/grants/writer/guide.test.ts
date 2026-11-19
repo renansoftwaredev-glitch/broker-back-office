@@ -6,7 +6,7 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { INTERNAL_MARK } from "@/lib/grants/writer/export/package";
 import { SUBMISSION_LINE } from "@/lib/grants/writer/export/checklist";
-import { type GuideStepView, writerGuide, type WriterSnapshot } from "@/lib/grants/writer/guide/steps";
+import { type GuideStepView, sectionsLead, writerGuide, type WriterSnapshot } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { scoreSentence } from "@/lib/grants/writer/review/score";
 
@@ -78,9 +78,10 @@ describe("writerGuide (spec §17)", () => {
     expect(at(CHECKED)).toMatchObject({ action: { label: "Release to the client", href: `${base}/writing/approve#release-heading` }, who: "owner_or_admin", blockedBy: null });
   });
 
-  it("step 20 names the client's approval, which Phase 5 records, and links nothing", () => {
+  it("step 20 names the client's approval, which Phase 5 records, and links only to Phase 4's own files (fix round 1, M6)", () => {
     const s = step(writerGuide(RELEASED), 20);
-    expect(s).toMatchObject({ title: "Client approval and submission", who: "client", action: null, blockedBy: WRITER_WORDS.takesOver });
+    expect(s).toMatchObject({ title: "Client approval and submission", who: "client", blockedBy: WRITER_WORDS.takesOver,
+      action: { label: "Open the client package", href: `${base}/writing/approve#files-heading` } });
     expect(s.why).toContain("approves");
     expect(s.blockedBy).toContain("client's approval");
     for (let n = 12; n < 20; n++) expect(step(writerGuide(RELEASED), n).state).toBe("done");
@@ -136,6 +137,32 @@ describe("writerGuide (spec §17)", () => {
   });
 });
 
+// fix round 1 (I1): the Writing page's per-section "Next step" line shows only while the plan and the sections lead the guide
+describe("sectionsLead", () => {
+  it("is true at steps 12 to 14 with nothing stopping them, false from the budget on, after the release and after Phase 5 moves on", () => {
+    for (const [name, snapshot, at] of SCRIPT) expect(sectionsLead(writerGuide(snapshot)), name).toBe(at <= 14 && snapshot !== NO_INPUT);
+    expect(sectionsLead(writerGuide({ ...RELEASED, stage: "ready_to_submit" }))).toBe(false);
+    expect(sectionsLead(writerGuide({ ...PLANNED, outside: true }))).toBe(false);
+    expect(sectionsLead(writerGuide({ ...PLANNED, input: { current: false } }))).toBe(false);
+  });
+});
+
+// spec §17's text and the global constraints' fixed words, as the spec gives them
+const SPEC_WHO = {
+  12: "You", 13: "You", 14: "You", 15: "You; ask the client", 16: "You, then an owner or admin", 17: "A grant professional, or an owner or admin waives",
+  18: "You", 19: "Owner or admin", 20: "The client; Phase 5's steps take over",
+};
+const SPEC_FIXED = {
+  practiceScore: "Internal practice score: P of Q points assessed. R points not judged. This is our reviewer's reading of the draft against the funder's published criteria. It is not the funder's score and does not predict the funder's decision.",
+  dropped: "N sentences were removed because they could not be traced to a source.",
+  researchChanged: "The research changed. Take the new research to go on.",
+  reviewOnly: "Write this section by hand. This funder's rule does not allow AI-written text.",
+  submissionLine: "The client reviews, signs and submits. We never submit or certify for them.",
+  internalMark: "Internal: do not submit",
+  awardLine: "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied.",
+};
+const REVIEW_ONLY_WHY = "This funder's rule does not allow AI-written text. Write each section yourself; the plan shows what to cover.";
+
 describe("WRITER_WORDS", () => {
   const strings = (value: unknown): string[] =>
     typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
@@ -143,9 +170,16 @@ describe("WRITER_WORDS", () => {
   it("holds no promise, odds, award called an application, or AI tool, vendor or model", () => {
     const all = strings(WRITER_WORDS);
     expect(all.length).toBeGreaterThan(40);
-    // the funder's rule stated as the spec fixes it (GR114's words too) names no tool, promises nothing and gives no odds; bannedIn's
-    // "AI-written" guards text that claims to be AI-written
-    for (const text of all) expect(bannedIn(text.replaceAll("does not allow AI-written text", "")), text).toBeNull();
+    // fix round 1 (check 2): only the spec's two fixed sentences that state the funder's rule get the "AI-written" exemption, and only
+    // while they are those sentences word for word; bannedIn's "AI-written" guards text that claims to be AI-written, everywhere else
+    const RULE = [REVIEW_ONLY_WHY, SPEC_FIXED.reviewOnly];
+    expect([WRITER_WORDS.reviewOnlyWhy, WRITER_WORDS.reviewOnly]).toEqual(RULE);
+    for (const text of all) expect(bannedIn(RULE.includes(text) ? text.replaceAll("does not allow AI-written text", "") : text), text).toBeNull();
+  });
+
+  it("the Who column and all seven fixed sentences are the spec's words (fix round 1, M1, M2)", () => {
+    expect(WRITER_WORDS.who).toEqual(SPEC_WHO);
+    for (const [key, words] of Object.entries(SPEC_FIXED)) expect(WRITER_WORDS[key as keyof typeof SPEC_FIXED], key).toBe(words);
   });
 
   it("the other screens' copies are the same words", () => {

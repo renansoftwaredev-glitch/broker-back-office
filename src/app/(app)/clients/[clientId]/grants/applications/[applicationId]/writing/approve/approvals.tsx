@@ -17,18 +17,19 @@ import { recordSignoff, releaseToClient, type Signoff } from "@/lib/actions/gran
 
 // by: the counting sign-off that covers it already, in words (shown in place of its checkbox), when the form is also the page's list
 type Item = { key: string; words: string; by?: { words: string; tone: ChipTone } | null };
-const KIND_WORDS: Record<Signoff["kind"], { legend: string; tick: string; name: string; role: string; note: string; submit: string }> = {
+// fix round 1 (M7): the note's label says what each kind records; its hint the length
+const KIND_WORDS: Record<Signoff["kind"], { legend: string; tick: string; name: string; role: string; note: string; hint: string; submit: string }> = {
   professional_reviewed: {
     legend: "Points the grant professional reviewed", tick: "", name: "Their name", role: "Their role or credential",
-    note: "What they checked, in 10 to 1,000 characters.", submit: "Record the review",
+    note: "What they checked", hint: "In 10 to 1,000 characters.", submit: "Record the review",
   },
   professional_waived: {
     legend: "Tick each point to acknowledge it is not reviewed", tick: "I acknowledge: ", name: "Your name", role: "Your role",
-    note: "Why the review is waived, in 10 to 1,000 characters.", submit: "Waive the review",
+    note: "Why the review is waived", hint: "In 10 to 1,000 characters.", submit: "Waive the review",
   },
   hand_checks_done: {
     legend: "Items you checked by hand", tick: "", name: "Your name", role: "Your role",
-    note: "What you checked and where, in 10 to 1,000 characters.", submit: "Record the checks",
+    note: "What you checked", hint: "What you checked and where, in 10 to 1,000 characters.", submit: "Record the checks",
   },
 };
 
@@ -71,7 +72,7 @@ export function SignoffForm({ clientId, applicationId, kind, items, primary }: {
         <TextField label={words.name} id={`${id}-person_name`} name="person_name" required maxLength={200} autoComplete="name" error={fieldErrors.person_name ?? null} />
         <TextField label={words.role} id={`${id}-person_role`} name="person_role" required maxLength={200} error={fieldErrors.person_role ?? null} />
       </div>
-      <TextAreaField label="What was checked" id={`${id}-note`} name="note" required minLength={10} maxLength={1000} hint={words.note} error={fieldErrors.note ?? null} />
+      <TextAreaField label={words.note} id={`${id}-note`} name="note" required minLength={10} maxLength={1000} hint={words.hint} error={fieldErrors.note ?? null} />
       <FormError id={`${id}-error`} message={error} />
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant={primary ? "default" : "outline"} focusableWhenDisabled disabled={busy}>{busy ? "Recording…" : words.submit}</Button>

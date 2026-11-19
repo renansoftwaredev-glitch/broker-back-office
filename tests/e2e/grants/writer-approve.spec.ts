@@ -135,6 +135,8 @@ test.describe.serial("grant writer guide and release", () => {
     await open(page, writing());
     await expect(now).toContainText("Step 16. Review the draft");
     await expect(now.getByRole("link", { name: "Open the review" })).toBeVisible();
+    const plan = page.getByRole("region", { name: "Application plan" });
+    await expect(plan).not.toContainText("Next step:"); // fix round 1 (I1): the guide alone says what is next from the budget on
 
     // a finished round on the current text with nothing open: the text goes to internal review from the guide
     sql(`insert into public.grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope, status, done_at, open_critical_major)
@@ -149,6 +151,7 @@ test.describe.serial("grant writer guide and release", () => {
     await expect(page.getByText("Stage: Internal review")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(now).toContainText("Step 17. Grant professional review");
     await expect(now).toContainText("A grant professional, or an owner or admin waives");
+    await expect(plan).not.toContainText("Next step:");
     await expect(guide.locator("summary", { hasText: "Send back to drafting" })).toBeVisible(); // the way back, closed until opened
     await axe(page);
     await shots(page, "writing-guide-internal-review");
@@ -164,12 +167,25 @@ test.describe.serial("grant writer guide and release", () => {
     await expect(review.getByRole("button", { name: "Record the review" })).toBeVisible();
     await axe(page);
     await shots(page, "writing-release-points");
+
+    // fix round 1 (M3): while research that changed stops step 17, its form is not the primary action: the guide's way past it is
+    const input = `(select p.input_id from public.grant_proposals p where p.id = ${proposal()})`;
+    sql(`update public.grant_writer_inputs set superseded_at = now() where id = ${input}`);
+    await open(page, `${writing()}/approve`);
+    await expect(page.getByRole("note").filter({ hasText: "The research changed. Take the new research to go on." })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Send back to drafting" })).toHaveAttribute("href", `${writing()}#send-back`);
+    await expect(points.getByRole("form", { name: "Record the review" })).toBeHidden();
+    await expect(points.getByRole("list", { name: "Points for a grant professional" })).toContainText("Not covered yet");
+    await axe(page);
+    sql(`update public.grant_writer_inputs set superseded_at = null where id = ${input}`);
+    await open(page, `${writing()}/approve`);
+
     await points.locator("summary", { hasText: "Waive the review" }).click();
     const waiver = points.getByRole("form", { name: "Waive the review" });
     for (const box of await waiver.getByRole("checkbox").all()) await box.check();
     await waiver.getByLabel("Your name").fill("Olive Owner");
     await waiver.getByLabel("Your role").fill("Owner");
-    await waiver.getByLabel("What was checked").fill("Test data: waived to walk the guide (synthetic).");
+    await waiver.getByLabel("Why the review is waived").fill("Test data: waived to walk the guide (synthetic)."); // fix round 1 (M7)
     await waiver.getByRole("button", { name: "Waive the review" }).click();
     await expect(points.getByRole("list", { name: "Points for a grant professional" })).not.toContainText("Not covered yet", { timeout: PAGE_LOAD_MS });
     await expect(points).toContainText("Waived by Olive Owner, Owner");
@@ -183,7 +199,7 @@ test.describe.serial("grant writer guide and release", () => {
     for (const box of await tick.getByRole("checkbox").all()) await box.check();
     await tick.getByLabel("Your name").fill("Olive Owner");
     await tick.getByLabel("Your role").fill("Owner");
-    await tick.getByLabel("What was checked").fill("Counted the pages in the funder's form (synthetic).");
+    await tick.getByLabel("What you checked").fill("Counted the pages in the funder's form (synthetic)."); // fix round 1 (M7)
     await tick.getByRole("button", { name: "Record the checks" }).click();
     await expect(items).toContainText("Checked by Olive Owner, Owner", { timeout: PAGE_LOAD_MS });
     await expect(items).not.toContainText("Not checked yet");
@@ -196,6 +212,11 @@ test.describe.serial("grant writer guide and release", () => {
     const before = page.getByRole("region", { name: "What to check before you approve" });
     await expect(before).toContainText("What the application says you will do");
     await expect(before.getByRole("button", { name: "Copy the list" })).toBeVisible();
+    // fix round 1 (M5): the copied list of test data says so first
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+    await before.getByRole("button", { name: "Copy the list" }).click();
+    await expect(before.getByRole("status")).toContainText("Copied.");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^TEST DATA\. NOT FOR SUBMISSION\.\r?\nWhat to check before you approve\r?\n/); // Windows' clipboard gives CRLF
     await axe(page);
     await shots(page, "writing-release-test-data");
 
@@ -203,8 +224,9 @@ test.describe.serial("grant writer guide and release", () => {
     await open(page, writing());
     await expect(now).toContainText("Step 19. Release to the client");
     await expect(now).toContainText(GR102);
-    await expect(now).toContainText("An owner or admin");
+    await expect(now).toContainText("Who: Owner or admin"); // fix round 1 (M1): spec §17's words
     await expect(now.getByRole("link")).toHaveCount(0); // no action that could never succeed
+    await expect(plan).not.toContainText("Next step:");
     await expect(page.getByRole("region", { name: "Budget, review and sign-offs" })).toContainText("Not reviewed by a grant professional: Olive Owner waived the review");
     const [signoffs] = localQuery<{ n: number }>(`select count(*)::int as n from grant_writer_signoffs where proposal_id = ${proposal()}
       and kind in ('professional_waived', 'hand_checks_done')`);
@@ -221,5 +243,14 @@ test.describe.serial("grant writer guide and release", () => {
     await expect(points).toContainText("Not covered yet");
     await axe(page);
     await shots(page, "writing-release-characters");
+
+    // fix round 1 (M8): research that cannot be read says GR100's words, with the Strategy page they name one click away
+    sql(`update public.grant_writer_inputs set packet = '{}'::jsonb where id = ${input}`);
+    await open(page, `${writing()}/approve`);
+    const gr100 = page.getByRole("note").filter({ hasText: "The research for this application is not ready for writing." });
+    await expect(gr100).toBeVisible();
+    await expect(gr100.getByRole("link", { name: "Open the Strategy page" }))
+      .toHaveAttribute("href", `/clients/${clientId}/grants/applications/${app}/strategy`);
+    await axe(page);
   });
 });

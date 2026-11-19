@@ -119,7 +119,9 @@ export async function releaseToClient(clientId: number, applicationId: number, n
     await requireClientAdmin(supabase, userId, data.client_id).catch((e: unknown) => {
       throw e instanceof ActionError && (e.result as { error?: string }).error === ADMIN_ONLY ? fail(CODE_MESSAGES.GR113!) : e;
     });
-    const { data: me } = await supabase.auth.getUser();
+    // fix round 1 (M4): an account that does not read is refused as begin refuses it, never taken as "no name"
+    const { data: me, error: meError } = await supabase.auth.getUser();
+    if (meError || !me.user) throw fail("Sign in to continue.");
     if (sensitive(releaseName(me.user))) throw fail(NAME_SENSITIVE);
     const { data: app, error: appError } = await supabase.from("grant_applications").select("*").eq("id", data.application_id).single();
     if (appError) throw dbFailure(appError, "read the grant application");

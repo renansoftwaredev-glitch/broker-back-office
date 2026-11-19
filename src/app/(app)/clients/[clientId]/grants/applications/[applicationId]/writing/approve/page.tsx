@@ -1,4 +1,5 @@
 import { FileText, FlaskConical } from "lucide-react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
@@ -9,6 +10,7 @@ import { TermTip } from "@/components/grants/term-tip";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
+import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
@@ -18,6 +20,7 @@ import { plainText } from "@/lib/grants/search";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
 import { checklistBlocks, OPENING } from "@/lib/grants/writer/export/checklist";
 import { failureWords, integrityReport } from "@/lib/grants/writer/export/integrity";
+import { TEST_MARK } from "@/lib/grants/writer/export/package";
 import { writerGuide } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -47,6 +50,9 @@ const TIPS = {
   handCheck: "A rule of the funder's that the platform cannot check itself, such as a page count in the funder's own form. A person checks it and ticks it here.",
 };
 const PURPOSE: Readonly<Record<string, string>> = { internal_draft: "Draft", client_package: "Client package" };
+// GR100's words around the page they name (Phase 3's Strategy page, /applications/[applicationId]/strategy, its Task 37), kept word for word
+const STRATEGY = "Open the Strategy page";
+const gr100 = CODE_MESSAGES.GR100!.split(STRATEGY) as [string, string];
 const BOUND = "A sign-off counts for the text and the budget as they are now. If either changes, record it again.";
 
 const note = (children: ReactNode, tone: "info" | "warning" = "info") => (
@@ -104,7 +110,10 @@ export default async function ApprovePage({ params }: Props) {
   const at = steps.find((s) => s.state === "current");
   const released = steps.find((s) => s.n === 19)?.state === "done";
   const canSign = SIGNOFF_STAGES.has(app.stage) && !snapshot.outside && !released;
-  const primary = at?.n === 17 || at?.n === 18 ? at.n : at?.n === 19 && admin && at.blockedBy === null ? 19 : null; // null: Make a draft file
+  // fix round 1 (M3): a step that something stops never makes its form the primary action; the guide's way past it is (`stopped`), else
+  // the current step's form, else Make a draft file (null)
+  const stopped = at?.blockedBy && at.action ? at : null;
+  const primary = at?.blockedBy !== null ? null : at.n === 17 || at.n === 18 ? at.n : at.n === 19 && admin ? 19 : null;
 
   // the checks a client package of the current text would fail now (page counts are measured when it is made)
   const report = release ? integrityReport(release.m, release.rows) : null;
@@ -116,7 +125,9 @@ export default async function ApprovePage({ params }: Props) {
   const blocks = release ? checklistBlocks(release.rows.input, release.rows) : [];
   const end = blocks.findIndex((b, i) => i > 0 && b.kind === "heading" && b.level === 1);
   const opening = blocks.slice(1, end < 0 ? blocks.length : end).flatMap((b) => (b.kind === "table" ? [] : [{ heading: b.kind === "heading", text: b.text }]));
-  const copyText = [OPENING, ...opening.map((b, i) => (b.heading && i > 0 ? `\n${b.text}` : b.heading ? b.text : `- ${b.text}`))].join("\n");
+  // fix round 1 (M5): test data's list says so first, so a copy never passes as a live application's (spec §6.3, C-8)
+  const copyText = [...(snapshot.testData ? [TEST_MARK] : []), OPENING,
+    ...opening.map((b, i) => (b.heading && i > 0 ? `\n${b.text}` : b.heading ? b.text : `- ${b.text}`))].join("\n");
 
   const points = release?.points ?? [];
   const checks = release?.handChecks ?? [];
@@ -130,7 +141,15 @@ export default async function ApprovePage({ params }: Props) {
     <div className="flex min-w-0 flex-col gap-6">
       {header}
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
-      {!release && note(CODE_MESSAGES.GR100!, "warning")}
+      {/* fix round 1 (M8): GR100's own words, the Strategy page they name as the link */}
+      {!release && note(<>{gr100[0]}<AppLink href={`${base}/strategy`}>{STRATEGY}</AppLink>{gr100[1]}</>, "warning")}
+      {/* fix round 1 (M3): what stops the guide's current step, and its way past it as the page's primary action */}
+      {release && stopped && (
+        <div className="flex max-w-[70ch] flex-col items-start gap-3 rounded-lg bg-warning-soft px-4 py-3">
+          <p role="note" className="text-sm text-warning">Step {stopped.n}, {stopped.title.toLowerCase()}: {stopped.blockedBy}</p>
+          <Link href={stopped.action!.href} className={buttonVariants()}>{stopped.action!.label}</Link>
+        </div>
+      )}
 
       {release && (
         <>
@@ -266,7 +285,7 @@ export default async function ApprovePage({ params }: Props) {
           An <TermTip term="internal draft" tip={TIPS.draft} /> holds the current text and is made again from it each time it is downloaded. If that text
           changes, make a new one. The <TermTip term="client package" tip={TIPS.package} /> is made when an owner or admin releases the application to the client.
         </p>
-        {DRAFT_STAGES.has(app.stage) ? <MakeDraft clientId={client.id} proposalId={proposal.id} primary={primary === null} />
+        {DRAFT_STAGES.has(app.stage) ? <MakeDraft clientId={client.id} proposalId={proposal.id} primary={primary === null && !stopped} />
           : note(NOT_NOW)}
 
         <h3 className="mt-2 border-t pt-4 text-sm font-medium">Made so far</h3>

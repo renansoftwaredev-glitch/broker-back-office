@@ -10,7 +10,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { releaseToClient } from "@/lib/actions/grant-release";
-import { fake } from "./fake-supabase";
+import { FakeSupabase, fake } from "./fake-supabase";
 
 const NAME = "The release records your name, and the name on your account holds a number that looks like an ID, card or tax number. Change your name in your account settings, then release it again.";
 const user = (meta: Record<string, unknown>, email = "olive@example.com") => {
@@ -33,6 +33,16 @@ test("an emoji-only note is counted in characters, as SQL counts it, before anyt
   expect(fake.calls).toEqual([]);
   // 300 characters (600 UTF-16 units) is a note SQL takes: the release goes on to its next check
   expect(await releaseToClient(7, 5, "😀".repeat(300))).toEqual({ ok: false, error: "Only an application at internal review is released to the client. Open the Writing page again." });
+});
+
+// fix round 1 (M4): a failed read of the account is never taken as "no name": the release stops in the not-signed-in words
+test("a failed read of the signed-in account refuses the release before anything is built", async () => {
+  const real = FakeSupabase.prototype.client.call(fake);
+  const getUser = vi.fn().mockResolvedValueOnce({ data: { user: { id: "user-1" } }, error: null }) // begin's read
+    .mockResolvedValueOnce({ data: { user: null }, error: { message: "Auth session missing!", status: 400 } });
+  vi.spyOn(fake, "client").mockImplementationOnce(() => ({ ...real, auth: { getUser } }));
+  expect(await releaseToClient(7, 5, "Released after the internal review.")).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(built()).toEqual([]);
 });
 
 test("the name the release records is checked before anything is built", async () => {
