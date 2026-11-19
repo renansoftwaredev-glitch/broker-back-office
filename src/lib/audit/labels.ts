@@ -272,9 +272,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_review.request": "Asked for a grant application review",
   "grant_finding.set": "Resolved a grant review finding",
   "grant_finding.apply": "Used a grant reviewer's suggested wording",
-  // Phase 4 Task 22: grant_export_create, grant_export_downloaded
+  // Phase 4 Task 22: grant_export_create, grant_export_downloaded; fix round 1 (M2): grant_export_tamper_detected
   "grant_export.create": "Made a grant application file",
   "grant_export.download": "Downloaded a grant application file",
+  "grant_export.tamper_detected": "Stored client package failed its check",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

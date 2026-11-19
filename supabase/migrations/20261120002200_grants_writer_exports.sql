@@ -7,14 +7,19 @@
 --    manifest_hash is the sha-256 of its canonical JSON, content_hash the sha-256 of the bytes made at creation. data_origin is the
 --    proposal's, never the caller's (Phase 5 C-8). A client package is live data only (a table check: no path, the database owner's
 --    included, makes one of test data) and points to its stored copy (grant_document_id). Phase 5's export_ref targets its id (C-2, B4).
---  * grant_export_create (members who reach the workspace, audited): an internal draft from drafting to client review; a client package only
---    by an owner or admin, at internal review, on live data (GR113, GR102). The manifest must be the proposal's: its research, data origin,
+--  * grant_export_create (members who reach the workspace, audited): an internal draft from drafting onward, at any later stage (ruling
+--    T22-d, spec §15.1); a client package only by an owner or admin (checked first), at internal review, on live data (GR113, GR102). The manifest must be the proposal's: its research, data origin,
 --    versions of its own sections (one each) and budget. Currency is not asked here: a draft of earlier text is listed, not refused (ruling
 --    T21-a), and the release asks for a package of the current text (Task 23, GR111).
 --  * grant_export_store_begin and grant_export_store (service role, storeClientPackage in src/lib/grants/writer/export/store.ts): the
---    package's pending vault row (the workspace's company, R1; its wrapped key; only for bytes of the package's own hash), then, once the
---    sealed file is in Storage, the file stored and its grant_documents row (kind platform_export, no_text) written and pointed to. Once.
+--    package's pending vault row (the workspace's company, R1; its wrapped key; only for bytes of the package's own hash), recorded on the
+--    export (begun_vault_document_id), then, once the sealed file is in Storage, that row and no other stored and its grant_documents row
+--    (kind platform_export, no_text) written and pointed to. Once.
 --  * grant_export_downloaded (members who reach the workspace): the download route's audit row, after the bytes passed their hash check.
+--  * grant_export_tamper_detected (service role, the download route through scopedDb): the audit row of a stored package whose sealed file
+--    no longer opens or no longer hashes to its content_hash, naming the member who downloaded it (as signing.tamper_detected).
+--  * Fix round 1 (edited in place; nothing has merged this migration): begun_vault_document_id (M3), GR113 before the manifest's shape for a
+--    package (M4), drafts at any stage from drafting (M5, T22-d), grant_export_tamper_detected (M2).
 --  * private.grant_writer_export_never_read (trigger grant_writer_export_never_read on grant_documents): a platform_export row is written
 --    only by grant_export_store, as no_text (T1-a: a person never uploads or links a "package made here"); its text status and its
 --    "Read it anyway" never change, and no row becomes or stops being one. So no extraction path (the upload finish, Read it anyway, Try
@@ -47,6 +52,7 @@ create table public.grant_exports (
   manifest_hash text not null check (manifest_hash ~ '^[0-9a-f]{64}$'),
   content_hash text not null check (content_hash ~ '^[0-9a-f]{64}$'),
   grant_document_id bigint, -- the stored copy, a client package's only
+  begun_vault_document_id bigint, -- the vault row grant_export_store_begin began for the package's file; grant_export_store takes only it
   data_origin text not null check (data_origin in ('live', 'simulated', 'fixture')),
   created_by uuid, -- no foreign key: the record outlives the account
   created_at timestamptz not null default now(),
@@ -79,8 +85,8 @@ create policy grant_exports_select on public.grant_exports for select to authent
 -- Records a file made from p_manifest whose bytes hash to p_content_hash, and returns its id. 42501 for a proposal the caller does not reach
 -- (or none); 22023 for an application prepared outside the platform; 22023 hint manifest for a manifest not in Manifest's exact shape (its
 -- ten keys; purpose and format, a ZIP for a client package only; this proposal, its research and data origin; no sign-offs until Task 23
--- records them; the renderer; an ISO time) or a content hash that is not sha-256 hex; GR113 for a client package by staff, GR102 for one on
--- test data; 22023 hint stage for an internal draft before drafting or past client review, and a client package off internal review;
+-- records them; the renderer; an ISO time) or a content hash that is not sha-256 hex; GR113 for a client package by staff (before the
+-- manifest is read), GR102 for one on test data; 22023 hint stage for an internal draft before drafting, and a client package off internal review;
 -- 22023 hint versions for a version that is not one of this proposal's sections' (or two of one section); 22023 hint budget for a budget
 -- not the proposal's. Audited.
 create function public.grant_export_create(p_proposal_id bigint, p_manifest jsonb, p_content_hash text) returns bigint
@@ -105,6 +111,9 @@ begin
   if v_app ->> 'prep_track' = 'outside' then
     raise exception 'This application is prepared outside the platform.' using errcode = '22023';
   end if;
+  if v_purpose = 'client_package' and not private.is_client_admin(v_p.client_id) then
+    raise exception 'Only an owner or admin can do this.' using errcode = 'GR113';
+  end if;
   -- each test below is true or false, never null, once the ten keys are there (a JSON null fails its type test first)
   if jsonb_typeof(v_m) is distinct from 'object'
      or array(select k from jsonb_object_keys(case jsonb_typeof(v_m) when 'object' then v_m else '{}' end) k order by k collate "C")
@@ -124,9 +133,6 @@ begin
   end if;
 
   if v_purpose = 'client_package' then
-    if not private.is_client_admin(v_p.client_id) then
-      raise exception 'Only an owner or admin can do this.' using errcode = 'GR113';
-    end if;
     -- the proposal, its research and its grant are all live (spec §6.3, fail closed)
     select array[i.data_origin, o.data_origin] into v_origins
     from public.grant_writer_inputs i, public.grant_opportunities o where i.id = v_p.input_id and o.id = (v_app ->> 'opportunity_id')::bigint;
@@ -136,8 +142,9 @@ begin
     if v_app ->> 'stage' is distinct from 'internal_review' then
       raise exception 'A client package is made at internal review.' using errcode = '22023', hint = 'stage';
     end if;
-  elsif coalesce(v_app ->> 'stage', '') not in ('drafting', 'internal_review', 'client_review') then
-    raise exception 'A draft file is made from drafting to client review.' using errcode = '22023', hint = 'stage';
+  elsif coalesce(v_app ->> 'stage', '') not in ('drafting', 'internal_review', 'client_review', 'ready_to_submit', 'submitted', 'awarded', 'declined',
+                                                'withdrawn') then
+    raise exception 'A draft file is made from drafting onward.' using errcode = '22023', hint = 'stage';
   end if;
 
   if exists (select 1 from jsonb_array_elements(v_m -> 'versionIds') e where jsonb_typeof(e) <> 'number' or e::text !~ c_id)
@@ -220,12 +227,14 @@ begin
   returning * into v_doc;
   insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) values (v_e.client_id, v_doc.id, p_wrapped_key, p_kek_version);
   insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action) values (v_e.client_id, v_e.created_by, 'document', v_doc.id, 'upload');
+  -- a begin again (a file that did not reach Storage) replaces the pairing; the abandoned pending row is the vault's to dispose of
+  update public.grant_exports e set begun_vault_document_id = v_doc.id where e.id = v_e.id;
   return query select v_doc.id, v_doc.storage_path;
 end;
 $$;
 
--- The client package's file is in Storage: its vault row (the one grant_export_store_begin began for it: pending, a ZIP of the workspace's
--- company, linked nowhere) is stored, linked to the workspace as a grant document of kind platform_export with no text to read, and the
+-- The client package's file is in Storage: its vault row (the one grant_export_store_begin began for it and recorded on the export: still
+-- pending, a ZIP of the workspace's company, linked nowhere) is stored, linked to the workspace as a grant document of kind platform_export with no text to read, and the
 -- export points to it. Returns the grant document's id. 22023 for an export that is not a client package or is stored already, and for a
 -- vault row that is not its file; GR102 for test data. Stored after the link, so the upload finish (private.grant_document_stored) sees a
 -- no_text row and queues nothing.
@@ -245,7 +254,8 @@ begin
     raise exception 'Test data cannot be released to the client or exported as a client package.' using errcode = 'GR102';
   end if;
   select d.* into v_doc from public.vault_documents d join public.grant_workspaces w on w.id = v_e.workspace_id
-  where d.id = p_vault_document_id and d.client_id = v_e.client_id and d.company_id = w.company_id and d.class = 'grant_evidence'
+  where d.id = p_vault_document_id and d.id = v_e.begun_vault_document_id and d.client_id = v_e.client_id and d.company_id = w.company_id
+    and d.class = 'grant_evidence'
     and d.mime = 'application/zip' and d.status = 'pending'
     and not exists (select 1 from public.grant_documents g where g.vault_document_id = d.id)
   for update of d;
@@ -266,6 +276,30 @@ $$;
 revoke execute on function public.grant_export_store_begin(bigint, text, int, bytea, text), public.grant_export_store(bigint, bigint)
   from public, anon, authenticated;
 grant execute on function public.grant_export_store_begin(bigint, text, int, bytea, text), public.grant_export_store(bigint, bigint) to service_role;
+
+-- Fix round 1 (M2): the audit row of a stored client package whose sealed file failed its check at download (it no longer opens, or its
+-- bytes no longer hash to content_hash), naming p_actor, the member who downloaded it, as signing.tamper_detected names the finder. The
+-- download route calls it through scopedDb, after the member's own session read the export and vault_open logged the open. 42501 for an
+-- export of another client (or none); 22023 for one that is not a stored client package.
+create function public.grant_export_tamper_detected(p_client_id bigint, p_export_id bigint, p_actor uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_e public.grant_exports;
+begin
+  select e.* into v_e from public.grant_exports e where e.id = p_export_id and e.client_id = p_client_id;
+  if not found then
+    raise exception 'export not found' using errcode = '42501';
+  end if;
+  if v_e.purpose <> 'client_package' or v_e.grant_document_id is null then
+    raise exception 'Only a stored client package is checked this way.' using errcode = '22023';
+  end if;
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_e.client_id), v_e.client_id, 'grant_export.tamper_detected', 'grant_export',
+    v_e.id::text, null, jsonb_build_object('content_hash', v_e.content_hash, 'grant_document_id', v_e.grant_document_id), p_actor);
+end;
+$$;
+revoke execute on function public.grant_export_tamper_detected(bigint, bigint, uuid) from public, anon, authenticated;
+grant execute on function public.grant_export_tamper_detected(bigint, bigint, uuid) to service_role;
 
 -- ---------------------------------------------------------------- a package made here is never read (spec §15.6, T1-a)
 

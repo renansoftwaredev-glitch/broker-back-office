@@ -12,7 +12,7 @@ import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId } from "./comm
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 22 (spec §15.1, §15.6; rulings T21-a, T19-b): an internal draft file of the proposal's current text, for staff.
-// Anyone who reaches the workspace may make one (row-level security here, grant_export_create again), from drafting to client review. The
+// Anyone who reaches the workspace may make one (row-level security here, grant_export_create again), from drafting onward (ruling T22-d). The
 // manifest names each section's current version and the current budget; the file is built once here to get its hash, then recorded, and the
 // download rebuilds it from the manifest and checks that hash (GR115 when it no longer matches). Nothing is stored: a draft is always
 // rebuilt. What the draft lists to fix (flags, gaps, limits, text on earlier research; ruling T21-a) comes back with it, for the files
@@ -20,7 +20,7 @@ import type { ActionResult } from "./result";
 // export cannot be made yet:" and the reason. The client package is the release's (Task 23: storeClientPackage, export/store.ts).
 
 const NOT_FOUND = "This proposal was not found. Open the Writing page again.";
-const NOT_NOW = "A draft file can be made while the application is at drafting, internal review or client review, on the platform.";
+const NOT_NOW = "A draft file can be made once writing has started, on the platform.";
 const CHANGED = "The text changed while the file was made. Make the draft file again.";
 const CANNOT = "This export cannot be made yet:";
 const UNREADABLE = `${CANNOT} the research or a section's stored text cannot be read.`;

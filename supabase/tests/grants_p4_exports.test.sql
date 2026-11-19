@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(68);
+select plan(78);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -158,7 +158,7 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$select grant_export_create((select pf from fx), pg_temp.draft('{}', 'docx'), repeat('d', 64))$$, 'a DOCX draft too');
 select lives_ok($$select grant_export_create((select pf from fx), pg_temp.m(pf, inf, array[vf_old], null, 'fixture', 'internal_draft', 'pdf'), repeat('d', 64)) from fx$$,
   'a draft may name an earlier version and no budget (ruling T21-a: listed, not blocking)');
-select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_temp.draft('{"proposalId": 1}'), repeat('d', 64))$$), '22023 manifest',
+select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_temp.draft() || jsonb_build_object('proposalId', (select pl from fx)), repeat('d', 64))$$), '22023 manifest',
   'a manifest of another proposal is refused');
 select is(pg_temp.refusal($$select grant_export_create((select pf from fx), pg_temp.draft('{"dataOrigin": "live"}'), repeat('d', 64))$$), '22023 manifest',
   'a data origin not the proposal''s is refused (C-8)');
@@ -195,6 +195,17 @@ set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$select grant_export_create((select pf from fx), pg_temp.draft(), repeat('d', 64))$$, 'a draft at client review (any Phase 4 stage from drafting)');
 reset role;
+-- fix round 1 (M5, ruling T22-d): from drafting onward, at any later stage
+update grant_applications a set stage = 'ready_to_submit' from grant_proposals p where p.application_id = a.id and p.id = (select pf from fx);
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_export_create((select pf from fx), pg_temp.draft(), repeat('d', 64))$$, 'a draft at ready to submit (T22-d)');
+reset role;
+update grant_applications a set stage = 'withdrawn' from grant_proposals p where p.application_id = a.id and p.id = (select pf from fx);
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_export_create((select pf from fx), pg_temp.draft(), repeat('d', 64))$$, 'a draft of a withdrawn application (T22-d)');
+reset role;
 update grant_applications a set stage = 'drafting' from grant_proposals p where p.application_id = a.id and p.id = (select pf from fx);
 
 -- who may: the five roles who do not reach the workspace, and anonymous
@@ -218,6 +229,8 @@ set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_export_create((select pl from fx), pg_temp.package(), repeat('e', 64))$$, 'GR113', 'Only an owner or admin can do this.',
   'staff making a client package: GR113');
+select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package('{"format": "pdf"}'), repeat('e', 64))$$), 'GR113 no hint',
+  'fix round 1 (M4): staff get GR113 for a package before any check of its manifest');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$select grant_export_create((select pf from fx), pg_temp.m(pf, inf, array[vf], bf, 'fixture', 'client_package', 'zip'), repeat('e', 64)) from fx$$,
   'GR102', 'Test data cannot be released to the client or exported as a client package.', 'a fixture proposal''s package: GR102, for an owner too');
@@ -241,9 +254,9 @@ select throws_ok($$insert into grant_exports (client_id, workspace_id, proposal_
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is((select count(*) from grant_exports), 5::bigint, 'an owner reads every export');
+select is((select count(*) from grant_exports), 7::bigint, 'an owner reads every export');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is((select count(*) from grant_exports), 5::bigint, 'staff on the workspace read its exports');
+select is((select count(*) from grant_exports), 7::bigint, 'staff on the workspace read its exports');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select is((select count(*) from grant_exports), 0::bigint, 'staff on another workspace of the client read none');
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
@@ -278,6 +291,17 @@ select is(pg_temp.refusal($$select grant_export_store_begin((select id from ids 
 select lives_ok($$insert into ids select 'vault', b.id from grant_export_store_begin((select id from ids where name = 'package'), repeat('e', 64), 100, '\x01', 'v1') b$$,
   'the package''s vault row is begun');
 reset role;
+select is((select e.begun_vault_document_id from grant_exports e where e.id = (select id from ids where name = 'package')), (select id from ids where name = 'vault'),
+  'fix round 1 (M3): the export records the vault row begun for it');
+-- another pending ZIP of the same company, linked nowhere, that was not begun for this export
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select id, (select kx from fx), 'grant_evidence', 'grant-package-9.zip', 'application/zip', 100, 'pending', 'staff', id || '/' || gen_random_uuid()
+  from clients where name = 'F';
+insert into ids select 'stray', max(id) from vault_documents where file_name = 'grant-package-9.zip';
+set local role service_role;
+select is(pg_temp.refusal($$select grant_export_store((select id from ids where name = 'package'), (select id from ids where name = 'stray'))$$), '22023 no hint',
+  'fix round 1 (M3): a pending ZIP not begun for this export is refused');
+reset role;
 select is((select array[d.class, d.mime, d.status, d.file_name, (d.company_id = (select kx from fx))::text, (s.wrapped_key = '\x01')::text]
            from vault_documents d join private.vault_secrets s on s.document_id = d.id where d.id = (select id from ids where name = 'vault')),
   array['grant_evidence', 'application/zip', 'pending', 'grant-package-1.zip', 'true', 'true'],
@@ -299,6 +323,23 @@ select is(pg_temp.refusal($$select grant_export_store((select id from ids where 
 select is(pg_temp.refusal($$select grant_export_store_begin((select id from ids where name = 'package'), repeat('e', 64), 100, '\x01', 'v1')$$), '22023 no hint',
   'and never begun again');
 reset role;
+
+-- fix round 1 (M2): a stored package that fails its hash check at download is recorded (service role, through the download route)
+select is(array[has_function_privilege('service_role', 'public.grant_export_tamper_detected(bigint, bigint, uuid)', 'execute'),
+                has_function_privilege('authenticated', 'public.grant_export_tamper_detected(bigint, bigint, uuid)', 'execute'),
+                has_function_privilege('anon', 'public.grant_export_tamper_detected(bigint, bigint, uuid)', 'execute')],
+  array[true, false, false], 'only the service role records a failed check');
+set local role service_role;
+select is(pg_temp.refusal($$select grant_export_tamper_detected((select id from clients where name = 'G'), (select id from ids where name = 'package'), '11111111-1111-1111-1111-111111111111')$$),
+  '42501 no hint', 'not for another client''s export');
+select is(pg_temp.refusal($$select grant_export_tamper_detected((select id from clients where name = 'F'), (select id from ids where name = 'draft'), '44444444-4444-4444-4444-444444444444')$$),
+  '22023 no hint', 'nor for a draft (a draft is rebuilt, never stored)');
+select lives_ok($$select grant_export_tamper_detected((select id from clients where name = 'F'), (select id from ids where name = 'package'), '11111111-1111-1111-1111-111111111111')$$,
+  'a stored package''s failed check is recorded');
+reset role;
+select is((select array[count(*)::text, min(a.actor_user_id::text)] from audit_log a where a.action = 'grant_export.tamper_detected'
+           and a.object_type = 'grant_export' and a.object_id = (select id from ids where name = 'package')::text),
+  array['1', '11111111-1111-1111-1111-111111111111'], 'one audit row, naming who found it');
 
 -- ---------------------------------------------------------------- never read for facts (the trigger, rulings T1-a)
 

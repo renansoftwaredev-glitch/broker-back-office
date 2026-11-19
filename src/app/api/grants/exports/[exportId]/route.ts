@@ -9,6 +9,7 @@ import { moduleOn } from "@/lib/plans/entitlements";
 import { openSealed, sha256Hex } from "@/lib/signing/store";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { VaultCryptoError } from "@/lib/vault/crypto";
 
@@ -16,10 +17,12 @@ export const maxDuration = 60; // rebuilding a draft, or reading and unsealing a
 
 // An export's file (grant writer Phase 4 Task 22, spec §15.6; ruling T19-b): GET /api/grants/exports/<export>. The export is read with the
 // member's own session (row-level security, aal2: owners and admins of the client, staff assigned to its workspace), so one they do not
-// reach, or a client without the grant desk, is a 404 with no audit row. An internal draft is rebuilt from its manifest with that session
+// reach, a signed-out request (no SELECT for anon: 42501, fix round 1 I1), or a client without the grant desk, is a 404 with no audit row and
+// no log line. An internal draft is rebuilt from its manifest with that session
 // and must hash to the content_hash made at creation; a client package is never rebuilt: vault_open, with the same session, checks the
 // reach, a fresh MFA and the reason and logs the open, then the sealed file is read from Storage with the service role, unsealed, and must
-// hash to its content_hash. A mismatch, or rows that no longer read, is GR115 and nothing is sent. The file goes out as an attachment
+// hash to its content_hash. A mismatch, or rows that no longer read, is GR115 and nothing is sent; a stored package that fails its check
+// is also recorded (grant_export.tamper_detected, through scopedDb, naming who found it; fix round 1 M2). The file goes out as an attachment
 // under Task 21's ASCII name, never cached, after the download's audit row (grant_export_downloaded). Logs hold codes and ids only.
 const ID = /^[1-9][0-9]{0,17}$/;
 const TYPES: Readonly<Record<string, string>> = {
@@ -48,6 +51,7 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
     const supabase = await createServerSupabase();
     const { data: row, error } = await supabase.from("grant_exports").select("id, client_id, purpose, format, manifest, content_hash, grant_document_id")
       .eq("id", exportId).maybeSingle();
+    if (error?.code === "42501") return notFound(); // signed out: anon has no SELECT on exports
     if (error) throw new DbError("read the export", error.code);
     if (!row || !(await moduleOn(row.client_id, "grant_desk"))) return notFound();
     const m = row.manifest as unknown as Manifest; // its shape was checked when it was recorded (grant_export_create)
@@ -72,7 +76,12 @@ export async function GET(fetched: Request, { params }: RouteContext<"/api/grant
       } catch (failure) {
         if (!(failure instanceof VaultCryptoError)) throw failure; // a sealed file that no longer opens has changed too
       }
-      if (!bytes || sha256Hex(bytes) !== row.content_hash) return changed();
+      if (!bytes || sha256Hex(bytes) !== row.content_hash) {
+        const actor = (await supabase.auth.getClaims()).data?.claims.sub ?? null; // who found it, for the audit row
+        const { error: noteError } = await scopedDb(admin, row.client_id).rpc("grant_export_tamper_detected", { p_export_id: row.id, p_actor: actor as string });
+        if (noteError) throw new DbError("record the failed check", noteError.code);
+        return changed();
+      }
       const packet = await loadPacket(supabase, m.inputId);
       fileName = `${packet ? asciiName(packet.opportunity.title) : "application"}-client-package.zip`; // package.ts's name: never test data
     } else {

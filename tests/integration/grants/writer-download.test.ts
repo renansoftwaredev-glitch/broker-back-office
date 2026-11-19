@@ -8,6 +8,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // this run's own KEK unless the environment has one
@@ -20,7 +21,7 @@ import { GET as downloadRoute } from "@/app/api/grants/exports/[exportId]/route"
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { createExport } from "@/lib/actions/grant-exports";
 import { buildPlan, confirmPlan } from "@/lib/actions/grant-writing";
-import type { Json } from "@/lib/database.types";
+import type { Database, Json } from "@/lib/database.types";
 import { type Manifest, manifestHash, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
 import { asciiName } from "@/lib/grants/writer/export/package";
 import { storeClientPackage } from "@/lib/grants/writer/export/store";
@@ -68,11 +69,12 @@ const writeText = (title: string, sentences: { id: number; text: string; kind: s
   update public.grant_proposal_sections set current_version_id = v where id = s.id;
 end $$`);
 };
-// a stored version's body changed behind the record's back (versions are never changed by any role; the trigger is set aside here only)
+// a stored version's body changed behind the record's back (versions are never changed by any role). Fix round 1 (M7): the triggers are
+// skipped for this one transaction (session_replication_role, as call-transcripts.test.ts does), which takes only the update's row lock;
+// turning the trigger off took a lock that blocked every other file's writes to the table
 const tamper = (versionId: number, text: string) =>
-  superuserExec(`do $$ begin alter table public.grant_section_versions disable trigger grant_section_versions_kept;
-  update public.grant_section_versions set body = jsonb_set(body, '{paragraphs,0,sentences,0,text}', to_jsonb('${text}'::text)) where id = ${versionId};
-  alter table public.grant_section_versions enable trigger grant_section_versions_kept; end $$`);
+  superuserExec(`do $$ begin set local session_replication_role = replica;
+  update public.grant_section_versions set body = jsonb_set(body, '{paragraphs,0,sentences,0,text}', to_jsonb('${text}'::text)) where id = ${versionId}; end $$`);
 
 beforeAll(async () => {
   fx = await Fixture.create(admin);
@@ -245,6 +247,27 @@ it("a stored client package decrypts back to bytes whose hash is its content_has
   const refused = await get(exportId, owner);
   expect([refused.status, refused.headers.get("cache-control"), await refused.text()]).toEqual([409, "no-store", GR115]);
   expect(downloads(exportId, owner.id)).toBe(1);
+  // fix round 1 (M2): the failed check is recorded, naming who found it, as the signed copy's is
+  const [found] = superuserQuery(`select count(*)::int as n from public.audit_log where action = 'grant_export.tamper_detected' and object_id = '${exportId}'
+    and actor_user_id = '${owner.id}'`) as { n: number }[];
+  expect(found!.n).toBe(1);
+});
+
+it("fix round 1 (I1): a signed-out request is a 404, never cached, with no error logged and no audit row", async () => {
+  session.client = staff.client;
+  const made = await createExport(clientId, proposalId, "docx");
+  if (!made.ok) throw new Error(made.error);
+  const errors = vi.spyOn(console, "error");
+  session.client = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const answer = await downloadRoute(new Request(`http://localhost:3590/api/grants/exports/${made.data.export_id}`), { params: Promise.resolve({ exportId: String(made.data.export_id) }) });
+  expect([answer.status, answer.headers.get("cache-control"), await answer.text()]).toEqual([404, "no-store", ""]);
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+  const [rows] = superuserQuery(`select count(*)::int as n from public.audit_log where action like 'grant_export.%' and action <> 'grant_export.create'
+    and object_id = '${made.data.export_id}'`) as { n: number }[];
+  expect(rows!.n).toBe(0);
 });
 
 it("an upload of kind platform_export is refused (ruling T1-a): a person never makes a package made here", async () => {

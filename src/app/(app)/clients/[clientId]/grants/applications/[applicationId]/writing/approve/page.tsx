@@ -26,8 +26,9 @@ export async function generateMetadata({ params }: Props) {
   return { title: title ? `Release and files: ${title}` : "Release and files" };
 }
 
-const DRAFT_STAGES = new Set(["drafting", "internal_review", "client_review"]);
-const NOT_NOW = "A draft file can be made while the application is at drafting, internal review or client review, on the platform.";
+// ruling T22-d: from drafting onward, at any later stage (spec §15.1), as grant_export_create allows
+const DRAFT_STAGES = new Set(["drafting", "internal_review", "client_review", "ready_to_submit", "submitted", "awarded", "declined", "withdrawn"]);
+const NOT_NOW = "A draft file can be made once writing has started, on the platform.";
 const TIPS = {
   draft: "For your team only. Every page says \"Draft, not for submission\", each sentence shows its sources, and text still to fill in is highlighted.",
   package: "The files the client reviews, signs and submits: the narrative and budget in DOCX and PDF, a checklist and the evidence index. Made once and kept as it is.",

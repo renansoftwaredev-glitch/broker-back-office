@@ -2321,14 +2321,14 @@ isOneToOne: false
                   ]
                 },"grant_exports": {
                   Row: {
-                    "client_id": number,"content_hash": string,"created_at": string,"created_by": string | null,"data_origin": string,"format": string,"grant_document_id": number | null,"id": number,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at": string,"workspace_id": number
+                    "begun_vault_document_id": number | null,"client_id": number,"content_hash": string,"created_at": string,"created_by": string | null,"data_origin": string,"format": string,"grant_document_id": number | null,"id": number,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"content_hash": string,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"format": string,"grant_document_id"?: number | null,"id"?: never,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at"?: string,"workspace_id": number
+                    "begun_vault_document_id"?: number | null,"client_id": number,"content_hash": string,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"format": string,"grant_document_id"?: number | null,"id"?: never,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at"?: string,"workspace_id": number
                   }
                   Update: {
-                    "client_id"?: number,"content_hash"?: string,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"format"?: string,"grant_document_id"?: number | null,"id"?: never,"manifest"?: NonNullable<Json>,"manifest_hash"?: string,"proposal_id"?: number,"purpose"?: string,"updated_at"?: string,"workspace_id"?: number
+                    "begun_vault_document_id"?: number | null,"client_id"?: number,"content_hash"?: string,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"format"?: string,"grant_document_id"?: number | null,"id"?: never,"manifest"?: NonNullable<Json>,"manifest_hash"?: string,"proposal_id"?: number,"purpose"?: string,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -7115,6 +7115,9 @@ isOneToOne: false
 { Args: { "p_content_hash": string,"p_export_id": number,"p_kek_version": string,"p_size": number,"p_wrapped_key": string }; Returns: {
               "id": number,"storage_path": string
             }[]
+                           },
+"grant_export_tamper_detected":
+{ Args: { "p_actor": string,"p_client_id": number,"p_export_id": number }; Returns: undefined
                            },
 "grant_extraction_open":
 { Args: { "p_client_id": number,"p_grant_document_id": number }; Returns: {
