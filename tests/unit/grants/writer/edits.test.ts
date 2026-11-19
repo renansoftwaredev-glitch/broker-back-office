@@ -165,6 +165,19 @@ describe("checkAnswer (ruling T11-d)", () => {
     expect(checkAnswer(body([intro, flagged, { ...flagged, id: 98 }]), current, refs, ctx)).toMatchObject({ dropped: 1, trace: [{ sentenceId: flagged.id }] });
     expect(checkAnswer(current, null, refs, ctx)).toEqual({ kept: body([intro]), dropped: 1, trace: [] });
   });
+
+  // ruling T14-a: the job passes the proposal's current budget, so a staff sentence citing a line survives a clarity edit's model check
+  it("a clarity edit of a staff sentence citing a budget line is allowed, not refused as sentence_lost", () => {
+    const request = s("We request $50,000 for the outreach staff.", ["budget:71"]);
+    const was = body([intro, request]);
+    const answer = body([intro, { ...request, id: 97, text: "We request $50,000 for outreach staff." }]);
+    const budget = { budgetLines: [{ id: 71, amountCents: 5_000_000 }, { id: 72, amountCents: null }], budgetTotals: [5_000_000] };
+    const checked = checkAnswer(answer, was, refs, { ...ctx, ...budget });
+    expect(checked).toEqual({ kept: answer, dropped: 0, trace: [] });
+    expect(editAllowed("improve_clarity", was, checked.kept)).toEqual({ ok: true });
+    // without the budget the line is an unknown cite: the reworded sentence is dropped and the edit refused
+    expect(editAllowed("improve_clarity", was, checkAnswer(answer, was, refs, ctx).kept)).toEqual({ ok: false, reason: "sentence_lost" });
+  });
 });
 
 // Task 11 review and re-review probes (rulings T11-e, T11-f), each as the job runs it: checkAnswer (the model check, T11-d), then

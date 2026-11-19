@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(63);
+select plan(72);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -146,6 +146,9 @@ insert into grant_section_versions (client_id, workspace_id, section_id, version
          repeat('c', 64), 10, 56, false
   from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id;
 update grant_proposal_sections s set current_version_id = v.id from grant_section_versions v where v.section_id = s.id;
+-- Px's plan is confirmed, so its staff save its section (the budget cites below)
+update grant_proposals p set plan_confirmed_at = now(), plan_confirmed_by = '44444444-4444-4444-4444-444444444444', plan_hash = repeat('d', 64)
+  from grant_workspaces w join companies k on k.id = w.company_id where w.id = p.workspace_id and k.name = 'X';
 
 create temp table fx as
 with p as (
@@ -188,7 +191,18 @@ begin
                                                              'other_direct', 'indirect'], t.category), t.funding_source desc)
     from public.grant_budget_totals t where t.budget_id = v_b), '[]'));
 end $$;
-grant execute on function pg_temp.as_user(text), pg_temp.line(jsonb), pg_temp.run_budget(jsonb) to authenticated, service_role;
+-- Fix round 1 (review M4): what a call is refused with, its SQLSTATE and its hint (the field or rule the budget writers name), or none.
+create function pg_temp.refusal(p_sql text) returns text language plpgsql as $$
+declare
+  v_hint text;
+begin
+  execute p_sql;
+  return 'none';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return sqlstate || ':' || v_hint;
+end $$;
+grant execute on function pg_temp.as_user(text), pg_temp.line(jsonb), pg_temp.run_budget(jsonb), pg_temp.refusal(text) to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the tables, the view and their functions
 
@@ -212,10 +226,10 @@ select is(array(select has_function_privilege(r, 'public.' || f, 'execute')
   array[true, true, true, true, true, false, false, false, false, false, false, false, false, false, false],
   'members execute the five writers; anonymous and the service role do not');
 select is((select array_agg(p.proname::text order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'private' and p.proname in ('grant_budget_int', 'grant_budget_open')
+           where n.nspname = 'private' and p.proname in ('grant_budget_int', 'grant_budget_open', 'grant_section_cites_budget_line_check')
              and not (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
                       or has_function_privilege('service_role', p.oid, 'execute'))),
-  array['grant_budget_int', 'grant_budget_open']::text[], 'the SQL helpers exist and no API role calls them');
+  array['grant_budget_int', 'grant_budget_open', 'grant_section_cites_budget_line_check']::text[], 'the SQL helpers exist and no API role calls them');
 select is((select array_agg(c.conname::text || ':' || pg_get_constraintdef(c.oid) order by c.conname) from pg_constraint c
            where c.conrelid = 'public.grant_section_cites'::regclass and pg_get_constraintdef(c.oid) like '%budget_line_id%'),
   array['grant_section_cites_budget_line_fkey:FOREIGN KEY (workspace_id, budget_line_id) REFERENCES grant_budget_lines(workspace_id, id) ON DELETE CASCADE',
@@ -254,8 +268,8 @@ select is((select array_agg(b.version_no order by b.version_no) from grant_budge
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_budget_new((select px from fx), 0)$$, '22023', null, 'a budget of no period: 22023');
-select throws_ok($$select grant_budget_new((select px from fx), 11)$$, '22023', null, 'a budget of 11 periods: 22023 (BUDGET_PERIODS_MAX)');
+select is(pg_temp.refusal($$select grant_budget_new((select px from fx), 0)$$), '22023:periods', 'a budget of no period: 22023, periods');
+select is(pg_temp.refusal($$select grant_budget_new((select px from fx), 11)$$), '22023:periods', 'a budget of 11 periods: 22023, periods (BUDGET_PERIODS_MAX)');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok($$select grant_budget_new((select px from fx), 2)$$, '42501', null, 'staff on another workspace of the client: 42501');
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
@@ -275,24 +289,26 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "personnel", "quantityHundredths": 100,
   "unitCostCents": 6000000, "fundingSource": "request", "basisKind": "fact", "basisRefKey": "fact:-999"}'))$$, 'GR117', null,
   'a basis that is not a ref of the budget''s research: GR117');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "personnel", "quantityHundredths": 100,
-  "unitCostCents": 6000000, "fundingSource": "request", "basisKind": "fact", "basisRefKey": "item:-2"}'))$$, '22023', null,
-  'a fact basis that is not a client fact: 22023');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "indirect", "quantityHundredths": 100,
-  "unitCostCents": 600000, "fundingSource": "request", "basisKind": "quote", "basisRefKey": "item:-3", "indirectRateBp": 1000}'))$$, '22023', null,
-  'a quote basis that is a pattern, not a rule the funder states: 22023');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "personnel", "fundingSource": "request",
-  "basisKind": "fact"}'))$$, '22023', null, 'a fact basis with no ref: 22023');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 3, "category": "travel", "fundingSource": "request",
-  "basisKind": "staff_entry"}'))$$, '22023', null, 'a period past the budget''s two: 22023');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "fundingSource": "request",
-  "basisKind": "staff_entry", "indirectRateBp": 1000}'))$$, '22023', null, 'an indirect rate on a line that is not indirect: 22023');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "quantityHundredths": 2.5,
-  "unitCostCents": 100, "fundingSource": "request", "basisKind": "staff_entry"}'))$$, '22023', null, 'a quantity that is not whole hundredths: 22023');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "quantityHundredths": -100,
-  "unitCostCents": 100, "fundingSource": "request", "basisKind": "staff_entry"}'))$$, '22023', null, 'a negative quantity: 22023');
-select throws_ok($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "fundingSource": "request",
-  "basisKind": "staff_entry", "amountCents": 100}'))$$, '22023', null, 'an amount given by hand (it is worked out, never written): 22023');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "personnel", "quantityHundredths": 100,
+  "unitCostCents": 6000000, "fundingSource": "request", "basisKind": "fact", "basisRefKey": "item:-2"}'))$$), '22023:basis_fact',
+  'a fact basis that is not a client fact: 22023, basis_fact');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "indirect", "quantityHundredths": 100,
+  "unitCostCents": 600000, "fundingSource": "request", "basisKind": "quote", "basisRefKey": "item:-3", "indirectRateBp": 1000}'))$$), '22023:basis_quote',
+  'a quote basis that is a pattern, not a rule the funder states: 22023, basis_quote');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "personnel", "fundingSource": "request",
+  "basisKind": "fact"}'))$$), '22023:basis_ref', 'a fact basis with no ref: 22023, basis_ref');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 3, "category": "travel", "fundingSource": "request",
+  "basisKind": "staff_entry"}'))$$), '22023:period', 'a period past the budget''s two: 22023, period');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "fundingSource": "request",
+  "basisKind": "staff_entry", "indirectRateBp": 1000}'))$$), '22023:indirect_only', 'an indirect rate on a line that is not indirect: 22023, indirect_only');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "indirect", "fundingSource": "request",
+  "basisKind": "staff_entry", "indirectBaseCategories": ["travel", "travel"]}'))$$), '22023:indirect_base', 'a base category named twice: 22023, indirect_base');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "quantityHundredths": 2.5,
+  "unitCostCents": 100, "fundingSource": "request", "basisKind": "staff_entry"}'))$$), '22023:quantityHundredths', 'a quantity that is not whole hundredths: 22023, quantityHundredths');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "quantityHundredths": -100,
+  "unitCostCents": 100, "fundingSource": "request", "basisKind": "staff_entry"}'))$$), '22023:quantityHundredths', 'a negative quantity: 22023, quantityHundredths');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "travel", "fundingSource": "request",
+  "basisKind": "staff_entry", "amountCents": 100}'))$$), '22023:form', 'an amount given by hand (it is worked out, never written): 22023, form');
 select throws_ok($$select grant_budget_line_save((select id from b1), '{"period": 1, "category": "travel", "fundingSource": "request",
   "basisKind": "staff_entry", "description": "Travel guaranteed to win"}')$$, 'GR044', null, 'a description with a promise: GR044');
 create temp table l1 as select grant_budget_line_save((select id from b1), pg_temp.line('{"period": 1, "category": "personnel", "quantityHundredths": 100,
@@ -306,14 +322,14 @@ grant select on l1 to authenticated;
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_budget_confirm((select id from b1), '[]')$$, '22023', null,
-  'a line the narrative does not explain, with no note: 22023');
-select throws_ok($$select grant_budget_confirm((select id from b1), jsonb_build_array(jsonb_build_object('lineId', (select id from l1), 'note', 'Too short')))$$,
-  '22023', null, 'a note under 10 characters: 22023');
-select throws_ok($$select grant_budget_link_set((select id from l1), jsonb_build_array(jsonb_build_object('sectionId', (select sx from fx), 'sentenceId', 9)))$$,
-  '22023', null, 'a link to a sentence the section''s current text does not have: 22023');
-select throws_ok($$select grant_budget_link_set((select id from l1), jsonb_build_array(jsonb_build_object('sectionId', (select sy from fx), 'sentenceId', 1)))$$,
-  '22023', null, 'a link to another application''s section: 22023');
+select is(pg_temp.refusal($$select grant_budget_confirm((select id from b1), '[]')$$), '22023:note_missing',
+  'a line the narrative does not explain, with no note: 22023, note_missing');
+select is(pg_temp.refusal($$select grant_budget_confirm((select id from b1), jsonb_build_array(jsonb_build_object('lineId', (select id from l1), 'note', 'Too short')))$$),
+  '22023:notes', 'a note under 10 characters: 22023, notes');
+select is(pg_temp.refusal($$select grant_budget_link_set((select id from l1), jsonb_build_array(jsonb_build_object('sectionId', (select sx from fx), 'sentenceId', 9)))$$),
+  '22023:link_sentence', 'a link to a sentence the section''s current text does not have: 22023, link_sentence');
+select is(pg_temp.refusal($$select grant_budget_link_set((select id from l1), jsonb_build_array(jsonb_build_object('sectionId', (select sy from fx), 'sentenceId', 1)))$$),
+  '22023:link_sentence', 'a link to another application''s section: 22023, link_sentence');
 select lives_ok($$select grant_budget_confirm((select id from b1),
   jsonb_build_array(jsonb_build_object('lineId', (select id from l1), 'note', 'The budget justification explains the coordinator.')))$$,
   'a line the budget justification alone explains is confirmed with its note');
@@ -323,10 +339,19 @@ select is((select array[b.status, b.confirmed_by::text, b.unlinked_notes #>> '{0
   'the budget is confirmed by its confirmer, with the note');
 select is((select array_agg(n.user_id::text order by n.user_id) from notifications n where n.engine_key like 'grant_budget_confirm:' || (select id from b1) || ':%'),
   array['44444444-4444-4444-4444-444444444444'], 'the workspace''s staff are told the budget is confirmed');
+-- review M7: a line replaced whole names the updated_at its page read
+create function pg_temp.edit(p_read jsonb) returns jsonb language sql as $$
+  select pg_temp.line(jsonb_build_object('id', (select id from l1), 'period', 1, 'category', 'personnel', 'quantityHundredths', 125, 'unitCostCents', 12000000,
+    'fundingSource', 'request', 'basisKind', 'fact', 'basisRefKey', 'fact:-1', 'justification', '  ') || coalesce(p_read, '{}'))
+$$;
+grant execute on function pg_temp.edit(jsonb) to authenticated;
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select lives_ok($$select grant_budget_line_save((select id from b1), pg_temp.line(jsonb_build_object('id', (select id from l1), 'period', 1, 'category', 'personnel',
-  'quantityHundredths', 125, 'unitCostCents', 12000000, 'fundingSource', 'request', 'basisKind', 'fact', 'basisRefKey', 'fact:-1', 'justification', '  ')))$$,
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.edit(null))$$), '22023:updated_at',
+  'M7: an edit that does not say when its page read the line: 22023, updated_at');
+select is(pg_temp.refusal($$select grant_budget_line_save((select id from b1), pg_temp.edit('{"updatedAt": "2000-01-01T00:00:00+00:00"}'))$$), '40001:',
+  'M7: an edit of a line that changed since its page read it: 40001');
+select lives_ok($$select grant_budget_line_save((select id from b1), pg_temp.edit(jsonb_build_object('updatedAt', (select l.updated_at from grant_budget_lines l where l.id = (select id from l1)))))$$,
   'staff edit a line of a confirmed budget, blanking its justification');
 reset role;
 select is((select array[b.status, coalesce(b.confirmed_at::text, 'none'), coalesce(b.confirmed_by::text, 'none'), l.amount_cents::text, coalesce(l.justification, 'none')]
@@ -356,22 +381,88 @@ select is((select array[b.status, (select count(*) from grant_budget_links k whe
 select is((select array_agg(a.action::text order by a.action) from (select distinct action from audit_log where action like 'grant_budget.%') a),
   array['grant_budget.confirm', 'grant_budget.line_remove', 'grant_budget.line_save', 'grant_budget.link_set', 'grant_budget.new'], 'every writer is audited');
 
--- ---------------------------------------------------------------- a cite of a budget line (T9-a)
+-- ---------------------------------------------------------------- a cite of a budget line (T9-a; fix round 1: ruling T14-a, review I1)
 
 select lives_ok($$insert into grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, budget_line_id)
-  select v.client_id, v.workspace_id, v.id, v.input_id, 1, (select id from l1) from grant_section_versions v where v.section_id = (select sx from fx)$$,
+  select v.client_id, v.workspace_id, v.id, v.input_id, 1, (select id from l1) from grant_section_versions v where v.section_id = (select sx from fx) and v.version_no = 1$$,
   'a sentence may cite a line of the budget');
 select throws_ok($$insert into grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, budget_line_id)
-  select v.client_id, v.workspace_id, v.id, v.input_id, 2, -1 from grant_section_versions v where v.section_id = (select sx from fx)$$,
+  select v.client_id, v.workspace_id, v.id, v.input_id, 2, -1 from grant_section_versions v where v.section_id = (select sx from fx) and v.version_no = 1$$,
   '23503', null, 'but never a line that does not exist');
+-- T14-a: a staff save of a fact sentence citing a line of the proposal's current budget: no flag, and the cite stored
+create function pg_temp.citing(p_line bigint) returns jsonb language sql as $$
+  select jsonb_build_object('paragraphs', jsonb_build_array(jsonb_build_object('sentences', jsonb_build_array(
+    '{"id": 1, "text": "Staff run the outreach.", "kind": "plan", "cites": []}'::jsonb,
+    '{"id": 2, "text": "The team travels to each county.", "kind": "plan", "cites": []}'::jsonb,
+    jsonb_build_object('id', 3, 'text', 'The budget pays for the coordinator.', 'kind', 'fact', 'cites', jsonb_build_array('budget:' || p_line))))))
+$$;
+grant execute on function pg_temp.citing(bigint) to authenticated;
+create temp table cited (id bigint);
+grant insert, select on cited to authenticated;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+insert into cited select grant_section_version_save((select sx from fx), pg_temp.citing((select id from l1)), 'manual_edit',
+  (select s.current_version_id from grant_proposal_sections s where s.id = (select sx from fx)), '[]');
+reset role;
+select is((select array[v.flags::text, (select jsonb_agg(jsonb_build_array(c.sentence_id, c.budget_line_id, c.ref_key))::text from grant_section_cites c where c.version_id = v.id)]
+           from grant_section_versions v where v.id = (select id from cited)),
+  array['[]', jsonb_build_array(jsonb_build_array(3, (select id from l1), null))::text],
+  'T14-a: a fact sentence citing a line of the current budget is backed by it, and its cite is stored with the line');
+select is((select jsonb_agg(f ->> 'rule' order by n) from jsonb_array_elements(private.grant_writer_body_valid(
+             pg_temp.citing((select l.id from grant_budget_lines l join grant_budgets b on b.id = l.budget_id where b.proposal_id = (select px from fx) and b.version_no = 1 limit 1)),
+             (select ix from fx), (select px from fx))) with ordinality x (f, n)),
+  '["cite_unknown", "cite_missing"]'::jsonb, 'T14-a: a line of a budget that is no longer current is no source');
+-- I1: a second application in Wx, with a budget and a line; Px's section never cites that line
+select set_config('app.grants_seed', 'on', true);
+insert into grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
+  values ('grants_gov', 'p4-budget-fixture-2', 'fixture', 'TEST DATA: Another grant', 'https://example.org/test-data/2', 'posted', 'h2');
+insert into grant_applications (client_id, workspace_id, opportunity_id, stage)
+  select w.client_id, w.id, o.id, 'drafting' from grant_workspaces w, grant_opportunities o where w.id = (select wx from fx) and o.source_id = 'p4-budget-fixture-2';
+insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
+  select a.client_id, a.workspace_id, a.id, 'writer-packet/1', 'fixture', 'fixture', '{}', '{}', repeat('a', 64), 'full_drafting', 'allowed'
+  from grant_applications a join grant_opportunities o on o.id = a.opportunity_id where o.source_id = 'p4-budget-fixture-2';
+select set_config('app.grants_seed', 'off', true);
+insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin)
+  select i.client_id, i.workspace_id, i.application_id, i.id, 'fixture'
+  from grant_writer_inputs i join grant_applications a on a.id = i.application_id join grant_opportunities o on o.id = a.opportunity_id where o.source_id = 'p4-budget-fixture-2';
+insert into grant_budgets (client_id, workspace_id, proposal_id, version_no, input_id, periods)
+  select p.client_id, p.workspace_id, p.id, 1, p.input_id, 1
+  from grant_proposals p join grant_applications a on a.id = p.application_id join grant_opportunities o on o.id = a.opportunity_id where o.source_id = 'p4-budget-fixture-2';
+create temp table other_line (id bigint);
+with b as (select b.* from grant_budgets b join grant_proposals p on p.id = b.proposal_id join grant_applications a on a.id = p.application_id
+           join grant_opportunities o on o.id = a.opportunity_id where o.source_id = 'p4-budget-fixture-2'),
+     l as (insert into grant_budget_lines (client_id, workspace_id, budget_id, position, period, category, description, quantity_hundredths, unit_cost_cents,
+                                           funding_source, basis_kind)
+           select b.client_id, b.workspace_id, b.id, 1, 1, 'travel', 'Another application''s line', 100, 100000, 'request', 'staff_entry' from b
+           returning id)
+insert into other_line select id from l;
+select throws_ok($$insert into grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, budget_line_id)
+  select v.client_id, v.workspace_id, v.id, v.input_id, 3, (select id from other_line) from grant_section_versions v where v.id = (select id from cited)$$,
+  '23503', null, 'I1: a line of another application''s budget in the same workspace is never a cite: 23503');
+select is((select jsonb_agg(f ->> 'rule' order by n) from jsonb_array_elements(private.grant_writer_body_valid(pg_temp.citing((select id from other_line)),
+             (select ix from fx), (select px from fx))) with ordinality x (f, n)),
+  '["cite_unknown", "cite_missing"]'::jsonb, 'nor does the sentence check take it as a source');
 
 -- ---------------------------------------------------------------- an old budget, and a budget on earlier research
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_budget_line_save((select b.id from grant_budgets b where b.proposal_id = (select px from fx) and b.version_no = 1),
-  pg_temp.line('{"period": 1, "category": "travel", "fundingSource": "request", "basisKind": "staff_entry"}'))$$, '22023', null,
-  'a budget that is no longer current cannot change: 22023');
+select is(pg_temp.refusal($$select grant_budget_line_save((select b.id from grant_budgets b where b.proposal_id = (select px from fx) and b.version_no = 1),
+  pg_temp.line('{"period": 1, "category": "travel", "fundingSource": "request", "basisKind": "staff_entry"}'))$$), '22023:not_current',
+  'a budget that is no longer current cannot change: 22023, not_current');
+reset role;
+-- review M8: a budget's total stays a safe integer for JavaScript (Py's current budget, with one line of 60,000,000 cents)
+create function pg_temp.largest() returns jsonb language sql as $$
+  select pg_temp.line('{"period": 1, "category": "construction", "quantityHundredths": 100000000, "unitCostCents": 1000000000, "fundingSource": "request",
+    "basisKind": "staff_entry"}')
+$$;
+grant execute on function pg_temp.largest() to authenticated;
+set local role authenticated;
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select lives_ok($$select count(grant_budget_line_save((select b.id from grant_budgets b where b.proposal_id = (select py from fx) and b.current), pg_temp.largest()))
+  from generate_series(1, 9)$$, 'nine lines of the largest amount, 9 * 10^15 cents in all, fit under 2^53');
+select is(pg_temp.refusal($$select grant_budget_line_save((select b.id from grant_budgets b where b.proposal_id = (select py from fx) and b.current), pg_temp.largest())$$),
+  '22023:total_max', 'M8: a line that takes the budget past 9,007,199,254,740,991 cents: 22023, total_max');
 reset role;
 select set_config('app.grants_seed', 'on', true);
 update grant_writer_inputs set superseded_at = now() where id = (select ix from fx);
@@ -393,18 +484,20 @@ select is((select b.input_id <> (select ix from fx) from grant_budgets b where b
 update grant_applications a set stage = 'internal_review' from grant_proposals p where p.application_id = a.id and p.id = (select px from fx);
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_budget_new((select px from fx), 1)$$, '22023', null, 'no budget changes while the application is not at drafting: 22023');
+select is(pg_temp.refusal($$select grant_budget_new((select px from fx), 1)$$), '22023:', 'no budget changes while the application is not at drafting: 22023, no hint');
 reset role;
 update grant_applications a set stage = 'drafting' from grant_proposals p where p.application_id = a.id and p.id = (select px from fx);
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 
+-- review M1: the view's rows are counted by the budget ids read as superuser, so a view that leaked would show
+create temp table wx_budgets as select array_agg(b.id) as ids from grant_budgets b where b.workspace_id = (select wx from fx);
+grant select on wx_budgets to authenticated, anon;
 create function pg_temp.seen() returns bigint[] language sql as $$
   select array[(select count(*) from public.grant_budgets where workspace_id = (select wx from fx)),
                (select count(*) from public.grant_budget_lines where workspace_id = (select wx from fx)),
                (select count(*) from public.grant_budget_links where workspace_id = (select wx from fx)),
-               (select count(*) from public.grant_budget_totals t join public.grant_budget_lines l on l.budget_id = t.budget_id
-                where l.workspace_id = (select wx from fx))]
+               (select count(*) from public.grant_budget_totals t where t.budget_id in (select unnest(ids) from wx_budgets))]
 $$;
 grant execute on function pg_temp.seen() to authenticated, anon;
 create temp table seen_all as select pg_temp.seen() as n;

@@ -45,6 +45,25 @@ test("saveSection passes checkDraft's trace flags, and only those, with the body
   });
 });
 
+test("ruling T14-a: an amount traces to a line of the proposal's current budget, or to one of its totals, when the sentence cites a line", async () => {
+  fake.ok("grant_budgets.select", { id: 61 });
+  fake.ok("grant_budget_lines.select", [
+    { id: 71, period: 1, category: "personnel", funding_source: "request", amount_cents: 5_000_000 },
+    { id: 72, period: 1, category: "equipment", funding_source: "request", amount_cents: null }, // no amount yet: still a line
+  ]);
+  const priced: SectionBody = { paragraphs: [{ sentences: [
+    { id: 1, text: "We request $50,000 for outreach staff.", kind: "fact", cites: ["budget:71"] },
+    { id: 2, text: "The whole request is $50,000.", kind: "fact", cites: ["budget:72"] },
+    { id: 3, text: "It also asks for $9,000.", kind: "fact", cites: ["budget:71"] }, // equals no line and no total
+  ] }] };
+  expect(await saveSection(7, 21, priced, 50)).toEqual({ ok: true, data: { version_id: 51 } });
+  expect(fake.one("rpc.grant_section_version_save").payload).toMatchObject({
+    p_trace_flags: [{ sentenceId: 3, rule: "number_untraced", detail: expect.stringContaining("$9,000") }],
+  });
+  expect(fake.one("grant_budgets.select").filters).toEqual(expect.arrayContaining([["eq", "proposal_id", 31], ["eq", "current", true]]));
+  expect(fake.one("grant_budget_lines.select").filters).toEqual(expect.arrayContaining([["eq", "budget_id", 61]]));
+});
+
 test("a body that fails SectionBodySchema is refused before the RPC", async () => {
   const bad = { paragraphs: [{ sentences: [{ id: 1, text: "A plan.", kind: "story", cites: [] }] }] } as unknown as SectionBody;
   expect(await saveSection(7, 21, bad, null)).toMatchObject({ ok: false, fieldErrors: expect.any(Object) });

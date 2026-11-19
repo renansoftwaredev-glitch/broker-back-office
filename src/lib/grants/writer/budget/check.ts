@@ -28,8 +28,10 @@ export function checkBudget(lines: BudgetLine[], ctx: { floorCents: number | nul
     if (l.amountCents === null) add("missing_amount", l.id, "critical");
     if (l.basisKind === "client_to_provide") add("missing_basis", l.id, "critical");
     if (l.category !== "indirect") continue;
-    // spec §12.2: the rate comes from a funder's budget rule (quote) or the client's negotiated rate (fact); none is ever assumed
-    if ((l.basisKind !== "fact" && l.basisKind !== "quote") || l.indirectRateBp === null) add("indirect_unsourced", l.id, "human_judgement");
+    // spec §12.2: the rate comes from a funder's budget rule (quote) or the client's negotiated rate (fact), none is ever assumed, and
+    // the line names its base categories (review M5)
+    if ((l.basisKind !== "fact" && l.basisKind !== "quote") || l.indirectRateBp === null || !l.indirectBaseCategories?.length)
+      add("indirect_unsourced", l.id, "human_judgement");
     for (const r of rules)
       if (r.value.kind === "indirect_rate" && r.value.pct !== null && l.indirectRateBp !== null && l.indirectRateBp > bp(r.value.pct)) add("rate_over_rule", l.id, "major", r);
   }

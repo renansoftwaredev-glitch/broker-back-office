@@ -26,6 +26,7 @@ import { neverOpened } from "@/lib/ai/statement";
 import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { budgetCheckOf } from "../writer/budget/reconcile";
 import { type InputRow, inputCurrent } from "../writer/contract/currency";
 import { parseWriterInput } from "../writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "../writer/contract/refs";
@@ -154,6 +155,14 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
 
   const parsed = parseWriterInput((inputRow as { packet: unknown }).packet);
   if (!parsed.ok) throw new JobError("GR100", false);
+  // ruling T14-a: the proposal's current budget, so a sentence citing one of its lines passes the model check (an edit's staff sentence
+  // citing a line is never dropped as an unknown cite); the model itself is never given the lines (spec §10.5)
+  const { data: current, error: budgetError } = await db.select("grant_budgets", "id").eq("proposal_id", proposalId).eq("workspace_id", workspaceId).eq("current", true).maybeSingle();
+  if (budgetError) throw dbError("read the budget", budgetError);
+  const { data: lines, error: linesError } = current === null ? { data: [], error: null }
+    : await db.select("grant_budget_lines", "id, period, category, funding_source, amount_cents").eq("budget_id", (current as { id: number }).id).eq("workspace_id", workspaceId);
+  if (linesError) throw dbError("read the budget's lines", linesError);
+  const budget = budgetCheckOf((lines ?? []) as Parameters<typeof budgetCheckOf>[0]);
   // an edit's starting text: the parent version, which is the section's current one (checked above)
   let before: SectionBody | null = null;
   if (edit !== null) {
@@ -196,7 +205,7 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
 
   const { body, dropped: unformed, paragraphIds } = bodyOf(answered.output);
   const { kept, dropped, trace } = checkAnswer(body, before, refsOf(parsed.input),
-    { names: namesOf(parsed.input), budgetLines: [], budgetTotals: [], maxQuoteWords: quoteLimitsOf(parsed.input) }); // no budget until Task 14
+    { names: namesOf(parsed.input), ...budget, maxQuoteWords: quoteLimitsOf(parsed.input) });
   const removed = unformed + dropped;
   // spec §11, ruling T11-e: an edit that changes or adds a fact (or, aligning, leaves a criterion unanswered) is refused whole, and the
   // text stays as it was; it is asked before the empty-answer end, so an edit the check emptied still says what it lost (review M3)

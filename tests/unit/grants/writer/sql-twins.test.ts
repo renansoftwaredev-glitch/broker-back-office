@@ -24,8 +24,8 @@ describe("the pgTAP copies of the case tables", () => {
       refs: Record<string, unknown>[]; ctx: { budgetLines: { id: number }[]; maxQuoteWords: Record<string, number> }; cases: Case[];
     };
     const cases = t.cases.filter((c) => c.structural);
-    // SQL has no budget until Task 14 and takes its quote limits from the input, so a structural case never names a budget line of the
-    // ctx and never sets a ctx of its own
+    // the versions test's proposal has no budget (budget cites are tested in grants_p4_budget.test.sql, ruling T14-a) and SQL takes its
+    // quote limits from the input, so a structural case never names a budget line of the ctx and never sets a ctx of its own
     const lines = new Set(t.ctx.budgetLines.map((l) => `budget:${l.id}`));
     for (const c of cases) {
       expect(c.ctx, c.name).toBeUndefined();

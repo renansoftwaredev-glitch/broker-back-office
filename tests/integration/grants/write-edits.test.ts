@@ -13,6 +13,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
+import { newBudget, saveBudgetLine } from "@/lib/actions/grant-budget";
 import { buildPlan, confirmPlan, requestMissingInformation, requestSectionWrite, saveSection } from "@/lib/actions/grant-writing";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
@@ -51,6 +52,8 @@ const runs = async (sectionId: number) =>
   ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, outcome, error_code, dropped").eq("section_id", sectionId).order("id"), "read the runs");
 const jobs = async (sectionId: number) =>
   ok(await admin.from("grant_jobs").select("id, status, last_error_code, payload").eq("kind", "write_section").eq("payload->>sectionId", String(sectionId)).order("id"), "read the jobs");
+const budgetCites = async (versionId: number) =>
+  ok(await admin.from("grant_section_cites").select("sentence_id, budget_line_id").eq("version_id", versionId).not("budget_line_id", "is", null), "read the budget cites");
 const cites = async (versionId: number) =>
   ok(await admin.from("grant_section_cites").select("ref_key").eq("version_id", versionId), "read the cites").map((c) => c.ref_key).sort();
 const told = async (sectionId: number) =>
@@ -273,4 +276,44 @@ it("a flagged staff sentence an edit repeats word for word is kept with its flag
   const again = kept.find((s) => s.text === untraced.text)!;
   expect(edit.flags).toContainEqual(expect.objectContaining({ sentenceId: again.id, rule: "number_untraced" }));
   expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ current_version_id: edit.id, write_error: null, write_error_reason: null });
+});
+
+// Task 14 fix round 1 (ruling T14-a): a sentence may cite a line of the proposal's current budget. A staff save keeps it unflagged and
+// stores the cite; a clarity edit that rewords it keeps it, because the job's model check reads the same budget (not sentence_lost).
+it("a staff sentence citing a budget line is saved with its cite and survives a clarity edit (ruling T14-a)", async () => {
+  type Stored = { paragraphs: { sentences: { id: number; text: string; kind: "fact" | "plan" | "framing" | "gap"; cites: string[]; gap?: Record<string, string> }[] }[] };
+  const target = await section(nsf.proposalId, "Project Description");
+  session.client = staff.client;
+  const budget = await newBudget(clientId, nsf.applicationId, 1);
+  if (!budget.ok) throw new Error(budget.error);
+  const saved = await saveBudgetLine(clientId, budget.data.budget_id, {
+    period: 1, category: "personnel", description: "Outreach staff", quantityHundredths: 100, unitCostCents: 5_000_000, fundingSource: "request",
+    basisKind: "staff_entry", basisRefKey: null, indirectBaseCategories: null, indirectRateBp: null, justification: null,
+  });
+  if (!saved.ok) throw new Error(saved.error);
+  const lineId = saved.data.line_id;
+  const current = (await versions(target.id)).at(-1)!;
+  const request = { id: 2_000, text: "We request $50,000 for the outreach staff.", kind: "fact" as const, cites: [`budget:${lineId}`] };
+  expect(await saveSection(clientId, target.id, { paragraphs: [...(current.body as Stored).paragraphs, { sentences: [request] }] }, current.id)).toMatchObject({ ok: true });
+  const staffVersion = (await versions(target.id)).at(-1)!;
+  expect((staffVersion.flags as { sentenceId: number }[]).filter((f) => f.sentenceId === request.id)).toEqual([]);
+  expect(await budgetCites(staffVersion.id)).toEqual([{ sentence_id: request.id, budget_line_id: lineId }]);
+
+  // a clarity answer that drops one article from the budget sentence and repeats every other sentence
+  const answer = {
+    paragraphs: (staffVersion.body as Stored).paragraphs.map((p) => ({
+      sentences: p.sentences.map((s) => ({
+        text: s.id === request.id ? "We request $50,000 for outreach staff." : s.text,
+        kind: s.kind, cites: s.cites, gap: s.gap ? { factKey: s.gap.factKey ?? null, docKind: s.gap.docKind ?? null, other: s.gap.other ?? null } : null,
+      })),
+    })),
+  };
+  claude.reply = reply(answer);
+  expect(await ask(target.id, "improve_clarity")).toMatchObject({ ok: true });
+  await work();
+  const edit = (await versions(target.id)).at(-1)!;
+  expect(edit).toMatchObject({ action: "improve_clarity", author_kind: "model", parent_version_id: staffVersion.id, dropped: 0 });
+  expect(await section(nsf.proposalId, "Project Description")).toMatchObject({ current_version_id: edit.id, write_error: null, write_error_reason: null });
+  const reworded = (edit.body as Stored).paragraphs.flatMap((p) => p.sentences).find((s) => s.text === "We request $50,000 for outreach staff.")!;
+  expect(await budgetCites(edit.id)).toEqual([{ sentence_id: reworded.id, budget_line_id: lineId }]);
 });

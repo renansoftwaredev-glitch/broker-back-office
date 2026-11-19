@@ -3,9 +3,12 @@
 // without a note. A money amount in any sentence must equal a line or one of the budget's totals. Pure.
 import type { SectionBody } from "../draft/body";
 import { readNumbers } from "../draft/numbers";
-import { type BudgetLine, type TotalsRow, totalsOf } from "./lines";
+import { type BudgetCategory, type BudgetLine, type FundingSource, type TotalsRow, totalsOf } from "./lines";
 
 export type BudgetLink = { lineId: number; sectionId: number; sentenceId: number };
+// what the sentence check (draft/check.ts) knows of the proposal's current budget
+export type BudgetCheck = { budgetLines: { id: number; amountCents: number | null }[]; budgetTotals: number[] };
+type LineRow = { id: number; period: number; category: string; funding_source: string; amount_cents: number | null };
 
 // every total the narrative may state: each row, and the rows summed over any of period, category and funding source (the whole budget too)
 function sumsOf(rows: TotalsRow[]): Set<number> {
@@ -35,4 +38,14 @@ export function reconcile(lines: BudgetLine[], links: BudgetLink[], sections: { 
     readNumbers(x.text, [], false).nums.flatMap((n) =>
       n.type === "amount" && typeof n.value === "number" && !known.has(n.value) ? [{ sectionId: s.id, sentenceId: x.id, amountCents: n.value }] : []))));
   return { unlinkedLines: lines.filter((l) => !linked.has(l.id)).map((l) => l.id), untracedAmounts, totals };
+}
+
+/**
+ * Ruling T14-a: the sentence check's view of the proposal's current budget, from its lines as grant_budget_lines holds them. Every line is
+ * a known cite (one with no amount yet too, so it still backs a fact sentence); an amount traces to a line it cites or, citing any line,
+ * to any total the narrative may state (spec §10.3 rule 3).
+ */
+export function budgetCheckOf(rows: LineRow[]): BudgetCheck {
+  const totals = totalsOf(rows.map((r) => ({ period: r.period, category: r.category as BudgetCategory, fundingSource: r.funding_source as FundingSource, amountCents: r.amount_cents })));
+  return { budgetLines: rows.map((r) => ({ id: r.id, amountCents: r.amount_cents })), budgetTotals: [...sumsOf(totals)] };
 }

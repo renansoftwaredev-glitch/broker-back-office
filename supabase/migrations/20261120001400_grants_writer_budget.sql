@@ -11,6 +11,10 @@
 --    the platform): grant_budget_new, grant_budget_line_save, grant_budget_line_remove, grant_budget_link_set and grant_budget_confirm
 --    (GR107, GR108; a line no sentence explains needs a note). Any change to a line or its links returns a confirmed budget to draft. Only
 --    the current budget changes, and only on the proposal's research (GR101: new research needs a new budget). Staff text calls no AI gate.
+--  * Fix round 1 (edited in place; nothing has merged this migration): every form refusal (22023) carries a hint naming its field or rule,
+--    which grant-budget.ts turns into words (review M4, src/lib/grants/writer/budget/refusals.ts); a line replaced whole names the
+--    updated_at its page read and a stale save is refused (40001, review M7); a budget's total stays at most 2^53 - 1 cents, so it is exact
+--    as a JavaScript number (review M8).
 
 -- ---------------------------------------------------------------- the tables
 
@@ -144,8 +148,9 @@ create index grant_section_cites_workspace_budget_line_idx on public.grant_secti
 
 -- ---------------------------------------------------------------- helpers
 
--- p as a whole number from 0 to p_max; null for a missing or null value; 22023 for anything else (a fraction, a sign, a string).
-create function private.grant_budget_int(p jsonb, p_max bigint) returns bigint
+-- p as a whole number from 0 to p_max; null for a missing or null value; 22023 for anything else (a fraction, a sign, a string), its hint
+-- the field p_field.
+create function private.grant_budget_int(p jsonb, p_max bigint, p_field text) returns bigint
 language plpgsql immutable set search_path = ''
 as $$
 begin
@@ -153,7 +158,7 @@ begin
     return null;
   end if;
   if jsonb_typeof(p) <> 'number' or p::text !~ '^[0-9]{1,18}$' or p::text::numeric > p_max then
-    raise exception 'This budget line is not in the expected form.' using errcode = '22023';
+    raise exception 'This budget line is not in the expected form.' using errcode = '22023', hint = p_field;
   end if;
   return p::text::bigint;
 end;
@@ -176,7 +181,7 @@ begin
   v_p := private.grant_plan_proposal(v.proposal_id); -- reach, drafting and the platform's track; the proposal locked first, as the other writers
   select b.* into v from public.grant_budgets b where b.id = p_budget_id for update;
   if not v.current then
-    raise exception 'Only the current budget can change. Open the budget again.' using errcode = '22023';
+    raise exception 'Only the current budget can change. Open the budget again.' using errcode = '22023', hint = 'not_current';
   end if;
   if v.input_id <> v_p.input_id then
     raise exception 'The research changed since this text was written. Take the new research before going on.' using errcode = 'GR101';
@@ -185,7 +190,7 @@ begin
 end;
 $$;
 
-revoke execute on function private.grant_budget_int(jsonb, bigint), private.grant_budget_open(bigint) from public, anon, authenticated, service_role;
+revoke execute on function private.grant_budget_int(jsonb, bigint, text), private.grant_budget_open(bigint) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the writers
 
@@ -203,7 +208,7 @@ declare
   v_me uuid := (select auth.uid());
 begin
   if p_periods is null or p_periods not between 1 and 10 then
-    raise exception 'A budget has 1 to 10 periods.' using errcode = '22023';
+    raise exception 'A budget has 1 to 10 periods.' using errcode = '22023', hint = 'periods';
   end if;
   update public.grant_budgets b set current = false where b.proposal_id = v_p.id and b.current returning b.id into v_old;
   select coalesce(max(b.version_no), 0) + 1 into v_no from public.grant_budgets b where b.proposal_id = v_p.id;
@@ -217,12 +222,15 @@ begin
 end;
 $$;
 
--- Saves one line of the current budget: a new line, or (p.id) a line of this budget replaced whole. p holds period, category, description,
--- fundingSource and basisKind, and optionally position, quantityHundredths, unitCostCents, basisRefKey (required for a fact or quote
--- basis, else none), indirectBaseCategories and indirectRateBp (an indirect line only) and justification; never an amount (it is worked
--- out). The line is staff's from then on. Returns its id. 42501 for a budget the caller does not reach; 22023 as private.grant_budget_open,
--- for another form, a period past the budget's, a fact basis that is not a client fact or a quote that is not a rule the funder states, a
--- line of another budget, or a 501st line; GR117 for a basis that is not a ref of the budget's research; GR101 as
+-- Saves one line of the current budget: a new line, or (p.id) a line of this budget replaced whole, with p.updatedAt its updated_at as the
+-- page read it. p holds period, category, description, fundingSource and basisKind, and optionally position, quantityHundredths,
+-- unitCostCents, basisRefKey (required for a fact or quote basis, else none), indirectBaseCategories and indirectRateBp (an indirect line
+-- only) and justification; never an amount (it is worked out). The line is staff's from then on. Returns its id. 42501 for a budget the
+-- caller does not reach; 22023 as private.grant_budget_open, and with its hint: form (unknown keys, types or values), id, position, period
+-- (or a period past the budget's), quantityHundredths, unitCostCents, indirectRateBp, description, justification, basis_ref (a key a fact
+-- or quote needs and no other basis takes), basis_fact (not a client fact), basis_quote (not a rule the funder states), indirect_only,
+-- indirect_base, line (a line of another budget), updated_at, lines_max (a 501st line), total_max (the budget's total past 2^53 - 1
+-- cents); 40001 for a line that changed since its page read it; GR117 for a basis that is not a ref of the budget's research; GR101 as
 -- private.grant_budget_open; GR044 for a promise, odds or AI-tool word. Returns a confirmed budget to draft. Audited.
 create function public.grant_budget_line_save(p_budget_id bigint, p jsonb) returns bigint
 language plpgsql security definer set search_path = ''
@@ -239,60 +247,93 @@ declare
   v_base text[];
   v_key text := p ->> 'basisRefKey';
   v_ref public.grant_writer_refs;
+  v_read timestamptz;
   v_new public.grant_budget_lines;
   v_me uuid := (select auth.uid());
 begin
   if jsonb_typeof(p) is distinct from 'object' then
-    raise exception 'This budget line is not in the expected form.' using errcode = '22023';
+    raise exception 'This budget line is not in the expected form.' using errcode = '22023', hint = 'form';
   end if;
   if exists (select 1 from jsonb_object_keys(p) k
                 where k not in ('id', 'position', 'period', 'category', 'description', 'quantityHundredths', 'unitCostCents', 'fundingSource',
-                                'basisKind', 'basisRefKey', 'indirectBaseCategories', 'indirectRateBp', 'justification'))
+                                'basisKind', 'basisRefKey', 'indirectBaseCategories', 'indirectRateBp', 'justification', 'updatedAt'))
      or jsonb_typeof(p -> 'category') is distinct from 'string' or jsonb_typeof(p -> 'description') is distinct from 'string'
      or jsonb_typeof(p -> 'fundingSource') is distinct from 'string' or jsonb_typeof(p -> 'basisKind') is distinct from 'string'
      or coalesce(jsonb_typeof(p -> 'basisRefKey'), 'null') not in ('null', 'string')
      or coalesce(jsonb_typeof(p -> 'justification'), 'null') not in ('null', 'string')
-     or coalesce(jsonb_typeof(p -> 'indirectBaseCategories'), 'null') not in ('null', 'array') then
-    raise exception 'This budget line is not in the expected form.' using errcode = '22023';
-  end if;
-  v_id := private.grant_budget_int(p -> 'id', 9223372036854775807);
-  v_pos := private.grant_budget_int(p -> 'position', 500);
-  v_period := private.grant_budget_int(p -> 'period', 10);
-  v_q := private.grant_budget_int(p -> 'quantityHundredths', 100000000);
-  v_u := private.grant_budget_int(p -> 'unitCostCents', 1000000000);
-  v_rate := private.grant_budget_int(p -> 'indirectRateBp', 100000);
-  if jsonb_typeof(p -> 'indirectBaseCategories') = 'array' then
-    if exists (select 1 from jsonb_array_elements(p -> 'indirectBaseCategories') e where jsonb_typeof(e) <> 'string') then
-      raise exception 'This budget line is not in the expected form.' using errcode = '22023';
-    end if;
-    v_base := array(select jsonb_array_elements_text(p -> 'indirectBaseCategories'));
-  end if;
-  if v_period is null or v_period not between 1 and v_b.periods or v_pos = 0
+     or coalesce(jsonb_typeof(p -> 'indirectBaseCategories'), 'null') not in ('null', 'array')
      or p ->> 'category' not in ('personnel', 'fringe', 'travel', 'equipment', 'supplies', 'contractual', 'construction', 'other_direct', 'indirect')
      or p ->> 'fundingSource' not in ('request', 'cost_share')
-     or p ->> 'basisKind' not in ('fact', 'quote', 'staff_entry', 'client_to_provide')
-     or char_length(btrim(p ->> 'description')) not between 1 and 300
-     or coalesce(char_length(btrim(p ->> 'justification')) > 1000, false) -- a blank one is none
-     or (p ->> 'basisKind' in ('fact', 'quote')) <> (v_key is not null)
-     or p ->> 'category' <> 'indirect' and (v_base is not null or v_rate is not null)
-     or not coalesce(v_base <@ array['personnel', 'fringe', 'travel', 'equipment', 'supplies', 'contractual', 'construction', 'other_direct'], true)
-     or cardinality(v_base) <> (select count(distinct x) from unnest(v_base) x) then
-    raise exception 'This budget line is not in the expected form.' using errcode = '22023';
+     or p ->> 'basisKind' not in ('fact', 'quote', 'staff_entry', 'client_to_provide') then
+    raise exception 'This budget line is not in the expected form.' using errcode = '22023', hint = 'form';
+  end if;
+  v_id := private.grant_budget_int(p -> 'id', 9223372036854775807, 'id');
+  v_pos := private.grant_budget_int(p -> 'position', 500, 'position');
+  v_period := private.grant_budget_int(p -> 'period', 10, 'period');
+  v_q := private.grant_budget_int(p -> 'quantityHundredths', 100000000, 'quantityHundredths');
+  v_u := private.grant_budget_int(p -> 'unitCostCents', 1000000000, 'unitCostCents');
+  v_rate := private.grant_budget_int(p -> 'indirectRateBp', 100000, 'indirectRateBp');
+  if v_pos = 0 then
+    raise exception 'A line''s position is 1 to 500.' using errcode = '22023', hint = 'position';
+  end if;
+  if v_period is null or v_period not between 1 and v_b.periods then
+    raise exception 'Choose a period this budget has.' using errcode = '22023', hint = 'period';
+  end if;
+  if char_length(btrim(p ->> 'description')) not between 1 and 300 then
+    raise exception 'Say what the line pays for in 1 to 300 characters.' using errcode = '22023', hint = 'description';
+  end if;
+  if coalesce(char_length(btrim(p ->> 'justification')) > 1000, false) then -- a blank one is none
+    raise exception 'A justification is at most 1,000 characters.' using errcode = '22023', hint = 'justification';
+  end if;
+  if (p ->> 'basisKind' in ('fact', 'quote')) <> (v_key is not null) then
+    raise exception 'A fact or quote basis names its source; no other basis does.' using errcode = '22023', hint = 'basis_ref';
+  end if;
+  if p ->> 'category' <> 'indirect' and (jsonb_typeof(p -> 'indirectBaseCategories') = 'array' or v_rate is not null) then
+    raise exception 'Only an indirect line has a rate and base categories.' using errcode = '22023', hint = 'indirect_only';
+  end if;
+  if jsonb_typeof(p -> 'indirectBaseCategories') = 'array' then
+    if exists (select 1 from jsonb_array_elements(p -> 'indirectBaseCategories') e where jsonb_typeof(e) <> 'string') then
+      raise exception 'Base categories are direct cost categories, each once.' using errcode = '22023', hint = 'indirect_base';
+    end if;
+    v_base := array(select jsonb_array_elements_text(p -> 'indirectBaseCategories'));
+    if not v_base <@ array['personnel', 'fringe', 'travel', 'equipment', 'supplies', 'contractual', 'construction', 'other_direct']
+       or cardinality(v_base) <> (select count(distinct x) from unnest(v_base) x) then
+      raise exception 'Base categories are direct cost categories, each once.' using errcode = '22023', hint = 'indirect_base';
+    end if;
   end if;
   if v_key is not null then
     perform private.grant_plan_refs_require(v_b.input_id, array[v_key]); -- GR117
     select r.* into v_ref from public.grant_writer_refs r where r.input_id = v_b.input_id and r.ref_key = v_key;
-    if (case p ->> 'basisKind' when 'fact' then v_ref.kind <> 'fact'
-             else v_ref.kind not in ('item', 'requirement', 'section') or v_ref.usable_for <> 'fact' end) then
-      raise exception 'A fact basis is a confirmed client fact, and a quote a rule the funder states.' using errcode = '22023';
+    if p ->> 'basisKind' = 'fact' and v_ref.kind <> 'fact' then
+      raise exception 'A fact basis is a confirmed client fact.' using errcode = '22023', hint = 'basis_fact';
+    end if;
+    if p ->> 'basisKind' = 'quote' and (v_ref.kind not in ('item', 'requirement', 'section') or v_ref.usable_for <> 'fact') then
+      raise exception 'A quote basis is a rate or amount the funder states.' using errcode = '22023', hint = 'basis_quote';
     end if;
   end if;
   perform private.grant_writer_banned_refuse(array[p ->> 'description', p ->> 'justification']);
+  -- review M8: the page reads the totals as JavaScript numbers, exact up to 2^53 - 1
+  if coalesce((select sum(l.amount_cents) from public.grant_budget_lines l where l.budget_id = v_b.id and l.id is distinct from v_id), 0)
+     + coalesce((v_q * v_u + 50) / 100, 0) > 9007199254740991 then
+    raise exception 'This line takes the budget past 9,007,199,254,740,991 cents.' using errcode = '22023', hint = 'total_max';
+  end if;
 
   if v_id is not null then
     select l.* into v_old from public.grant_budget_lines l where l.id = v_id and l.budget_id = v_b.id for update;
     if not found then
-      raise exception 'Choose a line of this budget.' using errcode = '22023';
+      raise exception 'Choose a line of this budget.' using errcode = '22023', hint = 'line';
+    end if;
+    -- review M7: a line changed since its page read it is not overwritten
+    begin
+      v_read := case when jsonb_typeof(p -> 'updatedAt') = 'string' then (p ->> 'updatedAt')::timestamptz end;
+    exception when others then
+      v_read := null;
+    end;
+    if v_read is null then
+      raise exception 'Name when the page read this line.' using errcode = '22023', hint = 'updated_at';
+    end if;
+    if v_old.updated_at <> v_read then
+      raise exception 'This line changed while you were editing. Open the budget again.' using errcode = '40001';
     end if;
     update public.grant_budget_lines l
     set position = coalesce(v_pos, v_old.position), period = v_period, category = p ->> 'category', description = btrim(p ->> 'description'),
@@ -303,7 +344,7 @@ begin
     returning l.* into v_new;
   else
     if (select count(*) from public.grant_budget_lines l where l.budget_id = v_b.id) >= 500 then
-      raise exception 'A budget has at most 500 lines.' using errcode = '22023';
+      raise exception 'A budget has at most 500 lines.' using errcode = '22023', hint = 'lines_max';
     end if;
     insert into public.grant_budget_lines (client_id, workspace_id, budget_id, position, period, category, description, quantity_hundredths, unit_cost_cents,
                                            funding_source, basis_kind, basis_ref_key, indirect_base_categories, indirect_rate_bp, justification, created_by)
@@ -348,8 +389,8 @@ $$;
 
 -- Sets which narrative sentences explain a line (spec §12.4): p_links, at most 50 distinct {sectionId, sentenceId}, each a sentence of the
 -- current text of a section of the budget's proposal, replaces the line's links ([] removes them). 42501 for a line the caller does not
--- reach; 22023 as private.grant_budget_open, for another form or another section or sentence; GR101 as private.grant_budget_open. Returns
--- a confirmed budget to draft. Audited.
+-- reach; 22023 as private.grant_budget_open, with hint links for another form, link_sentence for another section or sentence; GR101 as
+-- private.grant_budget_open. Returns a confirmed budget to draft. Audited.
 create function public.grant_budget_link_set(p_line_id bigint, p_links jsonb) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -371,13 +412,13 @@ begin
                                 or jsonb_typeof(e -> 'sectionId') <> 'number' or jsonb_typeof(e -> 'sentenceId') <> 'number'
                                 or (e ->> 'sectionId') !~ '^[0-9]{1,18}$' or (e ->> 'sentenceId') !~ '^[0-9]{1,15}$' end)
      or (select count(*) <> count(distinct e) from jsonb_array_elements(p_links) e) then
-    raise exception 'These links are not in the expected form.' using errcode = '22023';
+    raise exception 'These links are not in the expected form.' using errcode = '22023', hint = 'links';
   end if;
   if exists (select 1 from jsonb_array_elements(p_links) e
              where not exists (select 1 from public.grant_proposal_sections s join public.grant_section_versions v on v.id = s.current_version_id
                                where s.id = (e ->> 'sectionId')::bigint and s.proposal_id = v_b.proposal_id
                                  and exists (select 1 from jsonb_path_query(v.body, '$.paragraphs[*].sentences[*].id') i where i = e -> 'sentenceId'))) then
-    raise exception 'Link a sentence of this application''s current text.' using errcode = '22023';
+    raise exception 'Link a sentence of this application''s current text.' using errcode = '22023', hint = 'link_sentence';
   end if;
   delete from public.grant_budget_links k where k.line_id = v_l.id;
   get diagnostics v_before = row_count;
@@ -394,8 +435,8 @@ $$;
 -- the total request is under the award floor or over the ceiling the budget's research states (not checked where neither is stated).
 -- A line no sentence of its section's current text explains needs a note (p_unlinked_notes: [{lineId, note}], a note of 10 to 1,000
 -- characters for exactly those lines): "explained in the budget justification only". The workspace's staff are told. 42501, 22023 and
--- GR101 as private.grant_budget_open; 22023 for a budget with no line, notes in another form, a missing note or a note on an explained
--- line; GR044 for a promise, odds or AI-tool word. Audited.
+-- GR101 as private.grant_budget_open; 22023 with hint no_line for a budget with no line, notes for notes in another form, note_missing
+-- for a missing note or a note on an explained line; GR044 for a promise, odds or AI-tool word. Audited.
 create function public.grant_budget_confirm(p_budget_id bigint, p_unlinked_notes jsonb) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -411,7 +452,7 @@ declare
   v_me uuid := (select auth.uid());
 begin
   if not exists (select 1 from public.grant_budget_lines l where l.budget_id = v_b.id) then
-    raise exception 'Add a line before confirming the budget.' using errcode = '22023';
+    raise exception 'Add a line before confirming the budget.' using errcode = '22023', hint = 'no_line';
   end if;
   if exists (select 1 from public.grant_budget_lines l where l.budget_id = v_b.id and (l.amount_cents is null or l.basis_kind = 'client_to_provide')) then
     raise exception 'Every budget line needs an amount and where the amount comes from.' using errcode = 'GR107';
@@ -439,11 +480,12 @@ begin
                                 or jsonb_typeof(e -> 'lineId') <> 'number' or jsonb_typeof(e -> 'note') <> 'string'
                                 or (e ->> 'lineId') !~ '^[0-9]{1,18}$' or char_length(btrim(e ->> 'note')) not between 10 and 1000 end)
      or (select count(*) <> count(distinct e -> 'lineId') from jsonb_array_elements(v_notes) e) then
-    raise exception 'These notes are not in the expected form.' using errcode = '22023';
+    raise exception 'These notes are not in the expected form.' using errcode = '22023', hint = 'notes';
   end if;
   if exists (select 1 from jsonb_array_elements(v_notes) e where not (e ->> 'lineId')::bigint = any (v_unlinked))
      or exists (select 1 from unnest(v_unlinked) u where not exists (select 1 from jsonb_array_elements(v_notes) e where (e ->> 'lineId')::bigint = u)) then
-    raise exception 'Each line the narrative does not explain needs a note saying the budget justification explains it.' using errcode = '22023';
+    raise exception 'Each line the narrative does not explain needs a note saying the budget justification explains it.' using errcode = '22023',
+      hint = 'note_missing';
   end if;
   perform private.grant_writer_banned_refuse(array(select e ->> 'note' from jsonb_array_elements(v_notes) e));
 

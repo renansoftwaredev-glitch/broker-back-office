@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { ProfileItemView, WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { type BudgetFinding, checkBudget } from "@/lib/grants/writer/budget/check";
 import { type BudgetLine, lineAmountCents, type TotalsRow, totalsOf } from "@/lib/grants/writer/budget/lines";
-import { reconcile } from "@/lib/grants/writer/budget/reconcile";
+import { budgetCheckOf, reconcile } from "@/lib/grants/writer/budget/reconcile";
 import type { SectionBody } from "@/lib/grants/writer/draft/body";
 
 type CaseLine = Omit<BudgetLine, "id" | "amountCents" | "basisRefKey" | "indirectBaseCategories" | "indirectRateBp"> &
@@ -108,13 +108,19 @@ describe("checkBudget", () => {
       { kind: "missing_amount", lineId: open.id, severity: "critical", quoteRefKey: null },
       { kind: "indirect_unsourced", lineId: open.id, severity: "human_judgement", quoteRefKey: null },
     ]);
-    const sourced = line({ category: "indirect", quantityHundredths: 100, unitCostCents: 2_000_000, basisKind: "fact", basisRefKey: "fact:-4106", indirectRateBp: 800 });
+    const sourced = line({ category: "indirect", quantityHundredths: 100, unitCostCents: 2_000_000, basisKind: "fact", basisRefKey: "fact:-4106", indirectRateBp: 800,
+      indirectBaseCategories: ["personnel"] });
     expect(checkBudget([sourced], noRules)).toEqual([]);
+    // review M5 (spec §12.2): an indirect line needs its base categories as well as a sourced rate
+    for (const base of [null, []]) {
+      const baseless = { ...sourced, indirectBaseCategories: base };
+      expect(checkBudget([baseless], noRules)).toEqual([{ kind: "indirect_unsourced", lineId: sourced.id, severity: "human_judgement", quoteRefKey: null }]);
+    }
   });
 
   it("compares a rate or cap a budget rule states with a number, and shows the rule", () => {
-    const over = line({ category: "indirect", quantityHundredths: 100, unitCostCents: 3_000_000, basisKind: "quote", basisRefKey: "item:-4420", indirectRateBp: 1200 });
-    const at = line({ category: "indirect", quantityHundredths: 100, unitCostCents: 2_500_000, basisKind: "quote", basisRefKey: "item:-4420", indirectRateBp: 1000 });
+    const over = line({ category: "indirect", quantityHundredths: 100, unitCostCents: 3_000_000, basisKind: "quote", basisRefKey: "item:-4420", indirectRateBp: 1200, indirectBaseCategories: ["personnel"] });
+    const at = line({ category: "indirect", quantityHundredths: 100, unitCostCents: 2_500_000, basisKind: "quote", basisRefKey: "item:-4420", indirectRateBp: 1000, indirectBaseCategories: ["personnel"] });
     expect(checkBudget([over, at], { ...noRules, rules: [rule(-4420)] }))
       .toEqual([{ kind: "rate_over_rule", lineId: over.id, severity: "major", quoteRefKey: "item:-4420" }]);
     const cap = { ...rule(-4420), id: -9, value: { kind: "cap", amount_cents: 30_500_000, pct: null } };
@@ -160,5 +166,21 @@ describe("reconcile", () => {
   it("counts a link only to a sentence the section's current text still has", () => {
     const r = reconcile([staff], [{ lineId: staff.id, sectionId: 7, sentenceId: 9 }, { lineId: staff.id, sectionId: 8, sentenceId: 1 }], [{ id: 7, body }]);
     expect(r.unlinkedLines).toEqual([staff.id]);
+  });
+});
+
+describe("budgetCheckOf (ruling T14-a)", () => {
+  it("gives the sentence check every line of the current budget, one with no amount yet included, and every total the narrative may state", () => {
+    const rows = [
+      { id: 71, period: 1, category: "personnel", funding_source: "request", amount_cents: 5_000_000 },
+      { id: 72, period: 2, category: "travel", funding_source: "request", amount_cents: 2_500_000 },
+      { id: 73, period: 2, category: "equipment", funding_source: "request", amount_cents: null },
+      { id: 74, period: 2, category: "travel", funding_source: "cost_share", amount_cents: 1_000_000 },
+    ];
+    const check = budgetCheckOf(rows);
+    expect(check.budgetLines).toEqual([{ id: 71, amountCents: 5_000_000 }, { id: 72, amountCents: 2_500_000 }, { id: 73, amountCents: null }, { id: 74, amountCents: 1_000_000 }]);
+    // each row, each period, each category, each funding source, and the whole budget
+    expect([...check.budgetTotals].sort((a, b) => a - b)).toEqual([1_000_000, 2_500_000, 3_500_000, 5_000_000, 7_500_000, 8_500_000]);
+    expect(budgetCheckOf([])).toEqual({ budgetLines: [], budgetTotals: [] });
   });
 });

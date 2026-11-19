@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
+import { type BudgetCheck, budgetCheckOf } from "@/lib/grants/writer/budget/reconcile";
 import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, type Ref, refsOf } from "@/lib/grants/writer/contract/refs";
@@ -257,21 +258,32 @@ const SECTION_CHANGED = "This section changed while you were editing. Open it ag
 const CANNOT_SAVE = "This text cannot be saved now: the application is not at drafting, or the text is not in the expected form. Open the section again.";
 
 // The section through row-level security, in the client the page names, with its proposal's input (reachable first).
-async function sectionOf(supabase: Supabase, clientId: number, sectionId: number): Promise<{ id: number; input_id: number; application_id: number; current_version_id: number | null }> {
+async function sectionOf(supabase: Supabase, clientId: number, sectionId: number)
+  : Promise<{ id: number; proposal_id: number; input_id: number; application_id: number; current_version_id: number | null }> {
   const { data: section, error } = await supabase.from("grant_proposal_sections").select("id, proposal_id, current_version_id").eq("id", sectionId).eq("client_id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the section");
   if (!section) throw fail(NOT_FOUND);
   const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("application_id, input_id").eq("id", section.proposal_id).single();
   if (proposalError) throw dbFailure(proposalError, "read the proposal");
   await reachable(supabase, clientId, proposal.application_id);
-  return { id: section.id, input_id: proposal.input_id, application_id: proposal.application_id, current_version_id: section.current_version_id };
+  return { id: section.id, proposal_id: section.proposal_id, input_id: proposal.input_id, application_id: proposal.application_id, current_version_id: section.current_version_id };
+}
+
+// Ruling T14-a: the proposal's current budget as the sentence check reads it (budgetCheckOf), the same lines private.grant_writer_body_valid
+// takes as known cites.
+async function currentBudget(supabase: Supabase, proposalId: number): Promise<BudgetCheck> {
+  const { data: budget, error } = await supabase.from("grant_budgets").select("id").eq("proposal_id", proposalId).eq("current", true).maybeSingle();
+  if (error) throw dbFailure(error, "read the budget");
+  if (!budget) return budgetCheckOf([]);
+  const { data: lines, error: linesError } = await supabase.from("grant_budget_lines").select("id, period, category, funding_source, amount_cents").eq("budget_id", budget.id);
+  if (linesError) throw dbFailure(linesError, "read the budget");
+  return budgetCheckOf(lines);
 }
 
 // Spec §10.3 rules 3 and 4, which need the number and name reading of checkDraft: its staff-mode flags for those two rules. The structural
 // flags are set again in SQL, which takes only these from here.
-function traceFlags(body: SectionBody, input: WriterInputV1): Flag[] {
-  // shortcut: no budget until Task 14, so no budget line or total traces a number yet; Task 14 passes the proposal's budget here
-  const { flags } = checkDraft(body, refsOf(input), { mode: "staff", names: namesOf(input), budgetLines: [], budgetTotals: [], maxQuoteWords: quoteLimitsOf(input) });
+function traceFlags(body: SectionBody, input: WriterInputV1, budget: BudgetCheck): Flag[] {
+  const { flags } = checkDraft(body, refsOf(input), { mode: "staff", names: namesOf(input), ...budget, maxQuoteWords: quoteLimitsOf(input) });
   return flags.filter((f) => f.rule === "number_untraced" || f.rule === "name_untraced");
 }
 
@@ -300,7 +312,7 @@ export async function saveSection(clientId: number, sectionId: number, body: Sec
   return attempt(async () => {
     const { data, supabase } = await begin(saveSectionSchema, { client_id: clientId, section_id: sectionId, body, parent_version_id: parentVersionId });
     const section = await sectionOf(supabase, data.client_id, data.section_id);
-    const trace = traceFlags(data.body, await inputOf(supabase, section.input_id));
+    const trace = traceFlags(data.body, await inputOf(supabase, section.input_id), await currentBudget(supabase, section.proposal_id));
     return { ok: true, data: { version_id: await saveVersion(supabase, section.id, data.body, "manual_edit", data.parent_version_id, trace) } };
   });
 }
@@ -325,7 +337,7 @@ export async function restoreVersion(clientId: number, versionId: number): Promi
     const input = await inputOf(supabase, section.input_id);
     const restored = version.input_id === section.input_id ? { body: body.data, flags: [] }
       : rebaseBody(body.data, refsOf(await inputOf(supabase, version.input_id)), refsOf(input));
-    const trace = [...restored.flags, ...traceFlags(restored.body, input)];
+    const trace = [...restored.flags, ...traceFlags(restored.body, input, await currentBudget(supabase, section.proposal_id))];
     return { ok: true, data: { version_id: await saveVersion(supabase, section.id, null, "revert", data.version_id, trace) } };
   });
 }
@@ -394,7 +406,7 @@ export async function requestMissingInformation(clientId: number, sectionId: num
       paragraphs: at < 0 ? [...body.paragraphs, { sentences: [gap] }]
         : body.paragraphs.map((p, i) => (i !== at ? p : { sentences: p.sentences.flatMap((s) => (s.id === data.after_sentence_id ? [s, gap] : [s])) })),
     };
-    const trace = traceFlags(next, await inputOf(supabase, section.input_id));
+    const trace = traceFlags(next, await inputOf(supabase, section.input_id), await currentBudget(supabase, section.proposal_id));
     return { ok: true, data: { version_id: await saveVersion(supabase, section.id, next, "manual_edit", section.current_version_id, trace) } };
   });
 }
@@ -438,6 +450,7 @@ export async function takeNewResearch(clientId: number, applicationId: number)
       .in("id", sections.map((s) => s.current_version_id!)).neq("input_id", inputId);
     if (versionsError) throw dbFailure(versionsError, "read the sections' text");
     const oldRefs = new Map<number, Ref[]>();
+    const budget = await currentBudget(supabase, proposal.id); // budget cites stay through a rebase
     const refused: { section_id: number; code: string }[] = [];
     let rebased = 0;
     for (const section of sections) {
@@ -448,7 +461,7 @@ export async function takeNewResearch(clientId: number, applicationId: number)
       if (!stored.success) throw fail(CANNOT_SAVE);
       const { body, flags } = rebaseBody(stored.data, oldRefs.get(version.input_id)!, newRefs);
       const { error: rebaseError } = await supabase.rpc("grant_section_rebase", {
-        p_section_id: section.id, p_body: body as unknown as Json, p_flags: [...flags, ...traceFlags(body, next)] as unknown as Json,
+        p_section_id: section.id, p_body: body as unknown as Json, p_flags: [...flags, ...traceFlags(body, next, budget)] as unknown as Json,
       });
       if (rebaseError && LEFT_BEHIND.includes(rebaseError.code ?? "")) refused.push({ section_id: section.id, code: rebaseError.code! });
       else if (rebaseError) throw dbFailure(rebaseError, "move a section onto the new research");

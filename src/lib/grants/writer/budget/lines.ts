@@ -13,7 +13,8 @@ export const UNIT_COST_CENTS_MAX = 1_000_000_000;
 export const INDIRECT_RATE_BP_MAX = 100_000; // [A] 1,000 percent
 
 // the SF-424A object classes, in its order
-export const BUDGET_CATEGORIES = ["personnel", "fringe", "travel", "equipment", "supplies", "contractual", "construction", "other_direct", "indirect"] as const;
+export const DIRECT_CATEGORIES = ["personnel", "fringe", "travel", "equipment", "supplies", "contractual", "construction", "other_direct"] as const;
+export const BUDGET_CATEGORIES = [...DIRECT_CATEGORIES, "indirect"] as const;
 export type BudgetCategory = (typeof BUDGET_CATEGORIES)[number];
 export const FUNDING_SOURCES = ["request", "cost_share"] as const;
 export type FundingSource = (typeof FUNDING_SOURCES)[number];
@@ -50,8 +51,8 @@ export function lineAmountCents(quantityHundredths: number, unitCostCents: numbe
 const rank = (c: BudgetCategory) => BUDGET_CATEGORIES.indexOf(c);
 
 /** The totals per period, category and funding source of the lines with an amount, as grant_budget_totals gives them, request first. */
-// shortcut: a sum past 2^53 cents (about $90 trillion, beyond any grant) loses cents here; the view's bigint sums stay exact.
-export function totalsOf(lines: BudgetLine[]): TotalsRow[] {
+// grant_budget_line_save keeps a budget's total at most Number.MAX_SAFE_INTEGER cents (review M8), so these sums are exact
+export function totalsOf(lines: Pick<BudgetLine, "period" | "category" | "fundingSource" | "amountCents">[]): TotalsRow[] {
   const rows = new Map<string, TotalsRow>();
   for (const l of lines) {
     if (l.amountCents === null) continue;

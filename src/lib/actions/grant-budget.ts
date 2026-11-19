@@ -4,23 +4,24 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import {
-  BASIS_KINDS, BUDGET_CATEGORIES, BUDGET_LINES_MAX, BUDGET_PERIODS_MAX, FUNDING_SOURCES, INDIRECT_RATE_BP_MAX, LINE_DESCRIPTION_MAX, LINE_JUSTIFICATION_MAX,
-  QUANTITY_HUNDREDTHS_MAX, UNIT_COST_CENTS_MAX,
+  BASIS_KINDS, BUDGET_CATEGORIES, BUDGET_LINES_MAX, BUDGET_PERIODS_MAX, DIRECT_CATEGORIES, FUNDING_SOURCES, INDIRECT_RATE_BP_MAX, LINE_DESCRIPTION_MAX,
+  LINE_JUSTIFICATION_MAX, QUANTITY_HUNDREDTHS_MAX, UNIT_COST_CENTS_MAX,
 } from "@/lib/grants/writer/budget/lines";
+import { BUDGET_REFUSALS } from "@/lib/grants/writer/budget/refusals";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, begin, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
+import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 14 (spec §5.3, §12): the budget's writers. Anyone who reaches the workspace may (row-level security here, and
 // each grant_budget_* writer again), only while the application is at drafting. The database works out every amount and total; nothing
-// here sends one. Each refusal is read by its code (SQLSTATE or GR code), never by the message text: GR107, GR108, GR117 and GR044 read in
-// their own words (CODE_MESSAGES).
+// here sends one. Each refusal is read by its code (SQLSTATE or GR code) and, for a form fault (22023), by its hint, which names the field
+// or rule (fix round 1, review M4: BUDGET_REFUSALS); never by the message text. GR107, GR108, GR117 and GR044 read in their own words
+// (CODE_MESSAGES).
 
 const NOT_FOUND = "This budget was not found. Open the application's budget again.";
 const NO_PROPOSAL = "Start the writing for this application first.";
-const CANNOT_CHANGE = "This budget cannot change now: the application is not at drafting, a newer budget replaced it, or what was sent is not in the expected form. Open the budget again.";
-const CANNOT_CONFIRM = "This budget cannot be confirmed: the application is not at drafting, a newer budget replaced it, it has no line, or a line the narrative does not explain has no note saying the budget justification explains it.";
-const LINK_ELSEWHERE = "These links cannot be saved: link sentences of this application's current text, while the application is at drafting and this budget is the current one.";
+const NOT_DRAFTING = "This budget cannot change now: the application is not at drafting, or it is prepared outside the platform.";
+const LINE_CHANGED = "This line changed while you were editing. Open the budget again.";
 const RESEARCH_CHANGED = "The research changed since this budget was started. Start a new budget on the new research.";
 
 // The budget through row-level security, in the client the page names, with the grant desk on that client's plan.
@@ -41,12 +42,18 @@ async function lineOf(supabase: Supabase, clientId: number, lineId: number): Pro
   return data.id;
 }
 
-// The refusals every writer shares; anything else in its own words or the house's.
-function refused(error: { code?: string; message?: string } | null, what: string, words = CANNOT_CHANGE): asserts error is null {
+// The refusals every writer shares: a form fault on a line's field comes back on that field, any other in its own words; a 22023 with no
+// hint is the stage or track refusal of private.grant_plan_proposal. Anything else in the house's words.
+function refused(error: { code?: string; message?: string; hint?: string } | null, what: string): asserts error is null {
   if (!error) return;
   if (error.code === "42501") throw fail(NOT_FOUND);
-  if (error.code === "22023") throw fail(words);
+  if (error.code === "40001") throw fail(LINE_CHANGED);
   if (error.code === "GR101") throw fail(RESEARCH_CHANGED);
+  if (error.code === "22023") {
+    const said = error.hint !== undefined && Object.hasOwn(BUDGET_REFUSALS, error.hint) ? BUDGET_REFUSALS[error.hint] : undefined;
+    if (!said) throw fail(NOT_DRAFTING);
+    throw said.field ? invalid({ [said.field]: said.words }) : fail(said.words);
+  }
   throw dbFailure(error, what);
 }
 
@@ -80,10 +87,14 @@ const lineSchema = z.object({
   fundingSource: z.enum(FUNDING_SOURCES),
   basisKind: z.enum(BASIS_KINDS),
   basisRefKey: refKey.nullable(),
-  indirectBaseCategories: z.array(z.enum(BUDGET_CATEGORIES)).max(BUDGET_CATEGORIES.length).nullable(),
+  // review M3: direct cost categories only, each once, as SQL takes them
+  indirectBaseCategories: z.array(z.enum(DIRECT_CATEGORIES, { error: "Choose direct cost categories only" }))
+    .refine((c) => new Set(c).size === c.length, BUDGET_REFUSALS.indirect_base!.words).nullable(),
   indirectRateBp: whole(INDIRECT_RATE_BP_MAX),
   justification: z.string().trim().max(LINE_JUSTIFICATION_MAX, `Use ${LINE_JUSTIFICATION_MAX} characters or fewer`).nullable(),
-});
+  // review M7: a line replaced whole names its updated_at as the page read it; the database refuses a stale save (40001)
+  updatedAt: z.string().min(1).max(64).optional(),
+}).refine((l) => l.id === undefined || l.updatedAt !== undefined, { message: BUDGET_REFUSALS.updated_at!.words, path: ["updatedAt"] });
 export type BudgetLineInput = z.input<typeof lineSchema>;
 const lineSaveSchema = z.object({ client_id: recordId(), budget_id: recordId(), line: lineSchema });
 
@@ -126,7 +137,7 @@ export async function setBudgetLinks(clientId: number, lineId: number, links: { 
     const { data, supabase } = await begin(linksSchema, { client_id: clientId, line_id: lineId, links });
     const id = await lineOf(supabase, data.client_id, data.line_id);
     const { error } = await supabase.rpc("grant_budget_link_set", { p_line_id: id, p_links: data.links as unknown as Json });
-    refused(error, "link the budget line", LINK_ELSEWHERE);
+    refused(error, "link the budget line");
     refresh();
     return { ok: true, data: { line_id: id } };
   });
@@ -147,7 +158,7 @@ export async function confirmBudget(clientId: number, budgetId: number, unlinked
     const { data, supabase } = await begin(confirmSchema, { client_id: clientId, budget_id: budgetId, unlinked_notes: unlinkedNotes });
     const id = await budgetOf(supabase, data.client_id, data.budget_id);
     const { error } = await supabase.rpc("grant_budget_confirm", { p_budget_id: id, p_unlinked_notes: data.unlinked_notes as unknown as Json });
-    refused(error, "confirm the budget", CANNOT_CONFIRM);
+    refused(error, "confirm the budget");
     refresh();
     return { ok: true, data: { budget_id: id } };
   });

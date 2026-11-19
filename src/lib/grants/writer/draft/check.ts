@@ -21,16 +21,16 @@ export type Flag = {
 export type CheckContext = {
   mode: "model" | "staff";
   names: string[]; // namesOf(input): the grant's title, the funder's name, the applicant's legal name
-  budgetLines: { id: number; amountCents: number }[]; // the proposal's current budget
+  budgetLines: { id: number; amountCents: number | null }[]; // the proposal's current budget; a line with no amount yet is still a known cite
   budgetTotals: number[]; // cents
   maxQuoteWords: Record<string, number | null>; // by ref key; 0 for a link_only item (P3 §7.2), null for no limit
 };
 
 // a budget line cited gives its amount, and then a budget total counts too (spec §10.3 rule 3)
-function traced(q: Num, cites: Num[][], lines: number[], totals: number[]): boolean {
+function traced(q: Num, cites: Num[][], amounts: number[], citesLine: boolean, totals: number[]): boolean {
   if (q.type === "unread") return false;
   if (cites.some((nums) => nums.some((c) => sameNumber(c, q)))) return true;
-  return q.type === "amount" && q.qualifier === null && typeof q.value === "number" && (lines.includes(q.value) || (lines.length > 0 && totals.includes(q.value)));
+  return q.type === "amount" && q.qualifier === null && typeof q.value === "number" && (amounts.includes(q.value) || (citesLine && totals.includes(q.value)));
 }
 
 // Names (rule 4): runs of capitalised words with only spaces between them, a possessive ending its run. Months, weekdays and number words
@@ -72,13 +72,14 @@ const QUOTED = /"([^"]+)"|“([^”]+)”/g;
 const FRAMING_WORDS = new RegExp(String.raw`\b(?:dollars?|USD|cents?|percent|quarters?|thirds?|halves|${ORDINALS})\b`, "gi");
 
 // every rule the sentence fails, in rule order, one flag per rule
-function problems(s: Sentence, byKey: Map<string, Ref>, citeNums: (r: Ref) => Num[], lineAmounts: Map<string, number>, ctx: CheckContext): Flag[] {
+function problems(s: Sentence, byKey: Map<string, Ref>, citeNums: (r: Ref) => Num[], lineAmounts: Map<string, number | null>, ctx: CheckContext): Flag[] {
   const out: Flag[] = [];
   const flag = (rule: Flag["rule"], items: string[], words: string) => {
     if (items.length > 0) out.push({ sentenceId: s.id, rule, detail: `${words}: ${[...new Set(items)].join(", ")}.` });
   };
   const cited = s.cites.flatMap((c) => byKey.get(c) ?? []);
-  const lines = s.cites.flatMap((c) => lineAmounts.get(c) ?? []);
+  const lines = s.cites.filter((c) => lineAmounts.has(c));
+  const amounts = lines.flatMap((c) => lineAmounts.get(c) ?? []);
   // 1, 2
   flag("cite_unknown", s.cites.filter((c) => !byKey.has(c) && !lineAmounts.has(c)), "Not a source of this research or a line of the budget");
   flag("basis_only_cited", cited.filter((r) => r.usableFor === "basis_only" || r.usableFor === "document").map((r) => r.key),
@@ -94,7 +95,7 @@ function problems(s: Sentence, byKey: Map<string, Ref>, citeNums: (r: Ref) => Nu
     // ruling T8-d: a plan sentence's ordinals ("in its fourth year") may stand untraced; the client checks every plan sentence (§16.4).
     // Rulings T8-e, T8-g, T8-h: in a fact sentence a numeral or a currency or percent sign the reader did not read fails, and so does a
     // unit word it did not attach (dollars, percentage, pp), unless a cite writes the same word.
-    const untraced = nums.filter((q) => !(s.kind === "plan" && q.type === "ordinal") && !traced(q, sources, lines, ctx.budgetTotals)).map((q) => q.written);
+    const untraced = nums.filter((q) => !(s.kind === "plan" && q.type === "ordinal") && !traced(q, sources, amounts, lines.length > 0, ctx.budgetTotals)).map((q) => q.written);
     flag("number_untraced", [...untraced, ...(s.kind === "fact" ? leftovers(left).filter((w) => !unitWord(w) || !backing.some((r) => holds(r.text, w))) : [])],
       "Not in the cited sources as the same kind of number (count, amount, percentage, year or date), with the same qualifier");
     flag("name_untraced", namesIn(rest).filter((n) => ![...backing.map((r) => r.text), ...ctx.names].some((t) => holds(t, n))),
