@@ -619,3 +619,25 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Controller re-review: 2500 was the newest body of both functions, and the diff against 2610 shows only the origin checks and comments changed. Revokes and grants are identical. Addressed.
 - Carry to Task 28a: M-1 to M-8 of task-26b-review.md, among them: rejecting a drafted rule with no note shows "Its author reads it", which is untrue for a drafted rule.
 - Task 26b: complete (94e8b7f3, b3781a43)
+- Task 27a: BASE d5d6cca8; carries task-27a-carries.md (two-pass second labelling, P3-11; E5 facts confirmed live).
+- Task 27a pass 1 done (uncommitted): 15 replay tests pass; second-label files e1 (19), e5 (7), e10 (25). An independent labeller (opus) was dispatched, blind to the gold files (P3-11).
+- Task 27a implementer: d9adf635 (DONE_WITH_CONCERNS). eval:grants 15/15 (3 code bars green, 3 model bars "not measured"); unit 11,867/11,869; typecheck and lint clean. Agent agreement on every 4th item: E1 19/19, E5 7/7, E10 25/25 (kappa 1.00); no gold label changed. The README says agreement mainly shows the rules are clear.
+- Carry to Task 28a (findings from the evals):
+  - "favor", "favour" and "prefer" go in PREFERENCE_WORDS;
+  - a part whose only extracted items were dropped by the checks must say "Could not confirm <part> from the documents read" and never "publishes no" (profile.ts `publishedMissing` reads the dropped counts per part);
+  - E5's version-in-force-by-date logic lives only in the eval scorer. Decide in 28a or Task 32 whether the app needs it (spec §7.3 freshness).
+- Carry to Task 52: hash normalized content (LF), because git's line-ending conversion changes checked-out bytes.
+- Note: the e2e mock answers were already done in Task 26 (carry 1); the ledger line the implementer saw was older.
+- Task 27a review (opus): spec ✅; quality needs fixes. 1 Important (I-1): README:43 and :51 state E5 as app behaviour, though only score.ts computes it, and 8 Minor (task-27a-review.md). Doubtful fact: the knowledge seed lists PAPPG 24-1 Supplements 1 and 2, which E5's "24-1 still current" item does not mention.
+  - Controller confirms: the labeller's dispatch barred gold.json, recorded/, the README, the spec, `.superpowers/` and the source code. The labeller read only the three input files. The header note on each answers file was added by the implementer in pass 2; the answers are unchanged.
+- Ruling T27a-a: fix round 1.
+  - Reword README:43 and :51 so E5 is described as the eval's own model of version-in-force, with only `freshnessDays` from the app; move the limit from README:144 into the E5 section.
+  - Re-check the PAPPG fact live on nsf.gov, including the supplements and whether a newer PAPPG is in force on the check date. Correct gold if needed, with a LIVE CHECK line.
+  - The header note on the answers files says the implementer added it.
+- Carry to Task 28a: one shared src helper for the freshness window, used by data.ts:979 and score.ts, with its confirmedAt step. Also: the Knowledge page must not show a superseded guide as current (an app gap the review found).
+- Task 27a fix round 1: 15ba0c93 (DONE). eval:grants 15/15; lint clean.
+  - LIVE CHECK 27a-8 (2026-11-19T06:10Z, https://www.nsf.gov/policies/pappg, a page updated 2026-11-18): "NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024". No PAPPG 25-1 or later. The GFA, the next guide, is under OMB review and due to take effect in early 2027.
+  - 27a-9 and 27a-10: Supplements 1 (NSF 26-200) and 2 (NSF 26-202) take precedence over parts of 24-1 and do not replace it. No E5 status changed, and E5 stays at 25.
+  - Controller re-review: README lines 43, 51 and 78-87 now say E5 tests the eval's model plus `freshnessDays` only, and not the app's screens. Addressed.
+  - Parked for the final review: review Minors 1, 3, 6, 7 and 8.
+- Task 27a: complete (d9adf635, 15ba0c93)
