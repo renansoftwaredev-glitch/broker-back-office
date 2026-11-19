@@ -872,3 +872,27 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Gate 3C fixes: when a permissive rule's licence term ends by date, the daily run tells owners and admins once: "An AI rule needs checking: its source document's licence has ended."
   - Final review: the two untested combinations, and the weak staff ended-term test.
 - Task 32: complete (79cafd0a, f8457144)
+- Task 33: BASE 7001ce2a; carries in task-33-carries.md.
+- Task 33 implementer: 5f6c1911 (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 60/60 (RED first; 6 mutants killed); test:db 288 files, 15,157 tests PASS; integration grants 168/168; unit only the 2 P5 baselines; typecheck and lint clean.
+  - Decisions:
+    - sign-offs count only when recorded after the brief was built, so a rebuild needs fresh confirmations;
+    - approval needs the `strategy_approval` stage, and supersedes the older approved brief;
+    - no professional sign-off is needed when the brief has no points.
+  - Open edges:
+    - an application with no decision may enter strategy work;
+    - a grant that closed after its build can still be approved as Proceed;
+    - there is no sign-off remover;
+    - the recheck label reuses `review_approved`.
+  - For Task 47: the guards sit in `private.grant_strategy_guard`.
+- Task 33 review (opus): spec ❌; quality needs fixes. 2 Important, 7 Minor (task-33-review.md).
+- Ruling T33-a, fix round 1:
+  - I-1: `grant_brief_approve` raises GR006 for any recommendation other than `decline` when `private.grant_application_closed` is true (spec §10.3: the cap for a Closed grant is decline). GR006 is added to spec §13.3's approve row. pgTAP case.
+  - I-2: `private.grant_strategy_guard` refuses a null decision with 22023 and the words "Check eligibility before starting strategy work." (spec §15.1: only ELIGIBLE or NEEDS VERIFICATION starts strategy work). pgTAP case.
+- Carries:
+  - Task 35: `professionalPoints` is called with the AI rule from `grant_ai_drafting_scope`, only the point keys are stored, and a test asserts the keys appear on a brief.
+  - Task 51: the packet check accounts for an approved-Proceed brief moved back to strategy work.
+  - Owner question, later: should sign-offs be removable?
+- Task 33 fix round 1: 6ef4a2fc (DONE). RED: tests 11 and 43-46. Stage-moves 65/65; test:db 288 files, 15,162 tests PASS; typecheck and lint clean.
+  - Controller re-review: 3310 re-creates the guard (no decision gives 22023 before GR034 and GR006) and approve (GR006 for anything but decline on a closed grant). Both keep the definer and `search_path ''`, and the guard's revoke is kept. Spec §13.3 is updated. Addressed. The 7 Minors are parked for the final review.
+- Task 33: complete (5f6c1911, 6ef4a2fc)
