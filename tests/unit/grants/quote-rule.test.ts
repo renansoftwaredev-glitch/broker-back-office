@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkQuotes } from "@/lib/grants/extract/quote-check";
-import { CARDINALS, NUMBER_WORDS } from "@/lib/grants/research/claims";
+import { CARDINALS, NUMBER_WORDS, numberWordsOf } from "@/lib/grants/research/claims";
 import { quoteSection } from "@/lib/grants/research/rule-quote";
 import { verifyQuotes } from "@/lib/grants/research/verify-quotes";
 
@@ -14,11 +14,11 @@ const { cases } = JSON.parse(readFileSync("tests/fixtures/grants/quote-cases.jso
 const ANY = { minChars: 1, minWords: 1, maxQuoteWords: null }; // the rule alone: the length limits are each caller's own
 
 describe("the shared case table", () => {
-  it("holds at least 25 cases, found and not, ten of them with a claim", () => {
+  it("holds at least 25 cases, found and not, fourteen of them with a claim", () => {
     expect(cases.length).toBeGreaterThanOrEqual(25);
     expect(cases.filter((c) => c.found).length).toBeGreaterThan(0);
     expect(cases.filter((c) => !c.found).length).toBeGreaterThan(0);
-    expect(cases.filter((c) => c.claim !== undefined).length).toBe(10);
+    expect(cases.filter((c) => c.claim !== undefined).length).toBe(14);
     for (const c of cases) expect(c.found ? Number.isInteger(c.offset) : c.offset === null).toBe(true);
   });
 
@@ -27,10 +27,20 @@ describe("the shared case table", () => {
     expect(JSON.parse(sql.match(/\$quote_cases\$([\s\S]*?)\$quote_cases\$/)?.[1] ?? "null")).toEqual(cases);
   });
 
-  it("the migration's number words are claims.ts's, in order", () => {
-    const sql = readFileSync("supabase/migrations/20261115002830_grants_quote_rule.sql", "utf8");
-    const words = sql.match(/-- NUMBER_WORDS, then CARDINALS \(claims\.ts\)[\s\S]*?\\y\(([a-z|]+)\)\\y/)?.[1]?.split("|");
+  it("the newest migration's number words are quote-rule.ts's, in order", () => {
+    const sql = readFileSync("supabase/migrations/20261115002840_grants_quote_rule_fix.sql", "utf8");
+    const words = sql.match(/-- NUMBER_WORDS, then CARDINALS \(quote-rule\.ts\)[\s\S]*?'([a-z|]+)'/)?.[1]?.split("|");
     expect(words).toEqual([...NUMBER_WORDS, ...CARDINALS]);
+  });
+});
+
+// Fix round 1 (ruling T28b-a I-1): a hyphenated number word is one token, so "five" is not read out of "twenty-five"
+describe("numberWordsOf", () => {
+  it("reads a hyphenated run of number words as one token, lower-cased", () => {
+    expect(numberWordsOf("Up to twenty-five pages")).toEqual(["twenty-five"]);
+    expect(numberWordsOf("Thirty-Two firms and one-third of the budget")).toEqual(["thirty-two", "one-third"]);
+    expect(numberWordsOf("a ten-page limit, five hundred words")).toEqual(["ten", "five", "hundred"]);
+    expect(numberWordsOf("often fifteen")).toEqual(["fifteen"]);
   });
 });
 

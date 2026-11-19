@@ -55,6 +55,19 @@ create temp table quote_cases as select c from jsonb_array_elements($quote_cases
   {"name":"not in the text","text":"Applications are due on March 1, 2027.","quote":"Applications are due on April 1","found":false,"offset":null},
   {"name":"a blank quote","text":"Applications are due on March 1, 2027.","quote":"   ","found":false,"offset":null},
   {"name":"a quote longer than the text","text":"Apply by March 1.","quote":"Apply by March 1 at the latest","found":false,"offset":null},
+  {"name":"five inside twenty-five","text":"The narrative may run to twenty-five pages in total.","quote":"five pages in total","found":false,"offset":null},
+  {"name":"twenty cut from twenty-five","text":"The narrative may run to twenty-five pages in total.","quote":"The narrative may run to twenty","found":false,"offset":null},
+  {"name":"twenty-five whole","text":"The narrative may run to twenty-five pages in total.","quote":"may run to twenty-five pages","found":true,"offset":14},
+  {"name":"500 inside 1 500","text":"Firms with up to 1 500 employees may apply here.","quote":"500 employees may apply","found":false,"offset":null},
+  {"name":"1 500 against 1 500","text":"Firms with up to 1 500 employees may apply here.","quote":"up to 1 500 employees","found":true,"offset":11},
+  {"name":"1 cut before 500","text":"Firms with up to 1 500 employees may apply here.","quote":"Firms with up to 1","found":false,"offset":null},
+  {"name":"500 inside 1 NBSP 500","text":"Firms with up to 1\u00a0500 employees may apply here.","quote":"500 employees may apply","found":false,"offset":null},
+  {"name":"5 500 words whole, as unsep reads it","text":"Section 4 asks for 5 500 words at most.","quote":"asks for 5 500 words","found":true,"offset":10},
+  {"name":"500 words cut from 5 500","text":"Section 4 asks for 5 500 words at most.","quote":"500 words at most","found":false,"offset":null},
+  {"name":"5 cut before 500 words","text":"Section 4 asks for 5 500 words at most.","quote":"Section 4 asks for 5","found":false,"offset":null},
+  {"name":"a year then a number with no comma reads as one number","text":"In 2025 500 employees or fewer qualified for the award.","quote":"500 employees or fewer qualified","found":false,"offset":null},
+  {"name":"four digits after a space are no thousands group","text":"Order 2 5000 units at most each year.","quote":"5000 units at most","found":true,"offset":8},
+  {"name":"$1,500 inside $1,500.00","text":"Awards of up to $1,500.00 are made each year.","quote":"Awards of up to $1,500","found":false,"offset":null},
   {"name":"claim: ten against fifteen","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"The project narrative may run to fifteen pages","claim":"The narrative is limited to ten pages.","found":true,"offset":0,"claim_holds":false},
   {"name":"claim: fifteen, as the quote says","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"The project narrative may run to fifteen pages","claim":"The narrative is limited to fifteen pages.","found":true,"offset":0,"claim_holds":true},
   {"name":"claim: ten, in a quote that also says at most","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"the budget justification to ten pages at most","claim":"The budget justification is limited to ten pages.","found":true,"offset":52,"claim_holds":true},
@@ -64,11 +77,15 @@ create temp table quote_cases as select c from jsonb_array_elements($quote_cases
   {"name":"claim: often holds no number word","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"the budget justification to ten pages at most","claim":"Budget justifications are often short.","found":true,"offset":52,"claim_holds":true},
   {"name":"claim: a number word in capitals","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"the budget justification to ten pages at most","claim":"The budget justification is limited to Ten pages.","found":true,"offset":52,"claim_holds":true},
   {"name":"claim: $500,000 against $50,000","text":"Awards are made for up to $50,000 per project.","quote":"Awards are made for up to $50,000 per project","claim":"Awards reach $500,000.","found":true,"offset":0,"claim_holds":false},
-  {"name":"claim: thousands separators read away","text":"Awards are made for up to $50,000 per project.","quote":"Awards are made for up to $50,000 per project","claim":"Awards reach 50 000 dollars.","found":true,"offset":0,"claim_holds":true}
+  {"name":"claim: thousands separators read away","text":"Awards are made for up to $50,000 per project.","quote":"Awards are made for up to $50,000 per project","claim":"Awards reach 50 000 dollars.","found":true,"offset":0,"claim_holds":true},
+  {"name":"claim: five against twenty-five","text":"The narrative may run to twenty-five pages in total.","quote":"The narrative may run to twenty-five pages","claim":"The narrative may run to five pages.","found":true,"offset":0,"claim_holds":false},
+  {"name":"claim: twenty-five against twenty-five","text":"The narrative may run to twenty-five pages in total.","quote":"The narrative may run to twenty-five pages","claim":"The narrative may run to twenty-five pages.","found":true,"offset":0,"claim_holds":true},
+  {"name":"claim: twenty against twenty-five","text":"The narrative may run to twenty-five pages in total.","quote":"The narrative may run to twenty-five pages","claim":"The narrative may run to twenty pages.","found":true,"offset":0,"claim_holds":false},
+  {"name":"claim: number words joined by a space are read one by one (outside ruling T28b-a)","text":"Applications may not exceed five hundred pages in all.","quote":"Applications may not exceed five hundred pages","claim":"Applications may not exceed a hundred pages.","found":true,"offset":0,"claim_holds":true}
 ]$quote_cases$::jsonb) c;
 
 select cmp_ok((select count(*)::int from quote_cases), '>=', 25, 'the shared case table has at least 25 cases');
-select is((select count(*)::int from quote_cases where c ? 'claim'), 10, 'ten of them are claim cases');
+select is((select count(*)::int from quote_cases where c ? 'claim'), 14, 'fourteen of them are claim cases');
 
 select is((select string_agg((c ->> 'name') || ' gave ' || private.grant_quote_at(c ->> 'text', c ->> 'quote'), '; ') from quote_cases
            where private.grant_quote_at(c ->> 'text', c ->> 'quote') is distinct from coalesce((c ->> 'offset')::int + 1, 0)),
@@ -87,13 +104,13 @@ select is(private.grant_quote_at('', 'a quote of words'), 0, 'an empty text hold
 -- the helpers are SQL-only: no role calls them, and each runs with search_path ''
 select is((select array_agg(p.proname::text order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'private' and p.proname in ('grant_straighten', 'grant_quote_clean', 'grant_quote_at', 'grant_ai_quote_in', 'grant_numbers_of',
-                                                         'grant_claim_numbers_in')
+                                                         'grant_claim_numbers_in', 'grant_number_words')
              and p.proconfig = array['search_path=""'] and not p.prosecdef and p.provolatile = 'i'),
-  array['grant_ai_quote_in', 'grant_claim_numbers_in', 'grant_numbers_of', 'grant_quote_at', 'grant_quote_clean', 'grant_straighten'],
-  'the six helpers are immutable, security invoker and set search_path to empty');
+  array['grant_ai_quote_in', 'grant_claim_numbers_in', 'grant_number_words', 'grant_numbers_of', 'grant_quote_at', 'grant_quote_clean', 'grant_straighten'],
+  'the seven helpers are immutable, security invoker and set search_path to empty');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace, unnest(array['anon', 'authenticated', 'service_role']) r (role)
            where n.nspname = 'private' and p.proname in ('grant_straighten', 'grant_quote_clean', 'grant_quote_at', 'grant_ai_quote_in', 'grant_numbers_of',
-                                                         'grant_claim_numbers_in')
+                                                         'grant_claim_numbers_in', 'grant_number_words')
              and has_function_privilege(r.role, p.oid, 'execute')),
   0, 'neither anonymous, members nor the service role may call them');
 

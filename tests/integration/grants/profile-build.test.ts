@@ -775,6 +775,26 @@ it("a document a newer one replaced is never shown as current: the Knowledge and
   const quoting = view.published.filter((i) => i.citation?.title === "Notice added-guide.html");
   expect(quoting.length).toBeGreaterThan(0);
   expect(quoting.every((i) => i.citation!.replacedBy === "Notice added-guide-2.html")).toBe(true);
+
+  // fix round 1 (ruling T28b-a I-3). Phase 1: its successor has no version read for this grant, so a rebuild still reads the replaced
+  // document, and no part it covered turns into "publishes no"
+  const oldVersion = ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("id", old(page).id).single(), "read the replaced item").current_version_id!;
+  await enqueueGrantJob(admin, { kind: "infer_profile", payload: { opportunity_id: addedId, final: false, requested_by: owner.id, refresh: true }, clientId, dedupeKey: `infer:${addedId}:refresh` });
+  await settle(addedId);
+  const stillRead = (await profiles(addedId)).find((p) => p.status === "ready")!;
+  expect(stillRead.source_version_ids).toContain(oldVersion);
+  const titles = async () => new Set((await loadProfileView(owner.client, clientId, addedId)).published.flatMap((i) => (i.citation ? [i.citation.title] : [])));
+  expect(await titles()).toEqual(new Set(["Notice added-guide.html"]));
+
+  // Phase 2: once the successor's current version is read whole for this grant, research reads the replaced document no more
+  const newVersion = await saveVersion(newer, nofo(`succ${RUN}`));
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: addedId, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${addedId}` });
+  await settle(addedId);
+  const read = (await profiles(addedId)).find((p) => p.status === "ready")!;
+  expect(read.source_version_ids).toEqual([newVersion]);
+  expect(read).toMatchObject({ sections_read: 8, sections_total: 8 }); // the replaced document's 8 sections count no more
+  expect(await titles()).toEqual(new Set(["Notice added-guide-2.html"]));
+  expect(old(await loadResearchPage(owner.client, clientId, addedId))).toMatchObject({ replacedBy: "Notice added-guide-2.html" }); // still listed, as replaced
 });
 
 it("no log line holds section text, a quote or model output", () => {

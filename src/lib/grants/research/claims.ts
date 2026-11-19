@@ -5,6 +5,7 @@ import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { RULE_SCHEMAS } from "@/lib/grants/eligibility/comparators";
 import { unsep } from "@/lib/grants/extract/quote-check";
+import { NUMBER_WORDS } from "./quote-rule";
 
 export const CLAIM_TYPES = ["verified_fact", "official_requirement", "historical_pattern", "reasonable_analysis", "missing_evidence"] as const;
 export type ClaimType = (typeof CLAIM_TYPES)[number];
@@ -128,22 +129,10 @@ export function bannedWords(text: string): "promise" | "award_wording" | null {
 
 // Task 28b (the 27a carry, E10): the plain and past forms too, so "Reviewers favor X" on a pattern alone is dropped
 export const PREFERENCE_WORDS = ["prefers", "prefer", "preferred", "favors", "favor", "favours", "favour", "looks for"] as const;
-export const NUMBER_WORDS = [
-  "most", "majority", "half", "few", "several", "many", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-  "twelve", "dozen", "third", "quarter",
-] as const;
+// Task 28b fix round 1: the number words and numberWordsOf live with the quote rule, which now reads them too (quote-rule.ts)
+export { CARDINALS, NUMBER_WORDS, numberWordsOf } from "./quote-rule";
 
 /** The numbers a sentence writes, thousands separators read away (500,000 and 500 000 are 500000); dates and amounts come out as their digit runs. */
 export const numbersOf = (text: string): string[] => unsep(text).match(/\d+(?:\.\d+)?/g) ?? [];
 const NUMBER_WORD = new RegExp(`\\b(?:${NUMBER_WORDS.join("|")})\\b`, "i");
 export const hasNumberOrNumberWord = (text: string): boolean => /\d/.test(text) || NUMBER_WORD.test(text);
-
-// ruling T19-b: the spelled-out cardinals NUMBER_WORDS leaves out, so "twenty pages" is checked as "ten pages" is. private.grant_numbers_of
-// holds both lists in this order (quote-rule.test.ts compares them).
-export const CARDINALS = [
-  "zero", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty",
-  "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
-];
-const ANY_NUMBER_WORD = new RegExp(`\\b(?:${[...NUMBER_WORDS, ...CARDINALS].join("|")})\\b`, "gi");
-/** The number words a sentence writes, lower-cased and as written: nothing is converted ("ten" is never 10). */
-export const numberWordsOf = (text: string): string[] => (text.match(ANY_NUMBER_WORD) ?? []).map((w) => w.toLowerCase());

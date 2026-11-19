@@ -44,7 +44,8 @@ function Source({ s, day, unread }: { s: ResearchSource; day: (iso: string) => s
       ) : (
         <p className="text-sm text-muted-foreground">Not stored: its licence lets us link to it only.</p>
       )}
-      {s.agencyOwn
+      {/* fix round 1 (ruling T28b-a I-3): research stops reading a replaced document once its successor is read, so it says only that */}
+      {s.replacedBy ? null : s.agencyOwn
         ? <p className="text-sm font-medium">{AGENCY_OWN_DOCUMENT}</p>
         : s.currentVersionId !== null && s.cannotRead
           ? <p className="text-sm font-medium">{`Cannot be read: ${s.cannotRead}`}</p>

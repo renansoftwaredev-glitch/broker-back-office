@@ -12,20 +12,49 @@ export const unescapeQuote = (quote: string): string => quote.replaceAll("\\u003
 /** A quote as the rule reads it: "<" unescaped, straightened as the text was, folded. */
 export const cleanQuote = (quote: string): string => fold(straighten(unescapeQuote(quote)));
 
+// The number words claims compare (ruling T19-b). NUMBER_WORDS also names the quantifiers the prompts forbid; CARDINALS are the spelled-out
+// numbers it leaves out, so "twenty pages" is checked as "ten pages" is. private.grant_number_words holds both lists in this order
+// (quote-rule.test.ts compares them); claims.ts re-exports them.
+export const NUMBER_WORDS = [
+  "most", "majority", "half", "few", "several", "many", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+  "twelve", "dozen", "third", "quarter",
+] as const;
+export const CARDINALS = [
+  "zero", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty",
+  "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
+];
+const WORDS = [...NUMBER_WORDS, ...CARDINALS].join("|");
+// fix round 1 (ruling T28b-a I-1): a hyphenated run ("twenty-five", "one-third") is one number word, so "five" is never read out of it
+const ANY_NUMBER_WORD = new RegExp(`\\b(?:${WORDS})(?:-(?:${WORDS}))*\\b`, "gi");
+const NUMBER_WORD = new RegExp(`^(?:${WORDS})$`);
+/** The number words a sentence writes, lower-cased and as written: nothing is converted ("ten" is never 10). */
+export const numberWordsOf = (text: string): string[] => (text.match(ANY_NUMBER_WORD) ?? []).map((w) => w.toLowerCase());
+
 const WORD = /[\p{L}\p{N}]/u;
 const DIGIT = /\d/;
 const SEPARATOR = /[,.]/;
+const GROUP = /^\d{3}(?!\d)/; // exactly three digits: what unsep (quote-check.ts) joins to the digit before a space
 
 /**
  * Where the cleaned quote starts in the hay, first to last. A hit counts only when the characters just outside it are neither letters nor
- * digits (or are the hay's edge), and when a number at its edge does not go on through a thousands or decimal separator ("500" inside
- * "1,500", "5" inside "5.5"). An empty quote is found nowhere.
+ * digits (or are the hay's edge). A number at its edge must not go on through a thousands or decimal separator ("500" inside "1,500", "5"
+ * inside "5.5"), nor through a space that unsep reads as one ("500" inside "1 500": a space between a digit and exactly three digits; fix
+ * round 1, I-2). A number word at its edge must not go on through "-" into a letter or digit ("five" inside "twenty-five"; I-1). An empty
+ * quote is found nowhere.
  */
 export function quoteHits(hay: string, needle: string): number[] {
   const hits: number[] = [];
   if (!needle) return hits;
-  const cutsBefore = (i: number) => DIGIT.test(needle[0]!) && SEPARATOR.test(hay[i - 1] ?? "") && DIGIT.test(hay[i - 2] ?? "");
-  const cutsAfter = (end: number) => DIGIT.test(needle.at(-1)!) && SEPARATOR.test(hay[end] ?? "") && DIGIT.test(hay[end + 1] ?? "");
+  const first = NUMBER_WORD.test(needle.match(/^[a-z]+/)?.[0] ?? "");
+  const last = NUMBER_WORD.test(needle.match(/[a-z]+$/)?.[0] ?? "");
+  const cutsBefore = (i: number) =>
+    (DIGIT.test(needle[0]!) && SEPARATOR.test(hay[i - 1] ?? "") && DIGIT.test(hay[i - 2] ?? ""))
+    || (GROUP.test(needle) && hay[i - 1] === " " && DIGIT.test(hay[i - 2] ?? ""))
+    || (first && hay[i - 1] === "-" && WORD.test(hay[i - 2] ?? ""));
+  const cutsAfter = (end: number) =>
+    (DIGIT.test(needle.at(-1)!) && SEPARATOR.test(hay[end] ?? "") && DIGIT.test(hay[end + 1] ?? ""))
+    || (DIGIT.test(needle.at(-1)!) && hay[end] === " " && GROUP.test(hay.slice(end + 1, end + 5)))
+    || (last && hay[end] === "-" && WORD.test(hay[end + 1] ?? ""));
   for (let i = hay.indexOf(needle); i >= 0; ) {
     const end = i + needle.length;
     const ok = (i === 0 || (!WORD.test(hay[i - 1]!) && !cutsBefore(i))) && (end >= hay.length || (!WORD.test(hay[end]!) && !cutsAfter(end)));

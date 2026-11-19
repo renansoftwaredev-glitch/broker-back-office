@@ -89,10 +89,10 @@ async function stillReading(admin: Admin, opportunityId: number): Promise<boolea
 /**
  * The current versions a grant's research reads (spec §8.1, ruling T24-c): its own documents, and the reviewed global- and funder-scope
  * documents of its funder and every funder above it (the sources grant_profile_save counts as the grant's, T22 M-4); shared, or the grant's
- * agency's, never another agency's note. In item order; funderLevel marks the funder's.
+ * agency's, never another agency's note. In item order; funderLevel marks the funder's, supersededBy the item that replaced one (Task 28b).
  */
-export async function researchVersions(admin: Admin, grant: { id: number; owner_agency_id: number | null }): Promise<{ itemId: number; versionId: number; funderLevel: boolean }[]> {
-  const columns = "id, current_version_id, owner_agency_id";
+export async function researchVersions(admin: Admin, grant: { id: number; owner_agency_id: number | null }): Promise<{ itemId: number; versionId: number; funderLevel: boolean; supersededBy: number | null }[]> {
+  const columns = "id, current_version_id, owner_agency_id, superseded_by";
   const { data: own, error } = await admin.from("grant_knowledge_items").select(columns).eq("opportunity_id", grant.id).not("current_version_id", "is", null);
   if (error) throw dbError("read a grant's documents", error);
   const { data: funderId, error: funderError } = await admin.rpc("grant_funder_of", { p_opportunity_id: grant.id });
@@ -109,7 +109,7 @@ export async function researchVersions(admin: Admin, grant: { id: number; owner_
   return [...(own ?? []).map((i) => ({ ...i, funderLevel: false })), ...funders.map((i) => ({ ...i, funderLevel: true }))]
     .filter((i) => i.owner_agency_id === null || i.owner_agency_id === grant.owner_agency_id)
     .sort((a, b) => a.id - b.id)
-    .map((i) => ({ itemId: i.id, versionId: i.current_version_id!, funderLevel: i.funderLevel }));
+    .map((i) => ({ itemId: i.id, versionId: i.current_version_id!, funderLevel: i.funderLevel, supersededBy: i.superseded_by }));
 }
 
 /** The words a grant's research page shows beside a funder document whose current version is not among the profile's source versions (T24-d). */
@@ -152,15 +152,23 @@ const isGating = (part: string) => (GATING_PARTS as readonly string[]).includes(
  * section of its current version has its extract answer, and its support answer where it has gating items (ruling T24-d). Until then its
  * new version is not read for this grant: it adds nothing to the read and total counts and no "not found" sentence, and the version this
  * grant's current profile read of it stands, with its statements, so a funder's scheduled refresh or late review never voids an approval.
+ * Task 28b fix round 1 (ruling T28b-a I-3): a document a newer one replaced is read no more once its successor is among them, read whole;
+ * until then it is read as before (its statements say what replaced it), so no part it covered is ever called unpublished in between.
  */
 async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }, current: Current | null): Promise<Read> {
   const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, dropped_parts: {}, read: 0, total: 0, versions: [] };
-  for (const { itemId, versionId, funderLevel } of await researchVersions(admin, grant)) {
-    const ctx = await versionContext(admin, versionId);
+  const docs = [];
+  for (const v of await researchVersions(admin, grant)) {
+    const ctx = await versionContext(admin, v.versionId);
     if (!ctx?.sections.length) continue;
     const outputs: Awaited<ReturnType<typeof sectionOutputs>>[] = [];
     for (const s of ctx.sections) outputs.push(await sectionOutputs(admin, ctx, s));
     const whole = outputs.every((o) => o.extract !== null && (o.support !== null || !o.extract.items.some((i) => isGating(i.part))));
+    docs.push({ ...v, ctx, outputs, whole });
+  }
+  const readWhole = new Set(docs.filter((d) => d.whole).map((d) => d.itemId));
+  for (const { itemId, funderLevel, supersededBy, ctx, outputs, whole } of docs) {
+    if (supersededBy !== null && readWhole.has(supersededBy)) continue;
     if (funderLevel && !whole) {
       if (current) await keepRead(admin, current, itemId, { title: ctx.doc.title, live: ctx.origin === "live" }, out);
       continue;

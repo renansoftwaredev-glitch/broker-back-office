@@ -71,12 +71,21 @@ test("a replaced document says Replaced by its newer title, with the Replaced ch
     timeZone: "UTC",
     readVersionIds,
   }));
-  for (const ids of [[90, 100], null]) {
+  // fix round 1 (ruling T28b-a I-3): research stops reading it once its successor is read, so its row says only that it was replaced,
+  // never "Not read for this grant yet" ([100]: the research read the successor and not it)
+  for (const ids of [[90, 100], [100], null]) {
     const old = item(markup(ids), "PAPPG 23-1");
+    expect(old).not.toContain("Not read for this grant yet");
     expect(old).toContain("Replaced by PAPPG 24-1");
     expect(old).toContain(">Replaced<");
     expect(old).not.toContain(LICENCE_WORDS.public_domain_us_gov!.label);
     expect(item(markup(ids), "PAPPG 24-1")).not.toContain("Replaced");
     expect(item(markup(ids), "PAPPG 24-1")).toContain(LICENCE_WORDS.public_domain_us_gov!.label);
   }
+  const unreadable = renderToStaticMarkup(createElement(SourcesRead, {
+    sources: [source(11, "Old store only", true, 110, "its licence lets us store it but not read it for research", true, "New guide")], timeZone: "UTC", readVersionIds: [],
+  }));
+  expect(item(unreadable, "Old store only")).toContain("Replaced by New guide");
+  expect(item(unreadable, "Old store only")).not.toContain("Cannot be read");
+  expect(item(unreadable, "Old store only")).not.toContain("Shared research does not read it");
 });
