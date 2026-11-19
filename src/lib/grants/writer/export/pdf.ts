@@ -1,7 +1,7 @@
 // Grant writer Phase 4 Task 20 (spec §15.3, GR116; global constraints "Default PDF format"; fix round 1, rulings T20-a, T20-b): headings,
 // paragraphs and tables as a PDF on US Letter, in standard fonts only: Times Roman (headings Times Bold) for the narrative, Helvetica (the
 // header row Helvetica Bold) for tables, all at the format's size with line height 1.2 × size, inside the format's margin on every side.
-// The characters the DOCX strips (docx.ts FORBIDDEN: C0 controls other than the layout ones, U+FFFE, U+FFFF, lone surrogates) are
+// The characters the DOCX strips (docx.ts FORBIDDEN: C0 controls other than the layout ones, DEL and C1, U+FFFE, U+FFFF, lone surrogates) are
 // dropped here too, so both files carry the same text. The standard fonts print WinAnsi (Windows-1252) only, as @pdfme/pdf-lib's own
 // encoding table has it: pdf() refuses any other character, in the title and the watermarks too, with GR116 and the characters, and makes
 // no bytes, because a changed character in a submission is an accuracy error. Tab, CR, LF, VT and FF are layout, never glyphs: a tab is

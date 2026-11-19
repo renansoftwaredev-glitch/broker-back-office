@@ -1,6 +1,7 @@
 // Grant writer Phase 4 Task 19 (spec §15.2, P4-6; rulings T19-c, T19-d): a minimal Office Open XML document of headings, paragraphs and
 // tables, zipped by zip.ts. Every input text is a text node: CR LF and a lone CR become LF, the characters XML 1.0 forbids are stripped
-// (controls other than tab, LF, CR, VT and FF; U+FFFE, U+FFFF; a surrogate not in a pair), and the five XML entities are escaped, so
+// (controls other than tab, LF, CR, VT and FF; U+FFFE, U+FFFF; a surrogate not in a pair), with DEL and the C1 controls (ruling T20-d),
+// and the five XML entities are escaped, so
 // nothing from the input becomes markup and no input reaches an attribute. A tab, a line break, a vertical tab (Office's soft line break)
 // and a form feed become Word's w:tab, w:br and page break, which extract/docx-text.ts reads back as a tab and LFs. The title is the core
 // properties' title only. Each watermark is a paragraph of a page header part, word/header1.xml, so Word shows it on every page; with no
@@ -20,8 +21,9 @@ const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const TEXT_WIDTH = 9_360; // twips: 8.5 inches less two 1-inch margins
 
 // XML 1.0's Char production leaves these out, but VT and FF, which run() writes as breaks; with the u flag a surrogate pair is one
-// character and only a lone half is \p{Cs}. pdf.ts drops the same set (ruling T20-b), so both files carry the same text.
-export const FORBIDDEN = /[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]|\p{Cs}/gu;
+// character and only a lone half is \p{Cs}. DEL and the C1 controls (U+007F to U+009F) never belong in a grant document either (ruling
+// T20-d). pdf.ts drops the same set (ruling T20-b), so both files carry the same text.
+export const FORBIDDEN = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F\uFFFE\uFFFF]|\p{Cs}/gu;
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
 const clean = (text: string) => text.replace(/\r\n?/g, "\n").replace(FORBIDDEN, "");
 const escape = (text: string) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]!);

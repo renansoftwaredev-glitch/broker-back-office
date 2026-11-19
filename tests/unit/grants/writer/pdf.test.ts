@@ -48,7 +48,8 @@ const FIXTURE: DocBlock[] = Array.from({ length: 20 }, (_, p): DocBlock[] => [
 describe("unprintable", () => {
   it("lists each character outside Windows-1252 once, in the order it first appears; layout characters and Windows-1252 print", () => {
     expect(unprintable("Café — “quoted” ‘single’ € ™ … ñ Ž œ  \t\n\r\v\f")).toEqual([]);
-    expect(unprintable("a → b 中 → 😀 \u0007 \u0081 中")).toEqual(["→", "中", "😀", "\u0081"]); // U+0007 is dropped, as the DOCX drops it
+    // U+0007 and (ruling T20-d) U+0081 are dropped, as the DOCX drops them
+    expect(unprintable("a → b 中 → 😀 \u0007 \u0081 中")).toEqual(["→", "中", "😀"]);
     expect(unprintable("")).toEqual([]);
   });
 

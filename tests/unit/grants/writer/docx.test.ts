@@ -178,10 +178,10 @@ describe("docx", () => {
     for (const [name, xml] of parts) expect(() => wellFormed(xml), name).not.toThrow();
   });
 
-  it("strips the characters XML 1.0 forbids (other controls than tab, LF, CR, VT and FF; U+FFFE, U+FFFF; lone surrogates) and keeps the rest", async () => {
-    const blocks: DocBlock[] = [{ kind: "paragraph", text: "a\u0000b\u0008c\u001Fd\uFFFEe\uFFFFf\uD800g\uDC00h \u{1F600} \u0085 constructor" }];
+  it("strips the characters XML 1.0 forbids (other controls than tab, LF, CR, VT and FF; U+FFFE, U+FFFF; lone surrogates), DEL and C1 (ruling T20-d), and keeps the rest", async () => {
+    const blocks: DocBlock[] = [{ kind: "paragraph", text: "a\u0000b\u0008c\u001Fd\uFFFEe\uFFFFf\uD800g\uDC00h \u{1F600} \u0085\u007F\u009F constructor \u00A0" }];
     const bytes = docx({ title: "t\u0001", watermarks: ["w\u0002"], blocks }, AT);
-    expect(await textOf(bytes)).toBe("abcdefgh \u{1F600} \u0085 constructor\n");
+    expect(await textOf(bytes)).toBe("abcdefgh \u{1F600}  constructor \u00A0\n");
     for (const [name, xml] of await partsOf(bytes)) expect(() => wellFormed(xml), name).not.toThrow();
   });
 
