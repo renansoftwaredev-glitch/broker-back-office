@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(60);
+select plan(65);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -19,7 +19,7 @@ end $$;
 -- nothing) and A2 (staff, assigned to FA, on its second workspace W2 only); agency B has BA (admin) and the client FB; NP is signed in and in no
 -- agency (the nearest a partner comes). Grants, all live: g-el (researched, research approved by A, the rules reviewed: W1's application E is
 -- saved ELIGIBLE through grant_check_save), g-nv (W1's application N at strategy_approval, NEEDS VERIFICATION, with a ready brief), g-in (W1's
--- application I, INELIGIBLE) and g-cl (closed at the source, W1's application C).
+-- application I, INELIGIBLE), g-cl (closed at the source, W1's application C) and g-un (W1's application U, never checked: no decision).
 
 -- ---------------------------------------------------------------- fixtures
 
@@ -48,11 +48,11 @@ insert into grant_workspace_staff (client_id, workspace_id, user_id)
 insert into grant_opportunities (source_key, source_id, data_origin, retrieved_from, title, official_url, source_status, content_hash, detail_retrieved_at)
   select 'grants_gov', v.s, 'live', 'https://api.grants.gov', v.t, 'https://grants.gov/search-results-detail/' || v.s, v.status, 'h-' || v.s, now()
   from (values ('g-el', 'Eligible grant', 'posted'), ('g-nv', 'Unverified grant', 'posted'), ('g-in', 'Ineligible grant', 'posted'),
-               ('g-cl', 'Closed grant', 'closed')) v (s, t, status);
+               ('g-cl', 'Closed grant', 'closed'), ('g-un', 'Unchecked grant', 'posted')) v (s, t, status);
 insert into grant_applications (client_id, workspace_id, opportunity_id, stage, eligibility_decision)
   select w.client_id, w.id, o.id, v.stage, v.decision
   from (values ('g-el', 'eligibility_review', null), ('g-nv', 'strategy_approval', 'needs_verification'), ('g-in', 'eligibility_review', 'ineligible'),
-               ('g-cl', 'eligibility_review', 'needs_verification')) v (g, stage, decision)
+               ('g-cl', 'eligibility_review', 'needs_verification'), ('g-un', 'eligibility_review', null)) v (g, stage, decision)
   join grant_opportunities o on o.source_id = v.g
   cross join grant_workspaces w join companies k on k.id = w.company_id where k.name = 'K1';
 
@@ -181,6 +181,9 @@ select throws_ok($$select grant_application_stage_move(pg_temp.app('g-in'), 'str
   'This customer is not eligible for this grant, so strategy work cannot start.', 'an INELIGIBLE application cannot start strategy work (GR034)');
 select throws_ok($$select grant_application_stage_move(pg_temp.app('g-cl'), 'strategy_in_progress', null)$$, 'GR006', null,
   'nor one on a Closed grant (GR006)');
+-- fix round 1 (I-2; spec §15.1): only an ELIGIBLE or NEEDS VERIFICATION application starts strategy work
+select throws_ok($$select grant_application_stage_move(pg_temp.app('g-un'), 'strategy_in_progress', null)$$, '22023',
+  'Check eligibility before starting strategy work.', 'nor one with no eligibility decision yet (22023)');
 
 -- ---------------------------------------------------------------- submitting the brief
 
@@ -294,6 +297,22 @@ reset role;
 select is((select row(status, recommendation, professional_review)::text from grant_strategy_briefs where id = pg_temp.id('bn')), '(approved,investigate,)',
   'N''s brief is approved as Investigate, with no professional review recorded');
 select is(pg_temp.rechecks('g-nv'), 1, 'approving queues one recheck job');
+-- fix round 1 (I-1; spec §10.3): the grant closes after the brief was submitted, with every sign-off in place: only Decline is recorded
+update grant_opportunities set source_status = 'closed' where source_id = 'g-el';
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select grant_brief_approve(pg_temp.id('b1'), 'proceed', null)$$, 'GR006', 'This grant is closed.',
+  'once the grant closes after submission, approving proceed raises GR006');
+select throws_ok($$select grant_brief_approve(pg_temp.id('b1'), 'investigate', null)$$, 'GR006', 'This grant is closed.', 'and so does investigate');
+select lives_ok($$select grant_brief_approve(pg_temp.id('b1'), 'decline', null)$$, 'decline succeeds');
+reset role;
+select is((select row(status, recommendation)::text from grant_strategy_briefs where id = pg_temp.id('b1')), '(approved,decline)',
+  'the brief is approved as Decline');
+-- the grant open again and B1 back to ready, for the rest of the file
+update grant_opportunities set source_status = 'posted' where source_id = 'g-el';
+update grant_strategy_briefs set status = 'ready', recommendation = null, recommendation_note = null, professional_review = null, approved_by = null,
+  approved_at = null
+where id = pg_temp.id('b1');
 delete from grant_jobs;
 set local role authenticated;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
@@ -306,7 +325,7 @@ select is((select row(status, recommendation, recommendation_note, professional_
   'the brief is approved as Proceed, with professional_review = waived');
 select is(pg_temp.rechecks('g-el'), 1, 'and one recheck is queued, so the assessment reads the approved brief (I22)');
 select is(pg_temp.stage('g-el'), 'strategy_approval', 'approval moves nothing else: the stage stays strategy_approval (spec §10.4)');
-select is((select count(*)::int from audit_log where action = 'grant_brief.approve'), 2, 'each approval is audited');
+select is((select count(*)::int from audit_log where action = 'grant_brief.approve'), 3, 'each approval is audited');
 
 -- ---------------------------------------------------------------- back to strategy work, and nothing past strategy_approval
 

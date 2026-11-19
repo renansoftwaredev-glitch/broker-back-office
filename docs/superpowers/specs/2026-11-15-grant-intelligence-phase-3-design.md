@@ -1124,9 +1124,9 @@ Every screen in the grants area follows three rules: it says what this screen is
 
 | Move | Refused by |
 |---|---|
-| Starting strategy work on an INELIGIBLE customer or a Closed grant, or on a grant that may cover our services before the disclosure is recorded and reviewed | `grant_application_stage_move` to `strategy_in_progress`: GR034, GR006, GR037, GR038 |
+| Starting strategy work on a customer with no eligibility decision yet (ruling T33-a), an INELIGIBLE customer or a Closed grant, or on a grant that may cover our services before the disclosure is recorded and reviewed | `grant_application_stage_move` to `strategy_in_progress`: 22023, GR034, GR006, GR037, GR038 |
 | Submitting a stale brief for approval | `grant_brief_submit`: GR035 |
-| Approving a brief as Proceed unless: the decision is ELIGIBLE for the current version; the brief is not stale; the cap allows it; the `client_confirmed` sign-offs for `objectives` and `budget` exist; and a `professional_reviewed` sign-off, or an owner's or admin's `professional_waived`, covers every marked point | `grant_brief_approve`: GR035, GR036, GR040 |
+| Approving a brief as Proceed unless: the decision is ELIGIBLE for the current version; the brief is not stale; the cap allows it; the `client_confirmed` sign-offs for `objectives` and `budget` exist; and a `professional_reviewed` sign-off, or an owner's or admin's `professional_waived`, covers every marked point; and, for any recommendation but Decline, the grant is not Closed (ruling T33-a) | `grant_brief_approve`: GR035, GR036, GR040, GR006 |
 | Marking a program Open without official evidence | `grant_program_verify`: GR039 |
 | Writing a promise or odds into a claim, a note or a recommendation | GR044 |
 | Reading a client's reviewer comments | Not possible in Phase 3: GR041 |
