@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(41);
+select plan(50);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -424,6 +424,75 @@ select is(array[pg_temp.scope('g-strict'), pg_temp.notes('grant_ai_rule_check:' 
   array['strategy_outline_review_only prohibited', ''], 'a strict rule on a revoked item keeps counting (it only limits), with no notice');
 select throws_ok(format($$select private.grant_ai_drafting_require(%s)$$, pg_temp.app('K2', 'g-strict')), 'GR043', null,
   'and still refuses drafting');
+
+-- ---------------------------------------------------------------- fix round 1 (ruling T32-a): a stale rule keeps its rank; an ended licence closes the gate
+
+-- g-mix: its funder's disclosure rule (from the funder's guide) and agency A's allowed rule (from the grant's NOFO); g-term: an allowed rule
+insert into grant_funders (funder_key, name, kind, data_origin, retrieved_from)
+  values ('fed:test-mix', 'A test funder', 'federal_agency', 'live', 'https://grants.gov');
+insert into grant_funder_codes (source_key, code, funder_id) select 'grants_gov', 'TST-MIX', id from grant_funders where funder_key = 'fed:test-mix';
+insert into grant_opportunities (source_key, source_id, data_origin, retrieved_from, title, official_url, source_status, content_hash, funder_code)
+  select 'grants_gov', v.s, 'live', 'https://api.grants.gov', v.t, 'https://grants.gov/search-results-detail/' || v.s, 'posted', 'h-' || v.s, v.code
+  from (values ('g-mix', 'Mixed grant', 'TST-MIX'), ('g-term', 'Term grant', null)) v (s, t, code);
+insert into grant_applications (client_id, workspace_id, opportunity_id, stage, eligibility_decision)
+  select w.client_id, w.id, o.id, 'eligibility_review', 'needs_verification' from grant_workspaces w, grant_opportunities o
+  where w.id = pg_temp.ws('K2') and o.source_id in ('g-mix', 'g-term');
+insert into grant_knowledge_items (scope, funder_id, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label,
+                                   data_origin, retrieved_from)
+  select v.scope, case when v.scope = 'funder' then (select id from grant_funders where funder_key = 'fed:test-mix') end,
+         case when v.scope = 'program' then pg_temp.grant_id(v.g) end, v.doc, v.title, 'https://grants.gov/' || v.g || '/' || v.doc,
+         'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://grants.gov'
+  from (values ('funder', 'g-mix', 'policy_guide', 'Mix guide'), ('program', 'g-mix', 'nofo', 'Mix NOFO'), ('program', 'g-term', 'nofo', 'Term NOFO')) v (scope, g, doc, title);
+insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  select id, pg_temp.h(title), 'read', true, '{0}', 'https://grants.gov', 'live' from grant_knowledge_items where title in ('Mix guide', 'Mix NOFO', 'Term NOFO');
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, v.item_id, 1, 'Program rules', 0, char_length(t.body), pg_temp.h(t.body), t.body
+  from grant_knowledge_versions v join grant_knowledge_items i on i.id = v.item_id
+  cross join lateral (select 'Applicants may use AI tools to help draft the narrative sections of the application. State that AI tools helped draft the narrative. '
+                             || i.title || '.' as body) t
+  where i.title in ('Mix guide', 'Mix NOFO', 'Term NOFO');
+update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v
+where v.item_id = i.id and i.title in ('Mix guide', 'Mix NOFO', 'Term NOFO');
+create function pg_temp.rule_ai(p_title text, p_rule text, p_disclosure text default null, p_stale boolean default false) returns bigint
+language sql security definer as $$
+  insert into public.grant_ai_use_rules (funder_id, opportunity_id, owner_agency_id, rule, item_id, section_id, quote, source_url, disclosure_text,
+                                         recorded_by, approved_by, approved_at, source_changed_at)
+  select i.funder_id, i.opportunity_id, case when i.opportunity_id is not null then pg_temp.agency('agency-a') end, p_rule, i.id, s.id,
+         'Applicants may use AI tools to help draft the narrative sections of the application.', i.source_url, p_disclosure,
+         '22222222-2222-2222-2222-222222222222', '22222222-2222-2222-2222-222222222222', now(), case when p_stale then now() end
+  from public.grant_knowledge_items i join public.grant_knowledge_sections s on s.item_id = i.id where i.title = p_title
+  returning id $$;
+select pg_temp.rule_ai('Mix guide', 'disclosure_required', 'State that AI tools helped draft the narrative.');
+select pg_temp.rule_ai('Mix NOFO', 'allowed');
+select pg_temp.rule_ai('Term NOFO', 'allowed');
+select is(array[pg_temp.scope('g-mix'), pg_temp.scope('g-term')], array['full_drafting disclosure_required', 'full_drafting allowed'],
+  'fix round 1: while both are fresh, the funder''s disclosure rule outranks the grant''s allowed one');
+
+update grant_ai_use_rules set source_changed_at = now() where item_id = pg_temp.item('Mix guide');
+select is(pg_temp.scope('g-mix'), 'strategy_outline_review_only not_stated',
+  'I-1: a stale funder-level disclosure_required next to a fresh grant-level allowed gives strategy only, never full_drafting');
+select throws_ok(format($$select private.grant_ai_drafting_require(%s)$$, pg_temp.app('K2', 'g-mix')), 'GR046', null,
+  'and the drafting gate refuses, as "not stated"');
+create temp table fresh_rule as select pg_temp.rule_ai('Mix guide', 'disclosure_required', 'Say that AI tools helped write the narrative.') as id;
+select is((select s.scope || ' ' || s.rule || ' ' || (s.rule_id = (select id from fresh_rule)) || ' ' || r.disclosure_text
+           from grant_ai_drafting_scope(pg_temp.app('K2', 'g-mix')) s join grant_ai_use_rules r on r.id = s.rule_id),
+  'full_drafting disclosure_required true Say that AI tools helped write the narrative.',
+  'I-1: a fresh disclosure_required wins its tie with the stale one, so drafting carries the fresh rule''s disclosure wording');
+select pg_temp.rule_ai('Mix NOFO', 'prohibited', null, true);
+select is(pg_temp.scope('g-mix'), 'strategy_outline_review_only prohibited', 'I-1: a stale strict rule still limits');
+select throws_ok(format($$select private.grant_ai_drafting_require(%s)$$, pg_temp.app('K2', 'g-mix')), 'GR043', null, 'and refuses drafting with GR043');
+
+update grant_knowledge_items set licence_expires_on = current_date - 1 where id = pg_temp.item('Term NOFO');
+select is(array[(select (source_changed_at is not null)::text from grant_ai_use_rules where item_id = pg_temp.item('Term NOFO')),
+                pg_temp.notes('grant_ai_rule_check:' || pg_temp.item('Term NOFO'))],
+  array['true', 'AA FA 1'], 'I-2: an edit to the licence term alone re-judges the rule: source_changed_at is set and the agency is told');
+update grant_ai_use_rules set source_changed_at = null where item_id = pg_temp.item('Term NOFO');
+select is(pg_temp.scope('g-term'), 'strategy_outline_review_only not_stated',
+  'I-2: a permissive rule on an item whose licence term ended yesterday gives strategy only, by the gate''s own date check');
+set local role authenticated;
+select pg_temp.as_user('88888888-8888-8888-8888-888888888888');
+select is(pg_temp.scope('g-term'), 'strategy_outline_review_only not_stated', 'I-2: the same for the staff member (security invoker)');
+reset role;
 
 select * from finish();
 rollback;

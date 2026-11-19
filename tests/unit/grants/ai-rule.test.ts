@@ -1,6 +1,6 @@
 // Phase 3 Task 15 (spec §4.4.1, §8.4): the AI-use rule names for display, and the fold the database uses to verify a rule's quote. The
 // gate itself is SQL (grants_p3_ai_rules.test.sql); these helpers only show what it decides.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { AI_RULES, scopeOf, strictest } from "@/lib/grants/research/ai-rule";
 import { fold } from "@/lib/grants/research/split";
@@ -23,8 +23,12 @@ describe("strictest and scopeOf", () => {
   });
 
   test("the migration orders the rules as AI_RULES does", () => {
-    // the gate's newest body (Task 32 re-created it)
-    const sql = readFileSync("supabase/migrations/20261115003200_grants_staleness.sql", "utf8");
+    // the gate's newest body: the last migration that carries the marker (Task 32 review M-7)
+    const dir = "supabase/migrations";
+    const newest = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()
+      .filter((f) => readFileSync(`${dir}/${f}`, "utf8").includes("-- AI_RULES")).at(-1);
+    expect(newest).toBeDefined();
+    const sql = readFileSync(`${dir}/${newest}`, "utf8");
     const list = sql.match(/-- AI_RULES[^\n]*\r?\n\s*array\[([^\]]+)\]/)?.[1];
     expect(list?.split(",").map((r) => r.trim().replace(/^'|'$/g, ""))).toEqual([...AI_RULES]);
   });
