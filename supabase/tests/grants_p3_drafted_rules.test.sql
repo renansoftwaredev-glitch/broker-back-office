@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(36);
+select plan(51);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -13,10 +13,11 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 25 (spec §8.3 step 4, §4.9; Review Focus 4; task-25-carries.md): eligibility rules drafted when an agency approves funder
--- research. Fixtures (superuser; rolled back): agency A has AO (owner), AA (admin) and AS (staff, assigned to the funding client FA); agency B
--- has BA (admin) and BS (staff, assigned to FB). Grant dr-pub is public, read in full, and FA and FB each have an open application on it. Its
--- NOFO has one section, "Section C. Eligibility", whose sentences the statements below quote.
+-- Phase 3 Task 25 (spec §8.3 step 4, §4.9; Review Focus 4; task-25-carries.md; fix round 1, ruling T25-a): eligibility rules drafted when an
+-- agency approves funder research. Fixtures (superuser; rolled back): agency A has AO (owner), AA (admin) and AS (staff, assigned to the
+-- funding client FA); agency B has BA (admin) and BS (staff, assigned to FB). Grant dr-pub is public, read in full, and FA and FB each have an
+-- open application on it. Its NOFO has one section, "Section C. Eligibility", whose sentences the statements below quote. Grant dr-other is
+-- public and live with no application; its research is test data (simulated).
 insert into auth.users (id) values ('33333333-3333-3333-3333-333333333333'), ('22222222-2222-2222-2222-222222222222'),
   ('55555555-5555-5555-5555-555555555555'), ('44444444-4444-4444-4444-444444444444'), ('77777777-7777-7777-7777-777777777777');
 insert into agencies (name) values ('agency-a'), ('agency-b');
@@ -36,27 +37,30 @@ insert into grant_workspaces (client_id, company_id) select client_id, id from c
 insert into grant_workspace_staff (client_id, workspace_id, user_id)
   select w.client_id, w.id, a.user_id from grant_workspaces w join client_assignments a on a.client_id = w.client_id;
 
-select public.grant_opportunity_upsert(jsonb_build_object('source_key', 'grants_gov', 'source_id', 'dr-pub', 'data_origin', 'live',
-  'retrieved_from', 'https://api.grants.gov', 'title', 'A drafted grant', 'official_url', 'https://grants.gov/search-results-detail/dr-pub',
-  'source_status', 'posted', 'detail', true));
+select public.grant_opportunity_upsert(jsonb_build_object('source_key', 'grants_gov', 'source_id', v.src, 'data_origin', 'live',
+  'retrieved_from', 'https://api.grants.gov', 'title', v.title, 'official_url', 'https://grants.gov/search-results-detail/' || v.src,
+  'source_status', 'posted', 'detail', true))
+from (values ('dr-pub', 'A drafted grant'), ('dr-other', 'Another grant')) v (src, title);
 insert into grant_applications (client_id, workspace_id, opportunity_id)
   select w.client_id, w.id, o.id from grant_workspaces w cross join grant_opportunities o where o.source_id = 'dr-pub';
 
 insert into grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
-  select 'program', id, 'nofo', 'DR NOFO', 'https://grants.gov/dr-pub/nofo', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://example.gov'
-  from grant_opportunities where source_id = 'dr-pub';
+  select 'program', id, 'nofo', case source_id when 'dr-pub' then 'DR NOFO' else 'DO NOFO' end, 'https://grants.gov/' || source_id || '/nofo',
+         'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://example.gov'
+  from grant_opportunities where source_id in ('dr-pub', 'dr-other');
 insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
   select id, encode(sha256(convert_to(source_url, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://example.gov', 'live'
-  from grant_knowledge_items where title = 'DR NOFO';
+  from grant_knowledge_items where title in ('DR NOFO', 'DO NOFO');
 insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
   select v.id, i.id, 1, 'Section C. Eligibility', 0, char_length(t.body), encode(sha256(convert_to(t.body, 'UTF8')), 'hex'), t.body
   from grant_knowledge_items i join grant_knowledge_versions v on v.item_id = i.id
-  cross join (values ('Only small businesses may apply for this program award. Applicants must be located in Ohio or Pennsylvania to apply. '
+  join (values ('DR NOFO', 'Only small businesses may apply for this program award. Applicants must be located in Ohio or Pennsylvania to apply. '
                       || 'Each applicant must show community support from local leaders. Applicants may have no more than fifty employees in total. '
                       || 'Applicants must hold an active registration in SAM.gov before applying. Applications must not exceed 15 pages in length overall. '
-                      || 'Applicants must work in computer systems design services. Firms must have operated for at least three full years.')) t (body)
-  where i.title = 'DR NOFO';
-update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title = 'DR NOFO';
+                      || 'Applicants must work in computer systems design services. Firms must have operated for at least three full years. '
+                      || 'Applicants must be located in Ohio, Pennsylvania or West Virginia to apply.'),
+               ('DO NOFO', 'Only nonprofit organizations may apply for this other award.')) t (title, body) on t.title = i.title;
+update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title in ('DR NOFO', 'DO NOFO');
 
 create function pg_temp.as_user(p_id text) returns void language sql as $$
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', 'aal2')::text, true);
@@ -65,34 +69,42 @@ create function pg_temp.as_service() returns void language sql as $$ select set_
 -- security definer: these look up rows the caller may not read
 create function pg_temp.agency(p_name text) returns bigint language sql security definer as $$ select id from public.agencies where name = p_name $$;
 create function pg_temp.client(p_name text) returns bigint language sql security definer as $$ select id from public.clients where name = p_name $$;
-create function pg_temp.grant_id() returns bigint language sql security definer as $$ select id from public.grant_opportunities where source_id = 'dr-pub' $$;
-create function pg_temp.section() returns bigint language sql security definer as $$
-  select s.id from public.grant_knowledge_sections s join public.grant_knowledge_items i on i.id = s.item_id where i.title = 'DR NOFO' $$;
-create function pg_temp.profile(p_version int) returns bigint language sql security definer as $$
-  select id from public.grant_funder_profiles where opportunity_id = pg_temp.grant_id() and version = p_version $$;
+create function pg_temp.grant_id(p_source_id text default 'dr-pub') returns bigint language sql security definer as $$
+  select id from public.grant_opportunities where source_id = p_source_id $$;
+create function pg_temp.section(p_title text default 'DR NOFO') returns bigint language sql security definer as $$
+  select s.id from public.grant_knowledge_sections s join public.grant_knowledge_items i on i.id = s.item_id where i.title = p_title $$;
+create function pg_temp.profile(p_version int, p_grant text default 'dr-pub') returns bigint language sql security definer as $$
+  select id from public.grant_funder_profiles where opportunity_id = pg_temp.grant_id(p_grant) and version = p_version $$;
 create function pg_temp.item(p_profile bigint, p_position int) returns bigint language sql security definer as $$
   select id from public.grant_profile_items where profile_id = p_profile and position = p_position and owner_agency_id is null $$;
 create function pg_temp.review() returns bigint language sql security definer as $$
   select id from public.grant_requirement_reviews where opportunity_id = pg_temp.grant_id() and owner_agency_id = pg_temp.agency('agency-a') $$;
-create function pg_temp.rule(p_position int) returns bigint language sql security definer as $$
-  select q.id from public.grant_requirements q join public.grant_profile_items i on i.id = q.profile_item_id
-  where q.owner_agency_id = pg_temp.agency('agency-a') and i.position = p_position and i.owner_agency_id is null $$;
--- an official requirement as the worker extracts it, quoting the NOFO's section (offsets set by code)
-create function pg_temp.req(p_pos int, p_part text, p_text text, p_quote text, p_value jsonb) returns jsonb
+-- agency A's rule drafted from the worker's statement at p_position of version p_version
+create function pg_temp.rule(p_version int, p_position int) returns bigint language sql security definer as $$
+  select q.id from public.grant_requirements q
+  where q.owner_agency_id = pg_temp.agency('agency-a') and q.profile_item_id = pg_temp.item(pg_temp.profile(p_version), p_position) $$;
+create function pg_temp.waiting(p_client text) returns int language sql as $$
+  select (public.grant_review_counts(pg_temp.client(p_client)) ->> 'research_waiting')::int $$;
+-- an official requirement as the worker extracts it, quoting p_title's section (offsets set by code)
+create function pg_temp.req(p_pos int, p_part text, p_text text, p_quote text, p_value jsonb, p_title text default 'DR NOFO') returns jsonb
 language sql security definer as $$
   select jsonb_build_object('position', p_pos, 'origin', 'extract', 'part', p_part, 'claim_type', 'official_requirement', 'text', p_text,
     'value', p_value, 'section_id', s.id, 'quote', p_quote, 'char_start', strpos(s.text, p_quote) - 1,
     'char_end', strpos(s.text, p_quote) - 1 + char_length(p_quote), 'page', 1, 'occurrences', 1, 'support', 'code')
-  from public.grant_knowledge_sections s where s.id = pg_temp.section();
+  from public.grant_knowledge_sections s where s.id = pg_temp.section(p_title);
 $$;
--- the worker's statements; p_pages is the page limit's value (12 instead of 15 makes a new version, every eligibility statement unchanged).
--- 3's value does not fit its kind (carry 2); 6 is an analysis of 0 and 1, not a published rule.
-create function pg_temp.items(p_pages int) returns jsonb language sql as $$
+-- dr-pub's statements. 3's value does not fit its kind (carry 2); 6 is an analysis of 0 and 1, not a published rule. Version 2 (I-2): 0 keeps
+-- its quote with another rule, 1 quotes the amended sentence, and the page limit is 12; 2, 3 and 4 are unchanged.
+create function pg_temp.items(p_version int) returns jsonb language sql as $$
   select jsonb_build_array(
     pg_temp.req(0, 'eligibility', 'Only small businesses may apply.', 'Only small businesses may apply for this program award.',
-                '{"kind": "applicant_type", "rule": {"codes": ["23"]}}'),
-    pg_temp.req(1, 'eligibility', 'Applicants must be in Ohio or Pennsylvania.', 'Applicants must be located in Ohio or Pennsylvania to apply.',
-                '{"kind": "location", "rule": {"states": ["OH", "PA"]}}'),
+                case p_version when 1 then '{"kind": "applicant_type", "rule": {"codes": ["23"]}}'::jsonb
+                               else '{"kind": "applicant_type", "rule": {"codes": ["23", "20"]}}' end),
+    case p_version when 1 then pg_temp.req(1, 'eligibility', 'Applicants must be in Ohio or Pennsylvania.',
+                                           'Applicants must be located in Ohio or Pennsylvania to apply.', '{"kind": "location", "rule": {"states": ["OH", "PA"]}}')
+                   else pg_temp.req(1, 'eligibility', 'Applicants must be in Ohio, Pennsylvania or West Virginia.',
+                                    'Applicants must be located in Ohio, Pennsylvania or West Virginia to apply.',
+                                    '{"kind": "location", "rule": {"states": ["OH", "PA", "WV"]}}') end,
     pg_temp.req(2, 'eligibility', 'Applicants need community support.', 'Each applicant must show community support from local leaders.',
                 '{"kind": "other", "rule": {}}'),
     pg_temp.req(3, 'eligibility', 'Applicants have at most fifty employees.', 'Applicants may have no more than fifty employees in total.',
@@ -100,26 +112,27 @@ create function pg_temp.items(p_pages int) returns jsonb language sql as $$
     pg_temp.req(4, 'eligibility', 'Applicants must be registered in SAM.gov.', 'Applicants must hold an active registration in SAM.gov before applying.',
                 '{"kind": "registration", "rule": {"name": "sam_gov"}}'),
     pg_temp.req(5, 'submission_rule', 'Applications have a page limit.', 'Applications must not exceed 15 pages in length overall.',
-                jsonb_build_object('kind', 'page_limit', 'number', p_pages, 'unit', 'pages', 'name', null, 'doc_kind', null)),
+                jsonb_build_object('kind', 'page_limit', 'number', case p_version when 1 then 15 else 12 end, 'unit', 'pages', 'name', null, 'doc_kind', null)),
     jsonb_build_object('position', 6, 'origin', 'infer', 'part', 'eligibility', 'claim_type', 'reasonable_analysis',
-                       'text', 'Only small firms in the two states can apply.', 'builds_on_positions', '[0, 1]'::jsonb, 'confidence', 'medium'));
+                       'text', 'Only small firms in the named states can apply.', 'builds_on_positions', '[0, 1]'::jsonb, 'confidence', 'medium'));
 $$;
-create function pg_temp.research(p_pages int) returns jsonb language sql security definer as $$
-  select jsonb_build_object('opportunity_id', pg_temp.grant_id(), 'data_origin', 'live', 'items', pg_temp.items(p_pages),
+create function pg_temp.research(p_version int) returns jsonb language sql security definer as $$
+  select jsonb_build_object('opportunity_id', pg_temp.grant_id(), 'data_origin', 'live', 'items', pg_temp.items(p_version),
     'source_version_ids', jsonb_build_array((select current_version_id from public.grant_knowledge_items where title = 'DR NOFO')),
     'source_text_hashes', '["1111111111111111111111111111111111111111111111111111111111111111"]'::jsonb, 'sections_read', 1, 'sections_total', 1,
     'client_id', pg_temp.client('FA'), 'requested_by', '55555555-5555-5555-5555-555555555555');
 $$;
--- the caller's research_waiting for p_client, kept under p_key so a later count can be read against it (other files' public research may be there)
-create function pg_temp.keep_waiting(p_key text, p_client text) returns text language sql as $$
-  select set_config('drafted.' || p_key, public.grant_review_counts(pg_temp.client(p_client)) ->> 'research_waiting', true);
+-- dr-other's research, test data on a live grant, asked for by agency B
+create function pg_temp.research_other() returns jsonb language sql security definer as $$
+  select jsonb_build_object('opportunity_id', pg_temp.grant_id('dr-other'), 'data_origin', 'simulated',
+    'items', jsonb_build_array(pg_temp.req(0, 'eligibility', 'Only nonprofits may apply.', 'Only nonprofit organizations may apply for this other award.',
+                                           '{"kind": "for_profit", "rule": {"for_profit": false}}', 'DO NOFO')),
+    'source_version_ids', jsonb_build_array((select current_version_id from public.grant_knowledge_items where title = 'DO NOFO')),
+    'sections_read', 1, 'sections_total', 1, 'client_id', pg_temp.client('FB'), 'requested_by', '77777777-7777-7777-7777-777777777777');
 $$;
-create function pg_temp.waiting(p_key text, p_client text) returns int language sql as $$
-  select (public.grant_review_counts(pg_temp.client(p_client)) ->> 'research_waiting')::int - current_setting('drafted.' || p_key)::int;
-$$;
-grant execute on function pg_temp.as_user(text), pg_temp.as_service(), pg_temp.agency(text), pg_temp.client(text), pg_temp.grant_id(), pg_temp.section(),
-  pg_temp.profile(int), pg_temp.item(bigint, int), pg_temp.review(), pg_temp.rule(int), pg_temp.req(int, text, text, text, jsonb), pg_temp.items(int),
-  pg_temp.research(int), pg_temp.keep_waiting(text, text), pg_temp.waiting(text, text) to authenticated, service_role;
+grant execute on function pg_temp.as_user(text), pg_temp.as_service(), pg_temp.agency(text), pg_temp.client(text), pg_temp.grant_id(text),
+  pg_temp.section(text), pg_temp.profile(int, text), pg_temp.item(bigint, int), pg_temp.review(), pg_temp.rule(int, int), pg_temp.waiting(text),
+  pg_temp.req(int, text, text, text, jsonb, text), pg_temp.items(int), pg_temp.research(int), pg_temp.research_other() to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the column, the by-origin check and the shape check
 
@@ -155,21 +168,26 @@ select is((select array_agg(v.k || ' ' || v.r order by v.n) from (values
   ) v (n, k, r, want) where private.grant_rule_fits(v.k, v.r::jsonb) is distinct from v.want), null,
   'each drafted kind''s rule is checked as RULE_SCHEMAS reads it, and nothing else fits');
 
--- ---------------------------------------------------------------- version 1, approved by agency A
 
-set local role authenticated;
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select pg_temp.keep_waiting('a0', 'FA');
-select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select pg_temp.keep_waiting('b0', 'FB');
-reset role;
+-- ---------------------------------------------------------------- research_waiting counts what the agency can act on (fix round 1, I-1)
+
 select pg_temp.as_service();
 set local role service_role;
-select isnt(public.grant_profile_save(pg_temp.research(15)), null::bigint, 'the worker saves version 1 of the grant''s research');
+select isnt(public.grant_profile_save(pg_temp.research(1)), null::bigint, 'the worker saves version 1 of dr-pub''s research');
+select isnt(public.grant_profile_save(pg_temp.research_other()), null::bigint, 'and dr-other''s research, which agency B asked for');
 reset role;
 set local role authenticated;
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(1, 'dr-other'), '{"licence_checked": true}')$$,
+  'agency B''s staff save a review of dr-other''s research');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select is(pg_temp.waiting('a0', 'FA'), 1, 'research_waiting counts the ready research agency A has not approved');
+select is(pg_temp.waiting('FA'), 1,
+  'agency A counts dr-pub''s research (it has an open application there), not dr-other''s (another agency started it; A has no application there)');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(pg_temp.waiting('FB'), 2, 'agency B counts both: its open application on dr-pub, and its saved review of dr-other');
+
+-- ---------------------------------------------------------------- version 1, approved by agency A
+
 -- carry 2: two eligibility statements staff add, one whose value fits its kind and one whose value does not
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select isnt(public.grant_profile_item_add(pg_temp.profile(1), jsonb_build_object('part', 'eligibility', 'text', 'Applicants work in computer systems design.',
@@ -222,17 +240,17 @@ select results_eq($$select n.user_id::text, c.name, n.text, n.link from notifica
 set local role authenticated;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is((public.grant_review_counts(pg_temp.client('FA')) ->> 'rules')::int, 6, 'the Review count counts the six drafted rules waiting (carry 5)');
-select is(pg_temp.waiting('a0', 'FA'), 0, 'and research_waiting no longer counts the approved research');
+select is(pg_temp.waiting('FA'), 0, 'and research_waiting no longer counts the approved research');
 
 -- ---------------------------------------------------------------- Review Focus 4: agency B approving the same public research
 
-select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is(pg_temp.waiting('b0', 'FB'), 1, 'agency B still has the research waiting');
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
 select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(1), '{"licence_checked": true}')$$, 'agency B''s staff save its review, removing nothing');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(1))$$, 'agency B''s admin approves the same version');
-select is(pg_temp.waiting('b0', 'FB'), 0, 'and agency B''s research_waiting drops');
+select is(pg_temp.waiting('FB'), 1, 'agency B now counts only dr-other''s research, its saved review not yet approved');
+select throws_ok($$select public.grant_requirement_decide(pg_temp.rule(1, 0), true, null)$$, '42501', null,
+  'agency B''s admin cannot decide agency A''s drafted rule');
 reset role;
 select results_eq($$select i.position, q.kind from grant_requirements q join grant_profile_items i on i.id = q.profile_item_id
                     where q.owner_agency_id = pg_temp.agency('agency-b') order by i.position$$,
@@ -260,25 +278,28 @@ reset role;
 delete from grant_jobs where kind = 'recheck' and status = 'queued' and client_id in (pg_temp.client('FA'), pg_temp.client('FB'));
 set local role authenticated;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(0), true, null)$$, 'an admin approves a drafted rule');
+select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(1, 0), true, null)$$, 'an admin approves a drafted rule');
 reset role;
 select results_eq($$select c.name, j.payload ->> 'trigger' from grant_jobs j join clients c on c.id = j.client_id
                     where j.kind = 'recheck' and j.status = 'queued' and c.name in ('FA', 'FB') order by c.name$$,
   $$values ('FA'::text, 'review_approved'::text)$$, 'deciding it queues the re-check of agency A''s open application');
-select is((select q.approved_hash = o.content_hash from grant_requirements q join grant_opportunities o on o.id = q.opportunity_id where q.id = pg_temp.rule(0)),
+select is((select q.approved_hash = o.content_hash from grant_requirements q join grant_opportunities o on o.id = q.opportunity_id where q.id = pg_temp.rule(1, 0)),
   true, 'the rule is approved for the grant''s current version');
 set local role authenticated;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(1), false, 'The NOFO lists three states, not two.')$$, 'and rejects another, with a note');
+select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(1, 1), false, 'The NOFO lists three states, not two.')$$, 'and rejects another, with a note');
+select throws_ok($$select public.grant_requirement_review_approve(pg_temp.review())$$, 'GR013', null,
+  'a drafted rule rejected after the review was saved asks for the review to be saved again (GR013)');
+select lives_ok($$select public.grant_requirement_decide(pg_temp.rule(1, 2), true, null)$$, 'and approves a third');
 reset role;
 select is((select eligibility_text_resolved or outcome = 'complete' from grant_requirement_reviews where id = pg_temp.review()), false,
-  'the rejection reopens agency A''s requirement review, as a rejected staff rule does');
+  'the rejection reopened agency A''s requirement review, as a rejected staff rule does');
 
--- ---------------------------------------------------------------- version 2: the same eligibility statements draft nothing again
+-- ---------------------------------------------------------------- version 2: stale rules go back to pending (fix round 1, I-2)
 
 select pg_temp.as_service();
 set local role service_role;
-select isnt(public.grant_profile_save(pg_temp.research(12)), pg_temp.profile(1), 'a page limit of 12 instead of 15 writes version 2');
+select isnt(public.grant_profile_save(pg_temp.research(2)), pg_temp.profile(1), 'the funder''s amended research is version 2');
 reset role;
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
@@ -288,20 +309,59 @@ select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(2), js
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(2))$$, 'and an admin approves it');
 reset role;
-select results_eq($$select review_state, count(*)::int from grant_requirements where owner_agency_id = pg_temp.agency('agency-a') group by 1 order by 1$$,
-  $$values ('approved'::text, 1), ('pending', 4), ('rejected', 1)$$,
-  'approving version 2 drafts no rule agency A already has, pending or decided: the approved and the rejected one are not drafted again');
-select is((select count(*)::int from notifications where engine_key like 'grant_review:drafted_rules:' || pg_temp.profile(2) || ':%'), 0,
-  'and, with nothing drafted, no one is told');
+select results_eq($$select f.version, i.position, q.kind, q.review_state, q.approved_hash is null, q.review_note
+                    from grant_requirements q join grant_profile_items i on i.id = q.profile_item_id join grant_funder_profiles f on f.id = i.profile_id
+                    where q.owner_agency_id = pg_temp.agency('agency-a') order by f.version, i.position$$,
+  $$values (1, 0, 'applicant_type'::text, 'pending'::text, true, 'The funder research changed. Check this rule again.'::text),
+           (1, 1, 'location', 'pending', true, 'The funder research changed. Check this rule again.'),
+           (1, 2, 'other', 'approved', false, null),
+           (1, 3, 'other', 'pending', true, null),
+           (1, 7, 'naics', 'pending', true, 'The funder research changed. Check this rule again.'),
+           (1, 8, 'other', 'pending', true, 'The funder research changed. Check this rule again.'),
+           (2, 0, 'applicant_type', 'pending', true, null),
+           (2, 1, 'location', 'pending', true, null)$$,
+  'each rule whose statement is not in version 2 goes back to pending with the note, approved or rejected; an unchanged rule keeps its decision; the amended statements are drafted once');
+select results_eq($$select review_state, count(*)::int, count(review_note)::int from grant_requirements
+                    where owner_agency_id = pg_temp.agency('agency-b') group by 1$$,
+  $$values ('pending'::text, 5, 0)$$, 'agency B''s rules are untouched by agency A''s approval');
+select is((select count(*)::int from notifications where engine_key like 'grant_review:drafted_rules:' || pg_temp.profile(2) || ':%'), 1,
+  'agency A''s owner is told the rules wait again');
+-- a statement staff remove after the approval clears it (T22); the next approval resets its rule
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(2), 2), 'Community support is not a rule of this program.')$$,
+  'staff remove the community-support statement');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(2), jsonb_build_object('licence_checked', true, 'removed', jsonb_build_array(
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(2), 4), 'note', 'Registration is a submission step here.'),
+    jsonb_build_object('item_id', pg_temp.item(pg_temp.profile(2), 2), 'note', 'Community support is not a rule of this program.'))))$$,
+  'and save the review again');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(2))$$, 'an admin approves it again');
+reset role;
+select is((select review_state || ': ' || review_note from grant_requirements where id = pg_temp.rule(1, 2)),
+  'pending: The funder research changed. Check this rule again.', 'the removed statement''s approved rule is pending again');
+
+-- ---------------------------------------------------------------- test data drafts nothing on a live grant (fix round 1)
+
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select lives_ok($$select public.grant_profile_review_save(pg_temp.profile(1, 'dr-other'), '{"licence_checked": true}')$$, 'agency A''s staff review dr-other''s research');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select is(pg_temp.waiting('FA'), 1, 'with its review saved, agency A counts dr-other''s research');
+select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(1, 'dr-other'))$$, 'and an admin approves it');
+select is(pg_temp.waiting('FA'), 0, 'and it no longer waits');
+reset role;
+select is((select count(*)::int from grant_requirements where opportunity_id = pg_temp.grant_id('dr-other')), 0,
+  'simulated research on a live grant drafts no rule');
 
 -- ---------------------------------------------------------------- who calls the re-created functions
 
 select is((select array_agg(f || ' ' || r order by f, r)
            from unnest(array['public.grant_requirement_decide(bigint, boolean, text)', 'public.grant_requirement_review_approve(bigint)',
                              'public.grant_review_counts(bigint)', 'public.grant_profile_review_approve(bigint)', 'private.grant_rules_recheck()',
-                             'private.grant_rule_fits(text, jsonb)']) f,
-                unnest(array['anon', 'authenticated']) r
-           where has_function_privilege(r, f, 'execute')),
+                             'private.grant_rule_fits(text, jsonb)', 'private.grant_profile_drafts(bigint, bigint)']) f,
+                unnest(array['anon', 'authenticated', 'service_role']) r
+           where has_function_privilege(r, f, 'execute') and not (r = 'service_role' and f like 'public.grant_requirement_%')),
   array['public.grant_profile_review_approve(bigint) authenticated', 'public.grant_requirement_decide(bigint, boolean, text) authenticated',
         'public.grant_requirement_review_approve(bigint) authenticated', 'public.grant_review_counts(bigint) authenticated'],
   'members call the four writers and the count; no API role calls the private helpers');

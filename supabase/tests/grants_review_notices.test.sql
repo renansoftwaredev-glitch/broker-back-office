@@ -53,8 +53,7 @@ create function pg_temp.told(p_key text) returns text language sql security defi
   from public.notifications n join public.clients c on c.id = n.client_id where n.engine_key like p_key || ':%';
 $$;
 grant execute on function pg_temp.told(text) to authenticated;
--- research_waiting (Task 25) counts public research platform-wide, so other files' rows can show; grants_p3_drafted_rules.test.sql tests it
-create function pg_temp.counts() returns jsonb language sql as $$ select grant_review_counts((select f from fx)) - 'research_waiting' $$;
+create function pg_temp.counts() returns jsonb language sql as $$ select grant_review_counts((select f from fx)) $$;
 grant execute on function pg_temp.counts() to authenticated;
 create function pg_temp.rule(p_text text) returns jsonb language sql stable as $$
   select jsonb_build_object('agency_id', (select ag1 from fx), 'kind', 'location', 'rule', '{"states": ["TX"]}'::jsonb, 'requirement_text', p_text,
@@ -88,7 +87,7 @@ select throws_ok('select pg_temp.counts()', 'GR004', 'Only owners and admins can
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select throws_ok('select pg_temp.counts()', '42501', 'client not found', 'another agency''s owner does not reach the client');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.counts(), '{"grants": 2, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0}'::jsonb, 'two staff grants wait');
+select is(pg_temp.counts(), '{"grants": 2, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0}'::jsonb, 'two staff grants wait');
 
 -- ---------------------------------------------------------------- staff rules: the decision note is saved, a rejection tells the author
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -148,7 +147,7 @@ select results_eq($$ select count(*)::int, min(repeats), bool_and(read_at is nul
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.counts(), '{"grants": 2, "rules": 1, "reviews": 1, "rechecks": 0, "disposals": 0, "judgements": 0}'::jsonb, 'one rule and one review wait');
+select is(pg_temp.counts(), '{"grants": 2, "rules": 1, "reviews": 1, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0}'::jsonb, 'one rule and one review wait');
 
 -- ---------------------------------------------------------------- the grant's review: a rejection tells its author
 select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id('g2'), 'rejected', 'Not a real program'), 'the owner rejects g2');
@@ -164,7 +163,7 @@ set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok(format('select grant_requirement_decide(%s, true, null)', pg_temp.id('r4')), 'the last rule is approved');
 select lives_ok(format('select grant_requirement_review_approve(%s)', pg_temp.id('v1')), 'the review is approved');
-select is(pg_temp.counts(), '{"grants": 0, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0}'::jsonb, 'nothing waits');
+select is(pg_temp.counts(), '{"grants": 0, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0}'::jsonb, 'nothing waits');
 reset role;
 update grant_opportunities set content_hash = 'changed' where id = pg_temp.id('g1');
 set local role authenticated;
