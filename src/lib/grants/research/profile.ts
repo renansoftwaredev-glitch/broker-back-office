@@ -65,18 +65,25 @@ function missingSentence(noun: string, documents: readonly string[]): string {
   return `${head}${kept.join(", ")}${rest ? ` and ${rest} more` : ""}).`;
 }
 
+/** Task 28b (the 27a carry): the line for a part the model did extract but whose every item the checks dropped or withheld. */
+export const NOT_CONFIRMED = "Could not confirm";
+export const notConfirmedSentence = (noun: string): string => `${NOT_CONFIRMED} ${noun} from the documents read. Check the official documents.`;
+
 /**
  * One code missing_evidence item for each part the documents read publish nothing for (spec §8.1); positions are their order here. Until every
  * section of every document is read (`sections`), no part is called unpublished: the item says it was not found so far (fix round 1, I-5),
- * naming its part (Task 26 carry 3).
+ * naming its part (Task 26 carry 3). A part with items the checks dropped (`dropped`, the section results' counts by part) is never called
+ * unpublished either: its item says it could not be confirmed (Task 28b).
  */
-export function publishedMissing(extracted: readonly ExtractedItem[], documents: readonly string[], sections?: { read: number; total: number }): ProfileItemDraft[] {
+export function publishedMissing(extracted: readonly ExtractedItem[], documents: readonly string[], sections?: { read: number; total: number },
+                                 dropped: Partial<Record<ProfilePart, number>> = {}): ProfileItemDraft[] {
   const found = new Set(extracted.map((i) => i.part));
-  const sentence = (noun: string) =>
-    !sections || sections.read >= sections.total ? missingSentence(noun, documents) : `No ${noun} found in the sections read so far (${sections.read} of ${sections.total}).`;
+  const sentence = (part: ProfilePart, noun: string) =>
+    (dropped[part] ?? 0) > 0 ? notConfirmedSentence(noun)
+      : !sections || sections.read >= sections.total ? missingSentence(noun, documents) : `No ${noun} found in the sections read so far (${sections.read} of ${sections.total}).`;
   return Object.entries(PUBLISHED_PARTS)
     .filter(([part]) => !found.has(part as ProfilePart))
-    .map(([part, noun], position) => ({ ...blank(), position, origin: "code", part: part as ProfilePart, claim_type: "missing_evidence", text: sentence(noun!) }));
+    .map(([part, noun], position) => ({ ...blank(), position, origin: "code", part: part as ProfilePart, claim_type: "missing_evidence", text: sentence(part as ProfilePart, noun!) }));
 }
 
 /**
@@ -264,11 +271,12 @@ export function assembleProfile(input: {
   analysis: readonly InferItem[];
   documents: readonly string[];
   sections?: { read: number; total: number }; // the sections read of every document; none given is all of them
+  dropped?: Partial<Record<ProfilePart, number>>; // the items the checks dropped or withheld, by part (sectionResult's dropped_parts)
 }): { items: ProfileItemDraft[]; published_count: number; inferred_count: number } {
   const published = mergeDuplicates(input.extracted);
   const values = linkedValues(published);
   const unclearParts = new Set(input.unclear.map((u) => u.part));
-  const missing: Draft[] = publishedMissing(published, input.documents, input.sections).filter((d) => !unclearParts.has(d.part));
+  const missing: Draft[] = publishedMissing(published, input.documents, input.sections, input.dropped).filter((d) => !unclearParts.has(d.part));
   const patterns = spoken(input.patterns);
   const refs = analysisRefs(input.extracted, input.patterns);
   const positionOf = new Map<number, number>([

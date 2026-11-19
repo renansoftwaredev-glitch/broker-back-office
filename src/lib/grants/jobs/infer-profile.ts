@@ -33,7 +33,7 @@ import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { type ComputedPattern, computePatterns, type PatternValue } from "../awards/patterns";
 import { cacheKey, canonicalJson } from "../research/cache-key";
-import { GATING_PARTS, type InferItem, inferAnswerSchema } from "../research/claims";
+import { GATING_PARTS, type InferItem, inferAnswerSchema, type ProfilePart } from "../research/claims";
 import { analysisRefs, assembleProfile, checkAnalysis, keepWording, mergeDuplicates } from "../research/profile";
 import * as EXTRACT from "../research/prompts/extract";
 import * as INFER from "../research/prompts/infer";
@@ -141,6 +141,7 @@ type Read = {
   extracted: ExtractedItem[];
   unclear: UnclearItem[];
   dropped_unsupported: number;
+  dropped_parts: Partial<Record<ProfilePart, number>>; // Task 28b: the sections' dropped and withheld items by part
   read: number;
   total: number;
   versions: { id: number; text_hash: string; title: string; live: boolean }[]; // the versions with a section read
@@ -153,7 +154,7 @@ const isGating = (part: string) => (GATING_PARTS as readonly string[]).includes(
  * grant's current profile read of it stands, with its statements, so a funder's scheduled refresh or late review never voids an approval.
  */
 async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }, current: Current | null): Promise<Read> {
-  const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, read: 0, total: 0, versions: [] };
+  const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, dropped_parts: {}, read: 0, total: 0, versions: [] };
   for (const { itemId, versionId, funderLevel } of await researchVersions(admin, grant)) {
     const ctx = await versionContext(admin, versionId);
     if (!ctx?.sections.length) continue;
@@ -173,6 +174,7 @@ async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id:
       out.extracted.push(...result.kept);
       out.unclear.push(...result.unclear);
       out.dropped_unsupported += result.dropped_unsupported;
+      for (const [part, n] of Object.entries(result.dropped_parts) as [ProfilePart, number][]) out.dropped_parts[part] = (out.dropped_parts[part] ?? 0) + n;
     }
     out.read += read;
     if (read > 0) out.versions.push({ id: ctx.version.id, text_hash: ctx.version.text_hash, title: ctx.doc.title, live: ctx.origin === "live" });
@@ -412,7 +414,7 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   // ---------------------------------------------------------------- the version
   const built = assembleProfile({
     extracted: docs.extracted, unclear: docs.unclear, patterns, analysis: analysis.kept, documents: docs.versions.map((v) => v.title),
-    sections: { read: docs.read, total: docs.total },
+    sections: { read: docs.read, total: docs.total }, dropped: docs.dropped_parts,
   });
   const { error: saveError } = await admin.rpc("grant_profile_save", {
     p: {

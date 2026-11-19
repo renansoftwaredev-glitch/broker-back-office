@@ -4,7 +4,9 @@ import { Collapsible } from "@/components/collapsible";
 import { dayIn, formatCount } from "@/lib/format";
 import { dateWords } from "@/lib/grants/time";
 import type { ProfileItemView, UnclearItemView } from "@/lib/grants/data";
+import { replacedLine } from "@/lib/grants/knowledge/words";
 import { CLAIM_LABELS, PART_LABELS, PROFILE_PARTS } from "@/lib/grants/research/claims";
+import { NOT_CONFIRMED } from "@/lib/grants/research/profile";
 import { NO_LINKS, PATTERN_LINE } from "./award-records";
 import { RemoveStatement } from "./profile-review-form";
 import { SourceLink } from "./source-line";
@@ -46,6 +48,8 @@ function Published({ item, clientId, day }: { item: ProfileItemView; clientId: n
           <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
             {c.page !== null && `Page ${c.page} · `}<SourceLink href={c.url}>{c.title}</SourceLink>{c.retrievedAt && ` · Retrieved ${day(c.retrievedAt)}`}
           </p>
+          {/* Task 28b: a statement from a replaced document is never shown as the current guide's */}
+          {c.replacedBy && <p className="text-sm font-medium text-warning [overflow-wrap:anywhere]">{`${replacedLine(c.replacedBy)}. Check the newer document before relying on this.`}</p>}
         </>
       ) : (
         <p className="text-sm text-warning">No citation: its document no longer holds this quote. Check the official page again.</p>
@@ -76,8 +80,8 @@ function Unclear({ item }: { item: UnclearItemView }) {
 }
 
 // "What the funder published" (spec §8.1, §8.2): the statements by part, in the profile's order of parts, each part with the gating statements
-// the support check did not confirm (fix round 1, I-5), then what the documents read do not say (code's own sentences; scoring criteria in the
-// fixed words of §16.3). `add`: the form for a missed statement.
+// the support check did not confirm (fix round 1, I-5), then what our checks could not confirm (Task 28b) and what the documents read do not
+// say (code's own sentences; scoring criteria in the fixed words of §16.3). `add`: the form for a missed statement.
 export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
   items: readonly ProfileItemView[];
   unclear: readonly UnclearItemView[];
@@ -87,7 +91,9 @@ export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
 }) {
   const day = (iso: string) => dayIn(iso, timeZone);
   const said = items.filter((i) => i.claimType === "official_requirement");
-  const missing = items.filter((i) => i.claimType === "missing_evidence");
+  // Task 28b: a part whose every extracted statement the checks dropped is something the documents may say, so it is listed apart
+  const notConfirmed = items.filter((i) => i.claimType === "missing_evidence" && i.text.startsWith(NOT_CONFIRMED));
+  const missing = items.filter((i) => i.claimType === "missing_evidence" && !i.text.startsWith(NOT_CONFIRMED));
   return (
     <Section id="published" title="What the funder published">
       <p className="text-sm text-muted-foreground">Each statement is in our words, with the funder&apos;s own sentence under it. Check each one against its sentence, and remove any that is wrong.</p>
@@ -112,11 +118,11 @@ export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
           </div>
         );
       })}
-      {missing.length > 0 && (
-        <div className="flex min-w-0 flex-col gap-2 border-t pt-4">
-          <h3 className="text-sm font-semibold">What these documents do not say</h3>
-          <ul aria-label="What these documents do not say" className="flex max-w-[75ch] flex-col gap-1.5 text-sm text-muted-foreground">
-            {missing.map((i) => (
+      {[{ title: "What our checks could not confirm", list: notConfirmed }, { title: "What these documents do not say", list: missing }].map(({ title, list }) => list.length > 0 && (
+        <div key={title} className="flex min-w-0 flex-col gap-2 border-t pt-4">
+          <h3 className="text-sm font-semibold">{title}</h3>
+          <ul aria-label={title} className="flex max-w-[75ch] flex-col gap-1.5 text-sm text-muted-foreground">
+            {list.map((i) => (
               <li key={i.id} className="[overflow-wrap:anywhere]">
                 <span className="font-medium text-foreground">{PART_LABELS[i.part]}:</span>{" "}
                 {i.part === "criterion" && i.text.startsWith("This funder publishes no") ? NO_CRITERIA : i.text}
@@ -124,7 +130,7 @@ export function PublishedSection({ items, unclear, clientId, timeZone, add }: {
             ))}
           </ul>
         </div>
-      )}
+      ))}
       <div className="border-t pt-4">
         <Collapsible title="Add a missed statement" flat>{add}</Collapsible>
       </div>

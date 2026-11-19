@@ -25,7 +25,7 @@ vi.mock("@/lib/grants/research/prompts/infer", async (importOriginal) => {
 });
 
 import type { Json } from "@/lib/database.types";
-import { loadResearchPage } from "@/lib/grants/data";
+import { loadKnowledgeView, loadProfileView, loadResearchPage } from "@/lib/grants/data";
 import { extractSection, queueExtractBatch } from "@/lib/grants/jobs/extract-section";
 import { fetchOfficialDocument } from "@/lib/grants/jobs/fetch-official-document";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
@@ -754,6 +754,27 @@ it("a document an agency added itself, on a public grant, is not read into the s
   expect(page!.sources.find((s) => s.id === itemId)).toMatchObject({ agencyOwn: true });
   expect(page!.sources.find((s) => s.title === "Notice added-guide.html")).toMatchObject({ agencyOwn: false });
   expect(WORDS).toBe(AGENCY_OWN_DOCUMENT);
+});
+
+it("a document a newer one replaced is never shown as current: the Knowledge and Funder research pages say Replaced by <its title>, its statements say so, and no form offers it for a citation (Task 28b)", async () => {
+  const old = (p: Awaited<ReturnType<typeof loadResearchPage>>) => p!.sources.find((s) => s.title === "Notice added-guide.html")!;
+  const before = await loadResearchPage(owner.client, clientId, addedId);
+  expect(old(before)).toMatchObject({ replacedBy: null, citable: "text" });
+  // the seed's way of recording a reissue: the old item names the new one
+  const newer = await itemFor("added-guide-2.html", addedId);
+  superuserExec(`update public.grant_knowledge_items set superseded_by = ${newer} where id = ${old(before).id}`);
+
+  const page = await loadResearchPage(owner.client, clientId, addedId);
+  expect(old(page)).toMatchObject({ replacedBy: "Notice added-guide-2.html", citable: null }); // not offered to the statement or AI rule forms
+  expect(page!.sources.find((s) => s.id === newer)).toMatchObject({ replacedBy: null });
+  const knowledge = await loadKnowledgeView(owner.client, fx.agencyId);
+  expect(knowledge.items.find((i) => i.id === old(page).id)).toMatchObject({ supersededBy: "Notice added-guide-2.html" });
+  expect(knowledge.items.find((i) => i.id === newer)).toMatchObject({ supersededBy: null });
+  // the research built on it: each statement quoting it carries what replaced it
+  const view = await loadProfileView(owner.client, clientId, addedId);
+  const quoting = view.published.filter((i) => i.citation?.title === "Notice added-guide.html");
+  expect(quoting.length).toBeGreaterThan(0);
+  expect(quoting.every((i) => i.citation!.replacedBy === "Notice added-guide-2.html")).toBe(true);
 });
 
 it("no log line holds section text, a quote or model output", () => {

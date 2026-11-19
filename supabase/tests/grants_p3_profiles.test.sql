@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(100);
+select plan(105);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -555,6 +555,47 @@ select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile('pr-loop', 2), 1), 'A reading that rests on itself.')$$,
   'staff remove one analysis of a pair that build on each other');
 select is(pg_temp.positions(pg_temp.profile('pr-loop', 2)), array[0], 'the walk through the cycle ends, and both analyses are hidden');
+reset role;
+
+-- ---------------------------------------------------------------- Task 28b: the one quote rule (T19-c, T22 M-3, T20 M-11)
+
+-- a page of pr-loop whose first plain match of the quote is inside "Ineligible", and that writes 1,500
+insert into grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
+  select 'program', o.id, 'guidance_page', 'PR loop page', 'https://grants.gov/pr-loop/page', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://example.gov'
+  from grant_opportunities o where o.source_id = 'pr-loop';
+insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  select id, encode(sha256(convert_to(source_url, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://example.gov', 'live' from grant_knowledge_items where title = 'PR loop page';
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, i.id, 1, 'Who may apply', 0, char_length(t.body), encode(sha256(convert_to(t.body, 'UTF8')), 'hex'), t.body
+  from grant_knowledge_items i join grant_knowledge_versions v on v.item_id = i.id
+  cross join (values ('Ineligible applicants include for-profit firms in every county. Eligible applicants include for-profit firms in every county of the state. Firms with up to 1,500 employees may apply for this program.')) t (body)
+  where i.title = 'PR loop page';
+update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title = 'PR loop page';
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select isnt(public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Eligible applicants include for-profit firms in every county.', 'section_id', pg_temp.section('PR loop page'),
+    'quote', 'eligible applicants include for-profit firms in every county')), null::bigint,
+  'staff add a statement whose quote a plain search first finds inside "Ineligible"');
+reset role;
+select results_eq($$select i.quote, i.char_start - s.char_start = strpos(s.text, 'Eligible applicants') - 1, i.char_end - i.char_start, i.support
+                    from grant_profile_items i join grant_knowledge_sections s on s.id = i.section_id
+                    where i.profile_id = pg_temp.profile('pr-loop', 2) and i.section_id = pg_temp.section('PR loop page')$$,
+  $$values ('Eligible applicants include for-profit firms in every county'::text, true, 60, 'code'::text)$$,
+  'it stores the matcher''s offset, the whole word, and the document''s own words there, never the hit inside "Ineligible"');
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Firms with 500 employees may apply.', 'section_id', pg_temp.section('PR loop page'), 'quote', '500 employees may apply for this program'))$$,
+  'GR031', null, 'a quote found only as the end of 1,500 raises GR031');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Up to ten for-profit firms in every county may apply.', 'section_id', pg_temp.section('PR loop page'),
+    'quote', 'Eligible applicants include for-profit firms in every county'))$$,
+  '22023', 'Every number and number word in the statement must be written in its quote.', 'a statement saying a number word its quote does not write is refused');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Firms with up to 2,500 employees may apply.', 'section_id', pg_temp.section('PR loop page'),
+    'quote', 'Firms with up to 1,500 employees may apply for this program.'))$$,
+  '22023', 'Every number and number word in the statement must be written in its quote.', 'and so is one saying a number its quote does not write');
 reset role;
 
 -- ---------------------------------------------------------------- supersede, and the audit trail

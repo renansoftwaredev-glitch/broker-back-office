@@ -57,6 +57,16 @@ describe("checkAnalysis", () => {
     expect(kept(analysis({ text: "The funder looks for public bodies.", builds_on: [3, 1] }))).toBe(true);
   });
 
+  // Task 28b (the 27a carry, E10): favor, favour, prefer and preferred are preference words too
+  it.each(["Reviewers favor small firms.", "Reviewers favour small firms.", "Reviewers prefer small firms.", "Small firms are preferred."])(
+    "drops %s when it cites only a pattern, and keeps it with an official requirement cited", (text) => {
+      expect(kept(analysis({ text, builds_on: [3] }))).toBe(false);
+      expect(kept(analysis({ text, builds_on: [1] }))).toBe(true);
+    });
+  it("a longer word holding one is not a preference word", () => {
+    expect(kept(analysis({ text: "Recipients were often small firms, a favorite of rural towns.", builds_on: [3] }))).toBe(true);
+  });
+
   it("drops a number that is in none of the items it cites", () => {
     expect(kept(analysis({ text: "Awards reach $750,000.", builds_on: [2] }))).toBe(false);
     expect(kept(analysis({ text: "Awards reach $500,000.", builds_on: [1] }))).toBe(false); // in item 2, which it does not cite
@@ -146,6 +156,23 @@ describe("publishedMissing", () => {
     expect(whole.find((d) => d.part === "criterion")!.text).toBe("This funder publishes no scoring criteria in the documents read (NOFO 24-580).");
     const built = assembleProfile({ extracted: [ELIGIBILITY], unclear: [], patterns: [], analysis: [], documents: ["NOFO"], sections: { read: 6, total: 8 } });
     expect(built.items.find((d) => d.part === "criterion")!.text).toBe("No scoring criteria found in the sections read so far (6 of 8).");
+  });
+
+  // Task 28b (the 27a carry, E10 P2): a part the model did extract, whose every item the checks dropped, is not called unpublished
+  it("says Could not confirm for a part whose every extracted item the checks dropped, and publishes no only for one the model left empty", () => {
+    const drafts = publishedMissing([ELIGIBILITY], ["NOFO 24-580"], { read: 8, total: 8 }, { criterion: 2 });
+    expect(drafts.find((d) => d.part === "criterion")).toMatchObject({
+      origin: "code", claim_type: "missing_evidence", text: "Could not confirm scoring criteria from the documents read. Check the official documents.",
+    });
+    expect(drafts.find((d) => d.part === "budget_rule")!.text).toBe("This funder publishes no budget rules in the documents read (NOFO 24-580).");
+    // before every section is read too: something was found and could not be confirmed
+    expect(publishedMissing([], ["NOFO 24-580"], { read: 6, total: 8 }, { mission: 1 }).find((d) => d.part === "mission")!.text)
+      .toBe("Could not confirm mission statement from the documents read. Check the official documents.");
+    // a part with an item kept has no missing line, whatever else of it was dropped
+    expect(publishedMissing([ELIGIBILITY], ["NOFO 24-580"], undefined, { eligibility: 3 }).some((d) => d.part === "eligibility")).toBe(false);
+    // assembleProfile passes the section results' counts on
+    const built = assembleProfile({ extracted: [ELIGIBILITY], unclear: [], patterns: [], analysis: [], documents: ["NOFO 24-580"], dropped: { criterion: 1 } });
+    expect(built.items.find((d) => d.part === "criterion")!.text).toBe("Could not confirm scoring criteria from the documents read. Check the official documents.");
   });
 });
 

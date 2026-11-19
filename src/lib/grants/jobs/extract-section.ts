@@ -55,8 +55,9 @@ export type ExtractedItem = {
   support: "code" | "code_model";
 };
 export type UnclearItem = { part: ProfilePart; text: string; quote: string; section_id: number; answer: "no" | "unclear" };
-// withheld: items dropped for an ID number (T19-b M-5); values_cleared: items kept with value null, a number of it not in the quote (T20)
-type Counts = { dropped_unsupported: number; withheld: number; values_cleared: number };
+// withheld: items dropped for an ID number (T19-b M-5); values_cleared: items kept with value null, a number of it not in the quote (T20);
+// dropped_parts: the dropped and withheld items by part (Task 28b), absent from an answer stored before it
+type Counts = { dropped_unsupported: number; withheld: number; values_cleared: number; dropped_parts?: Partial<Record<ProfilePart, number>> };
 export type ExtractOutput = Counts & { items: Omit<ExtractedItem, "support">[] };
 export type SupportOutput = { answers: { index: number; answer: "yes" | "no" | "unclear" }[] };
 /** What the extract key holds: offsets in the section's own text, no section id and no page (they are the reading section's). */
@@ -112,7 +113,13 @@ export function checkedItems(
     }
     kept.push({ part: item.part, text: item.text, quote: item.quote, value, start: item.char_start, end: item.char_end, occurrences: item.occurrences });
   }
-  return { items: kept, dropped_unsupported: checked.dropped_unsupported, withheld, values_cleared: cleared };
+  // every item not kept was dropped or withheld, so a part's count is its items less its kept ones
+  const dropped_parts: Partial<Record<ProfilePart, number>> = {};
+  for (const part of new Set(items.map((i) => i.part))) {
+    const n = items.filter((i) => i.part === part).length - kept.filter((k) => k.part === part).length;
+    if (n > 0) dropped_parts[part] = n;
+  }
+  return { items: kept, dropped_unsupported: checked.dropped_unsupported, withheld, values_cleared: cleared, dropped_parts };
 }
 
 /** A cached answer on the section that reads it: its id, offsets in the version's text, and the page each item starts on. */
@@ -128,7 +135,9 @@ export function placed(cached: CachedExtract, section: { id: number; char_start:
 }
 
 /** What a section keeps: every item that is not decision-gating, and a gating one only on the support check's "yes" (spec §6.1 S5). */
-export function sectionResult(extract: ExtractOutput, support: SupportOutput | null): Counts & { kept: ExtractedItem[]; unclear: UnclearItem[]; dropped_unclear: number } {
+export function sectionResult(extract: ExtractOutput, support: SupportOutput | null): Counts & {
+  kept: ExtractedItem[]; unclear: UnclearItem[]; dropped_unclear: number; dropped_parts: Partial<Record<ProfilePart, number>>;
+} {
   const answers = new Map<number, string>();
   for (const a of support?.answers ?? []) if (!answers.has(a.index)) answers.set(a.index, a.answer);
   const kept: ExtractedItem[] = [];
@@ -139,8 +148,8 @@ export function sectionResult(extract: ExtractOutput, support: SupportOutput | n
     if (answer === "yes") return void kept.push({ ...item, support: "code_model" });
     unclear.push({ part: item.part, text: item.text, quote: item.quote, section_id: item.section_id, answer: answer === "no" ? "no" : "unclear" });
   });
-  const { dropped_unsupported, withheld, values_cleared } = extract;
-  return { kept, unclear, dropped_unsupported, dropped_unclear: unclear.length, withheld, values_cleared };
+  const { dropped_unsupported, withheld, values_cleared, dropped_parts = {} } = extract;
+  return { kept, unclear, dropped_unsupported, dropped_unclear: unclear.length, withheld, values_cleared, dropped_parts };
 }
 
 // ---------------------------------------------------------------- a version as the model reads it

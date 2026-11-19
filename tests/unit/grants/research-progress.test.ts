@@ -10,6 +10,7 @@ vi.mock("@/lib/actions/grant-research", () => ({ removeProfileItem: vi.fn(), sav
 import { PublishedSection } from "@/components/grants/profile-items";
 import { nothingToReport, removedWords, researchState } from "@/components/grants/research-progress";
 import { TestDataNote } from "@/components/grants/test-data-note";
+import type { ProfileItemView } from "@/lib/grants/data";
 
 const draft = { profile: true, approved: false, saved: false, changed: false };
 
@@ -83,4 +84,30 @@ test("research that is not live carries the test data note; live research none",
   expect(markup).toContain('role="note"');
   expect(markup).toContain("This research was built in a test, not from live sources. It is never used for client work.");
   expect(renderToStaticMarkup(createElement(TestDataNote, { dataOrigin: "live", source: "", research: true }))).toBe("");
+});
+
+// Task 28b: a part whose every extracted statement the checks dropped is listed as not confirmed, apart from what the documents do not say;
+// and a statement quoting a replaced document says what replaced it
+test("What the funder published keeps could-not-confirm lines apart from publishes-no lines, and marks a statement from a replaced document", () => {
+  const view = (over: Partial<ProfileItemView>): ProfileItemView => ({
+    id: 1, part: "criterion", claimType: "missing_evidence", origin: "code", text: "", citation: null, stale: false, checkAgain: false, buildsOn: [], confidence: null,
+    m: null, documentId: null, ...over,
+  });
+  const markup = renderToStaticMarkup(createElement(PublishedSection, {
+    clientId: 1, timeZone: "UTC", add: null, unclear: [],
+    items: [
+      view({ id: 1, text: "Could not confirm scoring criteria from the documents read. Check the official documents." }),
+      view({ id: 2, part: "budget_rule", text: "This funder publishes no budget rules in the documents read (NOFO)." }),
+      view({
+        id: 3, part: "eligibility", claimType: "official_requirement", origin: "extract", text: "Small firms may apply.", documentId: 9,
+        citation: { quote: "Small businesses may apply.", page: 2, title: "PAPPG 23-1", url: "https://www.nsf.gov/a.pdf", retrievedAt: "2026-01-05T00:00:00Z", replacedBy: "PAPPG 24-1" },
+      }),
+    ],
+  }));
+  const list = (name: string) => markup.match(new RegExp(`<ul aria-label="${name}"[\\s\\S]*?</ul>`))?.[0] ?? "";
+  expect(list("What our checks could not confirm")).toContain("Could not confirm scoring criteria from the documents read. Check the official documents.");
+  expect(list("What our checks could not confirm")).not.toContain("budget rules");
+  expect(list("What these documents do not say")).toContain("This funder publishes no budget rules");
+  expect(list("What these documents do not say")).not.toContain("Could not confirm");
+  expect(markup).toContain("Replaced by PAPPG 24-1. Check the newer document before relying on this.");
 });

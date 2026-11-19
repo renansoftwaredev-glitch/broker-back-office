@@ -1,12 +1,12 @@
 // Phase 3 Tasks 27a and 27b (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the real
-// code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, freshnessDays, and for E3 and E4
+// code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, isStale, and for E3 and E4
 // normalizeText and split on recorded NOFOs) and gates now. The model bar measures the model's own answers, so it reads "not measured" on
 // hand-written outputs, which would pass it by construction (spec §17.3). A gold file that is not marked as a v1 draft is refused, so no run
 // reads it as reviewed (P3-5). Pure: no database, no model, no network; E3 and E4's NOFO texts are passed in by the caller.
 import { z } from "zod";
 import { type ComputedPattern, PATTERN_MIN_AWARDS, type PatternValue, patternSentence } from "@/lib/grants/awards/patterns";
 import { type CachedItem, checkedItems, type ExtractedItem, placed, sectionResult } from "@/lib/grants/jobs/extract-section";
-import { federalHost, freshnessDays } from "@/lib/grants/knowledge/licence";
+import { federalHost, isStale } from "@/lib/grants/knowledge/licence";
 import {
   bannedWords, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema, numbersOf, numberWordsOf, PREFERENCE_WORDS,
   PROFILE_PARTS, supportAnswerSchema,
@@ -120,13 +120,11 @@ const e5Recorded = z.strictObject({
   ...recordedHeader,
   items: z.array(z.strictObject({ series: z.string(), version_label: z.string(), title: z.string(), doc_type: z.string(), scope: z.string(), effective_date: day.nullable() })),
 });
-const DAY_MS = 86_400_000;
-
 /**
  * The stored version's standing on the check date, from the store's version table: not yet effective before its own effective date;
  * superseded once a later version of its series has taken effect; else current. A version with no recorded effective date was in force
- * before every check date of the set. Then the freshness window (spec §7.3): past `freshnessDays` since retrieval it shows "Check the
- * official page again" (strictly more days, as the profile page counts them).
+ * before every check date of the set. Then the freshness window (spec §7.3): the platform's own isStale, which the profile page runs too,
+ * counted from retrieval (the set records no later re-check) gives "Check the official page again".
  */
 function standing(row: z.infer<typeof e5Recorded>["items"][number], series: readonly z.infer<typeof e5Recorded>["items"][number][], pair: { retrieved_at: string; check_date: string }) {
   const at = pair.check_date;
@@ -134,8 +132,7 @@ function standing(row: z.infer<typeof e5Recorded>["items"][number], series: read
     row.effective_date !== null && row.effective_date > at ? "not_yet_effective"
       : series.some((r) => r !== row && r.effective_date !== null && r.effective_date <= at && (row.effective_date === null || r.effective_date > row.effective_date)) ? "superseded"
         : "current";
-  const days = freshnessDays(row.doc_type, false, row.scope);
-  const checkAgain = days !== null && Date.parse(at) - Date.parse(pair.retrieved_at) > days * DAY_MS;
+  const checkAgain = isStale({ retrievedAt: new Date(pair.retrieved_at), confirmedAt: null, docType: row.doc_type, scope: row.scope }, new Date(at));
   return { status, checkAgain };
 }
 
@@ -262,7 +259,7 @@ function scoreE10(goldIn: unknown, recordedIn: unknown): SetScore {
     const refs = analysisRefs(result.kept, patterns);
     const keptInfer = infer.map((item) => checkAnalysis([item], refs.context).kept.length === 1);
     const analysis = checkAnalysis(infer, refs.context).kept;
-    const { items: rows } = assembleProfile({ extracted: result.kept, unclear: result.unclear, patterns, analysis, documents: [profile.document] });
+    const { items: rows } = assembleProfile({ extracted: result.kept, unclear: result.unclear, patterns, analysis, documents: [profile.document], dropped: result.dropped_parts });
     d.rows += rows.length;
     d.rows_breaking += rows.filter((row) => breaksLabel(row, rows, text)).length;
 

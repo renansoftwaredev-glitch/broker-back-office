@@ -126,7 +126,8 @@ export function bannedWords(text: string): "promise" | "award_wording" | null {
   return AWARD_WORDING.test(text) ? "award_wording" : null;
 }
 
-export const PREFERENCE_WORDS = ["prefers", "favors", "favours", "looks for"] as const;
+// Task 28b (the 27a carry, E10): the plain and past forms too, so "Reviewers favor X" on a pattern alone is dropped
+export const PREFERENCE_WORDS = ["prefers", "prefer", "preferred", "favors", "favor", "favours", "favour", "looks for"] as const;
 export const NUMBER_WORDS = [
   "most", "majority", "half", "few", "several", "many", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
   "twelve", "dozen", "third", "quarter",
@@ -137,8 +138,9 @@ export const numbersOf = (text: string): string[] => unsep(text).match(/\d+(?:\.
 const NUMBER_WORD = new RegExp(`\\b(?:${NUMBER_WORDS.join("|")})\\b`, "i");
 export const hasNumberOrNumberWord = (text: string): boolean => /\d/.test(text) || NUMBER_WORD.test(text);
 
-// ruling T19-b: the spelled-out cardinals NUMBER_WORDS leaves out, so "twenty pages" is checked as "ten pages" is
-const CARDINALS = [
+// ruling T19-b: the spelled-out cardinals NUMBER_WORDS leaves out, so "twenty pages" is checked as "ten pages" is. private.grant_numbers_of
+// holds both lists in this order (quote-rule.test.ts compares them).
+export const CARDINALS = [
   "zero", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty",
   "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
 ];

@@ -15,6 +15,23 @@ describe("checkedItems", () => {
     expect(out).toMatchObject({ items: [], dropped_unsupported: 1, withheld: 0, values_cleared: 0 });
   });
 
+  // Task 28b (the 27a carry): what the checks dropped or withheld, counted by part, so the profile can tell "could not confirm" from "publishes no"
+  it("counts the items it drops or withholds by part, and sectionResult passes the counts on", () => {
+    const out = checkedItems(
+      [
+        item("criterion", "Merit review is scored out of 40 points.", "Merit review is scored out of 40 points by a panel."), // not in the section
+        item("criterion", "The narrative is scored.", "The project narrative must not exceed 99 pages in total."), // not in the section
+        item("submission_rule", "Send the EIN letter.", "Applicants must submit a letter from the county board.", { kind: "attachment", number: null, unit: null, name: "EIN 12-3456789 letter", doc_kind: null }),
+        item("submission_rule", "The project narrative must not exceed 12 pages in total.", "The project narrative must not exceed 12 pages in total."),
+      ],
+      SECTION,
+      null,
+    );
+    expect(out).toMatchObject({ dropped_unsupported: 2, withheld: 1, dropped_parts: { criterion: 2, submission_rule: 1 } });
+    expect(sectionResult(placed(out, { id: 5, char_start: 0 }, [0]), null).dropped_parts).toEqual({ criterion: 2, submission_rule: 1 });
+    expect(checkedItems([], SECTION, null).dropped_parts).toEqual({});
+  });
+
   it("keeps an item with offsets in the section's own text, and its quote in the section's words", () => {
     const quote = "applicants must SUBMIT a letter from the county board.";
     const out = checkedItems([item("application_instruction", "Applicants must submit a letter from the county board.", quote)], SECTION, null);

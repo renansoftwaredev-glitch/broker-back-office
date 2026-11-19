@@ -38,6 +38,12 @@ export const REVOKED_WORDS = {
   tip: "The licence or permission was withdrawn. Its stored text was deleted, and it is no longer searched or used.",
 } as const;
 export const EXPIRED_WORDS = { label: "Licence ended", tip: "Its licence or permission has ended, so it is no longer searched or used." } as const;
+// Task 28b: a document superseded by a newer one is never shown as the current one
+export const REPLACED_WORDS = {
+  label: "Replaced",
+  tip: "A newer document replaced this one. It is kept for history: it is searched only when you ask for older documents, and it cannot be cited for a new statement or AI rule.",
+} as const;
+export const replacedLine = (title: string) => `Replaced by ${title}`;
 
 export const DOC_TYPE_WORDS: Readonly<Record<string, string>> = {
   nofo: "Funding notice (NOFO)",

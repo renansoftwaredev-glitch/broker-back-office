@@ -2,7 +2,7 @@ import { dayIn } from "@/lib/format";
 import type { ResearchSource } from "@/lib/grants/data";
 import { NOT_READ_YET } from "@/lib/grants/jobs/infer-profile";
 import { neverFetched } from "@/lib/grants/knowledge/licence";
-import { AGENCY_OWN_DOCUMENT, checkWords, DOC_TYPE_WORDS, fetchedLead, LICENCE_WORDS, WAITING_WORDS } from "@/lib/grants/knowledge/words";
+import { AGENCY_OWN_DOCUMENT, checkWords, DOC_TYPE_WORDS, fetchedLead, LICENCE_WORDS, REPLACED_WORDS, replacedLine, WAITING_WORDS } from "@/lib/grants/knowledge/words";
 import { SourceLink } from "./source-line";
 import { TermTip } from "./term-tip";
 import { TestDataTag } from "./test-data-note";
@@ -23,12 +23,15 @@ function Source({ s, day, unread }: { s: ResearchSource; day: (iso: string) => s
         </p>
         <span className="flex flex-wrap items-center gap-2">
           {s.dataOrigin !== "live" && <TestDataTag words="Test data: not a real document" />}
-          {/* as the Knowledge page: a document whose licence nobody checked yet shows that, not the licence it was registered with */}
-          {!s.reviewed && s.licenceStatus !== "excluded"
-            ? <TermTip term={WAITING_WORDS.label} tip={WAITING_WORDS.tip} tone="warning" />
-            : licence && <TermTip term={licence.label} tip={licence.tip} tone={OWN.has(s.licenceStatus) ? "success" : "neutral"} />}
+          {/* as the Knowledge page: a replaced document, or one whose licence nobody checked yet, shows that, not the licence it was registered with */}
+          {s.replacedBy
+            ? <TermTip term={REPLACED_WORDS.label} tip={REPLACED_WORDS.tip} tone="warning" />
+            : !s.reviewed && s.licenceStatus !== "excluded"
+              ? <TermTip term={WAITING_WORDS.label} tip={WAITING_WORDS.tip} tone="warning" />
+              : licence && <TermTip term={licence.label} tip={licence.tip} tone={OWN.has(s.licenceStatus) ? "success" : "neutral"} />}
         </span>
       </div>
+      {s.replacedBy && <p className="text-sm font-medium text-warning [overflow-wrap:anywhere]">{replacedLine(s.replacedBy)}</p>}
       <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
         {DOC_TYPE_WORDS[s.docType] ?? "Document"} · Source: <SourceLink href={s.sourceUrl}>{host(s.sourceUrl)}</SourceLink>
       </p>
@@ -55,6 +58,7 @@ function Source({ s, day, unread }: { s: ResearchSource; day: (iso: string) => s
 // (T24-d; fix round 1): once research is built (`readVersionIds`, the versions it read), a document whose current version it has not read says
 // so, the grant's own as well as the funder's. Task 28a (T26 N-4): one whose current version can never be read says "Cannot be read: <reason>"
 // instead, research built or not; fix round 1 (T28a-a I-B): the agency's own document on a grant that is not its own says AGENCY_OWN_DOCUMENT.
+// Task 28b: a document a newer one replaced says "Replaced by <newer title>" and never wears its licence chip as one in force.
 export function SourcesRead({ sources, timeZone, readVersionIds = null }: { sources: readonly ResearchSource[]; timeZone: string; readVersionIds?: readonly number[] | null }) {
   const day = (iso: string) => dayIn(iso, timeZone);
   // a document with a version the research has not read; one never fetched has none, and says Not fetched yet instead

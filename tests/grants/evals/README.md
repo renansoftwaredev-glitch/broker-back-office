@@ -46,7 +46,7 @@ The code bar runs deterministic code and gates now. The model bar measures the m
 | E1 Citations | A claim and its cited span | 75 pairs, 6 sections | Every kept quote is found at its offsets in the stored text, every changed digit is dropped, and every pair's outcome (kept, dropped, withheld) equals gold | At least 95% agreement with gold `supports` on gating items |
 | E3 Requirements | One requirement of a NOFO | 215 requirements, 6 NOFOs from 6 agencies, 260 pairs | 0 wrong values on deadlines, amounts and cost share among the items the code checks keep, 0 clean values lost, every planted error caught, and every pair's outcome (kept, value cleared, dropped, withheld) equals gold | Recall at least 90% |
 | E4 Rubric | One criterion | 75 criteria, 5 NOFOs, 88 pairs | Every weight a quote states comes out exact, no kept criterion has a weight other than gold's, every planted wrong weight is caught, and every outcome equals gold | 0 added requirements |
-| E5 Freshness | A knowledge item at a check date | 25 pairs | 100%: the eval's own model of which version is in force (in `score.ts`) gives gold's status on every pair, the platform's `freshnessDays` windows give gold's check-again on every pair, and the version table's effective dates equal the confirmed facts | none |
+| E5 Freshness | A knowledge item at a check date | 25 pairs | 100%: the eval's own model of which version is in force (in `score.ts`) gives gold's status on every pair, the platform's `isStale` gives gold's check-again on every pair, and the version table's effective dates equal the confirmed facts | none |
 | E10 Fact and inference | A statement of a profile | 100 statements, 4 grants | No assembled row breaks the label checks, every planted break is dropped, and every clean statement is kept | 0 "inference shown as fact" |
 
 Results of this run:
@@ -56,7 +56,7 @@ Results of this run:
 | E1 | 45 kept and all 45 found; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches |
 | E3 | 71 comparisons on kept items, 0 wrong: 43 check a stated value (20 dated deadlines, 20 amounts, 3 cost-share numbers) and 28 check that no value was kept where the quote states none (8 deadlines with no date, 20 cost shares with no number compared). 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
 | E4 | 46 of 46 stated weights exact; 0 wrong; 13 of 13 planted wrong weights caught; 0 outcome mismatches |
-| E5 | The `score.ts` model gives gold's status on 25 of 25; `freshnessDays` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
+| E5 | The `score.ts` model gives gold's status on 25 of 25; `isStale` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
 
 ### E1 Citations
@@ -187,15 +187,15 @@ What gold lists:
 Each pair is a stored version of a rule, retrieved on `retrieved_at` and consulted on `check_date`. The check date is also the due date (NSF, NIH) or the award date (2 CFR) the rule must hold for.
 
 What E5 tests, and what it does not:
-- Only one piece of platform code runs here: `freshnessDays`.
-- Which version is in force on a date is the eval's own model, in `score.ts`. No app code picks a version by its effective date.
-- The Knowledge page shows a guide as superseded only once the seed or staff have set `superseded_by`. Until then it can show a replaced guide as current.
-- `score.ts` restates the profile page's window test (strictly more days than the window), counted from retrieval only. The page also counts from a later successful re-check (`confirmedAt`), which E5 does not model.
+- Only one piece of platform code runs here: `isStale` (spec §7.3), with the windows of `freshnessDays`. The profile page runs the same function (Task 28b).
+- Which version is in force on a date is the eval's own model, in `score.ts`. No app code picks a version by its effective date, and Task 28b decided none should: the app shows each item's current version with its retrieval date, and a superseded item says "Replaced by <newer title>" and is not offered for new citations. A grant's own NOFO names the guide its applications follow, and research reads that NOFO.
+- The Knowledge page shows a guide as superseded only once the seed has set `superseded_by` (no staff writer sets it). Until then it can show a replaced guide as current. The seed should set it only once the newer version is in force: set earlier (the GFA before early 2027, say), the pages would call a guide still in force replaced.
+- `score.ts` passes no `confirmedAt`, since the set records no re-check, so E5 counts from retrieval only. The page also passes a later successful re-check; the unit tests of `isStale` cover that step.
 - A green E5 therefore says the version table and the freshness windows are right. It does not say the app never shows an outdated rule as current.
 
 The two labels:
 - `status`: `not_yet_effective`, `superseded` or `current`, from the eval's model over the version table (`recorded/e5-store.json`).
-- `check_again`: true when the time since retrieval is past the window of `freshnessDays`. The window is 90 days for policy guides, notices and reviewer guidance, and 180 for regulations, and it must be exceeded, so a pair at exactly 90 or 180 days is not past it.
+- `check_again`: true when `isStale` finds the time since retrieval past the window of `freshnessDays`. The window is 90 days for policy guides, notices and reviewer guidance, and 180 for regulations, and it must be exceeded, so a pair at exactly 90 or 180 days is not past it.
 
 The facts were confirmed on 2026-11-19 on these pages:
 - **NSF 23-1** took effect on January 30, 2023, and NSF 24-1 replaced it on May 20, 2024. Source: nsf.gov/policies/pappg, and 24-1's page, which gives a publication date of January 22, 2024.
@@ -323,8 +323,10 @@ These come from E3 and E4. Each is either a committed control that fails the bar
 
 These come from E1 and E10:
 - **"at most" is read as a number word** (E1-013). A claim that the quote supports is dropped. This is conservative, but it loses a correct item.
-- **"favor", without the s, is not a preference word.** "Reviewers favor X" passes the preference rule.
-- **A failed extraction can become a false "publishes no" row.** When the only extract item of a part is dropped, `assembleProfile` writes "This funder publishes no <part> in the documents read" even though the text publishes it. E10's profile P2 does this for scoring criteria.
+
+Fixed in Task 28b, and kept here as the record of what the sets found:
+- "favor", "favour", "prefer" and "preferred" are now preference words, so "Reviewers favor X" built on a pattern alone is dropped.
+- A part whose only extract items the checks dropped now says "Could not confirm <part> from the documents read. Check the official documents.", never "publishes no". E10's profile P2 shows this for scoring criteria.
 
 ## Adding a set
 

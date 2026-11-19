@@ -12,7 +12,7 @@ import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
-import { freshnessDays } from "./knowledge/licence";
+import { isStale } from "./knowledge/licence";
 import { cannotReadReason } from "./knowledge/words";
 import { type AiUseRule, strictest } from "./research/ai-rule";
 import type { ClaimType, ProfilePart } from "./research/claims";
@@ -664,7 +664,7 @@ export type KnowledgeItemView = {
   reviewed: boolean;
   revoked: boolean;
   expired: boolean;
-  supersededBy: string | null; // the replacing item's title
+  supersededBy: string | null; // the replacing item's title (replacedTitle)
   ownerAgencyId: number | null; // null: shared
   retrievedAt: string | null; // the current version's
   lastCheckedAt: string | null;
@@ -674,8 +674,12 @@ export type KnowledgeItemView = {
 
 export const KNOWLEDGE_LIST_MAX = 100;
 
+// Task 28b: what replaced a superseded knowledge item, as "Replaced by <this>" says it; one the caller cannot read is still a newer document
+const replacedTitle = (item: { superseded_by: number | null; replacement: { title: string } | { title: string }[] | null }): string | null =>
+  item.superseded_by === null ? null : (one(item.replacement)?.title ?? "a newer document");
+
 const KNOWLEDGE_COLUMNS =
-  "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_scope, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)";
+  "id, title, version_label, doc_type, scope, publisher, source_url, mirror_url, summary_note, licence_status, licence_scope, licence_expires_on, revoked_at, reviewed_at, owner_agency_id, last_checked_at, last_check_code, data_origin, funder:grant_funders(name), superseded_by, replacement:superseded_by(title), version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at)";
 
 // Spec §16.1: the client's agency's items and the shared ones (fix round 1, M-7: never another agency of the caller's; row-level security
 // as well), those without a licence check first, then the newest reviewed, then the excluded ones (M-9: nobody acts on them), at most
@@ -704,7 +708,7 @@ export async function loadKnowledgeView(supabase: Supabase, agencyId: number, to
     items: found.items.map((i): KnowledgeItemView => ({
       id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, scope: i.scope, funder: one(i.funder)?.name ?? null, publisher: i.publisher,
       sourceUrl: i.source_url, mirrorUrl: i.mirror_url, summaryNote: i.summary_note, licenceStatus: i.licence_status, licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null,
-      revoked: i.revoked_at !== null, expired: i.licence_expires_on !== null && i.licence_expires_on < today, supersededBy: one(i.replacement)?.title ?? null,
+      revoked: i.revoked_at !== null, expired: i.licence_expires_on !== null && i.licence_expires_on < today, supersededBy: replacedTitle(i),
       ownerAgencyId: i.owner_agency_id, retrievedAt: one(i.version)?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code,
       dataOrigin: i.data_origin,
     })),
@@ -788,6 +792,7 @@ export type ResearchSource = {
   currentVersionId: number | null; // Task 26 (T24-d): a funder document whose current version the research has not read shows so
   cannotRead: string | null; // Task 28a (T26 N-4): why its current version can never be read for research (cannotReadReason), or null
   agencyOwn: boolean; // Task 28a fix round 1 (T28a-a I-B): the agency's own document on a grant that is not its own, which shared research never reads
+  replacedBy: string | null; // Task 28b: superseded by a newer item (replacedTitle), so never shown as the current document
 };
 export type AwardRow = {
   id: number;
@@ -808,11 +813,11 @@ export type AwardGroup = { level: "exact" | "program"; total: number; rows: Awar
 export const AWARDS_SHOWN = 20;
 const AWARD_COLUMNS = "id, recipient_name, title, amount_obligated_cents, fiscal_year, recipient_state, recipient_classes, official_url, retrieved_at, data_origin, enriched_from";
 const SOURCE_COLUMNS =
-  "id, owner_agency_id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, current_version_id, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored, text_status)";
+  "id, owner_agency_id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, replacement:superseded_by(title), evidence_label, last_checked_at, last_check_code, data_origin, current_version_id, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored, text_status)";
 type SourceRow = {
   id: number; owner_agency_id: number | null; title: string; version_label: string | null; doc_type: string; scope: string; funder_id: number | null; source_url: string | null; licence_status: string;
   licence_scope: string[] | null; licence_expires_on: string | null; reviewed_at: string | null; revoked_at: string | null; superseded_by: number | null; evidence_label: string; last_checked_at: string | null; last_check_code: string | null;
-  data_origin: string; current_version_id: number | null;
+  data_origin: string; current_version_id: number | null; replacement: { title: string } | { title: string }[] | null;
   version: { retrieved_at: string; text_stored: boolean; text_status: string } | { retrieved_at: string; text_stored: boolean; text_status: string }[] | null;
 };
 // what a rule may cite it for: citableAs, the writer's own rule (fix round 1, M1: never a document whose licence forbids quoting). grantOwner:
@@ -824,6 +829,7 @@ const sourceView = (i: SourceRow, grantOwner: number | null = null, today = new 
     licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
     citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today), currentVersionId: i.current_version_id,
     cannotRead: version ? cannotReadReason(i, version, today) : null, agencyOwn: i.owner_agency_id !== null && i.owner_agency_id !== grantOwner,
+    replacedBy: replacedTitle(i),
   };
 };
 
@@ -894,7 +900,7 @@ export async function loadResearchPage(supabase: Supabase, clientId: number, opp
 
 // ---------------------------------------------------------------- Phase 3 Task 26: the research profile, its review and approval
 
-export type ProfileCitation = { quote: string; page: number | null; title: string; url: string; retrievedAt: string | null };
+export type ProfileCitation = { quote: string; page: number | null; title: string; url: string; retrievedAt: string | null; replacedBy: string | null };
 export type ProfileItemView = {
   id: number;
   part: ProfilePart;
@@ -903,7 +909,7 @@ export type ProfileItemView = {
   text: string;
   citation: ProfileCitation | null; // a published statement's; none when its document's stored text no longer holds the quote
   stale: boolean; // a published statement whose stored text no longer holds its quote (citationHolds)
-  checkAgain: boolean; // its document is past its freshness window (freshnessDays)
+  checkAgain: boolean; // its document is past its freshness window (isStale)
   buildsOn: string[]; // an analysis: the statements it rests on, in their words
   confidence: string | null;
   m: number | null; // a pattern: the award records it was computed over
@@ -916,13 +922,11 @@ export type ProfileView = Awaited<ReturnType<typeof loadProfileView>>;
 const PROFILE_COLUMNS = "id, version, inputs_hash, sections_read, sections_total, dropped_unsupported, as_of, built_at, data_origin, source_version_ids, prompt_versions, unclear_items, pattern_award_ids";
 const REVIEW_COLUMNS = "inputs_hash, removed_item_ids, removed_notes, licence_checked, reviewed_by, reviewed_at, approved_by, approved_at, changed_at";
 const CITED_COLUMNS =
-  "id, char_start, page_from, text, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(id, title, source_url, doc_type, scope, last_checked_at, last_check_code)";
-const DAY_MS = 86_400_000;
+  "id, char_start, page_from, text, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(id, title, source_url, doc_type, scope, last_checked_at, last_check_code, superseded_by, replacement:superseded_by(title))";
 
-// The later of the version's retrieval and a check since that found it unchanged: when the official page last said this.
-const confirmedAt = (retrievedAt: string | null, item: { last_checked_at: string | null; last_check_code: string | null }) =>
-  [retrievedAt, item.last_check_code === "ok" || item.last_check_code === "not_modified" ? item.last_checked_at : null]
-    .filter((d): d is string => d !== null).sort().at(-1) ?? null;
+// A check that found the official page unchanged since its retrieval (isStale counts from the later of the two)
+const confirmedAt = (item: { last_checked_at: string | null; last_check_code: string | null }) =>
+  item.last_checked_at !== null && (item.last_check_code === "ok" || item.last_check_code === "not_modified") ? new Date(item.last_checked_at) : null;
 
 /**
  * The Funder research page's profile (spec §8.2, §8.3, §16.1) as the client's agency sees it (grant_profile_visible_items: its own
@@ -977,13 +981,12 @@ export async function loadProfileView(supabase: Supabase, clientId: number, oppo
       && citationHolds({ text: s.text, char_start: s.char_start }, { quote: i.quote, char_start: i.char_start, char_end: i.char_end });
     // a staff statement quoted from a document whose text is not stored stands on the person's own words (support staff)
     const shown = Boolean(doc && i.quote !== null && (holds || (i.support === "staff" && s?.text == null)));
-    const days = doc ? freshnessDays(doc.doc_type, pursued, doc.scope) : null;
-    const confirmed = doc ? confirmedAt(retrievedAt, doc) : null;
     return {
       id: i.id, part: i.part as ProfilePart, claimType: i.claim_type as ClaimType, origin: i.origin, text: i.text,
-      citation: shown && doc ? { quote: i.quote!, page: i.page, title: doc.title, url: doc.source_url ?? "", retrievedAt } : null,
+      citation: shown && doc ? { quote: i.quote!, page: i.page, title: doc.title, url: doc.source_url ?? "", retrievedAt, replacedBy: replacedTitle(doc) } : null,
       stale: i.claim_type === "official_requirement" && !shown,
-      checkAgain: shown && days !== null && confirmed !== null && now.getTime() - Date.parse(confirmed) > days * DAY_MS,
+      checkAgain: shown && !!doc && retrievedAt !== null
+        && isStale({ retrievedAt: new Date(retrievedAt), confirmedAt: confirmedAt(doc), docType: doc.doc_type, pursued, scope: doc.scope }, now),
       buildsOn: i.builds_on.flatMap((id) => textOf.get(id) ?? []), confidence: i.confidence,
       m: i.claim_type === "historical_pattern" ? i.award_ids.length : null, documentId: doc?.id ?? null,
     };

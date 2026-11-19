@@ -6,11 +6,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { SourcesRead } from "@/components/grants/sources-read";
 import type { ResearchSource } from "@/lib/grants/data";
+import { LICENCE_WORDS } from "@/lib/grants/knowledge/words";
 
-const source = (id: number, title: string, funderLevel: boolean, currentVersionId: number | null, cannotRead: string | null = null, agencyOwn = false): ResearchSource => ({
+const source = (id: number, title: string, funderLevel: boolean, currentVersionId: number | null, cannotRead: string | null = null, agencyOwn = false, replacedBy: string | null = null): ResearchSource => ({
   id, title, versionLabel: null, docType: "notice", funderLevel, sourceUrl: `https://www.grants.gov/${id}.pdf`, licenceStatus: "public_domain_us_gov", licenceScope: null,
-  reviewed: true, retrievedAt: currentVersionId ? "2026-11-03T15:00:00Z" : null, lastCheckedAt: null, lastCheckCode: null, dataOrigin: "live", citable: "text", currentVersionId,
-  cannotRead, agencyOwn,
+  reviewed: true, retrievedAt: currentVersionId ? "2026-11-03T15:00:00Z" : null, lastCheckedAt: null, lastCheckCode: null, dataOrigin: "live", citable: replacedBy ? null : "text", currentVersionId,
+  cannotRead, agencyOwn, replacedBy,
 });
 const html = (readVersionIds: number[] | null) => renderToStaticMarkup(createElement(SourcesRead, {
   sources: [source(1, "Own read", false, 10), source(2, "Own unread", false, 20), source(3, "Own never fetched", false, null), source(4, "Funder unread", true, 40)],
@@ -60,5 +61,22 @@ test("an agency's own document on a public grant says shared research does not r
     expect(item(markup(ids), "Funder agency copy")).toContain(WORDS);
     expect(markup(ids)).not.toContain("Not read for this grant yet");
     expect(markup(ids)).not.toContain("Cannot be read");
+  }
+});
+
+// Task 28b: a document a newer one replaced says so in its row and never wears the chip of a document in force, research built or not
+test("a replaced document says Replaced by its newer title, with the Replaced chip in place of its licence", () => {
+  const markup = (readVersionIds: number[] | null) => renderToStaticMarkup(createElement(SourcesRead, {
+    sources: [source(9, "PAPPG 23-1", true, 90, null, false, "PAPPG 24-1"), source(10, "PAPPG 24-1", true, 100)],
+    timeZone: "UTC",
+    readVersionIds,
+  }));
+  for (const ids of [[90, 100], null]) {
+    const old = item(markup(ids), "PAPPG 23-1");
+    expect(old).toContain("Replaced by PAPPG 24-1");
+    expect(old).toContain(">Replaced<");
+    expect(old).not.toContain(LICENCE_WORDS.public_domain_us_gov!.label);
+    expect(item(markup(ids), "PAPPG 24-1")).not.toContain("Replaced");
+    expect(item(markup(ids), "PAPPG 24-1")).toContain(LICENCE_WORDS.public_domain_us_gov!.label);
   }
 });

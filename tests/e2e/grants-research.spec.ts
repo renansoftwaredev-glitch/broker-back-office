@@ -59,8 +59,9 @@ const ANSWERS = JSON.parse(readFileSync("tests/fixtures/grants/ai/e2e-research-a
   infer: { claim_type: string; part: string; text: string; builds_on: string; confidence: string }[];
   unclear: string[]; // the claims the support check answers unclear (fix round 1, I-5)
 };
-const PARTIAL_CRITERIA = "No scoring criteria found in the sections read so far (6 of 8).";
-const NO_CRITERIA = "This funder publishes no scoring criteria in the documents we read. We do not guess them.";
+const PARTIAL_BUDGET = "Budget rules: No budget rules found in the sections read so far (6 of 8).";
+// Task 28b (the 27a carry): Section E's only criterion was dropped by the checks, so its part is not confirmed, never "publishes no"
+const NOT_CONFIRMED_CRITERIA = "Scoring criteria: Could not confirm scoring criteria from the documents read. Check the official documents.";
 const REMOVED_3 = "3 statements were removed because they could not be traced to a source.";
 const SECTION_FAILED = "Could not read this section. Try again, or add the items by hand.";
 let claude: AnthropicMock;
@@ -565,7 +566,9 @@ test.describe.serial("grant funder research", () => {
       await expect(item).toContainText(/Retrieved \w{3} \d{1,2}, \d{4}/);
     }
     await expect(said.first().locator("blockquote")).toHaveText("“Counties, cities and tribes may apply.”");
-    await expect(published.getByRole("list", { name: "What these documents do not say" })).toContainText(PARTIAL_CRITERIA); // carry 3
+    await expect(published.getByRole("list", { name: "What these documents do not say" })).toContainText(PARTIAL_BUDGET); // carry 3
+    await expect(published.getByRole("list", { name: "What our checks could not confirm" })).toHaveText(NOT_CONFIRMED_CRITERIA);
+    await expect(published.getByRole("list", { name: "What these documents do not say" })).not.toContainText("Scoring criteria");
     // fix round 1 (I-5): the page limit the support check answered unclear on is listed under its part, with its quote, never left blank
     const unclear = published.getByRole("list", { name: "Submission rules" }).getByRole("listitem");
     await expect(unclear).toHaveCount(1);
@@ -613,7 +616,10 @@ test.describe.serial("grant funder research", () => {
     await expect(status).not.toContainText("sections read");
     await expect(status).not.toContainText(SECTION_FAILED);
     await expect(status).toContainText(REMOVED_3); // the analysis was carried forward: its removed item still counts
-    await expect(staff.getByRole("region", { name: "What the funder published" }).getByRole("list", { name: "What these documents do not say" })).toContainText(`Scoring criteria: ${NO_CRITERIA}`);
+    const published = staff.getByRole("region", { name: "What the funder published" });
+    await expect(published.getByRole("list", { name: "What our checks could not confirm" })).toHaveText(NOT_CONFIRMED_CRITERIA);
+    await expect(published.getByRole("list", { name: "What these documents do not say" })).toContainText("The funder's mission: This funder publishes no mission statement in the documents read (");
+    await expect(published.getByRole("list", { name: "What these documents do not say" })).not.toContainText("Scoring criteria");
     await expect(staff.getByRole("region", { name: "Our analysis, not the funder's words" }).getByRole("listitem")).toHaveCount(2);
     await axe(staff);
     await staff.context().close();
@@ -655,6 +661,7 @@ test.describe.serial("grant funder research", () => {
     await expect(criteria.locator("blockquote")).toHaveText("“Applications are scored out of 100 points by a review panel.”");
     await expect(criteria).toContainText("Page 3 · ");
     await expect(published.getByRole("list", { name: "What these documents do not say" })).not.toContainText("Scoring criteria");
+    await expect(published.getByRole("list", { name: "What our checks could not confirm" })).toHaveCount(0); // the part is now confirmed
 
     // the licence tick and Save review, this state's one primary action
     await review.getByRole("checkbox", { name: /^Each source listed is the funder's own official document/ }).check();

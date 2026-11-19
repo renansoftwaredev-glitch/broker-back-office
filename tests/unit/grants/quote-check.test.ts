@@ -2,7 +2,8 @@
 // case are folded; the page is where the quote starts, never the model's word. A bad typed value becomes a free claim. A fact holding an ID
 // number is withheld (spec §4.2.1). Pure: no model.
 import { describe, expect, it } from "vitest";
-import { checkQuotes, literalIn } from "@/lib/grants/extract/quote-check";
+import { checkQuotes, holdsId, literalIn } from "@/lib/grants/extract/quote-check";
+import { verifyQuotes } from "@/lib/grants/research/verify-quotes";
 
 type Proposed = Parameters<typeof checkQuotes>[0][number];
 const fact = (quote: string, over: Partial<Proposed> = {}): Proposed => ({ field_key: null, claim: "A claim.", value: null, quote, confidence: 0.9, ...over });
@@ -129,6 +130,25 @@ describe("F-C1: spaced and dashed ID and card numbers", () => {
   it("keeps a spaced phone number and a year range", () => {
     const plain = [{ page: 1, text: "Call 512 555 0100 for the 2023 2024 report." }];
     expect(checkQuotes([fact("Call 512 555 0100 for the 2023 2024 report")], plain)).toMatchObject({ withheld: 0, unsupported: 0 });
+  });
+});
+
+// Task 28b (the 27b carry): eight or more digits in a row are an ID number, unless they are a dollar amount: after "$", or before "dollars"
+describe("a large dollar amount is not an ID number", () => {
+  it("keeps $10000000 and 10000000 dollars, and still withholds a bare 12345678", () => {
+    expect(["$10000000", "Awards reach $10000000 in total.", "10000000 dollars", "up to 250000000 Dollars a year"].map(holdsId)).toEqual([false, false, false, false]);
+    expect(["12345678", "account 12345678 at the bank", "$ 12345678", "12345678 dollar bills", "a12345678"].map(holdsId)).toEqual([true, true, true, true, true]);
+    // a dollar sign takes the whole run: no 8 digits are left over inside it
+    expect(holdsId("$1234567890123")).toBe(false);
+  });
+
+  it("a fact quoting an amount written without commas is kept, by checkQuotes and by verifyQuotes", () => {
+    const text = "The program awards up to $10000000 in total each year.";
+    const quote = "awards up to $10000000 in total";
+    expect(checkQuotes([fact(quote)], [{ page: 1, text }])).toMatchObject({ withheld: 0, unsupported: 0, kept: [{ quote }] });
+    const out = verifyQuotes([{ text: "Awards reach $10000000.", quote }], { text, char_start: 0, pageStarts: [0] }, { minChars: 30, minWords: 4, maxQuoteWords: null });
+    expect(out).toMatchObject({ withheld: 0, dropped_unsupported: 0 });
+    expect(out.kept).toHaveLength(1);
   });
 });
 
