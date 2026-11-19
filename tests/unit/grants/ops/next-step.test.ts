@@ -112,6 +112,8 @@ describe("opsNextStep", () => {
     const reported = snap({ outcome: award, milestones: [{ ...DUE, id: 2, kind: "report_due" }] });
     expect(opsNextStep(reported, "awarded", "staff")).toMatchObject({ key: "record_closeout", who: "owner_or_admin" });
     expect(opsNextStep(reported, "awarded", "owner")?.who).toBe("you");
+    // T11 M10 (ruling T10-a): only this application's own keep rules start, not every document's
+    expect(opsNextStep(reported, "awarded", "owner")?.why).toContain("keep periods of this application's documents");
   });
 
   it("closed out, declined or withdrawn: nothing is next", () => {
@@ -129,7 +131,16 @@ describe("opsNextStep", () => {
   });
 
   it("every step has plain words and a section of the page", () => {
-    const steps = [snap({ lead: null }), snap({ milestones: [] }), snap({})].map((s) => opsNextStep(s, "drafting", "admin")!);
+    // T11 M15: all ten steps, not three
+    const award = { decision: "awarded" as const, decidedOn: "2029-09-01", amountAwardedCents: 15_000_000 };
+    const cases: [Partial<OpsSnapshot>, Parameters<typeof opsNextStep>[1]][] = [
+      [{ lead: null }, "drafting"], [{ milestones: [] }, "drafting"], [{ checklist: { required: 0, ready: 0, missing: 0, expiring: 0 } }, "drafting"],
+      [{}, "drafting"], [{ currentVersion: { ...approved, status: "registered" } }, "drafting"], [{ currentVersion: approved }, "client_review"],
+      [{ currentVersion: approved }, "ready_to_submit"], [{ currentVersion: approved }, "submitted"], [{ outcome: award }, "awarded"],
+      [{ outcome: award, milestones: [{ ...DUE, kind: "report_due" }] }, "awarded"],
+    ];
+    const steps = cases.map(([over, stage]) => opsNextStep(snap(over), stage, "admin")!);
+    expect(new Set(steps.map((s) => s.key)).size).toBe(10);
     for (const s of steps) {
       expect(s.title).toMatch(/^[A-Z]/);
       expect(s.why.length).toBeGreaterThan(20);

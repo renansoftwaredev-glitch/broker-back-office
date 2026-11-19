@@ -3,11 +3,12 @@
 import { Inbox } from "lucide-react";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
+import { Term } from "@/components/grants/term";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { recordFunderEvent } from "@/lib/actions/grant-submissions";
 import type { FunderEventKind } from "@/lib/grants/ops/contract";
 import { EVENT_WORDS } from "@/lib/grants/ops/words";
-import { idOf, instant, Noticed, type Option, OpsForm, Term, text } from "./ops-form";
+import { idOf, instant, Noticed, type Option, OpsForm, text } from "./ops-form";
 
 // Funder updates (spec §5.6, §9.10): what the funder says after the submission. A follow-up date becomes a task for the lead; a technical
 // rejection sends the application back to ready to submit, so the client can fix it and submit again.

@@ -4,6 +4,7 @@ import { FileCheck } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
+import { Term } from "@/components/grants/term";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { StatusBadge } from "@/components/status-badge";
 import { moveOutsideTrack } from "@/lib/actions/grant-ops";
@@ -13,7 +14,7 @@ import {
 } from "@/lib/actions/grant-versions";
 import type { OpsStepKey, VersionStatus } from "@/lib/grants/ops/contract";
 import { SUBMISSION_LINE } from "@/lib/grants/ops/words";
-import { ActionButton, Disclose, idOf, instant, Noticed, type Option, OpsForm, Term, text } from "./ops-form";
+import { ActionButton, Disclose, idOf, instant, Noticed, type Option, OpsForm, text } from "./ops-form";
 
 // Versions and client approval (spec §5.4, §5.5, §9.5 to §9.8, D5-3, D5-4; rulings T4-b, PF-2, PF-3): the outside track's start (owners and
 // admins), the final file registered as a numbered version with its fingerprint, the agency's approval (owners and admins), and the client's
@@ -45,6 +46,7 @@ export function VersionsSection(p: {
   const current = p.versions.find((v) => v.current) ?? null;
   const inForce = p.approvals.find((a) => a.inForce) ?? null;
   const register = p.primary === "register_version";
+  const writtenNext = p.primary === "get_client_approval" && !p.signing.some((s) => s.signed); // a signed request comes first (T11 M7)
   return (
     <Noticed>
       <p className="text-sm">{SUBMISSION_LINE}</p>
@@ -204,10 +206,10 @@ export function VersionsSection(p: {
       )}
       {p.canWrite && p.canDecide && current && !inForce && (
         <>
-          <Disclose open={p.primary === "get_client_approval"} title="Record a written approval">
+          <Disclose open={writtenNext} title="Record a written approval">
             <OpsForm
               label="Record the client's decision"
-              primary={p.primary === "get_client_approval"}
+              primary={writtenNext}
               fields={[
                 { name: "decision", label: "The client's decision", kind: "select", options: [["approved", "Approved this version"], ["changes_requested", "Asked for changes"]] },
                 { name: "approverContactId", label: "Who decided", kind: "select", options: p.contacts, choose: "Choose a contact" },

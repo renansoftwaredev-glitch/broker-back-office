@@ -34,7 +34,7 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
     db.from("grant_client_approvals").select("id, version_id, decision, revokes_id, approver_name, approver_title, method, evidence_document_id, client_decided_at, client_decided_tz, note, test_data, recorded_by, recorded_at").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
       .order("id").limit(MAX).then((r) => rows(r, "load the client approvals")),
     db.from("grant_approval_requests").select("version_id, signing_request_id").eq("workspace_id", app.workspace_id).eq("application_id", app.id).order("id").limit(MAX).then((r) => rows(r, "load the signing requests")),
-    db.from("grant_submissions").select("id, version_id, submitted_at, submitted_tz, submitted_by_name, channel, confirmation_number, confirmation_document_id, requested_cents, on_time, deadline_at, deadline_tz, supersedes_id, note, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
+    db.from("grant_submissions").select("id, version_id, submitted_at, submitted_tz, submitted_by_name, channel, confirmation_number, confirmation_document_id, requested_cents, on_time, deadline_at, deadline_tz, deadline_day_end, supersedes_id, note, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
       .order("id").limit(MAX).then((r) => rows(r, "load the submissions")),
     db.from("grant_funder_events").select("id, submission_id, kind, occurred_at, occurred_tz, channel, summary, document_id, follow_up_due_at, test_data").eq("workspace_id", app.workspace_id).eq("application_id", app.id)
       .order("id").limit(MAX).then((r) => rows(r, "load the funder updates")),
@@ -75,35 +75,18 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
     return t?.due_at ? [{ ...m, kind: m.kind as MilestoneKind, due_at: t.due_at, done: t.done_at !== null, assignee: t.assignee_user_id }] : [];
   });
 
-  const reachable = new Set([...team.filter((m) => m.role !== "staff").map((m) => m.userId), ...staff.map((s) => s.user_id)]);
-  const leadId = app.lead_user_id && reachable.has(app.lead_user_id) ? app.lead_user_id : null; // T1-a
-  const leadName = leadId ? (team.find((m) => m.userId === leadId)?.email || "A team member") : null;
-
-  const current = versions.find((v) => v.status !== "superseded" && v.status !== "withdrawn") ?? null;
-  const revoked = new Set(approvals.flatMap((a) => (a.decision === "revoked" && a.revokes_id !== null ? [a.revokes_id] : [])));
-  const decisions = current ? approvals.filter((a) => a.version_id === current.id && a.decision !== "revoked" && !revoked.has(a.id)) : [];
-  const inForce = decisions.find((a) => a.decision === "approved") ?? null;
-  const latest = decisions.at(-1) ?? null;
-  // the newest submission and decision: the one nothing supersedes (every later one names the one it replaces)
-  const newest = <T extends { id: number; supersedes_id: number | null }>(list: T[]) => {
-    const replaced = new Set(list.map((x) => x.supersedes_id));
-    return list.filter((x) => !replaced.has(x.id)).at(-1) ?? null;
-  };
-  const submission = newest(submissions);
-  const outcome = newest(outcomes);
+  const { reachable, lead, current, inForce, approval, submission, outcome } = shapeOps({
+    leadUserId: app.lead_user_id, team, staff, versions, approvals, submissions, outcomes,
+  });
 
   const snapshot: OpsSnapshot = {
     applicationId: app.id,
-    lead: leadId ? { userId: leadId, name: leadName! } : null,
+    lead,
     prepTrack: app.prep_track as OpsSnapshot["prepTrack"],
     milestones: milestoneRows.map((m) => ({ id: m.id, kind: m.kind, dueAt: m.due_at, dueTz: m.due_tz, done: m.done, assigneeId: m.assignee })),
     checklist: checklistCounts(itemRows.map((i) => i.row), deadline?.date ?? null, today),
     currentVersion: current && { id: current.id, versionNo: current.version_no, status: current.status as VersionStatus, fingerprint: current.fingerprint },
-    approval: inForce
-      ? { state: "approved", approvalId: inForce.id }
-      : latest?.decision === "changes_requested"
-        ? { state: "changes_requested", approvalId: latest.id }
-        : { state: current?.status === "internal_approved" ? "waiting" : "none", approvalId: null },
+    approval,
     submission: submission && { id: submission.id, submittedAt: submission.submitted_at, onTime: submission.on_time },
     outcome: outcome && { decision: outcome.decision as "awarded", decidedOn: outcome.decided_on, amountAwardedCents: outcome.amount_awarded_cents },
     closedOutOn: closeout?.closed_out_on ?? null,
@@ -116,9 +99,50 @@ export async function loadOps(db: Supabase, applicationId: number, now = new Dat
   };
 }
 
+type Superseding = { id: number; supersedes_id: number | null };
+
+// The pure part of loadOps (review T11 M6, unit-tested): who the lead is (ruling T1-a: the reachable set is the agency's owners and admins
+// plus the workspace's staff, as private.grant_ops_reachable_users), the current version, the client's decision in force on it, and the
+// newest submission and decision (the one nothing supersedes: every later one names the one it replaces).
+export function shapeOps<
+  V extends { id: number; status: string },
+  A extends { id: number; version_id: number; decision: string; revokes_id: number | null },
+  S extends Superseding,
+  O extends Superseding,
+>(p: {
+  leadUserId: string | null;
+  team: { userId: string; role: string; email: string }[];
+  staff: { user_id: string }[];
+  versions: V[]; // newest first
+  approvals: A[]; // oldest first
+  submissions: S[]; // oldest first
+  outcomes: O[]; // oldest first
+}) {
+  const reachable = new Set([...p.team.filter((m) => m.role !== "staff").map((m) => m.userId), ...p.staff.map((s) => s.user_id)]);
+  const leadId = p.leadUserId && reachable.has(p.leadUserId) ? p.leadUserId : null; // T1-a
+  const lead = leadId ? { userId: leadId, name: p.team.find((m) => m.userId === leadId)?.email || "A team member" } : null;
+
+  const current = p.versions.find((v) => v.status !== "superseded" && v.status !== "withdrawn") ?? null;
+  const revoked = new Set(p.approvals.flatMap((a) => (a.decision === "revoked" && a.revokes_id !== null ? [a.revokes_id] : [])));
+  const decisions = current ? p.approvals.filter((a) => a.version_id === current.id && a.decision !== "revoked" && !revoked.has(a.id)) : [];
+  const inForce = decisions.find((a) => a.decision === "approved") ?? null;
+  const latest = decisions.at(-1) ?? null;
+  const approval: OpsSnapshot["approval"] = inForce
+    ? { state: "approved", approvalId: inForce.id }
+    : latest?.decision === "changes_requested"
+      ? { state: "changes_requested", approvalId: latest.id }
+      : { state: current?.status === "internal_approved" ? "waiting" : "none", approvalId: null };
+  const newest = <T extends Superseding>(list: T[]) => {
+    const replaced = new Set(list.map((x) => x.supersedes_id));
+    return list.filter((x) => !replaced.has(x.id)).at(-1) ?? null;
+  };
+  return { reachable, lead, current, inForce, approval, submission: newest(p.submissions), outcome: newest(p.outcomes) };
+}
+
 export type OpsData = NonNullable<Awaited<ReturnType<typeof loadOps>>>;
 
-// Contract C-3: the application's operations under the caller's row-level security; null when the caller does not reach it.
+// Contract C-3: the application's operations under the caller's row-level security; null when the caller does not reach it. The team (for
+// the lead) is read through getClientTeam, from the request's own session and not from `db`, so this needs a request context (review T11 M5).
 export async function getOpsSnapshot(db: Supabase, applicationId: number): Promise<OpsSnapshot | null> {
   return (await loadOps(db, applicationId))?.snapshot ?? null;
 }

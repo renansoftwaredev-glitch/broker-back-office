@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { MilestoneKind } from "@/lib/grants/ops/contract";
 import { MILESTONE_WORDS } from "@/lib/grants/ops/milestones";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, begin, dbFailure, fail, invalid, optionalText, recordId, requiredText, timeZone, type Supabase } from "./common";
+import { attempt, begin, dbFailure, fail, optionalText, recordId, requiredText, timeZone, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant platform Phase 5 (spec §5.1, §5.2, §5.9, §8): the application's lead and its milestones. Owners and admins choose anyone who works on
@@ -60,7 +60,8 @@ export async function addMilestone(input: z.input<typeof milestoneSchema>): Prom
     });
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
     if (error?.code === "P0002") throw fail(NO_PRIMARY_CONTACT);
-    if (error?.code === "22023") throw invalid({ dueTz: "Choose another time zone" }); // the schema refused a bad kind or time already
+    // T2 re-review: the writer raises 22023 for the kind, the time or the zone, so the words name all three (the schema refuses most first)
+    if (error?.code === "22023") throw fail("This milestone's kind, due time or time zone was not accepted. Check all three, then add it again.");
     if (error) throw dbFailure(error, "add the milestone");
     refresh();
     return { ok: true, data: { milestone_id: id } };
@@ -100,6 +101,7 @@ export async function moveOutsideTrack(input: z.input<typeof outsideSchema>): Pr
       p_application_id: data.applicationId, p_to_stage: data.toStage, p_note: data.note,
     });
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
+    // T6 M5: zod counts the note in characters as char_length does, so a note the schema passed is never this 22023: it is the stage
     if (error?.code === "22023") throw fail("This application cannot start the outside track now. Open it again to see its stage.");
     if (error) throw dbFailure(error, "start the outside track");
     refresh();

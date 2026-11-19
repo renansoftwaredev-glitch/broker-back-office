@@ -1,14 +1,13 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
-import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+import { CloseProvider, useCloseCollapsible } from "@/components/collapsible";
 import { FocusedError } from "@/components/focused-error";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import type { ActionResult } from "@/lib/actions/result";
-import { TERMS } from "@/lib/grants/ops/words";
 import { wallClockToIso } from "@/lib/time";
 
 // Grant platform Phase 5 Task 11: the plumbing the application page's operations sections share. A section's notice (role=status) says
@@ -34,43 +33,39 @@ export function Noticed({ children }: { children: ReactNode }) {
   );
 }
 
-// A term with its tooltip (spec §10): the words show on hover and focus, and are the trigger's accessible description.
-export function Term({ term, children }: { term: keyof typeof TERMS; children: ReactNode }) {
-  const id = useId();
-  return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button type="button" aria-describedby={id} className="cursor-help rounded-sm underline decoration-dotted underline-offset-4">
-              {children}
-            </button>
-          }
-        />
-        <TooltipContent>{TERMS[term]}</TooltipContent>
-      </Tooltip>
-      <span id={id} hidden>
-        {TERMS[term]}
-      </span>
-    </>
-  );
-}
-
-// A form that is the next step shows open under its own heading; any other starts closed (Collapsible), so a section keeps one primary
-// action in view.
+// A form that is the next step shows open; any other starts closed, so a section keeps one primary action in view. One <details> either
+// way (T11 M4), so the form inside is never mounted again when an action refreshes the page and the next step changes: a refusal's words
+// stay. Becoming the next step opens it. It closes once saved (as Collapsible's form does), and a form saved while it was the next step
+// closes when it stops being the next step; one that was refused stays open. Looks as Collapsible's flat form.
 export function Disclose({ open, title, children }: { open: boolean; title: string; children: ReactNode }) {
-  if (!open) {
-    return (
-      <Collapsible title={title} flat>
-        {children}
-      </Collapsible>
-    );
-  }
+  const details = useRef<HTMLDetailsElement>(null);
+  const [openAtFirst] = useState(open); // the attribute is rendered once, so React never closes it on a later render
+  const isNext = useRef(open);
+  const closeLater = useRef(false);
+  useEffect(() => {
+    isNext.current = open;
+    if (open && details.current) details.current.open = true;
+    if (!open && closeLater.current && details.current) details.current.open = false;
+    closeLater.current = false;
+  }, [open]);
+  const close = () => {
+    if (isNext.current) {
+      closeLater.current = true;
+      return;
+    }
+    if (details.current) details.current.open = false;
+    details.current?.querySelector("summary")?.focus();
+  };
   return (
-    <div className="flex flex-col gap-2 border-t pt-3">
-      <h3 className="font-medium">{title}</h3>
-      {children}
-    </div>
+    <details ref={details} open={openAtFirst} className="group">
+      <summary className="flex min-h-7 cursor-pointer list-none items-center gap-2 rounded-sm font-medium [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden="true" className="size-4 shrink-0 [details[open]>summary>&]:rotate-90" />
+        {title}
+      </summary>
+      <div className="mt-3">
+        <CloseProvider close={close}>{children}</CloseProvider>
+      </div>
+    </details>
   );
 }
 

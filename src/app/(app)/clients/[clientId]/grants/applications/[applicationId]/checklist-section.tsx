@@ -5,6 +5,7 @@ import { type FormEvent, useId } from "react";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
 import { FocusedError } from "@/components/focused-error";
+import { Term } from "@/components/grants/term";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { acceptChecklistItem, addChecklistItem, askClientForItems, attachChecklistDocument, waiveChecklistItem } from "@/lib/actions/grant-checklist";
 import { PACKAGE_KINDS, type PackageStatus } from "@/lib/grants/ops/checklist";
 import type { OpsStepKey, PackageKind } from "@/lib/grants/ops/contract";
-import { ActionButton, Disclose, idOf, Noticed, type Option, OpsForm, Term, text, useSay } from "./ops-form";
+import { ActionButton, Disclose, idOf, Noticed, type Option, OpsForm, text, useSay } from "./ops-form";
 
 // Documents checklist (spec §5.3, §9.3, §9.4): what the funder asks for, in its words, each item's status, and "Ask the client", which makes
 // one document link for the customer's primary contact (its address is shown once, here). Waiving is for owners and admins.

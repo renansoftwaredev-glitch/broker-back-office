@@ -7,7 +7,8 @@ import { EmptyState } from "@/components/empty-state";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { recordCloseout, recordOutcome } from "@/lib/actions/grant-submissions";
 import type { OpsStepKey } from "@/lib/grants/ops/contract";
-import { Disclose, type Field, idOf, Noticed, type Option, OpsForm, Term, text, type Values } from "./ops-form";
+import { Term } from "@/components/grants/term";
+import { Disclose, type Field, idOf, Noticed, type Option, OpsForm, text, type Values } from "./ops-form";
 import { MilestoneForm, MilestoneList, type MilestoneView } from "./team-dates";
 
 // Outcome and closeout (spec §5.7, §9.11, §9.12, D5-8; ruling T10-a): the funder's decision from its notice (owners and admins correct it), an

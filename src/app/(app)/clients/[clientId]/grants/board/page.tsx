@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { FilterForm } from "@/components/filter-form";
+import { Term } from "@/components/grants/term";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
@@ -20,7 +21,6 @@ import { zonedWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { daysBetween, localDate } from "@/lib/time";
-import { Term } from "../applications/[applicationId]/ops-form";
 import { BoardTabs } from "./board-tabs";
 
 export const metadata = { title: "Applications" };
@@ -127,7 +127,12 @@ export default async function BoardPage({ params, searchParams }: PageProps<"/cl
             <span className="whitespace-nowrap"><Term term="ready">ready</Term>.</span> Open a card to move it on.
           </p>
 
-          {shown.length === 0 ? (
+          {shown.length === 0 && !filtered && open === 0 ? (
+            // T12 M3: every application is withdrawn and the board hides withdrawn ones; no filter is set, so there is none to clear
+            <EmptyState icon={Kanban} title="Every application was withdrawn">
+              Tick Show withdrawn to see them, or start a new one from the <AppLink href={`/clients/${client.id}/grants`}>Grant Finder</AppLink>.
+            </EmptyState>
+          ) : shown.length === 0 ? (
             <EmptyState icon={Kanban} title="No application matches these filters">
               Clear the filters to see every application.
             </EmptyState>

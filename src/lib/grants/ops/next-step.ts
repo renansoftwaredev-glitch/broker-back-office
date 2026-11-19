@@ -56,12 +56,13 @@ const STEPS: Record<OpsStepKey, { title: string; why: string; section: string }>
   },
   record_closeout: {
     title: "Record the closeout",
-    why: "When the funder closes the award, record the final report and closeout dates. They start the keep periods of the documents.",
+    why: "When the funder closes the award, record the final report and closeout dates. They start the keep periods of this application's documents.",
     section: "outcome",
   },
 };
 
 // fix wave (T11 M3): a plan whose every date is already past makes nothing, so "Plan the dates" would never clear
+// Mirrors the database's grant_milestone_plan (which dates it makes): a change to one must change the other.
 export function planAhead(d: NonNullable<OpsSnapshot["deadline"]>, now: Date): boolean {
   const plan = milestonePlan({ closeAt: d.at, closeDate: d.date, closeTz: d.tz, basis: d.at ? "stated" : "unknown", rolling: false, now });
   return Array.isArray(plan) && plan.length > 0;

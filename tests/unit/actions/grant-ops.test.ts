@@ -79,9 +79,10 @@ test("addMilestone and planMilestones: each refusal is said in its words", async
   expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.GR502 });
   fake.fail("rpc.grant_milestone_plan", failure("P0002", "raw"));
   expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: expect.stringContaining("no primary contact") });
-  // review M1: 22023 is never read as "no primary contact" (the schemas refuse a bad kind or time; a zone the database lacks is the zone's fault)
+  // review M1: 22023 is never read as "no primary contact"; T2 re-review: nor as the zone alone (the database raises it for the kind, the
+  // time or the zone), so its words name all three
   fake.fail("rpc.grant_milestone_add", failure("22023", "raw"));
-  expect(await addMilestone(MILESTONE)).toMatchObject({ ok: false, fieldErrors: { dueTz: expect.any(String) } });
+  expect(await addMilestone(MILESTONE)).toEqual({ ok: false, error: "This milestone's kind, due time or time zone was not accepted. Check all three, then add it again." });
   fake.fail("rpc.grant_milestone_plan", failure("42501", "raw"));
   expect(await planMilestones({ applicationId: 5 })).toEqual({ ok: false, error: expect.stringContaining("was not found") });
 });
@@ -98,6 +99,8 @@ test("moveOutsideTrack: a bad id, a target other than drafting and a short note 
   expect(await moveOutsideTrack({ ...OUTSIDE, applicationId: "5" as unknown as number })).toMatchObject({ ok: false, fieldErrors: { applicationId: expect.any(String) } });
   expect(await moveOutsideTrack({ ...OUTSIDE, toStage: "client_review" as never })).toMatchObject({ ok: false, fieldErrors: { toStage: expect.any(String) } });
   expect(await moveOutsideTrack({ ...OUTSIDE, note: "short" })).toMatchObject({ ok: false, fieldErrors: { note: expect.any(String) } });
+  // T6 M5: the database counts characters, not UTF-16 units: five emoji are 10 units and 5 characters
+  expect(await moveOutsideTrack({ ...OUTSIDE, note: "\u{1F600}".repeat(5) })).toMatchObject({ ok: false, fieldErrors: { note: "Use at least 10 characters" } });
   expect(fake.all("rpc.grant_application_outside_move")).toHaveLength(0);
 });
 
@@ -106,6 +109,9 @@ test("moveOutsideTrack: a code is said in its words; a start returns the applica
   expect(await moveOutsideTrack(OUTSIDE)).toEqual({ ok: false, error: CODE_MESSAGES.GR513 });
   fake.fail("rpc.grant_application_outside_move", failure("GR006", "raw"));
   expect(await moveOutsideTrack(OUTSIDE)).toEqual({ ok: false, error: CODE_MESSAGES.GR006 });
+  // T6 M5: with the note's length checked as the database does, its 22023 is the stage
+  fake.fail("rpc.grant_application_outside_move", failure("22023", "raw"));
+  expect(await moveOutsideTrack(OUTSIDE)).toEqual({ ok: false, error: "This application cannot start the outside track now. Open it again to see its stage." });
   fake.ok("rpc.grant_application_outside_move", null);
   expect(await moveOutsideTrack(OUTSIDE)).toEqual({ ok: true, data: { application_id: 5 } });
   expect(fake.all("rpc.grant_application_outside_move").at(-1)?.payload).toEqual({ p_application_id: 5, p_to_stage: "drafting", p_note: OUTSIDE.note });

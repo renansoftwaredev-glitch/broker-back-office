@@ -48,13 +48,18 @@ async function reachable(
 // the stored object of its document, read for its client only, hashed, discarded and its hash recorded. Returns the status after that (a
 // newer version may have superseded it meanwhile: review M4). FILE_NOT_CHECKED when the object cannot be read (missing or unreadable):
 // waiting never fixes that. GR503's words when only recording the hash failed: trying again retries. Logs hold ids and codes only.
-async function fingerprinted(supabase: Supabase, versionId: number): Promise<{ status: VersionStatus; versionNo: number }> {
+// `justBegun`: the version was made in this call, so a failed read of it is GR503's too (review T4 M3: it exists, and Check again retries).
+async function fingerprinted(supabase: Supabase, versionId: number, justBegun = false): Promise<{ status: VersionStatus; versionNo: number }> {
   const read = async () => {
     const { data, error } = await supabase
       .from("grant_application_versions")
       .select("client_id, grant_document_id, status, version_no")
       .eq("id", versionId)
       .maybeSingle();
+    if (error && justBegun) {
+      console.error("grant version: could not read the new version", { versionId, code: error.code });
+      throw fail(CODE_MESSAGES.GR503!);
+    }
     if (error) throw dbFailure(error, "read the version");
     if (!data) throw fail(VERSION_NOT_FOUND);
     return { ...data, status: data.status as VersionStatus };
@@ -132,13 +137,14 @@ export async function registerVersion(input: {
     });
     if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
     if (error?.code === "23503") throw invalid({ grantDocumentId: "Choose one of this customer's grant documents" }); // R1
-    if (error?.code === "55000") throw invalid({ grantDocumentId: "This file has not finished uploading. Upload it again, then register it." });
+    // review T4 M3: 55000 is any file that is not stored, removed as well as unfinished
+    if (error?.code === "55000") throw invalid({ grantDocumentId: "This file is not stored: its upload did not finish, or it was removed. Upload it again, then register it." });
     // the schema checked the source; fix round 1 (M2): from submitted on, versions are history
     if (error?.code === "22023") throw fail("This application was submitted or has ended, so it takes no new version.");
     if (error) throw dbFailure(error, "register the version");
     refresh(); // the version exists from here, checked or not
 
-    const { status, versionNo } = await fingerprinted(supabase, versionId);
+    const { status, versionNo } = await fingerprinted(supabase, versionId, true);
     // review M4: a newer version can supersede this one while it is hashed; it was never registered then
     if (status === "superseded") throw fail(CODE_MESSAGES.GR504!);
     if (status === "withdrawn") throw fail(WITHDRAWN);
@@ -244,7 +250,7 @@ export async function recordClientApproval(input: z.input<typeof recordSchema>):
     });
     if (error?.code === "42501") throw fail(VERSION_NOT_FOUND);
     if (error?.code === "23503") throw invalid({ evidenceDocumentId: "Choose one of this customer's grant documents" }); // R1
-    if (error?.code === "55000") throw invalid({ evidenceDocumentId: "This file has not finished uploading. Upload it again, then attach it." });
+    if (error?.code === "55000") throw invalid({ evidenceDocumentId: "This file is not stored: its upload did not finish, or it was removed. Upload it again, then attach it." });
     if (error?.code === "P0002") throw fail(NO_PRIMARY_CONTACT);
     if (error?.code === "GR506") {
       throw invalid({

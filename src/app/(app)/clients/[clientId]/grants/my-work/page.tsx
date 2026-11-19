@@ -4,6 +4,7 @@ import { AppLink } from "@/components/app-link";
 import { DoneButton } from "@/components/contact-forms";
 import { Section } from "@/components/contact-sections";
 import { EmptyState } from "@/components/empty-state";
+import { Term } from "@/components/grants/term";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
@@ -16,7 +17,6 @@ import { plainText } from "@/lib/grants/search";
 import { zonedWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { Term } from "../applications/[applicationId]/ops-form";
 
 export const metadata = { title: "My grant work" };
 

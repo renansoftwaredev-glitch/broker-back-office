@@ -4,13 +4,14 @@ import { CalendarDays } from "lucide-react";
 import { Collapsible } from "@/components/collapsible";
 import { DoneButton } from "@/components/contact-forms";
 import { EmptyState } from "@/components/empty-state";
+import { Term } from "@/components/grants/term";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { StatusBadge } from "@/components/status-badge";
 import { addMilestone, planMilestones, setApplicationLead } from "@/lib/actions/grant-ops";
 import type { MilestoneKind, OpsStepKey } from "@/lib/grants/ops/contract";
 import { MILESTONE_WORDS } from "@/lib/grants/ops/milestones";
 import { milestoneWords } from "@/lib/grants/ops/words";
-import { ActionButton, Disclose, type Field, instant, Noticed, type Option, OpsForm, Term, text } from "./ops-form";
+import { ActionButton, Disclose, type Field, instant, Noticed, type Option, OpsForm, text } from "./ops-form";
 
 // Team and dates (spec §9.1, §9.2; ruling T1-a): the lead, and the milestones with their due times in their zones. Each milestone is a CRM
 // task, so it is also on the CRM task list and is marked done there or here. Plan the dates counts back from the funder's deadline.

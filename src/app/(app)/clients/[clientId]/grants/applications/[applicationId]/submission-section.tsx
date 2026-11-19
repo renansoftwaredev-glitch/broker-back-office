@@ -6,7 +6,8 @@ import { TestDataTag } from "@/components/grants/test-data-note";
 import { recordSubmission } from "@/lib/actions/grant-submissions";
 import type { OpsStepKey } from "@/lib/grants/ops/contract";
 import { SUBMISSION_LINE } from "@/lib/grants/ops/words";
-import { Disclose, idOf, instant, Noticed, type Option, OpsForm, Term, text } from "./ops-form";
+import { Term } from "@/components/grants/term";
+import { Disclose, idOf, instant, Noticed, type Option, OpsForm, text } from "./ops-form";
 
 // Submission (spec §5.6, §9.9, D5-4): the client submits in the funder's portal; staff record what the receipt shows. Only a version with the
 // client's written approval in force takes one. A corrected submission names the one it replaces (the newest).
