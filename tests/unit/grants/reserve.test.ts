@@ -4,6 +4,7 @@ import { GRANT_RESEARCH_MAX_TOKENS } from "@/lib/ai/step";
 import { spendWords } from "@/components/grants/ai-limit-notice";
 import { unreadDocumentCalls } from "@/lib/grants/jobs/extract-section";
 import { analysisCall } from "@/lib/grants/jobs/infer-profile";
+import { inferInput } from "@/lib/grants/research/prompts/infer";
 import { batchReserve, capAllows, runReserve, worstCaseMicrocents } from "@/lib/grants/research/reserve";
 
 const CENT = 1_000_000; // microcents
@@ -54,10 +55,10 @@ describe("runReserve", () => {
   });
   it("is zero, and the words say it uses none, only when every call of the run is cached, the analysis included", () => {
     expect(runReserve(none, models)).toBe(0);
-    expect(spendWords("owner", 0)).toBe("Everything this reads is read already, so it uses none of this month's AI allowance. Continue?");
+    expect(spendWords("owner", 0)).toBe("Nothing new to read in the documents as we last stored them. If the funder has changed a document, reading it uses part of this month's allowance.");
     const analysisOnly = runReserve({ ...none, infer: [analysisCall(8)] }, models);
     expect(analysisOnly).toBeGreaterThan(0);
-    expect(spendWords("owner", Math.ceil(analysisOnly / CENT))).toMatch(/^This may use up to \$\d+\.\d\d of this month's AI allowance\. Continue\?$/);
+    expect(spendWords("owner", Math.ceil(analysisOnly / CENT))).toMatch(/^Up to \$\d+\.\d\d to read the documents as we last stored them\. /);
   });
   it("counts a document not read yet as a whole document at the official limit, each section with its support check", () => {
     const unread = unreadDocumentCalls();
@@ -67,6 +68,9 @@ describe("runReserve", () => {
   });
   it("sizes the analysis call by the statements every section can give, so more sections never cost less", () => {
     expect(analysisCall(8).maxTokens).toBe(GRANT_RESEARCH_MAX_TOKENS.grant_infer);
+    // fix round 2 (N-2): room for 15 pattern lines (7 recipient classes, the amount range, 5 states, fiscal years, repeat recipients)
+    expect(analysisCall(0).inputChars).toBe(inferInput([], []).length + 15 * 640);
+    expect(analysisCall(1).inputChars - analysisCall(0).inputChars).toBe(60 * 640); // 60 statements of 640 characters a section
     expect(analysisCall(9).inputChars).toBeGreaterThan(analysisCall(8).inputChars);
   });
 });

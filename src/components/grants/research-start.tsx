@@ -75,7 +75,7 @@ export function ResearchStart({ clientId, opportunityId, role, reserveCents, pri
               ? "We compute the award patterns again over every award record linked now, and write the analysis again. The new version needs a review and approval."
               : "We fetch this grant's official documents and the public award records of its Assistance Listings. Reading the documents uses AI, a batch of sections at a time."}
           </p>
-          <p className="font-medium">{spendWords(role, reserveCents)}</p>
+          <p className="font-medium">{spendWords(role, reserveCents, refresh)}</p>
         </div>
         <div className="mt-2">
           <FormError id={`${key}-error`} message={error} />

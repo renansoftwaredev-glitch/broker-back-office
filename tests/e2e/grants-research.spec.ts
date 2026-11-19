@@ -257,7 +257,7 @@ test.describe.serial("grant funder research", () => {
     // carry 6: an owner's yes is asked with the most the next batch may cost, in dollars; Cancel queues nothing
     await page.getByRole("button", { name: "Research this funder" }).click();
     const dialog = page.getByRole("dialog", { name: "Research this funder?" });
-    await expect(dialog).toContainText(/This may use up to \$\d[\d,]*\.\d\d of this month's AI allowance\. Continue\?/);
+    await expect(dialog).toContainText(/Up to \$\d[\d,]*\.\d\d to read the documents as we last stored them\. If the funder has changed a document, reading the new version costs more\. The monthly limit is checked before every step\./);
     await axe(page);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();

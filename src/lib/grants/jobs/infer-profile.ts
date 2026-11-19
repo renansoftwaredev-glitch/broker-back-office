@@ -244,7 +244,7 @@ async function analysisDropped(admin: Admin, opportunityId: number, promptVersio
 export function analysisCall(sections: number): CallSize {
   const ITEM_LINE_MAX = 640; // "[item N] <part>: " and a statement's 600 characters
   const EXTRACT_ITEMS_MAX = 60; // extractAnswerSchema's items
-  const PATTERN_LINES = 10;
+  const PATTERN_LINES = 15; // computePatterns' most: 7 recipient classes, the amount range, 5 states, fiscal years, repeat recipients
   return {
     systemChars: INFER.SYSTEM.length, inputChars: INFER.inferInput([], []).length + (sections * EXTRACT_ITEMS_MAX + PATTERN_LINES) * ITEM_LINE_MAX,
     maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_infer,

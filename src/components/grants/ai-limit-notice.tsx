@@ -21,12 +21,14 @@ export function aiLimitWords(role: "owner" | "admin" | "staff", reserveCents: nu
 export const reserveCents = (microcents: number): number => Math.ceil(microcents / 1_000_000);
 
 // Task 26 carry 6 (spec §6.7, §15.1): the yes asked before research spends. Owners and admins read the worst-case reserve (null: not
-// computed); staff read no figure.
-export function spendWords(role: "owner" | "admin" | "staff", reserve: number | null): string {
+// computed); staff read no figure. Fix round 2 (ruling T26-c): the figure covers the documents as stored, and says so; a document the funder
+// changed since is fetched and read again, so the words never promise zero. `refresh`: Refresh analysis reads no document, one call at its most.
+export function spendWords(role: "owner" | "admin" | "staff", reserve: number | null, refresh = false): string {
   if (role === "staff" || reserve === null) return "This will use part of this month's AI allowance. Continue?";
+  if (refresh) return `This may use up to ${formatMoney(reserve)} of this month's AI allowance. Continue?`;
   return reserve === 0
-    ? "Everything this reads is read already, so it uses none of this month's AI allowance. Continue?"
-    : `This may use up to ${formatMoney(reserve)} of this month's AI allowance. Continue?`;
+    ? "Nothing new to read in the documents as we last stored them. If the funder has changed a document, reading it uses part of this month's allowance."
+    : `Up to ${formatMoney(reserve)} to read the documents as we last stored them. If the funder has changed a document, reading the new version costs more. The monthly limit is checked before every step.`;
 }
 
 // Task 26 carry 7 (spec §6.7, §16.2): research that stopped at the monthly AI limit, on the Funder research page. Nothing restarts on its
