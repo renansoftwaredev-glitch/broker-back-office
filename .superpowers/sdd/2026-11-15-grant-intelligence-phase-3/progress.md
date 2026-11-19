@@ -563,3 +563,44 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 25 fix round 2: ecd4c590. drafted_rules pgTAP 59/59 (RED 4/59 first); full test:db 280 files, 14,816 tests PASS; integration grants 146/146; unit 11,839/11,841 (2 P5 baselines); typecheck and lint clean. Parity proven by a temporary drift, since restored.
   - Controller re-review: 2520 line 52 drafts when the research is live or the grant is not live, which is T25-b's N-1. N-2 resets only approved rules; rejected and pending ones get the note. The N-4 text is exact. The same definer, `search_path ''`, revokes and grants. Addressed.
 - Task 25: complete (9f4008a7, bdbbba51, ecd4c590)
+- Ruling T26-a: Task 26 is split.
+  - Task 26 is the research page: states, review, approval and its e2e, carries 1-13 (task-26-carries.md).
+  - Task 26b is the requirement review side of drafted rules: data.ts:390 and :423, approve and reject controls, the Review page total equal to the sidebar badge, the duplicate guard at grant-reviews.ts:111, the spec §15.2 notice when a research review waits, and the end-to-end e2e from research approval to deciding drafted rules to approving the requirement review.
+  - Why: one review surface each, and the shared file data.ts is touched by one task after the other.
+- Task 26: BASE d137409c.
+- Task 26 implementer: 0933290a (DONE_WITH_CONCERNS).
+  - Tests: research e2e 14/14 (RED first); unit 11,850/11,852 (2 P5 baselines); test:db 280 files, 14,816 tests PASS; integration grants 146/147 (documents.test.ts timed out with unit runs beside it, and passes alone 6/6); typecheck and lint clean; the impeccable detector is clean.
+  - Concerns:
+    - drafted rules are checked in SQL only (26b);
+    - a grant document added any way other than the grant record counts in "N of M" but is never read;
+    - the page reads the research cache and runs with the service role, after the member's session has read the client and grant (new src/lib/grants/progress.ts, in the guard test);
+    - a concurrent removal can be lost on save review;
+    - unclear items are not shown.
+  - Environment: e2e mock ports were moved by environment variable, because another worktree held 4688. A fixture agency left by its own integration run was deleted.
+- Task 26 review (opus): spec ❌; quality needs fixes. 6 Important, 10 Minor (task-26-review.md). The progress reads are safe: no member reaches another agency's, client's or private grant's data, and staff see no dollar figure. The e2e mocks are valid.
+- Ruling T26-b: fix round 1 takes the following.
+  - I-1: name the service-role client `admin` in progress.ts and pin each use in the guard test.
+  - I-2: "No research yet." never replaces the Research status section. The paused notice and the "Could not read…" lines show whenever they apply.
+  - I-3: the reserve figure is the worst case of the whole run: every batch not yet cached plus the final analysis call. "Uses none of this month's allowance" shows only when the whole run is cached.
+  - I-4: "Refresh analysis" is offered only when the grant's linked award set differs from the award ids behind the current patterns; `retrieved_at` alone never triggers it.
+  - I-5: staff see the unclear gating items (part, text, quote, and "Not confirmed by the support check"). A gating part with only unclear items shows that, not a blank.
+  - I-6: simulated research shows the TestDataNote.
+  - The grant's own documents also show "Not read for this grant yet" when unread.
+  - Why: wrong money words, hidden notices and a paid nudge mislead a non-expert operator.
+- Carry to Task 28a:
+  - registerDocuments queues batch 0 for every readable version of the grant's documents, including those added outside the grant record (concern 2);
+  - the Save review race, fixed in SQL by merging removals at save;
+  - the 10 Minors, triaged there.
+- Task 26 fix round 1: 323e3d96 (DONE). Research e2e 14/14; test:db 280 files, 14,816 tests PASS; unit 11,862/11,864 (2 P5 baselines); integration grants 147/147; typecheck and lint clean. Unit RED first; e2e assertions written with the code. Carry to 28a: store-only documents also show "Not read for this grant yet".
+- Task 26 re-review (opus): I-1 to I-6 addressed. Open: R-1 (Important), Minors N-1 to N-6. The extra rule (offer a refresh once at least 3 awards are linked and there are no patterns) is accepted, because it marks a real change.
+- Ruling T26-c (R-1, honest words over a bigger estimate):
+  - The dialog's figure says what it covers: "Up to $X to read the documents as we last stored them. If the funder has changed a document, reading the new version costs more. The monthly limit is checked before every step."
+  - "Uses none of this month's AI allowance" is replaced by "Nothing new to read in the documents as we last stored them. If the funder has changed a document, reading it uses part of this month's allowance."
+  - Staff words are unchanged (no figure).
+  - Also N-2: the analysis bound allows 15 pattern lines.
+  - Why: the per-call cap still bounds spend (T23-a); the words must not promise zero.
+- Carry to Task 28a: N-1 (repeated refresh offers when awards yield no pattern), N-4 (unreadable current versions show "Not read" forever: store-only, no text, too large), N-5 (an unclear item shows its section's first page), N-6 (retries left out of the figure, and the words now say so), N-3 (double cache reads).
+- Carry to Tasks 33 and 34: the test-data note says "It is never used for client work". The strategy and recommendation steps must refuse, or cap, research that is not live, or the note changes.
+- Task 26 fix round 2: 0ab4d3b5. RED 3 first; unit 21/21 on the touched files; research e2e 14/14 alone; full unit 11,862/11,864 (2 P5 baselines); typecheck and lint clean.
+  - Controller re-review: the words match T26-c exactly, and the bound is 15. The Refresh analysis dialog keeps "This may use up to $X…", which is correct, because a refresh reads no document and its worst case is known. Addressed.
+- Task 26: complete (0933290a, 323e3d96, 0ab4d3b5)
