@@ -446,6 +446,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR516: "Some required documents are not ready. Add a note saying why it can go ahead anyway.",
   GR517: "A closeout needs the award recorded first.",
   GR518: "Approve this version inside the agency first.",
+  GR519: "The follow-up date is before the client submitted the application. Choose a date after the submission.", // stage 2 (T9 M3)
 };
 
 // Plain messages only: the database error text is never passed on to the user.

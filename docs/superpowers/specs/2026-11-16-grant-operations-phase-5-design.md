@@ -350,6 +350,7 @@ Read functions (invoker, RLS decides): `grant_ops_board(client_id)`, `grant_ops_
 | GR516 | "Some required documents are not ready. Add a note saying why it can go ahead anyway." |
 | GR517 | "A closeout needs the award recorded first." |
 | GR518 | "Approve this version inside the agency first." |
+| GR519 | "The follow-up date is before the client submitted the application. Choose a date after the submission." (stage 2, T9 M3) |
 
 Existing codes reused: GR004 (owners and admins only), GR005 (not assigned), GR006 (grant closed), GR008 (test data only from seed scripts), GR014 (workspace archived), 42501 (no reach).
 

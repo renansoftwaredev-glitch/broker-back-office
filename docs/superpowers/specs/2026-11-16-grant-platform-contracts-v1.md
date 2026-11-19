@@ -77,11 +77,13 @@ export type OpsSnapshot = {
   checklist: { required: number; ready: number; missing: number; expiring: number };
   currentVersion: { id: number; versionNo: number; status: VersionStatus; fingerprint: string | null } | null;
   approval: { state: "none" | "waiting" | "approved" | "changes_requested"; approvalId: number | null };
-  submission: { id: number; submittedAt: string; onTime: boolean | null } | null;
+  submission: { id: number; submittedAt: string; onTime: boolean | null } | null; // onTime: a deadline day with no time ends at 23:59:59 that day in its zone (ruling D-1); null only with no deadline date
   outcome: { decision: "awarded" | "declined" | "withdrawn"; decidedOn: string; amountAwardedCents: number | null } | null;
   closedOutOn: string | null;
   testData: boolean;
-  deadline: { at: string | null; date: string; tz: string } | null; // v1.1: the funder's deadline (private.grant_ops_deadline); null when none
+  // v1.1: the funder's deadline (private.grant_ops_deadline). at: the instant, null when the time is not stated; date: its day (YYYY-MM-DD)
+  // in its zone; tz: the zone, America/New_York when the record names none. null when the grant states no date (rolling or none).
+  deadline: { at: string | null; date: string; tz: string } | null;
 };
 
 export type OpsStep = {
@@ -93,9 +95,12 @@ export type OpsStep = {
   blockedBy: string | null;
 };
 
-getOpsSnapshot(db: Supabase, applicationId: number): Promise<OpsSnapshot | null>  // RLS of the caller; null when unreachable
+getOpsSnapshot(db: Supabase, applicationId: number): Promise<OpsSnapshot | null>  // RLS of the caller; null when unreachable. Needs a request
+                                                                                    // context: the lead's team is read from the request's session
 opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff", now?: Date): OpsStep | null  // pure given now (default: the current time)
 ```
+
+Request context: `getOpsSnapshot` reads the rows through `db`, but the lead's name and reach come from the client's team, read from the signed-in request's own session (`getClientTeam`). It works only inside a request (a page, a server action or a route handler). A consumer outside one, such as a cron job, a script or a service-role `db`, needs a different path, which this version does not offer.
 
 Guarantee: adding a field is minor; removing or renaming one is major. Phase 3's `guideFor()` can append `opsNextStep()` after the strategy steps in a bridge task (C-4).
 
@@ -185,5 +190,7 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 
 ## Change log
 - 1.1 (2026-11-17): Phase 4's R-a (it also owns client_review → drafting on the platform track) and R-b (it never writes `prep_track`); Phase 4 never touches `ready_to_submit`; C-2's register call moves to Phase 5's bridge and a Phase 4 release counts as the internal approval; Phase 4 ports. Additive, so a minor version.
-- C-3 1.1 (2026-11-18, Phase 5 Task 11): `OpsSnapshot.deadline` added, so `opsNextStep` plans dates only when the grant has a deadline (a rolling grant goes on to the checklist). Additive, so a minor version.
-- C-3 1.1, Task 15 note (2026-11-18): `opsNextStep` takes an optional `now`, so "Plan the dates" is not offered when every planned date is already past. A call with three arguments is unchanged and no field changed, so the version stays 1.1.
+- Document 1.1, C-3 1.1 (2026-11-18, Phase 5 Task 11): `OpsSnapshot.deadline` added, so `opsNextStep` plans dates only when the grant has a deadline (a rolling grant goes on to the checklist). Additive, so a minor version.
+- Document 1.1, C-3 1.1, Task 15 note (2026-11-18): `opsNextStep` takes an optional `now`, so "Plan the dates" is not offered when every planned date is already past. A call with three arguments is unchanged and no field changed, so the version stays 1.1.
+- Document 1.1, C-3 1.1, stage 2 note (2026-11-19): C-3 says `getOpsSnapshot` needs a request context, and its `deadline` comment says what `at` and `tz` hold. Words only, no field changed, so the version stays 1.1.
+- Document 1.1, C-3 1.1, stage 2 rules (2026-11-19): `submission.onTime` is now true or false for a deadline with a day and no time, which counts to 23:59:59 that day in its zone (ruling D-1); null means the grant had no deadline date. Phase 5 error code GR519 (a funder update's follow-up date before the submission) is added under C-9. No field changed, so the version stays 1.1.

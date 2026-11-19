@@ -18,7 +18,7 @@ import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
-import { Term } from "../applications/[applicationId]/ops-form";
+import { Term } from "@/components/grants/term";
 
 export const metadata = { title: "Grant analytics" };
 
@@ -195,7 +195,7 @@ export default async function GrantAnalyticsPage({ params, searchParams }: PageP
           items={[
             [<Term key="t" term="onTime">On time</Term>, compliance.on_time],
             [<Term key="t" term="late">Late</Term>, compliance.late],
-            [<Term key="t" term="deadlineUnknown">Deadline time unknown</Term>, compliance.deadline_unknown],
+            [<Term key="t" term="deadlineUnknown">No deadline date</Term>, compliance.deadline_unknown],
           ]}
         />
         <h3 className="text-sm font-semibold">

@@ -24,10 +24,11 @@ test("Task 13's codes say exactly what global-constraints.md says", () => {
   expect(CODE_MESSAGES.GR013).toBe("This grant changed after the review was saved. Save the review again before approving it.");
 });
 
-// Phase 5 (C-9): every code GR501 to GR518 has words, and the ones Task 1 raises say exactly what spec §5.10 says
+// Phase 5 (C-9): every code GR501 to GR519 has words, and the ones Task 1 raises say exactly what spec §5.10 says
 test("Phase 5's codes have words", () => {
-  for (let n = 501; n <= 518; n++) expect(CODE_MESSAGES[`GR${n}`], `GR${n}`).toMatch(/^[A-Z].+\.$/);
+  for (let n = 501; n <= 519; n++) expect(CODE_MESSAGES[`GR${n}`], `GR${n}`).toMatch(/^[A-Z].+\.$/);
   expect(CODE_MESSAGES.GR501).toBe("Choose a person who works on this customer's grants.");
   expect(CODE_MESSAGES.GR512).toBe("This application is being prepared outside the platform, so the strategy steps do not apply.");
   expect(CODE_MESSAGES.GR518).toBe("Approve this version inside the agency first.");
+  expect(CODE_MESSAGES.GR519).toBe("The follow-up date is before the client submitted the application. Choose a date after the submission.");
 });

@@ -106,6 +106,11 @@ test("recordSubmission: each refusal is said in its words, by its code", async (
   expect(await recordSubmission(SUBMISSION)).toMatchObject({ ok: false, fieldErrors: { supersedesId: expect.stringContaining("newest") } });
   fake.fail("rpc.grant_submission_record", failure("22023"));
   expect(await recordSubmission(SUBMISSION)).toEqual({ ok: false, error: expect.stringContaining("ready to submit") });
+  // stage 2 (T9 M4): a withdrawn version is told so, not given the stage words
+  fake.okOnce("grant_application_versions.select", { client_id: 7 });
+  fake.okOnce("grant_application_versions.select", { status: "withdrawn" });
+  fake.fail("rpc.grant_submission_record", failure("22023"));
+  expect(await recordSubmission(SUBMISSION)).toEqual({ ok: false, error: expect.stringContaining("This version was withdrawn") });
 });
 
 test("recordSubmission: a version this person cannot read is not found, and nothing is written", async () => {
@@ -188,6 +193,8 @@ test("recordFunderEvent: each refusal is said in its words, by its code", async 
   expect(await recordFunderEvent(EVENT)).toEqual({ ok: false, error: expect.stringContaining("no primary contact") });
   fake.fail("rpc.grant_funder_event_record", failure("22023"));
   expect(await recordFunderEvent(EVENT)).toEqual({ ok: false, error: expect.stringContaining("newest submission") });
+  fake.fail("rpc.grant_funder_event_record", failure("GR519")); // stage 2 (T9 M3)
+  expect(await recordFunderEvent(EVENT)).toMatchObject({ ok: false, fieldErrors: { followUpDueAt: CODE_MESSAGES.GR519 } });
 });
 
 const AWARD = {

@@ -28,6 +28,8 @@ const NOT_REJECTABLE =
 // P0002 from a follow-up date: its task goes on the workspace's primary contact (as the milestones)
 const NO_PRIMARY_CONTACT = "This customer has no primary contact, and the follow-up task goes on that contact. Choose one on the customer's workspace first.";
 const NOT_STORED = "This file has not finished uploading. Upload it again, then attach it.";
+// stage 2 (T9 M4): a withdrawn version is told so, not given the stage words
+const VERSION_WITHDRAWN = "This version was withdrawn. Upload the final file again as a new version, then record the submission on it.";
 
 // The version, submission or application through row-level security, with the grant desk on its client's plan.
 async function reachable(
@@ -40,6 +42,13 @@ async function reachable(
   if (error) throw dbFailure(error, "read the grant application");
   if (!data) throw fail(notFound);
   await requireModule(data.client_id, "grant_desk");
+}
+
+// The version's status, read only to choose the words of a 22023 refusal.
+async function versionStatus(supabase: Supabase, id: number): Promise<string | null> {
+  const { data, error } = await supabase.from("grant_application_versions").select("status").eq("id", id).maybeSingle();
+  if (error) throw dbFailure(error, "read the version");
+  return data?.status ?? null;
 }
 
 const submissionSchema = z
@@ -89,7 +98,7 @@ export async function recordSubmission(input: z.input<typeof submissionSchema>):
     if (error?.code === "55000") throw invalid({ confirmationDocumentId: NOT_STORED });
     if (error?.code === "P0002") throw invalid({ supersedesId: "Choose the newest submission of this application to replace" });
     // the schema checked the input: what is left is the version withdrawn or the application's stage
-    if (error?.code === "22023") throw fail(NOT_READY);
+    if (error?.code === "22023") throw fail((await versionStatus(supabase, data.versionId)) === "withdrawn" ? VERSION_WITHDRAWN : NOT_READY);
     if (error) throw dbFailure(error, "record the submission");
     refresh();
     return { ok: true, data: { submissionId } };
@@ -113,7 +122,7 @@ const eventSchema = z.object({
 
 // Records a funder update on a submission (spec §9.10). A follow-up date makes a follow-up task for the lead, who is told; a technical
 // rejection of the newest submission sends the application back to ready to submit so the client can fix it and submit again. GR014:
-// archived; CR020: a sensitive number in the summary.
+// archived; CR020: a sensitive number in the summary; GR519: a follow-up date before the submission, said on the field.
 export async function recordFunderEvent(input: z.input<typeof eventSchema>): Promise<ActionResult<{ eventId: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(eventSchema, input);
@@ -134,6 +143,7 @@ export async function recordFunderEvent(input: z.input<typeof eventSchema>): Pro
     if (error?.code === "23503") throw invalid({ documentId: "Choose one of this customer's grant documents" }); // R1
     if (error?.code === "55000") throw invalid({ documentId: NOT_STORED });
     if (error?.code === "P0002") throw fail(NO_PRIMARY_CONTACT);
+    if (error?.code === "GR519") throw invalid({ followUpDueAt: CODE_MESSAGES.GR519! });
     if (error?.code === "22023") throw fail(NOT_REJECTABLE); // the schema checked the input
     if (error) throw dbFailure(error, "record the funder update");
     refresh();

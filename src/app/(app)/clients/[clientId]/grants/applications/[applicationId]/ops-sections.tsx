@@ -111,8 +111,9 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
   const outcomeIds = new Set(data.outcomes.map((o) => o.supersedes_id));
   const submissionIds = new Set(data.submissions.map((x) => x.supersedes_id));
   const closeout = data.closeout;
-  // fix round 1 (Minor 1): Task 9 decides on time or late only against a deadline instant; say why it is not decided, as the page states it
-  const noTime = s.deadline ? "The funder's deadline has no stated time, so on time or late is not decided" : "The grant has no fixed deadline, so on time or late does not apply";
+  // ruling D-1: a deadline day with no time counts to the end of that day, so on time or late is undecided only when there was no date at all
+  const noTime = "The grant had no fixed deadline when this was recorded, so on time or late does not apply";
+  const dayEnd = (x: OpsData["submissions"][number]) => x.deadline_day_end;
 
   return (
     <>
@@ -218,6 +219,7 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
               words: `${test(x.test_data)}Version ${versionNo.get(x.version_id) ?? "?"} submitted ${zonedWords(new Date(x.submitted_at), x.submitted_tz)} by ${x.submitted_by_name} through ${CHANNEL[x.channel] ?? x.channel}`,
               timing: x.on_time === true ? "On time" : x.on_time === false ? "Late" : noTime,
               details: [
+                dayEnd(x) && `The funder states no time for the deadline, so it was taken as the end of its day: 11:59:59 PM, ${zoneWords(x.deadline_tz ?? "America/New_York")} time.`,
                 x.confirmation_number && `Confirmation number ${x.confirmation_number}`,
                 x.confirmation_document_id && `Receipt: ${docName(x.confirmation_document_id)}`,
                 x.requested_cents !== null && `Asks for ${formatMoney(x.requested_cents)}`,
