@@ -412,6 +412,7 @@ test.describe.serial("grant writer fixture journey", () => {
     // Task 25 (carried): at step 20 the Release page shows the normal wait in its release section, with no warning-toned stop note. The
     // state after a release written as the database owner, with the triggers that refuse it for test data set aside for this one write
     // (test data is never released; no live research can be released before the research handoff is switched on)
+    // shortcut: forced release state, replace with a real live release in Task 27's journey (after Task 26)
     sql(`do $$ begin
   set local session_replication_role = replica; -- as tests/integration/grants/writer-download.test.ts does
   insert into public.grant_writer_signoffs (client_id, workspace_id, proposal_id, kind, person_name, person_role, versions_hash, note)
