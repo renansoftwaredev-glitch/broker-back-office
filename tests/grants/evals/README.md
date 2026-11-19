@@ -35,6 +35,7 @@ No set holds client data, and every customer in them is synthetic. The texts com
 | `v1/sources/<nofo>.txt` | E3 and E4's NOFOs. Each file opens with `recorded: <UTC> <URL>`, and the rest is the text as the platform stores it. |
 | `v1/second-label/<set>.json` | The quarter of the set given to the second labeller: inputs only, plus the rules it labelled by |
 | `v1/second-label/<set>.answers.json` | The second labeller's answers, kept as the audit trail. They are not gold. |
+| `v1/second-label/<set>-blind.json`, `<set>-blind.answers.json` | E3 and E4's blind second pass: the same sample, with the notice text and a claim whose values are masked, and that labeller's answers |
 
 ## The sets and their bars
 
@@ -53,7 +54,7 @@ Results of this run:
 | Set | Result |
 |---|---|
 | E1 | 45 kept and all 45 found; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches |
-| E3 | 66 values compared on kept items (23 deadlines, 20 amounts, 23 cost shares), 0 wrong; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
+| E3 | 71 values compared on kept items (28 deadlines, 20 amounts, 23 cost shares), 0 wrong; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
 | E4 | 46 of 46 stated weights exact; 0 wrong; 13 of 13 planted wrong weights caught; 0 outcome mismatches |
 | E5 | The `score.ts` model gives gold's status on 25 of 25; `freshnessDays` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
@@ -143,7 +144,7 @@ A value the checks clear is not counted as wrong, because the app shows it for a
 | | Count |
 |---|---|
 | Requirements | 215 (ED 33, USDA 44, NIH 38, NSF 31, DOE 36, SBA 33) |
-| With a deadline, amount, cost share | 23, 23, 23 |
+| With a deadline, amount, cost share | 28, 23, 23 (5 deadlines, such as "received after the deadline", state no date) |
 | Pairs | 260: 215 clean, 45 planted |
 | Clean outcomes | 209 kept, 6 value cleared |
 | Planted errors, all caught | 20 dropped (changed day, year, time, amount or share in the text; a date from elsewhere), 25 value cleared (dollars written as cents, a changed digit, an amount from elsewhere in the NOFO, a share not in the quote, an invented share) |
@@ -225,13 +226,13 @@ The method (ruling P3-11):
 - A second build agent, dispatched by the controller with `second-label/<set>.json` as its input, labelled a quarter of each set. Those files hold the inputs and the written rules, with no gold labels.
 - The sample follows a fixed rule: every item whose 0-based index is divisible by 4.
 - For E5 the labeller was given the facts table, so its pass re-checks the date arithmetic, not the facts.
-- For E3 and E4 the labeller was given, for each sampled item:
-  - the requirement's or criterion's statement and quote;
-  - the NOFO's own text, 1,500 characters either side of the quote;
-  - every recorded item written about it.
+- E3 and E4 were labelled twice over the same sample, by two different agents.
+  - **The blind pass is the headline.** A fresh labeller was given `second-label/e3-blind.json` and `e4-blind.json` as its only input. Each item held:
+    - the NOFO's own text, 1,500 characters either side of the quote, and the name of the full NOFO file;
+    - a claim with its answer taken out: every date, dollar amount, percent and ratio in an E3 claim masked (`[date]`, `[amount]`), and an E4 claim naming the criterion only.
 
-  It labelled each value from the source text, and each recorded item's outcome from the written code rules.
-- The recorded items carry their `value_json`, and a clean item's `value_json` is gold's value in the extract form. The labeller therefore saw the number gold holds for every sampled E4 criterion (19 of 19) and for the 15 sampled E3 amounts and cost shares. Agreement on those values checks the reading against the source; it is not a blind second label. Deadlines (their value is in the text) and the `pct` of an eligibility cost share are not shown that way.
+    No gold value, recorded value, part, quote or code outcome was in its input. It labelled each value from the notice text alone.
+  - **The first pass was not blind** (`e3.json` and `e4.json`). Its labeller was given each requirement's or criterion's statement and quote, the same NOFO text, and every recorded item with its `value_json`. It labelled each value, and each recorded item's outcome by the written code rules. A clean item's `value_json` is gold's value in the extract form, so this labeller saw the number gold holds for all 19 sampled E4 criteria and the 15 sampled E3 amounts and cost shares. Its value figures are kept below as "non-blind: values shown", for comparison. Its outcome figure (`expected`) applies written rules to the recorded items and needs no blinding.
 
 | Set | Items labelled twice | Label | Agreement | Cohen's kappa |
 |---|---|---|---|---|
@@ -241,16 +242,25 @@ The method (ruling P3-11):
 | E5 | | `check_again` | 7/7 (100%) | 1.00 |
 | E10 | 25 of 100 | `label` | 25/25 (100%) | 1.00 |
 | E10 | | `breaks` | 25/25 (100%) | 1.00 |
-| E3 | 54 of 215 requirements, with 63 recorded items | value kind | 49/54 (91%) | 0.83 |
+| E3 | 54 of 215 requirements, blind | value kind | 52/54 (96%) | 0.94 |
+| E3 | | value, exact | 51/54 (94%) | |
+| E4 | 19 of 75 criteria, blind | `points` | 19/19 (100%) | 1.00 |
+| E4 | | `weight_pct` | 19/19 (100%) | 1.00 |
+| E4 | | `scored` | 19/19 (100%) | 1.00 |
+| E3 | the same 54, non-blind: values shown | value kind | 49/54 (91%) | 0.83 |
 | E3 | | value, exact | 48/54 (89%) | |
-| E3 | | `expected` | 58/63 (92%) | 0.76 |
-| E4 | 19 of 75 criteria, with 22 recorded items | `points` | 19/19 (100%) | 1.00 |
+| E3 | their 63 recorded items, first pass | `expected` | 58/63 (92%) | 0.76 |
+| E4 | the same 19, non-blind: values shown | `points` | 19/19 (100%) | 1.00 |
 | E4 | | `weight_pct` | 19/19 (100%) | 1.00 |
 | E4 | | `scored` | 17/19 (89%) | 0.69 |
-| E4 | | `expected` | 22/22 (100%) | 1.00 |
+| E4 | their 22 recorded items, first pass | `expected` | 22/22 (100%) | 1.00 |
+
+Each pass is measured against gold as it stood when that pass was made. The blind pass came after the first pass's settlements, which adopted two of its labeller's answers (E3-161 and E4's program policy factors).
 
 How to read this:
 - The samples are small: 19, 7, 25, 54 and 19 items. E3's 63 recorded items hold 9 planted errors, and E4's 22 hold 3.
+- E4's weights are mostly printed beside each heading ("(up to 15 points)", "(40%)"). Blind agreement of 19/19 on them shows that the reading is unambiguous, not that the task is hard.
+- The blind E3 claims still carry words like "due", "match" or "award", which point to the kind of value even with the value masked.
 - Most of these labels apply written rules, so full agreement mostly shows that the rules are written clearly enough for two agents to apply them the same way.
 - It says nothing about whether a grant professional would label the items the same way.
 
@@ -265,11 +275,16 @@ E3, `expected` (5). Gold stands on all five. The real code was run on each pair,
 
 E3, values (6):
 - **E3-021, E3-053, E3-165, E3-197: a cost share with every field null, not null.** These are rules on how a required share may be met: a waiver, no in-kind, no federal sources, no program income. The extract prompt files them as a budget rule of kind `cost_share_terms`, and `checkedItems` keeps `{ amount_cents: null, pct: null }`. Labelled as a cost share, the bar checks that no share number is kept on a rule that states none. Gold stands.
-- **E3-069: null, not a deadline with no date.** "15 days from the date contacted" is a relative limit in an application instruction. A deadline in this set is a submission rule, and its text is read for calendar dates. Gold stands.
+- **E3-069: null, not a deadline with no date.** "15 days from the date contacted" was read as a relative limit in an application instruction, and gold stood. The blind pass reversed this (below).
 - **E3-161: `pct` 50, taken from the labeller.** The instruction defines `pct` as a percent stated on any other base, and "50% of the total project costs" is one. E3-160 ("at least 20% of the total project costs") was set to `pct` 20 to match; it was not in the sample. The eligibility form holds no `pct`, so the code bar's result does not change.
 
 E4, `scored` (2):
 - **E4-061 and E4-065: true, taken from the labeller.** These are DOE program policy factors. The extract prompt sets `scored` false only when the section says an item is not scored, and the NOFO does not say so. The same was applied to the other seven DOE factors and to SBA's risk assessment (E4-075); none of those eight was in the sample.
+
+Blind pass, E3 values (3; E4 had none):
+- **E3-021: gold stands.** The labeller gave the waiver rule `share_pct` 10. That 10 percent is the value of the share requirement E3-018, and the waiver rule's own quote writes no 10, so the value check would clear it on this item.
+- **E3-037: a deadline with no date, taken from the labeller.** "The Agency will not consider any application received after the deadline" is a submission rule on the deadline itself, like E3-036's due-day rule, which gold already labelled that way. E3-039, E3-182 and E3-188, three more rules on late or extended submissions, were set the same; none was in the sample.
+- **E3-069: a submission rule with a deadline and no date, taken from the labeller.** Both labellers gave this answer. The extract prompt's `submission_rule` is "a rule on what is submitted and when ... a deadline" (prompts/extract.ts:95), and a 15-day limit to submit verification is one. Its part changed with it, in gold and in the clean recorded item.
 
 ### Disagreements in E1, E5 and E10
 

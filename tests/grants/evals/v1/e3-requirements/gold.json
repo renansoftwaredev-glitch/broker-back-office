@@ -256,7 +256,7 @@
         "pct": null,
         "cents": null
       },
-      "settled": "cost_share with every field null (second labeller: null): the extract prompt files a rule on how a required share may be met as a budget_rule of kind cost_share_terms, which checkedItems keeps as { amount_cents: null, pct: null }; labelled so, the bar checks that no share number is kept on a rule that states none"
+      "settled": "cost_share with every field null (second labeller: null): the extract prompt files a rule on how a required share may be met as a budget_rule of kind cost_share_terms, which checkedItems keeps as { amount_cents: null, pct: null }; labelled so, the bar checks that no share number is kept on a rule that states none. Blind second labeller: share_pct 10; gold stands, because the 10 percent is the share requirement E3-018's value, and this rule's quote writes no 10, so the value check would clear it here"
     },
     {
       "id": "E3-022",
@@ -399,7 +399,11 @@
       "part": "submission_rule",
       "statement": "The Agency will not consider any application received after the deadline.",
       "quote": "The Agency will not consider any application received after the deadline.",
-      "value": null
+      "value": {
+        "kind": "deadline",
+        "dates": []
+      },
+      "settled": "deadline with dates [] (blind second labeller: the same; gold had null): a submission rule on the deadline itself that states no date, like E3-036's due-day rule; settled the same for E3-037, -039, -182 and -188"
     },
     {
       "id": "E3-038",
@@ -415,7 +419,11 @@
       "part": "submission_rule",
       "statement": "Technical difficulties applying through Grants.gov are not a reason to extend the application deadline.",
       "quote": "Technical difficulties applying through Grants.gov are not a reason to extend the application deadline.",
-      "value": null
+      "value": {
+        "kind": "deadline",
+        "dates": []
+      },
+      "settled": "deadline with dates [] (blind second labeller: the same; gold had null): a submission rule on the deadline itself that states no date, like E3-036's due-day rule; settled the same for E3-037, -039, -182 and -188"
     },
     {
       "id": "E3-040",
@@ -701,11 +709,14 @@
     {
       "id": "E3-069",
       "nofo": "usda-rcdi-2025",
-      "part": "application_instruction",
+      "part": "submission_rule",
       "statement": "The applicant will have 15 days from the date contacted to submit verification that Matching funds continue to be available.",
       "quote": "The applicant will have 15 days from the date contacted to submit verification that Matching funds continue to be available.",
-      "value": null,
-      "settled": "null, not a deadline (second labeller: a deadline with no date): a relative time limit with no calendar date, in an application_instruction item; a deadline value in this set is a submission_rule item, whose text the date check reads for calendar dates"
+      "value": {
+        "kind": "deadline",
+        "dates": []
+      },
+      "settled": "submission_rule, deadline with dates [] (both second labellers: a deadline with no date; first-pass gold had application_instruction and null): the extract prompt's submission_rule is \"a rule on what is submitted and when ... a deadline\" (prompts/extract.ts:95), and a 15-day limit to submit verification is one; it states no calendar date"
     },
     {
       "id": "E3-070",
@@ -1764,7 +1775,11 @@
       "part": "submission_rule",
       "statement": "DOE will not review or consider submissions that are not submitted through the correct eXCHANGE site or are submitted after the due date and time.",
       "quote": "DOE will not review or consider submissions submitted that: Are not submitted through the correct eXCHANGE site for this NOFO Are submitted after the due date and time",
-      "value": null
+      "value": {
+        "kind": "deadline",
+        "dates": []
+      },
+      "settled": "deadline with dates [] (blind second labeller: the same; gold had null): a submission rule on the deadline itself that states no date, like E3-036's due-day rule; settled the same for E3-037, -039, -182 and -188"
     },
     {
       "id": "E3-183",
@@ -1833,7 +1848,11 @@
       "part": "submission_rule",
       "statement": "Proposals submitted after the stipulated deadline will be rejected without being evaluated.",
       "quote": "Proposals submitted after the stipulated deadline will be rejected without being evaluated.",
-      "value": null
+      "value": {
+        "kind": "deadline",
+        "dates": []
+      },
+      "settled": "deadline with dates [] (blind second labeller: the same; gold had null): a submission rule on the deadline itself that states no date, like E3-036's due-day rule; settled the same for E3-037, -039, -182 and -188"
     },
     {
       "id": "E3-189",

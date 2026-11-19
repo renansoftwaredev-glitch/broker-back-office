@@ -570,7 +570,7 @@
           "value_json": null
         },
         {
-          "part": "application_instruction",
+          "part": "submission_rule",
           "text": "The applicant will have 15 days from the date contacted to submit verification that Matching funds continue to be available.",
           "quote": "The applicant will have 15 days from the date contacted to submit verification that Matching funds continue to be available.",
           "value_json": null
