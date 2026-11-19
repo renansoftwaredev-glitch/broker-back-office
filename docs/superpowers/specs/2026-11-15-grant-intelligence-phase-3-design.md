@@ -386,7 +386,7 @@ Service role: `grant_program_flag(opportunity_id, flags)` sets `flagged_at` and 
 - `status`: `building`, `ready`, `approved`, `stale`, `failed`, `superseded`.
 - `inputs_hash` (§6.6), `opportunity_hash`, `profile_id`, `profile_inputs_hash`, `eligibility_check_id`, `prompt_version`, `schema_version`.
 - `facts_used jsonb` (fact ids with their states), `awards_used jsonb` (award ids with the rule each matched), `missing_keys text[]`.
-- `dropped` int (claims removed by the checker), `stale_reason` text, `section_notes jsonb` (for a section with no claim: its reason, one of `no_supported_claims`, `all_claims_dropped`, `inputs_missing`).
+- `dropped` int (claims removed by the checker), `stale_reason` text, `fail_code` text (why a `failed` brief failed, set by `grant_brief_fail`: for example `inputs_changed`, `cap_reached`, `save_refused`, `job_failed`; Task 29 fix round 1), `section_notes jsonb` (for a section with no claim: its reason, one of `no_supported_claims`, `all_claims_dropped`, `inputs_missing`).
 - `recommendation_proposed`, `recommendation_cap`, `recommendation` (each `proceed`, `investigate`, `decline`; the last is the person's choice), `recommendation_note`.
 - `professional_review` (`recorded`, `waived`, null), `test_data` boolean.
 - `built_at`, `submitted_by`, `submitted_at`, `approved_by`, `approved_at`, `research_run_id`.
