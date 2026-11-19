@@ -707,3 +707,39 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 28a fix round 1: bdf99746 (DONE). RED first (pgTAP 3; unit 1; integration member path at the page check). Changed pgTAP 255 tests in 7 files; full test:db 283 files, 14,881 tests PASS; integration grants 153/153; unit 11,881/11,883 (2 P5 baselines); typecheck and lint clean.
   - Controller re-review: in 2820, review_save refuses a non-empty `removed` with 22023 and keeps the share lock, the waiting notice, `clock_timestamp()`, and the same revokes and grants. Supersede calls `grant_drafted_rules_reset`. Addressed.
 - Task 28a: complete (4f3078cc, bdf99746)
+- Task 28b: BASE eadfefee; brief task-28b-brief.md; implementer aa429c8f6762793fb (opus).
+- Task 28b implementer: 64e270c4 (DONE_WITH_CONCERNS).
+  - Tests: full test:db 284 files, 14,898 tests; unit 12,060/12,062 (2 P5 baselines); eval:grants 32/32; integration grants 154/154; research and knowledge e2e 18/18; typecheck and lint clean. RED shown first for each item.
+  - Concerns:
+    - superseded funder guides are still read by research;
+    - "five" still matches inside "twenty-five", and "500" after a space thousands separator ("1 500");
+    - extract answers cached before this task keep the old "publishes no" wording until re-read. Local only: no live cache exists, since nothing was pushed.
+  - The e2e now expects "Could not confirm scoring criteria…".
+- Task 28b review (opus): spec ✅; quality needs fixes. 3 Important and 7 Minor (task-28b-review.md). Phase 1 drops no fact that is correct as quoted. `holdsId` is right, and the SQL twin has no 8-digit rule. `isStale` is right. The two re-created functions were diffed and keep their guards.
+- Ruling T28b-a, fix round 1:
+  - I-1: a hyphenated number word ("twenty-five") is read as one token in TS and SQL. A match whose edge number word continues through "-" is refused. Cases are added.
+  - I-2: "500" inside "1 500" is refused with `unsep`'s exact condition (a space before exactly three digits), at both edges, in TS and SQL. Cases are added.
+  - I-3: research skips a superseded item only once its successor is read whole for that grant. A replaced row then shows only "Replaced by …".
+  - Minor: a case pins that "$1,500" no longer matches "$1,500.00" (fail-safe).
+  - Minor: the seed refuses to mark a guide replaced before its successor takes effect.
+  - Merge-notes lines: Postgres 15 or later for `regexp_instr`; `[[:alnum:]]` is collation-dependent and joins the hosted-DB check already listed; extract answers cached before 28b keep the old wording until re-read.
+- Task 28b fix round 1: 4d945e87 (DONE). RED first. test:db 284 files, 14,902 tests; unit 12,116/12,118 (2 P5 baselines); eval:grants 32/32; integration grants 154/154; typecheck and lint clean. Case table: 67 cases. The seed date check is a table trigger.
+- Ruling T28b-b (the implementer's concern 1): "a hundred pages" against "five hundred pages" passes. The claim's number is 100 and the quote's is 500, so this is a wrong-number pass. Fix round 2: a run of number words ("five hundred", "two thousand three hundred", "a hundred") is read as one token in TS and SQL, with cases. Also M-3: "favored" joins PREFERENCE_WORDS. Parked: M-2, M-4 and M-6, for the final review.
+- Standing order (2026-11-19, relayed by the parent session): Renan is away for about 2 h, quoted as "have the sessions keep working and make decisions for themselves based on facts and data". Keep building. Decide open questions from the spec, the code and the test results, and ledger each decision with its reason. Anything that needs Renan (money, legal, an account) is parked here. No push, merge, deploy, real message, account or key step.
+- Task 28b fix round 2: da8b87fe (DONE). RED 10 unit, plus pgTAP test 5. Changed pgTAP 200/200; test:db 284 files, 14,902 tests; unit 12,165/12,167 (2 P5 baselines); eval:grants 32/32; typecheck and lint clean. The case table has 78 cases. TS and SQL give the same tokens on a 16-sentence probe.
+- Ruling T28b-c (concern 1, the same class as the hyphen and space rules): a quote whose edge number word continues a run in the text ("hundred pages" taken from "five hundred pages") is refused, in TS and SQL. Fix round 3, a small one. Concern 2 (neighbouring cardinals join) is accepted, because it only ever drops a claim.
+- Task 28b fix round 3: a2251e71 (DONE). RED 21 unit, plus pgTAP tests 3 and 4. Changed pgTAP 200/200; test:db 284 files, 14,902 tests; unit 12,201/12,203 (2 P5 baselines); eval:grants 32/32; typecheck and lint clean. The case table has 90 cases. A cross-check of 483 word-aligned sub-quotes from five number-heavy texts gives the same answers in TS and SQL. The number word lists are kept once in SQL helpers, with a unit parity test.
+- Task 28b re-review (opus): I-1, I-2, the "$1,500.00" case and the seed date check are addressed. TS and SQL match on all 90 cases, and the real NOFO phrases are still found. Open: I-3 (Important). When a successor gets a new version it drops out of `readWhole`, so the replaced guide is read again beside it, writing 2 new versions and voiding approvals twice (infer-profile.ts:169-173).
+- Ruling T28b-d, fix round 4. By the skill's escalation rule this is a fresh implementer on a more capable model (fable).
+  - The successor counts as read when any version of it is in the current version's `source_version_ids`, so the replaced guide is never re-read once its successor was read. Integration test: the successor's new version, then a re-fetch, writes no extra version and keeps the approval.
+  - Minor 1: a replaced guide that research skips is not queued for extraction, and is left out of the progress list and the cost figure.
+  - Accepted, fail-safe: Minor 2 (neighbouring number words block a quote; staff get GR031) and Minor 3.
+- Task 28b fix round 4 (fresh implementer, fable): bd913d42 (DONE_WITH_CONCERNS).
+  - RED first: an extra version 4; the replaced guide in progress, cost and jobs.
+  - Integration grants 156/156; unit 12,201/12,203 (2 P5 baselines); typecheck and lint clean. No SQL changed.
+  - One skip rule, `researchDocuments`, is used by readDocuments, registerDocuments and loadResearchProgress.
+  - Accepted: a replaced guide stays skipped even if its successor later becomes unreadable. The successor's last-read statements stay through `source_version_ids`, and the page shows the successor's state.
+  - The commit trailer names Claude Fable 5.2, the model that did the work. It is left as is, with no amend (house rule: new commits over amends).
+- Task 28b re-review 2 (sonnet): all findings addressed; no new Critical or Important. Guard test 36/36.
+- Task 28b: complete (64e270c4, 4d945e87, da8b87fe, a2251e71, bd913d42)
+- Task 28c: BASE (next commit); brief task-28c-brief.md.
