@@ -834,3 +834,20 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
     - Addressed.
 - Carry to Task 31: set `criteriaClear` from the profile's criterion links, and pass one combined test-data flag to both the match and the confidence inputs.
 - Task 30: complete (16cc9e29, 20e8a678)
+- Task 31: BASE c25b7b0f; carries in task-31-carries.md.
+- Task 31 implementer: 680a585a (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 27/27 (RED first); test:db 286 files, 15,047 tests PASS; integration grants 14 files, 166/166; unit 12,253 pass (2 P5 baselines); typecheck and lint clean.
+  - Concerns:
+    - client confirmations are not counted in readiness until Task 33 (carry to 33);
+    - a new application has no assessment until its first re-check, because startApplication's first check is not assessed;
+    - an unconfirmed entity type leaves the recipient pattern "not assessed";
+    - facts have no data_origin, so the test-data flag covers the grant, research, versions and awards;
+    - a stored document blocked its fixture cleanup once, so the test now disposes it.
+- Proposed ruling for the review (T31-a): startApplication also calls runAssessment after its first check, so a new application shows its assessment at once.
+- Task 31 review (opus): spec ✅; quality needs fixes. 2 Important, 6 Minor (task-31-review.md).
+- Ruling T31-a, fix round 1:
+  - I-1: `startApplication` calls `runAssessment` after every check it makes, not only the first. That call has its own error handling: on failure it queues a `recheck` and keeps the check's ok result.
+  - I-2: a fact key whose newest fact has lost its document counts as not known. It never falls back to an older value that the newer fact replaced, so the components that need it are not assessed. Why: the eligibility check and readiness treat the disposed fact as the one in force, and the match must agree with them. If wrong, a component reads "not assessed" more often.
+- Carry to Task 32: after a research approval, and after the clear on disposal, `runAssessment` runs again (or a `recheck` is queued) for the applications on that grant in the agency, so an assessment never stays "recalculating" with nothing queued.
+- Task 31 fix round 1: 7ee7e9cc (DONE). RED first. Touched unit 76/76; check.test.ts 15/15; integration grants 166/167 (documents.test.ts timed out under load and passes alone 6/6); unit 12,254 (2 P5 baselines); typecheck and lint clean. Controller re-review: startApplication runs runAssessment after every saved check, logs codes only, queues a recheck on failure, and keeps the ok result. run.ts treats a key whose newest fact is evidence-gone as not known. Addressed. The 6 Minors are parked for the final review.
+- Task 31: complete (680a585a, 7ee7e9cc)
