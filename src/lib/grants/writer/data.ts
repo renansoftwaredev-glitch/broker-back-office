@@ -101,6 +101,21 @@ export async function loadReviews(supabase: Supabase, workspaceId: number, propo
   return { rounds, shown, results: rows(results, "load the review's results"), findings: rows(findings, "load the review's findings") };
 }
 
+// Task 18 fix round 1 (M4): the Writing page's Review row: the newest round only, and for a finished one the severities of its open
+// findings (nothing else is read).
+export async function loadReviewStatus(supabase: Supabase, workspaceId: number, proposalId: number) {
+  const round = row(
+    await supabase.from("grant_reviews").select("id, round_no, status").eq("proposal_id", proposalId).eq("workspace_id", workspaceId)
+      .order("round_no", { ascending: false }).limit(1).maybeSingle(),
+    "load the latest review round",
+  );
+  const open = round?.status !== "done" ? [] : rows(
+    await supabase.from("grant_review_findings").select("severity").eq("review_id", round.id).eq("workspace_id", workspaceId).eq("status", "open"),
+    "load the review's open findings",
+  );
+  return round && { roundNo: round.round_no, status: round.status, open: open.map((f) => f.severity) };
+}
+
 // The page and its metadata of one render share the read.
 export const getWriting = cache(async (clientId: number, applicationId: number) => loadWriting(await createServerSupabase(), clientId, applicationId));
 

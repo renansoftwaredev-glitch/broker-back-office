@@ -88,6 +88,12 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
     if (error || data === null) throw dbError("record a writing run", error ?? {});
     return data;
   };
+  // one result and its findings through grant_review_save (the one service-role call of it); the answer is not kept, so trying again could
+  // not save it: the job fails, and its round with it
+  const save = async (p: Record<string, unknown>) => {
+    const { error } = await admin.rpc("grant_review_save", { p_review_id: reviewId, p: p as unknown as Json });
+    if (error) throw new JobError(error.code ?? "not_saved", false);
+  };
   const spend = async (usage: AiUsage | null) => {
     if (!usage || usage.costMicrocents <= 0) return;
     const { error } = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
@@ -137,11 +143,7 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
   // is never judged against the other sections' text
   if (criterionRefKey !== null && mapped.length === 0 && all.some((s) => s.criterion_ref_keys.includes(criterionRefKey))) {
     const runId = await record(null, "ok", "no_text"); // grant_review_save takes a result only with its ok run; this one made no call
-    const { error: saveError } = await admin.rpc("grant_review_save", {
-      p_review_id: reviewId,
-      p: { criterionRefKey, sectionId: null, weightPoints: weight, level: "cannot_judge", reason: NOT_JUDGED_NO_TEXT, runId, findings: [] } as unknown as Json,
-    });
-    if (saveError) throw new JobError(saveError.code ?? "not_saved", false);
+    await save({ criterionRefKey, sectionId: null, weightPoints: weight, level: "cannot_judge", reason: NOT_JUDGED_NO_TEXT, runId, findings: [] });
     return;
   }
   // a criterion no section maps to is judged against the whole text
@@ -222,10 +224,5 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
     throw new JobError("reason_refused", false);
   }
   const runId = await record(usage, "ok", null, checked.dropped);
-  const { error: saveError } = await admin.rpc("grant_review_save", {
-    p_review_id: reviewId,
-    p: { criterionRefKey, sectionId, weightPoints: weight, level: answered.output.level, reason: checked.reason, runId, findings: checked.findings } as unknown as Json,
-  });
-  // the answer is not kept, so trying again could not save it: the job fails, and its round with it
-  if (saveError) throw new JobError(saveError.code ?? "not_saved", false);
+  await save({ criterionRefKey, sectionId, weightPoints: weight, level: answered.output.level, reason: checked.reason, runId, findings: checked.findings });
 };

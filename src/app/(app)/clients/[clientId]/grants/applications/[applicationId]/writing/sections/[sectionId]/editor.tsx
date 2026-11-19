@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
-import { createContext, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { TermTip } from "@/components/grants/term-tip";
 import { SourceChip } from "@/components/grants/writer/source-chip";
 import { control, FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
@@ -74,6 +74,10 @@ export type EditorProps = Ids & {
 
 // Fix round 1 (M8): whether the editor holds unsaved changes, for the history's Restore, which would replace them.
 const Unsaved = createContext<{ dirty: boolean; setDirty: (dirty: boolean) => void }>({ dirty: false, setDirty: () => {} });
+const onHashChange = (changed: () => void) => {
+  window.addEventListener("hashchange", changed);
+  return () => window.removeEventListener("hashchange", changed);
+};
 export function UnsavedChanges({ children }: { children: ReactNode }) {
   const [dirty, setDirty] = useState(false);
   return <Unsaved value={{ dirty, setDirty }}>{children}</Unsaved>;
@@ -101,6 +105,8 @@ export function SectionEditor({ clientId, sectionId, title, versionId, body, fla
   const { setDirty } = useContext(Unsaved);
   useEffect(() => setDirty(dirty), [dirty, setDirty]);
   const flagged = new Set(flags.map((f) => f.sentenceId)).size;
+  // Task 18 fix round 1 (M6): the address's sentence, read after an in-app link too (:target follows only a full load or a hash change)
+  const hash = useSyncExternalStore(onHashChange, () => window.location.hash, () => "");
   const { words, characters } = counts({ paragraphs: paras.map((sentences) => ({ sentences })) });
 
   const newSentence = (): Sentence => {
@@ -174,7 +180,7 @@ export function SectionEditor({ clientId, sectionId, title, versionId, body, fla
             {p.map((s) => (
               <SentenceRow key={s.id} s={s} n={number.get(s.id)!} total={all.length} refs={refs} editable={editable}
                 flags={flags.filter((f) => f.sentenceId === s.id)} changed={savedText.get(s.id) !== JSON.stringify(s)}
-                empty={emptyId === s.id} onChange={(change) => update(s.id, change)} onFocus={() => setCursor(s.id)}
+                empty={emptyId === s.id} target={hash === `#sentence-${s.id}`} onChange={(change) => update(s.id, change)} onFocus={() => setCursor(s.id)}
                 onRemove={() => remove(s.id)} onMove={(way) => move(s.id, way)} onPick={() => setPicking(s.id)} />
             ))}
             {editable && (
@@ -238,6 +244,7 @@ type RowProps = {
   flags: Flag[];
   changed: boolean;
   empty: boolean;
+  target: boolean; // the sentence the address names (#sentence-<id>)
   onChange: (change: (s: Sentence) => Sentence) => void;
   onFocus: () => void;
   onRemove: () => void;
@@ -246,14 +253,14 @@ type RowProps = {
 };
 
 // One sentence: its kind, its text, its sources (each opens in place; a cross takes it off) and its flags. A gap sentence shows highlighted.
-function SentenceRow({ s, n, total, refs, editable, flags, changed, empty, onChange, onFocus, onRemove, onMove, onPick }: RowProps) {
+function SentenceRow({ s, n, total, refs, editable, flags, changed, empty, target, onChange, onFocus, onRemove, onMove, onPick }: RowProps) {
   const id = `sentence-${s.id}`;
   const gap = s.kind === "gap";
   const kind = KINDS.find((k) => k.value === s.kind)!;
   return (
-    // Task 18: the sentence's anchor (#sentence-<id>), so the Review page's Fix opens the section at the sentence
-    <fieldset id={id} aria-label={`Sentence ${n}`} data-gap={gap ? "true" : undefined}
-      className={`flex min-w-0 scroll-mt-24 flex-col gap-2 rounded-md p-2 target:ring-2 target:ring-ring ${gap ? "bg-warning-soft/70" : ""}`} onFocus={onFocus}>
+    // Task 18: the sentence's anchor (#sentence-<id>), so the Review page's Fix opens the section at the sentence, marked
+    <fieldset id={id} aria-label={`Sentence ${n}`} data-gap={gap ? "true" : undefined} data-target={target || undefined}
+      className={`flex min-w-0 scroll-mt-24 flex-col gap-2 rounded-md p-2 data-target:ring-2 data-target:ring-ring ${gap ? "bg-warning-soft/70" : ""}`} onFocus={onFocus}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="meta">Sentence {n}</span>
         {gap && <Chip tone="warning">Information needed</Chip>}

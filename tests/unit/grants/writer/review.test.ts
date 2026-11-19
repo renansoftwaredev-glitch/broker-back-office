@@ -11,7 +11,7 @@ import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
 import { compliance, type ComplianceState, documentsOf } from "@/lib/grants/writer/review/compliance";
 import { buildReviewInput } from "@/lib/grants/writer/review/input";
 import { NO_GAIN_ADVICE, noGainStreak, REVIEW_NO_GAIN_ROUNDS } from "@/lib/grants/writer/review/loop";
-import { practiceScore, weightsOf } from "@/lib/grants/writer/review/score";
+import { NO_RUBRIC, NO_WEIGHTS, practiceScore, SCORE_RULE, scoreLine, scoreSentence, weightsOf } from "@/lib/grants/writer/review/score";
 
 const load = (name: string): WriterInputV1 => {
   const parsed = parseWriterInput(JSON.parse(readFileSync(`tests/fixtures/grants/writer/packets/${name}.json`, "utf8")));
@@ -210,6 +210,46 @@ describe("practiceScore and weightsOf (spec §13.3)", () => {
   });
   it("weightsOf: null when a published rubric states no weights (no score)", () => {
     expect(weightsOf(load("nih-review-only").packet.rubric)).toBeNull();
+  });
+});
+
+// Task 18 fix round 1: the score's words on the Review page
+describe("scoreLine (spec §13.3, §18)", () => {
+  const NO_SCORE = "The funder's criteria in the documents we read do not give points or weights that add up to one score, so the review judges each criterion and gives no score.";
+  const published = (name: string) => {
+    const r = clone(load(name).packet.rubric);
+    if (!r.published) throw new Error("fixture");
+    return r;
+  };
+  it("a scored round: the fixed sentence, points only", () => {
+    expect(scoreLine(load("nsf-rubric-full").packet.rubric, { points: 55, possible: 80, notJudged: 20 })).toBe(
+      "Internal practice score: 55 of 80 points assessed. 20 points not judged. This is our reviewer's reading of the draft against the funder's published criteria. It is not the funder's score and does not predict the funder's decision.");
+    expect(scoreSentence({ points: 55, possible: 80, notJudged: 20 })).not.toMatch(/%|percent|chance|likely|band/i);
+    expect(scoreLine(load("nsf-rubric-full").packet.rubric, null)).toBeNull(); // weighted, not reviewed yet
+  });
+  it("no published rubric: the no-rubric sentence, before and after a round", () => {
+    const r = load("state-no-rubric").packet.rubric;
+    expect(scoreLine(r, null)).toBe(NO_RUBRIC);
+    expect(scoreLine(r, { points: null, possible: null, notJudged: null })).toBe(NO_RUBRIC);
+  });
+  // I1: true in every case weightsOf gives no weights, and never says the funder states none when it states some
+  it("every published rubric weightsOf gives no weights for: words true in each case", () => {
+    const mixed = published("nsf-rubric-full");
+    mixed.criteria[2] = { ...mixed.criteria[2]!, value: { ...mixed.criteria[2]!.value, points: null, weight_pct: 20 } };
+    const childShare = published("cost-share-indirect"); // a share under a parent with points
+    childShare.criteria = childShare.criteria.map((c) => (c.id === -4419 ? { ...c, value: { ...c.value, points: null, weight_pct: 10 } } : c));
+    for (const [name, r] of [["no points or weights", load("nih-review-only").packet.rubric], ["points and shares mixed", mixed], ["a child share under points", childShare]] as const) {
+      expect(weightsOf(r), name).toBeNull();
+      expect(scoreLine(r, null), name).toBe(NO_SCORE);
+      expect(scoreLine(r, { points: null, possible: null, notJudged: null }), name).toBe(NO_SCORE);
+    }
+    expect(NO_WEIGHTS).toBe(NO_SCORE);
+    expect(bannedIn(NO_WEIGHTS)).toBeNull();
+  });
+  // M3: half points round down (practiceScore), and the words say so
+  it("the counting rule says half points round down", () => {
+    expect(SCORE_RULE).toMatch(/half, rounded down to whole points/);
+    expect(practiceScore([{ weightPoints: 25, level: "partly" }]).points).toBe(12);
   });
 });
 

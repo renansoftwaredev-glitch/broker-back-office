@@ -18,7 +18,7 @@ import { plainText } from "@/lib/grants/search";
 import { SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { getWriting, loadAiScope, loadPacket, loadReviews, loadVersionTexts } from "@/lib/grants/writer/data";
 import { NO_GAIN_ADVICE, noGainStreak, REVIEW_NO_GAIN_ROUNDS } from "@/lib/grants/writer/review/loop";
-import { weightsOf } from "@/lib/grants/writer/review/score";
+import { SCORE_RULE, scoreLine, scoreSentence } from "@/lib/grants/writer/review/score";
 import { sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -36,11 +36,6 @@ export async function generateMetadata({ params }: Props) {
 
 // Global constraints and spec §13.3, §18: fixed words
 const CHANGED = "The research changed. Take the new research to go on.";
-const scoreWords = (p: number, q: number, r: number) =>
-  `Internal practice score: ${formatCount(p)} of ${formatCount(q)} points assessed. ${formatCount(r)} points not judged. This is our reviewer's reading of the draft against the funder's published criteria. It is not the funder's score and does not predict the funder's decision.`;
-const NO_RUBRIC = "This funder publishes no scoring criteria in the documents we read. The review checks each section against the funder's instructions, and gives no score.";
-// a rubric whose criteria state no points or shares (weightsOf null): no score, said in the no-rubric sentence's way
-const NO_WEIGHTS = "The funder's criteria in the documents we read state no points or weights, so the review judges each criterion and gives no score.";
 const NOT_NOW = "A review runs only while the application is at drafting or internal review, on the platform.";
 const RUNNING = "A review is running. Its findings appear here when it is done, and you are told.";
 const LEVEL: Readonly<Record<string, { words: string; tone: ChipTone }>> = {
@@ -55,6 +50,10 @@ const SEVERITIES: readonly { key: string; term: string; tone: ChipTone; tip: str
   { key: "minor", term: "Minor", tone: "neutral", tip: "A small improvement. It blocks nothing." },
   { key: "human_judgement", term: "For a person to judge", tone: "info", tip: "Only a person can decide this. Read it, then note what you decided; each one needs a note before release." },
 ];
+// fix round 1 (M8): a finding's controls name its severity and kind, so two findings on one sentence are told apart
+const SEVERITY_NAME: Readonly<Record<string, string>> = {
+  critical: "critical finding", major: "major finding", minor: "minor finding", human_judgement: "finding for a person to judge",
+};
 const KIND: Readonly<Record<string, string>> = {
   unmet_requirement: "Requirement not met", limit: "Limit", unsupported_claim: "Claim without support", missing_evidence: "Missing evidence",
   weak_evidence: "Weak evidence", alignment: "Fit with the criterion", clarity: "Clarity", consistency: "Consistency", budget: "Budget", compliance: "Compliance",
@@ -134,10 +133,8 @@ export default async function ReviewPage({ params }: Props) {
   const streak = noGainStreak(rounds.filter((r) => r.status === "done").toReversed()
     .map((r) => ({ openCriticalMajor: r.open_critical_major ?? 0, points: r.points })));
   const advice = streak >= REVIEW_NO_GAIN_ROUNDS ? NO_GAIN_ADVICE : null;
-  const rubric = packet.packet.rubric;
-  const scoreLine = !rubric.published ? NO_RUBRIC
-    : shown && shown.points !== null && shown.points_possible !== null && shown.not_judged_points !== null ? scoreWords(shown.points, shown.points_possible, shown.not_judged_points)
-    : weightsOf(rubric) === null ? NO_WEIGHTS : null;
+  const rubric = (roundPacket ?? packet).packet.rubric; // fix round 1 (M2): the shown round's own research, else the current one
+  const score = scoreLine(rubric, shown && { points: shown.points, possible: shown.points_possible, notJudged: shown.not_judged_points });
 
   const open = findings.filter((f) => f.status === "open");
   const openOf = (severity: string) => open.filter((f) => f.severity === severity).length;
@@ -145,7 +142,7 @@ export default async function ReviewPage({ params }: Props) {
   const next = !canReview ? "None here until the application is back at drafting or internal review."
     : !researchCurrent ? "Take the new research on the Writing page."
     : running ? `Wait for round ${latest.round_no} to finish. You are told when it is done.`
-    : !anyText ? "Write a section before asking for a review."
+    : !anyText ? "Write a section before asking for a review. A section with no words is not reviewed."
     : !shown ? "Ask for a review of the current text."
     : openOf("critical") > 0 ? "Resolve the critical findings: fix each one, or ask an owner or admin to reject it with a note."
     : openOf("major") > 0 ? "Fix the major findings, or reject each with a note saying why it does not apply."
@@ -184,7 +181,8 @@ export default async function ReviewPage({ params }: Props) {
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {header(canReview && researchCurrent && !running ? <RequestReview clientId={client.id} applicationId={app.id} advice={advice} /> : undefined)}
+      {/* fix round 1 (M5): no money question while no section has words; the next step says why */}
+      {header(canReview && researchCurrent && !running && anyText ? <RequestReview clientId={client.id} applicationId={app.id} advice={advice} /> : undefined)}
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
       {!canReview && note(NOT_NOW, "info")}
       {canReview && !researchCurrent && note(<p>{CHANGED} <AppLink href={writing}>Open the writing</AppLink></p>)}
@@ -195,11 +193,10 @@ export default async function ReviewPage({ params }: Props) {
 
       <Section id="status" title="Where it stands">
         <p className="text-sm font-medium">Next step: {next}</p>
-        {scoreLine && <p className="max-w-[70ch] text-sm">{scoreLine}</p>}
+        {score && <p className="max-w-[70ch] text-sm">{score}</p>}
         {rubric.published && shown?.points !== null && shown?.points !== undefined && (
           <p className="meta max-w-[70ch]">
-            A criterion that meets gets its full points, one that partly meets half, one that does not meet none. One{" "}
-            <TermTip term="not judged" tip={TIPS.notJudged} /> counts in neither.
+            {SCORE_RULE} One <TermTip term="not judged" tip={TIPS.notJudged} /> counts in neither.
           </p>
         )}
       </Section>
@@ -274,7 +271,8 @@ export default async function ReviewPage({ params }: Props) {
                               {f.status_note && <> {f.status_note}</>}
                             </p>
                           ) : canReview && (
-                            <FindingActions clientId={client.id} findingId={f.id} fixVersionId={fixId} judge={judge} wording={wordingAllowed(f)} label={at.label}
+                            <FindingActions clientId={client.id} findingId={f.id} fixVersionId={fixId} judge={judge} wording={wordingAllowed(f)}
+                              label={`${at.label}: ${SEVERITY_NAME[f.severity] ?? "finding"}, ${(KIND[f.kind] ?? "finding").toLowerCase()}`}
                               fixHref={f.section_id === null ? null : `${writing}/sections/${f.section_id}${f.sentence_ids.length > 0 ? `#sentence-${f.sentence_ids[0]}` : ""}`}
                               hint={[f.section_id === null && !judge ? "The next review checks this again." : null,
                                      f.section_id !== null && !judge && fixId === null ? "Fix it in the section, then mark it fixed here." : null,
@@ -301,9 +299,12 @@ export default async function ReviewPage({ params }: Props) {
                   {r.status === "running" ? `Running, asked on ${formatDateTime(r.created_at, client.timezone)}`
                     : r.status === "failed" ? `Not finished, asked on ${formatDateTime(r.created_at, client.timezone)}`
                     : [r.done_at && `Done on ${formatDateTime(r.done_at, client.timezone)}`,
-                       `${formatCount(r.open_critical_major ?? 0)} critical and major findings open when done`,
-                       r.points !== null && r.points_possible !== null && `${formatCount(r.points)} of ${formatCount(r.points_possible)} points assessed`].filter(Boolean).join(" · ")}
+                       `${formatCount(r.open_critical_major ?? 0)} critical and major findings open when done`].filter(Boolean).join(" · ")}
                 </p>
+                {/* fix round 1 (M1): a round's score only ever in its fixed sentence */}
+                {r.points !== null && r.points_possible !== null && r.not_judged_points !== null && (
+                  <p className="basis-full max-w-[70ch] text-sm">{scoreSentence({ points: r.points, possible: r.points_possible, notJudged: r.not_judged_points })}</p>
+                )}
               </li>
             ))}
           </ul>

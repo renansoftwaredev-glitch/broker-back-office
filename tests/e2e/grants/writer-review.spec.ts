@@ -19,10 +19,12 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // review-nih.json's one answer (never the real API). nsf: the practice score's sentence word for word, the criterion results, "Use this
 // wording" on the major finding (full_drafting), the major finding rejected with a note, the critical one's Reject refused for staff
 // (GR113), and the minor one fixed in the editor (Fix opens the section at the sentence) and marked fixed. state-no-rubric: no score, the
-// no-rubric sentence, no "Use this wording", and after three rounds with no gain the no-gain advice, also in the spend question. Every
-// state passes axe; screenshots go to the plan's own folder (git-ignored).
+// no-rubric sentence, no "Use this wording", and after three rounds with no gain the no-gain advice, also in the spend question. A second
+// staff member S2, assigned to the state workspace only, gets the house 404 at the nsf Review page. Every state passes axe; screenshots go
+// to the plan's own folder (git-ignored).
 const ownerEmail = "e2e-writer-review-owner@example.com";
 const staffEmail = "e2e-writer-review-staff@example.com";
+const otherEmail = "e2e-writer-review-other@example.com";
 const CLIENT = "E2E Grant Writer Review";
 const NOTICE = "Review test AI notice";
 const SHOTS = ".superpowers/sdd/2026-11-16-grant-writer-phase-4/screens";
@@ -36,6 +38,7 @@ const NO_RUBRIC = "This funder publishes no scoring criteria in the documents we
 const NO_GAIN = "Two review rounds brought no gain. A person should decide what to change next.";
 const GR113 = "Only an owner or admin can do this.";
 let staff: Credentials;
+let other: Credentials;
 let claude: AnthropicMock;
 let clientId = 0;
 let nsfApp = 0;
@@ -65,11 +68,12 @@ function sql(statement: string) {
 }
 
 // The seed's own statement (scripts/seed-grant-writer.ts) over the two fixtures, run as the local superuser from a file, as the seed runs it.
-function seed() {
+// Run again for a fixture, it writes new research for that application (an input that supersedes the last).
+function seed(names = ["nsf-rubric-full", "state-no-rubric"]) {
   const dir = mkdtempSync(join(tmpdir(), "e2e-writer-review-"));
   try {
     const file = join(dir, "seed.sql");
-    writeFileSync(file, seedSql(clientId, writerFixtures().filter((f) => ["nsf-rubric-full", "state-no-rubric"].includes(f.name))));
+    writeFileSync(file, seedSql(clientId, writerFixtures().filter((f) => names.includes(f.name))));
     execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "-f", file], { encoding: "utf8", stdio: "pipe" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -191,17 +195,19 @@ test.describe.serial("grant writer review", () => {
     const owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
+    other = await signedUp(otherEmail, { role: "staff", clientIds: [clientId] });
     seed();
     const nsf = appOf("nsf-rubric-full");
     nsfApp = nsf.id;
     stateApp = appOf("state-no-rubric").id;
     superuser(`insert into public.grant_workspace_staff (client_id, workspace_id, user_id)
-      select a.client_id, a.workspace_id, u.id from public.grant_applications a, auth.users u where a.client_id = ${clientId} and u.email = '${staffEmail}'`);
+      select a.client_id, a.workspace_id, u.id from public.grant_applications a, auth.users u
+      where a.client_id = ${clientId} and (u.email = '${staffEmail}' or (u.email = '${otherEmail}' and a.id = ${stateApp}))`);
     writeRule(nsf.opportunity_id);
   });
   test.afterAll(async () => {
     await removeAll();
-    for (const email of [staffEmail, ownerEmail]) await deleteUserByEmail(email);
+    for (const email of [otherEmail, staffEmail, ownerEmail]) await deleteUserByEmail(email);
     await claude?.close();
   });
 
@@ -209,6 +215,16 @@ test.describe.serial("grant writer review", () => {
     test.setTimeout(300_000); // one journey: the plan, the worker, several saves, axe scans, screenshots at two widths
     await loginWithMfa(page, staff);
     await startAndConfirm(page, nsfApp);
+
+    // the Writing page leads to the Review page, which starts empty; with no section written nobody is asked the money question for a
+    // review the database would refuse (fix round 1, M5)
+    await open(page, writing(nsfApp));
+    await page.getByRole("region", { name: "Budget, review and sign-offs" }).getByRole("link", { name: "Open the review" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Review" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await expect(page.getByRole("note").filter({ hasText: "Test data" })).toBeVisible();
+    await expect.soft(page.getByRole("button", { name: "Ask for a review" })).toHaveCount(0);
+    await expect.soft(page.getByRole("main")).toContainText("Next step: Write a section before asking for a review. A section with no words is not reviewed.");
     writeText(nsfApp, "Project Summary", [{ id: 1, text: "This summary sets out the project in brief.", kind: "framing" }]);
     writeText(nsfApp, "Project Description", [
       { id: 1, text: "This section describes the proposed work and why it matters.", kind: "framing" },
@@ -216,13 +232,8 @@ test.describe.serial("grant writer review", () => {
       { id: 3, text: "The project will build a low-power soil sensor array that tells small farms when to irrigate.", kind: "fact", cites: ["fact:-1104"] },
     ]);
     writeText(nsfApp, "Commercialization Plan", [{ id: 1, text: "The team will build and field-test twenty sensor units during the project.", kind: "plan" }]);
-
-    // the Writing page leads to the Review page, which starts empty
-    await open(page, writing(nsfApp));
-    await page.getByRole("region", { name: "Budget, review and sign-offs" }).getByRole("link", { name: "Open the review" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Review" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await page.reload();
     await hydrated(page);
-    await expect(page.getByRole("note").filter({ hasText: "Test data" })).toBeVisible();
     await expect(page.getByRole("main")).toContainText("Not reviewed yet.");
     await expect(page.getByRole("main")).toContainText("Next step: Ask for a review of the current text.");
     await axe(page);
@@ -236,7 +247,8 @@ test.describe.serial("grant writer review", () => {
     await review(page, nsfApp);
 
     // the practice score in its fixed words, points only; the criteria with their results
-    await expect(page.getByText(SCORE, { exact: true })).toBeVisible();
+    const standing = page.getByRole("region", { name: "Where it stands" });
+    await expect(standing.getByText(SCORE, { exact: true })).toBeVisible();
     await expect(page.getByRole("main")).not.toContainText("%");
     const criteria = page.getByRole("region", { name: "Criteria" });
     await expect(criteria.getByRole("listitem").filter({ hasText: "Intellectual Merit" })).toContainText("Partly meets");
@@ -249,8 +261,18 @@ test.describe.serial("grant writer review", () => {
     await expect(major).toContainText("Quillfeather Robotics LLC designs and builds field sensors for farms."); // its wording, under full_drafting
     await expect(major.getByRole("button", { name: "Use this wording" })).toBeVisible();
     await expect(page.getByRole("main")).toContainText("Next step: Resolve the critical findings");
+    await expect.soft(page.getByRole("main")).toContainText("one that partly meets half, rounded down to whole points"); // fix round 1, M3
+    await expect.soft(page.getByRole("region", { name: "Rounds" })).toContainText(SCORE); // M1: the fixed sentence, never bare points
+    // M8: each control names its finding by severity and kind, so two findings on one sentence are told apart
+    await expect.soft(minor.getByRole("link", { name: "Fix sentence 1 of Project Description: minor finding, clarity", exact: true })).toHaveCount(1);
+    await expect.soft(major.locator("summary", { hasText: "Reject" })).toHaveAccessibleName("Reject sentence 2 of Project Description: major finding, fit with the criterion");
     await axe(page);
     await shots(page, "writing-review-round");
+    // M4: the Writing page's Review row counts what is open, the findings for a person to judge too
+    await open(page, writing(nsfApp));
+    await expect.soft(page.getByRole("region", { name: "Budget, review and sign-offs" }))
+      .toContainText("Round 1 done. Open: 1 critical, 1 major, 1 for a person to judge.");
+    await open(page, `${writing(nsfApp)}/review`);
 
     // a major finding rejected with a note
     await major.locator("summary", { hasText: "Reject" }).click();
@@ -274,6 +296,7 @@ test.describe.serial("grant writer review", () => {
     await hydrated(page);
     const first = page.getByRole("group", { name: "Sentence 1", exact: true });
     await expect(first).toBeInViewport();
+    await expect.soft(first).not.toHaveCSS("box-shadow", "none"); // M6: highlighted after the in-app link too, not only on a full load
     await first.getByRole("textbox").fill("Small farms need to know when to irrigate, and this project shows them.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible({ timeout: PAGE_LOAD_MS });
@@ -284,6 +307,21 @@ test.describe.serial("grant writer review", () => {
     await expect(minor.getByRole("button", { name: "Mark fixed" })).toHaveCount(0);
     await axe(page);
     await shots(page, "writing-review-resolved");
+
+    // M2: after new research is taken, the shown round still reads its own research's rubric (the new research here publishes none;
+    // the states set as the database owner: the new research seeded with state-no-rubric's rubric, and taken)
+    seed(["nsf-rubric-full"]);
+    const noRubric = JSON.stringify((JSON.parse(readFileSync("tests/fixtures/grants/writer/packets/state-no-rubric.json", "utf8")) as { packet: { rubric: unknown } }).packet.rubric);
+    sql(`do $$ begin
+  update public.grant_writer_inputs i set packet = jsonb_set(i.packet, '{packet,rubric}', '${noRubric.replaceAll("'", "''")}'::jsonb)
+  where i.application_id = ${nsfApp} and i.superseded_at is null;
+  update public.grant_proposals p set input_id = i.id from public.grant_writer_inputs i
+  where p.application_id = ${nsfApp} and i.application_id = ${nsfApp} and i.superseded_at is null;
+end $$`);
+    await open(page, `${writing(nsfApp)}/review`);
+    await expect.soft(page.getByRole("region", { name: "Where it stands" }).getByText(SCORE, { exact: true })).toBeVisible();
+    await expect.soft(page.getByText(NO_RUBRIC, { exact: true })).toHaveCount(0);
+    await expect.soft(page.getByRole("region", { name: "Criteria" })).toBeVisible();
   });
 
   test("with no published criteria: no score, the no-rubric sentence, and after rounds with no gain the advice", async ({ page }) => {
@@ -317,5 +355,12 @@ test.describe.serial("grant writer review", () => {
     await expect(ask.getByRole("button", { name: "Yes, review again" })).toBeVisible();
     await axe(page);
     await shots(page, "writing-review-no-gain");
+  });
+
+  test("S2, staff of the client assigned to another workspace, gets the house 404 at the Review page", async ({ page }) => {
+    await loginWithMfa(page, other);
+    const response = await page.goto(`${writing(nsfApp)}/review`);
+    expect(response?.status()).toBe(404);
+    await axe(page);
   });
 });

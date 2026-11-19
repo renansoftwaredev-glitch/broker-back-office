@@ -15,7 +15,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
 import { plainText } from "@/lib/grants/search";
-import { getWriting, loadAiScope, loadBudget, loadReviews } from "@/lib/grants/writer/data";
+import { getWriting, loadAiScope, loadBudget, loadReviewStatus } from "@/lib/grants/writer/data";
 import { type SectionStatus, sectionStatus } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -70,7 +70,10 @@ export default async function WritingPage({ params }: Props) {
   const supabase = await createServerSupabase();
   const ai = input ? await loadAiScope(supabase, app.id) : null; // fix round 1 (M2): the rule as the section page reads it
   const budget = proposal ? await loadBudget(supabase, app.workspace_id, proposal.id) : null; // Task 15: the budget's status
-  const reviews = proposal ? await loadReviews(supabase, app.workspace_id, proposal.id) : null; // Task 18: the latest round's status
+  const review = proposal ? await loadReviewStatus(supabase, app.workspace_id, proposal.id) : null; // Task 18: the latest round's status
+  const openOf = (severity: string) => review?.open.filter((s) => s === severity).length ?? 0;
+  const openWords = [openOf("critical") && `${formatCount(openOf("critical"))} critical`, openOf("major") && `${formatCount(openOf("major"))} major`,
+                     openOf("human_judgement") && `${formatCount(openOf("human_judgement"))} for a person to judge`].filter(Boolean).join(", ");
   const base = `/clients/${client.id}/grants/applications/${app.id}`;
   const planHref = `${base}/writing/plan`;
   const sectionHref = (id: number) => `${base}/writing/sections/${id}`;
@@ -191,10 +194,11 @@ export default async function WritingPage({ params }: Props) {
                   <AppLink href={`${base}/writing/budget`}>Open the budget</AppLink>
                 </>],
                 ["Review", <>
-                  {!reviews?.rounds[0] ? "Not reviewed yet. "
-                    : reviews.rounds[0].status === "running" ? `Round ${reviews.rounds[0].round_no} is running. `
-                    : reviews.rounds[0].status === "failed" ? `Round ${reviews.rounds[0].round_no} was not finished. `
-                    : `Round ${reviews.rounds[0].round_no} done: ${formatCount(reviews.findings.filter((f) => f.status === "open" && f.severity === "critical").length)} critical and ${formatCount(reviews.findings.filter((f) => f.status === "open" && f.severity === "major").length)} major findings open. `}
+                  {!review ? "Not reviewed yet. "
+                    : review.status === "running" ? `Round ${review.roundNo} is running. `
+                    : review.status === "failed" ? `Round ${review.roundNo} was not finished. `
+                    : openWords ? `Round ${review.roundNo} done. Open: ${openWords}. `
+                    : `Round ${review.roundNo} done. No critical, major or person-to-judge finding is open. `}
                   <AppLink href={`${base}/writing/review`}>Open the review</AppLink>
                 </>],
                 ["Sign-offs", "None yet."]]} />
