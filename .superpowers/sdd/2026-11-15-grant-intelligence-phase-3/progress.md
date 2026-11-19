@@ -743,3 +743,23 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 28b re-review 2 (sonnet): all findings addressed; no new Critical or Important. Guard test 36/36.
 - Task 28b: complete (64e270c4, 4d945e87, da8b87fe, a2251e71, bd913d42)
 - Task 28c: BASE (next commit); brief task-28c-brief.md.
+- Task 28c: BASE 9c50f9c3; implementer a76d9906ac932266d (opus).
+- Task 28c implementer: c2e3fd88 (DONE_WITH_CONCERNS).
+  - Tests: test:db 284 files, 14,907 tests (grants_retention.test.sql was fixed: its ALTER needs `set constraints … immediate` after the new deferral); integration grants 162/163 (T11-h timeout, passes alone 6/6); unit 12,209/12,212 (2 P5 baselines, plus statement-scan under load, which passes alone); e2e research 14/14, drafted-rules 3/3, review 5/5; typecheck and lint clean.
+  - Item 3: the company-delete bug is real; `grant_documents_client_id_company_id_vault_document_id_fkey` is now deferred.
+  - Item 4: explain shows the new index serves lastFailed.
+  - Concerns:
+    - the SQL approval writer does not check the licence tick (M-2 is UI-only);
+    - approval notes are no longer stored;
+    - the Approve button on manual grants is still primary-styled (Task 22 code).
+- Task 28c review (opus): spec ❌ (26b M-8 partly met); quality needs fixes. 1 Important (I-1), 9 Minor (task-28c-review.md). Item 1's claim holds. The item 3 key is exact and the retention test change is test-only.
+- Ruling T28c-a, fix round 1:
+  - I-1: `grant_profile_review_approve` refuses when the saved review has `licence_checked` false. The refusal gets its own code, GR049, worded "Tick that each source is the funder's own document, then save the review before approving." GR049 goes in CODE_MESSAGES, error-codes.test.ts, spec §4.9 and global-constraints. Spec line 700 holds that the database refuses whatever the UI hides.
+  - M-8: the hand-entered grant Approve on the Review page becomes secondary. When rules and a saved review both wait, the requirement review's next step gets the one primary action.
+  - Review M-2: the note field is not offered on Approve, so no typed note is lost silently.
+  - Merge note: `vault_documents` joins the ALTER-in-the-same-transaction note for the deferred keys.
+  - The other Minors are parked for the final review.
+- Task 28c fix round 1: f2afc33c (DONE). RED first (pgTAP 27-28, 4 unit, 1 integration). approval-integrity pgTAP 45/45; test:db 284 files, 14,911 tests PASS; unit 12,214/12,216 (2 P5 baselines); review.test.ts 13/13; e2e review 5/5 and drafted-rules 3/3; typecheck and lint clean.
+  - Controller re-review: 2880's approve body differs from 2520 (its newest prior body, checked by grep) only by the GR049 check, with the same revoke and grant. M-8 has one primary action per state (8 states unit-tested). Approve offers no note field. Addressed.
+  - Accepted: the Review page has no primary action (a list of items to open); Reject takes two clicks.
+- Task 28c: complete (c2e3fd88, f2afc33c)
