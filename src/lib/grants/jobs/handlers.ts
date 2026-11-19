@@ -1,6 +1,7 @@
 import "server-only";
 // The grant job handlers by kind, which POST /api/grants/worker hands to runGrantWorker. Each later task adds its kind's handler here; a
 // claimed job whose kind has none is failed with no_handler (and reported: private.grant_job_failed, Task 18).
+import { buildBrief } from "./build-brief";
 import { extractDocument } from "./extract-document";
 import { extractSection } from "./extract-section";
 import { fetchDetail } from "./fetch-detail";
@@ -30,4 +31,5 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   sync_awards: syncAwards, // Phase 3 Task 13: one step of a listing's award records (list, detail or the NIH and NSF additions)
   extract_section: extractSection, // Phase 3 Task 23: one section of an official document read by the model, or its support check
   infer_profile: inferProfile, // Phase 3 Task 24: a grant's research profile assembled, with its one analysis call when final
+  build_brief: buildBrief, // Phase 3 Task 35: one of a strategy brief's four calls, and its save after the last
 };

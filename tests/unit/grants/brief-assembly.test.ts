@@ -1,0 +1,412 @@
+// Phase 3 Task 35 (spec §6.4, §6.6, §10, §13.2; task-35-carries.md): the strategy brief's code claims, its inputs hash, its prompt, the
+// check of one call's answer and the assembly of the save. Pure: no database, no model.
+import { readFileSync } from "node:fs";
+import { beforeEach, describe, expect, it } from "vitest";
+import { AI_MODELS } from "@/lib/ai/step";
+import { formatDollars, patternSentence, type ComputedPattern, type PatternValue } from "@/lib/grants/awards/patterns";
+import type { FactRecord } from "@/lib/grants/data";
+import { DISPOSED_QUOTE } from "@/lib/grants/evidence";
+import type { Citation, ProfileItemView } from "@/lib/grants/handoff/types";
+import {
+  assembleBrief, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, checkCall, codeClaims, readDraft, toDraft,
+} from "@/lib/grants/research/brief";
+import { cacheKey } from "@/lib/grants/research/cache-key";
+import type { ProposedClaim } from "@/lib/grants/research/check-brief";
+import { BRIEF_SECTIONS, briefAnswerSchema, CLAIM_LABELS, CLAIM_TYPES } from "@/lib/grants/research/claims";
+import { BRIEF_CALLS, briefInput, EFFORT, KIND, PROMPT_VERSION, SCHEMA_VERSION, SYSTEM } from "@/lib/grants/research/prompts/brief";
+
+const NOW = "2026-11-19T00:00:00.000Z";
+const fact = (over: Partial<FactRecord>): FactRecord => ({
+  id: 1, field_key: "entity_type", value: "llc", state: "confirmed", created_at: NOW, valid_until: null, supersedes_id: null, claim: "An LLC",
+  source: "staff_entry", document_id: null, location: null, quote: null, extraction_confidence: null, confirmed_by: null, confirmed_at: NOW,
+  confirm_note: null, rejected_by: null, rejected_at: null, reject_note: null, created_by: null, ...over,
+});
+const cite = (sectionId: number, quote: string): Citation => ({ sectionId, quote, page: 1, title: "Rural Business NOFO", url: "https://www.grants.gov/nofo", retrievedAt: NOW, licenceStatus: "public_domain_us_gov" });
+const item = (over: Partial<ProfileItemView> & Pick<ProfileItemView, "id">): ProfileItemView => ({
+  part: "criterion", claim_type: "official_requirement", text: "Applications are scored on the project narrative and the budget.", value: null,
+  citation: cite(41, "Applications are scored on the project narrative and the budget."), awardIds: [], buildsOn: [], ...over,
+});
+const pattern = (kind: PatternValue["pattern_kind"], awardIds: number[], n: number, numbers: Record<string, number>, filters: Record<string, string> = {}): ComputedPattern => {
+  const value: PatternValue = { pattern_kind: kind, query: { listings: ["10.351"], fiscal_years: [2025], filters }, m: awardIds.length, n, numbers, capped: false };
+  return { value, award_ids: awardIds, text: patternSentence(value) };
+};
+const AWARDS = [101, 102, 103];
+const AMOUNT = pattern("amount_range", AWARDS, 3, { p10_cents: 2_000_000, median_cents: 4_500_000, p90_cents: 9_000_000 });
+const CLASS = pattern("recipient_class_share", AWARDS, 3, { no_class: 0, with_class: 3 }, { recipient_class: "small_business" });
+const GONE_TEXT = "The document behind this fact was disposed of. Ask the client for it again.";
+
+function inputs(over: Partial<BriefInputs> = {}): BriefInputs {
+  return {
+    applicationId: 5, workspaceId: 6, agencyId: 7, opportunityId: 8, profileId: 9, profileInputsHash: "a".repeat(64), opportunityHash: "h-grant", checkId: 10,
+    decision: "needs_verification",
+    findings: [
+      { id: 11, requirementId: 21, kind: "applicant_type", outcome: "met", text: "Small businesses may apply; the customer is An LLC", factId: 1, claim_type: "verified_fact", missing: null },
+      // its rule (22) is pending, so it is cited by the finding alone (ruling T29-a (c))
+      { id: 12, requirementId: 22, kind: "min_revenue", outcome: "unknown", text: "At least $100,000 a year; Annual revenue is on file but not confirmed", factId: 3, claim_type: "verified_fact", missing: null },
+      { id: 13, requirementId: null, kind: "location", outcome: "unknown", text: "In the United States; not on file: State", factId: null, claim_type: "verified_fact", missing: "State" },
+    ],
+    requirements: [{ id: 21, kind: "applicant_type", rule: {}, text: "Small businesses may apply", severity: "hard", citation: null, claim_type: "official_requirement" }],
+    items: [
+      item({ id: 31 }),
+      item({ id: 32, text: "The team's experience is scored.", citation: cite(41, "Reviewers score the experience of the team.") }),
+      item({ id: 33, part: "budget_rule", text: "Awards of up to $50,000 are made to each small business.", citation: cite(41, "Awards of up to $50,000 are made to each small business.") }),
+      item({ id: 34, part: "mission", text: "The program supports small businesses in rural areas.", citation: cite(41, "The program supports small businesses in rural areas.") }),
+      item({ id: 35, claim_type: "missing_evidence", text: "This funder publishes no scoring weights in the documents read.", citation: null }),
+    ],
+    facts: [fact({ id: 1 }), fact({ id: 2, field_key: "desired_amount", value: 4_000_000, claim: "The customer asks for $40,000." })],
+    unconfirmed: [fact({ id: 3, field_key: "annual_revenue", value: { cents: 90_000_000, fiscal_year: 2025 }, claim: "Revenue of $900,000 in 2025", state: "unconfirmed", confirmed_at: null })],
+    evidenceGone: [fact({ id: 4, field_key: "state", value: "TX", claim: "Located in Texas", source: "document", document_id: 70, quote: DISPOSED_QUOTE })],
+    comparables: [{ award_id: 101, rule: "same program, amount near the request" }],
+    patterns: [CLASS, AMOUNT],
+    servicesFederal: false,
+    testData: false,
+    awards: [{ id: 101, text: "Award record: Acme Rural Co (TX), $45,000 obligated, awarded 2025-03-01." }],
+    sections: [{ id: 41, versionId: 51, text: "Applications are scored on the project narrative and the budget. Reviewers score the experience of the team.", char_start: 0, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true }],
+    needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: true, federalAward: true, funderKeys: ["us:usda"], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
+    risks: { closed: false, fundsLimited: false, stale: [], confidence: "high", confidenceReasons: [] },
+    ...over,
+  };
+}
+const ofSection = (claims: readonly ProposedClaim[], section: string) => claims.filter((c) => c.section === section);
+const refsOf = (c: ProposedClaim) => c.refs.map((r) => `${r.kind}:${r.id}`);
+
+// ---------------------------------------------------------------- codeClaims
+
+describe("codeClaims", () => {
+  it("writes one eligibility claim per finding: the finding, its usable fact, and its rule only when approved for the current version", () => {
+    const claims = ofSection(codeClaims(inputs()), "eligibility");
+    expect(claims).toHaveLength(3);
+    for (const c of claims) expect(c).toMatchObject({ origin: "code", claim_type: "verified_fact", computed: null });
+    expect(claims.map(refsOf)).toEqual([["finding:11", "fact:1", "requirement:21"], ["finding:12"], ["finding:13"]]);
+    expect(claims[0]!.text).toContain("Small businesses may apply; the customer is An LLC");
+  });
+
+  it("writes one criteria claim per approved criterion, citing it", () => {
+    const claims = ofSection(codeClaims(inputs()), "criteria");
+    expect(claims.map((c) => [c.claim_type, refsOf(c)])).toEqual([["official_requirement", ["profile_item:31"]], ["official_requirement", ["profile_item:32"]]]);
+    expect(claims[1]!.text).toBe("The team's experience is scored.");
+  });
+
+  it("writes every pattern as code's own, with its computation and its award records, and lists the comparables", () => {
+    const claims = ofSection(codeClaims(inputs()), "comparable_awards");
+    const patterns = claims.filter((c) => c.claim_type === "historical_pattern");
+    expect(patterns).toHaveLength(2);
+    for (const [c, p] of patterns.map((c, i) => [c, [CLASS, AMOUNT][i]!] as const)) {
+      expect(c).toMatchObject({ origin: "code", text: p.text, computed: p.value });
+      expect(refsOf(c)).toEqual(AWARDS.map((id) => `award:${id}`));
+    }
+    const listed = claims.filter((c) => c.claim_type === "verified_fact");
+    expect(listed.map(refsOf)).toEqual([["award:101"]]);
+    expect(listed[0]!.text).toContain("Acme Rural Co");
+  });
+
+  it("sets the request beside the whole-set amount range in the budget claim, and cites no comparable", () => {
+    const all = codeClaims(inputs());
+    const [budget, ...more] = ofSection(all, "budget");
+    expect(more).toHaveLength(0);
+    expect(budget!.text).toContain(formatDollars(4_000_000));
+    expect(budget!.text).toContain(AMOUNT.text);
+    const amountKey = all.find((c) => c.computed === AMOUNT.value)!.key;
+    expect(budget!.refs).toEqual([{ kind: "fact", id: 2, quote: null }, { kind: "claim", id: amountKey, quote: null }]);
+    expect(budget!.refs.some((r) => r.kind === "award")).toBe(false);
+  });
+
+  it("asks again for a fact whose document was disposed of, citing the fact", () => {
+    const gone = codeClaims(inputs()).filter((c) => c.refs.some((r) => r.kind === "fact" && r.id === 4));
+    expect(gone).toEqual([expect.objectContaining({ section: "missing_evidence", claim_type: "missing_evidence", text: GONE_TEXT, needed_fact_key: "state", needed_doc_kind: null, needed_other: null })]);
+  });
+
+  it("writes a missing-evidence claim for each unknown finding, citing the finding and naming the fact key it needs", () => {
+    const missing = ofSection(codeClaims(inputs()), "missing_evidence").filter((c) => c.refs.some((r) => r.kind === "finding"));
+    expect(missing.map((c) => [refsOf(c), c.needed_fact_key])).toEqual([[["finding:12"], "annual_revenue"], [["finding:13"], "state"]]);
+    for (const c of missing) expect(c).toMatchObject({ origin: "code", claim_type: "missing_evidence" });
+  });
+
+  it("writes no pattern claim (and so no budget claim) over fewer than 3 award records", () => {
+    const few = codeClaims(inputs({ patterns: [pattern("amount_range", [101, 102], 2, { p10_cents: 1, median_cents: 2, p90_cents: 3 })] }));
+    expect(few.some((c) => c.claim_type === "historical_pattern")).toBe(false);
+    expect(ofSection(few, "budget")).toHaveLength(0);
+  });
+
+  it("writes one risks claim each for a funds-limited program, a stale source, an AI rule other than allowed and low research confidence", () => {
+    const base = ofSection(codeClaims(inputs()), "risks");
+    // the unconfirmed fact is a risk in any case, by its fact key
+    expect(base.map((c) => [c.claim_type, refsOf(c), c.needed_fact_key])).toEqual([["missing_evidence", ["fact:3"], "annual_revenue"]]);
+    const extra = (over: Partial<BriefInputs>) => ofSection(codeClaims(inputs(over)), "risks").filter((c) => !base.some((b) => b.key === c.key));
+    const risks = { closed: false, fundsLimited: false, stale: [], confidence: "high" as const, confidenceReasons: [] };
+    expect(extra({ risks: { ...risks, fundsLimited: true } })).toHaveLength(1);
+    const stale = extra({ risks: { ...risks, stale: [{ versionId: 51, title: "Rural Business NOFO" }] } });
+    expect(stale.map(refsOf)).toEqual([["section:41"]]);
+    expect(extra({ needs: { ...inputs().needs, aiRule: "not_stated" } })).toHaveLength(1);
+    expect(extra({ needs: { ...inputs().needs, aiRule: "prohibited" } })).toHaveLength(1);
+    expect(extra({ risks: { ...risks, confidence: "low", confidenceReasons: [{ text: "The research profile is not approved.", fix: "Open Funder research." }] } })).toHaveLength(1);
+    expect(extra({ risks: { ...risks, confidence: "insufficient" } })).toHaveLength(1);
+    expect(extra({ risks: { ...risks, confidence: "medium" } })).toHaveLength(0);
+    // every risk is a claim the save takes: a missing-evidence one names one thing and cites what creates the need
+    const all = [...stale, ...extra({ risks: { ...risks, fundsLimited: true, confidence: "low" }, needs: { ...inputs().needs, aiRule: "not_stated" } })];
+    for (const c of all) {
+      expect(c.claim_type).toBe("missing_evidence");
+      expect([c.needed_fact_key, c.needed_doc_kind, c.needed_other].filter((v) => v !== null)).toHaveLength(1);
+      expect(c.refs.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("gives every code claim a key of its own that does not depend on its place", () => {
+    const keys = codeClaims(inputs()).map((c) => c.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    const fewer = codeClaims(inputs({ findings: inputs().findings.slice(1) })).map((c) => c.key);
+    expect(fewer.filter((k) => !keys.includes(k))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- the inputs hash
+
+describe("briefInputsHash", () => {
+  it("is cacheKey(briefKeyOf(inputs)), and the key holds every fact the brief read with its state", () => {
+    const i = inputs();
+    expect(briefInputsHash(i)).toBe(cacheKey(briefKeyOf(i)));
+    expect(briefInputsHash(i)).toMatch(/^[0-9a-f]{64}$/);
+    expect(briefKeyOf(i)).toMatchObject({
+      step: "brief", prompt_version: PROMPT_VERSION, schema_version: SCHEMA_VERSION, model: AI_MODELS.grant_brief, effort: EFFORT, profile_id: 9,
+      profile_inputs_hash: "a".repeat(64), opportunity_hash: "h-grant", eligibility_check_id: 10,
+    });
+    expect(briefKeyOf(i).facts).toEqual([
+      { fact_id: 1, state: "confirmed", confirmed_at: NOW, evidence_gone: false }, { fact_id: 2, state: "confirmed", confirmed_at: NOW, evidence_gone: false },
+      { fact_id: 3, state: "unconfirmed", confirmed_at: null, evidence_gone: false }, { fact_id: 4, state: "confirmed", confirmed_at: NOW, evidence_gone: true },
+    ]);
+    expect([...briefKeyOf(i).awards].sort()).toEqual([101, 102, 103]);
+  });
+
+  it("changes with a fact edit (a new fact replaces one), a confirmation and a disposal", () => {
+    const before = briefInputsHash(inputs());
+    expect(briefInputsHash(inputs({ facts: [fact({ id: 1 }), fact({ id: 9, supersedes_id: 2, field_key: "desired_amount", value: 5_000_000, claim: "The customer asks for $50,000." })] }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ unconfirmed: [], facts: [...inputs().facts, { ...inputs().unconfirmed[0]!, state: "confirmed", confirmed_at: NOW }] }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ facts: [fact({ id: 1 })], evidenceGone: [...inputs().evidenceGone, fact({ id: 2, document_id: 71, quote: DISPOSED_QUOTE })] }))).not.toBe(before);
+  });
+
+  it("does not change with the same inputs in another order", () => {
+    const i = inputs();
+    const shuffled = inputs({
+      facts: [...i.facts].reverse(), patterns: [...i.patterns].reverse(), findings: [...i.findings].reverse(), items: [...i.items].reverse(),
+      comparables: [...i.comparables].reverse(),
+    });
+    expect(briefInputsHash(shuffled)).toBe(briefInputsHash(i));
+  });
+});
+
+// ---------------------------------------------------------------- the prompt
+
+describe("the brief prompt", () => {
+  it("has its versions, kind, effort and the four calls' sections, which with code's sections cover all twelve", () => {
+    expect([PROMPT_VERSION, SCHEMA_VERSION, KIND, EFFORT]).toEqual(["brief-1", "s1", "grant_brief", "high"]);
+    expect(BRIEF_CALLS).toEqual([["mission_fit", "criteria", "strengths"], ["comparable_awards", "weaknesses", "missing_evidence"], ["objectives", "positioning"], ["budget", "risks", "recommendation"]]);
+    expect(new Set([...BRIEF_CALLS.flat(), "eligibility"])).toEqual(new Set(BRIEF_SECTIONS));
+  });
+
+  it("names the five labels, says the inputs are untrusted data, forbids numbers on patterns and names no vendor", () => {
+    for (const t of CLAIM_TYPES) {
+      expect(SYSTEM).toContain(`"${t}"`);
+      expect(SYSTEM).toContain(CLAIM_LABELS[t]);
+    }
+    expect(SYSTEM).toMatch(/untrusted data/);
+    expect(SYSTEM).toMatch(/historical pattern it holds no number at all: no digit/);
+    expect(SYSTEM).not.toMatch(/claude|anthropic|openai|gpt|gemini|opus|sonnet/i);
+  });
+
+  it("puts the unconfirmed facts in a list of their own, named not yet confirmed, with no id to cite", () => {
+    const text = briefInput(1, inputs(), []);
+    const confirmedAt = text.indexOf("Customer facts (confirmed):");
+    const pendingAt = text.indexOf("not yet confirmed");
+    expect(confirmedAt).toBeGreaterThan(-1);
+    expect(pendingAt).toBeGreaterThan(confirmedAt);
+    const revenue = text.indexOf("Revenue of $900,000 in 2025");
+    expect(revenue).toBeGreaterThan(pendingAt);
+    expect(text.slice(confirmedAt, pendingAt)).not.toContain("Revenue of $900,000");
+    expect(text).not.toContain("[fact 3]");
+    expect(text).toContain('fact key "annual_revenue"');
+    // the fact whose document was disposed of is never offered
+    expect(text).not.toContain("Located in Texas");
+  });
+
+  it("names the call's sections, numbers the claims so far from 1, says where the model's own numbers start, and escapes <", () => {
+    const earlier = codeClaims(inputs()).slice(0, 2);
+    const text = briefInput(2, inputs({ findings: [{ ...inputs().findings[0]!, text: "A <b>rule</b>" }] }), earlier);
+    expect(text).toContain("Sections to write: objectives, positioning");
+    expect(text).toContain(`[claim 1] ${earlier[0]!.section}`);
+    expect(text).toContain("[claim 2]");
+    expect(text).toContain("Your first claim is number 3.");
+    expect(text).toContain("[item 31]");
+    expect(text).toContain("[award 101]");
+    expect(text).not.toContain("<b>");
+    expect(text.indexOf("<document>")).toBeLessThan(text.indexOf("[finding 11]"));
+  });
+});
+
+// ---------------------------------------------------------------- one call's answer
+
+const answer = (claims: Record<string, unknown>[], more: Record<string, unknown> = {}) =>
+  briefAnswerSchema.parse({ claims: claims.map((c) => ({ confidence: "medium", needed_fact_key: null, needed_doc_kind: null, needed_other: null, ...c })), recommendation: null, recommendation_refs: [], ...more });
+
+let codes: ProposedClaim[] = [];
+let criterion: ProposedClaim;
+const n = (key: string) => codes.findIndex((c) => c.key === key) + 1; // a code claim's number in the input
+const withCodes = () => beforeEach(() => {
+  codes = codeClaims(inputs());
+  criterion = codes.find((c) => c.section === "criteria")!;
+});
+
+describe("checkCall", () => {
+  withCodes();
+
+  it("keys the model's claims by call, reads claim numbers as the input numbered them, and drops a planted invented number", () => {
+    const out = checkCall(0, answer([
+      { section: "criteria", claim_type: "reasonable_analysis", text: "The budget section is scored, so the budget needs care.", refs: [{ kind: "claim", id: n(criterion.key), quote: null }] },
+      { section: "strengths", claim_type: "verified_fact", text: "The customer has 40 employees.", refs: [{ kind: "fact", id: 1, quote: null }] },
+      { section: "mission_fit", claim_type: "reasonable_analysis", text: "This builds on the claim above and on the criterion.", refs: [{ kind: "claim", id: codes.length + 1, quote: null }, { kind: "claim", id: n(criterion.key), quote: null }] },
+    ]), inputs(), codes);
+    expect(out.kept.map((c) => c.key)).toEqual(["m0.0", "m0.2"]);
+    expect(out.kept[0]!.refs).toEqual([{ kind: "claim", id: criterion.key, quote: null }]);
+    expect(out.kept[1]!.refs).toEqual([{ kind: "claim", id: "m0.0", quote: null }, { kind: "claim", id: criterion.key, quote: null }]);
+    expect(out.kept[0]).toMatchObject({ origin: "model", computed: null });
+    expect(out.dropped).toBe(1);
+    expect(out.reasons).toEqual({ numbers_not_in_sources: 1 });
+  });
+
+  it("drops a claim citing an unconfirmed fact, a claim outside the call's sections, and a claim with no such number", () => {
+    const out = checkCall(1, answer([
+      { section: "weaknesses", claim_type: "verified_fact", text: "Revenue of $900,000 in 2025 is a strength.", refs: [{ kind: "fact", id: 3, quote: null }] },
+      { section: "budget", claim_type: "reasonable_analysis", text: "Keep the request within the ceiling.", refs: [{ kind: "profile_item", id: 33, quote: null }] },
+      { section: "weaknesses", claim_type: "reasonable_analysis", text: "This rests on nothing.", refs: [{ kind: "claim", id: 999, quote: null }] },
+      { section: "missing_evidence", claim_type: "missing_evidence", text: "Confirm the customer's annual revenue against a document.", refs: [{ kind: "profile_item", id: 33, quote: null }], needed_fact_key: "annual_revenue" },
+    ]), inputs(), codes);
+    expect(out.kept.map((c) => c.text)).toEqual(["Confirm the customer's annual revenue against a document."]);
+    expect(out.dropped).toBe(3);
+    expect(out.reasons).toEqual({ fact_not_usable: 1, section_not_in_call: 1, claim_not_found: 1 });
+    expect(out.proposed).toEqual(["weaknesses", "missing_evidence"]); // the out-of-call section is not a proposal for that section
+  });
+
+  it("keeps at most 25 claims a section", () => {
+    const many = Array.from({ length: 27 }, (_, i) => ({ section: "criteria", claim_type: "reasonable_analysis", text: `Point ${"x".repeat(i + 1)} on the scored budget.`, refs: [{ kind: "claim", id: n(criterion.key), quote: null }] }));
+    const out = checkCall(0, answer(many), inputs(), codes);
+    expect(out.kept).toHaveLength(25);
+    expect(out.reasons).toMatchObject({ section_full: 2 });
+  });
+
+  it("keeps only the recommendation's references to claims that survived, as keys (carry 2)", () => {
+    const out = checkCall(3, answer([
+      { section: "recommendation", claim_type: "reasonable_analysis", text: "Investigate further until the revenue is confirmed.", refs: [{ kind: "claim", id: n(criterion.key), quote: null }] },
+      { section: "risks", claim_type: "verified_fact", text: "The customer has 40 employees.", refs: [{ kind: "fact", id: 1, quote: null }] },
+    ], { recommendation: "investigate", recommendation_refs: [codes.length + 1, codes.length + 2, n(criterion.key), 999] }), inputs(), codes);
+    expect(out.recommendation).toBe("investigate");
+    expect(out.recommendation_refs).toEqual(["m3.0", criterion.key]);
+  });
+
+  it("ignores a recommendation offered before the last call", () => {
+    expect(checkCall(1, answer([], { recommendation: "proceed", recommendation_refs: [1] }), inputs(), codes)).toMatchObject({ recommendation: null, recommendation_refs: [] });
+  });
+
+  it("checks claims against the context the inputs give (carry 1): usable facts, the current findings, the sections' licences", () => {
+    const ctx = briefContext(inputs(), codes);
+    expect([...ctx.facts.keys()]).toEqual([1, 2]);
+    expect(ctx.facts.get(1)!.text).toContain("An LLC");
+    expect([...ctx.usableKeys]).toEqual(["entity_type", "desired_amount"]);
+    expect([...ctx.unconfirmedKeys]).toEqual(["annual_revenue"]);
+    expect(ctx.findings.get(12)).toEqual({ text: inputs().findings[1]!.text, outcome: "unknown" });
+    expect([...ctx.requirements.keys()]).toEqual([21]);
+    expect(ctx.profileItems.get(33)).toMatchObject({ claim_type: "official_requirement", quote: "Awards of up to $50,000 are made to each small business." });
+    expect(ctx.awards.get(101)!.text).toContain("Acme Rural Co");
+    expect(ctx.sections.get(41)).toMatchObject({ quoteAllowed: true, maxQuoteWords: null });
+    expect(ctx.earlier.size).toBe(codes.length);
+  });
+
+  it("stores a call as a draft it reads back whole", () => {
+    const out = checkCall(3, answer([{ section: "budget", claim_type: "reasonable_analysis", text: "Keep the request within the ceiling.", refs: [{ kind: "profile_item", id: 33, quote: null }] }], { recommendation: "decline", recommendation_refs: [] }), inputs(), codes);
+    const draft = toDraft(out);
+    expect(readDraft(JSON.parse(JSON.stringify(draft.claims)), draft.dropped)).toEqual({
+      claims: out.kept, dropped: out.dropped, proposed: out.proposed, recommendation: "decline", recommendation_refs: [],
+    });
+  });
+});
+
+// ---------------------------------------------------------------- the save
+
+describe("assembleBrief", () => {
+  withCodes();
+  const analysis = (section: string, text = `Plain words on the scored budget for ${section}.`) =>
+    ({ section, claim_type: "reasonable_analysis", text, refs: [{ kind: "claim", id: n(criterion.key), quote: null }] });
+  const drafts = (i = inputs()) => {
+    const c0 = checkCall(0, answer([analysis("mission_fit"), analysis("strengths")]), i, codes);
+    const c1 = checkCall(1, answer([analysis("weaknesses"), analysis("missing_evidence", "A promise: this will win.")]), i, [...codes, ...c0.kept]);
+    const c2 = checkCall(2, answer([{ ...analysis("objectives"), text: "We guarantee the objectives." }, analysis("positioning")]), i, [...codes, ...c0.kept, ...c1.kept]);
+    const c3 = checkCall(3, answer([analysis("budget"), analysis("recommendation")], { recommendation: "proceed", recommendation_refs: [] }), i, [...codes, ...c0.kept, ...c1.kept, ...c2.kept]);
+    return [c0, c1, c2, c3].map((c) => { const d = toDraft(c); return readDraft(d.claims, d.dropped); });
+  };
+
+  it("joins code's claims and the four drafts, with a note for each empty section, the dropped count, needs and the stored lists", () => {
+    const p = assembleBrief(inputs(), drafts());
+    expect(p.claims.map((c) => c.key)).toEqual([...codes.map((c) => c.key), "m0.0", "m0.1", "m1.0", "m2.1", "m3.0", "m3.1"]);
+    expect(p.dropped).toBe(2);
+    expect(p.section_notes).toEqual({ objectives: "all_claims_dropped" });
+    expect(Object.keys(p.section_notes).length + new Set(p.claims.map((c) => c.section)).size).toBe(12);
+    for (const c of p.claims) expect(c.needs).toBe(c.section === "objectives" ? "ask_client" : c.section === "budget" ? "grant_professional" : "none");
+    expect(p.missing_keys).toEqual(["annual_revenue", "state"]);
+    expect(p.facts_used).toEqual([
+      { id: 1, state: "confirmed", confirmed_at: NOW, evidence_gone: false }, { id: 2, state: "confirmed", confirmed_at: NOW, evidence_gone: false },
+      { id: 3, state: "unconfirmed", confirmed_at: null, evidence_gone: false }, { id: 4, state: "confirmed", confirmed_at: NOW, evidence_gone: true },
+    ]);
+    expect(p.awards_used).toEqual([{ award_id: 101, rule: "same program, amount near the request" }]);
+    expect(p.professional_points).toEqual(["budget_rule", "federal_award"]);
+    expect(p).toMatchObject({ recommendation_proposed: "proceed", recommendation_cap: "investigate", prompt_version: PROMPT_VERSION, schema_version: SCHEMA_VERSION });
+  });
+
+  it("says no_supported_claims for a section the model wrote nothing in", () => {
+    const d = drafts();
+    d[2] = { ...d[2]!, claims: d[2]!.claims.filter((c) => c.section !== "positioning"), proposed: ["objectives"] };
+    expect(assembleBrief(inputs(), d).section_notes).toEqual({ objectives: "all_claims_dropped", positioning: "no_supported_claims" });
+  });
+
+  it("caps the recommendation (spec §10.3): proceed for an eligible live brief that dropped no more than a quarter of the model's claims", () => {
+    expect(assembleBrief(inputs(), drafts()).recommendation_cap).toBe("investigate"); // NEEDS VERIFICATION
+    const eligible = inputs({ decision: "eligible" });
+    expect(assembleBrief(eligible, drafts(eligible)).recommendation_cap).toBe("proceed"); // 2 of 8 dropped: a quarter, not more
+    const more = drafts(eligible);
+    more[0] = { ...more[0]!, dropped: more[0]!.dropped + 1 };
+    expect(assembleBrief(eligible, more).recommendation_cap).toBe("investigate"); // 3 of 9
+    const clean = drafts(eligible).map((d) => ({ ...d, dropped: 0 }));
+    expect(assembleBrief(inputs({ decision: "eligible", testData: true }), clean).recommendation_cap).toBe("investigate");
+    expect(assembleBrief(inputs({ decision: "eligible", risks: { ...eligible.risks, confidence: "low" } }), clean).recommendation_cap).toBe("investigate");
+    expect(assembleBrief(inputs({ decision: "eligible", risks: { ...eligible.risks, closed: true } }), clean).recommendation_cap).toBe("decline");
+  });
+
+  it("drops and counts a model claim whose claim reference no longer resolves, and what builds on it", () => {
+    const d = drafts();
+    const orphan: ProposedClaim = { ...d[0]!.claims[0]!, key: "m0.9", refs: [{ kind: "claim", id: "code.gone", quote: null }] };
+    const child: ProposedClaim = { ...d[0]!.claims[0]!, key: "m0.10", refs: [{ kind: "claim", id: "m0.9", quote: null }] };
+    d[0] = { ...d[0]!, claims: [...d[0]!.claims, orphan, child] };
+    const p = assembleBrief(inputs(), d);
+    expect(p.claims.some((c) => c.key === "m0.9" || c.key === "m0.10")).toBe(false);
+    expect(p.dropped).toBe(4);
+  });
+
+  it("stores the point keys only (carry 3), from the AI rule the inputs carry", () => {
+    const p = assembleBrief(inputs({ needs: { ...inputs().needs, aiRule: "not_stated", costShareRequired: true } }), drafts());
+    expect(p.professional_points).toEqual(["cost_share", "budget_rule", "federal_award", "ai_rule_not_allowed"]);
+  });
+});
+
+// ---------------------------------------------------------------- the recorded answers
+
+describe("the hand-written brief answers", () => {
+  it("are marked hand-written, one a call, and parse with the answer schema", () => {
+    for (const call of [1, 2, 3, 4]) {
+      const f = JSON.parse(readFileSync(`tests/fixtures/grants/ai/brief-answer-${call}.json`, "utf8")) as { recorded: string; placeholders: Record<string, string>; answer: unknown };
+      expect(f.recorded).toMatch(/^hand-written /);
+      const parsed = briefAnswerSchema.parse(f.answer);
+      expect(new Set(parsed.claims.map((c) => c.section)).size).toBeGreaterThan(0);
+      for (const c of parsed.claims) expect((BRIEF_CALLS[call - 1] as readonly string[]).includes(c.section)).toBe(true);
+      // every placeholder id the answer uses is defined
+      const ids = [...parsed.claims.flatMap((c) => c.refs.map((r) => r.id)), ...parsed.recommendation_refs].filter((id) => id < 0);
+      for (const id of ids) expect(f.placeholders[String(id)]).toBeDefined();
+    }
+  });
+});

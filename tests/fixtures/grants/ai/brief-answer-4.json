@@ -1,0 +1,65 @@
+{
+  "recorded": "hand-written 2026-11-19 to briefAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no test calls the real model or a paid API. It answers call 3 (budget, risks, recommendation): a budget analysis on the award ceiling rule, a missing project budget, and the recommendation to investigate, resting on its own claim and on call 1's missing revenue. A negative id is a placeholder that tests/integration/grants/brief-build.test.ts resolves against the request it answers: \"item|fact|claim <words>\" is the [item N], [fact N] or [claim N] line holding those words, \"own <k>\" the model's own claim k (from \"Your first claim is number N.\"), and \"known <name>\" an id the test made.",
+  "placeholders": {
+    "-1": "item Awards of up to $50,000 are made to each small business selected.",
+    "-2": "claim Confirm the customer's annual revenue against a document.",
+    "-3": "own 2"
+  },
+  "answer": {
+    "claims": [
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The request should stay within the stated award ceiling.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": -1,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "A project budget for the request is not on file.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": -1,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": "project_budget",
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "Investigate further until the customer's revenue is confirmed.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": -2,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": "investigate",
+    "recommendation_refs": [
+      -3,
+      -2
+    ]
+  }
+}

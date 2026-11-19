@@ -1,0 +1,492 @@
+// Phase 3 Task 35 (spec §6.4, §6.6, §10, §13.2, §18; task-35-carries.md): a strategy brief's inputs, code's own claims, the check of one
+// model call and the save of the whole brief.
+//  * gatherBriefInputs: what one application's brief is built from, as stored now (spec §10.2 step 1): the latest check and its findings;
+//    the rules approved for the grant as it is now; the grant's current research only when the application's agency approved it, as that
+//    agency sees it (grant_profile_visible_items, so a removed statement is never read); the customer's usable facts (at most
+//    BRIEF_FACTS_MAX, the ones the findings used first), unconfirmed ones apart, and those whose document was disposed of; the comparable
+//    award records and the patterns over every linked one; and what the professional points, the risks and the cap read.
+//  * briefInputsHash: the brief's own cache key within its application (spec §6.6). It holds every fact read with its state, so an edit, a
+//    confirmation or a disposal is a new key.
+//  * codeClaims: sections 1, 3, 4, 7, 10 and 11 written from rows (spec §10.2 step 2). They never pass through checkBrief (ruling T34-a):
+//    they go to the save as they are, so one that does not fit its label refuses the save loudly. Each has a key of its own that does not
+//    depend on its place, so a model claim that cites one keeps pointing at it at every call.
+//  * checkCall: one call's answer as claims, the model's claim numbers read as the input numbered them, held to the call's sections and to
+//    BRIEF_MAX_CLAIMS_PER_SECTION, then checkBrief. toDraft and readDraft store a call on the building brief (grant_brief_draft_put).
+//  * assembleBrief: code's claims and the four drafts joined into grant_brief_save's p.
+// Pure, but for gatherBriefInputs.
+import type { z } from "zod";
+import { AI_MODELS } from "@/lib/ai/step";
+import { allRows, one } from "@/lib/data/load";
+import { localDate } from "@/lib/time";
+import { type ConfidenceLevel, recipientClassOf } from "../assess";
+import { type ComparableCandidate, selectComparables } from "../awards/comparables";
+import type { RecipientClass } from "../awards/normalized";
+import { type ComputedPattern, computePatterns, formatDollars, PATTERN_MIN_AWARDS } from "../awards/patterns";
+import type { FactRecord } from "../data";
+import { evidenceGone, usableFacts } from "../evidence";
+import { type EntityType, FACT_CATALOGUE, type FactKey } from "../facts";
+import type { Citation, FindingView, ProfileItemView, RequirementView } from "../handoff/types";
+import { type Admin, JobError } from "../jobs/queue";
+import { isStale, licenceAllows } from "../knowledge/licence";
+import { buildProfile } from "../profile";
+import { type AiUseRule, RULE_WORDS } from "./ai-rule";
+import { type BriefKey, cacheKey } from "./cache-key";
+import { type BriefContext, checkBrief, type ProposedClaim, recommendationCap } from "./check-brief";
+import { BRIEF_SECTIONS, type briefAnswerSchema, type BriefSectionKey, type ClaimType, type ProfilePart, type RefKind } from "./claims";
+import { type NeedsContext, needsFor, professionalPoints } from "./needs";
+import { BRIEF_CALLS, BRIEF_MAX_CLAIMS_PER_SECTION, EFFORT, factText, PROMPT_VERSION, SCHEMA_VERSION } from "./prompts/brief";
+
+export const BRIEF_FACTS_MAX = 200; // [A] spec §6.7
+
+/** A section of a version the approved research read, with its text and its item's licence as grant_claim_valid reads it (carry 1). */
+export type BriefSection = { id: number; versionId: number; text: string; char_start: number; pageStarts: number[]; maxQuoteWords: number | null; quoteAllowed: boolean };
+export type BriefInputs = {
+  applicationId: number; workspaceId: number; agencyId: number; opportunityId: number;
+  /** the grant's current research when the agency approved it; 0 and "" when it did not, so the key changes */
+  profileId: number; profileInputsHash: string; opportunityHash: string; checkId: number;
+  decision: "eligible" | "needs_verification";
+  /** each with the words the engine wrote for what is missing (its fact key's label, for a fact not on file) */
+  findings: (FindingView & { missing: string | null })[];
+  requirements: RequirementView[];
+  items: ProfileItemView[];
+  facts: FactRecord[]; unconfirmed: FactRecord[]; evidenceGone: FactRecord[];
+  comparables: { award_id: number; rule: string }[];
+  patterns: ComputedPattern[];
+  servicesFederal: boolean; testData: boolean;
+  // beyond the plan's list (task-35-report.md, decisions): what the prompt, the check, the points and the risks read
+  /** the comparables' records in words: who, where, how much, when (no title: a program name can hold a banned word) */
+  awards: { id: number; text: string }[];
+  sections: BriefSection[];
+  needs: NeedsContext;
+  risks: {
+    /** the check found the grant closed */
+    closed: boolean;
+    fundsLimited: boolean;
+    /** the research's documents past their freshness window */
+    stale: { versionId: number; title: string }[];
+    /** the newest assessment under the current check; null before one */
+    confidence: ConfidenceLevel | null;
+    confidenceReasons: { text: string; fix: string }[];
+  };
+};
+export type BriefAnswer = z.infer<typeof briefAnswerSchema>;
+export type CallResult = {
+  kept: ProposedClaim[]; dropped: number; reasons: Record<string, number>;
+  /** the call's sections the model wrote a claim in, kept or not */
+  proposed: BriefSectionKey[];
+  recommendation: "proceed" | "investigate" | "decline" | null;
+  /** the keys of the claims the recommendation rests on that survived (carry 2) */
+  recommendation_refs: string[];
+};
+/** A call as stored on the building brief: its kept claims and what the save needs beyond them. */
+export type DraftRead = Omit<CallResult, "kept" | "reasons"> & { claims: ProposedClaim[] };
+export type BriefSave = {
+  claims: (ProposedClaim & { needs: "none" | "ask_client" | "grant_professional" })[];
+  section_notes: Partial<Record<BriefSectionKey, "no_supported_claims" | "all_claims_dropped">>;
+  dropped: number;
+  recommendation_proposed: "proceed" | "investigate" | "decline" | null;
+  recommendation_cap: "proceed" | "investigate" | "decline";
+  facts_used: { id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
+  awards_used: { award_id: number; rule: string }[];
+  missing_keys: string[];
+  professional_points: string[];
+  prompt_version: string;
+  schema_version: string;
+};
+
+const TEXT_MAX = 600; // grant_brief_claims.text
+const NEEDED_OTHER_MAX = 300; // grant_brief_claims.needed_other
+const GONE = "The document behind this fact was disposed of. Ask the client for it again."; // spec §18.3
+const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
+const isFactKey = (key: string | null): key is FactKey => key !== null && Object.hasOwn(FACT_CATALOGUE, key);
+const labelOf = (key: FactKey) => FACT_CATALOGUE[key].label;
+const keyOfLabel = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[]).find((k) => labelOf(k) === label) ?? null;
+
+// ---------------------------------------------------------------- the inputs
+
+const FACT_COLUMNS = "id, field_key, value, state, created_at, valid_until, supersedes_id, claim, source, document_id, location, quote, extraction_confidence, confirmed_by, confirmed_at, confirm_note, rejected_by, rejected_at, reject_note, created_by";
+const ITEM_LICENCE = "title, doc_type, scope, licence_status, licence_scope, licence_expires_on, revoked_at, max_quote_words, last_checked_at, last_check_code";
+// the customer's own words the comparables are ranked by (spec §9.3)
+const WORD_KEYS: readonly FactKey[] = ["activities", "intended_use", "project_summary"];
+
+type Result<T> = { data: T | null; error: { code?: string } | null };
+function got<T>(result: Result<T>, what: string): T {
+  if (result.error || result.data === null) throw new Error(`Could not ${what} (database error ${result.error?.code ?? "none"})`);
+  return result.data;
+}
+
+/** One application's brief inputs as stored now (see the top of this file). Errors hold codes and ids only. */
+export async function gatherBriefInputs(admin: Admin, applicationId: number): Promise<BriefInputs> {
+  const now = new Date();
+  const found = await admin.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, latest_check_id").eq("id", applicationId).maybeSingle();
+  if (found.error) throw new Error(`Could not read the grant application (database error ${found.error.code ?? "unknown"})`);
+  const app = found.data;
+  if (!app) throw new JobError("application_not_found", false);
+  if (app.latest_check_id === null) throw new JobError("not_checked", false);
+  const [client, grant, check, currentId] = await Promise.all([
+    admin.from("clients").select("agency_id, timezone").eq("id", app.client_id).single().then((r) => got(r, "read the client")),
+    admin.from("grant_opportunities").select("id, content_hash, data_origin, source_key, cost_sharing").eq("id", app.opportunity_id).single().then((r) => got(r, "read the grant")),
+    admin.from("grant_eligibility_checks").select("id, decision, opportunity_status").eq("id", app.latest_check_id).single().then((r) => got(r, "read the check")),
+    admin.rpc("grant_profile_current", { p_opportunity_id: app.opportunity_id }).then(({ data, error }) => {
+      if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
+      return data as number | null;
+    }),
+  ]);
+  if (check.decision === "ineligible") throw new JobError("ineligible", false); // grant_brief_request refuses it; a new check is a new key
+  const agency = client.agency_id;
+  const today = localDate(now, client.timezone);
+  const profile = currentId
+    ? await admin.from("grant_funder_profiles").select("id, inputs_hash, data_origin, source_version_ids, unclear_items").eq("id", currentId).single().then((r) => got(r, "read the research"))
+    : null;
+  const approved = profile ? await admin.rpc("grant_profile_approved_for", { p_profile_id: profile.id, p_agency_id: agency }).then((r) => got(r, "read the research's approval")) : false;
+  const research = approved ? profile : null;
+  const versionIds = research?.source_version_ids ?? [];
+
+  const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, patterns, scope, assessment, funderId] = await Promise.all([
+    admin.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, fact_id, explanation, missing").eq("check_id", check.id).order("id")
+      .then((r) => got(r, "read the check's findings")),
+    allRows((from, to) => admin.from("grant_facts").select(FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
+    admin.from("grant_requirements").select("id, kind, rule, requirement_text, severity, origin, approved_hash, profile_item_id").eq("opportunity_id", grant.id)
+      .eq("review_state", "approved").or(`owner_agency_id.is.null,owner_agency_id.eq.${agency}`).order("id").then((r) => got(r, "read the grant's rules")),
+    research ? allRows((from, to) => admin.rpc("grant_profile_visible_items", { p_profile_id: research.id, p_agency_id: agency }).range(from, to), "load the research's statements") : [],
+    versionIds.length === 0 ? [] : admin.from("grant_knowledge_versions")
+      .select(`id, retrieved_at, page_starts, item:grant_knowledge_items!grant_knowledge_versions_item_id_fkey(${ITEM_LICENCE})`).in("id", versionIds)
+      .then((r) => got(r, "read the documents the research read")),
+    versionIds.length === 0 ? [] : admin.from("grant_knowledge_sections").select("id, version_id, char_start, text").in("version_id", versionIds).not("text", "is", null).order("id")
+      .then((r) => got(r, "read the research's sections")),
+    allRows((from, to) => admin.from("grant_award_links")
+      .select("award_id, match_level, grant_awards!inner(recipient_name, recipient_classes, amount_obligated_cents, recipient_state, title, keywords, award_date)")
+      .eq("opportunity_id", grant.id).or(`owner_agency_id.is.null,owner_agency_id.eq.${agency}`).order("award_id").range(from, to), "load the award records"),
+    computePatterns(admin, grant.id),
+    admin.rpc("grant_ai_drafting_scope", { p_application_id: app.id }).then((r) => got(r, "read the AI rule")),
+    admin.from("grant_assessments").select("research_confidence, components").eq("application_id", app.id).eq("eligibility_check_id", check.id)
+      .order("id", { ascending: false }).limit(1).maybeSingle().then(({ data, error }) => {
+        if (error) throw new Error(`Could not read the assessment (database error ${error.code ?? "unknown"})`);
+        return data;
+      }),
+    admin.rpc("grant_funder_of", { p_opportunity_id: grant.id }).then(({ data, error }) => {
+      if (error) throw new Error(`Could not read the grant's funder (database error ${error.code ?? "unknown"})`);
+      return data as number | null;
+    }),
+  ]);
+  const funders = funderId
+    ? await admin.rpc("grant_funder_chain", { p_funder_id: funderId }).then((r) => got(r, "read the funder's parents"))
+      .then((ids) => admin.from("grant_funders").select("funder_key, kind").in("id", ids)).then((r) => got(r, "read the funders"))
+    : [];
+
+  // the facts: usable ones (the findings' first, then by the catalogue's order), unconfirmed ones apart, then those with no evidence left
+  const replaced = new Set(factRows.map((f) => f.supersedes_id));
+  const { usable, evidenceGone: gone } = usableFacts(factRows as FactRecord[], today);
+  const pending = (factRows as FactRecord[]).filter((f) => f.state === "unconfirmed" && !replaced.has(f.id));
+  const used = new Set(findingRows.flatMap((f) => (f.fact_id === null ? [] : [f.fact_id])));
+  const order = Object.keys(FACT_CATALOGUE);
+  const rank = (f: FactRecord) => (used.has(f.id) ? 0 : 1) * (order.length + 1) + (f.field_key === null ? order.length : order.indexOf(f.field_key));
+  // T23-e: a staff judgement (no key) counts only when a finding used it
+  const relevant = (list: FactRecord[]) => list.filter((f) => f.field_key !== null || used.has(f.id)).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+  const facts = relevant(usable).slice(0, BRIEF_FACTS_MAX);
+  const unconfirmed = relevant(pending).slice(0, BRIEF_FACTS_MAX - facts.length);
+  const evidenceGoneFacts = relevant(gone).slice(0, BRIEF_FACTS_MAX - facts.length - unconfirmed.length);
+
+  // the research's statements with their citations; a statement carried forward from an older version cites that version's section
+  const cited = [...new Set(itemRows.flatMap((i) => (i.section_id === null ? [] : [i.section_id])))];
+  const citations = cited.length === 0 ? [] : await admin.from("grant_knowledge_sections")
+    .select("id, page_from, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at, final_url), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title, source_url, licence_status)")
+    .in("id", cited).then((r) => got(r, "read the statements' sources"));
+  const citationOf = (sectionId: number | null, quote: string | null, page: number | null): Citation | null => {
+    const s = citations.find((c) => c.id === sectionId);
+    const version = one(s?.version ?? null);
+    const doc = one(s?.item ?? null);
+    if (!s || !version || !doc || quote === null) return null;
+    return { sectionId: s.id, quote, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus: doc.licence_status };
+  };
+  const items: ProfileItemView[] = itemRows.map((i) => ({
+    id: i.id, part: i.part as ProfilePart, claim_type: i.claim_type as ClaimType, text: i.text, value: i.value ?? null, citation: citationOf(i.section_id, i.quote, i.page),
+    awardIds: i.award_ids, buildsOn: i.builds_on,
+  }));
+  // ruling T29-a (c): a rule counts only when approved for the grant as it is now
+  const rules = ruleRows.filter((r) => r.origin === "source_field" || r.approved_hash === grant.content_hash);
+  const requirements: RequirementView[] = rules.map((r) => ({
+    id: r.id, kind: r.kind, rule: r.rule, text: r.requirement_text, severity: r.severity as RequirementView["severity"],
+    citation: items.find((i) => i.id === r.profile_item_id)?.citation ?? null, claim_type: "official_requirement",
+  }));
+  const findings = findingRows.map((f) => ({
+    id: f.id, requirementId: f.requirement_id, kind: f.kind, outcome: f.outcome as FindingView["outcome"], text: f.explanation, factId: f.fact_id,
+    claim_type: "verified_fact" as const, missing: f.missing,
+  }));
+
+  // the sections the claims may quote, each with its item's licence as grant_claim_valid reads it (fix round 1 of Task 34, I-3)
+  const versionOf = new Map(versions.map((v) => [v.id, v]));
+  const sections: BriefSection[] = sectionRows.flatMap((s) => {
+    const v = versionOf.get(s.version_id);
+    const doc = one(v?.item ?? null);
+    if (!v || !doc || s.text === null) return [];
+    return [{
+      id: s.id, versionId: s.version_id, text: s.text, char_start: s.char_start, pageStarts: v.page_starts, quoteAllowed: licenceAllows(doc, "quote", today),
+      maxQuoteWords: doc.licence_status === "link_only" ? (doc.max_quote_words ?? 0) : doc.max_quote_words,
+    }];
+  });
+  const stale = versions.flatMap((v) => {
+    const doc = one(v.item);
+    const checked = doc?.last_checked_at && (doc.last_check_code === "ok" || doc.last_check_code === "not_modified") ? new Date(doc.last_checked_at) : null;
+    return doc && isStale({ retrievedAt: new Date(v.retrieved_at), confirmedAt: checked, docType: doc.doc_type, pursued: true, scope: doc.scope }, now)
+      ? [{ versionId: v.id, title: doc.title }] : [];
+  });
+
+  // the comparables (spec §9.3), ranked by the customer's class, request, state and words as the assessments read them (T31-a)
+  const usableIds = new Set(usable.map((f) => f.id));
+  const known = new Map([...buildProfile([...usable, ...gone], today)].filter(([, entry]) => usableIds.has(entry.factId)));
+  const value = <T>(key: FactKey) => (known.get(key)?.value ?? null) as T | null;
+  const entity = value<EntityType>("entity_type");
+  const small = findingRows.some((f) => f.kind === "small_business_size" && f.outcome === "met" && (f.fact_id === null || usableIds.has(f.fact_id)));
+  const records = links.map((l) => ({ award_id: l.award_id, match_level: l.match_level, ...one(l.grant_awards)! }));
+  const candidates: ComparableCandidate[] = records.map((a) => ({
+    award_id: a.award_id, match_level: a.match_level === "exact" ? "exact" : "program", recipient_classes: a.recipient_classes as RecipientClass[],
+    amount_obligated_cents: a.amount_obligated_cents, recipient_state: a.recipient_state, title: a.title, keywords: a.keywords, award_date: a.award_date,
+  }));
+  const comparables = selectComparables(candidates, {
+    recipientClass: entity === null ? null : recipientClassOf(entity, small), desiredAmountCents: value<number>("desired_amount"), state: value<string>("state"),
+    text: WORD_KEYS.map((k) => value<string>(k) ?? "").join(" "),
+  });
+  const awards = comparables.map((c) => {
+    const a = records.find((r) => r.award_id === c.award_id)!;
+    const amount = a.amount_obligated_cents === null ? "no amount recorded" : `${formatDollars(a.amount_obligated_cents)} obligated`;
+    return { id: a.award_id, text: `Award record: ${a.recipient_name ?? "recipient not recorded"}${a.recipient_state ? ` (${a.recipient_state})` : ""}, ${amount}${a.award_date ? `, awarded ${a.award_date}` : ""}.` };
+  });
+
+  const servicesFederal = false; // shortcut: Task 47 sets it from private.grant_may_cover_services; until then no grant may cover our services
+  const needs: NeedsContext = {
+    unclearGating: Array.isArray(research?.unclear_items) && research.unclear_items.length > 0, // the support check reads gating items only
+    costShareRequired: rules.some((r) => r.kind === "cost_share") || grant.cost_sharing === true,
+    budgetRuleApplies: items.some((i) => i.part === "budget_rule" && i.claim_type === "official_requirement"),
+    federalAward: grant.source_key === "grants_gov" || funders.some((f) => f.kind === "federal_agency" || f.kind === "federal_subagency"),
+    funderKeys: funders.map((f) => f.funder_key),
+    aiRule: (scope[0]?.rule ?? "not_stated") as AiUseRule | "not_stated", // carry 3: the database's effective rule
+    hasOtherRule: rules.some((r) => r.kind === "other"),
+    servicesFederal,
+  };
+  const reasons = (assessment?.components as { confidence_reasons?: { text: string; fix: string }[] } | null)?.confidence_reasons ?? [];
+
+  return {
+    applicationId: app.id, workspaceId: app.workspace_id, agencyId: agency, opportunityId: grant.id,
+    profileId: research?.id ?? 0, profileInputsHash: research?.inputs_hash ?? "", opportunityHash: grant.content_hash, checkId: check.id,
+    decision: check.decision === "eligible" ? "eligible" : "needs_verification",
+    findings, requirements, items, facts, unconfirmed, evidenceGone: evidenceGoneFacts, comparables, patterns, servicesFederal,
+    testData: grant.data_origin !== "live" || (profile !== null && profile.data_origin !== "live"),
+    awards, sections, needs,
+    risks: {
+      closed: check.opportunity_status === "closed",
+      fundsLimited: false, // shortcut: grant_program_details.funds_limited arrives with Task 43a; read it there
+      stale,
+      confidence: (assessment?.research_confidence ?? null) as ConfidenceLevel | null,
+      confidenceReasons: reasons,
+    },
+  };
+}
+
+const factsRead = (i: BriefInputs) => [...i.facts, ...i.unconfirmed, ...i.evidenceGone];
+
+export const briefKeyOf = (i: BriefInputs): BriefKey => ({
+  step: "brief", prompt_version: PROMPT_VERSION, schema_version: SCHEMA_VERSION, model: AI_MODELS.grant_brief, effort: EFFORT,
+  profile_id: i.profileId, profile_inputs_hash: i.profileInputsHash, opportunity_hash: i.opportunityHash, eligibility_check_id: i.checkId,
+  facts: factsRead(i).map((f) => ({ fact_id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
+  awards: [...new Set([...i.comparables.map((c) => c.award_id), ...i.patterns.flatMap((p) => p.award_ids)])],
+});
+
+export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i));
+
+// ---------------------------------------------------------------- code's claims
+
+type Ref = [RefKind, number | string];
+const codeClaim = (key: string, section: BriefSectionKey, claim_type: ClaimType, text: string, refs: Ref[], more: Partial<ProposedClaim> = {}): ProposedClaim => ({
+  key, section, claim_type, origin: "code", text: cut(text, TEXT_MAX), confidence: null, refs: refs.map(([kind, id]) => ({ kind, id, quote: null })), computed: null,
+  needed_fact_key: null, needed_doc_kind: null, needed_other: null, ...more,
+});
+const OUTCOME_WORDS: Record<FindingView["outcome"], string> = { met: "Rule met:", not_met: "Rule not met:", unknown: "Not decided yet:" };
+const patternKey = (p: ComputedPattern) => `code.pattern.${p.value.pattern_kind}${Object.values(p.value.query.filters).map((v) => `.${v}`).join("")}`;
+const needed = (key: string | null, otherwise: string) => (isFactKey(key) ? { needed_fact_key: key } : { needed_other: cut(otherwise, NEEDED_OTHER_MAX) });
+
+/** Code's own claims of sections 1, 3, 4, 7, 10 and 11, every pattern included (spec §10.1, §10.2 step 2). */
+export function codeClaims(i: BriefInputs): ProposedClaim[] {
+  const usable = new Set(i.facts.map((f) => f.id));
+  const usableKeys = new Set(i.facts.map((f) => f.field_key));
+  const approved = new Set(i.requirements.map((r) => r.id));
+  // what a risk that rests on the research as a whole cites: its first section, else its first statement
+  const anchor: Ref | null = i.sections[0] ? ["section", i.sections[0].id] : i.items[0] ? ["profile_item", i.items[0].id] : null;
+  const out: ProposedClaim[] = [];
+
+  // 1. eligibility: each finding, the usable fact it used, and its rule only when approved now (T29-a (c): a pending rule's finding alone)
+  for (const f of i.findings) {
+    const refs: Ref[] = [["finding", f.id]];
+    if (f.factId !== null && usable.has(f.factId)) refs.push(["fact", f.factId]);
+    if (f.requirementId !== null && approved.has(f.requirementId)) refs.push(["requirement", f.requirementId]);
+    out.push(codeClaim(`code.eligibility.f${f.id}`, "eligibility", "verified_fact", `${OUTCOME_WORDS[f.outcome]} ${f.text}`, refs));
+  }
+  // 3. criteria: every approved criterion
+  for (const item of i.items) {
+    if (item.part === "criterion" && item.claim_type === "official_requirement") out.push(codeClaim(`code.criteria.i${item.id}`, "criteria", "official_requirement", item.text, [["profile_item", item.id]]));
+  }
+  // 4. comparable awards: every pattern over at least PATTERN_MIN_AWARDS records, with its computation (C1), then the comparables listed
+  const patterns = i.patterns.filter((p) => p.award_ids.length >= PATTERN_MIN_AWARDS);
+  for (const p of patterns) {
+    out.push(codeClaim(patternKey(p), "comparable_awards", "historical_pattern", p.text, p.award_ids.map((id): Ref => ["award", id]), { computed: p.value }));
+  }
+  for (const c of i.comparables) {
+    const a = i.awards.find((x) => x.id === c.award_id);
+    if (a) out.push(codeClaim(`code.award.a${c.award_id}`, "comparable_awards", "verified_fact", `${a.text} Listed as comparable: ${c.rule}.`, [["award", c.award_id]]));
+  }
+  // 7. missing evidence: a fact whose document was disposed of (spec §18.3), and what each unknown finding needs
+  for (const f of i.evidenceGone) out.push(codeClaim(`code.missing.gone.f${f.id}`, "missing_evidence", "missing_evidence", GONE, [["fact", f.id]], needed(f.field_key, "The document behind this fact")));
+  for (const f of i.findings) {
+    if (f.outcome !== "unknown") continue;
+    const key = i.unconfirmed.find((u) => u.id === f.factId)?.field_key ?? keyOfLabel(f.missing);
+    const need = key !== null && !usableKeys.has(key) ? needed(key, "") : { needed_other: cut(f.missing ?? "A person's check of this rule", NEEDED_OTHER_MAX) };
+    out.push(codeClaim(`code.missing.finding.f${f.id}`, "missing_evidence", "missing_evidence", `To decide this rule: ${f.text}`, [["finding", f.id]], need));
+  }
+  // 10. budget: the request beside the amount range over every award record retrieved, never over the comparables (spec §10.1)
+  const range = patterns.find((p) => p.value.pattern_kind === "amount_range");
+  const request = i.facts.filter((f) => f.field_key === "desired_amount" && typeof f.value === "number").sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)[0];
+  if (range && request) {
+    out.push(codeClaim("code.budget.request", "budget", "verified_fact", `The request of ${formatDollars(request.value as number)} set beside the award records: ${range.text}`,
+      [["fact", request.id], ["claim", patternKey(range)]]));
+  }
+  // 11. risks: unconfirmed facts, stale sources, a funds-limited program, the AI rule, low research confidence
+  for (const f of i.unconfirmed) {
+    if (!isFactKey(f.field_key)) continue;
+    out.push(codeClaim(`code.risks.unconfirmed.f${f.id}`, "risks", "missing_evidence", `${labelOf(f.field_key)} is on file but not confirmed. Confirm it against a document before relying on it.`,
+      [["fact", f.id]], { needed_fact_key: f.field_key }));
+  }
+  for (const s of i.risks.stale) {
+    const section = i.sections.find((x) => x.versionId === s.versionId);
+    if (section) {
+      out.push(codeClaim(`code.risks.stale.v${s.versionId}`, "risks", "missing_evidence", `${s.title} was read longer ago than its freshness window. Check the official page again.`,
+        [["section", section.id]], { needed_other: cut(`A fresh read of ${s.title}`, NEEDED_OTHER_MAX) }));
+    }
+  }
+  if (i.risks.fundsLimited && anchor) {
+    out.push(codeClaim("code.risks.funds", "risks", "missing_evidence", "This program pays only while its funds last, so when the application goes in matters.", [anchor],
+      { needed_other: "Confirmation from the program office that funds remain" }));
+  }
+  if (i.needs.aiRule !== "allowed") {
+    const words = RULE_WORDS[i.needs.aiRule];
+    const text = `${words.label}. ${words.tip}`;
+    const stated = i.items.find((x) => x.part === "ai_use_rule" && x.claim_type === "official_requirement");
+    const noted = i.items.find((x) => x.part === "ai_use_rule"); // the profile's own note when the funder publishes no rule
+    const cause: Ref | null = noted ? ["profile_item", noted.id] : anchor;
+    if (stated && i.needs.aiRule !== "not_stated") out.push(codeClaim("code.risks.ai_rule", "risks", "official_requirement", text, [["profile_item", stated.id]]));
+    else if (cause) out.push(codeClaim("code.risks.ai_rule", "risks", "missing_evidence", text, [cause], { needed_other: "The funder's own words on AI-written text" }));
+  }
+  const level = i.risks.confidence;
+  if ((level === "low" || level === "insufficient") && anchor) {
+    const why = i.risks.confidenceReasons;
+    out.push(codeClaim("code.risks.confidence", "risks", "missing_evidence", `Research Confidence is ${level}.${why.map((r) => ` ${r.text}`).join("")}`, [anchor],
+      { needed_other: cut(why[0]?.fix ?? "A fuller read of the funder's documents", NEEDED_OTHER_MAX) }));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- one call
+
+/** What the model's claims are checked against (carry 1): the inputs as the agency may cite them, and the claims kept before this call. */
+export function briefContext(i: BriefInputs, earlier: readonly ProposedClaim[]): BriefContext {
+  const keys = (facts: FactRecord[]) => new Set(facts.flatMap((f) => (f.field_key === null ? [] : [f.field_key])));
+  return {
+    facts: new Map(i.facts.map((f) => [f.id, { key: f.field_key, text: factText(f) }])),
+    unconfirmedKeys: keys(i.unconfirmed),
+    usableKeys: keys(i.facts),
+    findings: new Map(i.findings.map((f) => [f.id, { text: f.text, outcome: f.outcome }])),
+    requirements: new Map(i.requirements.map((r) => [r.id, { text: r.text }])),
+    profileItems: new Map(i.items.map((item) => [item.id, { claim_type: item.claim_type, text: item.text, quote: item.citation?.quote ?? null }])),
+    awards: new Map(i.awards.map((a) => [a.id, { text: a.text }])),
+    sections: new Map(i.sections.map((s) => [s.id, { text: s.text, char_start: s.char_start, pageStarts: s.pageStarts, maxQuoteWords: s.maxQuoteWords, quoteAllowed: s.quoteAllowed }])),
+    earlier: new Map(earlier.map((c) => [c.key, { claim_type: c.claim_type, text: c.text }])),
+  };
+}
+
+/**
+ * One call's answer checked. `earlier` are the claims the input numbered from 1 (briefInput); the model's own are numbered after them and
+ * keyed `m<call>.<place>`. A claim outside the call's sections, or past BRIEF_MAX_CLAIMS_PER_SECTION in one, is dropped before the check,
+ * so a claim built on it fails the check too.
+ */
+export function checkCall(call: 0 | 1 | 2 | 3, answer: BriefAnswer, i: BriefInputs, earlier: readonly ProposedClaim[]): CallResult {
+  const sections: readonly string[] = BRIEF_CALLS[call];
+  const first = earlier.length + 1;
+  const own = (place: number) => `m${call}.${place}`;
+  const keyOf = (n: number) => (n >= 1 && n < first ? earlier[n - 1]!.key : n >= first && n < first + answer.claims.length ? own(n - first) : `none.${n}`);
+  const reasons: Record<string, number> = {};
+  const drop = (reason: string) => void (reasons[reason] = (reasons[reason] ?? 0) + 1);
+  const perSection: Record<string, number> = {};
+  const proposed: BriefSectionKey[] = [];
+  const offered: ProposedClaim[] = [];
+  answer.claims.forEach((c, place) => {
+    if (!sections.includes(c.section)) return drop("section_not_in_call");
+    if (!proposed.includes(c.section)) proposed.push(c.section);
+    perSection[c.section] = (perSection[c.section] ?? 0) + 1;
+    if (perSection[c.section]! > BRIEF_MAX_CLAIMS_PER_SECTION) return drop("section_full");
+    offered.push({
+      key: own(place), section: c.section, claim_type: c.claim_type, origin: "model", text: c.text, confidence: c.confidence,
+      refs: c.refs.map((r) => ({ kind: r.kind, id: r.kind === "claim" ? keyOf(r.id) : r.id, quote: r.quote })), computed: null,
+      needed_fact_key: c.needed_fact_key, needed_doc_kind: c.needed_doc_kind, needed_other: c.needed_other,
+    });
+  });
+  const checked = checkBrief(offered, briefContext(i, earlier));
+  for (const [reason, n] of Object.entries(checked.reasons)) reasons[reason] = (reasons[reason] ?? 0) + n;
+  const survived = new Set([...earlier.map((c) => c.key), ...checked.kept.map((c) => c.key)]);
+  const last = call === 3;
+  return {
+    kept: checked.kept, dropped: answer.claims.length - checked.kept.length, reasons, proposed,
+    recommendation: last ? answer.recommendation : null,
+    recommendation_refs: last ? [...new Set(answer.recommendation_refs.map(keyOf))].filter((k) => survived.has(k)) : [],
+  };
+}
+
+// A draft is the call's kept claims and, last, one entry with what the save needs from the call beyond them. grant_brief_draft_put takes a list.
+type DraftMeta = { meta: true; proposed: BriefSectionKey[]; recommendation: CallResult["recommendation"]; recommendation_refs: string[] };
+export const toDraft = (r: CallResult): { claims: (ProposedClaim | DraftMeta)[]; dropped: number } => ({
+  claims: [...r.kept, { meta: true, proposed: r.proposed, recommendation: r.recommendation, recommendation_refs: r.recommendation_refs }], dropped: r.dropped,
+});
+const isMeta = (e: unknown): e is DraftMeta => typeof e === "object" && e !== null && (e as { meta?: unknown }).meta === true;
+/** A stored draft, or none (no claims) for a call not stored. */
+export function readDraft(claims: unknown, dropped: number): DraftRead {
+  const list: unknown[] = Array.isArray(claims) ? claims : [];
+  const meta = list.find(isMeta);
+  return {
+    claims: list.filter((e) => !isMeta(e)) as ProposedClaim[], dropped, proposed: meta?.proposed ?? [], recommendation: meta?.recommendation ?? null,
+    recommendation_refs: meta?.recommendation_refs ?? [],
+  };
+}
+
+// ---------------------------------------------------------------- the save
+
+/** grant_brief_save's p (but its research_run_id): code's claims and the four drafts' (spec §10.2 steps 4 to 6, §10.3, §13.2). */
+export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): BriefSave {
+  let claims = [...codeClaims(i), ...drafts.flatMap((d) => d.claims)];
+  // the save refuses a claim reference to a key it does not hold: a model claim built on one that is gone (a code claim of an earlier call
+  // whose input changed, say) goes too, and is counted. A code claim is never dropped here: one that does not resolve refuses the save.
+  let orphans = 0;
+  for (;;) {
+    const keys = new Set(claims.map((c) => c.key));
+    const gone = new Set(claims.filter((c) => c.origin === "model" && c.refs.some((r) => r.kind === "claim" && !keys.has(r.id as string))));
+    if (gone.size === 0) break;
+    orphans += gone.size;
+    claims = claims.filter((c) => !gone.has(c));
+  }
+  const present = new Set(claims.map((c) => c.section));
+  const proposed = new Set(drafts.flatMap((d) => d.proposed));
+  const dropped = drafts.reduce((n, d) => n + d.dropped, 0) + orphans;
+  const modelKept = claims.filter((c) => c.origin === "model").length;
+  return {
+    claims: claims.map((c) => ({ ...c, needs: needsFor({ section: c.section, fromUnclear: false }, i.needs) })), // unclear items are never stored as statements
+    section_notes: Object.fromEntries(BRIEF_SECTIONS.filter((s) => !present.has(s)).map((s) => [s, proposed.has(s) ? "all_claims_dropped" : "no_supported_claims"])),
+    dropped,
+    recommendation_proposed: drafts[3]?.recommendation ?? null,
+    recommendation_cap: recommendationCap({
+      decision: i.decision, closed: i.risks.closed, confidence: i.risks.confidence ?? "insufficient", modelClaims: modelKept + dropped, dropped, testData: i.testData,
+    }),
+    facts_used: factsRead(i).map((f) => ({ id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
+    awards_used: i.comparables,
+    missing_keys: [...new Set(claims.flatMap((c) => (c.needed_fact_key === null ? [] : [c.needed_fact_key])))].sort(),
+    professional_points: professionalPoints(i.needs).map((p) => p.key), // carry 3: the keys only
+    prompt_version: PROMPT_VERSION,
+    schema_version: SCHEMA_VERSION,
+  };
+}

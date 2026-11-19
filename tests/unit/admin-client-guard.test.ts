@@ -574,6 +574,24 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Task 21: a grant page's detail fetch, once per record per DETAIL_MAX_AGE_HOURS (public records only: the job's key and the record id)
   "src/lib/grants/detail-fetch.ts: from grant_jobs",
   "src/lib/grants/detail-fetch.ts: handed to enqueueGrantJob",
+  // Phase 3 Task 35: one call of a workspace's strategy brief (workflow strategy_brief). It reads its brief and the queue's own rows by dedupe
+  // key (the brief's next job, once), writes through the service role's brief writers (reuse, draft, save, fail: P7), records each call's
+  // run, and reads the brief's inputs and computes the assessments through the job's own helpers. The spend goes through scopedDb.
+  "src/lib/grants/jobs/build-brief.ts: from grant_jobs", // the next call's job, by its dedupe key
+  "src/lib/grants/jobs/build-brief.ts: from grant_research_runs", // this brief's calls with no answer (T7-j)
+  "src/lib/grants/jobs/build-brief.ts: from grant_research_runs", // this brief's last answered run, for research_run_id
+  "src/lib/grants/jobs/build-brief.ts: from grant_strategy_briefs", // the building brief, by the payload's id (its client is the job's)
+  "src/lib/grants/jobs/build-brief.ts: handed to addRun",
+  "src/lib/grants/jobs/build-brief.ts: handed to enqueueGrantJob", // the next call
+  "src/lib/grants/jobs/build-brief.ts: handed to enqueueGrantJob", // a re-check when the assessment fails (as startApplication)
+  "src/lib/grants/jobs/build-brief.ts: handed to gatherBriefInputs",
+  "src/lib/grants/jobs/build-brief.ts: handed to gatherBriefInputs", // again, after the assessment it needed
+  "src/lib/grants/jobs/build-brief.ts: handed to runAssessment", // before the save, when the check has no assessment yet
+  "src/lib/grants/jobs/build-brief.ts: handed to runAssessment", // after the save
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_draft_put",
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_fail",
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_reuse",
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_save",
   // Task 7: the extraction's save, by its run (the definer takes the workspace and document from the run, service role only); and the
   // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
   "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",
@@ -761,6 +779,30 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/progress.ts: handed to lastFailed", // Task 28c (T26 M-6): the last extract run of each research section with no answer, any client's ("Could not read this section")
   "src/lib/grants/progress.ts: handed to researchDocuments", // the versions the grant's research reads (shared, or the grant's own agency's), their readable sections and stored answers
   "src/lib/grants/progress.ts: handed to versionCalls", // owners and admins only: every call of the run not in the cache, for the figure (from the reads researchDocuments made)
+  // Phase 3 Task 35: a brief's inputs (gatherBriefInputs), for the build_brief job only: one application, its client's agency and workspace,
+  // the grant and its research as that agency sees it (grant_profile_visible_items, grant_profile_approved_for), the check, the workspace's
+  // facts, the approved rules, the award records and patterns, the AI rule (grant_ai_drafting_scope) and the newest assessment. It writes nothing.
+  "src/lib/grants/research/brief.ts: from clients",
+  "src/lib/grants/research/brief.ts: from grant_applications",
+  "src/lib/grants/research/brief.ts: from grant_assessments",
+  "src/lib/grants/research/brief.ts: from grant_award_links",
+  "src/lib/grants/research/brief.ts: from grant_eligibility_checks",
+  "src/lib/grants/research/brief.ts: from grant_eligibility_findings",
+  "src/lib/grants/research/brief.ts: from grant_facts",
+  "src/lib/grants/research/brief.ts: from grant_funder_profiles",
+  "src/lib/grants/research/brief.ts: from grant_funders",
+  "src/lib/grants/research/brief.ts: from grant_knowledge_sections", // the sections of the versions the research read, with their text
+  "src/lib/grants/research/brief.ts: from grant_knowledge_sections", // the sections the statements cite, for their citations
+  "src/lib/grants/research/brief.ts: from grant_knowledge_versions",
+  "src/lib/grants/research/brief.ts: from grant_opportunities",
+  "src/lib/grants/research/brief.ts: from grant_requirements",
+  "src/lib/grants/research/brief.ts: handed to computePatterns",
+  "src/lib/grants/research/brief.ts: rpc grant_ai_drafting_scope",
+  "src/lib/grants/research/brief.ts: rpc grant_funder_chain",
+  "src/lib/grants/research/brief.ts: rpc grant_funder_of",
+  "src/lib/grants/research/brief.ts: rpc grant_profile_approved_for",
+  "src/lib/grants/research/brief.ts: rpc grant_profile_current",
+  "src/lib/grants/research/brief.ts: rpc grant_profile_visible_items",
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)

@@ -1,0 +1,208 @@
+import "server-only";
+// Phase 3 Task 35 (spec §6.6, §6.7, §10.2, §10.3, §13.2; rulings P3-12, T29-a, T29-b; task-35-carries.md): the build_brief job writes one
+// application's strategy brief in four jobs, one model call each. Payload { brief_id, call } (dedupe key brief:<brief_id>:<call>); the job's
+// client_id is the account that pays. Each job reads the brief's inputs again (gatherBriefInputs):
+//  * Call 0 first holds them to the request's own record (the research, the grant's version, the check) and asks grant_brief_reuse: a
+//    ready or approved brief of the same application built from the same inputs is the answer, and this one is gone. Otherwise the hash is
+//    stored and the most the four calls can cost is checked against the monthly limit once (spec §6.7).
+//  * Every later job whose inputs hash differs from the stored one ends the brief failed with inputs_changed and queues nothing.
+//  * A call already in the brief's drafts makes no model call (a job run again after its lock expired). Otherwise extract_section's order:
+//    the month's limit with this call's most, the no_time guard, the call, ai_usage_add, the check (checkCall), the run row with its dropped
+//    count, then the draft (grant_brief_draft_put). It then queues the next call, once.
+//  * After call 3 code's claims and the four drafts are saved once (grant_brief_save), then the assessments are computed (runAssessment).
+// Every failure ends the brief through grant_brief_fail, which tells the requester, the owners and the admins (carry 6): cap_reached (no
+// call), inputs_changed, save_refused, and job_failed (a refusal or a bad answer, which is never called again without a person, or a last
+// try). A call with no answer is billed at its most and retried at most twice (T7-j). Logs hold codes and ids only.
+import { neverOpened } from "@/lib/ai/statement";
+import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
+import type { Json } from "@/lib/database.types";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
+import { runAssessment } from "../assess/run";
+import { assembleBrief, type BriefAnswer, type BriefInputs, briefInputsHash, checkCall, codeClaims, gatherBriefInputs, readDraft, toDraft } from "../research/brief";
+import type { ProposedClaim } from "../research/check-brief";
+import { briefAnswerSchema } from "../research/claims";
+import * as BRIEF from "../research/prompts/brief";
+import { batchReserve, type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
+import { JOB_MAX_ATTEMPTS } from "./backoff";
+import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
+import { addRun } from "./extract-section";
+import { enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
+
+const BLIND_MAX = 3; // T7-j, as extract_section: a call with no answer is retried at most twice
+// shortcut: a later call's claims so far are counted at their most, each at a claim's 600 characters with its tags; count the real ones
+// if the reserve proves too high
+const CLAIM_LINE_MAX = 700;
+// grant_brief_save's refusals, and a reference key's at commit: this brief cannot be saved as it is, however often it is tried
+const REFUSED = new Set(["22023", "23503", "23514", "GR044"]);
+
+const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
+const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+type Call = 0 | 1 | 2 | 3;
+const CALLS: readonly Call[] = [0, 1, 2, 3];
+function payloadOf(raw: Record<string, unknown>): { brief_id: number; call: Call } | null {
+  const { brief_id, call } = raw;
+  return isId(brief_id) && CALLS.includes(call as Call) ? { brief_id, call: call as Call } : null;
+}
+
+/** One call's size; the claims so far of a call not yet reached counted at their most (the claims the calls before it can keep). */
+const callSize = (call: Call, inputs: BriefInputs, earlier: readonly ProposedClaim[], unknownEarlier = 0): CallSize => ({
+  systemChars: BRIEF.SYSTEM.length, inputChars: BRIEF.briefInput(call, inputs, earlier).length + unknownEarlier * CLAIM_LINE_MAX, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_brief,
+});
+const keptMost = (call: Call) => BRIEF.BRIEF_CALLS.slice(0, call).reduce((n, sections) => n + sections.length * BRIEF.BRIEF_MAX_CLAIMS_PER_SECTION, 0);
+
+export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
+  const p = payloadOf(job.payload);
+  if (!p || job.client_id === null) throw new JobError("bad_payload", false);
+  const clientId = job.client_id;
+  const db = scopedDb(admin, clientId); // the paying account's own meter
+  const { data: brief, error } = await admin.from("grant_strategy_briefs")
+    .select("id, client_id, workspace_id, application_id, opportunity_id, status, inputs_hash, profile_id, profile_inputs_hash, opportunity_hash, eligibility_check_id, draft_claims, test_data")
+    .eq("id", p.brief_id).maybeSingle();
+  if (error) throw dbError("read a brief", error);
+  if (!brief || brief.status !== "building") return; // reused, built or ended: nothing to do
+  if (brief.client_id !== clientId) throw new JobError("bad_payload", false);
+
+  let ended = false;
+  const fail = async (code: "inputs_changed" | "cap_reached" | "save_refused" | "job_failed") => {
+    ended = true;
+    const { error: failError } = await admin.rpc("grant_brief_fail", { p_brief_id: brief.id, p_code: code });
+    if (failError) throw dbError("end a brief", failError);
+  };
+  const step = `brief_${p.call}`;
+  try {
+    let inputs = await gatherBriefInputs(admin, brief.application_id);
+    const hash = briefInputsHash(inputs);
+    const run = (usage: AiUsage | null, outcome: string, code: string | null, extra: Record<string, number> = {}) =>
+      addRun(admin, {
+        client_id: clientId, workspace_id: brief.workspace_id, workflow: "strategy_brief", step, prompt_version: BRIEF.PROMPT_VERSION, source_hash: hash,
+        opportunity_id: brief.opportunity_id, application_id: brief.application_id, brief_id: brief.id, model: usage?.model ?? null,
+        input_tokens: usage?.tokens.input ?? 0, output_tokens: usage?.tokens.output ?? 0, cost_microcents: usage?.costMicrocents ?? 0, outcome, error_code: code, ...extra,
+      });
+    const spend = async (usage: AiUsage | null) => {
+      if (!usage || usage.costMicrocents <= 0) return;
+      const { error: spendError } = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
+      if (spendError) console.error("grant brief cost not counted", { jobId: job.id, code: spendError.code });
+    };
+    const allows = async (most: number) => {
+      const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
+      if (factsError) throw dbError("read the AI limit", factsError);
+      const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
+      return capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, most);
+    };
+
+    if (p.call === 0 && brief.inputs_hash === null) {
+      // the inputs the request recorded: the research the agency approved, the grant's version and the check
+      const asked = [brief.profile_id, brief.profile_inputs_hash, brief.opportunity_hash, brief.eligibility_check_id];
+      if ([inputs.profileId, inputs.profileInputsHash, inputs.opportunityHash, inputs.checkId].some((v, i) => v !== asked[i])) return await fail("inputs_changed");
+      const { data: earlier, error: reuseError } = await admin.rpc("grant_brief_reuse", { p_brief_id: brief.id, p_inputs_hash: hash });
+      if (reuseError) throw dbError("look for a brief built from the same inputs", reuseError);
+      if (earlier !== null) return; // that brief is the answer; its requester is told, and this row is gone
+    } else if (hash !== brief.inputs_hash) {
+      return await fail("inputs_changed");
+    }
+
+    const drafts = { ...(brief.draft_claims as Record<string, { claims: unknown; dropped: number }>) };
+    const draftOf = (call: Call) => readDraft(drafts[call]?.claims, drafts[call]?.dropped ?? 0);
+    if (!Object.hasOwn(drafts, String(p.call))) {
+      const codes = codeClaims(inputs);
+      if (p.call === 0) {
+        // the four calls at their most, once (spec §6.7): at the limit no call is made
+        const reserve = batchReserve(CALLS.map((c) => callSize(c, inputs, codes, keptMost(c))), AI_MODELS.grant_brief);
+        if (!(await allows(reserve))) {
+          await run(null, "cap_reached", "cap_reached", { reserve_microcents: reserve });
+          return await fail("cap_reached");
+        }
+      }
+      const earlier = [...codes, ...CALLS.filter((c) => c < p.call).flatMap((c) => draftOf(c).claims)];
+      const input = BRIEF.briefInput(p.call, inputs, earlier);
+      const timeoutMs = GRANT_RESEARCH_TIMEOUT_MS.grant_brief;
+      const size = { systemChars: BRIEF.SYSTEM.length, inputChars: input.length, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_brief };
+      const most = worstCaseMicrocents(size, AI_MODELS.grant_brief);
+      // T23-a: the limit again before each call, since other work spends between the jobs
+      if (!(await allows(most))) {
+        await run(null, "cap_reached", "cap_reached", { reserve_microcents: most });
+        return await fail("cap_reached");
+      }
+      if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
+      let answered: { output: BriefAnswer; usage: AiUsage };
+      try {
+        const a = await runAiStructured({ kind: "grant_brief", system: BRIEF.SYSTEM, input, schema: briefAnswerSchema, effort: BRIEF.EFFORT, timeoutMs });
+        answered = { output: a.output, usage: { model: a.model, tokens: a.tokens, costMicrocents: a.costMicrocents } };
+      } catch (caught) {
+        if (!(caught instanceof AiError)) throw caught;
+        // T7-j: a call with no answer (a timeout) is billed but reports no usage, so it counts its most; one whose connection never opened counts nothing
+        const blind = caught.code === "AI_NO_ANSWER" && !neverOpened(caught.cause);
+        const usage: AiUsage | null = blind
+          ? { model: AI_MODELS.grant_brief, tokens: { input: size.systemChars + size.inputChars, output: size.maxTokens }, costMicrocents: most }
+          : caught.usage;
+        await spend(usage);
+        await run(usage, outcomeOf(caught.code), caught.code);
+        const blindRuns = async () => {
+          const { data, error: runsError } = await admin.from("grant_research_runs").select("id").eq("brief_id", brief.id).eq("step", step)
+            .eq("error_code", "AI_NO_ANSWER").gt("cost_microcents", 0);
+          if (runsError) throw dbError("count a brief's runs", runsError);
+          return (data ?? []).length;
+        };
+        if (caught.retryable && job.attempts <= JOB_MAX_ATTEMPTS && (!blind || (await blindRuns()) < BLIND_MAX)) throw new JobError(caught.code, true, caught.retryAfterMs);
+        await fail("job_failed");
+        throw new JobError(caught.code, false);
+      }
+      const { usage } = answered;
+      await spend(usage);
+      const draft = toDraft(checkCall(p.call, answered.output, inputs, earlier));
+      const put = async () => {
+        const { error: putError } = await admin.rpc("grant_brief_draft_put", { p_brief_id: brief.id, p_call: p.call, p_claims: draft.claims as unknown as Json, p_dropped: draft.dropped });
+        if (putError) throw dbError("store a brief's draft", putError);
+      };
+      // the run, then the draft; a draft whose run cannot be recorded is stored all the same, so a retry never pays for the call twice
+      try {
+        await run(usage, "ok", null, { dropped_unsupported: draft.dropped });
+      } catch (runError) {
+        await put();
+        throw runError;
+      }
+      await put();
+      drafts[p.call] = draft;
+    }
+
+    if (p.call < 3) {
+      // once: a job run again after its lock expired finds the next one queued (or already run) and queues no second
+      const next = `brief:${brief.id}:${p.call + 1}`;
+      const { data: queued, error: queuedError } = await admin.from("grant_jobs").select("id").eq("dedupe_key", next).limit(1);
+      if (queuedError) throw dbError("read a brief's next job", queuedError);
+      if ((queued ?? []).length === 0) await enqueueGrantJob(admin, { kind: "build_brief", payload: { brief_id: brief.id, call: p.call + 1 }, clientId, dedupeKey: next });
+      return;
+    }
+
+    // the save: the risks and the cap read Research Confidence, so an application with no assessment under its check gets one first
+    if (inputs.risks.confidence === null) {
+      await runAssessment(admin, brief.application_id);
+      inputs = await gatherBriefInputs(admin, brief.application_id);
+      if (briefInputsHash(inputs) !== hash) return await fail("inputs_changed");
+    }
+    const save = assembleBrief({ ...inputs, testData: inputs.testData || brief.test_data }, CALLS.map(draftOf));
+    const { data: last, error: lastError } = await admin.from("grant_research_runs").select("id").eq("brief_id", brief.id).eq("outcome", "ok")
+      .order("id", { ascending: false }).limit(1);
+    if (lastError) throw dbError("read a brief's runs", lastError);
+    const { error: saveError } = await admin.rpc("grant_brief_save", { p_brief_id: brief.id, p: { ...save, research_run_id: last?.[0]?.id ?? null } as unknown as Json });
+    if (saveError) {
+      if (!REFUSED.has(saveError.code ?? "")) throw dbError("save a brief", saveError);
+      console.error("grant brief save refused", { briefId: brief.id, code: saveError.code });
+      return await fail("save_refused");
+    }
+    try {
+      await runAssessment(admin, brief.application_id);
+    } catch (cause) {
+      // the application's re-check assesses too, as startApplication does (T31-a)
+      console.error("could not assess a grant application", { applicationId: brief.application_id, code: failureCode(cause) });
+      await enqueueGrantJob(admin, { kind: "recheck", payload: { application_id: brief.application_id, trigger: "manual" }, clientId, dedupeKey: `recheck:application:${brief.application_id}` })
+        .catch((queueCause) => console.error("could not queue a grant re-check", { applicationId: brief.application_id, code: failureCode(queueCause) }));
+    }
+  } catch (caught) {
+    // a failure that ends the job (no retry left, or one that is never retried) ends the brief, best effort, so nobody waits for it
+    const last = job.attempts > JOB_MAX_ATTEMPTS || (caught instanceof JobError && !caught.retryable);
+    if (last && !ended) await fail("job_failed").catch(() => undefined);
+    throw caught;
+  }
+};
