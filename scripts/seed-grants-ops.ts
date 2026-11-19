@@ -38,6 +38,70 @@ export function exportFixture(): Export {
 
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
+// The fixture's removal (v_client is the demo funding client): its documents disposed of as the approved disposal does, then the company
+// (its workspace, applications and every Phase 5 row go with it), its contacts and the document rows.
+function removeLines(): string {
+  return `  select array_agg(k.id) into v_old from public.companies k where k.client_id = v_client and k.name = ${lit(OPS_COMPANY)};
+  select array_agg(t.id) into v_old_contacts from public.contacts t where t.client_id = v_client and t.company_id = any (v_old);
+  select array_agg(d.id) into v_old_docs from public.vault_documents d where d.client_id = v_client and d.company_id = any (v_old);
+  perform set_config('app.grant_disposing', 'on', true);
+  update public.vault_documents d set status = 'disposed', disposed_at = now() where d.id = any (v_old_docs) and d.status <> 'disposed';
+  delete from public.companies k where k.id = any (v_old);
+  delete from public.contacts t where t.id = any (v_old_contacts);
+  delete from public.vault_documents d where d.id = any (v_old_docs);
+  perform set_config('app.grant_disposing', '', true);`;
+}
+
+// The removal alone, for npm run demo:reset: the fixture's grant documents are protected (GR003), so the demo agency's delete stops on them.
+export function removeSql(): string {
+  return `do $remove$
+declare
+  v_client bigint; v_old bigint[]; v_old_contacts bigint[]; v_old_docs bigint[];
+begin
+  perform set_config('app.grants_seed', 'on', true);
+  select c.id into v_client from public.clients c join public.agencies a on a.id = c.agency_id where a.is_demo and c.name = ${lit(OPS_CLIENT)};
+  if v_client is null then return; end if;
+${removeLines()}
+end
+$remove$;
+`;
+}
+
+type Db = ReturnType<typeof localServiceClient>;
+
+// One statement as the local superuser (the CLI takes one statement per call).
+function runLocal(sql: string) {
+  const dir = mkdtempSync(join(tmpdir(), "grants-ops-seed-"));
+  try {
+    const file = join(dir, "seed.sql");
+    writeFileSync(file, sql);
+    execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "-f", file], { encoding: "utf8", stdio: "pipe" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// the fixture's stored objects, removed once its rows are gone
+async function fixtureFiles(db: Db): Promise<string[]> {
+  const { data, error } = await db.from("vault_documents").select("storage_path, companies!inner(name), clients!inner(name)")
+    .eq("companies.name", OPS_COMPANY).eq("clients.name", OPS_CLIENT);
+  if (error) throw new Error(`Could not read the previous fixture's files: ${error.message}`);
+  return data.map((d) => d.storage_path);
+}
+
+async function removeFiles(db: Db, paths: string[]) {
+  if (paths.length === 0) return;
+  const { error } = await db.storage.from("vault").remove(paths);
+  if (error) throw new Error(`The fixture's rows are gone, but its files stay in Storage: ${error.message}`);
+}
+
+// Removes the fixture (rows, then files). A demo without it is left as it is.
+export async function removeOpsFixture(db: Db): Promise<void> {
+  const files = await fixtureFiles(db);
+  runLocal(removeSql());
+  await removeFiles(db, files);
+}
+
 export function seedSql(fx: Export): string {
   return `do $seed$
 declare
@@ -55,15 +119,7 @@ begin
   if v_grant.id is null or v_grant2.id is null then raise exception 'The grant fixture records are missing. Run npm run seed:grants first.'; end if;
 
   -- the previous run's fixture
-  select array_agg(k.id) into v_old from public.companies k where k.client_id = v_client and k.name = ${lit(OPS_COMPANY)};
-  select array_agg(t.id) into v_old_contacts from public.contacts t where t.client_id = v_client and t.company_id = any (v_old);
-  select array_agg(d.id) into v_old_docs from public.vault_documents d where d.client_id = v_client and d.company_id = any (v_old);
-  perform set_config('app.grant_disposing', 'on', true);
-  update public.vault_documents d set status = 'disposed', disposed_at = now() where d.id = any (v_old_docs) and d.status <> 'disposed';
-  delete from public.companies k where k.id = any (v_old);
-  delete from public.contacts t where t.id = any (v_old_contacts);
-  delete from public.vault_documents d where d.id = any (v_old_docs);
-  perform set_config('app.grant_disposing', '', true);
+${removeLines()}
 
   insert into public.companies (client_id, name) values (v_client, ${lit(OPS_COMPANY)}) returning id into v_company;
   insert into public.contacts (client_id, company_id, first_name, last_name) values (v_client, v_company, 'June', 'Ops (synthetic)') returning id into v_contact;
@@ -101,23 +157,9 @@ async function main() {
   if (process.argv.length > 2) throw new Error("Usage: npm run seed:grants-ops");
   const db = localServiceClient(); // stops here unless the Supabase URL is local
   const fx = exportFixture();
-  // the previous run's stored objects, removed once its rows are gone
-  const { data: old, error } = await db.from("vault_documents").select("storage_path, companies!inner(name), clients!inner(name)")
-    .eq("companies.name", OPS_COMPANY).eq("clients.name", OPS_CLIENT);
-  if (error) throw new Error(`Could not read the previous fixture's files: ${error.message}`);
-
-  const dir = mkdtempSync(join(tmpdir(), "grants-ops-seed-"));
-  try {
-    const file = join(dir, "seed.sql");
-    writeFileSync(file, seedSql(fx));
-    execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "-f", file], { encoding: "utf8", stdio: "pipe" });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  if (old.length > 0) {
-    const { error: removeError } = await db.storage.from("vault").remove(old.map((d) => d.storage_path));
-    if (removeError) throw new Error(`The fixture was written, but the previous run's files stay in Storage: ${removeError.message}`);
-  }
+  const old = await fixtureFiles(db);
+  runLocal(seedSql(fx));
+  await removeFiles(db, old);
   console.log(`Wrote the grant operations fixture (test data): ${OPS_COMPANY} in ${OPS_CLIENT}, two applications, version 1 of the Phase 4 stand-in.`);
 }
 
