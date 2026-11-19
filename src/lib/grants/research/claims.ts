@@ -125,8 +125,10 @@ export const briefAnswerSchema = z.strictObject({
   recommendation_refs: z.array(refId).max(10),
 });
 
-// No promise, no odds, no "winner" language for an award record (global constraints; GR044)
-const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%/i;
+// No promise, no odds, no "winner" language for an award record (global constraints; GR044). Task 34 fix round 1 (ruling T34-a, M-3): nor a
+// funding rate ("success rate", "funding rate", "award rate", a percent near proposals, applications or applicants). private.grant_banned_words
+// (20261115003410) is the SQL twin.
+const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|success rate|funding rate|award rate|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%|(?:%|percent).{0,40}(?:proposals|applications|applicants)|(?:proposals|applications|applicants).{0,40}(?:%|percent)/i;
 const AWARD_WORDING = /winning application|successful proposal|winners/i;
 export function bannedWords(text: string): "promise" | "award_wording" | null {
   if (PROMISE.test(text)) return "promise";

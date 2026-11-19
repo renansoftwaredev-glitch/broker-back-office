@@ -32,9 +32,12 @@ const asSql = (source: string) =>
 const tsSource = readFileSync("src/lib/grants/research/claims.ts", "utf8");
 const tsPattern = (name: string) => tsSource.match(new RegExp(`const ${name} = /(.+)/i;`))?.[1];
 
+// Task 34 fix round 1 (ruling T34-a, M-3): the twin is re-created whole, with the funding-rate words
+const rates = readFileSync("supabase/migrations/20261115003410_grants_banned_words_rates.sql", "utf8");
+
 describe("private.grant_banned_words is bannedWords in SQL", () => {
   it("has the same words as PROMISE and AWARD_WORDING", () => {
-    const patterns = [...sql.matchAll(/t ~\* '([^']+)'/g)].map((m) => m[1]);
+    const patterns = [...rates.matchAll(/t ~\* '([^']+)'/g)].map((m) => m[1]);
     expect(patterns).toHaveLength(2);
     expect(patterns).toEqual([tsPattern("PROMISE"), tsPattern("AWARD_WORDING")].map((p) => asSql(p ?? "missing")));
   });

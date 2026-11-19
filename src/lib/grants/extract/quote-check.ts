@@ -31,7 +31,7 @@ export const holdsId = (text: string) => ID_NUMBER.some((pattern) => pattern.tes
 // (commas, spaces) are read away; dates are read in ISO, US numeric (month first) and month-name forms. Amounts are cents written as dollars.
 const DOLLAR_KEYS = new Set<FactKey>(["affiliate_receipts", "matching_funds", "desired_amount"]);
 const DATE_KEYS = new Set<FactKey>(["founded_on", "project_start", "project_end"]);
-const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+export const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 export const unsep = (quote: string) => quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "");
 const numbersIn = (quote: string): number[] => [...unsep(quote).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));

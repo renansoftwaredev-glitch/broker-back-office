@@ -10,10 +10,15 @@ const TODAY = "2026-11-19";
 const SECTION_TEXT =
   "Eligible applicants are small businesses located in Texas or Oklahoma. Awards are made for up to $250,000 per project over two years. "
   + "Applicants must provide a one-to-one cost share from non-federal sources. Reviewers note that projects likely to win support show strong "
-  + "community partnerships.";
+  + "community partnerships. Applications are due by March 15, 2027 at 5 p.m. Eastern Time.";
 const Q_AWARD = "Awards are made for up to $250,000 per project over two years";
 const Q_COST = "Applicants must provide a one-to-one cost share from non-federal sources";
 const Q_LIKELY = "projects likely to win support show strong community partnerships";
+const Q_DUE = "Applications are due by March 15, 2027 at 5 p.m. Eastern Time";
+// fix round 1 (I-3): the first 30 and 31 words of the section, for the licence's word limit
+const Q_30 = "Eligible applicants are small businesses located in Texas or Oklahoma. Awards are made for up to $250,000 per project over two years. "
+  + "Applicants must provide a one-to-one cost share from";
+const Q_31 = `${Q_30} non-federal`;
 
 // the workspace's facts as the brief builder reads them: only usableFacts' usable ones reach ctx.facts (carry 4)
 type Row = Pick<FactRecord, "id" | "state" | "valid_until" | "document_id" | "quote" | "supersedes_id"> & { key: string; text: string };
@@ -27,6 +32,8 @@ const RECORDS: Row[] = [
   fact(5, "past_grants", "Past grants: a state innovation award", { document_id: 70, quote: DISPOSED_QUOTE }), // evidence gone
   fact(6, "employees", "Employees: 11"), // replaced by 7: the edit leaves this row confirmed
   fact(7, "employees", "Employees: 12", { supersedes_id: 6 }),
+  fact(8, "project_start", "Project start: March 1, 2027"),
+  fact(9, "project_end", "Project end: Dec. 31, 2027"),
 ];
 const { usable } = usableFacts(RECORDS, TODAY);
 
@@ -49,7 +56,11 @@ const ctx = (): BriefContext => ({
     [41, { text: "Award record: Red River Networks, $240,000, fiscal year 2024" }],
     [42, { text: "Award record: Panhandle Data Co, $95,000, fiscal year 2023" }],
   ]),
-  sections: new Map([[50, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0] }]]),
+  sections: new Map([
+    [50, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true }],
+    [52, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0], maxQuoteWords: 30, quoteAllowed: true }], // link_only, 30 words
+    [53, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0], maxQuoteWords: null, quoteAllowed: false }], // its licence allows no quote
+  ]),
   earlier: new Map([
     ["c0-pattern", { claim_type: "historical_pattern", text: "In the 212 award records retrieved, 58 had a recipient recorded as a small business." }],
     ["c0-fact", { claim_type: "verified_fact", text: "The customer asks for $205,000." }],
@@ -92,6 +103,28 @@ describe("checkBrief: a verified fact (§6.4 row 1)", () => {
   it("drops one that cites no fact, finding or award record", () => {
     expect(verdict(claim({ text: "Awards are made for up to $250,000 per project.", refs: [ref("requirement", 20)] }))).toBe("no_fact_finding_or_award");
   });
+  it("takes its numbers from the cited facts, findings and award records only, never a cited rule (fix round 1, I-1)", () => {
+    expect(verdict(claim({ text: "The customer asks for $250,000.", refs: [ref("fact", 1), ref("requirement", 20)] }))).toBe("numbers_not_in_sources");
+    expect(verdict(claim({ text: "The customer asks for $205,000 under the cap.", refs: [ref("fact", 1), ref("requirement", 20)] }))).toBe("kept");
+  });
+  it("writes only the proper names its facts, findings and award records write (fix round 1, I-2)", () => {
+    expect(verdict(claim({ text: "The award went to Acme Corp.", refs: [ref("award", 40)] }))).toBe("names_not_in_sources");
+    expect(verdict(claim({ text: "Red River Networks received this award.", refs: [ref("award", 40)] }))).toBe("names_not_in_sources");
+    expect(verdict(claim({ text: "The award went to Prairie Fiber LLC.", refs: [ref("award", 40)] }))).toBe("kept");
+    expect(verdict(claim({ text: "Red River Networks received this award.", refs: [ref("award", 41)] }))).toBe("kept"); // the first word is not read
+    // a name only a cited rule writes is not the record's
+    expect(verdict(claim({ text: "The customer meets the Eastern Time deadline.", refs: [ref("fact", 1), ref("section", 50, Q_DUE)] }))).toBe("names_not_in_sources");
+    // stop words, state names and month names are not names: "In" and "Texas" here, "March" for the date rule
+    expect(verdict(claim({ text: "The customer is located in Texas. In Texas it asks for $205,000.", refs: [ref("finding", 10), ref("fact", 1)] }))).toBe("kept");
+    expect(verdict(claim({ text: "The project starts on March 1, 2027.", refs: [ref("fact", 8)] }))).toBe("kept");
+    expect(verdict(claim({ text: "The project ends on December 31, 2027.", refs: [ref("fact", 9)] }))).toBe("kept"); // "Dec." in the fact
+    expect(verdict(claim({ text: "The customer in Texas asks for $205,000.", refs: [ref("fact", 1)] }))).toBe("kept");
+    // the first word of each sentence is not read as a name
+    expect(verdict(claim({ text: "Records show Prairie Fiber LLC received this award. Its amount was $180,000.", refs: [ref("award", 40)] }))).toBe("kept");
+  });
+  it("writes a date's month as its fact writes it (fix round 1, I-2)", () => {
+    expect(verdict(claim({ text: "The project starts on April 1, 2027.", refs: [ref("fact", 8)] }))).toBe("numbers_not_in_sources");
+  });
 });
 
 describe("checkBrief: an official requirement (§6.4 row 2)", () => {
@@ -116,6 +149,23 @@ describe("checkBrief: an official requirement (§6.4 row 2)", () => {
   it("cites a carried-forward statement as a profile item, never as an older version's section (carry 2)", () => {
     expect(verdict(official({ text: "A one-to-one cost share is required.", refs: [ref("section", 51, Q_COST)] }))).toBe("section_not_in_research");
     expect(verdict(official({ text: "A one-to-one cost share is required.", refs: [ref("profile_item", 30)] }))).toBe("kept");
+  });
+  it("writes a deadline's month as its quote writes it (fix round 1, I-2)", () => {
+    expect(verdict(official({ text: "Applications are due April 15, 2027.", refs: [ref("section", 50, Q_DUE)] }))).toBe("numbers_not_in_sources");
+    expect(verdict(official({ text: "Applications are due March 15, 2027.", refs: [ref("section", 50, Q_DUE)] }))).toBe("kept");
+    // the month must be in the one quote that holds the numbers
+    expect(verdict(official({ text: "Applications are due March 15, 2027 for awards up to $250,000.", refs: [ref("section", 50, Q_AWARD), ref("section", 50, Q_DUE)] })))
+      .toBe("numbers_not_in_sources");
+  });
+  it("holds a section quote to its licence before the save does (fix round 1, I-3)", () => {
+    const text = "Small businesses in Texas or Oklahoma may get up to $250,000 over two years with a one-to-one cost share.";
+    expect(verdict(official({ text, refs: [ref("section", 52, Q_31)] }))).toBe("section_quote_licence");
+    expect(verdict(official({ text, refs: [ref("section", 52, Q_30)] }))).toBe("kept");
+    expect(verdict(official({ text, refs: [ref("section", 50, Q_31)] }))).toBe("kept"); // no word limit
+    expect(verdict(official({ text: "Awards are capped at $250,000 per project.", refs: [ref("section", 53, Q_AWARD)] }))).toBe("section_quote_licence");
+    // the licence is read before the quote is looked for
+    expect(verdict(official({ text: "Awards are capped at $300,000 per project.", refs: [ref("section", 53, "Awards are made for up to $300,000 per project over two years")] })))
+      .toBe("section_quote_licence");
   });
   it("keeps an approved requirement, and drops one with no official source or a section with no quote", () => {
     expect(verdict(official({ text: "Awards are made for up to $250,000 per project.", refs: [ref("requirement", 20)] }))).toBe("kept");

@@ -1,11 +1,13 @@
 // Phase 3 Task 34 (spec §6.4, §10.2, §10.3): which claims of a brief are kept, and the recommendation cap. Each claim is held to its label
 // by the rules private.grant_claim_valid and grant_brief_save apply (20261115002900, 20261115002910), so a claim that would refuse the whole
 // save is dropped here instead (task-34-carries.md note 1). A claim that fails is dropped and counted by its reason. It is never relabelled
-// or changed: the kept claims are the objects given. Pure.
+// or changed: the kept claims are the objects given. It reads the model's claims only: code's own claims go straight to the save (ruling
+// T34-a), and sit in ctx.earlier for the model's to build on. Pure.
+import { STATES } from "@/lib/funding/rules";
 import type { Assessment } from "@/lib/grants/assess";
 import { PATTERN_MIN_AWARDS } from "@/lib/grants/awards/patterns";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
-import { holdsId } from "@/lib/grants/extract/quote-check";
+import { holdsId, MONTH } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import {
   bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type RefKind,
@@ -34,8 +36,12 @@ export type BriefContext = {
   profileItems: ReadonlyMap<number, { claim_type: ClaimType; text: string; quote: string | null }>;
   /** the award records linked to the grant */
   awards: ReadonlyMap<number, { text: string }>;
-  /** sections with stored text of the versions the approved research read */
-  sections: ReadonlyMap<number, { text: string; char_start: number; pageStarts: readonly number[] }>;
+  /**
+   * sections with stored text of the versions the approved research read, with their item's licence as grant_claim_valid reads it
+   * (fix round 1, I-3): quoteAllowed is grant_knowledge_allows(item, 'quote'); maxQuoteWords is coalesce(max_quote_words, 0) for a
+   * link_only item, otherwise max_quote_words (null: no limit)
+   */
+  sections: ReadonlyMap<number, { text: string; char_start: number; pageStarts: readonly number[]; maxQuoteWords: number | null; quoteAllowed: boolean }>;
   /** the claims earlier calls kept, by key */
   earlier: ReadonlyMap<string, { claim_type: ClaimType; text: string }>;
 };
@@ -53,11 +59,26 @@ type Cited = { kind: RefKind; claim_type: ClaimType | null; texts: string[]; quo
 
 /** The numbers and number words a sentence writes (the one number rule, Task 28b). */
 const said = (text: string) => [...numbersOf(text), ...numberWordsOf(text)];
-/** Every number the claim writes is written by one of the texts. */
-const numbersIn = (text: string, texts: readonly string[]) => {
-  const held = new Set(texts.flatMap((t) => said(cleanQuote(t))));
-  return said(text).every((n) => held.has(n));
+const MONTHS = new RegExp(`\\b(?:${MONTH})\\b`, "gi");
+/** The months a text names, by their first three letters. In a claim only a capitalised one is a month, so "may" is not May. */
+const monthsOf = (text: string, claim: boolean) =>
+  [...text.matchAll(MONTHS)].map((m) => m[0]).filter((m) => !claim || m[0] !== m[0]!.toLowerCase()).map((m) => m.slice(0, 3).toLowerCase());
+/** Every number the claim writes is written by one of the texts; with dates (spec §6.4 rows 1 and 2), every month it names too (fix round 1, I-2). */
+const numbersIn = (text: string, texts: readonly string[], dates = false) => {
+  const held = new Set(texts.flatMap((t) => [...said(cleanQuote(t)), ...(dates ? monthsOf(t, false) : [])]));
+  return [...said(text), ...(dates ? monthsOf(text, true) : [])].every((n) => held.has(n));
 };
+
+// shortcut: a capitalised word stands for a proper name (fix round 1, I-2). A name the records write another way ("DOE" for "Department of
+// Energy") drops the claim, which is the safe fault; a state name, a month or a sentence word is never read as one.
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const NOT_NAMES = new RegExp(`\\b(?:${[...Object.values(STATES).map(escape), "The", "This", "A", "An", "In", "On", "For", "And", MONTH].join("|")})\\b`, "gi");
+const NAME = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}]*/gu;
+const SENTENCE_START = /(?:^|[.!?])\s*$/;
+const WORDS = /[\p{L}\p{N}]+/gu;
+/** The claim's capitalised words, lower-cased, but for the first word of each sentence and the words above. */
+const namesOf = (text: string) => [...text.replace(NOT_NAMES, (m) => " ".repeat(m.length)).matchAll(NAME)]
+  .filter((m) => !SENTENCE_START.test(text.slice(0, m.index))).map((m) => m[0].toLowerCase());
 
 function cite(ref: ProposedClaim["refs"][number], self: string, ctx: BriefContext, claims: ReadonlyMap<string, { claim_type: ClaimType; text: string }>): Cited | string {
   if (!KINDS.has(ref.kind)) return "ref_kind";
@@ -79,7 +100,10 @@ function cite(ref: ProposedClaim["refs"][number], self: string, ctx: BriefContex
       if (!s) return "section_not_in_research";
       if (ref.quote === null) return row(null, []);
       const needle = cleanQuote(ref.quote);
-      if (needle.length < QUOTE_LIMITS.minChars || needle.split(" ").length < QUOTE_LIMITS.minWords) return "section_quote_short";
+      const words = needle.split(" ").length;
+      if (needle.length < QUOTE_LIMITS.minChars || words < QUOTE_LIMITS.minWords) return "section_quote_short";
+      // the licence, before the text is searched (fix round 1, I-3): grant_claim_valid refuses the whole save on it
+      if (!s.quoteAllowed || (s.maxQuoteWords !== null && words > s.maxQuoteWords)) return "section_quote_licence";
       const found = verifyQuotes([{ text: "", quote: ref.quote }], s, QUOTE_LIMITS);
       if (found.withheld > 0) return "quote_holds_id";
       return found.kept.length > 0 ? { ...row(null, [ref.quote]), quoted: true } : "section_quote_not_found";
@@ -110,19 +134,25 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
   const official = (r: Cited) => r.kind === "requirement" || r.quoted || r.claim_type === "official_requirement";
   // a preference put in the funder's mouth stands only with an official requirement cited
   if (PREFERENCE.test(c.text) && !cited.some(official)) return "preference_words";
-  const allNumbers = numbersIn(c.text, cited.flatMap((r) => r.texts)) ? null : "numbers_not_in_sources";
+  const fromCited = () => (numbersIn(c.text, cited.flatMap((r) => r.texts)) ? null : "numbers_not_in_sources");
 
   switch (c.claim_type) {
-    case "verified_fact":
-      if (!cited.some((r) => r.kind === "fact" || r.kind === "finding" || r.kind === "award")) return "no_fact_finding_or_award";
+    case "verified_fact": {
+      // every number, date and proper name is in the cited facts, findings and award records, never in a cited rule (fix round 1, I-1)
+      const records = cited.filter((r) => r.kind === "fact" || r.kind === "finding" || r.kind === "award");
+      if (records.length === 0) return "no_fact_finding_or_award";
       // a finding of the current check whose outcome is known (carry 3)
-      if (cited.some((r) => r.kind === "finding" && r.outcome === "unknown")) return "finding_unknown";
-      return allNumbers;
+      if (records.some((r) => r.outcome === "unknown")) return "finding_unknown";
+      const texts = records.flatMap((r) => r.texts);
+      if (!numbersIn(c.text, texts, true)) return "numbers_not_in_sources";
+      const words = new Set(texts.flatMap((t) => t.toLowerCase().match(WORDS) ?? []));
+      return namesOf(c.text).every((n) => words.has(n)) ? null : "names_not_in_sources";
+    }
     case "official_requirement": {
-      // an approved rule, an official statement, or a section quote; one of them writes every number of the claim
+      // an approved rule, an official statement, or a section quote; one of them writes every number and month of the claim
       const sources = cited.filter((r) => r.kind === "requirement" || r.quoted || (r.kind === "profile_item" && r.claim_type === "official_requirement"));
       if (sources.length === 0) return "no_official_source";
-      return sources.some((s) => numbersIn(c.text, s.texts)) ? null : "numbers_not_in_sources";
+      return sources.some((s) => numbersIn(c.text, s.texts, true)) ? null : "numbers_not_in_sources";
     }
     case "historical_pattern": {
       if (c.origin !== "code") return "pattern_not_by_code";
@@ -138,7 +168,7 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
       if (!cited.some((r) => (r.kind === "claim" || r.kind === "profile_item") && r.claim_type !== "reasonable_analysis")) return "analysis_basis";
       // on a pattern it may only say what the computed sentence says: no digit and no number word at all
       if (cited.some((r) => r.claim_type === "historical_pattern")) return hasNumberOrNumberWord(c.text) || said(c.text).length > 0 ? "pattern_numbers" : null;
-      return allNumbers;
+      return fromCited();
     case "missing_evidence": {
       if (needs.length !== 1) return "missing_names_one";
       if (c.needed_fact_key !== null && !FACT_KEYS.has(c.needed_fact_key)) return "needed_fact_key";
@@ -149,7 +179,7 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
       if (!cited.some((r) => r.kind === "requirement" || r.kind === "profile_item" || r.kind === "section" || (c.origin === "code" && (r.kind === "fact" || r.kind === "finding")))) {
         return "missing_cause";
       }
-      return allNumbers;
+      return fromCited();
     }
     default:
       return "unknown_label";
