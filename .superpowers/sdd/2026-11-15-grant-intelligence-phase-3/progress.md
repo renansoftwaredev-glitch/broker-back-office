@@ -851,3 +851,24 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Carry to Task 32: after a research approval, and after the clear on disposal, `runAssessment` runs again (or a `recheck` is queued) for the applications on that grant in the agency, so an assessment never stays "recalculating" with nothing queued.
 - Task 31 fix round 1: 7ee7e9cc (DONE). RED first. Touched unit 76/76; check.test.ts 15/15; integration grants 166/167 (documents.test.ts timed out under load and passes alone 6/6); unit 12,254 (2 P5 baselines); typecheck and lint clean. Controller re-review: startApplication runs runAssessment after every saved check, logs codes only, queues a recheck on failure, and keeps the ok result. run.ts treats a key whose newest fact is evidence-gone as not known. Addressed. The 6 Minors are parked for the final review.
 - Task 31: complete (680a585a, 7ee7e9cc)
+- Task 32: BASE 83bd21bf; carries in task-32-carries.md. They include the binding T15-g rule that an AI-rule source change stops a permissive rule from counting, which gates Phase 4's merge (G3A-c).
+- Task 32 implementer: 79cafd0a (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 41/41 (RED 28/41 first); test:db 287 files, 15,088 tests PASS; integration grants 167/167; unit 12,255 (2 P5 baselines); typecheck and lint clean.
+  - Decisions and concerns:
+    - an unconfirmed new fact makes no brief stale, but confirming it does;
+    - the AI-rule source state is stored in `grant_ai_use_rules.source_changed_at`, set by a knowledge-item trigger;
+    - a licence that lapses by date does not flag a permissive rule;
+    - the recheck label reuses `review_approved`.
+- Task 32 review (opus): spec ❌ (I-1); quality needs fixes. 2 Important, both on the drafting gate that Phase 4's merge depends on; 7 Minor (task-32-review.md). Disposal D2 holds. The unconfirmed-insert decision is right. Re-fetches drop and restore correctly.
+- Ruling T32-a, fix round 1:
+  - I-1: every rule stays in the ranking. A fresh rule wins a tie with a stale rule of the same kind. When a stale permissive rule wins the ranking, the gate returns strategy only and "not stated" (GR046), so a grant-level `allowed` never loosens a funder-level rule (spec §4.4.1) and no disclosure wording is lost.
+  - I-2: the gate checks that the cited item's licence is still in term, by date. That check fails closed and stays security invoker. The item trigger also watches the licence end-date column, so a term-only edit re-judges the rule.
+  - Why: drafting safety, which is binding for Phase 4.
+- Carry to Task 37 or 38: the Research page shows a stale AI rule as "needs checking", not as in force.
+- Task 32 fix round 1: f8457144 (DONE). RED 5/50 first; the tie-break mutant was killed; staleness and both AI-rule pgTAP files 150/150; test:db 287 files, 15,097 tests PASS; integration grants 167/167; unit 12,255 (2 P5 baselines); typecheck and lint clean. ai-rule.test.ts now reads the newest migration that has the AI_RULES marker.
+- Task 32 re-review (opus, adversarial over level × kind × freshness × term): all findings addressed; no new Critical or Important. Minors: two combinations lack a direct test, and the staff ended-term test is weak.
+- Carries:
+  - Task 51 (Phase 4 packet): when two or more fresh disclosure rules apply, the packet carries every fresh disclosure rule's wording, not only the lowest id's.
+  - Gate 3C fixes: when a permissive rule's licence term ends by date, the daily run tells owners and admins once: "An AI rule needs checking: its source document's licence has ended."
+  - Final review: the two untested combinations, and the weak staff ended-term test.
+- Task 32: complete (79cafd0a, f8457144)
