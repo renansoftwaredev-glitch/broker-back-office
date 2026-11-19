@@ -268,6 +268,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_budget.confirm": "Confirmed a grant budget",
   // Phase 4 Task 15: grant_budget_proposal_request
   "grant_budget.proposal_request": "Asked for a proposed grant budget structure",
+  // Phase 4 Task 17: grant_review_request, grant_finding_set, grant_finding_apply
+  "grant_review.request": "Asked for a grant application review",
+  "grant_finding.set": "Resolved a grant review finding",
+  "grant_finding.apply": "Used a grant reviewer's suggested wording",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

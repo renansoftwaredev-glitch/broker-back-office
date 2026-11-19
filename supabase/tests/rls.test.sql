@@ -432,6 +432,13 @@ insert into grant_budget_lines (client_id, workspace_id, budget_id, position, pe
 insert into grant_budget_links (client_id, workspace_id, line_id, section_id, sentence_id)
   select l.client_id, l.workspace_id, l.id, s.id, 1
   from grant_budget_lines l join grant_budgets b on b.id = l.budget_id join grant_proposal_sections s on s.proposal_id = b.proposal_id;
+-- Phase 4 Task 17: a review round per proposal, a result of it and a finding of it (written by the grant_review_* and grant_finding_* functions only)
+insert into grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope)
+  select client_id, workspace_id, id, 1, input_id, '{1}', repeat('d', 64), 'full_drafting' from grant_proposals;
+insert into grant_review_criteria (client_id, workspace_id, review_id, criterion_ref_key)
+  select client_id, workspace_id, id, 'item:1' from grant_reviews;
+insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, code_rule)
+  select client_id, workspace_id, id, 'major', 'compliance', 'A finding.', 'Fix it.', 'code', 'deadline_unknown' from grant_reviews;
 
 create temp table fx as
 select
@@ -786,6 +793,7 @@ select is(
                                  'grant_proposal_sections', -- Phase 4 Task 6: written by the grant_plan_* functions only
                                  'grant_section_versions', 'grant_section_cites', 'grant_writer_requests', -- Phase 4 Task 9: written by grant_section_version_save and the grant_writer_request_* functions only
                                  'grant_budgets', 'grant_budget_lines', 'grant_budget_links', -- Phase 4 Task 14: written by the grant_budget_* functions only
+                                 'grant_reviews', 'grant_review_criteria', 'grant_review_findings', -- Phase 4 Task 17: written by the grant_review_* and grant_finding_* functions only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

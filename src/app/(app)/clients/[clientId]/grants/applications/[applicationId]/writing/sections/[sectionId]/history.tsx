@@ -42,6 +42,7 @@ const ACTION: Readonly<Record<string, string>> = {
   align_criteria: "Aligned with the criteria with AI help",
   manual_edit: "Saved by hand",
   rebase: "Moved onto the new research",
+  review_suggestion: "Reviewer's wording used, written with AI help", // Task 17: "Use this wording"
 };
 const OP: Readonly<Record<DiffOp["op"], string>> = { same: "Same", added: "Added", removed: "Removed", changed: "Changed" };
 

@@ -21,6 +21,8 @@ export type ReviewInputArgs = {
   previousFindings: { id: number; text: string; status: string }[];
   // the proposal's budget lines, for the sentences that cite one (budget:<id>, ruling T14-a); only the cited ones come in
   budgetLines?: (Pick<BudgetLine, "id" | "category" | "period" | "amountCents"> & { description: string })[];
+  // Task 17 (spec §13.2): whether the funder's AI rule allows replacement text (full_drafting); the job drops it anyway when it does not
+  suggestions?: boolean;
 };
 
 const escaped = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
@@ -56,6 +58,7 @@ export function buildReviewInput(args: ReviewInputArgs): string {
       key: `budget:${l.id}`, description: l.description, category: l.category, period: l.period, amountCents: l.amountCents,
     })),
     previousFindings: args.previousFindings.map((f) => ({ id: f.id, text: f.text, status: f.status })),
+    replacementText: args.suggestions === true ? "allowed" : "not allowed",
   };
   return `<packet>\n${escaped(data)}\n</packet>`;
 }

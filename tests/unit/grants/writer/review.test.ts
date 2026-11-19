@@ -8,7 +8,7 @@ import { refsOf } from "@/lib/grants/writer/contract/refs";
 import type { SectionBody } from "@/lib/grants/writer/draft/body";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
-import { compliance, type ComplianceState } from "@/lib/grants/writer/review/compliance";
+import { compliance, type ComplianceState, documentsOf } from "@/lib/grants/writer/review/compliance";
 import { buildReviewInput } from "@/lib/grants/writer/review/input";
 import { NO_GAIN_ADVICE, noGainStreak, REVIEW_NO_GAIN_ROUNDS } from "@/lib/grants/writer/review/loop";
 import { practiceScore, weightsOf } from "@/lib/grants/writer/review/score";
@@ -142,6 +142,14 @@ describe("practiceScore and weightsOf (spec §13.3)", () => {
     expect(s).toEqual({ points: 40, possible: 70, notJudged: 15 });
     noShare(s);
   });
+  // Task 17: grant_review_save's SQL twin (private.grant_practice_score) runs the same case table in grants_p4_reviews.test.sql
+  it("gives every score of the shared case table the SQL twin is tested on", () => {
+    const sql = readFileSync("supabase/tests/grants_p4_reviews.test.sql", "utf8").split("$score$");
+    expect(sql).toHaveLength(3);
+    const t = JSON.parse(sql[1]!) as { cases: { name: string; results: Parameters<typeof practiceScore>[0]; score: ReturnType<typeof practiceScore> }[] };
+    expect(t.cases.length).toBeGreaterThan(3);
+    for (const c of t.cases) expect(practiceScore(c.results), c.name).toEqual(c.score);
+  });
   it("half points round down to whole points", () => {
     expect(practiceScore([{ weightPoints: 15, level: "partly" }, { weightPoints: 5, level: "partly" }])).toEqual({ points: 9, possible: 20, notJudged: 0 });
     expect(practiceScore([])).toEqual({ points: 0, possible: 0, notJudged: 0 });
@@ -214,6 +222,7 @@ describe("compliance (spec §13.4)", () => {
       expect(Array.from(f.text).length).toBeLessThanOrEqual(600);
       expect(Array.from(f.advice).length).toBeLessThanOrEqual(600);
       expect(bannedIn(`${f.text} ${f.advice}`)).toBeNull();
+      expect(f.rule).toMatch(/^[a-z_]{1,40}$/); // Task 17 (T16-d): the rule a later round matches it by
     }
   };
   const nsf = load("nsf-rubric-full");
@@ -377,6 +386,38 @@ describe("compliance (spec §13.4)", () => {
     expect(g.map((x) => [x.severity, x.kind])).toEqual([["major", "compliance"]]);
     expect(g[0]!.text).toMatch(/gives no wording/);
     checkWords([...f, ...g]);
+  });
+  // Task 17 (carried from the Task 16 re-review): a listed registration whose name is blank is named by its text, so it can never pass on
+  // an empty name
+  it("a registration listed with a blank name is checked by its text", () => {
+    const i = clone(load("cost-share-indirect"));
+    withSamRegistration(i); // met
+    const sam = i.packet.requirements.submission[2]!;
+    i.packet.requirements.submission.push({ ...sam, id: -4407, text: "The applicant is registered in Grants.gov before applying.", value: { ...sam.value, name: "" } });
+    const f = compliance(i, disclosed(i));
+    expect(f.map((x) => [x.severity, x.evidenceRefKeys])).toEqual([["major", ["item:-4407"]]]);
+    expect(f[0]!.text).toContain("The applicant is registered in Grants.gov before applying.");
+  });
+  // Task 17 (ruling T16-d): each finding names the rule it comes from, so a person's decision on it carries into the next round when the
+  // same rule and subject recur
+  it("each finding names its rule, so the same subject under two rules is two findings", () => {
+    const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
+    s.sections[0]!.current = null;
+    s.sections[2]!.current = { body: short, inputId: 0 };
+    const noZone = clone(nsf);
+    noZone.opportunity.closeTz = null;
+    noZone.packet.requirements.deadline.closeAt = "2027-03-05T22:00:00+00:00";
+    expect(compliance(noZone, s).map((x) => x.rule)).toEqual(["section_missing", "section_stale", "deadline_zone", "deadline_mismatch"]);
+    expect(compliance(nsf, clean(nsf)).map((x) => x.rule)).toEqual(["attachment_missing"]);
+  });
+  it("documentsOf leaves out disposed documents", () => {
+    expect(documentsOf([
+      { kind: "support_letter", text_status: "read", valid_until: null, vault_documents: { status: "disposed" } },
+      { kind: "support_letter", text_status: "read", valid_until: "2027-01-01", vault_documents: null }, // its vault row is gone
+      { kind: "business_plan", text_status: "read", valid_until: null, vault_documents: { status: "stored" } },
+    ])).toEqual([{ kind: "business_plan", textStatus: "read", validUntil: null }]);
+    const f = compliance(nsf, clean(nsf, documentsOf([{ kind: "support_letter", text_status: "read", valid_until: null, vault_documents: { status: "disposed" } }])));
+    expect(f.map((x) => x.rule)).toEqual(["attachment_missing"]);
   });
   function withSamRegistration(i: WriterInputV1) {
     i.packet.requirements.rules.push({ ...i.packet.requirements.rules[0]!, id: -4303, kind: "registration", rule: { name: "sam_gov" }, text: "The applicant has an active SAM.gov registration." });

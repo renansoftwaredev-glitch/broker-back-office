@@ -4,13 +4,14 @@ import "server-only";
 import { extractDocument } from "./extract-document";
 import { fetchDetail } from "./fetch-detail";
 import { fetchOfficialDocument } from "./fetch-official-document";
-import { JobError, type GrantJobHandler, type GrantJobKind } from "./queue";
+import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
 import { syncAwards } from "./sync-awards";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
 // Phase 4: the writer's handlers
 import { buildBudget } from "./build-budget";
+import { reviewProposal } from "./review-proposal";
 import { writeOutline } from "./write-outline";
 import { writeSection } from "./write-section";
 
@@ -19,11 +20,6 @@ import { writeSection } from "./write-section";
 const expireFacts: GrantJobHandler = async (_job, { admin }) => {
   const { error } = await admin.rpc("grant_facts_expire");
   if (error) throw new Error(`Could not expire grant facts (database error ${error.code ?? "unknown"})`);
-};
-
-// Phase 4 Task 1: the writer's kinds before their tasks build them
-const notBuiltYet: GrantJobHandler = async () => {
-  throw new JobError("not_built_yet", false);
 };
 
 export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = {
@@ -35,9 +31,9 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   recheck, // Task 20: one application's eligibility re-check, or the fan-out of a changed record's
   fetch_official_document: fetchOfficialDocument, // Phase 3 Task 7: a grant's documents registered, or one official document read
   sync_awards: syncAwards, // Phase 3 Task 13: one step of a listing's award records (list, detail or the NIH and NSF additions)
-  // Phase 4: the writer's jobs fail at once (no retry) until Tasks 6, 10, 15 and 17 replace these
+  // Phase 4: the writer's jobs
   write_outline: writeOutline, // Task 6: one section's plan notes
   write_section: writeSection, // Task 10: one section's draft or new draft (Task 11: its edits)
   build_budget: buildBudget, // Task 15: one budget's proposed structure
-  review_proposal: notBuiltYet,
+  review_proposal: reviewProposal, // Task 17: one criterion's (or, with no rubric, one section's) review
 };

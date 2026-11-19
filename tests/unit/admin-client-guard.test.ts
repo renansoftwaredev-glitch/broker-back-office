@@ -574,6 +574,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // grant_check_save), or a changed record's fan-out to its open applications (one job each, for its own client)
   "src/lib/grants/jobs/recheck.ts: handed to runCheck",
   "src/lib/grants/jobs/recheck.ts: rpc grant_recheck_fanout",
+  // Phase 4 Task 17: the review result's run and save, by the round's own ids (both service role only; grant_review_save takes the
+  // workspace from the round and checks the run is that round's and that result's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/review-proposal.ts: rpc grant_review_save",
+  "src/lib/grants/jobs/review-proposal.ts: rpc grant_writing_run_add",
   // Phase 3 Task 13: public award records only (no client's data). Awards, their funders and listings are written through the service role's
   // definers (grant_award_upsert, grant_award_enrich, grant_award_listing_done, grant_funder_upsert, grant_funder_code_set); the reads are
   // the listing's awards still to read in full, the funder codes and names a page's agencies need, and the job's own start (its claim, on the

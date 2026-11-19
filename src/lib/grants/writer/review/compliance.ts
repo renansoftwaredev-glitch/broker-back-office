@@ -17,6 +17,7 @@ const QUOTE_MAX = 300;
 
 export type Finding = {
   origin: "code";
+  rule: string; // Task 17 (ruling T16-d): the check it comes from; a person's decision carries into the next round for the same rule and subject
   severity: "critical" | "major";
   kind: "compliance" | "limit" | "missing_evidence";
   sectionId: number | null;
@@ -31,8 +32,15 @@ export type ComplianceState = {
   inputId: number; // the proposal's research
   // the proposal's sections, each with its current version (null: none yet)
   sections: (Pick<SkeletonSection, "title" | "required" | "sourceRefKeys" | "limit"> & { id: number; current: { body: SectionBody; inputId: number } | null })[];
-  documents: { kind: string; textStatus: string; validUntil: string | null }[]; // the workspace's grant_documents
+  documents: { kind: string; textStatus: string; validUntil: string | null }[]; // the workspace's grant_documents, none disposed (documentsOf)
 };
+
+/** The workspace's grant_documents rows as the compliance state takes them, with their vault document's status: a disposed document (or one
+ *  whose vault row is gone or out of reach) is left out, so it never counts as the attachment the funder asks for (Task 17). */
+export function documentsOf(rows: { kind: string; text_status: string; valid_until: string | null; vault_documents: { status: string } | null }[]): ComplianceState["documents"] {
+  return rows.filter((d) => d.vault_documents !== null && d.vault_documents.status !== "disposed")
+    .map((d) => ({ kind: d.kind, textStatus: d.text_status, validUntil: d.valid_until }));
+}
 
 const clip = (s: string, max: number) => {
   const cp = Array.from(s);
@@ -45,9 +53,10 @@ const CONFIRM = "Confirm it with the funder before the client submits.";
 export function compliance(input: WriterInputV1, state: ComplianceState): Finding[] {
   const p = input.packet;
   const out: Finding[] = [];
-  const add = (severity: Finding["severity"], kind: Finding["kind"], text: string, advice: string, at: { sectionId?: number; sentenceIds?: number[]; refs?: string[] } = {}) =>
+  const add = (rule: string, severity: Finding["severity"], kind: Finding["kind"], text: string, advice: string,
+               at: { sectionId?: number; sentenceIds?: number[]; refs?: string[] } = {}) =>
     out.push({
-      origin: "code", severity, kind, sectionId: at.sectionId ?? null, sentenceIds: at.sentenceIds ?? [], evidenceRefKeys: at.refs ?? [],
+      origin: "code", rule, severity, kind, sectionId: at.sectionId ?? null, sentenceIds: at.sentenceIds ?? [], evidenceRefKeys: at.refs ?? [],
       text: clip(text, FINDING_TEXT_MAX), advice: clip(advice, FINDING_TEXT_MAX),
     });
 
@@ -55,21 +64,21 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
     const v = s.current;
     const title = q(s.title);
     if (v === null || v.body.paragraphs.length === 0) {
-      if (s.required) add("critical", "compliance", `${title} is required and has no text.`, "Write it before going on.", { sectionId: s.id });
+      if (s.required) add("section_missing", "critical", "compliance", `${title} is required and has no text.`, "Write it before going on.", { sectionId: s.id });
       continue;
     }
     if (v.inputId !== state.inputId)
-      add("critical", "compliance", `${title} is written on earlier research.`, "Take the new research into it before going on.", { sectionId: s.id });
+      add("section_stale", "critical", "compliance", `${title} is written on earlier research.`, "Take the new research into it before going on.", { sectionId: s.id });
     // a page limit is measured at export (Task 9)
     if (s.limit !== null && s.limit.kind !== "pages") {
       const n = counts(v.body)[s.limit.kind];
       if (n > s.limit.value)
-        add("critical", "limit", `${title} has ${n.toLocaleString("en-US")} ${s.limit.kind}; the funder's limit is ${s.limit.value.toLocaleString("en-US")}.`,
+        add("limit", "critical", "limit", `${title} has ${n.toLocaleString("en-US")} ${s.limit.kind}; the funder's limit is ${s.limit.value.toLocaleString("en-US")}.`,
           "Shorten it before going on.", { sectionId: s.id, refs: [s.limit.refKey] });
     }
     for (const para of v.body.paragraphs)
       for (const x of para.sentences)
-        if (x.kind === "gap") add("critical", "missing_evidence", `In ${title}: ${x.text}`, "Fill it in from a confirmed source, or remove the sentence, before going on.", { sectionId: s.id, sentenceIds: [x.id] });
+        if (x.kind === "gap") add("gap", "critical", "missing_evidence", `In ${title}: ${x.text}`, "Fill it in from a confirmed source, or remove the sentence, before going on.", { sectionId: s.id, sentenceIds: [x.id] });
   }
 
   // ruling T16-a: an instruction that names a part is a section's source (spec §9.1); one that names no part is a rule for the whole
@@ -78,10 +87,10 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
   for (const i of p.requirements.instructions) {
     const key = `item:${i.id}`;
     if (!i.value?.name)
-      add("major", "compliance", `Check by hand that the application meets this instruction of the funder: ${q(i.text)}`,
+      add("instruction_check", "major", "compliance", `Check by hand that the application meets this instruction of the funder: ${q(i.text)}`,
         "If it does not, change the text or the form before the client submits.", { refs: [key] });
     else if (!held.has(key))
-      add("major", "compliance", `No section holds this instruction of the funder: ${q(i.text)}`,
+      add("instruction_unheld", "major", "compliance", `No section holds this instruction of the funder: ${q(i.text)}`,
         "Add it to a section's sources on the Plan page, or check by hand that the application meets it.", { refs: [key] });
   }
 
@@ -90,7 +99,7 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
     if (v.kind !== "attachment") continue;
     const name = q(v.name ?? r.text);
     if (v.doc_kind === null) {
-      add("major", "compliance", `The funder asks for ${name}, and does not say what kind of document it is.`, "Check by hand that the client has it.", { refs: [`item:${r.id}`] });
+      add("attachment_kind_unknown", "major", "compliance", `The funder asks for ${name}, and does not say what kind of document it is.`, "Check by hand that the client has it.", { refs: [`item:${r.id}`] });
       continue;
     }
     const label = DOC_KIND_LABELS[v.doc_kind].toLowerCase();
@@ -100,7 +109,7 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
     const why = ofKind.length === 0 ? `There is no ${label} document in the workspace.`
       : read.length === 0 ? `No ${label} document in the workspace has been read yet.`
       : `Every ${label} document in the workspace has expired.`;
-    add("critical", "compliance", `The funder asks for ${name}. ${why}`, "Add a current document of that kind on the Documents page.", { refs: [`item:${r.id}`] });
+    add("attachment_missing", "critical", "compliance", `The funder asks for ${name}. ${why}`, "Add a current document of that kind on the Documents page.", { refs: [`item:${r.id}`] });
   }
 
   const findings = p.eligibility.findings;
@@ -108,7 +117,7 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
     if (r.kind !== "registration") continue;
     const mine = findings.filter((f) => f.requirementId === r.id);
     if (mine.length === 0 || mine.some((f) => f.outcome !== "met"))
-      add("critical", "compliance", `The eligibility check does not show this registration as met: ${q(r.text)}`,
+      add("registration_unmet", "critical", "compliance", `The eligibility check does not show this registration as met: ${q(r.text)}`,
         "Record the registration on the client's profile, then run the eligibility check again.", { refs: [`requirement:${r.id}`, ...mine.map((f) => `finding:${f.id}`)] });
   }
   // ruling T16-b: writer-packet/1 does not link a submission rule to the registration requirement it restates (contract request A7 asks
@@ -120,9 +129,9 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
     .flatMap((f) => [f.text, f.requirementId === null ? "" : (rules.get(f.requirementId)?.text ?? "")].map(fold));
   for (const r of p.requirements.submission) {
     if (r.value.kind !== "registration") continue;
-    const name = r.value.name ?? r.text;
+    const name = r.value.name || r.text; // Task 17: a blank name is no name (wordIn("") would pass)
     if (!metTexts.some((t) => wordIn(fold(name), t)))
-      add("major", "compliance", `The funder asks for ${q(name)}, and the eligibility check shows no met registration that names it.`,
+      add("registration_unlisted", "major", "compliance", `The funder asks for ${q(name)}, and the eligibility check shows no met registration that names it.`,
         "Check by hand that the client holds it.", { refs: [`item:${r.id}`] });
   }
 
@@ -135,12 +144,12 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
   if (recordAt === null) {
     const said = o.closeDateText ?? d.text;
     const source = said === null ? "The source gives no closing date or time." : `The source says: ${q(said)}`;
-    add("major", "compliance", `Deadline: time unknown. ${source}${researchAt === null ? "" : ` The research reads ${zonedWords(new Date(researchAt), tz)}.`}`,
+    add("deadline_unknown", "major", "compliance", `Deadline: time unknown. ${source}${researchAt === null ? "" : ` The research reads ${zonedWords(new Date(researchAt), tz)}.`}`,
       "Confirm the closing date, time and time zone with the funder before the client submits.");
   } else {
-    if (o.closeTz === null) add("major", "compliance", `Deadline: ${zonedWords(new Date(recordAt), tz)}, time zone unknown.`, CONFIRM);
+    if (o.closeTz === null) add("deadline_zone", "major", "compliance", `Deadline: ${zonedWords(new Date(recordAt), tz)}, time zone unknown.`, CONFIRM);
     if (researchAt !== null && new Date(recordAt).getTime() !== new Date(researchAt).getTime())
-      add("major", "compliance", `The grant record's deadline, ${zonedWords(new Date(recordAt), tz)}, is not the research's, ${zonedWords(new Date(researchAt), tz)}.`, CONFIRM);
+      add("deadline_mismatch", "major", "compliance", `The grant record's deadline, ${zonedWords(new Date(recordAt), tz)}, is not the research's, ${zonedWords(new Date(researchAt), tz)}.`, CONFIRM);
   }
 
   if (p.aiUse.rule === "disclosure_required") {
@@ -149,10 +158,10 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
     const all = state.sections.map((s) => (s.current === null ? "" : textOf(s.current.body))).join(" ");
     // ruling T16-c: a funder may require a disclosure and prescribe no wording (P3 §4.4), so null is a hand check, never critical
     if (words === null)
-      add("major", "compliance", "The funder requires a disclosure of AI use and gives no wording for it.",
+      add("disclosure_no_wording", "major", "compliance", "The funder requires a disclosure of AI use and gives no wording for it.",
         "Check by hand how and where the client must make it.", { refs });
     else if (!fold(all.normalize("NFC")).includes(fold(words.normalize("NFC"))))
-      add("major", "compliance", `The funder requires a disclosure of AI use, and no section holds it yet: ${q(words)}`,
+      add("disclosure_missing", "major", "compliance", `The funder requires a disclosure of AI use, and no section holds it yet: ${q(words)}`,
         "Add it where the funder asks, or check by hand that the client makes it in the application form.", { refs });
   }
   return out;

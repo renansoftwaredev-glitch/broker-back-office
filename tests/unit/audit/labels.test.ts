@@ -90,6 +90,8 @@ const CODES = [
   "grant_budget.new", "grant_budget.line_save", "grant_budget.line_remove", "grant_budget.link_set", "grant_budget.confirm",
   // Phase 4 Task 15: grant_budget_proposal_request
   "grant_budget.proposal_request",
+  // Phase 4 Task 17: grant_review_request, grant_finding_set, grant_finding_apply
+  "grant_review.request", "grant_finding.set", "grant_finding.apply",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

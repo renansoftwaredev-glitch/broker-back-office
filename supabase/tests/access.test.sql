@@ -385,6 +385,13 @@ insert into grant_budget_links (client_id, workspace_id, line_id, section_id, se
 -- Phase 3 Task 21 table, added by Phase 4 at sync S1: a strategy-brief research run in each workspace (written by grant_research_run_add only)
 insert into grant_research_runs (client_id, workspace_id, workflow, step, prompt_version, outcome)
   select client_id, id, 'strategy_brief', 'brief', 'access-1', 'ok' from grant_workspaces;
+-- Phase 4 Task 17: a review round per proposal, a result of it and a finding of it (written by the grant_review_* and grant_finding_* functions only)
+insert into grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope)
+  select client_id, workspace_id, id, 1, input_id, '{1}', repeat('d', 64), 'full_drafting' from grant_proposals;
+insert into grant_review_criteria (client_id, workspace_id, review_id, criterion_ref_key)
+  select client_id, workspace_id, id, 'item:1' from grant_reviews;
+insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, code_rule)
+  select client_id, workspace_id, id, 'major', 'compliance', 'A finding.', 'Fix it.', 'code', 'deadline_unknown' from grant_reviews;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
